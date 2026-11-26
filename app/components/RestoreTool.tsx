@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, Play, Sparkles, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
@@ -157,7 +158,7 @@ export const RestoreTool: React.FC<{
         {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('restoreStopped')}</p>}
       </>}
       error={failure && <>
-        <p role="alert" className="select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{failure}</p>
+        <FailureNote failure={failureOf(status?.download?.error && failure === status.download.error ? 'component' : 'restore', failure)} />
         {status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={page.download('Apollo', size(status.missing_bytes))} />}
       </>}
       footer={<>{page.model}: Apollo (JusperLee) · {page.license} CC BY-SA 4.0</>}>

@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { DevicePicker, type Device } from './DevicePicker';
@@ -66,7 +67,7 @@ export const ToolDevice: React.FC<{
           cardAvailable={cardAvailable ?? hasCard}
           detail={{ auto: buildName(state?.auto), cuda: hasCard ? buildName(state?.card) : undefined }} />
       </fieldset>
-      {problem && <span role="alert" title={problem} className="mt-1.5 text-[13px] text-red-600 dark:text-red-400">{page.unavailable}</span>}
+      {problem && <div className="mt-1.5"><ErrorNote compact text={page.unavailable} detail={problem} /></div>}
     </div>
   );
 };

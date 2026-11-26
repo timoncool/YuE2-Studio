@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { cancelRvcBurnRuntime, getRvcBurnTraining, installRvcBurnRuntime, startRvcBurnTraining, type Dataset, type RvcBurnSettings, type RvcBurnStatus } from '../services/training';
 import { poll } from '../services/poll';
@@ -91,7 +92,7 @@ export function RvcBurnTraining({ dataset, busy, card, control, primary, onStart
       </div>
     ) : <button type="button" className={control + ' mt-3'} disabled={busy || starting}
       onClick={() => void installRuntime()}>{labels.installNative} · {downloadSize}</button>)}
-    {download?.error && <p role="alert">{download.error}</p>}
+    {download?.error && <FailureNote failure={failureOf('component', download.error)} />}
     <div className="mt-3 grid gap-3 sm:grid-cols-3">
       {fields.map(([key, label, min, max, step]) => <label className="grid gap-1 text-xs" key={key}>
         <span>{label}</span><input type="number" className={control} value={Number.isFinite(settings[key]) ? settings[key] : ''} min={min} max={max} step={step}

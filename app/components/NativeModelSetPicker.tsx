@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { CheckCircle2, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
@@ -232,7 +233,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
           {text.download(name, gb(total))}
         </PrimaryButton>
       ))}
-      {error && phase === 'idle' && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{text.failed} {error}</p>}
+      {error && phase === 'idle' && <ErrorNote text={text.failed} detail={error} />}
     </fieldset>
   );
 }

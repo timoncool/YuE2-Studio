@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
 import { signedUpdateStrings } from '../i18n/signedUpdates';
@@ -77,6 +78,6 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
     </> : <SecondaryButton onClick={() => void install()}>
       {update ? <RefreshCw size={13} aria-hidden /> : <Download size={13} aria-hidden />}{size ? `${action} · ${size}` : action}
     </SecondaryButton>}
-    {!busy && (error || download?.error) && <p role="alert" className="text-rose-600 dark:text-rose-300">{error || download?.error}</p>}
+    {!busy && (error || download?.error) && <FailureNote failure={failureOf('component', error || download?.error)} />}
   </div>;
 }

@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import { useI18n } from '../context/I18nContext';
 import { SoundSource } from './kit/SoundSource';
@@ -50,7 +51,7 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
       }
       onChanged();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : strings.failure);
+      setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
       setBusy(false);
     }
@@ -70,7 +71,7 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
       <span>{strings.have}</span>
       <SecondaryButton disabled={busy} onClick={() => void save(true)}><FolderOpen size={14} aria-hidden />{strings.set}</SecondaryButton>
     </div>}
-    {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+    {error && <ErrorNote compact text={strings.failure} detail={error} onClose={() => setError('')} />}
     </>
   );
 }

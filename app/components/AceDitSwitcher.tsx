@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { formatSize } from '../services/fileSize';
 import { Check, ChevronDown, Download, Loader2, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -49,7 +50,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
   const cancelLabel = nativeModelSetStrings[language].cancel;
   const [dits, setDits] = useState<Dit[] | null>(null);
   const [open, setOpen] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
   const box = useRef<HTMLDivElement | null>(null);
 
@@ -60,7 +61,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
       if (!response.ok || !body?.dits) throw new Error(body?.error || String(response.status));
       setDits(body.dits);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('modelList', reason));
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -79,7 +80,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
       onChange(wanted);
       setWanted(null);
     } else if (dit?.download?.done && dit.download.error) {
-      setError(dit.download.error);
+      setError(failureOf('modelDownload', dit.download.error));
       setWanted(null);
     }
   }, [dits, wanted, onChange]);
@@ -112,7 +113,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
       setWanted(dit.file);
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('componentSave', reason));
     }
   };
 
@@ -198,7 +199,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
           <button type="button" onClick={() => void cancel()} className="mb-0.5 text-zinc-400 hover:text-rose-500" title={cancelLabel} aria-label={cancelLabel}><Square size={12} /></button>
         </div>
       )}
-      {error && <p role="alert" className="mt-2 px-1 text-[11px] text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <div className="mt-2 px-1"><FailureNote failure={error} onClose={() => setError(null)} /></div>}
     </div>
   );
 }

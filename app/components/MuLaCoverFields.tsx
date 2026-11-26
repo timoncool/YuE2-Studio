@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { SoundSource } from './kit/SoundSource';
 import { LibrarySongPicker } from './LibrarySongPicker';
@@ -39,7 +40,7 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
       }
       onInstall();
     } catch (error) {
-      setError(error instanceof Error ? error.message : text.error);
+      setError(error instanceof Error ? error.message : String(error));
     } finally {
       setInstalling(false);
     }
@@ -58,7 +59,7 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
       {missingSoxr && <div>
         <button type="button" className="text-xs underline disabled:opacity-50" disabled={installing}
           onClick={() => void install()}>{installing ? text.installing : text.install}</button>
-        {error && <p role="alert" className="text-xs">{error}</p>}
+        {error && <ErrorNote text={text.error} detail={error} onClose={() => setError('')} />}
       </div>}
     </div>
   );

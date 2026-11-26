@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { SELF_READ } from '../services/studioQueries';
@@ -78,8 +79,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
     action={error ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <p role="alert" className="text-rose-600 dark:text-rose-300">{text.unavailable}</p>
-        <SecondaryButton onClick={() => { setError(false); refresh(value => value + 1); }}>{common.refresh}</SecondaryButton>
+        <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => { setError(false); refresh(value => value + 1); } }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
       : download ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit

@@ -94,6 +94,8 @@ describe('RestoreTool', () => {
     act(() => root.unmount());
     serve({ ...ready, run: { song_id: 's1', title: 'Song', stage: 'restoring', started_ms: 1, done: true, error: 'Apollo returned no audio', used_gpu: null, library_song: null } });
     await open();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Apollo returned no audio');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not restore the recording');
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Apollo returned no audio');
   });
 });

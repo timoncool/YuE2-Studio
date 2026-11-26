@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { formatSize } from '../services/fileSize';
 import { fetchSa3Training, installSa3Training, startSa3Training, type Dataset, type HotStepTrainingTarget, type Sa3TrainingSettings, type Sa3TrainingStatus } from '../services/training';
 
@@ -90,7 +91,7 @@ export function HotStepSa3Training({ target, dataset, busy, language, labels, ca
       disabled={working || status.installing} onClick={() => void perform('install')}>
       {status.installing ? [installing, percent === undefined ? '' : percent + '%'].filter(Boolean).join(' ') : [install, size].filter(Boolean).join(' · ')}
     </button>}
-    {progress?.error && <p className="mt-2 text-xs" role="alert">{progress.error}</p>}
+    {progress?.error && <div className="mt-2"><FailureNote failure={failureOf('trainingStopped', progress.error)} /></div>}
     <div className="mt-3 grid gap-3 sm:grid-cols-3">
       {fields.map(([key, fallback, min, max, step]) => <label className="grid gap-1 text-xs" key={key}>
         <span>{key === 'duration_seconds' ? duration_seconds : labels[key]}</span>

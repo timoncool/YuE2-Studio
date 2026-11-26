@@ -95,6 +95,9 @@ const en = {
   agentStatus: 'Could not read the agent connection',
   harmony: 'Could not find the key and chords',
   tempo: 'Could not find the tempo',
+  coverSave: 'Could not save the cover',
+  replay: 'Could not make it again',
+  restore: 'Could not restore the recording',
 };
 
 export type FailureKey = keyof typeof en;
@@ -195,6 +198,9 @@ export const failureStrings: Record<Language, typeof en> = {
     agentStatus: 'Не удалось прочитать подключение агента',
     harmony: 'Не удалось найти тональность и аккорды',
     tempo: 'Не удалось найти темп',
+    coverSave: 'Не удалось сохранить обложку',
+    replay: 'Не удалось сделать заново',
+    restore: 'Не удалось восстановить запись',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -290,6 +296,9 @@ export const failureStrings: Record<Language, typeof en> = {
     agentStatus: '无法读取智能体连接',
     harmony: '无法找到调性和和弦',
     tempo: '无法找到速度',
+    coverSave: '无法保存封面',
+    replay: '无法重新生成',
+    restore: '无法修复录音',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -385,6 +394,9 @@ export const failureStrings: Record<Language, typeof en> = {
     agentStatus: 'エージェントの接続を読み込めませんでした',
     harmony: 'キーとコードを見つけられませんでした',
     tempo: 'テンポを見つけられませんでした',
+    coverSave: 'カバーを保存できませんでした',
+    replay: '作り直せませんでした',
+    restore: '録音を修復できませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -480,6 +492,9 @@ export const failureStrings: Record<Language, typeof en> = {
     agentStatus: '에이전트 연결을 읽지 못했습니다',
     harmony: '조성과 코드를 찾지 못했습니다',
     tempo: '템포를 찾지 못했습니다',
+    coverSave: '커버를 저장하지 못했습니다',
+    replay: '다시 만들지 못했습니다',
+    restore: '녹음을 복원하지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -575,5 +590,8 @@ export const failureStrings: Record<Language, typeof en> = {
     agentStatus: 'Não foi possível ler a ligação do agente',
     harmony: 'Não foi possível encontrar o tom e os acordes',
     tempo: 'Não foi possível encontrar o andamento',
+    coverSave: 'Não foi possível guardar a capa',
+    replay: 'Não foi possível refazer',
+    restore: 'Não foi possível restaurar a gravação',
   },
 };

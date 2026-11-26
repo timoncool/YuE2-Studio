@@ -39,7 +39,9 @@ it('shows progress across setup, reports failure, and refreshes profiles on retr
 
     current.download = { done: true, downloaded_bytes: 512, total_bytes: 1024, error: 'Cannot write the CUDA dependency' };
     await poll();
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Cannot write the CUDA dependency');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not download the component');
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Cannot write the CUDA dependency');
     expect(button().disabled).toBe(false);
     expect(onInstalled).not.toHaveBeenCalled();
     await act(async () => button().click());

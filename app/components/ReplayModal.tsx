@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
-import { AlertTriangle, Loader2, Repeat, X } from 'lucide-react';
+import { Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
@@ -58,7 +59,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
   // the service makes songs up to ten minutes long
   const room = 600 - (parseDuration(song.duration) ?? 0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
 
   const submit = async () => {
     setBusy(true);
@@ -87,7 +88,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
       onQueued(body.id);
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Re-render failed.');
+      setError(failureOf('replay', reason));
     } finally {
       setBusy(false);
     }
@@ -151,9 +152,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
           </div>
 
           {error && (
-            <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertTriangle size={14} /> {error}
-            </p>
+            <FailureNote failure={error} onClose={() => setError(null)} />
           )}
         </div>
 
