@@ -87,7 +87,7 @@ import { CatalogSegments } from './kit/Catalog';
 import { Hint, Tip } from './kit/Hint';
 import { Switch } from './kit/Switch';
 import { UnitField } from './kit/UnitField';
-import { FIELD_HINT_TEXT, FIELD_LABEL, FieldLabel } from './kit/FieldLabel';
+import { FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
@@ -524,14 +524,20 @@ type CreateAction = { label: string; run: () => void };
 /** `system`: something is missing and needs the person; `wait`: it clears by itself; `field`: a field to fill. */
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
-/** Scrolls to a field of the form marked `data-create-field` and puts the cursor in it. */
+/** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice. */
 function goToField(field?: string) {
   const box = field ? document.querySelector<HTMLElement>(`[data-create-field="${field}"]`) : null;
   if (!box) return;
-  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+  box.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
   const target = box.matches('textarea, input, button, [role="combobox"]') ? box
     : box.querySelector<HTMLElement>('textarea, input:not([type="hidden"]), [role="combobox"], button');
   target?.focus({ preventScroll: true });
+  if (!still) {
+    const ring = 'rgb(236 72 153 / 0.65)';
+    box.animate?.([{ boxShadow: '0 0 0 0 transparent' }, { boxShadow: `0 0 0 4px ${ring}` }, { boxShadow: '0 0 0 0 transparent' }],
+      { duration: 450, iterations: 2, easing: 'ease-out' });
+  }
 }
 
 export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
@@ -2045,7 +2051,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     submit();
   });
   const createText = createButtonStrings[language];
-  const reasonAction = useRef<HTMLButtonElement>(null);
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
@@ -2053,7 +2058,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const wait: CreateBlock[] = [];
     const field: CreateBlock[] = [];
     const openEngines = onOpenEngines ? { label: `${enginePageStrings[language][0]} ↗`, run: () => onOpenEngines(musicEngine) } : undefined;
-    const toModel = { label: createText.download, run: () => goToField('model') };
+    const toModel = nativeCardNeeded ? { label: createText.toModel, run: () => goToField('model') } : openEngines;
     if (pair.blocked) {
       const stage = pair.status?.stage;
       if (pair.error || stage === 'error' || stage === 'needs_install') {
@@ -2113,20 +2118,31 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (composing) wait.push({ kind: 'wait', text: tt('composingScore') });
       if (instrumental && !instrumentalAdapterPrepared) {
         if (instrumentalLoraLoading) wait.push({ kind: 'wait', text: tt('instrumentalLoraLoading') });
-        else system.push({ kind: 'system', text: tt('instrumentalLoraFailed') });
+        else system.push({ kind: 'system', text: tt('instrumentalLoraFailed'), action: { label: createText.retry, run: () => void switchInstrumental(true) } });
       }
       if (!style.trim() && !lyrics.trim() && !semanticTokens.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
     }
     return system[0] ?? wait[0] ?? field[0] ?? null;
   };
   const block = createBlock();
+  /** Held for the studio's reason: said on the button's tip; a click says it once more as the studio's toast. */
+  const unavailable = block !== null && block.kind !== 'field';
+  /** The field a click on Create found empty; its error stays under it until the field is filled. */
+  const [fieldIssue, setFieldIssue] = useState<string | null>(null);
+  const issueAt = (field: string) => (fieldIssue === field && block?.kind === 'field' && block.field === field ? <FieldError>{block.text}</FieldError> : null);
   const submit = () => {
     const reason = createBlock();
-    if (reason) {
-      if (reason.kind === 'field') goToField(reason.field);
-      else reasonAction.current?.focus();
+    if (reason?.kind === 'field') {
+      setFieldIssue(reason.field ?? null);
+      goToField(reason.field);
       return;
     }
+    if (reason) {
+      const action = reason.action ? { label: reason.action.label, onClick: reason.action.run } : undefined;
+      window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: reason.text, type: 'info', action } }));
+      return;
+    }
+    setFieldIssue(null);
     setError(null);
     if (nativeEngine) {
       if (!native.profile) return;
@@ -2312,7 +2328,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
         if (newPlaylistOpen || editorOpen || takeChoiceOpen) return;
-        if ((event.target as HTMLElement).closest('[role="dialog"], [data-own-enter]')) return;
+        if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"], [data-own-enter]')) return;
         event.preventDefault();
         submit();
       }}>
@@ -2477,6 +2493,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                         </button>
                       </div>
                     )}
+                {issueAt('cloud-model')}
               </div></Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
@@ -2487,19 +2504,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   onChange={(original, abc) => setMulaCoverDraft(previous => previous.original === original ? previous : { original, abc })}
                   onInstall={native.refresh}
                   missingSoxr={native.profile?.missing.includes('libsoxr') === true} controlClassName={CONTROL} /></div>
+                {issueAt('cover')}
               </Card>}
               {hotstep && <Card title={mulaCoverTitle(language)}>
                 <div data-create-field="cover"><HotStepCoverFields draft={mulaCoverDraft} onChange={setMulaCoverDraft} ready={native.ready}
                   refresh={native.refresh} controlClassName={CONTROL} /></div>
+                {issueAt('cover')}
               </Card>}
               {magenta && <Card title={magentaTitle(language)}>
                 <div data-create-field="magenta"><MagentaFields value={magentaOptions} onChange={setMagentaOptions} tracks={magentaTracks} controlClassName={CONTROL} /></div>
+                {issueAt('magenta')}
               </Card>}
               {(soulx || vevo2) && <Card title={formCardStrings[language].voiceMelody}>
                 <div data-create-field="voice">
                 {soulx && <SoulXSingerFields key={audioFamily} conversion={soulxConversion} value={soulxInputs} onChange={setSoulxInputs} controlClassName={CONTROL} />}
                 {vevo2 && <Vevo2SingingFields value={vevoReferences} onChange={setVevoReferences} controlClassName={CONTROL} />}
                 </div>
+                {issueAt('voice')}
               </Card>}
               <Card title={miDasheng || vevo2 || soulx || (magenta && magentaReference) ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}>
                 <input value={name} onChange={event => typeName(event.target.value)} placeholder={t('untitled')}
@@ -2517,8 +2538,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   </div>
                 </> : !vevo2 && !soulx && !miDasheng && !(magenta && magentaReference) && <AutoTextarea className={CONTROL} value={style} onChange={event => setStyle(event.target.value)}
                   placeholder={tt('stylePlaceholder')} aria-label={tt('styleCardTitle')} data-create-field="style" />}
+                {issueAt('style')}
               </Card>
-              {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div></Card> : !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx && <Card title={t('lyrics')}
+              {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div>{issueAt('scene')}</Card> : !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx && <Card title={t('lyrics')}
                 actions={miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
@@ -2545,7 +2567,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </Card>}
               {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={aceDit || native.profile?.roles?.dit}
                 onPickDit={file => setAceStudio(current => ({ ...current, synth_model: file }))} listening={aceListening} onListen={what => void listenAce(what)}
-                card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} /></div>}
+                card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />{issueAt('ace')}</div>}
               {aceEngine && <AceStudioFields value={aceStudio} onChange={setAceStudio} kind={ditKind(aceDit || native.profile?.roles?.dit)} task={aceTask.task}
                 planning={acePlanning} ready={native.ready} canFormat={Boolean(style.trim() || lyrics.trim())} onPlan={(mode, idea) => void planAce(mode, idea)}
                 undo={acePlanning ? null : aceUndo?.mode ?? null}
@@ -2975,6 +2997,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               aria-describedby={styleHints.length ? styleHintsId : undefined}
               className={`${CONTROL} mt-3 resize-none overflow-y-auto leading-5 custom-scrollbar`}
             />
+            {issueAt('style')}
             <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('styleHint')}</p>
             {styleHints.length > 0 && <details className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
               <summary className="cursor-pointer">{styleAdvice[language].title} ({styleHints.length})</summary>
@@ -3570,22 +3593,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               onPick={() => { choosePlaylist(entry.id); close(); }} />)}
           </>}
         </PickerPill>
-        <div className={`create-split @container flex min-w-0 rounded-xl bg-linear-to-r from-orange-500 to-pink-600 text-white transition-transform duration-75 [&:has(>button:active)]:scale-[0.98] motion-reduce:[&:has(>button:active)]:scale-100 ${block && block.kind !== 'field' ? 'opacity-50' : ''}`}>
-        <Tip className="flex min-w-0 flex-1" text={createText.shortcut(/Mac|iPhone|iPad/.test(navigator.platform))}>
+        <div className={`create-split @container flex min-w-0 rounded-xl bg-linear-to-r from-orange-500 to-pink-600 text-white transition-transform duration-75 [&:has(>button:active)]:scale-[0.98] motion-reduce:[&:has(>button:active)]:scale-100 ${unavailable ? 'opacity-50' : ''}`}>
+        <Tip pointerOnly={!unavailable} className="flex min-w-0 flex-1" text={unavailable && block ? block.text : createText.shortcut(/Mac|iPhone|iPad/.test(navigator.platform))}>
         <button
           type="button"
           onClick={submit}
-          aria-disabled={block && block.kind !== 'field' ? true : undefined}
+          aria-disabled={unavailable ? true : undefined}
+          data-create-block={block?.kind}
           aria-keyshortcuts="Control+Enter Meta+Enter"
-          className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-2 px-3 text-base font-bold transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white @max-[13rem]:text-sm ${cloud ? 'rounded-xl' : 'rounded-l-xl'} ${block && block.kind !== 'field' ? 'cursor-not-allowed' : ''}`}
+          className={`relative flex h-12 min-w-0 flex-1 items-center justify-center gap-2 px-3 text-base font-bold transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white @max-[18rem]:text-sm ${cloud ? 'rounded-xl' : 'rounded-l-xl'} ${unavailable ? 'cursor-not-allowed' : ''}`}
         >
-          {yue && instrumental ? <Guitar size={18} className="shrink-0 @max-[15rem]:hidden" aria-hidden /> : <Sparkles size={18} className="shrink-0 @max-[15rem]:hidden" aria-hidden />}
+          {yue && instrumental ? <Guitar size={18} className="shrink-0 @max-[18rem]:hidden" aria-hidden /> : <Sparkles size={18} className="shrink-0 @max-[18rem]:hidden" aria-hidden />}
           <span className="min-w-0 whitespace-nowrap">{yue && composing && instrumental ? tt('composingScore') : yue && instrumental ? tt('createInstrumental') : t('create')}</span>
           {activeJobCount > 0 && <span key={activeJobCount} aria-label={createText.inQueue(activeJobCount)}
-            className="shrink-0 rounded-full bg-white/25 px-2 py-0.5 text-xs tabular-nums motion-safe:animate-nudge">{activeJobCount}</span>}
+            className="absolute right-1.5 top-1.5 min-w-5 rounded-full bg-white/30 px-1.5 text-center text-[11px] leading-5 font-bold tabular-nums motion-safe:animate-nudge">{activeJobCount}</span>}
         </button>
         </Tip>
-        {!cloud && <PickerPill kind="dialog" look="primary" align="right" label={createText.moreOptions} icon={<ChevronDown size={18} aria-hidden />}>
+        {!cloud && <Tip text={createText.moreOptions} className="flex"><PickerPill kind="dialog" look="primary" align="right" label={createText.moreOptions} icon={<ChevronDown size={18} aria-hidden />}>
           {() => <div className="space-y-4 p-1">
             <Switch checked={forever} onChange={enabled => enabled ? setForever(true) : stopForever()} label={pauseText.forever} hint={pauseText.foreverHint} />
             {forever && <div role="group" aria-label={pauseText.label}>
@@ -3605,15 +3629,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </div>}
             </div>}
           </div>}
-        </PickerPill>}
+        </PickerPill></Tip>}
         </div>
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
-        {block && <div role="status" data-create-reason={block.kind} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
-          {block.kind === 'wait' && <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden />}
-          <span className="min-w-0 flex-1 basis-40">{block.text}</span>
-          {block.action && <SecondaryButton ref={reasonAction} onClick={block.action.run}>{block.action.label}</SecondaryButton>}
-          {block.second && <SecondaryButton onClick={block.second.run}>{block.second.label}</SecondaryButton>}
-        </div>}
       </footer>
       {yue && editorOpen && (
         <MidiEditor

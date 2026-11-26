@@ -3,7 +3,7 @@ import type { Language } from './translations';
 const en = {
   forever: 'Create without stopping',
   foreverShort: 'Without stopping',
-  foreverHint: 'New seeds every time. Changes to the form apply from the next “Create”.',
+  foreverHint: 'A new variant every time. Changes to the form apply from the next “Create”.',
   label: 'Pause',
   none: 'None',
   fixed: 'Exact',
@@ -25,7 +25,7 @@ export const generationPauseStrings: Record<Language, typeof en> = {
   ru: {
     forever: 'Создавать без остановки',
     foreverShort: 'Без остановки',
-    foreverHint: 'Новые сиды каждый раз. Правки формы — со следующего «Создать».',
+    foreverHint: 'Каждый раз новый вариант. Правки формы — со следующего «Создать».',
     label: 'Пауза',
     none: 'Нет',
     fixed: 'Точная',
@@ -44,7 +44,7 @@ export const generationPauseStrings: Record<Language, typeof en> = {
   zh: {
     forever: '不停创作',
     foreverShort: '不停创作',
-    foreverHint: '每次使用新的种子。表单的修改从下一次“创作”起生效。',
+    foreverHint: '每次都是新的版本。表单的修改从下一次“创作”起生效。',
     label: '间隔',
     none: '无',
     fixed: '固定',
@@ -63,7 +63,7 @@ export const generationPauseStrings: Record<Language, typeof en> = {
   ja: {
     forever: '止めずに作成',
     foreverShort: '止めずに作成',
-    foreverHint: '毎回新しいシード。フォームの変更は次の「作成」から反映されます。',
+    foreverHint: '毎回新しいバリエーション。フォームの変更は次の「作成」から反映されます。',
     label: '間隔',
     none: 'なし',
     fixed: '固定',
@@ -82,7 +82,7 @@ export const generationPauseStrings: Record<Language, typeof en> = {
   ko: {
     forever: '멈추지 않고 만들기',
     foreverShort: '멈추지 않고 만들기',
-    foreverHint: '매번 새 시드. 폼 변경은 다음 "만들기"부터 적용됩니다.',
+    foreverHint: '매번 새로운 버전. 폼 변경은 다음 "만들기"부터 적용됩니다.',
     label: '대기',
     none: '없음',
     fixed: '고정',
@@ -101,7 +101,7 @@ export const generationPauseStrings: Record<Language, typeof en> = {
   pt: {
     forever: 'Criar sem parar',
     foreverShort: 'Sem parar',
-    foreverHint: 'Sementes novas de cada vez. As alterações ao formulário valem a partir do próximo «Criar».',
+    foreverHint: 'Uma variante nova de cada vez. As alterações ao formulário valem a partir do próximo «Criar».',
     label: 'Pausa',
     none: 'Nenhuma',
     fixed: 'Exata',

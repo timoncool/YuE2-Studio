@@ -1426,8 +1426,8 @@ function AppContent() {
   // Background work reports its outcome here once, and the toast goes away.
   useEffect(() => {
     const onToast = (event: Event) => {
-      const { message, type } = (event as CustomEvent<{ message: string; type?: ToastType }>).detail;
-      showToast(message, type ?? 'info');
+      const { message, type, action } = (event as CustomEvent<{ message: string; type?: ToastType; action?: { label: string; onClick: () => void } }>).detail;
+      showToast(message, type ?? 'info', action);
     };
     window.addEventListener('yue:toast', onToast);
     return () => window.removeEventListener('yue:toast', onToast);

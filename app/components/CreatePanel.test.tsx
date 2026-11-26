@@ -164,10 +164,10 @@ const buttonNamed = (text: string) => {
   const buttons = [...document.querySelectorAll('button')];
   return buttons.find(button => button.textContent?.trim() === text) ?? buttons.find(button => !button.hasAttribute('aria-haspopup') && button.textContent?.includes(text));
 };
-/** Create shows why it cannot start a song now, under the button. */
-const createHeld = () => Boolean(host.querySelector('[data-create-reason]'));
+/** Create cannot start a song now; a field still to fill is said under the button after the first try. */
+const createHeld = () => Boolean(host.querySelector('button[data-create-block]'));
 /** Create is held by the studio itself (a missing model, a busy engine), not by a field the person still has to fill. */
-const createUnavailable = () => Boolean(host.querySelector('[data-create-reason="system"], [data-create-reason="wait"]'));
+const createUnavailable = () => Boolean(host.querySelector('button[data-create-block="system"], button[data-create-block="wait"]'));
 
 it('opens engine management for the current engine and retains the Create draft', async () => {
   const onOpenEngines = vi.fn();
@@ -2355,9 +2355,12 @@ describe('the Create button', () => {
   it('takes the person to the style when nothing is written and starts nothing', async () => {
     act(() => root.render(panel({})));
     await flush();
+    expect(host.querySelector('[role="alert"]')).toBeNull();
     click(buttonNamed('create')!);
     expect(sent).toHaveLength(0);
-    expect(host.querySelector('[data-create-reason="field"]')?.textContent).toContain('styleOrLyricsRequired');
+    expect(host.querySelector('[data-create-field="style"] ~ [role="alert"], [role="alert"]')?.textContent).toContain('styleOrLyricsRequired');
+    type(field('textarea[data-create-field="style"]')!, 'calm folk');
+    expect([...host.querySelectorAll('[role="alert"]')].some(alert => alert.textContent?.includes('styleOrLyricsRequired'))).toBe(false);
     expect(document.activeElement?.getAttribute('data-create-field')).toBe('style');
   });
 

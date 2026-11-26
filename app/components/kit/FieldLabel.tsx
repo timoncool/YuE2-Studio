@@ -1,4 +1,5 @@
 import React from 'react';
+import { CircleAlert } from 'lucide-react';
 
 export const FIELD_LABEL_TEXT = 'text-[13px] leading-[18px] font-semibold text-zinc-900 dark:text-zinc-100';
 export const FIELD_HINT_TEXT = 'text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400';
@@ -13,4 +14,14 @@ export function FieldLabel({ children, hidden }: { children: React.ReactNode; hi
 /** What a field takes, between its caption and the field. */
 export function FieldHint({ children }: { children: React.ReactNode }) {
   return <span className={FIELD_HINT}>{children}</span>;
+}
+
+/** What is wrong with the field and how to fix it, right under the field; gone as soon as the field is fixed. */
+export function FieldError({ children }: { children: React.ReactNode }) {
+  return (
+    <p role="alert" className="mt-1.5 flex items-start gap-1.5 text-[13px] leading-[18px] font-medium text-rose-600 dark:text-rose-400">
+      <CircleAlert size={14} className="mt-0.5 shrink-0" aria-hidden />
+      <span className="min-w-0">{children}</span>
+    </p>
+  );
 }
