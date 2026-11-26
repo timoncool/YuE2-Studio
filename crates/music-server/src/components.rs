@@ -116,6 +116,37 @@ pub(crate) struct State {
     pub checked_url: Option<&'static str>,
     /// Why the last refresh did not replace it, when it did not.
     pub refresh_error: Option<String>,
+    /// The kind of that failure, for the window's words.
+    pub refresh_problem: Option<RefreshProblem>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(crate) enum RefreshProblem {
+    /// No address answered: offline, refused, timed out.
+    Unreachable,
+    /// Every address answered that there is no catalogue there yet.
+    NotFound,
+    /// A catalogue came but was not taken: bad signature, older than the one in use, not saved.
+    Rejected,
+}
+
+fn problem_of(error: &anyhow::Error) -> RefreshProblem {
+    match error.chain().find_map(|cause| cause.downcast_ref::<reqwest::Error>()) {
+        Some(http) if http.status() == Some(reqwest::StatusCode::NOT_FOUND) => RefreshProblem::NotFound,
+        Some(_) => RefreshProblem::Unreachable,
+        None => RefreshProblem::Rejected,
+    }
+}
+
+fn worst(problems: &[RefreshProblem]) -> RefreshProblem {
+    if problems.iter().all(|problem| *problem == RefreshProblem::NotFound) {
+        RefreshProblem::NotFound
+    } else if problems.contains(&RefreshProblem::Unreachable) {
+        RefreshProblem::Unreachable
+    } else {
+        RefreshProblem::Rejected
+    }
 }
 
 struct Loaded {
@@ -136,7 +167,7 @@ impl Loaded {
 static CHECKED: Mutex<Option<(i64, &'static str)>> = Mutex::new(None);
 
 static CURRENT: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
-static REFRESH_ERROR: Mutex<Option<String>> = Mutex::new(None);
+static REFRESH_ERROR: Mutex<Option<(RefreshProblem, String)>> = Mutex::new(None);
 
 fn leak(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
@@ -408,6 +439,7 @@ pub(crate) fn sequence() -> u64 {
 pub(crate) fn state() -> State {
     let loaded = current();
     let checked = *CHECKED.lock().expect("component check");
+    let refresh = REFRESH_ERROR.lock().expect("component refresh error").clone();
     State {
         sequence: loaded.catalogue.sequence,
         published: loaded.catalogue.published.clone(),
@@ -418,7 +450,8 @@ pub(crate) fn state() -> State {
         skipped: loaded.catalogue.skipped.clone(),
         checked_at: checked.map(|(at, _)| at),
         checked_url: checked.map(|(_, url)| url),
-        refresh_error: REFRESH_ERROR.lock().expect("component refresh error").clone(),
+        refresh_error: refresh.as_ref().map(|(_, text)| text.clone()),
+        refresh_problem: refresh.map(|(problem, _)| problem),
     }
 }
 
@@ -445,7 +478,7 @@ pub(crate) fn load_downloaded() {
         Ok(_) => {}
         Err(error) => {
             crate::studio_log!("The downloaded component catalogue was rejected: {error:#}");
-            *REFRESH_ERROR.lock().expect("component refresh error") = Some(format!("{error:#}"));
+            *REFRESH_ERROR.lock().expect("component refresh error") = Some((RefreshProblem::Rejected, format!("{error:#}")));
         }
     }
 }
@@ -461,6 +494,7 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
         anyhow::Ok(bytes)
     };
     let mut failures = Vec::new();
+    let mut problems = Vec::new();
     let mut found = None;
     for url in URLS {
         let read = async {
@@ -474,16 +508,24 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
                 found = Some((*url, read));
                 break;
             }
-            Ok(Err(error)) => failures.push(format!("{url}: {error:#}")),
-            Err(_) => failures.push(format!("{url}: no answer in {} s", REFRESH_TIMEOUT.as_secs())),
+            Ok(Err(error)) => {
+                problems.push(problem_of(&error));
+                failures.push(format!("{url}: {error:#}"));
+            }
+            Err(_) => {
+                problems.push(RefreshProblem::Unreachable);
+                failures.push(format!("{url}: no answer in {} s", REFRESH_TIMEOUT.as_secs()));
+            }
         }
     }
+    let mut problem = if found.is_none() { worst(&problems) } else { RefreshProblem::Rejected };
     let result = match found {
         None => Err(anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; "))),
         Some((url, (json, signature, catalogue))) => {
             *CHECKED.lock().expect("component check") = Some((chrono::Utc::now().timestamp(), url));
             let accepted = current().catalogue.sequence;
             if catalogue.sequence < accepted {
+                problem = RefreshProblem::NotFound;
                 Err(anyhow::anyhow!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence))
             } else if catalogue.sequence == accepted {
                 Ok(())
@@ -500,11 +542,14 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
                     Ok(())
                 })();
                 install(catalogue, "downloaded");
-                saved.context("the newer component catalogue is in use until the studio closes, but was not saved")
+                if let Err(error) = saved {
+                    crate::studio_log!("[ERROR] the newer component catalogue is in use until the studio closes, but was not saved: {error:#}");
+                }
+                Ok(())
             }
         }
     };
-    *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| format!("{error:#}"));
+    *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| (problem, format!("{error:#}")));
     result.map(|()| state())
 }
 
@@ -550,6 +595,23 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_refresh_failure_is_named_by_its_kind() {
+        use RefreshProblem::*;
+        assert_eq!(worst(&[NotFound, NotFound]), NotFound);
+        assert_eq!(worst(&[NotFound, Unreachable]), Unreachable);
+        assert_eq!(worst(&[Rejected, NotFound]), Rejected);
+        assert_eq!(worst(&[Rejected, Unreachable]), Unreachable);
+        assert_eq!(problem_of(&anyhow::anyhow!("bad signature")), Rejected);
+        let answered = |status: u16| {
+            let response = axum::http::Response::builder().status(status).body(String::new()).unwrap();
+            anyhow::Error::from(reqwest::Response::from(response).error_for_status().unwrap_err())
+        };
+        assert_eq!(problem_of(&answered(404)), NotFound);
+        assert_eq!(problem_of(&answered(500)), Unreachable);
+        assert_eq!(problem_of(&answered(403)), Unreachable);
+    }
 
     #[test]
     fn the_built_in_catalogue_verifies_and_leaves_nothing_out() {
