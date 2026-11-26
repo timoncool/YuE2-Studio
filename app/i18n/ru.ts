@@ -1306,7 +1306,6 @@ export const ru = {
     pickerFileKindsBackground: 'Нужна картинка PNG, JPEG или WebP либо видео MP4 или WebM.',
     pickerSearchPlaceholder: 'Поиск по Wikimedia Commons, лучше по-английски: night city',
     pickerSuggested: 'Под этот трек',
-    pickerSearchFailed: 'Поиск не удался: {reason}',
     pickerCommonsPhotos: 'Фото без авторских ограничений (CC0) с Wikimedia Commons.',
     pickerCommonsVideos: 'Ролики без авторских ограничений (CC0 или общественное достояние) с Wikimedia Commons.',
     pickerMore: 'Ещё',

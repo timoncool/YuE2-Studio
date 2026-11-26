@@ -11,9 +11,8 @@ import { TrainingPanel } from './TrainingPanel';
 import { CatalogCard as KitCatalogCard } from './kit/Catalog';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { WorkProgress } from './WorkProgress';
-import { ErrorNote } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
-import { failureStrings, type FailureKey } from '../i18n/failures';
 import {
   AdapterSlot,
   AdapterState,
@@ -288,9 +287,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
   const { t } = useStrings();
   const { language } = useI18n();
   const [query, setQuery] = useState('');
-  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
-  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
-    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
+  const [error, setError] = useState<Failure | null>(null);
   const [repos, setRepos] = useState<HubRepo[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState<HubListing | null>(null);
@@ -306,7 +303,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
       setOpen(listing);
       setPicked(file && listing.files.some(entry => entry.path === file && !entry.installed) ? [file] : []);
     } catch (problem) {
-      setError(problem, 'hubOpen');
+      setError(failureOf('hubOpen', problem));
     } finally {
       setOpening(null);
     }
@@ -322,7 +319,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
     try {
       setRepos(await searchHub(text));
     } catch (problem) {
-      setError(problem, 'hubSearch');
+      setError(failureOf('hubSearch', problem));
     } finally {
       setSearching(false);
     }
@@ -345,7 +342,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
       setPicked([]);
       onStarted();
     } catch (problem) {
-      setError(problem, 'loraDownload');
+      setError(failureOf('loraDownload', problem));
     } finally {
       setStarting(false);
     }
@@ -363,7 +360,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
           </button>
         )}
       </form>
-      {error && <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />}
+      {error && <FailureNote failure={error} onClose={() => setError(null)} />}
       {searching && <p className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />{t('adaptersHubSearching')}</p>}
       {repos && !searching && repos.length === 0 && !open && <p className="text-sm text-zinc-500">{t('adaptersHubEmpty')}</p>}
       <div className="space-y-3">
@@ -449,9 +446,7 @@ export function AdaptersPage(): React.ReactElement {
   const { t, tt, language } = useStrings();
   const [state, setState] = useState<AdapterState | null>(null);
   const [tab, setTab] = useState<Tab>('installed');
-  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
-  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
-    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
+  const [error, setError] = useState<Failure | null>(null);
   const [importName, setImportName] = useState('');
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<InstalledAdapter | null>(null);
@@ -469,7 +464,7 @@ export function AdaptersPage(): React.ReactElement {
   useEffect(() => {
     let first = true;
     return poll(
-      () => refresh().catch(problem => { if (first) setError(problem, 'loraLoad'); }).finally(() => { first = false; }),
+      () => refresh().catch(problem => { if (first) setError(failureOf('loraLoad', problem)); }).finally(() => { first = false; }),
       downloading ? 1000 : 5000,
     );
   }, [refresh, downloading]);
@@ -511,7 +506,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem, 'loraImport');
+      setError(failureOf('loraImport', problem));
     } finally {
       setImporting(false);
     }
@@ -529,7 +524,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem, 'loraImport');
+      setError(failureOf('loraImport', problem));
     } finally {
       setImporting(false);
       if (filePicker.current) filePicker.current.value = '';
@@ -545,7 +540,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem, 'loraDelete');
+      setError(failureOf('loraDelete', problem));
     }
   };
 
@@ -581,7 +576,7 @@ export function AdaptersPage(): React.ReactElement {
       setSelected([]);
       await refresh();
     } catch (problem) {
-      setError(problem, 'loraDownload');
+      setError(failureOf('loraDownload', problem));
     } finally {
       setStarting(false);
     }
@@ -619,7 +614,7 @@ export function AdaptersPage(): React.ReactElement {
           </div>
         )}
         {download?.done && download.error && download.error !== 'cancelled' && (
-          <ErrorNote text={failureStrings[language].loraDownload} detail={download.error} />
+          <FailureNote failure={{ key: 'loraDownload', detail: download.error }} />
         )}
 
         {tab === 'installed' && (
@@ -672,7 +667,7 @@ export function AdaptersPage(): React.ReactElement {
                     window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
                     void refresh();
                   }}
-                  onError={message => setError(message, 'loraSave')}
+                  onError={message => setError(failureOf('loraSave', message))}
                 />
               ))}
             </div>
@@ -737,7 +732,7 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'hub' && <HubPanel current={current} downloading={downloading} onStarted={() => void refresh()} />}
 
-        {error && <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />}
+        {error && <FailureNote failure={error} onClose={() => setError(null)} />}
       </div>
 
       <ConfirmDialog

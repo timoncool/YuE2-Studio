@@ -1302,7 +1302,6 @@ export const zh = {
     pickerFileKindsBackground: '请选择 PNG、JPEG、WebP 图片或 MP4、WebM 视频。',
     pickerSearchPlaceholder: '搜索 Wikimedia Commons（建议用英文）：night city',
     pickerSuggested: '适合此曲',
-    pickerSearchFailed: '搜索失败：{reason}',
     pickerCommonsPhotos: '来自 Wikimedia Commons 的无版权限制（CC0）照片。',
     pickerCommonsVideos: '来自 Wikimedia Commons 的无版权限制（CC0 或公有领域）视频。',
     pickerMore: '更多',

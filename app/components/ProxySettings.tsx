@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
-import { AlertTriangle, Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
+import { Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 
 /**
  * The proxy for everything the studio fetches from the internet.
@@ -48,7 +49,7 @@ export const ProxySettings: React.FC = () => {
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -60,9 +61,9 @@ export const ProxySettings: React.FC = () => {
         setAddress(body.address ?? '');
         setHuggingfaceMirror(body.huggingface_mirror === true);
         // a saved address the studio cannot read: requests go straight out until it is fixed here
-        if (body.problem) setError(body.problem);
+        if (body.problem) setError(failureOf('proxyRead', body.problem));
       })
-      .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch(reason => setError(failureOf('proxyRead', reason)));
   }, []);
 
   const form = (): Settings => ({ mode, kind, address: address.trim() || null, huggingface_mirror: huggingfaceMirror });
@@ -86,7 +87,7 @@ export const ProxySettings: React.FC = () => {
     try {
       setProbe(await send('/v1/network/proxy/test', 'POST'));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('proxyTest', reason));
     } finally {
       setBusy(null);
     }
@@ -100,7 +101,7 @@ export const ProxySettings: React.FC = () => {
       await send('/v1/network/proxy', 'PUT');
       setSaved(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('proxySave', reason));
     } finally {
       setBusy(null);
     }
@@ -231,9 +232,7 @@ export const ProxySettings: React.FC = () => {
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-3 flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-          <AlertTriangle size={14} className="shrink-0" /> {error}
-        </p>
+        <div className="mt-3"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>
       )}
       <p className="mt-3 text-[11px] leading-4 text-zinc-500">{t('proxyWindowNote')}</p>
     </section>

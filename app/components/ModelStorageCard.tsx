@@ -4,9 +4,9 @@ import { FolderCog, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
-import { ErrorNote } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
-import { failureStrings, type FailureKey } from '../i18n/failures';
+import type { FailureKey } from '../i18n/failures';
 
 interface FolderUse { name: string; bytes: number; elsewhere: boolean }
 interface Storage {
@@ -53,7 +53,7 @@ export const ModelStorageCard: React.FC = () => {
   const [storage, setStorage] = useState<Storage | null>(null);
   const [move, setMove] = useState<Move | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [error, setError] = useState<{ key: FailureKey; detail: string } | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [asking, setAsking] = useState(false);
 
   const load = useCallback(async () => {
@@ -78,7 +78,7 @@ export const ModelStorageCard: React.FC = () => {
     try {
       await work();
     } catch (reason) {
-      setError({ key, detail: reason instanceof Error ? reason.message : String(reason) });
+      setError(failureOf(key, reason));
     }
   };
 
@@ -167,9 +167,9 @@ export const ModelStorageCard: React.FC = () => {
       {!running && stayed.map(folder => (
         <div key={folder.name} className="mt-1 break-words"><Notice variant="plain" role={null} text={t('storageStayed').replace('{folder}', folderName(folder.name)).replace('{error}', folder.error ?? '')} /></div>
       ))}
-      {!running && move?.error && <div className="mt-1"><ErrorNote text={failureStrings[language].storageMove} detail={move.error} /></div>}
-      {!running && move?.engine_error && <div className="mt-1"><ErrorNote text={failureStrings[language].storageRestart} detail={move.engine_error} /></div>}
-      {error && <div className="mt-2"><ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} /></div>}
+      {!running && move?.error && <div className="mt-1"><FailureNote failure={{ key: 'storageMove', detail: move.error }} /></div>}
+      {!running && move?.engine_error && <div className="mt-1"><FailureNote failure={{ key: 'storageRestart', detail: move.engine_error }} /></div>}
+      {error && <div className="mt-2"><FailureNote failure={error} onClose={() => setError(null)} /></div>}
     </section>
   );
 };

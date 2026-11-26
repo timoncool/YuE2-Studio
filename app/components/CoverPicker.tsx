@@ -1,12 +1,14 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
-import { AlertTriangle, Image as ImageIcon, Loader2, Palette, RefreshCw, Search, Sparkles, Upload, Video } from 'lucide-react';
+import { Image as ImageIcon, Loader2, Palette, RefreshCw, Search, Sparkles, Upload, Video } from 'lucide-react';
 import type { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { COVER_PATTERNS, type CoverPattern, patternArt } from '../services/coverArt';
 import { coverSeed } from '../services/songStems';
 import { readJson } from '../services/studioQueries';
 import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import Combobox from './kit/Combobox';
 
 /**
@@ -78,7 +80,6 @@ const defaultPrompt = (song: Song, forBackground: boolean) =>
     ? `Wide background artwork for a music video of a track titled "${song.title}". Style: ${song.style || 'contemporary'}. No text, no lettering, 16:9 composition.`
     : `Album cover artwork for a track titled "${song.title}". Style: ${song.style || 'contemporary'}. No text, no lettering, square composition.`;
 
-const reasonOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
 
 const readFile = (file: File) =>
   new Promise<string>((resolve, reject) => {
@@ -91,26 +92,28 @@ const readFile = (file: File) =>
 export const CoverPicker: React.FC<CoverPickerProps> = ({ song, choice, onChoice, forBackground = false, startOn = 'photo' }) => {
   const { t } = useI18n();
   const [tab, setTab] = useState<Tab>(forBackground ? startOn : 'photo');
-  const [fileError, setFileError] = useState<string | null>(null);
+  const [fileError, setFileError] = useState<Failure | null>(null);
+  const [wrongKind, setWrongKind] = useState(false);
   const fileInput = useRef<HTMLInputElement | null>(null);
 
   const pickFile = useCallback(async (file: File) => {
     setFileError(null);
+    setWrongKind(false);
     if (forBackground && VIDEO_TYPES.includes(file.type)) {
       onChoice({ kind: 'video', url: URL.createObjectURL(file), clip: null });
       return;
     }
     if (!IMAGE_TYPES.includes(file.type)) {
-      setFileError(forBackground ? t('pickerFileKindsBackground') : t('pickerFileKinds'));
+      setWrongKind(true);
       return;
     }
     try {
       const url = await readFile(file);
       onChoice({ kind: 'image', url, mediaType: file.type, base64: url.slice(url.indexOf(',') + 1) });
     } catch (reason) {
-      setFileError(reasonOf(reason));
+      setFileError(failureOf('coverFile', reason));
     }
-  }, [forBackground, onChoice, t]);
+  }, [forBackground, onChoice]);
 
   const tabs: { id: Tab; label: string; icon: React.ReactNode }[] = [
     { id: 'photo', label: t('pickerTabPhoto'), icon: <ImageIcon size={13} /> },
@@ -158,16 +161,12 @@ export const CoverPicker: React.FC<CoverPickerProps> = ({ song, choice, onChoice
       {tab === 'pattern' && <PatternChoice song={song} choice={choice} onChoice={onChoice} forBackground={forBackground} />}
       {tab === 'ai' && <AiDrawing song={song} onChoice={onChoice} forBackground={forBackground} />}
 
-      {fileError && <Problem text={fileError} />}
+      {wrongKind && <Notice text={forBackground ? t('pickerFileKindsBackground') : t('pickerFileKinds')} />}
+      {fileError && <FailureNote compact failure={fileError} onClose={() => setFileError(null)} />}
     </div>
   );
 };
 
-const Problem: React.FC<{ text: string }> = ({ text }) => (
-  <p role="alert" className="flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-    <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {text}
-  </p>
-);
 
 interface Found {
   query: string;
@@ -190,7 +189,7 @@ const CommonsSearch: React.FC<{
   const [query, setQuery] = useState('');
   const [found, setFound] = useState<Found | null>(null);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   // once the user has looked for something, the suggestion no longer takes the box
   const asked = useRef(false);
 
@@ -207,7 +206,7 @@ const CommonsSearch: React.FC<{
         ? { query: q, total: body.total ?? 0, photos: [...shown.photos, ...(body.photos ?? [])], videos: [...shown.videos, ...(body.videos ?? [])] }
         : { query: q, total: body.total ?? 0, photos: body.photos ?? [], videos: body.videos ?? [] }));
     } catch (reason) {
-      setProblem(reasonOf(reason));
+      setProblem(failureOf('mediaSearch', reason));
     } finally {
       setBusy(false);
     }
@@ -225,7 +224,7 @@ const CommonsSearch: React.FC<{
           void search(suggested[0]);
         }
       })
-      .catch(reason => { if (current) setProblem(reasonOf(reason)); });
+      .catch(reason => { if (current) setProblem(failureOf('mediaSearch', reason)); });
     return () => { current = false; };
   }, [search, style]);
 
@@ -268,7 +267,7 @@ const CommonsSearch: React.FC<{
         </div>
       )}
 
-      {problem && <Problem text={t('pickerSearchFailed').replace('{reason}', () => problem)} />}
+      {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
 
       {busy && !found ? (
         <div className="flex h-32 items-center justify-center"><Loader2 size={24} className="animate-spin text-pink-500" /></div>
@@ -385,7 +384,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
   const [templateText, setTemplateText] = useState('');
   const [editingTemplate, setEditingTemplate] = useState(false);
   const [busy, setBusy] = useState(false);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -415,7 +414,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
           setTemplateText(start.template);
         }
       })
-      .catch(reason => { if (current) setProblem(reasonOf(reason)); });
+      .catch(reason => { if (current) setProblem(failureOf('settingsRead', reason)); });
     return () => { current = false; };
   }, [forBackground]);
 
@@ -434,7 +433,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
           if (!response.ok) throw new Error(body?.error || `the template answered ${response.status}`);
           if (typeof body?.prompt === 'string') setPrompt(body.prompt);
         })
-        .catch(reason => setProblem(reasonOf(reason)));
+        .catch(reason => setProblem(failureOf('coverTemplate', reason)));
     }, 250);
     return () => window.clearTimeout(timer);
   }, [templateText, song.id]);
@@ -452,7 +451,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
         throw new Error(body?.error || `saving the templates answered ${response.status}`);
       }
     } catch (reason) {
-      setProblem(reasonOf(reason));
+      setProblem(failureOf('coverTemplatesSave', reason));
     }
   }, []);
 
@@ -475,7 +474,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
       const mediaType = typeof image.media_type === 'string' ? image.media_type : 'image/png';
       onChoice({ kind: 'image', base64: image.b64_json, mediaType, url: `data:${mediaType};base64,${image.b64_json}` });
     } catch (reason) {
-      setProblem(reasonOf(reason));
+      setProblem(failureOf('coverGenerate', reason));
     } finally {
       setBusy(false);
     }
@@ -485,16 +484,10 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
     <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
       <label className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{t('generateWithOpenRouter')}</label>
       {keyConfigured === false && (
-        <p className="mt-2 flex items-start gap-2 text-xs text-amber-600 dark:text-amber-300">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-          {t('coverKeyRequired')}
-        </p>
+        <div className="mt-2"><Notice variant="plain" role={null} text={t('coverKeyRequired')} /></div>
       )}
       {keyConfigured === true && models.length === 0 && (
-        <p className="mt-2 flex items-start gap-2 text-xs text-amber-600 dark:text-amber-300">
-          <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-          {t('catalogNoImageModel')}
-        </p>
+        <div className="mt-2"><Notice variant="plain" role={null} text={t('catalogNoImageModel')} /></div>
       )}
       <Combobox label={t('generateWithOpenRouter')} value={modelId} onChange={setModelId} disabled={models.length === 0} className="mt-2" inputClassName={CONTROL}
         options={[...(models.length === 0 ? [{ value: '', label: t('noImageModel') }] : []), ...models.map(model => ({ value: model.id, label: model.name }))]} />
@@ -595,7 +588,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
       >
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {t('generate')}
       </button>
-      {problem && <div className="mt-2"><Problem text={problem} /></div>}
+      {problem && <div className="mt-2"><FailureNote compact failure={problem} onClose={() => setProblem(null)} /></div>}
     </div>
   );
 };

@@ -4,9 +4,9 @@ import { ExternalLink, FolderOpen, Loader2, Play, RotateCw, Square, Trash2 } fro
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
 import { Select } from './kit/Select';
-import { ErrorNote } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
-import { failureStrings, type FailureKey } from '../i18n/failures';
+import type { FailureKey } from '../i18n/failures';
 
 export type CommunityModel = {
   id: string;
@@ -56,16 +56,14 @@ export const OwnModelPanel: React.FC = () => {
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<OwnModelStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
-  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
-    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
+  const [error, setError] = useState<Failure | null>(null);
 
   const load = useCallback(async () => {
     try {
       setStatus(await answer(await fetch('/setup/own-model')));
       setError(null);
     } catch (reason) {
-      setError(reason, 'ownModels');
+      setError(failureOf('ownModels', reason));
     }
   }, []);
 
@@ -91,7 +89,7 @@ export const OwnModelPanel: React.FC = () => {
       })));
       setError(null);
     } catch (reason) {
-      setError(reason, key);
+      setError(failureOf(key, reason));
     } finally {
       setBusy(false);
     }
@@ -112,16 +110,16 @@ export const OwnModelPanel: React.FC = () => {
       await fetch('/setup/own-model/cancel', { method: 'POST' });
       await load();
     } catch (reason) {
-      setError(reason, 'componentCancel');
+      setError(failureOf('componentCancel', reason));
     }
   };
 
   const reveal = async () => {
     try {
       const response = await fetch('/setup/own-model/reveal', { method: 'POST' });
-      if (!response.ok) setError((await response.json().catch(() => null) as { error?: string } | null)?.error || `${response.status} ${response.statusText}`, 'folderOpen');
+      if (!response.ok) setError(failureOf('folderOpen', (await response.json().catch(() => null) as { error?: string } | null)?.error || `${response.status} ${response.statusText}`));
     } catch (reason) {
-      setError(reason, 'folderOpen');
+      setError(failureOf('folderOpen', reason));
     }
   };
 
@@ -168,7 +166,7 @@ export const OwnModelPanel: React.FC = () => {
           </button>
         </div>
       )}
-      {status?.download?.error && !downloading && <div className="mt-1"><ErrorNote text={failureStrings[language].modelDownload} detail={status.download.error} /></div>}
+      {status?.download?.error && !downloading && <div className="mt-1"><FailureNote failure={{ key: 'modelDownload', detail: status.download.error }} /></div>}
       {!downloading && unfinished.map(({ model, file }) => (
         <div key={file.file} className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
           <span className="min-w-0 flex-1">
@@ -229,7 +227,7 @@ export const OwnModelPanel: React.FC = () => {
           </a>
         )}
       </div>
-      {error && <div className="mt-2"><ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} /></div>}
+      {error && <div className="mt-2"><FailureNote failure={error} onClose={() => setError(null)} /></div>}
     </div>
   );
 };

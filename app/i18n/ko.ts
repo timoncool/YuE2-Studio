@@ -1302,7 +1302,6 @@ export const ko = {
     pickerFileKindsBackground: 'PNG, JPEG, WebP 이미지나 MP4, WebM 동영상을 선택하세요.',
     pickerSearchPlaceholder: 'Wikimedia Commons 검색 (영어 권장): night city',
     pickerSuggested: '이 트랙에 맞게',
-    pickerSearchFailed: '검색에 실패했습니다: {reason}',
     pickerCommonsPhotos: 'Wikimedia Commons의 저작권 없는(CC0) 사진.',
     pickerCommonsVideos: 'Wikimedia Commons의 저작권 없는(CC0 또는 퍼블릭 도메인) 영상.',
     pickerMore: '더 보기',

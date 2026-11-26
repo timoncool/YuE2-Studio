@@ -1300,7 +1300,6 @@ export const ja = {
     pickerFileKindsBackground: 'PNG・JPEG・WebP の画像か、MP4・WebM の動画を選んでください。',
     pickerSearchPlaceholder: 'Wikimedia Commons を検索（英語推奨）: night city',
     pickerSuggested: 'この曲向け',
-    pickerSearchFailed: '検索に失敗しました: {reason}',
     pickerCommonsPhotos: 'Wikimedia Commons の著作権フリー（CC0）の写真。',
     pickerCommonsVideos: 'Wikimedia Commons の著作権フリー（CC0 またはパブリックドメイン）の動画。',
     pickerMore: 'もっと見る',

@@ -8,9 +8,8 @@ import { poll } from '../services/poll';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { engineCardText } from '../i18n/engineCards';
 import { Select } from './kit/Select';
-import { ErrorNote } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
-import { failureStrings, type FailureKey } from '../i18n/failures';
 
 /**
  * Launch options for the local engine.
@@ -149,9 +148,7 @@ export const EngineSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string | null } | null>(null);
-  const setError = (reason: unknown, key?: FailureKey) => setErrorNote(reason === null || !key ? null
-    : { key, detail: reason instanceof Error ? reason.message : reason ? String(reason) : null });
+  const [error, setError] = useState<Failure | null>(null);
 
   // The native file picker belongs to the studio process: this window is a
   // browser and cannot open one. Nothing is changed until the user saves,
@@ -167,7 +164,7 @@ export const EngineSettings: React.FC = () => {
         setOptions(current => ({ ...current, engine_bin: body.path }));
       }
     } catch (reason) {
-      setError(reason, 'enginePicker');
+      setError(failureOf('enginePicker', reason));
     } finally {
       setPicking(false);
     }
@@ -195,7 +192,7 @@ export const EngineSettings: React.FC = () => {
         engine_starting: body.engine_starting === true,
       });
     } catch (reason) {
-      setError(reason, 'engineOptions');
+      setError(failureOf('engineOptions', reason));
     }
   }, []);
 
@@ -217,7 +214,7 @@ export const EngineSettings: React.FC = () => {
       const status = await fetch('/engine/hip');
       if (status.ok) setHip(await status.json());
     } catch (reason) {
-      setError(reason, 'hipControl');
+      setError(failureOf('hipControl', reason));
     }
   };
   const dirty = JSON.stringify(options) !== JSON.stringify(saved);
@@ -235,7 +232,7 @@ export const EngineSettings: React.FC = () => {
       setNotice(body?.engine_restarted ? t('engineOptionsSavedRestarted') : t('engineOptionsSavedLater'));
       void load();
     } catch (reason) {
-      setError(reason, 'engineFitted');
+      setError(failureOf('engineFitted', reason));
     } finally {
       setBusy(false);
     }
@@ -260,7 +257,7 @@ export const EngineSettings: React.FC = () => {
       // The restart, or the lack of one, changed which engine is running.
       void load();
     } catch (reason) {
-      setError(reason, 'engineSave');
+      setError(failureOf('engineSave', reason));
     } finally {
       setBusy(false);
     }
@@ -290,7 +287,7 @@ export const EngineSettings: React.FC = () => {
       setNotice(t('engineRestarted'));
       void load();
     } catch (reason) {
-      setError(reason, 'engineRestart');
+      setError(failureOf('engineRestart', reason));
     } finally {
       setBusy(false);
     }
@@ -352,7 +349,7 @@ export const EngineSettings: React.FC = () => {
           <div className="mt-2 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             <div>{[hip.gfx, hip.driver].filter(Boolean).join(' · ')}</div>
             {hip.reason && <p role="status">{hip.reason}</p>}
-            {hip.download?.error && <ErrorNote text={failureStrings[language].hipDownload} detail={hip.download.error} action={{ label: tt('hipInstall'), run: () => void controlHip('POST') }} />}
+            {hip.download?.error && <FailureNote failure={{ key: 'hipDownload', detail: hip.download.error }} action={{ label: tt('hipInstall'), run: () => void controlHip('POST') }} />}
             {hip.installing ? (
               <div>
                 <span role="status">{tt('hipInstalling')}</span>
@@ -601,7 +598,7 @@ export const EngineSettings: React.FC = () => {
         </p>
       )}
       {error && (
-        <ErrorNote compact text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />
+        <FailureNote compact failure={error} onClose={() => setError(null)} />
       )}
     </div>
   );

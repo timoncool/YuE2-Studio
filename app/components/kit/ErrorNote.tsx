@@ -2,12 +2,25 @@ import React, { useState, type ReactNode } from 'react';
 import { Bug, Check, CircleAlert, Copy, Stethoscope, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { errorNoteStrings } from '../../i18n/errorNote';
+import { failureStrings, type FailureKey } from '../../i18n/failures';
 import { useSetupStatus } from '../../services/studioQueries';
 import type { ReportFacts } from '../../services/issueReport';
 import { ProblemReportDialog } from '../ProblemReportDialog';
 import { SecondaryButton } from './Buttons';
 
 export type NoteAction = { label: string; run: () => void };
+
+/** A failed action: which one (its title comes from the window's language when shown) and the raw reason. */
+export type Failure = { key: FailureKey; detail: string | null };
+
+export const failureOf = (key: FailureKey, reason: unknown): Failure =>
+  ({ key, detail: reason instanceof Error ? reason.message : reason == null ? null : String(reason) });
+
+/** The error note of a failed action, titled in the window's language. */
+export function FailureNote({ failure, ...rest }: { failure: Failure; hint?: ReactNode; action?: NoteAction; compact?: boolean; onClose?: () => void }) {
+  const { language } = useI18n();
+  return <ErrorNote text={failureStrings[language as keyof typeof failureStrings][failure.key]} detail={failure.detail} {...rest} />;
+}
 
 /** An operation that failed and stays until it is closed: what did not work in the window's words, what to do (an
  * `action` such as Retry, or a `hint`), and the raw text behind a Details toggle to copy into a report. The full note

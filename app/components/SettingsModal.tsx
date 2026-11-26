@@ -6,6 +6,8 @@ import { useI18n } from '../context/I18nContext';
 import { LANGUAGE_NAMES, type Language } from '../i18n/translations';
 import { ProviderSettings } from './ProviderSettings';
 import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { EngineSettings } from './EngineSettings';
 import { EnginesAndUpdates } from './EnginesAndUpdates';
 import { engineCardText } from '../i18n/engineCards';
@@ -309,7 +311,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
 const UiScaleSetting: React.FC = () => {
   const { t } = useI18n();
   const [scale, setScale] = React.useState(storedUiScale);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     const onScale = (event: Event) => setScale((event as CustomEvent<number>).detail);
     window.addEventListener(UI_SCALE_EVENT, onScale);
@@ -318,7 +320,7 @@ const UiScaleSetting: React.FC = () => {
   const change = (next: number) => {
     setError(null);
     setScale(next);
-    setUiScale(next).catch((problem) => setError(problem instanceof Error ? problem.message : String(problem)));
+    setUiScale(next).catch((problem) => setError(failureOf('uiScale', problem)));
   };
   return (
     <div className="space-y-2">
@@ -337,7 +339,7 @@ const UiScaleSetting: React.FC = () => {
         className="w-full accent-pink-500"
       />
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('uiScaleHint')}</p>
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };
@@ -373,18 +375,18 @@ const CloseToTraySetting: React.FC = () => {
   const { t } = useI18n();
   const invoke = (window as unknown as { __TAURI__?: { core?: { invoke?: ShellInvoke } } }).__TAURI__?.core?.invoke;
   const [enabled, setEnabled] = React.useState<boolean | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     invoke?.('close_to_tray')
       .then((saved) => setEnabled(saved === true))
-      .catch((reason: unknown) => setError(String(reason)));
+      .catch((reason: unknown) => setError(failureOf('closeToTray', reason)));
   }, [invoke]);
   if (!invoke) return null;
   const change = (next: boolean) => {
     setError(null);
     invoke('set_close_to_tray', { enabled: next })
       .then((saved) => setEnabled(saved === true))
-      .catch((reason: unknown) => setError(String(reason)));
+      .catch((reason: unknown) => setError(failureOf('closeToTray', reason)));
   };
   return (
     <div className="space-y-2">
@@ -393,7 +395,7 @@ const CloseToTraySetting: React.FC = () => {
         {t('shellCloseToTray')}
       </label>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('shellCloseToTrayHint')}</p>
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };
@@ -413,7 +415,7 @@ interface NetworkStatus {
 const NetworkAccessSetting: React.FC = () => {
   const { t } = useI18n();
   const [status, setStatus] = React.useState<NetworkStatus | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     void fetch('/v1/network').then(response => (response.ok ? response.json() : null)).then(setStatus).catch(() => undefined);
   }, []);
@@ -425,7 +427,7 @@ const NetworkAccessSetting: React.FC = () => {
       if (!response.ok) throw new Error(answer?.error || `HTTP ${response.status}`);
       setStatus(answer);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('networkAccess', reason));
     }
   };
   // the key comes only to the studio's own computer, where the setting is changed
@@ -439,7 +441,7 @@ const NetworkAccessSetting: React.FC = () => {
         {t('networkAccess')}
       </label>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('networkAccessHint')}</p>
-      {restart && <p className="text-xs text-amber-600 dark:text-amber-300">{t('networkAccessRestart')}</p>}
+      {restart && <Notice variant="plain" role={null} text={t('networkAccessRestart')} />}
       {status.enabled && status.key && (
         <div className="space-y-1.5 rounded-lg border border-zinc-200 p-2 text-xs dark:border-white/10">
           <div className="flex items-center gap-2">
@@ -456,7 +458,7 @@ const NetworkAccessSetting: React.FC = () => {
           <p className="text-zinc-500">{t('networkAccessInternet')}</p>
         </div>
       )}
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };

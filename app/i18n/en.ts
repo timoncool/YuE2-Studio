@@ -1296,7 +1296,6 @@ export const en = {
     pickerFileKindsBackground: 'Use a PNG, JPEG or WebP image, or an MP4 or WebM video.',
     pickerSearchPlaceholder: 'Search Wikimedia Commons, e.g. night city',
     pickerSuggested: 'For this track',
-    pickerSearchFailed: 'The search failed: {reason}',
     pickerCommonsPhotos: 'Photographs free of copyright (CC0) from Wikimedia Commons.',
     pickerCommonsVideos: 'Clips free of copyright (CC0 or public domain) from Wikimedia Commons.',
     pickerMore: 'More',

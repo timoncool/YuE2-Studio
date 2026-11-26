@@ -1193,7 +1193,6 @@ export const pt = {
     pickerFileKindsBackground: 'Usar uma imagem PNG, JPEG ou WebP, ou um vídeo MP4 ou WebM.',
     pickerSearchPlaceholder: 'Pesquisar no Wikimedia Commons, ex.: cidade à noite',
     pickerSuggested: 'Para esta faixa',
-    pickerSearchFailed: 'A pesquisa falhou: {reason}',
     pickerCommonsPhotos: 'Fotografias livres de direitos (CC0) do Wikimedia Commons.',
     pickerCommonsVideos: 'Vídeos livres de direitos (CC0 ou domínio público) do Wikimedia Commons.',
     pickerMore: 'Mais',

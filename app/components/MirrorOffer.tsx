@@ -2,9 +2,8 @@ import React, { useEffect, useState } from 'react';
 import { Check } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { SELF_READ } from '../services/studioQueries';
-import { ErrorNote } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
-import { failureStrings } from '../i18n/failures';
 
 type ProxyForm = { mode: string; kind: string; address: string | null; huggingface_mirror: boolean };
 type Probe = {
@@ -29,10 +28,10 @@ const failure = async (response: Response) => {
  * `recheck` changes when a download fails, and the question is asked again.
  */
 export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> = ({ recheck, onSwitched }) => {
-  const { t, language } = useI18n();
+  const { t } = useI18n();
   const [form, setForm] = useState<ProxyForm | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
-  const [problem, setProblem] = useState<{ key: 'hfCheck' | 'mirrorSwitch'; detail: string } | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [switching, setSwitching] = useState(false);
   const [switched, setSwitched] = useState(false);
 
@@ -60,7 +59,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
       if (alive) setProbe(answer);
     })().catch((reason) => {
       console.error('[ERROR] the Hugging Face check failed:', reason);
-      if (alive) setProblem({ key: 'hfCheck', detail: reason instanceof Error ? reason.message : String(reason) });
+      if (alive) setProblem(failureOf('hfCheck', reason));
     });
     return () => { alive = false; };
   }, [recheck]);
@@ -81,7 +80,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
       onSwitched();
     } catch (reason) {
       console.error('[ERROR] HF-Mirror was not switched on:', reason);
-      setProblem({ key: 'mirrorSwitch', detail: reason instanceof Error ? reason.message : String(reason) });
+      setProblem(failureOf('mirrorSwitch', reason));
     } finally {
       setSwitching(false);
     }
@@ -96,7 +95,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
   }
   if (problem) {
     return (
-      <div className="mt-5"><ErrorNote text={failureStrings[language][problem.key]} detail={problem.detail} onClose={() => setProblem(null)} /></div>
+      <div className="mt-5"><FailureNote failure={problem} onClose={() => setProblem(null)} /></div>
     );
   }
   if (!probe || probe.huggingface || probe.mirror_chosen) return null;

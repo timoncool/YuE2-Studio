@@ -1,11 +1,13 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { openRouterSettingsChanged } from '../services/studioQueries';
-import { AlertTriangle, Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
+import { Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import { ProxySettings } from './ProxySettings';
 import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import Combobox from './kit/Combobox';
 
 /**
@@ -72,7 +74,7 @@ export const ProviderSettings: React.FC = () => {
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
   const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
   const load = useCallback(async () => {
@@ -87,7 +89,7 @@ export const ProviderSettings: React.FC = () => {
       setSelections(configuration.selections ?? []);
       setSettings(openRouter);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the studio configuration.');
+      setError(failureOf('settingsRead', reason));
     }
   }, []);
 
@@ -104,7 +106,7 @@ export const ProviderSettings: React.FC = () => {
       setSuggested(body?.suggested ?? {});
       if (refresh) setNotice(`${t('refreshCatalog')}: ${(body?.models ?? []).length}`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the OpenRouter catalog.');
+      setError(failureOf('openRouterCatalog', reason));
     } finally {
       setBusy(null);
     }
@@ -160,7 +162,7 @@ export const ProviderSettings: React.FC = () => {
       });
       if (!response.ok) throw new Error(`Saving the configuration failed (${response.status})`);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the configuration.');
+      setError(failureOf('settingsSave', reason));
       await load();
     } finally {
       setBusy(null);
@@ -188,7 +190,7 @@ export const ProviderSettings: React.FC = () => {
       setNotice(value ? t('keyStored') : t('keyRemoved'));
       await loadCatalog(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not store the API key.');
+      setError(failureOf('apiKey', reason));
     } finally {
       setBusy(null);
     }
@@ -336,9 +338,7 @@ export const ProviderSettings: React.FC = () => {
                       options={local.map(engine => ({ value: engine.id, label: `${engine.display_name}${engine.installed ? '' : ` — ${t('notInstalledSuffix')}`}` }))}
                     />
                   ) : (
-                    <p className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-300">
-                      <AlertTriangle size={13} /> {t('noLocalEngineForCapability')}
-                    </p>
+                    <Notice variant="plain" role={null} text={t('noLocalEngineForCapability')} />
                   )
                 ) : cloud.length > 0 ? (
                   <Combobox
@@ -350,9 +350,7 @@ export const ProviderSettings: React.FC = () => {
                     options={[{ value: '', label: t('chooseCatalogModel') }, ...cloud.map(model => ({ value: model.id, label: model.name }))]}
                   />
                 ) : (
-                  <p className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-300">
-                    <AlertTriangle size={13} /> {t('noCatalogModelForCapability')}
-                  </p>
+                  <Notice variant="plain" role={null} text={t('noCatalogModelForCapability')} />
                 )}
               </div>
             </div>
@@ -366,9 +364,7 @@ export const ProviderSettings: React.FC = () => {
         </p>
       )}
       {error && (
-        <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-          <AlertTriangle size={14} /> {error}
-        </p>
+        <FailureNote compact failure={error} onClose={() => setError(null)} />
       )}
     </div>
   );
