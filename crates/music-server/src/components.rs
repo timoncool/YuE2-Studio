@@ -127,7 +127,7 @@ pub(crate) enum RefreshProblem {
     Unreachable,
     /// Every address answered that there is no catalogue there yet.
     NotFound,
-    /// A catalogue came but was not taken: bad signature, older than the one in use, not saved.
+    /// A catalogue came but was not taken: its signature or contents did not verify.
     Rejected,
 }
 
@@ -518,15 +518,16 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
             }
         }
     }
-    let mut problem = if found.is_none() { worst(&problems) } else { RefreshProblem::Rejected };
+    let problem = if found.is_none() { worst(&problems) } else { RefreshProblem::Rejected };
+    let mut nothing_newer = None;
     let result = match found {
         None => Err(anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; "))),
         Some((url, (json, signature, catalogue))) => {
             *CHECKED.lock().expect("component check") = Some((chrono::Utc::now().timestamp(), url));
             let accepted = current().catalogue.sequence;
             if catalogue.sequence < accepted {
-                problem = RefreshProblem::NotFound;
-                Err(anyhow::anyhow!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence))
+                nothing_newer = Some(format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence));
+                Ok(())
             } else if catalogue.sequence == accepted {
                 Ok(())
             } else {
@@ -549,7 +550,8 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
             }
         }
     };
-    *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| (problem, format!("{error:#}")));
+    *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| (problem, format!("{error:#}")))
+        .or(nothing_newer.map(|text| (RefreshProblem::NotFound, text)));
     result.map(|()| state())
 }
 
