@@ -25,6 +25,7 @@ pub(super) async fn sources(
         .parent()
         .map(Path::to_owned)
         .unwrap_or_default();
+    let library = state.library.clone();
     tokio::task::spawn_blocking(move || {
         let mut seen = std::collections::HashSet::new();
         if let Ok(root) = own.canonicalize() {
@@ -50,7 +51,19 @@ pub(super) async fn sources(
                 sources.push(json!({"studio": title, "path": folder, "version": Value::Null}));
             }
         }
-        Json(json!({"sources": sources}))
+        for source in &mut sources {
+            let folder = PathBuf::from(source["path"].as_str().unwrap_or_default());
+            match offer(&folder, &library) {
+                Ok(summary) => {
+                    for (key, value) in summary {
+                        source[key] = value;
+                    }
+                }
+                Err(error) => source["error"] = json!({"code": "source_unreadable", "detail": format!("{error:#}")}),
+            }
+        }
+        let importing = write::IMPORTING.load(std::sync::atomic::Ordering::SeqCst);
+        Json(json!({"sources": sources, "importing": importing}))
     })
     .await
     .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
@@ -187,6 +200,25 @@ fn inspect(folder: &Path, destination: &crate::library::Library) -> Result<Value
     let space = write::media_space(&view, destination, source)?;
     view["space"] = serde_json::to_value(space)?;
     Ok(view)
+}
+
+/// What the offer to move a studio's songs here says about one source: its songs out of the bin, how many are not
+/// here yet, and the room the copy needs against the room there is.
+fn offer(folder: &Path, library: &crate::library::Library) -> Result<serde_json::Map<String, Value>> {
+    let view = inspect(folder, library)?;
+    let root = source_root(folder)?;
+    let moved = library.legacy_song_mappings(root.to_str().context("Unsupported library path")?)?;
+    let kept: Vec<&Value> = view["songs"].as_array().into_iter().flatten().filter(|song| song["trashed"] != json!(true)).collect();
+    let new_songs = kept.iter()
+        .filter(|song| !song["id"].as_str().and_then(|id| moved.get(id)).is_some_and(|(_, imported)| *imported))
+        .count();
+    let mut summary = serde_json::Map::new();
+    summary.insert("songs".into(), json!(kept.len()));
+    summary.insert("new_songs".into(), json!(new_songs));
+    summary.insert("playlists".into(), json!(view["playlists"].as_array().map_or(0, Vec::len)));
+    summary.insert("required_bytes".into(), view["space"]["required_bytes"].clone());
+    summary.insert("available_bytes".into(), view["space"]["available_bytes"].clone());
+    Ok(summary)
 }
 
 fn manifest(root: &Path, db: &Connection) -> Result<Value> {

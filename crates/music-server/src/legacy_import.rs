@@ -62,11 +62,26 @@ fn included(kind: &str, exclude: &HashSet<Category>) -> bool {
     })
 }
 
+/// A transfer is running; the window and agents read it from the list of sources.
+pub(super) static IMPORTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+struct Running;
+impl Drop for Running {
+    fn drop(&mut self) {
+        IMPORTING.store(false, std::sync::atomic::Ordering::SeqCst);
+    }
+}
+
 pub(crate) async fn import(
     State(state): State<AppState>,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let result = tokio::task::spawn_blocking(move || transfer_selected(&state.library, &request.path, &request.exclude))
+    IMPORTING.store(true, std::sync::atomic::Ordering::SeqCst);
+    let running = Running;
+    let result = tokio::task::spawn_blocking(move || {
+        let _running = running;
+        transfer_selected(&state.library, &request.path, &request.exclude)
+    })
         .await
         .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| api_error(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
