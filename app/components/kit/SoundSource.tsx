@@ -1,4 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FieldError } from './FieldLabel';
+import { Notice } from './Notice';
 import { Circle, FileAudio, Loader2, Pause, Play, Square, Upload } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
@@ -287,7 +289,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
               options={mic.devices.map(name => ({ value: name, label: name }))} />
           )}
           <p className="text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{checklist ?? text.checklist}</p>
-          {remote && <p className="text-[13px] leading-[18px] text-amber-700 dark:text-amber-300">{text.remote}</p>}
+          {remote && <Notice variant="plain" role={null} text={text.remote} />}
           <div className="flex items-center gap-3">
             <div className="h-2 min-w-0 flex-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10" role="meter" aria-label={text.level}
               aria-valuemin={0} aria-valuemax={100} aria-valuenow={Math.round(Math.min(1, level * 1.4) * 100)}>
@@ -318,7 +320,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
           </p>
           {mic && mic.devices.length === 0 && !problem && (
             <div className="flex flex-wrap items-center gap-2">
-              <p role="alert" className="text-[13px] text-rose-700 dark:text-rose-300">{text.noDevice}</p>
+              <FieldError>{text.noDevice}</FieldError>
               <SecondaryButton onClick={() => void readMic()}>{text.checkAgain}</SecondaryButton>
             </div>
           )}
@@ -345,7 +347,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
       {problemText && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <p role="alert" className="text-[13px] leading-[18px] text-rose-700 dark:text-rose-300">{problemText}</p>
+          <FieldError>{problemText}</FieldError>
           {(problem?.code === 'silent' || problem?.code === 'too_short' || problem?.code === 'in_use') && source === 'mic' && (
             <SecondaryButton {...PERSON_ONLY} onClick={record}>{text.recordAgain}</SecondaryButton>
           )}

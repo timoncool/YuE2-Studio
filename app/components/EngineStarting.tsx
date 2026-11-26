@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Notice } from './kit/Notice';
 import { SELF_READ } from '../services/studioQueries';
 import { Check, ChevronDown, Loader2, ScrollText } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -145,12 +146,12 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
             )}
           </p>
         )}
-        {runtime?.error && <p className="mt-2 text-xs leading-5 text-amber-600 dark:text-amber-300">{runtime.error}</p>}
+        {runtime?.error && <div className="mt-2"><ErrorNote text={t('engineStartFailed')} detail={runtime.error} /></div>}
 
         {foreign !== null && (
-          <div className="mt-3 rounded-lg border border-amber-400/40 bg-amber-500/10 px-3 py-2 text-xs leading-5 text-amber-700 dark:text-amber-200">
-            {t('engineForeignService')}
-            {foreign && <div className="mt-1 break-all font-mono text-[11px] opacity-80">{foreign}</div>}
+          <div className="mt-3"><Notice text={t('engineForeignService')}>
+            {foreign && <p className="mono break-all text-[12px] text-[var(--color-muted)]">{foreign}</p>}
+          </Notice>
           </div>
         )}
         {startError && foreign === null && !runtime && (
@@ -158,7 +159,7 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
             <ErrorNote text={engineErrorText(startError.code, language) ?? t('engineStartFailed')} detail={startError.text} />
           </div>
         )}
-        {failed && foreign === null && !startError && <p className="mt-3 text-xs leading-5 text-amber-600 dark:text-amber-300">{failed}</p>}
+        {failed && foreign === null && !startError && <div className="mt-3"><ErrorNote text={failed} /></div>}
 
         <button
           type="button"

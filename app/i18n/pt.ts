@@ -1911,7 +1911,6 @@ export const pt = {
     updateSettingsHint: 'Os motores e modelos que esta versão atualiza, acrescenta e deixa de precisar',
     updateDone: 'Atualização concluída: os novos motores e modelos estão no lugar, os antigos foram removidos',
     updateRestartToApply: 'O motor do karaoke é atualizado depois de reiniciar o estúdio: até lá continua a ser usado o anterior',
-    updateFailed: 'A atualização parou: {error}. O que já foi descarregado fica; carregar em Atualizar para continuar.',
     updateWhyCrisperwhisper: 'O karaoke e a letra dos conjuntos de dados são ouvidos pelo CrisperWhisper 2.0 turbo no servidor audio.cpp em vez do Faster-Whisper, com o tempo de cada palavra',
     updateWhyTranscribeAvx2: 'O motor do Parakeet corre em qualquer processador de 64 bits e já não fecha o estúdio em processadores sem AVX-512',
     updateWhyLlama: 'Um llama.cpp mais recente para o assistente',

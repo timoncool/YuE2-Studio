@@ -1,6 +1,7 @@
 import React from 'react';
+import { Notice } from './kit/Notice';
 import { PickerOption, PickerPill } from './kit/PickerPill';
-import { AlertTriangle, ArrowUpRight, Layers, Plus, X } from 'lucide-react';
+import { ArrowUpRight, Layers, Plus, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { type AdapterLibrary, AdapterUse, InstalledAdapter, SCORE_STRENGTH_LIMIT, familyLabel, localized, scoreStrength, startingScales, useAdapterLibrary } from '../services/adapters';
 import { NumberField } from './NumberField';
@@ -77,19 +78,11 @@ export const AdapterPicker: React.FC<AdapterPickerProps> = ({ value, onChange, o
               </button>
             </div>
             {!adapter && (
-              <p className="mt-1 flex items-center gap-1 text-[11px] text-amber-600 dark:text-amber-300">
-                <AlertTriangle size={12} />
-                {t('adaptersMissing')}
-              </p>
+              <div className="mt-1"><Notice variant="plain" role={null} text={t('adaptersMissing')} /></div>
             )}
-            {adapter?.training_base_matches === false && <p className="mt-1 flex items-start gap-1 text-[11px] text-amber-600 dark:text-amber-300">
-              <AlertTriangle size={12} />{t('trainingBase')} · {adapter.origin.training_base?.id}
-            </p>}
+            {adapter?.training_base_matches === false && <div className="mt-1"><Notice variant="plain" role={null} text={`${t('trainingBase')} · ${adapter.origin.training_base?.id ?? ''}`} /></div>}
             {adapter?.model && otherSize(adapter) && model && (
-              <p className="mt-1 flex items-start gap-1 text-[11px] leading-4 text-amber-600 dark:text-amber-300">
-                <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                {t('adaptersFamilyOther').replace('{model}', familyLabel(adapter.model)).replace('{current}', familyLabel(model))}
-              </p>
+              <div className="mt-1"><Notice variant="plain" role={null} text={t('adaptersFamilyOther').replace('{model}', familyLabel(adapter.model)).replace('{current}', familyLabel(model))} /></div>
             )}
             {touched.map(slot => {
               const scale = use.scales[slot] ?? 0;
@@ -120,10 +113,7 @@ export const AdapterPicker: React.FC<AdapterPickerProps> = ({ value, onChange, o
       })}
 
       {scoreStrength(value, slots) > SCORE_STRENGTH_LIMIT && (
-        <p className="flex items-start gap-1 text-[11px] leading-4 text-amber-600 dark:text-amber-300">
-          <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-          {t('adaptersScoreStrong')}
-        </p>
+        <Notice variant="plain" role={null} text={t('adaptersScoreStrong')} />
       )}
 
       {installed.length === 0 ? (

@@ -2028,7 +2028,6 @@ export const zh = {
     updateSettingsHint: "本次发布更新、新增和不再需要的引擎与模型",
     updateDone: "更新完成：新的引擎和模型已就位，旧的已移除",
     updateRestartToApply: "卡拉OK 引擎将在重启工作室后更新：在此之前仍使用旧版本",
-    updateFailed: "更新已停止：{error}。已下载的内容会保留；按“更新”继续。",
     updateWhyCrisperwhisper: "卡拉 OK 和数据集歌词改由 audio.cpp 服务器中的 CrisperWhisper 2.0 turbo 识别，取代 Faster-Whisper，每个词都有时间",
     updateWhyTranscribeAvx2: "Parakeet 引擎可在任何 64 位处理器上运行，在没有 AVX-512 的处理器上不再导致工作室关闭",
     updateWhyLlama: "助手使用更新的 llama.cpp",

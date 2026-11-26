@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Notice } from './kit/Notice';
+import { FieldError } from './kit/FieldLabel';
 import { SoundSource } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { Ear, ListChecks, Loader2 } from 'lucide-react';
@@ -146,13 +148,12 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         </div>
         <p className="text-[11px] leading-4 text-zinc-500">{tt(`aceTaskHint_${task}`)}</p>
         {needsBase && (
-          <div className="rounded-lg bg-amber-500/10 p-2 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-            {baseDits?.length ? tt('aceBaseOnlyPick') : own.installBase}
+          <Notice text={baseDits?.length ? tt('aceBaseOnlyPick') : own.installBase}>
             {baseDits && baseDits.length > 0 && (
               <Select label={tt('aceChooseBase')} value="" onChange={file => file && onPickDit(file)} className="mt-2" inputClassName={CONTROL}
                 options={[{ value: '', label: tt('aceChooseBase') }, ...baseDits.map(file => ({ value: file, label: `${tt(`aceVariant_${splitDit(file).variant}`)} · ${file.replace(/\.gguf$/, '')}` }))]} />
             )}
-          </div>
+          </Notice>
         )}
         {(task === 'cover' || task === 'cover-nofsq') && (
           <div className="space-y-3">
@@ -198,7 +199,7 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
         onChange={pick => onChange({ ...value, reference: pick?.songId ?? '' })} titleFor={recordingTitle} />
     </div>
-    {baseOnly(task) && value.source && tracks.length === 0 && <p role="alert" className="text-[11px] text-amber-700 dark:text-amber-300">{tt('aceTrackRequired')}</p>}
-    {invalid && !(baseOnly(task) && tracks.length === 0) && <p role="alert" className="text-[11px] text-rose-600 dark:text-rose-300">{own.invalid}</p>}
+    {baseOnly(task) && value.source && tracks.length === 0 && <FieldError>{tt('aceTrackRequired')}</FieldError>}
+    {invalid && !(baseOnly(task) && tracks.length === 0) && <FieldError>{own.invalid}</FieldError>}
   </div>)}</>;
 }

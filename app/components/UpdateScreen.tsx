@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { formatSize } from '../services/fileSize';
-import { ArrowRight, Check, Download, Loader2, RotateCw, X } from 'lucide-react';
+import { ArrowRight, Check, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 import { poll } from '../services/poll';
@@ -56,9 +58,9 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [starting, setStarting] = useState(false);
-  const load = useCallback(() => readUpdatePlan().then(setState, (problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem))), []);
+  const load = useCallback(() => readUpdatePlan().then(setState, (problem: unknown) => setError(failureOf('appUpdate', problem))), []);
   useEffect(() => { void load(); }, [load]);
 
   const running = state?.job?.status === 'running';
@@ -70,7 +72,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
     return poll(() => readUpdatePlan().then((next) => {
       setState(next);
       if (next.job?.status === 'done') onDoneRef.current?.();
-    }, (problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem))), 1000);
+    }, (problem: unknown) => setError(failureOf('appUpdate', problem))), 1000);
   }, [running]);
 
   const apply = async () => {
@@ -81,15 +83,15 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
       setState(next);
       if (next.job?.status === 'done') onDone?.();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(failureOf('appUpdate', problem));
     } finally {
       setStarting(false);
     }
   };
   const later = () => {
     void fetch('/setup/update/seen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setError(body?.error ?? `HTTP ${response.status}`))))
-      .catch((problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem)));
+      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setError(failureOf('appUpdate', body?.error ?? `HTTP ${response.status}`)))))
+      .catch((problem: unknown) => setError(failureOf('appUpdate', problem)));
   };
 
   const plan = state?.plan ?? null;
@@ -133,17 +135,12 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   return (
     <div className="space-y-3">
       {error && (
-        <div className="flex gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-          <X size={16} className="mt-0.5 shrink-0" />{error}
-        </div>
+        <FailureNote failure={error} onClose={() => setError(null)} />
       )}
       {job?.status === 'failed' && (
-        <div className="flex gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-          <X size={16} className="mt-0.5 shrink-0" />
-          <div className="min-w-0 space-y-2">
-            <p>{t('updateFailed').replace('{error}', job.error ?? '')}</p>
-            <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
-          </div>
+        <div className="space-y-2">
+          <FailureNote failure={failureOf('appUpdate', job.error)} />
+          <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
         </div>
       )}
       {job?.status === 'done' && empty && (
@@ -152,9 +149,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
         </div>
       )}
       {state?.restart_to_apply && (
-        <div className="flex gap-2 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-          <RotateCw size={16} className="mt-0.5 shrink-0" />{t('updateRestartToApply')}
-        </div>
+        <Notice text={t('updateRestartToApply')} />
       )}
       {!plan && !error && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
