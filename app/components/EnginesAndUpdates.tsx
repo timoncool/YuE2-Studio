@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { Notice } from './kit/Notice';
+import { errorNoteStrings } from '../i18n/errorNote';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -203,10 +205,12 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
         </label>}
       </div>
       {catalogueProblem && (
-        <div role={catalogueError ? 'alert' : 'status'} className="flex flex-wrap items-center gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200">
-          <span className="min-w-0 flex-1" title={catalogueProblem}>{card.offline}</span>
-          <SecondaryButton disabled={refreshingCatalogue} onClick={() => void refreshCatalogue()}>{card.retry}</SecondaryButton>
-        </div>
+        <Notice text={card.offline} action={{ label: card.retry, run: () => { if (!refreshingCatalogue) void refreshCatalogue(); } }}>
+          {catalogueProblem && <details className="text-[12px] text-[var(--color-muted)]">
+            <summary className="cursor-pointer">{(errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).details}</summary>
+            <p className="mono mt-1 select-text break-words">{catalogueProblem}</p>
+          </details>}
+        </Notice>
       )}
       <ul ref={list} className="grid gap-3" aria-label={title}>
         <EngineCard id="local" name="YuE2" about={text.about.local} focused={focus === 'local'} detailsLabel={text.versionAndFiles}

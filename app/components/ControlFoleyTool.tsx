@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { useQuery } from '@tanstack/react-query';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
@@ -86,7 +87,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         style: description.trim(), lyrics: '', duration_seconds: seconds, output_format: 'wav32' });
       return true;
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : text.error);
+      setError(problem instanceof Error ? problem.message : String(problem));
       return false;
     } finally {
       setUploading(false);
@@ -99,8 +100,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
     action={model.isError ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <p role="alert" className="text-rose-600 dark:text-rose-300">{modelText.error}</p>
-        <SecondaryButton onClick={() => void model.refetch()}>{common.refresh}</SecondaryButton>
+        <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void model.refetch() }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
       : download ? <>
@@ -114,7 +114,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         <PrimaryButton disabled={!canCreate} onClick={() => void generate().then(ok => setQueued(ok))}>{text.create}</PrimaryButton>
         <ActionReason>{reason ?? (queued ? page.inLibrary : '')}</ActionReason>
       </>}
-    error={error && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{error}</p>}
+    error={error && <ErrorNote text={text.error} detail={error} onClose={() => setError('')} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
     {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void model.refetch()}
       models={[{ id: 'controlfoley', name: status.name, hint: page.navFoley, bytes: status.ready ? undefined : status.missing_bytes, installed: status.ready }]} />}

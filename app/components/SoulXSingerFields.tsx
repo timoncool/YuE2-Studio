@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { FieldError } from './kit/FieldLabel';
 import { FileJson } from 'lucide-react';
 import { CatalogSegments } from './kit/Catalog';
 import { SecondaryButton } from './kit/Buttons';
@@ -71,7 +72,7 @@ export function SoulXSingerFields({ conversion, value, onChange, controlClassNam
             onChange(current => ({ ...current, [field]: undefined }));
           }
         }} />
-      {invalid[field] && <span role="alert" className="text-xs text-red-600 dark:text-red-400">{format}</span>}
+      {invalid[field] && <FieldError>{format}</FieldError>}
     </div>;
   }
 

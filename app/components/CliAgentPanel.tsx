@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Check, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -40,7 +41,7 @@ export const CliAgentPanel: React.FC = () => {
   const { t } = useI18n();
   const [agents, setAgents] = useState<CliAgent[] | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
   const [provider, setProvider] = useState('');
   const [chosen, setChosen] = useState('');
   const [model, setModel] = useState('');
@@ -65,7 +66,7 @@ export const CliAgentPanel: React.FC = () => {
         setLoaded(true);
         setFailed(null);
       } catch (error) {
-        if (alive) setFailed(error instanceof Error ? error.message : String(error));
+        if (alive) setFailed(failureOf('agentStatus', error));
       }
     };
     void load();
@@ -152,7 +153,7 @@ export const CliAgentPanel: React.FC = () => {
   return (
     <div className="max-w-2xl space-y-4">
       <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('cliIntro')}</p>
-      {failed && <div className="text-sm text-red-600 dark:text-red-300">{failed}</div>}
+      {failed && <FailureNote compact failure={failed} />}
 
       {agents !== null && agents.every((agent) => !agent.installed) && (
         <div className="rounded-xl border border-zinc-200 p-3 text-sm text-zinc-600 dark:border-white/10 dark:text-zinc-300">{t('cliNone')}</div>
