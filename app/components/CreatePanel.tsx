@@ -16,7 +16,7 @@ import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
 import {
   AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Eye, EyeOff, FileMusic, FolderOpen, Loader2,
-  Grid2x2, Guitar, ListChecks, Music2, Pause, Piano, Play, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
+  Grid2x2, Guitar, ListChecks, Music2, Pause, Piano, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
 } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import type { MusicEngine, Playlist, Song, YueCot, YueHarmony, YueOutputFormat, YueRequest, YueSampling } from '../types';
@@ -51,6 +51,7 @@ import { songWritingStrings } from '../i18n/songWriting';
 import { MagentaFields, magentaModel, magentaTitle, restoreMagentaOptions } from './MagentaFields';
 import { formCardStrings } from '../i18n/formCards';
 import { SoundSource } from './kit/SoundSource';
+import { createButtonStrings } from '../i18n/createButton';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
@@ -83,7 +84,7 @@ import { PickerOption, PickerPill } from './kit/PickerPill';
 import { CollectionOption, NewCollectionOption } from './kit/CollectionOption';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { CatalogSegments } from './kit/Catalog';
-import { Hint } from './kit/Hint';
+import { Hint, Tip } from './kit/Hint';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
@@ -534,6 +535,20 @@ const LYRIC_LANGUAGES: { code: string; native: string; name: string }[] = [
   { code: 'ja', native: '日本語', name: 'Japanese' },
   { code: 'ko', native: '한국어', name: 'Korean' },
 ];
+
+type CreateAction = { label: string; run: () => void };
+/** `system`: something is missing and needs the person; `wait`: it clears by itself; `field`: a field to fill. */
+type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
+
+/** Scrolls to a field of the form marked `data-create-field` and puts the cursor in it. */
+function goToField(field?: string) {
+  const box = field ? document.querySelector<HTMLElement>(`[data-create-field="${field}"]`) : null;
+  if (!box) return;
+  box.scrollIntoView({ block: 'center', behavior: 'smooth' });
+  const target = box.matches('textarea, input, button, [role="combobox"]') ? box
+    : box.querySelector<HTMLElement>('textarea, input:not([type="hidden"]), [role="combobox"], button');
+  target?.focus({ preventScroll: true });
+}
 
 export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
@@ -2027,25 +2042,92 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setCreateAfterPlan(false);
     submit();
   });
-  const submit = () => {
-    if (pair.blocked) return;
+  const createText = createButtonStrings[language];
+  const reasonAction = useRef<HTMLButtonElement>(null);
+  /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
+   * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
+  const createBlock = (): CreateBlock | null => {
+    const system: CreateBlock[] = [];
+    const wait: CreateBlock[] = [];
+    const field: CreateBlock[] = [];
+    const openEngines = onOpenEngines ? { label: `${enginePageStrings[language][0]} ↗`, run: () => onOpenEngines(musicEngine) } : undefined;
+    const toModel = { label: createText.download, run: () => goToField('model') };
+    if (pair.blocked) {
+      const stage = pair.status?.stage;
+      if (pair.error || stage === 'error' || stage === 'needs_install') {
+        system.push({ kind: 'system', text: engineErrorText(pair.status?.error_code, language) ?? pairText.error,
+          action: pairSource ? { label: pairText.retry, run: pair.select } : undefined });
+      } else {
+        wait.push({ kind: 'wait', text: pair.matching && pair.busy && stage ? pairText[stage] : pairText.checking_files });
+      }
+    }
     if (nativeEngine) {
-      if (packedAceInvalid.length || (aceEngine && !aceOptions) || mmComponentsPartial || !nativeAdaptersReady) return;
-      if (!native.ready || !native.profile || (mulaCover && !mulaCoverDraft.original) || (hotstep && (!mulaCoverDraft.original || !mulaCoverDraft.abc.trim()))) return;
-      if (miDasheng && !miDashengPromptReady(scene)) return;
+      if (!native.ready || !native.profile) system.push({ kind: 'system', text: createText.modelMissing, action: toModel });
+      if (mmComponentsPartial) system.push({ kind: 'system', text: createText.mmPartsMissing, action: toModel });
+      for (const adapter of enabledNativeAdapters) {
+        if (installedNativeAdapters.some(installed => installed.id === adapter.id && !installed.error)) continue;
+        const off = () => (aceEngine ? setAceAdapters : setMiniMaxAdapters)(list => list.map(entry => entry.id === adapter.id ? { ...entry, disabled: true } : entry));
+        system.push({ kind: 'system', text: createText.loraNotReady(adapter.id),
+          action: { label: createText.openLora, run: () => window.dispatchEvent(new CustomEvent('yue:navigate', { detail: 'adapters' })) },
+          second: { label: createText.disable, run: off } });
+      }
+      if (acePlanning) wait.push({ kind: 'wait', text: createText.planning });
+      if (packedAceInvalid.length) field.push({ kind: 'field', text: createText.checkFields(packedAceInvalid.join(', ')), field: 'ace' });
+      if (aceEngine && !aceOptions) field.push({ kind: 'field', text: createText.pickAceTask, field: 'ace' });
+      if (miDasheng && !miDashengPromptReady(scene)) field.push({ kind: 'field', text: createText.describeScene, field: 'scene' });
+      if (magenta && !magentaReady) field.push({ kind: 'field', text: createText.magentaNeeds, field: 'magenta' });
+      if ((mulaCover || hotstep) && !mulaCoverDraft.original) field.push({ kind: 'field', text: createText.pickCoverSong, field: 'cover' });
+      if (hotstep && !mulaCoverDraft.abc.trim()) field.push({ kind: 'field', text: createText.addCoverScore, field: 'cover' });
       if (soulx && (!soulxInputs.reference_song_id || (soulxConversion
         ? !soulxInputs.source_song_id : !soulxInputs.reference_metadata || !soulxInputs.target_metadata))) {
-        setError(soulxRequired(language));
-        return;
+        field.push({ kind: 'field', text: soulxRequired(language), field: 'voice' });
       }
-      if (vevo2 && (!lyrics.trim() || !vevoReferences.voice_song_id)) { setError(vevo2SingingStrings[language].required); return; }
-      if (audioFamily === audioCppMiniMax && (!style.trim() || !lyrics.trim())) { setError(nativeStrings.styleAndLyricsRequired); return; }
-      if (packedYue && !style.trim()) { setError(tt('styleOrLyricsRequired')); return; }
-      if (magenta && !magentaReady) return;
-      if (miniMaxH3 && !style.trim()) { setError(nativeStrings.h3PromptRequired); return; }
-      if ((stableAudio || hotstepSa3) && !style.trim()) { setError(stableAudioPromptRequired(language)); return; }
-      if (!hotstep && !magenta && !miDasheng && !miniMaxH3 && !mulaCover && !soulx && !style.trim() && !lyrics.trim()) { setError(tt('styleOrLyricsRequired')); return; }
-      setError(null);
+      if (vevo2 && (!lyrics.trim() || !vevoReferences.voice_song_id)) field.push({ kind: 'field', text: vevo2SingingStrings[language].required, field: 'voice' });
+      if (audioFamily === audioCppMiniMax && (!style.trim() || !lyrics.trim())) field.push({ kind: 'field', text: nativeStrings.styleAndLyricsRequired, field: 'style' });
+      if (packedYue && !style.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
+      if (miniMaxH3 && !style.trim()) field.push({ kind: 'field', text: nativeStrings.h3PromptRequired, field: 'style' });
+      if ((stableAudio || hotstepSa3) && !style.trim()) field.push({ kind: 'field', text: stableAudioPromptRequired(language), field: 'style' });
+      if (!hotstep && !magenta && !miDasheng && !miniMaxH3 && !mulaCover && !soulx && !style.trim() && !lyrics.trim()) {
+        field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
+      }
+    } else if (cloud) {
+      if (provider.isPending) wait.push({ kind: 'wait', text: musicStrings.loading });
+      else if (provider.isError) system.push({ kind: 'system', text: musicStrings.catalogError, action: { label: createText.retry, run: () => void provider.refetch() } });
+      else if (!configured) {
+        system.push({ kind: 'system', text: musicStrings.keyMissing,
+          action: { label: musicStrings.openCloudSettings, run: () => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'cloud' })) } });
+      } else if (musicCatalog.state === 'idle' || musicCatalog.state === 'loading') wait.push({ kind: 'wait', text: musicStrings.loading });
+      if (configured && !provider.isError && musicCatalog.state === 'ready' && !selectedMusicModel) field.push({ kind: 'field', text: createText.pickCloudModel, field: 'cloud-model' });
+      if (invalidParameters.length) field.push({ kind: 'field', text: createText.checkFields(invalidParameters.join(', ')), field: 'cloud-model' });
+      if (!style.trim() && !lyrics.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
+    } else {
+      if (serviceDown) wait.push({ kind: 'wait', text: createText.serviceDown });
+      else if (enginePaused) system.push({ kind: 'system', text: engineControl.paused, action: { label: engineControl.resume, run: () => void changeEnginePause() } });
+      else if (!setup) wait.push({ kind: 'wait', text: createText.checkingModels });
+      else if (!setup.ready) system.push({ kind: 'system', text: createText.yueSetMissing, action: openEngines });
+      else if (setup.engine_error) system.push({ kind: 'system', text: engineErrorText(setup.engine_error_code, language) ?? setup.engine_error, action: openEngines });
+      else if (setup.selection_matches_engine === false) wait.push({ kind: 'wait', text: t('switchProfileHint') });
+      else if (!setup.engine_ready) wait.push({ kind: 'wait', text: t('engineStartingTitle') });
+      if (composing) wait.push({ kind: 'wait', text: tt('composingScore') });
+      if (instrumental && !instrumentalAdapterPrepared) {
+        if (instrumentalLoraLoading) wait.push({ kind: 'wait', text: tt('instrumentalLoraLoading') });
+        else system.push({ kind: 'system', text: tt('instrumentalLoraFailed') });
+      }
+      if (!style.trim() && !lyrics.trim() && !semanticTokens.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
+    }
+    return system[0] ?? wait[0] ?? field[0] ?? null;
+  };
+  const block = createBlock();
+  const submit = () => {
+    const reason = createBlock();
+    if (reason) {
+      if (reason.kind === 'field') goToField(reason.field);
+      else reasonAction.current?.focus();
+      return;
+    }
+    setError(null);
+    if (nativeEngine) {
+      if (!native.profile) return;
       const aceAdapterOptions = aceEngine
         ? enabledNativeAdapters.map(adapter => ({ name: adapter.id, scale: adapter.scales.dit ?? 1 }))
         : [];
@@ -2093,10 +2175,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       return;
     }
     if (cloud) {
-      if (!selectedMusicModel || invalidParameters.length) return;
-      if (!style.trim() && !lyrics.trim()) { setError(tt('styleOrLyricsRequired')); return; }
+      if (!selectedMusicModel) return;
       const openrouter: OpenRouterMusicOptions = Object.fromEntries(enteredParameters.map(key => [key, Number(modelDraft[key])]));
-      setError(null);
       generate({
         music_source: { kind: 'openrouter', model: selectedMusicModel.id },
         ...(enteredParameters.length ? { openrouter } : {}),
@@ -2107,14 +2187,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       });
       return;
     }
-    if (!ready) { setError(unavailableHint); return; }
-    if (!style.trim() && !lyrics.trim() && !semanticTokens.trim()) { setError(tt('styleOrLyricsRequired')); return; }
-    setError(null);
+    if (!ready) return;
     if (instrumental) {
-      if (!instrumentalAdapterPrepared) {
-        setError(tt(instrumentalLoraLoading ? 'instrumentalLoraLoading' : 'instrumentalLoraFailed'));
-        return;
-      }
       void createInstrumental();
       return;
     }
@@ -2232,7 +2306,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const melodyWithChords = effectiveCot === 'melody' && CHORD_SYMBOL.test(abc);
 
   return (
-    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white">
+    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white"
+      onKeyDown={event => {
+        if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
+        if (newPlaylistOpen || editorOpen || takeChoiceOpen) return;
+        if ((event.target as HTMLElement).closest('[role="dialog"], [data-own-enter]')) return;
+        event.preventDefault();
+        submit();
+      }}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
         <div className="space-y-3 p-4 pb-6">
           <div className="flex items-center justify-between gap-3">
@@ -2302,7 +2383,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             <>
               {nativeEngine ? nativeCardNeeded && (
                 <Card title={nativeStrings.model}>
-                  <div className="space-y-2">
+                  <div className="space-y-2" data-create-field="model">
                     {native.loading && <p role="status" className="text-xs">{nativeStrings.loading}</p>}
                     {native.error && <p role="alert" className="text-xs">{nativeStrings.error}</p>}
                     {!native.loading && !native.error && !native.installed && !nativeSets && !native.profile?.installable && <p role="status" className="text-xs">{nativeStrings.engineMissing}</p>}
@@ -2352,7 +2433,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       licenseUrl={native.profile.installable ? undefined : native.profile.license_url} onChanged={refreshNativeChoice} />}
                   </div>
                 </Card>
-              ) : <Card title={musicStrings.model}>
+              ) : <Card title={musicStrings.model}><div data-create-field="cloud-model">
                 {provider.isError ? <p role="alert" className="text-xs">{musicStrings.catalogError}</p>
                   : provider.isPending ? <p role="status" className="text-xs">{musicStrings.loading}</p>
                     : !configured ? (
@@ -2394,34 +2475,36 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                         </button>
                       </div>
                     )}
-              </Card>}
+              </div></Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea).then(ok => { if (ok) setCreateAfterPlan(true); })}
                 card={(title, body, actions) => <Card title={title} actions={actions}>{body}</Card>} />}
               {mulaCover && <Card title={mulaCoverTitle(language)}>
-                <MuLaCoverFields value={mulaCoverDraft.original}
+                <div data-create-field="cover"><MuLaCoverFields value={mulaCoverDraft.original}
                   onChange={(original, abc) => setMulaCoverDraft(previous => previous.original === original ? previous : { original, abc })}
                   onInstall={native.refresh}
-                  missingSoxr={native.profile?.missing.includes('libsoxr') === true} controlClassName={CONTROL} />
+                  missingSoxr={native.profile?.missing.includes('libsoxr') === true} controlClassName={CONTROL} /></div>
               </Card>}
               {hotstep && <Card title={mulaCoverTitle(language)}>
-                <HotStepCoverFields draft={mulaCoverDraft} onChange={setMulaCoverDraft} ready={native.ready}
-                  refresh={native.refresh} controlClassName={CONTROL} />
+                <div data-create-field="cover"><HotStepCoverFields draft={mulaCoverDraft} onChange={setMulaCoverDraft} ready={native.ready}
+                  refresh={native.refresh} controlClassName={CONTROL} /></div>
               </Card>}
               {magenta && <Card title={magentaTitle(language)}>
-                <MagentaFields value={magentaOptions} onChange={setMagentaOptions} tracks={magentaTracks} controlClassName={CONTROL} />
+                <div data-create-field="magenta"><MagentaFields value={magentaOptions} onChange={setMagentaOptions} tracks={magentaTracks} controlClassName={CONTROL} /></div>
               </Card>}
               {(soulx || vevo2) && <Card title={formCardStrings[language].voiceMelody}>
+                <div data-create-field="voice">
                 {soulx && <SoulXSingerFields key={audioFamily} conversion={soulxConversion} value={soulxInputs} onChange={setSoulxInputs} controlClassName={CONTROL} />}
                 {vevo2 && <Vevo2SingingFields value={vevoReferences} onChange={setVevoReferences} controlClassName={CONTROL} />}
+                </div>
               </Card>}
               <Card title={miDasheng || vevo2 || soulx || (magenta && magentaReference) ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}>
                 <input value={name} onChange={event => typeName(event.target.value)} placeholder={t('untitled')}
                   aria-label={t('untitled')} className={CONTROL + ' mb-2'} />
                 {miniMaxEngine ? <>
                   <p className="mb-2 text-[11px] leading-4 text-zinc-500">{mmText.captionStructuredHint}</p>
-                  <div className="space-y-2">
+                  <div className="space-y-2" data-create-field="style">
                     {([['globalMetadata', mmText.globalMetadata, mmText.globalMetadataPlaceholder], ['vocalDetails', mmText.vocalDetails, mmText.vocalDetailsPlaceholder],
                       ['arrangement', mmText.arrangementSection, mmText.arrangementPlaceholder]] as const).map(([key, label, placeholder]) => (
                       <label key={key} className="block">
@@ -2431,9 +2514,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     ))}
                   </div>
                 </> : !vevo2 && !soulx && !miDasheng && !(magenta && magentaReference) && <AutoTextarea className={CONTROL} value={style} onChange={event => setStyle(event.target.value)}
-                  placeholder={tt('stylePlaceholder')} aria-label={tt('styleCardTitle')} />}
+                  placeholder={tt('stylePlaceholder')} aria-label={tt('styleCardTitle')} data-create-field="style" />}
               </Card>
-              {miDasheng ? <Card title={formCardStrings[language].scene}><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></Card> : !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx && <Card title={t('lyrics')}
+              {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div></Card> : !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx && <Card title={t('lyrics')}
                 actions={miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
@@ -2458,9 +2541,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <AutoTextarea className={CONTROL} value={abc} onChange={event => setAbc(event.target.value)}
                   disabled={effectiveCot === 'off'} aria-label={tt('scoreCardTitle')} />
               </Card>}
-              {aceEngine && <AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={aceDit || native.profile?.roles?.dit}
+              {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={aceDit || native.profile?.roles?.dit}
                 onPickDit={file => setAceStudio(current => ({ ...current, synth_model: file }))} listening={aceListening} onListen={what => void listenAce(what)}
-                card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />}
+                card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} /></div>}
               {aceEngine && <AceStudioFields value={aceStudio} onChange={setAceStudio} kind={ditKind(aceDit || native.profile?.roles?.dit)} task={aceTask.task}
                 planning={acePlanning} ready={native.ready} canFormat={Boolean(style.trim() || lyrics.trim())} onPlan={(mode, idea) => void planAce(mode, idea)}
                 undo={acePlanning ? null : aceUndo?.mode ?? null}
@@ -2886,6 +2969,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               onChange={event => setStyle(event.target.value)}
               placeholder={tt('stylePlaceholder')}
               aria-label={tt('styleCardTitle')}
+              data-create-field="style"
               aria-describedby={styleHints.length ? styleHintsId : undefined}
               className={`${CONTROL} mt-3 resize-none overflow-y-auto leading-5 custom-scrollbar`}
             />
@@ -3136,6 +3220,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       <input
                         value={scoreInstruction}
                         onChange={event => setScoreInstruction(event.target.value)}
+                        data-own-enter
                         onKeyDown={event => { if (event.key === 'Enter' && scoreInstruction.trim()) void askAssistant('score'); }}
                         placeholder={tt('scoreEditPlaceholder')}
                         className={CONTROL}
@@ -3465,40 +3550,41 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
         {forever && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
-          <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden />
+          {queueBusy ? <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden /> : <Repeat size={13} className="shrink-0 text-pink-500" aria-hidden />}
           <span className="min-w-0 flex-1 truncate font-medium">{tt('generateForever')}{pauseSeconds !== null && !queueBusy
             && <> · <span role="timer" className="tabular-nums">{pauseText.countdown.replace('{time}', formatGenerationCountdown(pauseSeconds))}</span></>}</span>
           <button type="button" onClick={stopForever} className="shrink-0 rounded-md px-2 py-1 font-semibold text-pink-600 hover:bg-pink-500/10 dark:text-pink-300">
             {pauseSeconds !== null && !queueBusy ? pauseText.cancel : tt('generateForeverStop')}</button>
         </div>}
-        <div className="flex items-stretch gap-1.5">
-          <PickerPill look="split" className="max-w-[45%] shrink-0" align="left" label={tt('createIntoPlaylist')} showLabel={false}
-            status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : ''}`} aria-hidden />}
-            value={chosenPlaylistName ?? tt('createIntoPlaylist')}>
-            {close => <>
-              <NewCollectionOption label={tt('createIntoNewPlaylist')} onPick={() => { close(); setNewPlaylistOpen(true); }} />
-              <div role="separator" className="my-1 border-t border-zinc-200 dark:border-white/10" />
-              <CollectionOption value="" selected={!chosenPlaylist} name={tt('createIntoNoPlaylist')} meta={t('library')}
-                onPick={() => { choosePlaylist(''); close(); }} />
-              {playlists.map(entry => <CollectionOption key={entry.id} value={entry.id} selected={entry.id === chosenPlaylist} name={entry.name}
-                cover={entry.coverUrl} meta={`${entry.kind === 'album' ? t('album') : t('playlist')} · ${songCount(entry.songIds?.length ?? 0)}`}
-                onPick={() => { choosePlaylist(entry.id); close(); }} />)}
-            </>}
-          </PickerPill>
-        <div className="create-split flex min-w-0 flex-1 rounded-xl shadow-lg">
+        <PickerPill className="mb-2" align="left" label={createText.intoPlaylist}
+          status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : 'text-zinc-500'}`} aria-hidden />}
+          value={chosenPlaylistName ?? createText.noPlaylist}>
+          {close => <>
+            <NewCollectionOption label={tt('createIntoNewPlaylist')} onPick={() => { close(); setNewPlaylistOpen(true); }} />
+            <div role="separator" className="my-1 border-t border-zinc-200 dark:border-white/10" />
+            <CollectionOption value="" selected={!chosenPlaylist} name={createText.noPlaylist} meta={createText.staysInLibrary}
+              onPick={() => { choosePlaylist(''); close(); }} />
+            {playlists.map(entry => <CollectionOption key={entry.id} value={entry.id} selected={entry.id === chosenPlaylist} name={entry.name}
+              cover={entry.coverUrl} meta={`${entry.kind === 'album' ? t('album') : t('playlist')} · ${songCount(entry.songIds?.length ?? 0)}`}
+              onPick={() => { choosePlaylist(entry.id); close(); }} />)}
+          </>}
+        </PickerPill>
+        <div className={`create-split @container flex min-w-0 rounded-xl bg-linear-to-r from-orange-500 to-pink-600 text-white transition-transform duration-75 [&:has(>button:active)]:scale-[0.98] motion-reduce:[&:has(>button:active)]:scale-100 ${block && block.kind !== 'field' ? 'opacity-50' : ''}`}>
+        <Tip className="flex min-w-0 flex-1" text={createText.shortcut(/Mac|iPhone|iPad/.test(navigator.platform))}>
         <button
           type="button"
           onClick={submit}
-          disabled={pair.blocked || (cloud ? !selectedMusicModel || invalidParameters.length > 0 : nativeEngine
-            ? packedAceInvalid.length > 0 || !native.ready || (aceEngine && !aceOptions) || mmComponentsPartial || !nativeAdaptersReady || (miDasheng && !miDashengPromptReady(scene)) || (magenta && !magentaReady) || (mulaCover && !mulaCoverDraft.original) || (hotstep && (!mulaCoverDraft.original || !mulaCoverDraft.abc.trim()))
-            : yue && instrumental && instrumentalLoraLoading && !isGenerating)}
-          className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-2 ${cloud ? 'rounded-xl' : 'rounded-l-xl'} bg-linear-to-r from-orange-500 to-pink-600 text-base font-bold text-white transition hover:brightness-110 disabled:cursor-not-allowed disabled:opacity-50`}
+          aria-disabled={block && block.kind !== 'field' ? true : undefined}
+          aria-keyshortcuts="Control+Enter Meta+Enter"
+          className={`flex h-12 min-w-0 flex-1 items-center justify-center gap-2 px-3 text-base font-bold transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white @max-[13rem]:text-sm ${cloud ? 'rounded-xl' : 'rounded-l-xl'} ${block && block.kind !== 'field' ? 'cursor-not-allowed' : ''}`}
         >
-          {isGenerating ? <Square size={18} /> : yue && instrumental ? <Guitar size={18} /> : <Sparkles size={18} />}
-          {yue && composing && instrumental ? tt('composingScore') : yue && instrumental ? tt('createInstrumental') : t('create')}
-          {activeJobCount > 0 && <span className="rounded-full bg-white/20 px-2 py-0.5 text-xs">{activeJobCount}</span>}
+          {yue && instrumental ? <Guitar size={18} className="shrink-0 @max-[15rem]:hidden" aria-hidden /> : <Sparkles size={18} className="shrink-0 @max-[15rem]:hidden" aria-hidden />}
+          <span className="min-w-0 whitespace-nowrap">{yue && composing && instrumental ? tt('composingScore') : yue && instrumental ? tt('createInstrumental') : t('create')}</span>
+          {activeJobCount > 0 && <span key={activeJobCount} aria-label={createText.inQueue(activeJobCount)}
+            className="shrink-0 rounded-full bg-white/25 px-2 py-0.5 text-xs tabular-nums motion-safe:animate-nudge">{activeJobCount}</span>}
         </button>
-        {!cloud && <PickerPill kind="dialog" look="primary" align="right" className="[.create-split:has(>button:disabled)_&]:opacity-50 [.create-split:has(>button:disabled)_&]:hover:opacity-80" label={musicStrings.createOptions} icon={<ChevronDown size={18} aria-hidden />}>
+        </Tip>
+        {!cloud && <PickerPill kind="dialog" look="primary" align="right" label={createText.moreOptions} icon={<ChevronDown size={18} aria-hidden />}>
           {() => <div className="space-y-3 p-1 text-xs">
             <Switch checked={forever} onChange={enabled => enabled ? setForever(true) : stopForever()} label={tt('generateForever')} hint={tt('generateForeverHint')} />
             <fieldset disabled={!forever} className="space-y-1.5 disabled:opacity-50">
@@ -3506,15 +3592,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <CatalogSegments<GenerationPauseMode> fill label={pauseText.label} value={pauseMode} onChange={setPauseMode}
                 options={[{ value: 'none', label: pauseText.none }, { value: 'fixed', label: pauseText.fixed }, { value: 'random', label: pauseText.random }]} />
               {pauseMode !== 'none' && <div className="flex flex-wrap items-center gap-2">
-                <input aria-label={pauseMode === 'fixed' ? pauseText.minutes : pauseText.minimum}
-                  type="number" min="0" step="any" value={pauseStart}
-                  onChange={event => (pauseMode === 'fixed' ? setPauseMinutes : setPauseMinimum)(event.target.value)}
-                  className="w-20 rounded-lg border border-zinc-200 bg-transparent px-2 py-1.5 dark:border-white/15" />
+                <NumberField label={pauseMode === 'fixed' ? pauseText.minutes : pauseText.minimum} value={Number(pauseStart) || 0} min={0} max={1440} step={0.5}
+                  onChange={value => (pauseMode === 'fixed' ? setPauseMinutes : setPauseMinimum)(String(value))} />
                 {pauseMode === 'random' && <>
                   <span aria-hidden>–</span>
-                  <input aria-label={pauseText.maximum} type="number" min="0" step="any" value={pauseEnd}
-                    onChange={event => setPauseMaximum(event.target.value)}
-                    className="w-20 rounded-lg border border-zinc-200 bg-transparent px-2 py-1.5 dark:border-white/15" />
+                  <NumberField label={pauseText.maximum} value={Number(pauseEnd) || 0} min={0} max={1440} step={0.5}
+                    onChange={value => setPauseMaximum(String(value))} />
                 </>}
                 <span>{pauseText.unit}</span>
                 {!validPause && <span role="alert" className="w-full text-rose-600 dark:text-rose-400">{pauseText.invalid}</span>}
@@ -3523,7 +3606,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           </div>}
         </PickerPill>}
         </div>
-        </div>
+        <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
+        {block && <div role="status" data-create-reason={block.kind} className="mt-2 flex flex-wrap items-center gap-x-2 gap-y-1.5 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
+          {block.kind === 'wait' && <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden />}
+          <span className="min-w-0 flex-1 basis-40">{block.text}</span>
+          {block.action && <SecondaryButton ref={reasonAction} onClick={block.action.run}>{block.action.label}</SecondaryButton>}
+          {block.second && <SecondaryButton onClick={block.second.run}>{block.second.label}</SecondaryButton>}
+        </div>}
       </footer>
       {yue && editorOpen && (
         <MidiEditor

@@ -13,6 +13,17 @@
   --font-sans: Inter, system-ui, Segoe UI, sans-serif;
 
   --animate-gradient-x: gradient-x 15s ease infinite;
+  --animate-nudge: nudge 220ms ease-out;
+
+  @keyframes nudge {
+    0%,
+    100% {
+      transform: scale(1);
+    }
+    40% {
+      transform: scale(1.3);
+    }
+  }
 
   @keyframes gradient-x {
     0%,

@@ -164,6 +164,10 @@ const buttonNamed = (text: string) => {
   const buttons = [...document.querySelectorAll('button')];
   return buttons.find(button => button.textContent?.trim() === text) ?? buttons.find(button => !button.hasAttribute('aria-haspopup') && button.textContent?.includes(text));
 };
+/** Create shows why it cannot start a song now, under the button. */
+const createHeld = () => Boolean(host.querySelector('[data-create-reason]'));
+/** Create is held by the studio itself (a missing model, a busy engine), not by a field the person still has to fill. */
+const createUnavailable = () => Boolean(host.querySelector('[data-create-reason="system"], [data-create-reason="wait"]'));
 
 it('opens engine management for the current engine and retains the Create draft', async () => {
   const onOpenEngines = vi.fn();
@@ -307,7 +311,7 @@ describe('pauses between repeated generations (#261)', () => {
   const renderQueue = (queueBusy: boolean, activeJobCount = 0) =>
     act(() => root.render(panel({ queueBusy, activeJobCount })));
   const openCreateOptions = () => {
-    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="Creation options"]')!;
+    const toggle = host.querySelector<HTMLButtonElement>('button[aria-label="More: create without stopping"]')!;
     if (toggle.getAttribute('aria-expanded') !== 'true') click(toggle);
   };
   const choosePause = (value: string) => {
@@ -488,7 +492,7 @@ it('keeps settings by native engine and profile and submits the selected pair', 
   const create = () => buttonNamed('create') as HTMLButtonElement;
   await setup('minimaxmusic-cpp');
   select('missing');
-  expect(create().disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(host.textContent).not.toContain('model.gguf');
   select('balanced');
   type(number('Duration (seconds)'), '36');
@@ -505,7 +509,7 @@ it('keeps settings by native engine and profile and submits the selected pair', 
   await setup('acestep-cpp');
   select('balanced');
   expect(host.textContent).toContain('Download ACE-Step');
-  expect(create().disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   aceInstalled = true;
   act(() => { window.dispatchEvent(new Event('focus')); });
   await flush();
@@ -569,10 +573,10 @@ it('offers the ACE runtime update while the installed fallback remains usable', 
   await flush();
   chooseSet('balanced');
   type(field('textarea[aria-label="styleCardTitle"]')!, 'acoustic folk');
-  expect(buttonNamed('create')?.disabled).toBe(false);
+  expect(createHeld()).toBe(false);
   click(buttonNamed('Update · 1 GB')!);
   expect(install).toHaveBeenCalledOnce();
-  expect(buttonNamed('create')?.disabled).toBe(false);
+  expect(createHeld()).toBe(false);
   expect(host.textContent).not.toContain('Refresh models');
 });
 
@@ -648,7 +652,7 @@ it('creates native ACE covers and restores a migrated repaint with its source, r
   expect(control('aceRepaintEnd').value).toBe('4');
   expect(field('input[aria-label="aceCoverStrength"]')).toBeNull();
   type(control('aceRepaintEnd'), '1');
-  expect(create().disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   type(control('aceRepaintEnd'), '4');
   click(create());
   expect(sent[1]).toMatchObject({ seed: 22, ace: {
@@ -708,7 +712,7 @@ it('keeps compatible native ACE LoRA separate and restores its saved scale', asy
   click(create());
   expect(sent[0]).toMatchObject({ style: 'xl-exact, bright folk', ace: { adapters: [{ name: 'ace-xl', scale: 0.6 }] } });
   select('minimal');
-  expect(create().disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   await show('minimaxmusic-cpp');
   select('balanced');
   await flush();
@@ -904,13 +908,13 @@ it('shows the waiting pair without cancelling the song and keeps the selected Yu
   expect(pairRequests[0]).toMatchObject({ music_source: source, sequence: expect.any(Number), client_id: expect.any(String) });
   expect(host.textContent).toContain('Waiting for the active song');
   expect(host.textContent).toContain('my-acoustic-lora');
-  expect((buttonNamed('create') as HTMLButtonElement).disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(cancel).not.toHaveBeenCalled();
   click(buttonNamed('Cancel the active song')!);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 450)); });
   expect(cancel).toHaveBeenCalledOnce();
   expect(host.textContent).not.toContain('Waiting for the active song');
-  expect((buttonNamed('create') as HTMLButtonElement).disabled).toBe(false);
+  expect(createHeld()).toBe(false);
   click(buttonNamed('create')!);
   expect(sent[0]).toMatchObject({ music_source: source, style: 'folk' });
   expect(sent[0]).not.toHaveProperty('adapters');
@@ -957,7 +961,7 @@ it('shows the engine memory failure and returns to the working pair with the dra
   await flush();
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('ran out of GPU memory');
   expect(host.textContent).not.toContain('Active pair');
-  expect((buttonNamed('create') as HTMLButtonElement).disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(cancel).not.toHaveBeenCalled();
   click(buttonNamed('Back to the previous model')!);
   await flush();
@@ -1118,24 +1122,24 @@ it('chooses MiniMax Music3 through audio.cpp and reuses the saved seed and forma
   chooseEngine('audio.cpp');
   await flush();
   const generate = () => buttonNamed('create') as HTMLButtonElement;
-  expect(generate().disabled).toBe(true);
+  expect(createUnavailable()).toBe(true);
   expect(host.textContent).not.toContain('language_model_q8_0.gguf');
   ready = true;
   act(() => { window.dispatchEvent(new Event('focus')); });
   await flush();
-  expect(generate().disabled).toBe(false);
+  expect(createUnavailable()).toBe(false);
   engineInstalled = false;
   act(() => { window.dispatchEvent(new Event('focus')); });
   await flush();
-  expect(generate().disabled).toBe(true);
+  expect(createUnavailable()).toBe(true);
   engineInstalled = true;
   act(() => { window.dispatchEvent(new Event('focus')); });
   await flush();
-  expect(generate().disabled).toBe(false);
+  expect(createUnavailable()).toBe(false);
   expect(host.textContent).not.toContain('quality-q8 · Q8_0');
   pickModel('HeartMuLa');
   expect(modelPill().textContent).toContain('HeartMuLa');
-  expect(generate().disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(host.textContent).not.toContain('heartmula.gguf');
   const installHeartMuLa = () => [...host.querySelectorAll('button')]
     .find(button => button.textContent?.startsWith('Download HeartMuLa'));
@@ -1215,13 +1219,13 @@ it('uses a saved Vevo2 weights folder without offering a conversion download', a
   } as Song;
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
   await flush();
-  expect(buttonNamed('create')?.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(host.querySelector(`a[href="${license}"]`)?.textContent).toBe('Original model terms');
   click(buttonNamed('Choose folder')!);
   await flush();
   expect(directory).toBe(local);
   expect(buttonNamed('Use the Studio folder')).toBeDefined();
-  expect(buttonNamed('create')?.disabled).toBe(false);
+  expect(createHeld()).toBe(false);
 });
 
 it('takes two aligned score files in SoulX-Singer and sends their contents', async () => {
@@ -1287,7 +1291,7 @@ it('restores a Magenta reference and submits either the available reference or t
   librarySongs = [];
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 2 } })));
   await flush();
-  expect(generate.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="Style reference"]')!.value).toBe('Reference unavailable');
 });
 
@@ -1306,14 +1310,14 @@ it('asks for an explicit profile when a migrated ACE take used custom weights', 
 
   const generate = buttonNamed('create') as HTMLButtonElement;
   expect(chosenSet()).toBe('');
-  expect(generate.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(host.textContent).toContain('Choose a profile to create a new take.');
   for (const model of models) expect(host.textContent).toContain(model);
   const duration = [...host.querySelectorAll('label')].find(label => label.textContent === 'Duration (seconds)')!.querySelector('input')!;
   expect(duration.value).toBe('120');
 
   chooseSet('native');
-  expect(generate.disabled).toBe(false);
+  expect(createHeld()).toBe(false);
   expect(host.textContent).not.toContain(models[0]);
   click(generate);
   expect(sent.at(-1)).toMatchObject({
@@ -1702,7 +1706,7 @@ describe('OpenRouter music creation', () => {
     expect(value('topP')).toBe('0.8');
     expect(value('maxTokens')).toBe('4096');
     type(option('topP')!, '1.5');
-    expect(create().disabled).toBe(true);
+    expect(createHeld()).toBe(true);
     type(option('topP')!, '0.8');
     click(create());
     expect(sent[1].openrouter).toEqual({ top_p: 0.8, max_tokens: 4096 });
@@ -1731,7 +1735,7 @@ describe('OpenRouter music creation', () => {
     show({ ...song, generationParams: { model: 'retired/model' } }, 3);
     await flush();
     expect(select('OpenRouter music model').value).toBe('Select a model');
-    expect(create().disabled).toBe(true);
+    expect(createHeld()).toBe(true);
   });
 
   it('reports missing credentials, catalogue errors and an empty refreshed catalogue', async () => {
@@ -1739,7 +1743,7 @@ describe('OpenRouter music creation', () => {
     act(() => root.render(panel({ musicEngine: 'openrouter', onMusicEngineChange: engineChange })));
     await flush();
     expect(buttonNamed('Open cloud settings')).toBeDefined();
-    expect(create().disabled).toBe(true);
+    expect(createHeld()).toBe(true);
     expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url) === '/v1/openrouter/catalog')).toBe(false);
 
     configured = true;
@@ -1752,7 +1756,7 @@ describe('OpenRouter music creation', () => {
     await flush();
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/v1/openrouter/catalog/refresh', expect.objectContaining({ method: 'POST' }));
     expect(host.textContent).toContain('No OpenRouter music models are available.');
-    expect(create().disabled).toBe(true);
+    expect(createHeld()).toBe(true);
   });
 });
 
@@ -1790,7 +1794,7 @@ it.each([
   expect(buttonNamed(`Download ${model.name} — ${(model.missing_bytes / 2 ** 30).toFixed(1)} GB`)).toBeDefined();
   expect(host.querySelector(`a[href="${model.package_url}"]`)).toBeNull();
   expect(host.querySelector(`a[href="${model.license_url}"]`)).not.toBeNull();
-  expect(buttonNamed('create')?.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
   expect(sent).toHaveLength(0);
 });
 
@@ -1862,13 +1866,13 @@ it('shows the MuLaCover weights and resampler steps independently', async () => 
   expect(host.querySelector(`a[href="${package_url}"]`)).toBeNull();
   expect(host.querySelectorAll(`a[href="${license_url}"]`)).toHaveLength(1);
   expect(buttonNamed('Install resampler')).toBeDefined();
-  expect(buttonNamed('create')?.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
 
   weightsMissing = false;
   act(() => { window.dispatchEvent(new Event('focus')); });
   await flush();
   expect(buttonNamed('Install resampler')).toBeDefined();
-  expect(buttonNamed('create')?.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
 });
 
 it('submits a MuLaCover library original and restores it for a new take', async () => {
@@ -2019,7 +2023,7 @@ it('reuses a packed audio.cpp ACE-Step take without activating native ACE contro
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song: invalid, timestamp: 2 } })));
   await flush();
   expect(host.querySelectorAll('input[type="number"][aria-invalid="true"]')).toHaveLength(4);
-  expect(buttonNamed('create')?.disabled).toBe(true);
+  expect(createHeld()).toBe(true);
 });
 
 it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async () => {
@@ -2294,4 +2298,48 @@ it.each(integratedPairs)('integrated U3 Create and Reuse $family × $engine', as
     ...(fixture.family === 'local' ? { abc: 'X:1\nK:C\nCDEF|', cot: 'melody' } : {}),
   });
   if (fixture.engine === 'local') expect(sent.at(-1)?.duration_seconds).toBeUndefined();
+});
+
+describe('the Create button', () => {
+  it('takes the person to the style when nothing is written and starts nothing', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(0);
+    expect(host.querySelector('[data-create-reason="field"]')?.textContent).toContain('styleOrLyricsRequired');
+    expect(document.activeElement?.getAttribute('data-create-field')).toBe('style');
+  });
+
+  it('starts a song with Ctrl+Enter from a field of the form, and not from a dialog', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    const style = field('textarea[data-create-field="style"]')!;
+    type(style, 'calm folk');
+    act(() => { style.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); });
+    await flush();
+    expect(sent).toHaveLength(1);
+    const dialog = document.createElement('div');
+    dialog.setAttribute('role', 'dialog');
+    const inside = document.createElement('input');
+    dialog.append(inside);
+    host.querySelector('section')!.append(dialog);
+    act(() => { inside.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', ctrlKey: true, bubbles: true })); });
+    await flush();
+    expect(sent).toHaveLength(1);
+  });
+
+  it('names the number of songs in the queue', async () => {
+    act(() => root.render(panel({ activeJobCount: 2 })));
+    await flush();
+    expect(host.querySelector('[aria-label="In the queue: 2"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('■');
+  });
+
+  it('keeps the destination playlist in its own picker above the button', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    const picker = [...host.querySelectorAll('footer button[aria-haspopup="menu"]')]
+      .find(button => button.textContent?.includes('Into playlist'));
+    expect(picker?.textContent).toContain('Don’t add');
+  });
 });

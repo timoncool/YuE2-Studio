@@ -104,17 +104,17 @@ export function PickerPill({ label, value, status, children, className = '', ico
       <button ref={trigger} type="button" aria-haspopup={kind} aria-expanded={open} aria-controls={open ? list : undefined}
         onClick={() => setOpen(value => !value)}
         onKeyDown={event => { if (kind === 'menu' && (event.key === 'ArrowDown' || event.key === 'ArrowUp') && !open) { event.preventDefault(); setOpen(true); } }}
-        aria-label={icon ? label : undefined} title={icon ? label : undefined}
+        aria-label={icon ? label : undefined} title={icon && look !== 'primary' ? label : undefined}
         className={look === 'add'
           ? `flex min-h-9 w-full items-center justify-center gap-1.5 rounded-lg border border-dashed py-2 text-xs font-semibold transition-colors max-md:min-h-11 ${open ? 'border-pink-500 text-pink-600 dark:text-pink-300' : 'border-zinc-300 text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300'}`
           : look === 'primary'
-          ? `flex h-12 w-11 items-center justify-center rounded-r-xl border-l border-white/30 bg-pink-600 text-white transition hover:brightness-110 ${open ? 'brightness-110' : ''}`
+          ? `flex h-12 w-12 items-center justify-center rounded-r-xl border-l border-white/20 text-white transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white ${open ? 'bg-white/15' : ''}`
           : look === 'split'
           ? `flex h-12 min-w-0 items-center justify-center gap-2 rounded-xl border text-sm font-semibold transition-colors ${icon ? 'w-11' : 'w-full px-3'} ${open ? 'border-pink-500 bg-pink-500/5 text-pink-600 dark:text-pink-300' : 'border-zinc-300 bg-white text-zinc-700 hover:border-pink-400 dark:border-white/15 dark:bg-white/5 dark:text-zinc-200'}`
           : `flex min-h-9 min-w-0 items-center gap-2 rounded-lg border text-left transition-colors max-md:min-h-11 ${icon ? 'w-9 justify-center max-md:w-11' : 'w-full px-2.5 py-2'} ${open ? 'border-pink-500 bg-pink-500/5' : 'border-zinc-200 bg-zinc-50 hover:border-pink-300 dark:border-white/10 dark:bg-black/25'}`}>
-        {icon ?? <>
+        {icon && look === 'primary' ? <span className={`inline-flex transition-transform duration-200 motion-reduce:transition-none ${open ? 'rotate-180' : ''}`}>{icon}</span> : icon ?? <>
           {showLabel ? <span className="shrink-0 text-[10px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
-            : look !== 'add' && <span className="sr-only">{label}: </span>}
+            : look !== 'add' && value !== label && <span className="sr-only">{label}: </span>}
           {status}
           <span className={look === 'split' || look === 'add' ? 'min-w-0 truncate' : 'min-w-0 flex-1 truncate text-sm font-semibold text-zinc-900 dark:text-white'}>{value}</span>
           {look !== 'add' && <ChevronDown size={14} aria-hidden className={`shrink-0 text-zinc-500 transition-transform dark:text-zinc-400 ${open ? 'rotate-180' : ''}`} />}
