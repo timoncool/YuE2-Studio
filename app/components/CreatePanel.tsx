@@ -87,7 +87,7 @@ import { CatalogSegments } from './kit/Catalog';
 import { Hint, Tip } from './kit/Hint';
 import { Switch } from './kit/Switch';
 import { UnitField } from './kit/UnitField';
-import { FIELD_HINT_TEXT, FieldLabel } from './kit/FieldLabel';
+import { FIELD_HINT_TEXT, FIELD_LABEL, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
@@ -277,7 +277,7 @@ const PROFILE_LABEL: Record<string, string> = {
 
 const CONTROL =
   'w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-hidden transition-colors focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/25 dark:text-white';
-const LABEL = 'mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400';
+const LABEL = FIELD_LABEL;
 const ICON =
   'rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-black dark:hover:bg-white/10 dark:hover:text-white disabled:opacity-40';
 const CHIP =
@@ -344,7 +344,7 @@ const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode 
   <label className="block">
     <span className={LABEL}>{label}</span>
     {children}
-    {hint && <span className="mt-1 block text-[11px] leading-4 text-zinc-500">{hint}</span>}
+    {hint && <span className={`mt-1 block ${FIELD_HINT_TEXT}`}>{hint}</span>}
   </label>
 );
 
