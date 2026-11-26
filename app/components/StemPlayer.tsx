@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Pause, Play } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
-import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
 
 /**
@@ -33,8 +33,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
   const [playing, setPlaying] = useState(false);
   const [position, setPosition] = useState(0);
   const [length, setLength] = useState(0);
-  const [failure, setFailure] = useState<string | null>(null);
-  const { t } = useI18n();
+  const [failure, setFailure] = useState<Failure | null>(null);
   // the same player is handed another recording: what the last one did says nothing about this one
   useEffect(() => setFailure(null), [src]);
 
@@ -46,7 +45,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
     const onEnd = () => setPlaying(false);
     const onError = () => {
       setPlaying(false);
-      setFailure(mediaFailure(element.error));
+      setFailure(failureOf('stemPlay', mediaFailure(element.error)));
     };
     element.addEventListener('error', onError);
     element.addEventListener('timeupdate', onTime);
@@ -70,7 +69,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
       setPlaying(true);
       element.play().catch((reason: unknown) => {
         setPlaying(false);
-        setFailure(element.error ? mediaFailure(element.error) : reason instanceof Error ? reason.message : String(reason));
+        setFailure(failureOf('stemPlay', element.error ? mediaFailure(element.error) : reason));
       });
     } else {
       element.pause();
@@ -137,7 +136,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
       <span className="w-11 shrink-0 text-[11px] tabular-nums text-zinc-500">{clock(length)}</span>
       <audio ref={audio} src={apiUrl(src)} preload="metadata" className="hidden" />
     </div>
-    {failure && <p role="alert" className="mt-1 text-xs text-rose-600 dark:text-rose-300">{t('stemPlayerFailed').replace('{reason}', failure)}</p>}
+    {failure && <div className="mt-1"><FailureNote compact failure={failure} onClose={() => setFailure(null)} /></div>}
     </div>
   );
 };

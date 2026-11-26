@@ -8,6 +8,7 @@ import { useFloatable } from '../../services/useFloatable';
 import { NumberField } from '../NumberField';
 import Combobox from '../kit/Combobox';
 import { SELECT_FIELD } from '../kit/Select';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
  * The ten-band equalizer, as a panel over the studio: Winamp's bands and
@@ -47,7 +48,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   const { t } = useI18n();
   const [eq, setEq] = useState<EqualizerState>(equalizer);
   const [own, setOwn] = useState(ownPresets);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const importer = useRef<HTMLInputElement>(null);
   const panel = useFloatable('equalizer', { x: Math.max(8, window.innerWidth / 2 - 190), y: window.innerHeight - 420 });
@@ -99,7 +100,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
       setOwn(next);
       setEqualizer({ preamp: presets[0].preamp, gains: [...presets[0].gains], preset: presets[0].name, enabled: true });
     } catch (error) {
-      setProblem(`${t('eqFileUnreadable')}: ${error instanceof Error ? error.message : String(error)}`);
+      setProblem(failureOf('eqFile', error));
     }
   };
 
@@ -228,7 +229,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               <button type="button" onClick={() => setNaming(null)} className="rounded-lg border border-zinc-200 px-2 py-1.5 text-xs text-zinc-500 dark:border-white/10">{t('cancel')}</button>
             </form>
           )}
-          {problem && <p className="text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+          {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
         </div>
       </div>
     </div>

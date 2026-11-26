@@ -12,6 +12,7 @@ import { NumberField } from '../NumberField';
 import Combobox from '../kit/Combobox';
 import { SELECT_FIELD } from '../kit/Select';
 import { djModeOn, onDjMode, setDjModeOn } from '../../services/djMode';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
  * The player bar's buttons for the extras: the equalizer, the visualiser, and
@@ -43,7 +44,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
   const [menu, setMenu] = useState(false);
   const [skins, setSkins] = useState<WinampSkin[]>([]);
   const [settings, setSettings] = useState(winampSettings);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [shown, setShown] = useState(sidebarExtras);
   useEffect(() => onSidebarExtras(setShown), []);
   // the sidebar shows only the ones kept in Settings; the bar has them all
@@ -64,7 +65,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
   useEffect(() => {
     if (!menu) return undefined;
     setProblem(null);
-    winampSkins().then(setSkins).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+    winampSkins().then(setSkins).catch((error) => setProblem(failureOf('winampSkins', error)));
     // the menu lives over everything, next to its button: the sidebar would clip it
     const place = opener.current?.getBoundingClientRect();
     if (place) {
@@ -87,7 +88,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
       setWinampSettings({ skin: added.name, random: false });
       setSkins(await winampSkins());
     } catch (error) {
-      setProblem(`${t('winampSkinNotKept')}: ${error instanceof Error ? error.message : String(error)}`);
+      setProblem(failureOf('winampSkin', error));
     }
   };
 
@@ -192,7 +193,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
               <span>{t('winampSkipMenu')}</span>
             </label>
             <p className="mt-2 text-[10px] leading-snug text-zinc-500">{t('winampSkinsHint')}</p>
-            {problem && <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+            {problem && <div className="mt-1"><FailureNote compact failure={problem} onClose={() => setProblem(null)} /></div>}
             <input
               ref={picker}
               type="file"

@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { apiUrl } from '../services/apiBase';
@@ -41,7 +42,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
   const [shift, setShift] = useState(0);
   const [blend, setBlend] = useState(0);
   const [busy, setBusy] = useState<'install' | 'convert' | 'preview'>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Failure>();
   const [take, setTake] = useState<Take>();
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState('8');
@@ -67,7 +68,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
     const controller = new AbortController();
     void fetch(`${URL}/setup`, { signal: controller.signal }).then(responseJson<Setup>)
       .then(status => { if (!controller.signal.aborted) setSetup(status); })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failureOf('rvcSetup', failure)); });
     return () => controller.abort();
   }, [setupRequest]);
 
@@ -78,7 +79,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
       const status = await responseJson<Setup>(await fetch(`${URL}/setup`, { method: 'POST' }));
       setSetup(status);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('rvcInstall', failure));
     } finally {
       setBusy(undefined);
     }
@@ -101,7 +102,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
       }));
       setPreview({ key: previewKey, result });
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('rvcPreview', failure));
     } finally {
       setBusy(undefined);
     }
@@ -120,7 +121,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
       setTake(result);
       onSaved?.();
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('rvcConvert', failure));
     } finally {
       setBusy(undefined);
     }
@@ -199,7 +200,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
           <audio className="w-full" controls src={apiUrl(take.audio_url)} />
         </div>
       )}
-      {error && <p role="alert" className="text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote failure={error} onClose={() => setError(undefined)} />}
       <details>
         <summary className="cursor-pointer font-medium text-zinc-500 dark:text-zinc-400">{t('advanced')}</summary>
         <label className="mt-2 block space-y-1">

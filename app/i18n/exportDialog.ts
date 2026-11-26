@@ -52,7 +52,6 @@ const en = {
   exportNote_mp3: 'MP3 at a constant {kbps} kbps (LAME), a lossy format.',
   exportNote_dithered: 'TPDF dither added when reducing to {bits} bits.',
   exportNote_exact: 'Samples copied exactly: they already fit {bits} bits, so no dither.',
-  exportMidiFailed: 'The MIDI could not be listed: {error}',
   exportMidiFromScore: 'From the score this song was generated with: {bpm} BPM, {meter}, {key}. These are the notes the model was asked to play; how closely the recording follows them is not measured.',
   exportMidiNoScore: 'This song was generated without a score, so there is no score MIDI for it.',
   exportMidiBadScore: 'The song\'s score could not be read: {error}',
@@ -75,7 +74,6 @@ const en = {
   exportLiveScoreMidiOmitted: 'Some notes from the score could not be included as MIDI. The project still contains the original audio and any available transcription.',
   exportLiveNoStems: 'The song has no stems yet, so the set has the song alone.',
   exportLiveLeftOff: 'In the folder but not on a track (a set holds 8, as Live Lite does): {files}',
-  exportLiveFailed: 'The project was not made: {error}',
 };
 
 type Strings = typeof en;
@@ -132,7 +130,6 @@ const ru: Strings = {
   exportNote_mp3: 'MP3 с постоянным битрейтом {kbps} кбит/с (LAME), формат с потерями.',
   exportNote_dithered: 'При понижении до {bits} бит добавлен TPDF-дизеринг.',
   exportNote_exact: 'Отсчёты скопированы точно: они уже умещаются в {bits} бит, дизеринг не нужен.',
-  exportMidiFailed: 'Список MIDI не получен: {error}',
   exportMidiFromScore: 'Из партитуры, по которой сделана песня: {bpm} BPM, {meter}, {key}. Это ноты, которые модель просили сыграть; насколько точно запись им следует, не измеряется.',
   exportMidiNoScore: 'Песня сделана без партитуры, поэтому MIDI из партитуры у неё нет.',
   exportMidiBadScore: 'Партитуру песни не удалось прочитать: {error}',
@@ -155,7 +152,6 @@ const ru: Strings = {
   exportLiveScoreMidiOmitted: 'Часть нот партитуры не удалось включить в MIDI. В проект вошли исходное аудио и доступная транскрипция.',
   exportLiveNoStems: 'У песни ещё нет стемов, поэтому в наборе только сама песня.',
   exportLiveLeftOff: 'В папке, но не на дорожке (в наборе 8 дорожек, как в Live Lite): {files}',
-  exportLiveFailed: 'Проект не сделан: {error}',
 };
 
 const zh: Strings = {
@@ -210,7 +206,6 @@ const zh: Strings = {
   exportNote_mp3: 'MP3，恒定 {kbps} kbps（LAME），有损格式。',
   exportNote_dithered: '降到 {bits} 位时加入了 TPDF 抖动。',
   exportNote_exact: '采样原样复制：它们本来就在 {bits} 位之内，无需抖动。',
-  exportMidiFailed: '无法列出 MIDI：{error}',
   exportMidiFromScore: '来自生成这首歌所用的乐谱：{bpm} BPM，{meter}，{key}。这是要求模型演奏的音符；录音与它们的吻合程度未作测量。',
   exportMidiNoScore: '这首歌生成时没有乐谱，因此没有乐谱 MIDI。',
   exportMidiBadScore: '无法读取这首歌的乐谱：{error}',
@@ -233,7 +228,6 @@ const zh: Strings = {
   exportLiveScoreMidiOmitted: '部分乐谱音符无法导出为 MIDI。工程仍包含原始音频和可用的转录。',
   exportLiveNoStems: '这首歌还没有分轨，因此工程里只有歌曲本身。',
   exportLiveLeftOff: '在文件夹中但不在轨道上（工程最多 8 条轨道，与 Live Lite 相同）：{files}',
-  exportLiveFailed: '工程未能制作：{error}',
 };
 
 const ja: Strings = {
@@ -288,7 +282,6 @@ const ja: Strings = {
   exportNote_mp3: 'MP3、固定 {kbps} kbps（LAME）。非可逆形式です。',
   exportNote_dithered: '{bits} ビットに減らす際に TPDF ディザーを加えました。',
   exportNote_exact: 'サンプルはそのままコピーしました。すでに {bits} ビットに収まっているため、ディザーはありません。',
-  exportMidiFailed: 'MIDI を一覧できませんでした：{error}',
   exportMidiFromScore: 'この曲の生成に使った楽譜から：{bpm} BPM、{meter}、{key}。モデルに演奏を求めた音符です。録音がどれだけ忠実かは測っていません。',
   exportMidiNoScore: 'この曲は楽譜なしで生成されたため、楽譜の MIDI はありません。',
   exportMidiBadScore: '曲の楽譜を読めませんでした：{error}',
@@ -311,7 +304,6 @@ const ja: Strings = {
   exportLiveScoreMidiOmitted: '楽譜の一部の音符を MIDI に含められませんでした。プロジェクトには元の音声と利用可能な採譜データが含まれています。',
   exportLiveNoStems: 'この曲にはまだステムがないため、セットには曲だけが入っています。',
   exportLiveLeftOff: 'フォルダーにはありますがトラックには置いていません（セットは Live Lite と同じ 8 トラックまで）：{files}',
-  exportLiveFailed: 'プロジェクトを作れませんでした：{error}',
 };
 
 const ko: Strings = {
@@ -366,7 +358,6 @@ const ko: Strings = {
   exportNote_mp3: 'MP3, 고정 {kbps} kbps (LAME), 손실 형식.',
   exportNote_dithered: '{bits}비트로 줄일 때 TPDF 디더를 더했습니다.',
   exportNote_exact: '샘플을 그대로 복사했습니다. 이미 {bits}비트에 들어맞아 디더가 필요 없습니다.',
-  exportMidiFailed: 'MIDI 목록을 가져오지 못했습니다: {error}',
   exportMidiFromScore: '이 곡을 생성할 때 쓴 악보에서: {bpm} BPM, {meter}, {key}. 모델에게 연주하라고 한 음표이며, 녹음이 얼마나 따르는지는 측정하지 않습니다.',
   exportMidiNoScore: '이 곡은 악보 없이 생성되어 악보 MIDI가 없습니다.',
   exportMidiBadScore: '곡의 악보를 읽지 못했습니다: {error}',
@@ -389,7 +380,6 @@ const ko: Strings = {
   exportLiveScoreMidiOmitted: '악보의 일부 음표를 MIDI에 포함하지 못했습니다. 프로젝트에는 원본 오디오와 사용 가능한 채보가 포함됩니다.',
   exportLiveNoStems: '이 곡에는 아직 스템이 없어 세트에 곡만 들어 있습니다.',
   exportLiveLeftOff: '폴더에는 있지만 트랙에는 없습니다(세트는 Live Lite처럼 8트랙까지): {files}',
-  exportLiveFailed: '프로젝트를 만들지 못했습니다: {error}',
 };
 
 const pt: Strings = {
@@ -444,7 +434,6 @@ const pt: Strings = {
   exportNote_mp3: 'MP3 a {kbps} kbps constantes (LAME), um formato com perdas.',
   exportNote_dithered: 'Dither TPDF acrescentado ao reduzir para {bits} bits.',
   exportNote_exact: 'Amostras copiadas exatamente: já cabem em {bits} bits, por isso sem dither.',
-  exportMidiFailed: 'Não foi possível listar o MIDI: {error}',
   exportMidiFromScore: 'Da partitura com que esta música foi gerada: {bpm} BPM, {meter}, {key}. São as notas que se pediu ao modelo para tocar; não se mede até que ponto a gravação as segue.',
   exportMidiNoScore: 'Esta música foi gerada sem partitura, por isso não tem MIDI de partitura.',
   exportMidiBadScore: 'Não foi possível ler a partitura da música: {error}',
@@ -467,7 +456,6 @@ const pt: Strings = {
   exportLiveScoreMidiOmitted: 'Algumas notas da partitura não puderam ser incluídas no MIDI. O projeto contém o áudio original e a transcrição disponível.',
   exportLiveNoStems: 'A música ainda não tem pistas separadas, por isso o set tem só a música.',
   exportLiveLeftOff: 'Na pasta mas não numa faixa (um set leva 8, como o Live Lite): {files}',
-  exportLiveFailed: 'O projeto não foi criado: {error}',
 };
 
 export const exportStrings = { en, ru, zh, ja, ko, pt };

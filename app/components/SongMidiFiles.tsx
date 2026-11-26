@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Music2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
@@ -19,7 +20,7 @@ interface Listing {
 export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   const { t } = useI18n();
   const [listing, setListing] = useState<Listing | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -28,7 +29,7 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
     void fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/midi/parts`))
       .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
       .then(answer => { if (current) setListing(answer as Listing); })
-      .catch(reason => { if (current) setError(reason instanceof Error ? reason.message : String(reason)); });
+      .catch(reason => { if (current) setError(failureOf('midiFiles', reason)); });
     return () => { current = false; };
   }, [songId]);
 
@@ -51,7 +52,7 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   return (
     <section className="mt-5 border-t border-zinc-200 pt-4 text-xs dark:border-white/10" data-testid="song-midi">
       <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900 dark:text-white"><Music2 size={14} />MIDI</h3>
-      {error && <p className="mt-2 text-rose-600 dark:text-rose-300">{t('exportMidiFailed').replace('{error}', error)}</p>}
+      {error && <div className="mt-2"><FailureNote compact failure={error} /></div>}
       {listing && (
         <>
           {score ? (

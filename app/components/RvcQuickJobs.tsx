@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import { libraryChanged } from '../services/studioQueries';
@@ -23,7 +24,7 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
   const labels = rvcQuickStrings[language];
   const [jobs, setJobs] = useState<Job[]>([]);
   const [dismissed, setDismissed] = useState<string[]>([]);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<Failure>();
 
   useEffect(() => {
     const controller = new AbortController();
@@ -51,7 +52,7 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
         setJobs(rows => [job, ...rows.filter(row => row.id !== job.id)]);
         if (job.take) void libraryChanged();
       }).catch((failure: Error) => {
-        if (!controller.signal.aborted) setError(failure.message);
+        if (!controller.signal.aborted) setError(failureOf('rvcJobs', failure));
       });
     }
     window.addEventListener(RVC_QUICK_EVENT, start);
@@ -67,7 +68,7 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
       const stopped = await responseJson<Job>(await fetch(`${URL}/${encodeURIComponent(id)}`, { method: 'DELETE' }));
       setJobs(rows => rows.map(row => row.id === id ? stopped : row));
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('rvcStop', failure));
     }
   };
   const visible = jobs.filter(row => !dismissed.includes(row.id));
@@ -75,7 +76,7 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
   if (!rows.length && !error) return null;
 
   return <aside className="space-y-1 border-y border-zinc-200 px-4 py-2 text-xs dark:border-white/10" aria-label={labels.jobs}>
-    {error && <div role="alert">{error} <button type="button" className="underline" onClick={() => setError(undefined)}>{t('dismiss')}</button></div>}
+    {error && <FailureNote compact failure={error} onClose={() => setError(undefined)} />}
     {rows.map(job => (
       <div key={job.id} className="flex items-center gap-2">
         <p role="status">{songs.find(song => song.id === job.song_id)?.title ?? labels.jobs} · {labels[job.status]}{job.take?.effective_backend && ` · ${job.take.effective_backend}`}{job.error && ` · ${job.error}`}</p>

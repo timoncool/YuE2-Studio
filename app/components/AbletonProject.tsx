@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, SlidersHorizontal } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
@@ -28,7 +29,7 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
   const { t } = useI18n();
   const [made, setMade] = useState<Made | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const held = useRef<string | null>(null);
 
   const letGo = () => {
@@ -54,7 +55,7 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
       held.current = String(answer.id);
       setMade(answer as Made);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('exportLive', reason));
     } finally {
       setBusy(false);
     }
@@ -64,7 +65,7 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
     <section className="mt-5 border-t border-zinc-200 pt-4 text-xs dark:border-white/10" data-testid="ableton-project">
       <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900 dark:text-white"><SlidersHorizontal size={14} />{t('exportLiveTitle')}</h3>
       <p className="mt-1.5 leading-5 text-zinc-500">{t('exportLiveHint')}</p>
-      {error && <p className="mt-2 text-rose-600 dark:text-rose-300">{t('exportLiveFailed').replace('{error}', error)}</p>}
+      {error && <div className="mt-2"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>}
       {made && (
         <div className="mt-2 space-y-1 leading-5 text-zinc-600 dark:text-zinc-300">
           <p className="font-semibold text-zinc-800 dark:text-zinc-100">
