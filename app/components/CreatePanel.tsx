@@ -920,6 +920,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [scoreInstruction, setScoreInstruction] = useState('');
   /** A step of the form that failed: what did not work in the window's words, and the service's own reason. */
   const [error, setErrorNote] = useState<{ title: string; detail?: string } | null>(null);
+  // a file the person picked that the form cannot read, told at its own button
+  const [fileProblem, setFileProblem] = useState<{ field: 'prompt' | 'score'; text: string } | null>(null);
   const failText = createFailureStrings[language];
   const setError = (title: string | null, reason?: unknown) => setErrorNote(title === null ? null
     : { title, detail: reason === undefined ? undefined : reason instanceof Error ? reason.message : String(reason) });
@@ -1535,9 +1537,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     try {
       const parsed = parseRequestFile(file.name, await file.text());
       applyRequest(parsed, requestFileTitle(file.name, parsed));
-      setError(null);
+      setFileProblem(null);
     } catch {
-      setError(t('promptFileInvalid'));
+      setFileProblem({ field: 'prompt', text: t('promptFileInvalid') });
     }
   };
 
@@ -1545,7 +1547,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const signal = beginCoverRead();
     const text = await file.text();
     if (signal.aborted) return;
-    if (!/K:/.test(text)) { setError(tt('scoreFileInvalid')); return; }
+    if (!/K:/.test(text)) { setFileProblem({ field: 'score', text: tt('scoreFileInvalid') }); return; }
+    setFileProblem(null);
     setAbc(text.trimEnd());
     setError(null);
   };
@@ -2967,6 +2970,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   className="hidden"
                   onChange={event => { const file = event.target.files?.[0]; if (file) void openPrompt(file); event.target.value = ''; }}
                 />
+                {fileProblem?.field === 'prompt' && <FieldError>{fileProblem.text}</FieldError>}
               </>
             }
           >
@@ -3097,6 +3101,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   className="hidden"
                   onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }}
                 />
+                {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
               </>
             }
           >
