@@ -4,6 +4,9 @@ import { FolderCog, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings, type FailureKey } from '../i18n/failures';
 
 interface FolderUse { name: string; bytes: number; elsewhere: boolean }
 interface Storage {
@@ -50,7 +53,7 @@ export const ModelStorageCard: React.FC = () => {
   const [storage, setStorage] = useState<Storage | null>(null);
   const [move, setMove] = useState<Move | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ key: FailureKey; detail: string } | null>(null);
   const [asking, setAsking] = useState(false);
 
   const load = useCallback(async () => {
@@ -70,16 +73,16 @@ export const ModelStorageCard: React.FC = () => {
     return () => window.clearInterval(timer);
   }, [running, load]);
 
-  const guarded = async (work: () => Promise<void>) => {
+  const guarded = async (key: FailureKey, work: () => Promise<void>) => {
     setError(null);
     try {
       await work();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError({ key, detail: reason instanceof Error ? reason.message : String(reason) });
     }
   };
 
-  const choose = () => guarded(async () => {
+  const choose = () => guarded('folderPick', async () => {
     setAsking(true);
     try {
       const body = await answer(await fetch(apiUrl('/v1/storage/pick'), { method: 'POST' }));
@@ -89,14 +92,14 @@ export const ModelStorageCard: React.FC = () => {
     }
   });
 
-  const start = (directory: string | null) => guarded(async () => {
+  const start = (directory: string | null) => guarded('storageMove', async () => {
     const body = await answer(await fetch(apiUrl('/v1/storage'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ directory }) }));
     setPicked(null);
     setMove(body.move as Move);
     if ((body.move as Move).running !== true) await load();
   });
 
-  const stop = () => guarded(async () => {
+  const stop = () => guarded('storageStop', async () => {
     await answer(await fetch(apiUrl('/v1/storage/cancel'), { method: 'POST' }));
   });
 
@@ -141,7 +144,7 @@ export const ModelStorageCard: React.FC = () => {
               ? t('storagePicked').replace('{folder}', picked.directory).replace('{copy}', size(picked.copy_bytes)).replace('{free}', size(picked.free_bytes))
               : t('storagePickedSame').replace('{folder}', picked.directory)}
           </p>
-          {tight && <p className="mt-1 text-rose-600 dark:text-rose-300">{t('storageTight')}</p>}
+          {tight && <div className="mt-1"><Notice variant="plain" text={t('storageTight')} /></div>}
           <div className="mt-2 flex justify-end gap-2">
             <button type="button" onClick={() => setPicked(null)} className={OUTLINE}><X size={13} />{t('cancel')}</button>
             <button type="button" disabled={tight} onClick={() => void start(picked.path)} className={PRIMARY}>{t('storageMove')}</button>
@@ -162,11 +165,11 @@ export const ModelStorageCard: React.FC = () => {
 
       {!running && went.length > 0 && <p className="mt-2 text-emerald-700 dark:text-emerald-300">{t('storageDone').replace('{folders}', went.map(folder => folderName(folder.name)).join(', '))}</p>}
       {!running && stayed.map(folder => (
-        <p key={folder.name} className="mt-1 break-words text-amber-700 dark:text-amber-300">{t('storageStayed').replace('{folder}', folderName(folder.name)).replace('{error}', folder.error ?? '')}</p>
+        <div key={folder.name} className="mt-1 break-words"><Notice variant="plain" role={null} text={t('storageStayed').replace('{folder}', folderName(folder.name)).replace('{error}', folder.error ?? '')} /></div>
       ))}
-      {!running && move?.error && <p role="alert" className="mt-1 break-words text-rose-600 dark:text-rose-300">{move.error}</p>}
-      {!running && move?.engine_error && <p className="mt-1 break-words text-rose-600 dark:text-rose-300">{t('storageEngine').replace('{error}', move.engine_error)}</p>}
-      {error && <p className="mt-2 break-words text-rose-600 dark:text-rose-300">{error}</p>}
+      {!running && move?.error && <div className="mt-1"><ErrorNote text={failureStrings[language].storageMove} detail={move.error} /></div>}
+      {!running && move?.engine_error && <div className="mt-1"><ErrorNote text={failureStrings[language].storageRestart} detail={move.engine_error} /></div>}
+      {error && <div className="mt-2"><ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} /></div>}
     </section>
   );
 };

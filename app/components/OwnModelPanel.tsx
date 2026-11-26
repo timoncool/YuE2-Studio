@@ -4,6 +4,9 @@ import { ExternalLink, FolderOpen, Loader2, Play, RotateCw, Square, Trash2 } fro
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
 import { Select } from './kit/Select';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings, type FailureKey } from '../i18n/failures';
 
 export type CommunityModel = {
   id: string;
@@ -53,14 +56,16 @@ export const OwnModelPanel: React.FC = () => {
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<OwnModelStatus | null>(null);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
+  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
+    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
 
   const load = useCallback(async () => {
     try {
       setStatus(await answer(await fetch('/setup/own-model')));
       setError(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason, 'ownModels');
     }
   }, []);
 
@@ -76,7 +81,7 @@ export const OwnModelPanel: React.FC = () => {
     return poll(load, 1000);
   }, [downloading, started, load]);
 
-  const send = async (url: string, method: string, body?: unknown) => {
+  const send = async (url: string, method: string, key: FailureKey, body?: unknown) => {
     setBusy(true);
     try {
       setStatus(await answer(await fetch(url, {
@@ -86,7 +91,7 @@ export const OwnModelPanel: React.FC = () => {
       })));
       setError(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason, key);
     } finally {
       setBusy(false);
     }
@@ -97,9 +102,9 @@ export const OwnModelPanel: React.FC = () => {
       const [id, quant] = value.slice(COMMUNITY.length).split(':');
       const file = status?.community.find((model) => model.id === id)?.files.find((entry) => entry.quant === quant);
       if (file && !file.installed) setStarted(file.file);
-      return send('/setup/own-model', 'PUT', { community: id, quant });
+      return send('/setup/own-model', 'PUT', 'componentSave', { community: id, quant });
     }
-    return send('/setup/own-model', 'PUT', { file: value });
+    return send('/setup/own-model', 'PUT', 'componentSave', { file: value });
   };
 
   const cancel = async () => {
@@ -107,16 +112,16 @@ export const OwnModelPanel: React.FC = () => {
       await fetch('/setup/own-model/cancel', { method: 'POST' });
       await load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason, 'componentCancel');
     }
   };
 
   const reveal = async () => {
     try {
       const response = await fetch('/setup/own-model/reveal', { method: 'POST' });
-      if (!response.ok) setError((await response.json().catch(() => null) as { error?: string } | null)?.error || `${response.status} ${response.statusText}`);
+      if (!response.ok) setError((await response.json().catch(() => null) as { error?: string } | null)?.error || `${response.status} ${response.statusText}`, 'folderOpen');
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason, 'folderOpen');
     }
   };
 
@@ -163,7 +168,7 @@ export const OwnModelPanel: React.FC = () => {
           </button>
         </div>
       )}
-      {status?.download?.error && !downloading && <p role="alert" className="mt-1 select-text text-[11px] leading-4 text-rose-600 dark:text-rose-300">{status.download.error}</p>}
+      {status?.download?.error && !downloading && <div className="mt-1"><ErrorNote text={failureStrings[language].modelDownload} detail={status.download.error} /></div>}
       {!downloading && unfinished.map(({ model, file }) => (
         <div key={file.file} className="mt-2 flex flex-wrap items-center gap-2 text-[11px] text-zinc-500 dark:text-zinc-400">
           <span className="min-w-0 flex-1">
@@ -173,14 +178,14 @@ export const OwnModelPanel: React.FC = () => {
           <button type="button" onClick={() => void choose(`${COMMUNITY}${model.id}:${file.quant}`)} disabled={busy} className="inline-flex items-center gap-1 rounded-lg border border-pink-400 px-2 py-1 font-medium text-pink-600 hover:bg-pink-500/10 disabled:opacity-40 dark:text-pink-300">
             <Play size={12} />{tt('partialResume')}
           </button>
-          <button type="button" onClick={() => void send('/setup/own-model/discard', 'POST', { community: model.id, quant: file.quant })} disabled={busy} title={tt('partialDiscardHint')} className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300">
+          <button type="button" onClick={() => void send('/setup/own-model/discard', 'POST', 'partialDiscard', { community: model.id, quant: file.quant })} disabled={busy} title={tt('partialDiscardHint')} className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300">
             <Trash2 size={12} />{tt('partialDiscard')}
           </button>
         </div>
       ))}
       {status && status.files.length === 0 && <p className="mt-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{tt('ownModelEmpty')}</p>}
       {status?.missing && status.selected && (
-        <p role="alert" className="mt-1 text-[11px] leading-4 text-amber-600 dark:text-amber-300">{tt('ownModelMissing').replace('{file}', status.selected)}</p>
+        <div className="mt-1"><Notice text={tt('ownModelMissing').replace('{file}', status.selected)} /></div>
       )}
       {status?.folder && <p className="mt-1 break-all font-mono text-[11px] text-zinc-600 dark:text-zinc-300">{status.folder}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
@@ -204,7 +209,7 @@ export const OwnModelPanel: React.FC = () => {
         {removable && (
           <button
             type="button"
-            onClick={() => void send('/setup/own-model/remove', 'POST', { file: removable.name })}
+            onClick={() => void send('/setup/own-model/remove', 'POST', 'modelRemove', { file: removable.name })}
             disabled={busy || downloading}
             className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-300"
           >
@@ -224,7 +229,7 @@ export const OwnModelPanel: React.FC = () => {
           </a>
         )}
       </div>
-      {error && <p role="alert" className="mt-2 select-text text-[11px] leading-4 text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <div className="mt-2"><ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} /></div>}
     </div>
   );
 };

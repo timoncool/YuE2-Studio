@@ -149,9 +149,9 @@ export const EngineSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setErrorNote] = useState<{ title: string; detail: string | null } | null>(null);
+  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string | null } | null>(null);
   const setError = (reason: unknown, key?: FailureKey) => setErrorNote(reason === null || !key ? null
-    : { title: failureStrings[language][key], detail: reason instanceof Error ? reason.message : reason ? String(reason) : null });
+    : { key, detail: reason instanceof Error ? reason.message : reason ? String(reason) : null });
 
   // The native file picker belongs to the studio process: this window is a
   // browser and cannot open one. Nothing is changed until the user saves,
@@ -601,7 +601,7 @@ export const EngineSettings: React.FC = () => {
         </p>
       )}
       {error && (
-        <ErrorNote compact text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />
+        <ErrorNote compact text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />
       )}
     </div>
   );

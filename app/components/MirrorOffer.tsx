@@ -1,7 +1,10 @@
 import React, { useEffect, useState } from 'react';
-import { Check, Globe, Loader2 } from 'lucide-react';
+import { Check } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { SELF_READ } from '../services/studioQueries';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings } from '../i18n/failures';
 
 type ProxyForm = { mode: string; kind: string; address: string | null; huggingface_mirror: boolean };
 type Probe = {
@@ -26,10 +29,10 @@ const failure = async (response: Response) => {
  * `recheck` changes when a download fails, and the question is asked again.
  */
 export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> = ({ recheck, onSwitched }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [form, setForm] = useState<ProxyForm | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<{ key: 'hfCheck' | 'mirrorSwitch'; detail: string } | null>(null);
   const [switching, setSwitching] = useState(false);
   const [switched, setSwitched] = useState(false);
 
@@ -57,7 +60,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
       if (alive) setProbe(answer);
     })().catch((reason) => {
       console.error('[ERROR] the Hugging Face check failed:', reason);
-      if (alive) setProblem(reason instanceof Error ? reason.message : String(reason));
+      if (alive) setProblem({ key: 'hfCheck', detail: reason instanceof Error ? reason.message : String(reason) });
     });
     return () => { alive = false; };
   }, [recheck]);
@@ -78,7 +81,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
       onSwitched();
     } catch (reason) {
       console.error('[ERROR] HF-Mirror was not switched on:', reason);
-      setProblem(reason instanceof Error ? reason.message : String(reason));
+      setProblem({ key: 'mirrorSwitch', detail: reason instanceof Error ? reason.message : String(reason) });
     } finally {
       setSwitching(false);
     }
@@ -93,9 +96,7 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
   }
   if (problem) {
     return (
-      <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">
-        {t('mirrorOfferCheckFailed').replace('{error}', problem)}
-      </div>
+      <div className="mt-5"><ErrorNote text={failureStrings[language][problem.key]} detail={problem.detail} onClose={() => setProblem(null)} /></div>
     );
   }
   if (!probe || probe.huggingface || probe.mirror_chosen) return null;
@@ -103,37 +104,16 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
   if (probe.huggingface_proxy) {
     const proxy = probe.huggingface_proxy;
     return (
-      <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-zinc-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-zinc-200">
-        <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-200">
-          <Globe size={16} className="shrink-0" />{t('proxyDownTitle').replace('{address}', proxy.address)}
-        </div>
-        {probe.huggingface_error && <p className="mt-1 break-words text-xs text-zinc-500 dark:text-zinc-400">{probe.huggingface_error}</p>}
-        <p className="mt-2 leading-6">{t(proxy.system ? 'proxyDownSystem' : 'proxyDownOwn')}</p>
-      </div>
+      <div className="mt-5"><Notice title={t('proxyDownTitle').replace('{address}', proxy.address)} text={t(proxy.system ? 'proxyDownSystem' : 'proxyDownOwn')}>
+        {probe.huggingface_error && <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{probe.huggingface_error}</p>}
+      </Notice></div>
     );
   }
   return (
-    <div className="mt-5 rounded-xl border border-amber-300 bg-amber-50 px-4 py-3 text-sm text-zinc-700 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-zinc-200">
-      <div className="flex items-center gap-2 font-semibold text-amber-800 dark:text-amber-200">
-        <Globe size={16} className="shrink-0" />{t('mirrorOfferTitle')}
-      </div>
-      {probe.huggingface_error && <p className="mt-1 break-words text-xs text-zinc-500 dark:text-zinc-400">{probe.huggingface_error}</p>}
-      {probe.mirror ? (
-        <>
-          <p className="mt-2 leading-6">{t('mirrorOfferBody')}</p>
-          <button
-            type="button"
-            onClick={() => void takeMirror()}
-            disabled={switching}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-pink-500 px-3 py-1.5 text-sm font-semibold text-white transition-colors hover:bg-pink-600 disabled:opacity-60"
-          >
-            {switching ? <Loader2 size={14} className="animate-spin" /> : <Globe size={14} />}
-            {t('mirrorOfferButton')}
-          </button>
-        </>
-      ) : (
-        <p className="mt-2 leading-6">{t('mirrorOfferNone').replace('{error}', probe.mirror_error ?? '')}</p>
-      )}
-    </div>
+    <div className="mt-5"><Notice title={t('mirrorOfferTitle')}
+      text={probe.mirror ? t('mirrorOfferBody') : t('mirrorOfferNone').replace('{error}', probe.mirror_error ?? '')}
+      action={probe.mirror ? { label: t('mirrorOfferButton'), run: () => void takeMirror(), primary: true } : undefined}>
+      {probe.huggingface_error && <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{probe.huggingface_error}</p>}
+    </Notice></div>
   );
 };

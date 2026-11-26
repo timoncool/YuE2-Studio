@@ -1778,7 +1778,6 @@ export const en = {
     proxyDownSystem: "The studio goes to the internet through the proxy Windows is set to, and that proxy did not answer or refused the connection. Start the proxy program, or choose No proxy in Settings - Providers.",
     proxyDownOwn: 'The proxy set in Settings - Providers did not answer or refused the connection. Start the proxy program, or choose No proxy there.',
     mirrorOfferOn: 'Models now come from HF-Mirror; start the download again if it stopped. It is turned off in Settings - Providers.',
-    mirrorOfferCheckFailed: 'Could not check Hugging Face: {error}',
     useExistingModels: 'Use models I already have',
     portableFolder: 'Portable copy: this folder is the whole studio. Delete it and nothing of the studio remains.',
     assetNoteGemmaE4b: 'The lighter of the two; quantisation-aware training keeps it usable at q4_0.',

@@ -288,9 +288,9 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
   const { t } = useStrings();
   const { language } = useI18n();
   const [query, setQuery] = useState('');
-  const [error, setErrorNote] = useState<{ title: string; detail: string } | null>(null);
+  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
   const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
-    : { title: failureStrings[language][key], detail: problem instanceof Error ? problem.message : String(problem) });
+    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
   const [repos, setRepos] = useState<HubRepo[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState<HubListing | null>(null);
@@ -363,7 +363,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
           </button>
         )}
       </form>
-      {error && <ErrorNote text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />}
+      {error && <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />}
       {searching && <p className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />{t('adaptersHubSearching')}</p>}
       {repos && !searching && repos.length === 0 && !open && <p className="text-sm text-zinc-500">{t('adaptersHubEmpty')}</p>}
       <div className="space-y-3">
@@ -449,9 +449,9 @@ export function AdaptersPage(): React.ReactElement {
   const { t, tt, language } = useStrings();
   const [state, setState] = useState<AdapterState | null>(null);
   const [tab, setTab] = useState<Tab>('installed');
-  const [error, setErrorNote] = useState<{ title: string; detail: string } | null>(null);
+  const [error, setErrorNote] = useState<{ key: FailureKey; detail: string } | null>(null);
   const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
-    : { title: failureStrings[language][key], detail: problem instanceof Error ? problem.message : String(problem) });
+    : { key, detail: problem instanceof Error ? problem.message : String(problem) });
   const [importName, setImportName] = useState('');
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<InstalledAdapter | null>(null);
@@ -737,7 +737,7 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'hub' && <HubPanel current={current} downloading={downloading} onStarted={() => void refresh()} />}
 
-        {error && <ErrorNote text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />}
+        {error && <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setErrorNote(null)} />}
       </div>
 
       <ConfirmDialog

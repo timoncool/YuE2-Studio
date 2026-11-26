@@ -1679,7 +1679,6 @@ export const pt = {
     proxyDownSystem: 'O estúdio vai à internet através do proxy definido no Windows, e esse proxy não respondeu ou recusou a ligação. Iniciar o programa do proxy, ou escolher Sem proxy em Definições - Fornecedores.',
     proxyDownOwn: 'O proxy definido em Definições - Fornecedores não respondeu ou recusou a ligação. Iniciar o programa do proxy, ou escolher lá Sem proxy.',
     mirrorOfferOn: 'Os modelos vêm agora do HF-Mirror; recomeçar a transferência se tiver parado. Desliga-se em Definições - Fornecedores.',
-    mirrorOfferCheckFailed: 'Não foi possível verificar o Hugging Face: {error}',
     useExistingModels: 'Usar modelos que já tenho',
     portableFolder: 'Cópia portátil: esta pasta é o estúdio inteiro. Eliminá-la não deixa nada do estúdio.',
     assetNoteGemmaE4b: 'O mais leve dos dois; o treino com quantização em mente mantém-no utilizável em q4_0.',
