@@ -1010,6 +1010,7 @@ it('shows the engine memory failure and returns to the working pair with the dra
   await flush();
   chooseSet('minimal');
   await flush();
+  click(buttonNamed('Details')!);
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('ran out of GPU memory');
   expect(host.textContent).not.toContain('Active pair');
   expect(createHeld()).toBe(true);
@@ -1802,7 +1803,7 @@ describe('OpenRouter music creation', () => {
       String(url) === '/v1/openrouter/catalog' ? Response.json({ error: 'offline' }, { status: 503 }) : Response.json({ models: [] }));
     act(() => root.render(panel({ musicEngine: 'openrouter', onMusicEngineChange: engineChange })));
     await flush();
-    expect(host.textContent).toContain('Could not load OpenRouter music models.');
+    expect(host.textContent).toContain('Could not load the OpenRouter music models');
     click(buttonNamed('Refresh models')!);
     await flush();
     expect(vi.mocked(fetch)).toHaveBeenCalledWith('/v1/openrouter/catalog/refresh', expect.objectContaining({ method: 'POST' }));

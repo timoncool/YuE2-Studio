@@ -53,6 +53,8 @@ import { MagentaFields, magentaModel, magentaTitle, restoreMagentaOptions } from
 import { formCardStrings } from '../i18n/formCards';
 import { SoundSource } from './kit/SoundSource';
 import { createButtonStrings } from '../i18n/createButton';
+import { createFailureStrings } from '../i18n/createFailures';
+import { Notice } from './kit/Notice';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
@@ -916,7 +918,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [writerLines, setWriterLines] = useState('');
   const [writerExtra, setWriterExtra] = useState('');
   const [scoreInstruction, setScoreInstruction] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  /** A step of the form that failed: what did not work in the window's words, and the service's own reason. */
+  const [error, setErrorNote] = useState<{ title: string; detail?: string } | null>(null);
+  const failText = createFailureStrings[language];
+  const setError = (title: string | null, reason?: unknown) => setErrorNote(title === null ? null
+    : { title, detail: reason === undefined ? undefined : reason instanceof Error ? reason.message : String(reason) });
   const [acePlanning, setAcePlanning] = useState<'inspire' | 'format' | null>(null);
   // what the planner replaced, for the undo link under the card it was asked from
   const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style: string; lyrics: string; draft: AceStudioDraft; duration: string } | null>(null);
@@ -945,7 +951,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setAceStudio(current => ({ ...current, ...restoreAceStudio({ bpm: typeof plan.bpm === 'number' && plan.bpm > 0 ? plan.bpm : undefined, keyscale: plan.keyscale, timesignature: plan.timesignature, vocal_language: plan.vocal_language }) }));
       return true;
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failText.planAce, reason);
       return false;
     } finally {
       setAcePlanning(null);
@@ -981,7 +987,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (typeof heard.duration === 'number' && heard.duration > 0) native.set('duration_seconds', String(Math.round(heard.duration)));
       setAceStudio(current => ({ ...current, ...restoreAceStudio({ bpm: typeof heard.bpm === 'number' && heard.bpm > 0 ? heard.bpm : undefined, keyscale: heard.keyscale, timesignature: heard.timesignature, vocal_language: heard.vocal_language }) }));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failText.listenAce, reason);
     } finally {
       setAceListening(null);
     }
@@ -1055,7 +1061,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         throw new Error(body?.error || engineControl.failed);
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : engineControl.failed);
+      setError(failText.enginePause, reason);
     } finally {
       setupStatusChanged();
       setEngineAction(false);
@@ -1100,11 +1106,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const modelStateText = modelState === 'ready' ? nativeModelSetStrings[language].ready : modelState === 'paused' ? engineControl.paused : modelState === 'busy' ? (setup || !yue ? t('engineStartingTitle') : t('modelLoading'))
     : modelState === 'error' ? (yue ? unavailableTitle : pairText.error) : yue ? unavailableTitle : nativeStrings.unavailable;
   const modelStateMark = modelState === 'ready' ? <Check size={14} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
-    : modelState === 'busy' ? <Loader2 size={14} className="shrink-0 animate-spin text-amber-600 dark:text-amber-400" aria-hidden />
-    : modelState === 'error' ? <CircleAlert size={14} className="shrink-0 text-rose-600 dark:text-rose-400" aria-hidden />
-    : modelState === 'paused' ? <Pause size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-    : cloud ? <CircleAlert size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />
-    : <Download size={14} className="shrink-0 text-amber-600 dark:text-amber-400" aria-hidden />;
+    : modelState === 'busy' ? <Loader2 size={14} className="shrink-0 animate-spin text-[var(--color-warn)]" aria-hidden />
+    : modelState === 'error' ? <CircleAlert size={14} className="shrink-0 text-[var(--color-bad)]" aria-hidden />
+    : modelState === 'paused' ? <Pause size={14} className="shrink-0 text-[var(--color-warn)]" aria-hidden />
+    : cloud ? <CircleAlert size={14} className="shrink-0 text-[var(--color-warn)]" aria-hidden />
+    : <Download size={14} className="shrink-0 text-[var(--color-warn)]" aria-hidden />;
   const nativeQuality = native.profile ? native.profile.labels?.[language] ?? native.profile.labels?.en ?? native.profile.label : undefined;
   const settingsValue = yue ? profileLabel : nativeSets && nativeQuality ? nativeQuality
     : linkedFamily?.pairs.find((entry: LinkedMusicPair) => entry.engine === musicEngine)?.label ?? musicStrings.modelSettings;
@@ -1376,7 +1382,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const signal = beginCoverRead();
       trackMidiBase64(song.id)
         .then(data => { if (!signal.aborted) setMidiCover({ name: `${song.title}.mid`, data }); })
-        .catch(reason => { if (!signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); });
+        .catch(reason => { if (!signal.aborted) setError(failText.songMidi, reason); });
     } else {
       cancelCoverRead();
       // a score from elsewhere: a transcribed library track, an edited plan
@@ -1573,7 +1579,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setSemanticTokens('');
       setShowNotation(true);
     } catch (reason) {
-      if (!signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+      if (!signal.aborted) setError(failText.transcribe, reason);
     } finally {
       if (!signal.aborted) setTranscribing(null);
     }
@@ -1616,7 +1622,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   /** Writes the score alone, so it can be read and edited before a song is sung from it. */
   const runComposition = async () => {
     if (!ready) { setError(unavailableHint); return; }
-    if (!style.trim() && !lyrics.trim()) { setError(tt('styleOrLyricsRequired')); return; }
+    if (!style.trim() && !lyrics.trim()) { setFieldIssue('style'); goToField('style'); return; }
     setError(null);
     setComposing(true);
     const controller = new AbortController();
@@ -1631,7 +1637,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setShowNotation(true);
     } catch (reason) {
       if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
-        setError(reason instanceof Error ? reason.message : String(reason));
+        setError(failText.compose, reason);
       }
     } finally {
       composeRun.current = null;
@@ -1793,7 +1799,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     } catch (reason) {
       if (recognitionRun.current !== run) return;
       const message = reason instanceof Error ? reason.message : String(reason);
-      setError(karaokeReason(t, message) ?? message);
+      setError(karaokeReason(t, message) ?? failText.hearLyrics, message);
     } finally {
       if (recognitionRun.current === run) {
         recognitionRun.current = null;
@@ -1832,7 +1838,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (!response.ok || typeof body?.style !== 'string') throw new Error(body?.error || `HTTP ${response.status}`);
       setStyle(body.style);
     } catch (reason) {
-      if (!run.signal.aborted) setError(reason instanceof Error ? reason.message : String(reason));
+      if (!run.signal.aborted) setError(failText.describeByEar, reason);
     } finally {
       if (descriptionRun.current === run) {
         descriptionRun.current = null;
@@ -1885,7 +1891,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const timer = window.setTimeout(() => {
       void Promise.all([lyricSyllables(resingFrom.lyrics), lyricSyllables(lyrics)])
         .then(([before, after]) => setSyllableChanges(syllableChangesOf(before, after)))
-        .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
+        .catch(reason => setError(failText.syllables, reason));
     }, 400);
     return () => window.clearTimeout(timer);
   }, [resingFrom, lyrics]);
@@ -1937,7 +1943,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           : [...current, { id: chosen.id, scales: startingScales(chosen, state.slots) }];
       });
     } catch (reason) {
-      if (latest()) setError(reason instanceof Error ? reason.message : String(reason));
+      if (latest()) setError(failText.instrumentalLora, reason);
     } finally {
       if (latest()) setInstrumentalLoraLoading(false);
     }
@@ -2034,7 +2040,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       delete request.semantic_tokens;
       generate(request);
     } catch (reason) {
-      if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(reason instanceof Error ? reason.message : String(reason));
+      if (!(reason instanceof DOMException && reason.name === 'AbortError')) setError(failText.instrumental, reason);
     } finally {
       composeRun.current = null;
       setComposing(false);
@@ -2289,7 +2295,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     fields: { ...Object.fromEntries(Object.entries(formFields).map(([key, [value]]) => [key, value])), randomize_seed: randomizeSeed, adapters },
     request: buildRequest(),
     ready: !pair.blocked && (cloud ? Boolean(selectedMusicModel) : nativeEngine ? native.ready : ready),
-    error: error ?? pair.error ?? pair.status?.error,
+    error: (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? pair.error ?? pair.status?.error,
     music_pair: pair.status,
     variations: { ready: canVary, presets: variationChoices.map(([name]) => name) },
     style_hints: styleHints,
@@ -2423,7 +2429,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <Card title={nativeStrings.model}>
                   <div className="space-y-2" data-create-field="model">
                     {native.loading && <p role="status" className="text-xs">{nativeStrings.loading}</p>}
-                    {native.error && <p role="alert" className="text-xs">{nativeStrings.error}</p>}
+                    {native.error && <ErrorNote text={failText.profiles} detail={nativeStrings.error} action={{ label: createText.retry, run: native.refresh }} />}
                     {!native.loading && !native.error && !native.installed && !nativeSets && !native.profile?.installable && <p role="status" className="text-xs">{nativeStrings.engineMissing}</p>}
                     {!native.loading && !native.error && native.installed && native.adapterRuntimeUpdate && nativeSets &&
                       <NativeMusicRuntimeInstall key={musicEngine} engine={musicEngine} update onInstalled={native.refresh} />}
@@ -2472,7 +2478,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   </div>
                 </Card>
               ) : <Card title={musicStrings.model}><div data-create-field="cloud-model">
-                {provider.isError ? <p role="alert" className="text-xs">{musicStrings.catalogError}</p>
+                {provider.isError ? <ErrorNote compact text={failText.catalog} action={{ label: musicStrings.refresh, run: () => void provider.refetch() }} />
                   : provider.isPending ? <p role="status" className="text-xs">{musicStrings.loading}</p>
                     : !configured ? (
                       <div className="space-y-2 text-xs">
@@ -2486,7 +2492,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       <p role="status" className="text-xs">{musicStrings.loading}</p>
                     ) : (
                       <div className="space-y-2">
-                        {musicCatalog.state === 'error' ? <p role="alert" className="text-xs">{musicStrings.catalogError}</p>
+                        {musicCatalog.state === 'error' ? <ErrorNote compact text={failText.catalog} action={{ label: musicStrings.refresh, run: requestCatalogRefresh }} />
                           : musicModels.length === 0 ? <p role="status" className="text-xs">{musicStrings.empty}</p>
                             : !onMusicEngineChange && <Combobox label={musicStrings.model} inputClassName={CONTROL}
                                 value={selectedMusicModel?.id ?? ''} onChange={id => { changeMusicModel(id); pair.select(); }}
@@ -2569,11 +2575,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   aria-label={t('lyrics')} />
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
-                  <p key={`${issue.code}-${issue.line ?? 0}`} className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                    {issue.code === 'words_on_tag_line'
+                  <div key={`${issue.code}-${issue.line ?? 0}`} className="mt-1.5"><Notice variant="plain" text={issue.code === 'words_on_tag_line'
                       ? mmText.lyricsWordsOnTagLine.replace('{line}', String(issue.line)).replace('{text}', () => issue.text ?? '')
-                      : mmText.captionVocalGenderMissing}
-                  </p>
+                      : mmText.captionVocalGenderMissing} /></div>
                 ))}
               </Card>}
               {packedYue && <Card title={tt('scoreCardTitle')}>
@@ -2654,16 +2658,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             <YueModelSetPicker onChanged={() => { void setupQuery.refetch(); pair.select(); }} />
           </Card>}
           {serviceDown ? (
-            <div className="flex gap-2 rounded-xl border border-rose-500/30 bg-rose-500/10 p-3 text-xs leading-5 text-rose-700 dark:text-rose-200">
-              <CircleAlert className="mt-0.5 shrink-0" size={15} />
-              <div><b>{t('serviceUnavailable')}</b><br />{t('serviceUnavailableHint')}</div>
-            </div>
+            <ErrorNote compact text={t('serviceUnavailable')} hint={t('serviceUnavailableHint')} />
           ) : !ready && setup?.ready !== false && (
-            <div className="flex gap-2 rounded-xl border border-amber-500/25 bg-amber-500/10 p-3 text-xs leading-5 text-amber-800 dark:text-amber-200">
-              <CircleAlert className="mt-0.5 shrink-0" size={15} />
-              <div className="min-w-0 flex-1"><b>{t('localGenerationUnavailable')}</b><br />{unavailableHint}</div>
-              {enginePaused && <SecondaryButton className="shrink-0 self-center" disabled={engineAction} onClick={() => void changeEnginePause()}>{engineControl.resume}</SecondaryButton>}
-            </div>
+            <Notice title={t('localGenerationUnavailable')} text={unavailableHint}
+              action={enginePaused && !engineAction ? { label: engineControl.resume, run: () => void changeEnginePause() } : undefined} />
           )}
 
           <div className="flex items-center rounded-lg border border-zinc-300 bg-zinc-200 p-1 dark:border-white/5 dark:bg-black/40" role="tablist">
@@ -2747,10 +2745,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <Switch checked={coverMelodyOnly} onChange={setCoverMelodyOnly} label={tt('coverMelodyOnly')} hint={tt('coverMelodyOnlyHint')} />
               </div>
               {!transcriberReady && (
-                <p className="mt-3 flex gap-1.5 rounded-lg bg-amber-500/10 p-2 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                  <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                  {tt('transcriberMissing')}
-                </p>
+                <div className="mt-3"><Notice text={tt('transcriberMissing')}
+                  action={onOpenEngines ? { label: `${enginePageStrings[language][0]} ↗`, run: () => onOpenEngines(musicEngine) } : undefined} /></div>
               )}
               <input
                 ref={audioFile}
@@ -2769,7 +2765,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       let raw = '';
                       for (let index = 0; index < bytes.length; index += 0x8000) raw += String.fromCharCode(...bytes.subarray(index, index + 0x8000));
                       setMidiCover({ name: file.name, data: btoa(raw) });
-                    }).catch(reason => { if (!signal.aborted) setError(reason instanceof Error ? reason.message : String(reason)); });
+                    }).catch(reason => { if (!signal.aborted) setError(failText.midiFile, reason); });
                   } else {
                     readCoverRecording(file);
                   }
@@ -2855,7 +2851,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       void matchSections({ abc, lyrics: lyrics.replace(/\r\n?/g, '\n'), songId: coverSongId, file: coverFile })
                         .then(answer => {
                           if (run !== sectionRun.current) return;
-                          if (failed(answer)) setError(karaokeReason(tt, answer.error) ?? answer.error);
+                          if (failed(answer)) setError(karaokeReason(tt, answer.error) ?? failText.sections, answer.error);
                           else setSectionProposal(answer.proposal);
                         })
                         .finally(() => setMatchingSections(false));
@@ -2880,10 +2876,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                               .replace('{unsure}', String(sectionProposal.blocks.filter(block => block.status === 'unsure').length))}
                           </p>
                           {sectionProposal.blocks.some(block => block.status === 'unsure') && (
-                            <p className="mt-1 flex gap-1.5 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                              <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-                              {tt('coverSectionsUnsure').replace('{blocks}', sectionProposal.blocks.filter(block => block.status === 'unsure').map(block => block.tag ?? `#${block.index}`).join(', '))}
-                            </p>
+                            <div className="mt-1.5"><Notice variant="plain" text={tt('coverSectionsUnsure').replace('{blocks}', sectionProposal.blocks.filter(block => block.status === 'unsure').map(block => block.tag ?? `#${block.index}`).join(', '))} /></div>
                           )}
                           <div className="mt-2 grid grid-cols-2 gap-2">
                             <pre className="max-h-48 overflow-auto rounded-md bg-white/70 p-2 text-[10px] leading-4 text-zinc-500 dark:bg-black/20">{lyrics}</pre>
@@ -3068,23 +3061,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               className={`${CONTROL} resize-none overflow-y-auto font-mono text-xs leading-5 custom-scrollbar`}
             />
             {resingFrom && (
-              <div className="mt-2 rounded-lg border border-pink-500/25 bg-pink-500/5 p-2 text-[11px] leading-5 text-zinc-600 dark:text-zinc-300">
-                <div className="flex items-start justify-between gap-2">
-                  <span>{tt('resingNote').replace('{title}', resingFrom.title)}</span>
-                  <button type="button" onClick={() => setResingFrom(null)} className={ICON} title={t('close')}><X size={12} /></button>
-                </div>
-                {syllableChanges.length > 0 && (
-                  <ul className="mt-1 space-y-0.5 text-amber-700 dark:text-amber-300">
-                    {syllableChanges.map(change => (
-                      <li key={change.line}>
-                        {change.before === null ? tt('resingLineAdded').replace('{line}', String(change.line)).replace('{after}', String(change.after))
-                          : change.after === null ? tt('resingLineDropped').replace('{line}', String(change.line)).replace('{before}', String(change.before))
-                          : tt('resingLineChanged').replace('{line}', String(change.line)).replace('{before}', String(change.before)).replace('{after}', String(change.after))}
-                      </li>
-                    ))}
-                  </ul>
-                )}
-              </div>
+              <div className="mt-2"><Notice tone={syllableChanges.length > 0 ? 'warn' : 'info'} text={tt('resingNote').replace('{title}', resingFrom.title)}
+                onClose={() => setResingFrom(null)} closeLabel={t('close')}>
+                {syllableChanges.length > 0 && <ul className="space-y-0.5 text-[var(--color-muted)]">
+                  {syllableChanges.map(change => (
+                    <li key={change.line}>
+                      {change.before === null ? tt('resingLineAdded').replace('{line}', String(change.line)).replace('{after}', String(change.after))
+                        : change.after === null ? tt('resingLineDropped').replace('{line}', String(change.line)).replace('{before}', String(change.before))
+                        : tt('resingLineChanged').replace('{line}', String(change.line)).replace('{before}', String(change.before)).replace('{after}', String(change.after))}
+                    </li>
+                  ))}
+                </ul>}
+              </Notice></div>
             )}
             <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('lyricsHintYue')}</p>
             <SongTextParts kind="lyrics" value={lyrics} onChange={setLyrics} style={style} cot={effectiveCot} />
@@ -3226,7 +3214,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                         setBedBusy(true);
                         void chordBed({ bpm: Math.max(0, Math.round(Number(bedBpm))) || 0, key: bedKey, meter: bedMeter, lyrics: lyrics.replace(/\r\n?/g, '\n') })
                           .then(answer => {
-                            if (failed(answer)) { setError(answer.error); return; }
+                            if (failed(answer)) { setError(failText.chordBed, answer.error); return; }
                             setAbc(answer.abc.trimEnd());
                             setPlans([]); setSelectedPlan(0); setSemanticTokens(''); setContinueScore(false);
                             setBedWritten(answer.sections);
@@ -3252,11 +3240,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   </button>)}
                 </div>}
                 {melodyWithChords && (
-                  <div className="mt-2 flex items-start gap-2 rounded-lg bg-amber-500/10 p-2 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-                    <AlertTriangle size={13} className="mt-0.5 shrink-0" />
-                    <span className="flex-1">{tt('melodyScoreHasChords')}</span>
-                    <button type="button" onClick={() => setAbc(current => current.replace(CHORD_SYMBOLS, ''))} className="shrink-0 font-semibold underline decoration-dotted underline-offset-2">{tt('stripChords')}</button>
-                  </div>
+                  <div className="mt-2"><Notice text={tt('melodyScoreHasChords')} action={{ label: tt('stripChords'), run: () => setAbc(current => current.replace(CHORD_SYMBOLS, '')) }} /></div>
                 )}
                 {assistantReady && abc.trim() && (
                   <div className="mt-3 rounded-lg border border-pink-500/20 bg-pink-500/5 p-2">
@@ -3328,9 +3312,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </button>
               <p className="text-[11px] leading-4 text-zinc-500">{tt(autoDuration ? 'maxDurationAutoHint' : 'maxDurationHintYue')}</p>
               {durationOfScore !== undefined && durationOfScore > effectiveDuration + 0.5 && (
-                <p role="status" className="text-[11px] text-amber-700 dark:text-amber-300">
-                  {tt('maxDurationScoreWarning').replace('{score}', formatDuration(Math.ceil(durationOfScore)))}
-                </p>
+                <Notice variant="plain" text={tt('maxDurationScoreWarning').replace('{score}', formatDuration(Math.ceil(durationOfScore)))} />
               )}
               <SliderRow
                 label={tt('flowSteps')}
@@ -3455,11 +3437,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       <SamplingGrid value={semanticSampling} defaults={defaults.semantic_sampling} onChange={setSemanticSampling} t={t as never} maxTokensCap={semanticBudget} minTokensHint={tt('samplingMinTokensHint')} />
 
                       {minTokensCutsTheSongOff(semanticSampling.min_tokens, effectiveDuration) && (
-                        <p className="mt-2 text-[11px] leading-4 text-amber-600 dark:text-amber-400">{tt('samplingMinTokensCutsOff')}</p>
+                        <div className="mt-2"><Notice variant="plain" text={tt('samplingMinTokensCutsOff')} /></div>
                       )}
-                      <p className={`mt-2 text-[11px] leading-4 ${semanticMaxTokens !== undefined && semanticMaxTokens > semanticBudget ? 'text-amber-600 dark:text-amber-400' : 'text-zinc-500'}`}>
-                        {budgetText(semanticMaxTokens !== undefined && semanticMaxTokens > semanticBudget ? 'semanticBudgetOver' : 'semanticBudget')}
-                      </p>
+                      {semanticMaxTokens !== undefined && semanticMaxTokens > semanticBudget
+                        ? <div className="mt-2"><Notice variant="plain" text={budgetText('semanticBudgetOver')} /></div>
+                        : <p className="mt-2 text-[11px] leading-4 text-zinc-500">{budgetText('semanticBudget')}</p>}
                     </div>
                     <div className="mt-3">
                       <Field label={tt('semanticTokens')} hint={tt('semanticTokensHint')}>
@@ -3532,7 +3514,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             actions={<button type="button" onClick={openVoices} className={ICON} title={voicesText.allVoices} aria-label={voicesText.allVoices}><ArrowUpRight size={14} aria-hidden /></button>}>
             <div className="space-y-3">
               <p className="text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{rvcText.afterHint}</p>
-              {rvcVoicesError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{rvcVoicesError}</p>}
+              {rvcVoicesError && <ErrorNote compact text={failText.voices} detail={rvcVoicesError} />}
               {rvcTake && chosenRvcVoice ? <div className="rounded-lg border border-zinc-200 p-2.5 dark:border-white/10">
                 <div className="flex items-center justify-between gap-2">
                   <span className="min-w-0">
@@ -3573,7 +3555,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </PickerPill>}
             </div>
           </Card>}
-          {error && <div ref={errorBox} role="alert" className="rounded-xl border border-red-500/30 bg-red-500/10 p-3 text-xs leading-5 text-red-700 dark:text-red-200">{error}</div>}
+          {error && <div ref={errorBox}><ErrorNote text={error.title} detail={error.detail} onClose={() => setError(null)} /></div>}
         </div>
       </div>
 
