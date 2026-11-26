@@ -2,7 +2,7 @@ import { NumberField } from './NumberField';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { saveFile } from '../services/saveFile';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, Check, CheckSquare, ChevronDown, Download, ExternalLink, FileUp, FolderOpen, Heart, Layers, Loader2, Pencil, Search, Square, Trash2, X } from 'lucide-react';
+import { Check, CheckSquare, ChevronDown, Download, ExternalLink, FileUp, FolderOpen, Heart, Layers, Loader2, Pencil, Search, Square, Trash2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
 import { openExternal } from '../services/externalLinks';
@@ -11,6 +11,9 @@ import { TrainingPanel } from './TrainingPanel';
 import { CatalogCard as KitCatalogCard } from './kit/Catalog';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { WorkProgress } from './WorkProgress';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings, type FailureKey } from '../i18n/failures';
 import {
   AdapterSlot,
   AdapterState,
@@ -79,10 +82,7 @@ const FamilyNote: React.FC<{ model?: DitFamily | null; current?: DitFamily | nul
   const { t } = useStrings();
   if (!model || model === 'lm' || !current || current === model) return null;
   return (
-    <p className="mt-2 flex items-start gap-1.5 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-      <AlertTriangle size={12} className="mt-0.5 shrink-0" />
-      {t('adaptersFamilyOther').replace('{model}', familyLabel(model)).replace('{current}', familyLabel(current))}
-    </p>
+    <div className="mt-2"><Notice variant="plain" role={null} text={t('adaptersFamilyOther').replace('{model}', familyLabel(model)).replace('{current}', familyLabel(current))} /></div>
   );
 };
 
@@ -238,7 +238,7 @@ const InstalledCard: React.FC<{
       {description && <p className="mt-2 text-xs leading-5 text-zinc-600 dark:text-zinc-300">{description}</p>}
       <FamilyNote model={adapter.model} current={current} />
       {adapter.error && (
-        <p className="mt-2 flex items-start gap-1.5 text-xs text-rose-600 dark:text-rose-300"><AlertTriangle size={13} className="mt-0.5 shrink-0" />{t('adaptersBrokenFiles')}: {adapter.error}</p>
+        <div className="mt-2"><ErrorNote compact text={t('adaptersBrokenFiles')} detail={adapter.error} /></div>
       )}
 
       <div className="mt-3"><SlotBadges ids={adapter.slots} slots={slots} /></div>
@@ -288,7 +288,9 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
   const { t } = useStrings();
   const { language } = useI18n();
   const [query, setQuery] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorNote] = useState<{ title: string; detail: string } | null>(null);
+  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
+    : { title: failureStrings[language][key], detail: problem instanceof Error ? problem.message : String(problem) });
   const [repos, setRepos] = useState<HubRepo[] | null>(null);
   const [searching, setSearching] = useState(false);
   const [open, setOpen] = useState<HubListing | null>(null);
@@ -304,7 +306,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
       setOpen(listing);
       setPicked(file && listing.files.some(entry => entry.path === file && !entry.installed) ? [file] : []);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'hubOpen');
     } finally {
       setOpening(null);
     }
@@ -320,7 +322,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
     try {
       setRepos(await searchHub(text));
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'hubSearch');
     } finally {
       setSearching(false);
     }
@@ -343,7 +345,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
       setPicked([]);
       onStarted();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'loraDownload');
     } finally {
       setStarting(false);
     }
@@ -361,7 +363,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
           </button>
         )}
       </form>
-      {error && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+      {error && <ErrorNote text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />}
       {searching && <p className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />{t('adaptersHubSearching')}</p>}
       {repos && !searching && repos.length === 0 && !open && <p className="text-sm text-zinc-500">{t('adaptersHubEmpty')}</p>}
       <div className="space-y-3">
@@ -399,7 +401,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
                           {file.format && <span className="shrink-0 text-[10px] uppercase text-zinc-400">{file.format}</span>}
                         </span>
                         {file.problem ? (
-                          <span className="mt-0.5 block text-[11px] text-rose-600 dark:text-rose-300">{t('adaptersHubProblem').replace('{problem}', file.problem)}</span>
+                          <span className="mt-0.5 block"><ErrorNote compact text={t('adaptersHubProblem').replace('{problem}', file.problem)} /></span>
                         ) : file.model === 'lm' ? (
                           <span className="mt-0.5 block text-[11px] text-zinc-500">{t('adaptersHubPlanner')}</span>
                         ) : !file.model ? (
@@ -447,7 +449,9 @@ export function AdaptersPage(): React.ReactElement {
   const { t, tt, language } = useStrings();
   const [state, setState] = useState<AdapterState | null>(null);
   const [tab, setTab] = useState<Tab>('installed');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorNote] = useState<{ title: string; detail: string } | null>(null);
+  const setError = (problem: unknown, key?: FailureKey) => setErrorNote(problem === null || !key ? null
+    : { title: failureStrings[language][key], detail: problem instanceof Error ? problem.message : String(problem) });
   const [importName, setImportName] = useState('');
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<InstalledAdapter | null>(null);
@@ -465,7 +469,7 @@ export function AdaptersPage(): React.ReactElement {
   useEffect(() => {
     let first = true;
     return poll(
-      () => refresh().catch(problem => { if (first) setError(String(problem)); }).finally(() => { first = false; }),
+      () => refresh().catch(problem => { if (first) setError(problem, 'loraLoad'); }).finally(() => { first = false; }),
       downloading ? 1000 : 5000,
     );
   }, [refresh, downloading]);
@@ -507,7 +511,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'loraImport');
     } finally {
       setImporting(false);
     }
@@ -525,7 +529,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'loraImport');
     } finally {
       setImporting(false);
       if (filePicker.current) filePicker.current.value = '';
@@ -541,7 +545,7 @@ export function AdaptersPage(): React.ReactElement {
       window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'loraDelete');
     }
   };
 
@@ -577,7 +581,7 @@ export function AdaptersPage(): React.ReactElement {
       setSelected([]);
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem, 'loraDownload');
     } finally {
       setStarting(false);
     }
@@ -615,7 +619,7 @@ export function AdaptersPage(): React.ReactElement {
           </div>
         )}
         {download?.done && download.error && download.error !== 'cancelled' && (
-          <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{download.error}</p>
+          <ErrorNote text={failureStrings[language].loraDownload} detail={download.error} />
         )}
 
         {tab === 'installed' && (
@@ -653,7 +657,7 @@ export function AdaptersPage(): React.ReactElement {
             </section>
 
             {state && !state.engine_checked && state.installed.some(adapter => adapter.slots.length === 0) && (
-              <p className="text-xs text-amber-600 dark:text-amber-300">{t('adaptersEngineOff')}</p>
+              <Notice variant="plain" role={null} text={t('adaptersEngineOff')} />
             )}
             {state && state.installed.length === 0 && <p className="text-sm text-zinc-500">{t('adaptersEmpty')}</p>}
             <div className="space-y-3">
@@ -668,7 +672,7 @@ export function AdaptersPage(): React.ReactElement {
                     window.dispatchEvent(new CustomEvent('yue:adapters-changed'));
                     void refresh();
                   }}
-                  onError={setError}
+                  onError={message => setError(message, 'loraSave')}
                 />
               ))}
             </div>
@@ -733,7 +737,7 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'hub' && <HubPanel current={current} downloading={downloading} onStarted={() => void refresh()} />}
 
-        {error && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{error}</p>}
+        {error && <ErrorNote text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />}
       </div>
 
       <ConfirmDialog
