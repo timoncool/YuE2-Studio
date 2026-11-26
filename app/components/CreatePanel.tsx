@@ -22,7 +22,6 @@ import { AudioWaveform } from './AudioWaveform';
 import type { MusicEngine, Playlist, Song, YueCot, YueHarmony, YueOutputFormat, YueRequest, YueSampling } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { enginePageStrings } from '../i18n/enginePage';
-import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { WindowAudioCapture } from './WindowAudioCapture';
 import { saveFile } from '../services/saveFile';
 import { useBridgeCommand } from '../services/mcpBridge';
@@ -51,7 +50,7 @@ import { styleAdvice } from '../i18n/styleAdvice';
 import { songWritingStrings } from '../i18n/songWriting';
 import { MagentaFields, magentaModel, magentaTitle, restoreMagentaOptions } from './MagentaFields';
 import { formCardStrings } from '../i18n/formCards';
-import { LibrarySongPicker } from './LibrarySongPicker';
+import { SoundSource } from './kit/SoundSource';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
@@ -988,8 +987,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [editorOpen, setEditorOpen] = useState(false);
   const [bedOpen, setBedOpen] = useState(false);
   const [backingSongId, setBackingSongId] = useState('');
-  const backingSongs = useLibrarySongs(bedOpen && musicEngine === 'local');
-  const backingTracks = (backingSongs.data ?? []).filter(song => song.audioUrl && !song.isGenerating);
   const backingLabel = {
     en: 'Sing over a library backing track', ru: 'Спеть поверх аккомпанемента из библиотеки',
     pt: 'Cantar sobre um acompanhamento da biblioteca', zh: '在曲库伴奏上演唱',
@@ -1335,7 +1332,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setCoverAudio(song.audioUrl ?? null);
       if (song.lyrics?.trim()) setLyrics(current => (current.trim() ? current : song.lyrics));
       setMode('cover');
-      void runTranscription({ songId: song.id }, melodyOnly);
+      void runTranscription({ songId: song.id }, melodyOnly, song.title);
     } else if (request.kind === 'resing') {
       // the song again with other words: its score and seeds stay, its sung take goes, as the take would
       // sing the old words whatever the lyrics say
@@ -1545,10 +1542,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   /** Reads a recording into a score with SheetSage2, for a cover. */
-  const runTranscription = async (source: { file?: File; songId?: string }, melodyOnly: boolean) => {
+  const runTranscription = async (source: { file?: File; songId?: string }, melodyOnly: boolean, name: string) => {
     setError(null);
     const signal = beginCoverRead();
-    setTranscribing(source.file?.name ?? source.songId ?? '');
+    setTranscribing(name);
     try {
       const score = await transcribe(source, melodyOnly, signal);
       if (signal.aborted) return;
@@ -1564,12 +1561,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
   };
 
+  /** A library track to cover, chosen in the form: its recording becomes the score, as the song menu's cover does. */
+  const coverFromSong = (songId: string, title: string, words?: string) => {
+    setCoverSource(title);
+    setCoverSongId(songId);
+    setCoverFile(null);
+    setCoverAudio(apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`));
+    if (words?.trim()) setLyrics(current => (current.trim() ? current : words));
+    void runTranscription({ songId }, coverMelodyOnly, title);
+  };
+
   const readCoverRecording = (file: File) => {
     setCoverSource(file.name);
     setCoverSongId(null);
     setCoverFile(file);
     setCoverAudio(URL.createObjectURL(file));
-    void runTranscription({ file }, coverMelodyOnly);
+    void runTranscription({ file }, coverMelodyOnly, file.name);
   };
 
   /** The score the model writes from the form's style and lyrics, nothing sung. */
@@ -2621,7 +2628,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <input
                 ref={audioFile}
                 type="file"
-                accept={AUDIO_ACCEPT}
+                accept=".mid,.midi"
                 className="hidden"
                 onChange={event => {
                   const file = event.target.files?.[0];
@@ -2641,17 +2648,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   }
                 }}
               />
-              <button
-                type="button"
-                onClick={() => audioFile.current?.click()}
-                disabled={!transcriberReady || transcribing !== null}
-                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
-              >
-                {transcribing !== null ? <Loader2 size={14} className="animate-spin" /> : <Upload size={14} />}
-                {transcribing !== null ? `${tt('transcribing')} · ${transcribing}` : tt('coverPickRecording')}
-              </button>
-              <WindowAudioCapture disabled={!transcriberReady || transcribing !== null} onRecording={readCoverRecording} />
-              <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('coverFromLibraryHint')}</p>
+              <div className="mt-3">
+                <SoundSource place="cover" label={tt('coverPickRecording')} hint={tt('coverFromLibraryHint')} disabled={!transcriberReady || transcribing !== null}
+                  value={coverSongId ? { songId: coverSongId, title: coverSource, origin: 'library' } : null}
+                  onChange={pick => { if (pick) coverFromSong(pick.songId, pick.title || pick.song?.title || '', pick.song?.lyrics); }} />
+              </div>
+              {transcribing !== null && <p role="status" className="mt-2 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300"><Loader2 size={13} className="animate-spin" />{`${tt('transcribing')} · ${transcribing}`}</p>}
+              <div className="mt-2 flex flex-wrap items-center gap-2">
+                <SecondaryButton onClick={() => audioFile.current?.click()} disabled={!transcriberReady || transcribing !== null}>
+                  <Upload size={13} aria-hidden />{tt('coverPickMidi')}
+                </SecondaryButton>
+                <WindowAudioCapture disabled={!transcriberReady || transcribing !== null} onRecording={readCoverRecording} />
+              </div>
               {(coverFile || coverSongId) && (
                 <button type="button" disabled={hearingLyrics} aria-busy={hearingLyrics}
                   onClick={() => (lyrics.trim() ? setConfirmHearLyrics(true) : void hearLyrics())}
@@ -3058,8 +3066,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   <div className="mt-2 rounded-lg border border-zinc-100 p-2 dark:border-white/5">
                     <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('chordBedHint')}</p>
                     {musicEngine === 'local' && mode !== 'cover' && (
-                      <LibrarySongPicker label={backingLabel} value={backingSongId} placeholder={formCardStrings[language].noBacking} none={formCardStrings[language].noBacking}
-                        controlClassName={CONTROL} onChange={id => setBackingSongId(id)} />
+                      <SoundSource place="backing" label={backingLabel} sources={['library', 'file']} none={formCardStrings[language].noBacking}
+                        value={backingSongId ? { songId: backingSongId, title: '', origin: 'library' } : null}
+                        onChange={pick => setBackingSongId(pick?.songId ?? '')} />
                     )}
                     {musicEngine === 'local' && mode !== 'cover' && backingSongId && (
                       <div key={backingSongId}>

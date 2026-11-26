@@ -1551,8 +1551,14 @@ describe('lyrics from a cover recording', () => {
     expect(requests()).toEqual([]);
   });
 
-  it('sends the chosen audio file instead of the previous library track', async () => {
+  it('imports the chosen audio file into the library and recognises it instead of the previous track', async () => {
     await cover(8);
+    vi.mocked(fetch).mockImplementation(async url => {
+      if (url === '/v1/library/import') return Response.json({ id: 'imported', title: 'singing' });
+      if (url === '/v1/lyrics/recognise') return Response.json({ text: 'Words from the file' });
+      return Response.json({});
+    });
+    click(host.querySelector<HTMLButtonElement>('[role="radiogroup"] button[data-value="file"]')!);
     const file = new File(['RIFF'], 'singing.wav', { type: 'audio/wav' });
     const input = host.querySelector<HTMLInputElement>('input[type="file"][accept*=".wav"]')!;
     act(() => {
@@ -1560,10 +1566,10 @@ describe('lyrics from a cover recording', () => {
       input.dispatchEvent(new Event('change', { bubbles: true }));
     });
     await flush();
-    respond(async () => Response.json({ text: 'Words from the file' }));
+    expect(vi.mocked(fetch).mock.calls.some(([url]) => url === '/v1/library/import')).toBe(true);
     click(sourceButton());
     await flush();
-    expect(requests()).toEqual([{ audio_base64: 'UklGRg==', audio_format: 'wav', audio_name: 'singing.wav' }]);
+    expect(requests()).toEqual([{ song_id: 'imported' }]);
     expect(lyricsBox().value).toBe('Words from the file');
   });
 
