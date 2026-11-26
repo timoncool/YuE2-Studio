@@ -62,16 +62,18 @@ it.each([
   await act(async () => {
     expect(await saveFile(name, source)).toBe('failed');
   });
-  const alert = document.querySelector('[role="alert"]');
+  const alert = document.querySelector('.z-100 > [role="alert"]');
   expect(alert?.textContent).toContain(`${name}: ${detail}`);
   expect(alert?.parentElement?.parentElement).toBe(document.body);
   expect(alert?.parentElement?.classList.contains('z-100')).toBe(true);
+  expect(host.textContent).toContain('Could not save the file');
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
   expect(host.textContent).toContain(detail);
   expect(dialog.isConnected).toBe(true);
   expect(fetch).toHaveBeenCalledTimes(replies.length);
 
   await act(async () => alert?.querySelector('button')?.click());
-  expect(document.querySelector('[role="alert"]')).toBeNull();
+  expect(document.querySelector('.z-100 > [role="alert"]')).toBeNull();
   expect(host.textContent).toContain(detail);
 });
 

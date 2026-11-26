@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { useI18n } from '../context/I18nContext';
 import { minimaxCaptionStrings } from '../i18n/minimaxCaption';
 import { apiUrl } from '../services/apiBase';
@@ -29,7 +31,7 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
   const { language } = useI18n();
   const text = minimaxCaptionStrings[language];
   const [roles, setRoles] = useState<Record<string, Files> | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
 
   useEffect(() => {
     void fetch(apiUrl('/v1/minimax/components'))
@@ -38,7 +40,7 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
         if (!response.ok || !body?.roles) throw new Error(body?.error || String(response.status));
         setRoles(body.roles);
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(failureOf('modelList', reason)));
   }, []);
 
   const partial = Object.keys(value).length > 0 && !completeComponents(value);
@@ -63,8 +65,8 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
           </div>
         ))}
       </div>
-      {partial && <p role="alert" className="mt-2 text-[11px] text-amber-600 dark:text-amber-300">{text.componentOverridePartial}</p>}
-      {error && <p role="alert" className="mt-2 text-[11px] text-rose-600 dark:text-rose-300">{error}</p>}
+      {partial && <div className="mt-2"><Notice text={text.componentOverridePartial} /></div>}
+      {error && <div className="mt-2"><FailureNote compact failure={error} /></div>}
     </div>
   );
 }

@@ -1,4 +1,6 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
 import { createPortal } from 'react-dom';
 import { useKaraokeStatus } from '../services/studioQueries';
 import { hasSungLines, karaokeReason } from '../services/karaoke';
@@ -89,7 +91,6 @@ const MenuHeading: React.FC<{ children: React.ReactNode }> = ({ children }) => (
 /// Karaoke timings for one track, made on demand. The menu asks the service
 /// whether karaoke is configured at all; with it off nothing is shown.
 function useKaraoke(song: Song, onSongUpdate?: (song: Song) => void) {
-    const { t: translate } = useI18n();
     const ready = useKaraokeStatus().data?.ready === true;
     const [busy, setBusy] = useState(false);
 
@@ -108,7 +109,7 @@ function useKaraoke(song: Song, onSongUpdate?: (song: Song) => void) {
             });
             const body = await response.json().catch(() => null);
             if (!response.ok) {
-                setFailed(karaokeReason(translate, body?.error) || `${response.status}`);
+                setFailed(body?.error || `${response.status}`);
                 return;
             }
             onSongUpdate?.({ ...song, lrcContent: body.lrc as string });
@@ -375,7 +376,7 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                 />
             )}
             {karaokeFailed && (
-                <p className="px-3 py-1.5 text-[11px] leading-4 text-rose-600 dark:text-rose-300">{karaokeFailed}</p>
+                <div className="px-3 py-1.5"><ErrorNote compact text={karaokeReason(t, karaokeFailed) ?? failureStrings[language].karaoke} detail={karaokeFailed} /></div>
             )}
 
             <MenuDivider />

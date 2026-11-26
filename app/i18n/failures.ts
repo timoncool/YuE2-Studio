@@ -108,6 +108,10 @@ const en = {
   sampleRead: 'Could not read the sample',
   voicesCatalog: 'Could not load the voice catalog',
   voiceImport: 'Could not add the voice',
+  fileSave: 'Could not save the file',
+  journal: 'Could not read the log',
+  exportZip: 'Could not make the archive',
+  export: 'Could not export',
 };
 
 export type FailureKey = keyof typeof en;
@@ -221,6 +225,10 @@ export const failureStrings: Record<Language, typeof en> = {
     sampleRead: 'Не удалось прочитать образец голоса',
     voicesCatalog: 'Не удалось загрузить каталог голосов',
     voiceImport: 'Не удалось добавить голос',
+    fileSave: 'Не удалось сохранить файл',
+    journal: 'Не удалось прочитать журнал',
+    exportZip: 'Не удалось собрать архив',
+    export: 'Не удалось экспортировать',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -329,6 +337,10 @@ export const failureStrings: Record<Language, typeof en> = {
     sampleRead: '无法读取样本',
     voicesCatalog: '无法加载声音目录',
     voiceImport: '无法添加声音',
+    fileSave: '无法保存文件',
+    journal: '无法读取日志',
+    exportZip: '无法生成压缩包',
+    export: '无法导出',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -437,6 +449,10 @@ export const failureStrings: Record<Language, typeof en> = {
     sampleRead: 'サンプルを読み込めませんでした',
     voicesCatalog: '声のカタログを読み込めませんでした',
     voiceImport: '声を追加できませんでした',
+    fileSave: 'ファイルを保存できませんでした',
+    journal: 'ログを読み込めませんでした',
+    exportZip: 'アーカイブを作れませんでした',
+    export: '書き出せませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -545,6 +561,10 @@ export const failureStrings: Record<Language, typeof en> = {
     sampleRead: '샘플을 읽지 못했습니다',
     voicesCatalog: '목소리 카탈로그를 불러오지 못했습니다',
     voiceImport: '목소리를 추가하지 못했습니다',
+    fileSave: '파일을 저장하지 못했습니다',
+    journal: '기록을 읽지 못했습니다',
+    exportZip: '압축 파일을 만들지 못했습니다',
+    export: '내보내지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -653,5 +673,9 @@ export const failureStrings: Record<Language, typeof en> = {
     sampleRead: 'Não foi possível ler a amostra',
     voicesCatalog: 'Não foi possível carregar o catálogo de vozes',
     voiceImport: 'Não foi possível adicionar a voz',
+    fileSave: 'Não foi possível guardar o ficheiro',
+    journal: 'Não foi possível ler o registo',
+    exportZip: 'Não foi possível criar o arquivo',
+    export: 'Não foi possível exportar',
   },
 };

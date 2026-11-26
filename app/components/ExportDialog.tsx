@@ -1,6 +1,8 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Download, Loader2, X } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
@@ -68,7 +70,7 @@ export const ExportDialog: React.FC = () => {
   const [customLufs, setCustomLufs] = useState('-14');
   const [customCeiling, setCustomCeiling] = useState('-1');
   const [job, setJob] = useState<Job | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [savingZip, setSavingZip] = useState(false);
   const poll = useRef<number | null>(null);
   const held = useRef<string | null>(null);
@@ -108,7 +110,7 @@ export const ExportDialog: React.FC = () => {
     try {
       await saveTrackZip([song.id]);
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(failureOf('exportZip', error));
     } finally {
       setSavingZip(false);
     }
@@ -146,7 +148,7 @@ export const ExportDialog: React.FC = () => {
       const response = await fetch(apiUrl('/v1/exports'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const answer = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(answer?.error ?? `HTTP ${response.status}`);
+        setError(failureOf('export', answer?.error ?? `HTTP ${response.status}`));
         return;
       }
       const id = String(answer.id);
@@ -162,7 +164,7 @@ export const ExportDialog: React.FC = () => {
         }
       }, 400);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('export', reason));
     }
   };
 
@@ -255,10 +257,7 @@ export const ExportDialog: React.FC = () => {
         )}
 
         {job?.done && job.error && (
-          <p className="mt-4 flex gap-1.5 text-sm text-rose-600 dark:text-rose-300">
-            <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            {job.error === 'cancelled' ? t('exportCancelled') : job.error}
-          </p>
+          <div className="mt-4">{job.error === 'cancelled' ? <Notice tone="info" text={t('exportCancelled')} /> : <FailureNote failure={failureOf('export', job.error)} />}</div>
         )}
 
         {report && (
@@ -280,7 +279,7 @@ export const ExportDialog: React.FC = () => {
           </div>
         )}
 
-        {error && <p className="mt-3 text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+        {error && <div className="mt-3"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>}
 
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" disabled={savingZip || busy} onClick={() => void exportZip()}

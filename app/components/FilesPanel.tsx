@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { formatSize } from '../services/fileSize';
 import { createPortal } from 'react-dom';
 import { Check, FolderDown, FolderOpen, Loader2, Minimize2, Move, X } from 'lucide-react';
@@ -117,7 +118,7 @@ export const FilesPanel: React.FC = () => {
                     <FolderOpen size={13} /> {t('filesShowInFolder')}
                   </button>
                 )}
-                {file.state === 'error' && file.error && <div className="mt-1 wrap-break-word text-[11px] text-rose-600 dark:text-rose-300">{file.error}</div>}
+                {file.state === 'error' && file.error && <div className="mt-1"><FailureNote compact failure={failureOf('fileSave', file.error)} /></div>}
               </div>
             );
           })}
