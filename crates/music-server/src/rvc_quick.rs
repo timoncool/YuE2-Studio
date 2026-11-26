@@ -33,6 +33,10 @@ pub(super) struct Request {
     song_id: String,
     voice_id: Option<String>,
     backend: Option<Backend>,
+    /// Pitch for this take; the saved choice when absent.
+    semitone_shift: Option<i32>,
+    /// Closeness to the voice for this take; the saved choice when absent.
+    retrieval_blend: Option<f64>,
 }
 
 fn selection_path(state: &AppState) -> std::path::PathBuf {
@@ -150,7 +154,9 @@ pub(super) async fn start(
         .voice_id
         .or_else(|| stored.as_ref().map(|options| options.voice_id.clone()))
         .ok_or_else(|| rvc_voices::invalid("Select an installed RVC voice first."))?;
-    let (semitone_shift, retrieval_blend) = stored.as_ref().map_or((0, 0.0), |options| (options.semitone_shift, options.retrieval_blend));
+    let (saved_shift, saved_blend) = stored.as_ref().map_or((0, 0.0), |options| (options.semitone_shift, options.retrieval_blend));
+    let semitone_shift = request.semitone_shift.unwrap_or(saved_shift);
+    let retrieval_blend = request.retrieval_blend.unwrap_or(saved_blend);
     let backend = request
         .backend
         .or_else(|| stored.map(|options| options.backend))

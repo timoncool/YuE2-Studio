@@ -3130,20 +3130,24 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "rvc_voice_select",
-                description: "Remember the installed RVC voice and backend used by the quick library action.",
+                description: "Remember the installed RVC voice, backend, pitch and closeness used by the quick library action.",
                 schema: || object(json!({
                     "voice_id": { "type": "string" },
-                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] }
+                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
+                    "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch in semitones." },
+                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice; only voices with an index use it." }
                 }), &["voice_id"]),
                 call: |args| send(Method::PUT, "/v1/rvc/selection".into(), args.clone()),
             },
             Tool {
                 name: "rvc_quick_start",
-                description: "Save a separate RVC take of a library song. Uses the remembered voice by default and separates missing stems. Repeating the same song, voice and backend reuses the job or the saved take.",
+                description: "Save a separate RVC take of a library song. Uses the remembered voice, pitch and closeness unless given and separates missing stems. Repeating the same song, voice, backend, pitch and closeness reuses the job or the saved take.",
                 schema: || object(json!({
                     "song_id": { "type": "string" },
                     "voice_id": { "type": "string" },
-                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] }
+                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
+                    "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch in semitones for this take." },
+                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice for this take." }
                 }), &["song_id"]),
                 call: |args| post("/v1/rvc/quick".into(), args.clone()),
             },
