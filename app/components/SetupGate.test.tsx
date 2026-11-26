@@ -25,6 +25,13 @@ vi.mock('../services/studioHub', () => ({ setTelemetry: vi.fn() }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+/** Opens the raw reason behind every error note's Details toggle. */
+async function openDetails(host: HTMLElement) {
+  for (const toggle of [...host.querySelectorAll('button')].filter(button => button.textContent === 'Details')) {
+    await act(async () => toggle.click());
+  }
+}
+
 it('opens upgrades from the notification target and reads per-engine readiness without starting jobs', async () => {
   const queries = await vi.importActual<typeof import('../services/studioQueries')>('../services/studioQueries');
   const setupHook = vi.mocked(useSetupStatus).mockImplementation(queries.useSetupStatus);
@@ -330,7 +337,9 @@ describe('saving a model set from Settings', () => {
     save = async () => response({ error: 'Cannot save selection' }, 409);
     await chooseNextBackbone();
     await press('done');
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Cannot save selection');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save the model set');
+    await openDetails(host);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Cannot save selection');
     expect(close).not.toHaveBeenCalled();
     expect(mutations().map(({ url }) => url)).toEqual(['/setup/select']);
   });
@@ -339,7 +348,8 @@ describe('saving a model set from Settings', () => {
     const close = await mountSettings({ installed: false });
     await chooseNextBackbone();
     await press('done');
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('downloadSelectedProfile');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('downloadSelectedProfile');
     expect(close).not.toHaveBeenCalled();
     expect(mutations()).toEqual([]);
   });
@@ -360,6 +370,7 @@ describe('optional capability readiness', () => {
     await mount(false, true, true, {
       active_download: { done: true, error, manual_archive: { url, path } },
     });
+    await openDetails(host);
     expect(host.textContent).toContain(error);
     expect(host.textContent).toContain(path);
     expect(host.textContent).toContain('manualRuntimeHint');
@@ -373,6 +384,7 @@ describe('optional capability readiness', () => {
       return response({ started: true });
     };
     await start();
+    await openDetails(host);
     expect(host.textContent).toContain('invalid certificate');
     expect(button('download')).not.toBeNull();
     expect(button('cancelDownload')).toBeNull();
@@ -469,6 +481,8 @@ describe('optional capability readiness', () => {
       ? async () => response({ error: 'Status unavailable' }, 503)
       : async () => { throw new Error('Status unreachable'); };
     await selectModel();
+    expect(host.textContent).toContain('Could not check the component');
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Status unavailable' : 'Status unreachable');
     expectReady(false);
     expect(modelField().disabled).toBe(false);
@@ -481,6 +495,7 @@ describe('optional capability readiness', () => {
       ? async () => response({ error: 'Model refused' }, 400)
       : async () => { throw new Error('Save unreachable'); };
     await selectModel();
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Model refused' : 'Save unreachable');
     expect(calls.filter(call => call.url === '/status')).toHaveLength(2);
     expect(modelField().disabled).toBe(false);
@@ -509,6 +524,8 @@ describe('optional capability installation', () => {
       ? async () => response({ error: 'Install refused' }, 400)
       : async () => { throw new Error('Install unreachable'); };
     await start();
+    expect(host.textContent).toContain('Could not download the component');
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Install refused' : 'Install unreachable');
     expect(button('cancelDownload')).toBeNull();
     expect(button('download')).not.toBeNull();

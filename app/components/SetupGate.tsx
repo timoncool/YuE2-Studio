@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatSize } from '../services/fileSize';
 import { openRouterSettingsChanged, SELF_READ } from '../services/studioQueries';
-import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2, X } from 'lucide-react';
+import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { trainingAssetLabel } from '../i18n/trainingAssets';
@@ -17,6 +17,9 @@ import { HubTelemetryPreview } from './HubTelemetryPreview';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
 import { Select } from './kit/Select';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings, type FailureKey } from '../i18n/failures';
 import { setTelemetry } from '../services/studioHub';
 import { programName } from '../services/programs';
 import { engineCardText } from '../i18n/engineCards';
@@ -187,7 +190,8 @@ export const OptionalGroup: React.FC<{
   const [starting, setStarting] = useState(false);
   // A refused download used to be silent: the request failed, the reply was
   // thrown away, and the button simply did nothing twice in a row.
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailedNote] = useState<{ key: FailureKey; detail: string } | null>(null);
+  const setFailed = (detail: string | null, key: FailureKey = 'component') => setFailedNote(detail === null ? null : { key, detail });
   const [engine, setEngine] = useState<string>(engines?.[0]?.id ?? '');
   const [device, setDevice] = useState<Device>('cuda');
   const [model, setModel] = useState('');
@@ -210,7 +214,7 @@ export const OptionalGroup: React.FC<{
       setStarting(false);
       await load();
     } catch (error) {
-      setFailed(error instanceof Error ? error.message : String(error));
+      setFailed(error instanceof Error ? error.message : String(error), 'componentCancel');
     }
   };
   const engineIds = (engines ?? []).map((choice) => choice.id).join('\n');
@@ -258,10 +262,10 @@ export const OptionalGroup: React.FC<{
       ),
     })
       .then(async (response) => {
-        if (!response.ok) setFailed(await errorMessage(response));
+        if (!response.ok) setFailed(await errorMessage(response), 'componentSave');
         return load();
       })
-      .catch((error: Error) => setFailed(error.message));
+      .catch((error: Error) => setFailed(error.message, 'componentSave'));
   };
 
   useEffect(() => {
@@ -418,10 +422,10 @@ export const OptionalGroup: React.FC<{
                           body: JSON.stringify({ api_key: apiKey.trim() || null }),
                         })
                           .then(async (response) => {
-                            if (!response.ok) setFailed(await errorMessage(response));
+                            if (!response.ok) setFailed(await errorMessage(response), 'apiKey');
                             else { setApiKey(''); setKeyStored(true); openRouterSettingsChanged(); }
                           })
-                          .catch((error: Error) => setFailed(error.message));
+                          .catch((error: Error) => setFailed(error.message, 'apiKey'));
                       }}
                       className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200"
                     >
@@ -502,7 +506,7 @@ export const OptionalGroup: React.FC<{
                                 });
                                 if (!response.ok) throw new Error(await errorMessage(response));
                               } catch (error) {
-                                setFailed((error as Error).message);
+                                setFailed((error as Error).message, 'componentSave');
                                 setModel(chosenModel);
                               }
                               // Invalidate polls started while the write was
@@ -514,7 +518,7 @@ export const OptionalGroup: React.FC<{
                                 // model; align the picker with the server too.
                                 if (refreshed?.chosen_model) setModel(refreshed.chosen_model);
                               } catch (error) {
-                                setFailed((error as Error).message);
+                                setFailed((error as Error).message, 'componentStatus');
                                 // The previous status describes the old choice.
                                 // A failed refresh cannot certify the new one.
                                 setStatus((current) => current && {
@@ -558,12 +562,12 @@ export const OptionalGroup: React.FC<{
                               body: JSON.stringify({ asset_id: localEngines.length === 1 ? device : engine, model_id: chosenModel || undefined }),
                             })
                               .then(async (response) => {
-                                if (!response.ok) { setStarting(false); setFailed(await errorMessage(response)); }
+                                if (!response.ok) { setStarting(false); setFailed(await errorMessage(response), 'component'); }
                                 const refreshed = await load();
                                 // A local archive check or TLS failure can finish before the first progress poll.
                                 if (refreshed?.active_download?.done) setStarting(false);
                               })
-                              .catch((error: Error) => { setStarting(false); setFailed(error.message); });
+                              .catch((error: Error) => { setStarting(false); setFailed(error.message, 'component'); });
                           }}
                           title={t('download')}
                           disabled={savingModel}
@@ -582,10 +586,10 @@ export const OptionalGroup: React.FC<{
                                 body: JSON.stringify({ asset_id: engine, model_id: chosenModel || undefined }),
                               })
                                 .then(async (response) => {
-                                  if (!response.ok) setFailed(await errorMessage(response));
+                                  if (!response.ok) setFailed(await errorMessage(response), 'component');
                                   return load();
                                 })
-                                .catch((error: Error) => setFailed(error.message));
+                                .catch((error: Error) => setFailed(error.message, 'component'));
                             }}
                             title={t('remove')}
                             className="shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"
@@ -631,10 +635,10 @@ export const OptionalGroup: React.FC<{
                                 body: JSON.stringify({ asset_id: asset.id }),
                               })
                                 .then(async (response) => {
-                                  if (!response.ok) setFailed(await errorMessage(response));
+                                  if (!response.ok) setFailed(await errorMessage(response), 'componentRemove');
                                   return load();
                                 })
-                                .catch((error: Error) => setFailed(error.message));
+                                .catch((error: Error) => setFailed(error.message, 'componentRemove'));
                             }}
                             disabled={Boolean(status?.active_download && !status.active_download.done)}
                             title={t('removeDownloaded')}
@@ -656,10 +660,10 @@ export const OptionalGroup: React.FC<{
                             body: JSON.stringify({ asset_id: asset.id }),
                           })
                             .then(async (response) => {
-                              if (!response.ok) setFailed(await errorMessage(response));
+                              if (!response.ok) setFailed(await errorMessage(response), 'component');
                               return load();
                             })
-                            .catch((error: Error) => setFailed(error.message));
+                            .catch((error: Error) => setFailed(error.message, 'component'));
                         }}
                         disabled={Boolean(status?.active_download && !status.active_download.done)}
                         className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300"
@@ -688,10 +692,10 @@ export const OptionalGroup: React.FC<{
             </>
           )}
           {typeof children === 'function' ? (children as (engine: string) => React.ReactNode)(engine) : children}
-          {failed && <p className="text-xs text-rose-600 dark:text-rose-300">{failed}</p>}
+          {failed && <ErrorNote text={failureStrings[language][failed.key]} detail={failed.detail} onClose={() => setFailed(null)} />}
           {status?.active_download?.error && (
             <>
-              <p className="text-xs text-rose-600 dark:text-rose-300">{status.active_download.error}</p>
+              <ErrorNote text={failureStrings[language].component} detail={status.active_download.error} />
               <ManualRuntimeArchive archive={status.active_download.manual_archive} />
             </>
           )}
@@ -766,7 +770,7 @@ const WhereItRuns: React.FC<{ trainingVram: number | null }> = ({ trainingVram }
             ))}
           </tbody>
         </table>
-        <p className="rounded-lg border border-amber-300/60 bg-amber-50 px-3 py-2 text-xs leading-5 text-amber-800 dark:border-amber-500/30 dark:bg-amber-500/10 dark:text-amber-200">{t('hubRunsExperimental')}</p>
+        <Notice role={null} text={t('hubRunsExperimental')} />
         {trainingVram !== null && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsTraining').replace('{vram}', String(trainingVram))}</p>}
         <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsStems')}</p>
         <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsAuto')}</p>
@@ -815,7 +819,9 @@ export const SetupGate: React.FC<{
   const pendingSelection = useRef<Promise<boolean> | null>(null);
   const [savingSelection, setSavingSelection] = useState(false);
   const chosenValues = useMemo(() => Object.values(choice).filter((id): id is string => typeof id === 'string' && id.length > 0), [choice]);
-  const [error, setError] = useState<string | null>(null);
+  // a failed request carries what did not work; a reason without a key is a step the person has to take first
+  const [error, setErrorNote] = useState<{ key: FailureKey | null; detail: string } | null>(null);
+  const setError = (detail: string | null, key: FailureKey | null = null) => setErrorNote(detail === null ? null : { key, detail });
   // what taking the user's own model folder did: files taken, copies made, what is still missing
   const [libraryRevision, setLibraryRevision] = useState(0);
   const [adopting, setAdopting] = useState(false);
@@ -878,11 +884,11 @@ export const SetupGate: React.FC<{
         return response.json() as Promise<Catalog>;
       })
       .then(setCatalog)
-      .catch((reason) => setError(reason.message));
+      .catch((reason) => setError(reason.message, 'modelList'));
   }, []);
 
   useEffect(() => {
-    return poll(() => refresh().catch((reason) => setError(reason.message)), 1000);
+    return poll(() => refresh().catch((reason) => setError(reason.message, 'modelList')), 1000);
   }, [refresh]);
 
   const groups = useMemo(() => componentsByKind(catalog?.components || []), [catalog]);
@@ -929,7 +935,7 @@ export const SetupGate: React.FC<{
         await refresh().catch(() => undefined);
         return true;
       } catch (problem) {
-        setError(problem instanceof Error ? problem.message : String(problem));
+        setError(problem instanceof Error ? problem.message : String(problem), 'modelSet');
         return false;
       }
     })();
@@ -970,7 +976,7 @@ export const SetupGate: React.FC<{
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ component_ids: ids }),
       });
-      if (!response.ok) setError(await errorMessage(response));
+      if (!response.ok) setError(await errorMessage(response), 'models');
       else await refresh().catch(() => undefined);
     } finally {
       setStarting(false);
@@ -987,7 +993,7 @@ export const SetupGate: React.FC<{
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify({ ids }),
     });
-    if (!response.ok) setError(await errorMessage(response));
+    if (!response.ok) setError(await errorMessage(response), 'modelsRemove');
     else await refresh().catch(() => undefined);
   };
 
@@ -1016,15 +1022,14 @@ export const SetupGate: React.FC<{
         {mode === 'settings' && <WhereItRuns trainingVram={trainingInfo?.min_vram_gb ?? null} />}
 
         {(error || (active?.status === 'failed' && active.error)) && (
-          <div role="alert" className="mt-5 flex gap-2 rounded-xl border border-rose-300 bg-rose-50 px-4 py-3 text-sm text-rose-700 dark:border-rose-500/30 dark:bg-rose-500/10 dark:text-rose-200">
-            <X size={16} className="mt-0.5 shrink-0" /><span className="min-w-0 break-words">{error || active?.error}</span>
-          </div>
+          <div className="mt-5">{error?.key ? <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} />
+            : error ? <Notice text={error.detail} /> : <ErrorNote text={failureStrings[language].models} detail={active?.error} />}</div>
         )}
 
         {(mode === 'first-run' || active?.status === 'failed') && (
           <MirrorOffer
             recheck={status?.active?.status === 'failed' ? status.active.id : ''}
-            onSwitched={() => void refresh().catch((reason) => setError(reason.message))}
+            onSwitched={() => void refresh().catch((reason) => setError(reason.message, 'modelList'))}
           />
         )}
 
@@ -1034,11 +1039,10 @@ export const SetupGate: React.FC<{
             {`${status?.hardware?.gpuName ?? ''}${status?.hardware?.totalVramGb ? `, ${formatSize(status.hardware.totalVramGb * 1024 ** 3, language)}` : ''}${status?.hardware?.vulkan ? ` (${t('recommendedOnVulkan')})` : ''} — ${profileLabel(t, recommended)} · ${bytes(recommended.total_bytes)}. `}
           </>}
           {t('setupResumable')}
-          {status?.hardware?.onProcessor && <span className="mt-2 block text-amber-700 dark:text-amber-300">{t('songsOnProcessor')}</span>}
+          {status?.hardware?.onProcessor && <span className="mt-2 block"><Notice variant="plain" role={null} text={t('songsOnProcessor')} /></span>}
           {status?.hardware?.shortOfSmallestSet && (
-            <span className="mt-2 block text-amber-700 dark:text-amber-300">
-              {t('cardShortOfSet').replace('{have}', (status.hardware.totalVramGb ?? 0).toFixed(1)).replace('{need}', String(status.hardware.shortOfSmallestSet))}
-            </span>
+            <span className="mt-2 block"><Notice variant="plain" role={null}
+              text={t('cardShortOfSet').replace('{have}', (status.hardware.totalVramGb ?? 0).toFixed(1)).replace('{need}', String(status.hardware.shortOfSmallestSet))} /></span>
           )}
         </div>}
 
@@ -1100,9 +1104,7 @@ export const SetupGate: React.FC<{
                         </div>
                         {profile.vram_gb ? <p className="mt-1 text-[11px] leading-5 text-zinc-500 dark:text-zinc-400">{nativeModelSetStrings[language].fromVram(new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(profile.vram_gb))}</p> : null}
                         {totalRamGb !== undefined && exceedsRam(profile) && (
-                          <p className="mt-1 text-[11px] font-medium text-amber-600 dark:text-amber-300">
-                            {t('ramShort').replace('{have}', totalRamGb.toFixed(0)).replace('{need}', String(Math.ceil(profile.ram_needed_gb)))}
-                          </p>
+                          <div className="mt-1"><Notice variant="plain" role={null} text={t('ramShort').replace('{have}', totalRamGb.toFixed(0)).replace('{need}', String(Math.ceil(profile.ram_needed_gb)))} /></div>
                         )}
                         <div className="mt-1 flex items-center justify-between gap-2">
                           <p className={`text-[11px] font-medium ${missingHere.length === 0 ? 'text-emerald-600 dark:text-emerald-300' : 'text-zinc-500'}`}>
@@ -1209,7 +1211,7 @@ export const SetupGate: React.FC<{
                 </div>
               );
             })}
-            {!chosenIds && <p className="text-xs text-amber-600 dark:text-amber-300">{t('incompleteSet')}</p>}
+            {!chosenIds && <Notice variant="plain" text={t('incompleteSet')} />}
             {mode === 'settings' && (
               <ModelPreset
                 inUse={status?.preset === 'ruach'}
@@ -1277,7 +1279,7 @@ export const SetupGate: React.FC<{
                           missing.length > 0 ? t('adoptMissing').replace('{files}', missing.map((component) => `${component.filename} (${bytes(component.bytes)})`).join(', ')) : '',
                         ].filter(Boolean).join(' '));
                       })
-                      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason)))
+                      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason), 'modelsAdopt'))
                       .finally(() => setAdopting(false));
                   }}
                   className="ml-2 mt-2 inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
@@ -1287,16 +1289,14 @@ export const SetupGate: React.FC<{
                 </button>
                 {adoptNote && <p role="status" className="mt-2 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">{adoptNote}</p>}
                 {adoptRefused.map((refusal) => (
-                  <p key={refusal.file} className="mt-1 break-all text-[11px] leading-4 text-amber-600 dark:text-amber-300">
-                    <span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
+                  <div key={refusal.file} className="mt-1 break-all"><Notice variant="plain" text={<><span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
                       ? t('adoptRefusedSize')
                           .replace('{size}', (refusal.size ?? 0).toLocaleString())
                           .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
                           .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
                       : refusal.kind === 'copy'
                         ? t('adoptRefusedCopy').replace('{error}', refusal.error ?? '')
-                        : t('adoptRefusedUnknown')}
-                  </p>
+                        : t('adoptRefusedUnknown')}</>} /></div>
                 ))}
               </div>
             )}

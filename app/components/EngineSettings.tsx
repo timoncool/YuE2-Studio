@@ -2,12 +2,15 @@ import React, { useCallback, useEffect, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { formatSize } from '../services/fileSize';
 import { SELF_READ, useSetupStatus } from '../services/studioQueries';
-import { AlertTriangle, Check, FolderOpen, Loader2, RotateCw, Terminal } from 'lucide-react';
+import { Check, FolderOpen, Loader2, RotateCw, Terminal } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
 import { DiagnosticsPanel } from './DiagnosticsPanel';
 import { engineCardText } from '../i18n/engineCards';
 import { Select } from './kit/Select';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings, type FailureKey } from '../i18n/failures';
 
 /**
  * Launch options for the local engine.
@@ -117,7 +120,7 @@ const Toggle: React.FC<{ label: string; hint: string; checked: boolean; onChange
     <span className="min-w-0">
       <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{label}</span>
       <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hint}</span>
-      {note && <span className="mt-0.5 block text-xs leading-5 text-amber-600 dark:text-amber-300">{note}</span>}
+      {note && <span className="mt-0.5 block"><Notice variant="plain" role={null} text={note} /></span>}
     </span>
   </label>
 );
@@ -146,7 +149,9 @@ export const EngineSettings: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [picking, setPicking] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setErrorNote] = useState<{ title: string; detail: string | null } | null>(null);
+  const setError = (reason: unknown, key?: FailureKey) => setErrorNote(reason === null || !key ? null
+    : { title: failureStrings[language][key], detail: reason instanceof Error ? reason.message : reason ? String(reason) : null });
 
   // The native file picker belongs to the studio process: this window is a
   // browser and cannot open one. Nothing is changed until the user saves,
@@ -162,7 +167,7 @@ export const EngineSettings: React.FC = () => {
         setOptions(current => ({ ...current, engine_bin: body.path }));
       }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Opening the file picker failed.');
+      setError(reason, 'enginePicker');
     } finally {
       setPicking(false);
     }
@@ -190,7 +195,7 @@ export const EngineSettings: React.FC = () => {
         engine_starting: body.engine_starting === true,
       });
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the engine options.');
+      setError(reason, 'engineOptions');
     }
   }, []);
 
@@ -212,7 +217,7 @@ export const EngineSettings: React.FC = () => {
       const status = await fetch('/engine/hip');
       if (status.ok) setHip(await status.json());
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(reason, 'hipControl');
     }
   };
   const dirty = JSON.stringify(options) !== JSON.stringify(saved);
@@ -230,7 +235,7 @@ export const EngineSettings: React.FC = () => {
       setNotice(body?.engine_restarted ? t('engineOptionsSavedRestarted') : t('engineOptionsSavedLater'));
       void load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Resetting the fitted KV cache failed.');
+      setError(reason, 'engineFitted');
     } finally {
       setBusy(false);
     }
@@ -255,7 +260,7 @@ export const EngineSettings: React.FC = () => {
       // The restart, or the lack of one, changed which engine is running.
       void load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Saving the engine options failed.');
+      setError(reason, 'engineSave');
     } finally {
       setBusy(false);
     }
@@ -285,7 +290,7 @@ export const EngineSettings: React.FC = () => {
       setNotice(t('engineRestarted'));
       void load();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Restarting the engine failed.');
+      setError(reason, 'engineRestart');
     } finally {
       setBusy(false);
     }
@@ -347,7 +352,7 @@ export const EngineSettings: React.FC = () => {
           <div className="mt-2 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             <div>{[hip.gfx, hip.driver].filter(Boolean).join(' · ')}</div>
             {hip.reason && <p role="status">{hip.reason}</p>}
-            {hip.download?.error && <p role="alert">{hip.download.error}</p>}
+            {hip.download?.error && <ErrorNote text={failureStrings[language].hipDownload} detail={hip.download.error} action={{ label: tt('hipInstall'), run: () => void controlHip('POST') }} />}
             {hip.installing ? (
               <div>
                 <span role="status">{tt('hipInstalling')}</span>
@@ -361,13 +366,12 @@ export const EngineSettings: React.FC = () => {
             )}
           </div>
         )}
-        {setup?.hardware?.onProcessor && <span className="mt-2 block text-xs leading-5 text-amber-700 dark:text-amber-300">{tt('songsOnProcessor')}</span>}
+        {setup?.hardware?.onProcessor && <span className="mt-2 block"><Notice variant="plain" role={null} text={tt('songsOnProcessor')} /></span>}
         {setup?.hardware?.shortOfSmallestSet && (
-          <span className="mt-2 block text-xs leading-5 text-amber-700 dark:text-amber-300">
-            {tt('cardShortOfSet').replace('{have}', (setup.hardware.totalVramGb ?? 0).toFixed(1)).replace('{need}', String(setup.hardware.shortOfSmallestSet))}
-          </span>
+          <span className="mt-2 block"><Notice variant="plain" role={null}
+            text={tt('cardShortOfSet').replace('{have}', (setup.hardware.totalVramGb ?? 0).toFixed(1)).replace('{need}', String(setup.hardware.shortOfSmallestSet))} /></span>
         )}
-        {setup?.engine_on_processor && <span className="mt-2 block text-xs leading-5 text-amber-700 dark:text-amber-300">{tt('engineOnProcessorHint')}</span>}
+        {setup?.engine_on_processor && <span className="mt-2 block"><Notice variant="plain" role={null} text={tt('engineOnProcessorHint')} /></span>}
       </div>
 
       {!macHost && cards?.cards && (cards.cards.length > 1 || cardMissing) && (
@@ -386,7 +390,7 @@ export const EngineSettings: React.FC = () => {
             ]}
           />
           {cardMissing ? (
-            <span className="mt-2 block text-xs leading-5 text-amber-600 dark:text-amber-300">{t('gpuChoiceGone').replace('{index}', String(chosenCard))}</span>
+            <span className="mt-2 block"><Notice variant="plain" role={null} text={t('gpuChoiceGone').replace('{index}', String(chosenCard))} /></span>
           ) : (
             <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               {chosenCard !== runningCard ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
@@ -480,7 +484,7 @@ export const EngineSettings: React.FC = () => {
             <span className="block">{tt('narChunkNow').replace('{s}', String(inEffect.nar_chunk_seconds))}</span>
           )}
           {savedMaxSeq != null && savedMaxSeq !== inEffect.max_seq && (
-            <span className="block text-amber-600 dark:text-amber-300">{tt('maxSeqPending').replace('{n}', String(savedMaxSeq))}</span>
+            <span className="block"><Notice variant="plain" role={null} text={tt('maxSeqPending').replace('{n}', String(savedMaxSeq))} /></span>
           )}
         </div>
       )}
@@ -514,9 +518,8 @@ export const EngineSettings: React.FC = () => {
         />
         <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt('kvCacheHint')}</span>
         {kvQ8Off !== null && (
-          <span className="mt-1 block text-xs leading-5 text-amber-600 dark:text-amber-300">
-            {kvQ8Off === 'processor' ? tt('kvQ8OffProcessor') : kvQ8Off === 'vulkan' ? tt('kvQ8OffVulkan') : kvQ8Off === 'hip' ? tt('kvQ8OffHip') : tt('kvQ8OffFlashAttention')}
-          </span>
+          <span className="mt-1 block"><Notice variant="plain" role={null}
+            text={kvQ8Off === 'processor' ? tt('kvQ8OffProcessor') : kvQ8Off === 'vulkan' ? tt('kvQ8OffVulkan') : kvQ8Off === 'hip' ? tt('kvQ8OffHip') : tt('kvQ8OffFlashAttention')} /></span>
         )}
         {kvCacheNow && <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{kvCacheNowLine(tt, kvCacheNow)}</span>}
       </label>
@@ -598,9 +601,7 @@ export const EngineSettings: React.FC = () => {
         </p>
       )}
       {error && (
-        <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-          <AlertTriangle size={14} /> {error}
-        </p>
+        <ErrorNote compact text={error.title} detail={error.detail} onClose={() => setErrorNote(null)} />
       )}
     </div>
   );
