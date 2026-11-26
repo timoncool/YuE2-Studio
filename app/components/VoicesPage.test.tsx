@@ -66,6 +66,7 @@ it('retries a failed voices request and sends people without voices to the catal
     return Response.json([]);
   }));
   await render();
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Catalog unavailable');
   click(buttonNamed('Retry loading voices')!);
   await flush();
@@ -165,6 +166,7 @@ it('keeps the voice on a failed delete and offers it again in the catalogue afte
   };
   remove();
   await flush();
+  await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
   expect(host.querySelector('[role="alert"]')?.textContent).toContain('Voice files are locked');
   expect(host.textContent).toContain('My voices · 1');
   expect(localStorage.getItem('studio.rvc.voiceId')).toBe(voice.id);

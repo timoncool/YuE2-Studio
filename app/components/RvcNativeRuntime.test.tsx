@@ -14,6 +14,7 @@ it('can retry a failed runtime status check without starting another download', 
   const root = createRoot(host);
   try {
     await act(async () => root.render(<RvcNativeRuntime onInstalled={vi.fn()} disabled={false} />));
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Details')?.click());
     expect(host.querySelector('[role=alert]')?.textContent).toContain('Service restarting');
     expect(host.querySelector('button')?.textContent).toBe('Retry checking components');
     await act(async () => host.querySelector('button')!.click());

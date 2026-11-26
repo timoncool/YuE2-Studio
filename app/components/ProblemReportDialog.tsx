@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useI18n } from '../context/I18nContext';
@@ -159,7 +161,7 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1 block">{tt(whatLabel)} *</span>
               <textarea value={what} onChange={event => setWhat(event.target.value)} rows={4} required className={field} />
-              {what.length > 0 && tooShort && <span className="mt-1 block text-amber-600">{tt('problemWhatShort')}</span>}
+              {what.length > 0 && tooShort && <span className="mt-1 block"><Notice variant="plain" role={null} text={tt('problemWhatShort')} /></span>}
             </label>
             {stepsLabel && (
               <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -190,7 +192,7 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
                 <span className="mt-2 block text-zinc-500">{previewError ?? <Loader2 size={12} className="inline animate-spin" />}</span>
               )}
             </details>
-            {refusal && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{refusalText(refusal, tt)}</p>}
+            {refusal && <ErrorNote compact text={refusalText(refusal, tt)} />}
           </div>
         )}
         {!sent && (

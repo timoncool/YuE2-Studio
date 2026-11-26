@@ -1,4 +1,6 @@
 import { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { Loader2, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
@@ -72,7 +74,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
   const [setup, setSetup] = useState<Setup>();
   const [busy, setBusy] = useState(false);
   const [checking, setChecking] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const [result, setResult] = useState<Take>();
   const [pick, setPick] = useState<SoundPick | null>(null);
   const [sample, setSample] = useState<Sample | null>(null);
@@ -87,11 +89,11 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
 
   async function refresh() {
     setChecking(true);
-    setError('');
+    setError(null);
     try {
       setSetup(await responseJson<Setup>(await fetch(apiUrl(URL))));
     } catch (failure) {
-      setError(String(failure));
+      setError(failureOf('rvcSetup', failure));
     } finally {
       setChecking(false);
     }
@@ -99,7 +101,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
 
   async function prepare(songId: string, piece?: [number, number]) {
     setPreparing(true);
-    setError('');
+    setError(null);
     try {
       setSample(await responseJson<Sample>(await fetch(apiUrl('/v1/processing/reference/from-song'), {
         method: 'POST',
@@ -109,7 +111,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
       setTrimming(false);
     } catch (failure) {
       setSample(null);
-      setError(String(failure));
+      setError(failureOf('sampleRead', failure));
     } finally {
       setPreparing(false);
     }
@@ -124,7 +126,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
   async function apply() {
     if (!sample || !hasStems || !ready) return;
     setBusy(true);
-    setError('');
+    setError(null);
     setResult(undefined);
     try {
       setResult(await responseJson<Take>(await fetch(apiUrl(URL), {
@@ -134,7 +136,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
       })));
       onSaved?.();
     } catch (failure) {
-      setError(String(failure));
+      setError(failureOf('rvcConvert', failure));
     } finally {
       setBusy(false);
     }
@@ -171,7 +173,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
               {sample.total_seconds > sample.seconds + 0.05 && !trimming && <>{' '}
                 <button type="button" className="font-semibold text-pink-600 underline-offset-2 hover:underline dark:text-pink-300" onClick={() => setTrimming(true)}>{take.changePiece}</button></>}
             </p>
-            {sample.from === 'track' && pick?.origin === 'library' && <p className="text-[13px] leading-[18px] text-amber-700 dark:text-amber-300">{take.noVocals}</p>}
+            {sample.from === 'track' && pick?.origin === 'library' && <Notice variant="plain" role={null} text={take.noVocals} />}
             {trimming && pieceUrl && <RefTrim url={pieceUrl} limit={25} min={1} initial={[sample.start, sample.end]} busy={preparing}
               onApply={(start, end) => pick && void prepare(pick.songId, [start, end])} />}
           </div>
@@ -181,7 +183,7 @@ export function SeedVcApply({ song, converter, onSaved }: { song: RvcSourceSong;
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}{busy ? converting : convert}
           </PrimaryButton>
         </div>
-        {error && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{error}</p>}
+        {error && <FailureNote failure={error} onClose={() => setError(null)} />}
         {result && <audio controls preload="none" aria-label={listen} src={apiUrl(result.audio_url)} />}
     </div>
   );

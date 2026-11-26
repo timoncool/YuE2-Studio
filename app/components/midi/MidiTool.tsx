@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf } from '../kit/ErrorNote';
 import { SELF_READ } from '../../services/studioQueries';
 import { Download, Loader2, PencilLine, Piano, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
@@ -245,7 +246,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('midiStopped')}</p>}
         </>}
         error={failure && <>
-          <p role="alert" className="select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{failure}</p>
+          <FailureNote failure={failureOf(!run?.error && !error ? 'component' : 'midiNotes', failure)} />
           {missing > 0 && status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={page.download(modelName, bytesText(missing))} />}
         </>}
         footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>

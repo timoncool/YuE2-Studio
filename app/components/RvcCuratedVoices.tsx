@@ -1,4 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
 import { Check, CheckSquare, Download, Play, Square } from 'lucide-react';
 import { CatalogBadge, CatalogCard, CatalogSearch, CatalogSegments } from './kit/Catalog';
 import { openExternal } from '../services/externalLinks';
@@ -62,7 +64,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
   const [refreshing, setRefreshing] = useState(false);
   const [refreshed, setRefreshed] = useState(false);
   const [installing, setInstalling] = useState<string>();
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ text: string; detail: string }>();
   const [progress, setProgress] = useState<InstallProgress | null>(null);
   const [installedName, setInstalledName] = useState<string>();
   const [search, setSearch] = useState('');
@@ -79,7 +81,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
     const controller = new AbortController();
     void fetch(URL, { signal: controller.signal }).then(responseJson<CatalogVoice[]>)
       .then(items => { if (!controller.signal.aborted) setCatalog(items); })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError({ text: failureStrings[language].voicesCatalog, detail: failure.message }); });
     return () => controller.abort();
   }, [request]);
 
@@ -107,7 +109,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
       setRequest(value => value + 1);
       setRefreshed(true);
     } catch (failure) {
-      setError(`${labels.refreshFailed} ${failure instanceof Error ? failure.message : String(failure)}`);
+      setError({ text: labels.refreshFailed, detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       setRefreshing(false);
     }
@@ -126,7 +128,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
       onInstalled(voice);
       setInstalledName(voiceName(voice));
     } catch (failure) {
-      setError(`${labels.installFailed} ${failure instanceof Error ? failure.message : String(failure)}`);
+      setError({ text: labels.installFailed, detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       setInstalling(undefined);
     }
@@ -182,7 +184,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
       {refreshed && <p role="status" className="mt-1">{labels.refreshed}</p>}
       {!catalog && !error && <p role="status" className="mt-2">{labels.loading}</p>}
       {catalog?.length === 0 && <p className="mt-2">{labels.empty}</p>}
-      {error && <p role="alert" className="mt-2 break-words text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <div className="mt-2"><ErrorNote text={error.text} detail={error.detail} onClose={catalog ? () => setError(undefined) : undefined} /></div>}
       {!installing && installedName && <p role="status" className="mt-2">{labels.installDone.replace('{voice}', installedName)}</p>}
       {!catalog && error && (
         <SecondaryButton className="mt-2" onClick={() => { setError(undefined); setRequest(value => value + 1); }}>{labels.retry}</SecondaryButton>
@@ -249,7 +251,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
                           <SecondaryButton disabled={disabled || refreshing || Boolean(installing)} aria-label={`${labels.install} ${voice.name}`}
                             onClick={() => void install(voice.id)}><Download size={13} />{sizeFormat.format(size)}</SecondaryButton>
                         </span>}>
-                    {playingSample === voice.id && sampleError && <p role="alert" className="mt-1">{labels.sampleError}</p>}
+                    {playingSample === voice.id && sampleError && <div className="mt-1"><ErrorNote compact text={labels.sampleError} /></div>}
                     {installing === voice.id && <WorkProgress label={activeStage ?? labels.installing} percent={percent} />}
                   </CatalogCard>
                 </li>

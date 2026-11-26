@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import type { NativeProfile } from '../services/nativeMusicProfiles';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
@@ -32,7 +33,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [removing, setRemoving] = useState<CatalogProfile | null>(null);
   const { language } = useI18n();
   const text = nativeModelSetStrings[language];
@@ -44,7 +45,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
       setStatus(nextStatus);
       setError(null);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('modelList', reason));
     }
   }, []);
   useEffect(() => { void load(); }, [load]);
@@ -74,7 +75,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
     });
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { error?: string } | null;
-      setError(body?.error ?? String(response.status));
+      setError(failureOf('modelSet', body?.error ?? String(response.status)));
       return;
     }
     setChosen(null);
@@ -95,14 +96,14 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
     });
     if (!response.ok) {
       const body = await response.json().catch(() => null) as { error?: string } | null;
-      setError(body?.error ?? String(response.status));
+      setError(failureOf('modelsRemove', body?.error ?? String(response.status)));
       return;
     }
     await load();
     onChanged();
   };
 
-  if (!catalog) return error ? <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p> : null;
+  if (!catalog) return error ? <FailureNote failure={error} /> : null;
   return (
     <>
       <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} engineInstalled
@@ -112,7 +113,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
         onRemove={manage ? id => setRemoving(catalog.profiles.find(entry => entry.id === id) ?? null) : undefined}
         partial={id => partialIds(id).length > 0}
         onDiscardPartial={manage ? id => void remove(partialIds(id)) : undefined} />
-      {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && <FailureNote failure={error} onClose={() => setError(null)} />}
       {removing && <ConfirmDialog isOpen title={text.removeSet(removing.labels?.[language] ?? removing.label)} confirmLabel={text.remove}
         message={text.removeSetConfirm(removing.labels?.[language] ?? removing.label)}
         onConfirm={() => { const set = removing; setRemoving(null); void remove(set.components); }} onCancel={() => setRemoving(null)} />}

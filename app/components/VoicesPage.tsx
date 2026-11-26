@@ -1,4 +1,5 @@
 import React, { useEffect, useId, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FileUp, Loader2, Mic, Trash2, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { rvcVoiceStrings } from '../i18n/rvcVoices';
@@ -34,7 +35,7 @@ export function VoicesPage({ initialSongId, onSaved }: { initialSongId?: string;
   const labels = rvcVoiceStrings[language];
   const [tab, setTab] = useState<Tab>(initialSongId ? 'apply' : 'installed');
   const [voices, setVoices] = useState<Voice[] | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [reload, setReload] = useState(0);
   const [busy, setBusy] = useState(false);
   const [removing, setRemoving] = useState<Voice | null>(null);
@@ -45,7 +46,7 @@ export function VoicesPage({ initialSongId, onSaved }: { initialSongId?: string;
     const controller = new AbortController();
     void fetch(URL, { signal: controller.signal }).then(responseJson<Voice[]>)
       .then(list => { if (!controller.signal.aborted) { setVoices(list); setError(null); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failure.message); });
+      .catch((failure: Error) => { if (!controller.signal.aborted) setError(failureOf('voicesLoad', failure)); });
     return () => controller.abort();
   }, [reload]);
 
@@ -67,7 +68,7 @@ export function VoicesPage({ initialSongId, onSaved }: { initialSongId?: string;
       setVoices(current => current?.filter(item => item.id !== target.id) ?? null);
       clearLastRvcVoice(target.id);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('voiceDelete', failure));
     } finally {
       setBusy(false);
     }
@@ -91,10 +92,8 @@ export function VoicesPage({ initialSongId, onSaved }: { initialSongId?: string;
           ))}
         </div>
 
-        {error && <div role="alert" className="flex flex-wrap items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-          <span className="min-w-0 flex-1 break-words">{error}</span>
-          {!voices && <SecondaryButton onClick={() => setReload(count => count + 1)}>{labels.retry}</SecondaryButton>}
-        </div>}
+        {error && <FailureNote compact failure={error} action={!voices ? { label: labels.retry, run: () => setReload(count => count + 1) } : undefined}
+          onClose={voices ? () => setError(null) : undefined} />}
 
         {tab === 'installed' && <div className="space-y-4">
           {voices && voices.length === 0 && <div className={`${CARD} text-sm text-zinc-600 dark:text-zinc-300`}>
@@ -119,7 +118,7 @@ export function VoicesPage({ initialSongId, onSaved }: { initialSongId?: string;
               </button>
             </li>)}
           </ul>}
-          <OwnVoiceFiles disabled={busy || !voices} onImported={acceptVoice} onError={setError} />
+          <OwnVoiceFiles disabled={busy || !voices} onImported={acceptVoice} onError={message => setError(failureOf('voiceImport', message))} />
         </div>}
 
         {tab === 'catalog' && <RvcCuratedVoices onInstalled={acceptVoice} onChoose={chooseInstalled} disabled={!voices || busy}
@@ -205,7 +204,7 @@ function ApplyToTrack({ voices, voice, initialSongId, onSaved, onOpenCatalog }: 
   const songs = library.data ?? [];
   const [songId, setSongId] = useState(initialSongId ?? '');
   const [stems, setStems] = useState<string[] | null>(null);
-  const [stemsError, setStemsError] = useState<string | null>(null);
+  const [stemsError, setStemsError] = useState<Failure | null>(null);
   const [stemsRevision, setStemsRevision] = useState(0);
   const [splitting, setSplitting] = useState(false);
   const take = soundSourceStrings[language];
@@ -216,7 +215,7 @@ function ApplyToTrack({ voices, voice, initialSongId, onSaved, onOpenCatalog }: 
     void fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { headers: SELF_READ, signal: controller.signal })
       .then(responseJson<{ stems: string[] }>)
       .then(body => { if (!controller.signal.aborted) { setStems(body.stems); setStemsError(null); } })
-      .catch((failure: Error) => { if (!controller.signal.aborted) setStemsError(failure.message); });
+      .catch((failure: Error) => { if (!controller.signal.aborted) setStemsError(failureOf('stemsRead', failure)); });
     return () => controller.abort();
   }, [songId, stemsRevision]);
   const hasVocals = Boolean(stems?.includes('vocals'));
@@ -239,7 +238,7 @@ function ApplyToTrack({ voices, voice, initialSongId, onSaved, onOpenCatalog }: 
       }
       setStemsRevision(value => value + 1);
     } catch (failure) {
-      setStemsError(failure instanceof Error ? failure.message : String(failure));
+      setStemsError(failureOf('separate', failure));
     } finally {
       setSplitting(false);
     }
@@ -271,7 +270,7 @@ function ApplyToTrack({ voices, voice, initialSongId, onSaved, onOpenCatalog }: 
           <button type="button" onClick={onOpenCatalog} className="mt-1.5 justify-self-start text-xs font-semibold text-pink-600 hover:underline dark:text-pink-300">＋ {text.addVoice}</button>
         </div>
       )}
-      {stemsError && <p role="alert" className="text-xs text-rose-600 dark:text-rose-300">{stemsError}</p>}
+      {stemsError && <FailureNote compact failure={stemsError} onClose={() => setStemsError(null)} />}
       {song && stems && model === 'rvc' && <RvcApplyVoice key={song.id} song={{ id: song.id, title: song.title, stems }} voice={voice} control={CONTROL} onSaved={onSaved} />}
       {song && stems && model !== 'rvc' && <SeedVcApply key={`${model}:${song.id}`} song={{ id: song.id, title: song.title, stems }} converter={model} onSaved={onSaved} />}
     </div>

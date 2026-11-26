@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Pause, Play, Repeat, SlidersHorizontal } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import { useI18n } from '../context/I18nContext';
@@ -50,7 +51,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
   const graph = useRef<Graph | null>(null);
   const [channels, setChannels] = useState<Record<string, StemChannel>>(() => Object.fromEntries(stems.map(stem => [stem, freshChannel()])));
   const [transport, setTransport] = useState<'paused' | 'starting' | 'playing'>('paused');
-  const [playError, setPlayError] = useState('');
+  const [playError, setPlayError] = useState<Failure | null>(null);
   const attempt = useRef(0);
   const playing = transport === 'playing';
   const [position, setPosition] = useState(0);
@@ -143,7 +144,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       setTransport('paused');
       return;
     }
-    setPlayError('');
+    setPlayError(null);
     setTransport('starting');
     try {
       const built = ensureGraph();
@@ -169,7 +170,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
     } catch (error) {
       if (id !== attempt.current) return;
       pauseAll();
-      setPlayError(error instanceof Error ? error.message : String(error));
+      setPlayError(failureOf('stemPlay', error));
       setTransport('paused');
     }
   };
@@ -189,7 +190,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
 
   return (
     <div className="space-y-2" data-testid="stem-mixer">
-      {playError && <p role="alert" className="text-sm text-red-600 dark:text-red-400">{t('error')}: {playError}</p>}
+      {playError && <FailureNote compact failure={playError} onClose={() => setPlayError(null)} />}
       {transport === 'starting' && <p role="status" className="text-sm">{t('starting')}</p>}
       <div className="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-white/10">
         <button

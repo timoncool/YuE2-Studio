@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './ErrorNote';
 import { Loader2, Pause, Play, Scissors } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
@@ -16,7 +17,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
   const [peaks, setPeaks] = useState<number[] | null>(null);
   const [duration, setDuration] = useState(0);
   const [range, setRange] = useState<[number, number]>([0, 0]);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [playing, setPlaying] = useState(false);
   const player = useRef<HTMLAudioElement | null>(null);
   const [from, to] = initial ?? [null, null];
@@ -41,7 +42,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
         setDuration(audio.duration);
         setRange(from != null && to != null ? [from, to] : [0, Math.min(audio.duration, limit ?? audio.duration)]);
       })
-      .catch((failure: unknown) => { if (alive) setError(failure instanceof Error ? failure.message : String(failure)); })
+      .catch((failure: unknown) => { if (alive) setError(failureOf('referenceRead', failure)); })
       .finally(() => { void ctx.close(); });
     return () => { alive = false; player.current?.pause(); };
   }, [url, limit, from, to]);
@@ -56,14 +57,14 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     audio.ontimeupdate = () => { if (audio.currentTime >= end) { audio.pause(); setPlaying(false); } };
     audio.onended = () => setPlaying(false);
     setPlaying(true);
-    audio.play().catch((failure: unknown) => { setPlaying(false); setError(failure instanceof Error ? failure.message : String(failure)); });
+    audio.play().catch((failure: unknown) => { setPlaying(false); setError(failureOf('stemPlay', failure)); });
   };
   const bars = useMemo(() => peaks?.map((peak, index) => {
     const at = (index / BARS) * duration;
     const inside = at >= start && at <= end;
     return <rect key={index} x={index * 3} y={20 - peak * 18} width={2} height={Math.max(1, peak * 36)} className={inside ? 'fill-pink-500' : 'fill-zinc-400 opacity-40'} />;
   }), [peaks, duration, start, end]);
-  if (error) return <p role="alert" className="text-[13px] text-rose-700 dark:text-rose-300">{error}</p>;
+  if (error) return <FailureNote compact failure={error} />;
   if (!peaks) return <Loader2 size={14} className="animate-spin text-zinc-500" />;
   const field = 'w-full accent-pink-500';
   const long = limit != null && length > limit + 0.05;
