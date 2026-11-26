@@ -3,12 +3,10 @@ export type GenerationPauseMode = 'none' | 'fixed' | 'random';
 const minuteMs = 60_000;
 const maxTimeout = 2_147_483_647;
 
-export function generationPauseMs(mode: GenerationPauseMode, from: string, to: string, random = Math.random): number | null {
+/** The pause before the next song, in milliseconds, from minutes; null when the minutes cannot make one. */
+export function generationPauseMs(mode: GenerationPauseMode, from: number, to: number, random = Math.random): number | null {
   if (mode === 'none') return 0;
-  const minutesToMs = (value: string) => {
-    const minutes = value.trim() ? Number(value) : NaN;
-    return minutes >= 0 ? Math.round(minutes * minuteMs) : NaN;
-  };
+  const minutesToMs = (minutes: number) => (Number.isFinite(minutes) && minutes >= 0 ? Math.round(minutes * minuteMs) : NaN);
   const start = minutesToMs(from);
   const end = mode === 'fixed' ? start : minutesToMs(to);
   if (!Number.isSafeInteger(start) || !Number.isSafeInteger(end) || start < 0 || end < start) return null;
@@ -35,6 +33,8 @@ export function afterGenerationPause(duration: number, next: () => void, update?
 }
 
 export function formatGenerationCountdown(seconds: number): string {
-  const minutes = Math.floor(seconds / 60);
-  return `${minutes}:${String(seconds % 60).padStart(2, '0')}`;
+  const hours = Math.floor(seconds / 3600);
+  const minutes = Math.floor((seconds % 3600) / 60);
+  const rest = String(seconds % 60).padStart(2, '0');
+  return hours > 0 ? `${hours}:${String(minutes).padStart(2, '0')}:${rest}` : `${minutes}:${rest}`;
 }

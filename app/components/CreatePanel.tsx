@@ -85,6 +85,9 @@ import { CollectionOption, NewCollectionOption } from './kit/CollectionOption';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { CatalogSegments } from './kit/Catalog';
 import { Hint, Tip } from './kit/Hint';
+import { Switch } from './kit/Switch';
+import { UnitField } from './kit/UnitField';
+import { FIELD_HINT_TEXT, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
@@ -345,25 +348,6 @@ const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode 
   </label>
 );
 
-const Switch: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint?: string; disabled?: boolean }> = ({ checked, onChange, label, hint, disabled }) => (
-  <div className={`flex items-center justify-between gap-3 ${disabled ? 'opacity-50' : ''}`}>
-    <div className="min-w-0">
-      <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
-      {hint && <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{hint}</p>}
-    </div>
-    <button
-      type="button"
-      role="switch"
-      aria-checked={checked}
-      aria-label={label}
-      disabled={disabled}
-      onClick={() => onChange(!checked)}
-      className={`relative h-5 w-10 shrink-0 rounded-full transition-colors after:absolute after:inset-x-0 after:-inset-y-0.5 after:content-[''] disabled:cursor-not-allowed ${checked ? 'bg-pink-500' : 'bg-zinc-300 dark:bg-zinc-600'}`}
-    >
-      <span className={`absolute top-[2px] h-4 w-4 rounded-full bg-white shadow-xs transition-all ${checked ? 'left-[22px]' : 'left-[2px]'}`} />
-    </button>
-  </div>
-);
 
 /** A number you drag. Empty means "engine default", shown until touched. */
 const SliderRow: React.FC<{
@@ -1852,13 +1836,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const cancelPause = useRef<(() => void) | null>(null);
   const [pauseSeconds, setPauseSeconds] = useState<number | null>(null);
   const [pauseMode, setPauseMode] = useState<GenerationPauseMode>('none');
-  const [pauseMinutes, setPauseMinutes] = useState('1');
-  const [pauseMinimum, setPauseMinimum] = useState('1');
-  const [pauseMaximum, setPauseMaximum] = useState('3');
+  const [pauseMinutes, setPauseMinutes] = useState(1);
+  const [pauseMinimum, setPauseMinimum] = useState(1);
+  const [pauseMaximum, setPauseMaximum] = useState(3);
+  /** A song has been started in this run of "without stopping", so there is something to repeat. */
+  const [foreverStarted, setForeverStarted] = useState(false);
   const pauseText = generationPauseStrings[language];
   const pauseStart = pauseMode === 'fixed' ? pauseMinutes : pauseMinimum;
   const pauseEnd = pauseMode === 'fixed' ? pauseMinutes : pauseMaximum;
-  const validPause = generationPauseMs(pauseMode, pauseStart, pauseEnd, () => 0) !== null;
+  const setPauseRange = (from: number, to: number) => {
+    setPauseMinimum(Math.min(from, to));
+    setPauseMaximum(Math.max(from, to));
+  };
   // the voice of the score becomes rests before anything is sung, so the model plays without singing
   const [instrumental, setInstrumental] = useState(false);
   // the model was trained to sing: the Instrumental LoRA is what keeps it from it, so the switch takes it along
@@ -1934,27 +1923,39 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (latest()) setInstrumentalLoraLoading(false);
     }
   };
-  const stopForever = useCallback(() => {
+  /** Turns "without stopping" off; with a `reason` it was the studio, not the person, and a running mode says why. */
+  const stopForever = useCallback((reason?: keyof typeof pauseText.off) => {
     cancelPause.current?.();
+    const running = foreverRequest.current !== null;
     foreverRequest.current = null;
     setForever(false);
-  }, []);
+    setForeverStarted(false);
+    if (reason && running) {
+      window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: pauseText.offToast.replace('{reason}', pauseText.off[reason]), type: 'info' } }));
+    }
+  }, [pauseText]);
   useEffect(() => {
-    window.addEventListener('yue:cancel-all', stopForever);
-    window.addEventListener('yue:generation-failed', stopForever);
+    const cancelled = () => stopForever('cancelled');
+    const failed = () => stopForever('failed');
+    window.addEventListener('yue:cancel-all', cancelled);
+    window.addEventListener('yue:generation-failed', failed);
     return () => {
-      window.removeEventListener('yue:cancel-all', stopForever);
-      window.removeEventListener('yue:generation-failed', stopForever);
+      window.removeEventListener('yue:cancel-all', cancelled);
+      window.removeEventListener('yue:generation-failed', failed);
     };
   }, [stopForever]);
-  useEffect(stopForever, [stopForever, selectionKey, musicEngine]);
+  const stopForeverOnChange = useEffectEvent(() => stopForever('changed'));
+  useEffect(() => stopForeverOnChange(), [selectionKey, musicEngine]);
 
   const generate = (request: YueRequest) => {
     cancelPause.current?.();
     const snapshot = rvcAfter && chosenRvcVoice && !instrumental
       ? { ...request, rvc_after: { voice_id: rvcVoice, backend: readRvcBackend(), semitone_shift: rvcShift, retrieval_blend: chosenRvcVoice.index_name ? rvcBlend : 0 } }
       : request;
-    if (forever) foreverRequest.current = { ...snapshot };
+    if (forever) {
+      foreverRequest.current = { ...snapshot };
+      setForeverStarted(true);
+    }
     onGenerate(snapshot);
     if (nameFilled) { setName(''); setNameFilled(false); }
   };
@@ -1967,10 +1968,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     repeat(snapshot);
   }, [forever, activeJobCount, modelReady, cloud, pauseMode]);
 
+  const nextPause = useEffectEvent(() => generationPauseMs(pauseMode, pauseStart, pauseEnd));
   useEffect(() => {
     const snapshot = foreverRequest.current;
     if (!forever || cloud || !modelReady || !snapshot || pauseMode === 'none' || queueBusy) return;
-    const wait = generationPauseMs(pauseMode, pauseStart, pauseEnd);
+    const wait = nextPause();
     if (wait === null) return;
     const cancel = afterGenerationPause(wait, () => {
       setPauseSeconds(null);
@@ -1982,7 +1984,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (cancelPause.current === cancel) cancelPause.current = null;
       setPauseSeconds(null);
     };
-  }, [forever, modelReady, cloud, queueBusy, pauseMode, pauseStart, pauseEnd]);
+  }, [forever, foreverStarted, modelReady, cloud, queueBusy, pauseMode]);
 
   /** An instrumental: the score - the form's, or one written now - with its voice moved to the
    *  instrument, and the lyrics' section tags without their words, so nothing is left to sing. */
@@ -3549,12 +3551,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
-        {forever && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
+        {forever && foreverStarted && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
           {queueBusy ? <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden /> : <Repeat size={13} className="shrink-0 text-pink-500" aria-hidden />}
-          <span className="min-w-0 flex-1 truncate font-medium">{tt('generateForever')}{pauseSeconds !== null && !queueBusy
+          <span className="min-w-0 flex-1 truncate font-medium">{pauseText.foreverShort}{pauseSeconds !== null && !queueBusy
             && <> · <span role="timer" className="tabular-nums">{pauseText.countdown.replace('{time}', formatGenerationCountdown(pauseSeconds))}</span></>}</span>
-          <button type="button" onClick={stopForever} className="shrink-0 rounded-md px-2 py-1 font-semibold text-pink-600 hover:bg-pink-500/10 dark:text-pink-300">
-            {pauseSeconds !== null && !queueBusy ? pauseText.cancel : tt('generateForeverStop')}</button>
+          <SecondaryButton onClick={() => stopForever()}>{pauseText.stop}</SecondaryButton>
         </div>}
         <PickerPill className="mb-2" align="left" label={createText.intoPlaylist}
           status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : 'text-zinc-500'}`} aria-hidden />}
@@ -3585,24 +3586,24 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </button>
         </Tip>
         {!cloud && <PickerPill kind="dialog" look="primary" align="right" label={createText.moreOptions} icon={<ChevronDown size={18} aria-hidden />}>
-          {() => <div className="space-y-3 p-1 text-xs">
-            <Switch checked={forever} onChange={enabled => enabled ? setForever(true) : stopForever()} label={tt('generateForever')} hint={tt('generateForeverHint')} />
-            <fieldset disabled={!forever} className="space-y-1.5 disabled:opacity-50">
-              <legend className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{pauseText.label}</legend>
+          {() => <div className="space-y-4 p-1">
+            <Switch checked={forever} onChange={enabled => enabled ? setForever(true) : stopForever()} label={pauseText.forever} hint={pauseText.foreverHint} />
+            {forever && <div role="group" aria-label={pauseText.label}>
+              <FieldLabel>{pauseText.label}</FieldLabel>
               <CatalogSegments<GenerationPauseMode> fill label={pauseText.label} value={pauseMode} onChange={setPauseMode}
                 options={[{ value: 'none', label: pauseText.none }, { value: 'fixed', label: pauseText.fixed }, { value: 'random', label: pauseText.random }]} />
-              {pauseMode !== 'none' && <div className="flex flex-wrap items-center gap-2">
-                <NumberField label={pauseMode === 'fixed' ? pauseText.minutes : pauseText.minimum} value={Number(pauseStart) || 0} min={0} max={1440} step={0.5}
-                  onChange={value => (pauseMode === 'fixed' ? setPauseMinutes : setPauseMinimum)(String(value))} />
-                {pauseMode === 'random' && <>
-                  <span aria-hidden>–</span>
-                  <NumberField label={pauseText.maximum} value={Number(pauseEnd) || 0} min={0} max={1440} step={0.5}
-                    onChange={value => setPauseMaximum(String(value))} />
-                </>}
-                <span>{pauseText.unit}</span>
-                {!validPause && <span role="alert" className="w-full text-rose-600 dark:text-rose-400">{pauseText.invalid}</span>}
+              {pauseMode === 'fixed' && <div className="mt-2">
+                <UnitField label={pauseText.minutes} unit={pauseText.unit} value={pauseMinutes} min={0.5} max={1440} step={0.5} onChange={setPauseMinutes} />
               </div>}
-            </fieldset>
+              {pauseMode === 'random' && <div className={`mt-2 flex items-center gap-2 whitespace-nowrap ${FIELD_HINT_TEXT}`}>
+                {pauseText.from && <span aria-hidden>{pauseText.from}</span>}
+                <UnitField label={pauseText.minimum} unit={pauseText.unit} value={pauseMinimum} min={0} max={1440} step={0.5}
+                  onChange={value => setPauseRange(value, pauseMaximum)} />
+                <span aria-hidden>{pauseText.to}</span>
+                <UnitField label={pauseText.maximum} unit={pauseText.unit} value={pauseMaximum} min={0} max={1440} step={0.5}
+                  onChange={value => setPauseRange(pauseMinimum, value)} />
+              </div>}
+            </div>}
           </div>}
         </PickerPill>}
         </div>

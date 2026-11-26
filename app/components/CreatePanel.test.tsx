@@ -316,7 +316,13 @@ describe('pauses between repeated generations (#261)', () => {
   };
   const choosePause = (value: string) => {
     openCreateOptions();
-    click(document.querySelector<HTMLButtonElement>(`[role="radiogroup"][aria-label="Pause between generations"] [data-value="${value}"]`)!);
+    click(document.querySelector<HTMLButtonElement>(`[role="radiogroup"][aria-label="Pause"] [data-value="${value}"]`)!);
+  };
+  const foreverSwitch = () => document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="Create without stopping"]')!;
+  const typeMinutes = (label: string, text: string) => {
+    const input = document.querySelector<HTMLInputElement>(`input[aria-label="${label}, min"]`)!;
+    type(input, text);
+    act(() => { input.dispatchEvent(new FocusEvent('focusout', { bubbles: true })); });
   };
   const advance = (ms: number) => act(() => { vi.advanceTimersByTime(ms); });
 
@@ -326,7 +332,7 @@ describe('pauses between repeated generations (#261)', () => {
     vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
     type(field('textarea')!, 'calm folk');
     openCreateOptions();
-    click(document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="generateForever"]')!);
+    click(foreverSwitch());
   });
   afterEach(() => {
     vi.useRealTimers();
@@ -388,13 +394,13 @@ describe('pauses between repeated generations (#261)', () => {
     click(buttonNamed('create')!);
     expect(host.querySelector('[role="timer"]')).toBeNull();
     renderQueue(false);
-    expect(host.querySelector('[role="timer"]')?.textContent).toBe('Next generation in 1:00');
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe('next in 1:00');
     advance(1_000);
-    expect(host.querySelector('[role="timer"]')?.textContent).toBe('Next generation in 0:59');
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe('next in 0:59');
 
-    click(buttonNamed('Cancel next generation')!);
+    click(buttonNamed('Stop')!);
     expect(host.querySelector('[role="timer"]')).toBeNull();
-    expect(buttonNamed('Cancel next generation')).toBeUndefined();
+    expect(buttonNamed('Stop')).toBeUndefined();
     advance(60_000);
     expect(sent).toHaveLength(1);
   });
@@ -404,9 +410,54 @@ describe('pauses between repeated generations (#261)', () => {
     click(buttonNamed('create')!);
     renderQueue(false);
     openCreateOptions();
-    click(document.querySelector<HTMLButtonElement>('[role="switch"][aria-label="generateForever"]')!);
+    click(foreverSwitch());
     advance(60_000);
     expect(sent).toHaveLength(1);
+  });
+
+  it('hides the pause while the mode is off and shows the run only after Create', () => {
+    click(foreverSwitch());
+    expect(document.querySelector('[role="group"][aria-label="Pause"]')).toBeNull();
+    click(foreverSwitch());
+    expect(document.querySelector('[role="group"][aria-label="Pause"]')).not.toBeNull();
+    expect(host.textContent).not.toContain('Without stopping');
+    click(buttonNamed('create')!);
+    expect(host.textContent).toContain('Without stopping');
+  });
+
+  it('takes half a minute typed with a comma, and a changed pause waits for the next one', () => {
+    choosePause('fixed');
+    typeMinutes('Pause', '0,5');
+    click(buttonNamed('create')!);
+    renderQueue(false);
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe('next in 0:30');
+    openCreateOptions();
+    typeMinutes('Pause', '5');
+    expect(host.querySelector('[role="timer"]')?.textContent).toBe('next in 0:30');
+    advance(30_000);
+    expect(sent).toHaveLength(2);
+  });
+
+  it('swaps a random range typed the wrong way round', () => {
+    choosePause('random');
+    typeMinutes('Pause from', '5');
+    const shown = (label: string) => document.querySelector<HTMLInputElement>(`input[aria-label="${label}, min"]`)!.value;
+    expect([shown('Pause from'), shown('Pause to')]).toEqual(['3', '5']);
+  });
+
+  it('says why when the studio turns the mode off, and not when the person does', () => {
+    const toasts: string[] = [];
+    const listen = (event: Event) => toasts.push((event as CustomEvent<{ message: string }>).detail.message);
+    window.addEventListener('yue:toast', listen);
+    click(buttonNamed('create')!);
+    act(() => window.dispatchEvent(new CustomEvent('yue:generation-failed')));
+    expect(toasts).toEqual(['Without stopping is off: a song failed.']);
+    openCreateOptions();
+    click(foreverSwitch());
+    click(buttonNamed('create')!);
+    click(foreverSwitch());
+    expect(toasts).toHaveLength(1);
+    window.removeEventListener('yue:toast', listen);
   });
 });
 

@@ -4,6 +4,7 @@ import { useI18n } from '../context/I18nContext';
 import { readAudioCodes, SCHEDULERS, SOLVERS } from '../services/aceEngine';
 import { NumberField } from './NumberField';
 import { SecondaryButton } from './kit/Buttons';
+import { Switch } from './kit/Switch';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
 
@@ -171,18 +172,6 @@ export const Field: React.FC<{ label: string; hint?: string; children: React.Rea
   </label>
 );
 
-const Switch: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint?: string }> = ({ checked, onChange, label, hint }) => (
-  <div className="flex items-center justify-between gap-3">
-    <div className="min-w-0">
-      <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
-      {hint && <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{hint}</p>}
-    </div>
-    <button type="button" role="switch" aria-checked={checked} aria-label={label} onClick={() => onChange(!checked)}
-      className={`relative h-5 w-10 shrink-0 rounded-full transition-colors after:absolute after:inset-x-0 after:-inset-y-0.5 after:content-[''] ${checked ? 'bg-pink-500' : 'bg-zinc-300 dark:bg-zinc-600'}`}>
-      <span className={`absolute top-[2px] h-4 w-4 rounded-full bg-white shadow-xs transition-all ${checked ? 'left-[22px]' : 'left-[2px]'}`} />
-    </button>
-  </div>
-);
 
 export const SliderRow: React.FC<{
   label: string; value: string; fallback: number; min: number; max: number; step: number; suffix?: string;
