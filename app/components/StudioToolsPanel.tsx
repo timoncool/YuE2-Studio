@@ -28,6 +28,8 @@ import { CatalogSegments } from './kit/Catalog';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
+import { ErrorNote } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
@@ -352,8 +354,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
         </div>
         {facts && <span className="text-xs text-zinc-600 dark:text-zinc-300">{facts}</span>}
       </div>
-      {songsError && <p role="alert" className="mt-2 text-xs text-rose-600 dark:text-rose-300">{t('toolsSongsFailed').replace('{error}', songsError)}
-        {' '}<button type="button" className="underline" onClick={() => void loadSongs()}>{t('refresh')}</button></p>}
+      {songsError && <div className="mt-2"><ErrorNote compact text={failureStrings[language].songs} detail={songsError} action={{ label: t('refresh'), run: () => void loadSongs() }} /></div>}
       {songsLoaded && !songsError && songs.length === 0 && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</p>}
     </div>
   );
@@ -408,7 +409,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
             />
           )}
           error={(run?.error || error || download?.error || status?.download?.error) && <>
-            <p role="alert" className="select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{run?.error || error || status?.download?.error}</p>
+            <ErrorNote text={failureStrings[language].separate} detail={run?.error || error || status?.download?.error} />
             {status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} />}
           </>}
           footer={status && <>{page.model}: {status.model.label}</>}>
@@ -419,9 +420,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
               onDeviceChange={() => { settingsRevision.current += 1; setStatus(null); void refresh(); }} />
             {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
-              <button type="button" onClick={() => openSettings('models')} className="mt-1.5 justify-self-start text-left text-[13px] text-amber-700 underline underline-offset-2 dark:text-amber-300">
+              <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
-              </button>
+              </SecondaryButton>
             )}
           </div>
           <div className="grid">
@@ -477,7 +478,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
               </div>
             </div>
           )}
-          error={asrError && <p role="alert" className="select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{asrError}</p>}>
+          error={asrError && <ErrorNote text={failureStrings[language].recognise} detail={asrError} />}>
           <div className="grid">
             <FieldLabel hidden>{page.recogniseWay}</FieldLabel>
             <CatalogSegments<'karaoke' | 'openrouter'> fill label={page.recogniseWay} value={asrWay} onChange={setChosenWay}
@@ -515,7 +516,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
             </PrimaryButton>
             {!songId && <ActionReason>{page.chooseTrack}</ActionReason>}
           </>}
-          error={processError && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">{processError}</p>} />
+          error={processError && <ErrorNote text={failureStrings[language].process} detail={processError} />} />
       );
       case 'editor': return (
         <ToolCard icon={<SlidersHorizontal size={17} />} title={t('audioEditor')} description={t('audioEditorIntro')}

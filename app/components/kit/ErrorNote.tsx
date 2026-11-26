@@ -23,7 +23,6 @@ export function ErrorNote({ text, detail, hint, action, compact = false, onClose
 }) {
   const { t, language } = useI18n();
   const words = errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en;
-  const facts = useSetupStatus<ReportFacts>().data;
   const [copied, setCopied] = useState(false);
   const [open, setOpen] = useState(false);
   const [reporting, setReporting] = useState(false);
@@ -48,7 +47,13 @@ export function ErrorNote({ text, detail, hint, action, compact = false, onClose
         {!compact && <SecondaryButton onClick={() => setReporting(true)}><Bug size={12} aria-hidden />{t('problemTitle')}</SecondaryButton>}
       </div>
       {open && raw && <p className="mono mt-1.5 ml-6 select-text break-words text-[12px] text-[var(--color-muted)]">{raw}</p>}
-      {reporting && <ProblemReportDialog facts={facts} onClose={() => setReporting(false)} />}
+      {reporting && <Report onClose={() => setReporting(false)} />}
     </div>
   );
+}
+
+/** The problem report with the studio's facts, read only once the person asks to report. */
+function Report({ onClose }: { onClose: () => void }) {
+  const facts = useSetupStatus<ReportFacts>().data;
+  return <ProblemReportDialog facts={facts} onClose={onClose} />;
 }

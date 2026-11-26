@@ -1,5 +1,8 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings } from '../i18n/failures';
 import { AudioWaveform } from './AudioWaveform';
 import { AudioCompare } from './AudioCompare';
 import { AlertTriangle, Check, FolderOpen, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
@@ -392,7 +395,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 {vstOn && (
                   <div className="mt-3 space-y-2">
                     {!vstAvailable ? (
-                      <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processVstMissing')}</p>
+                      <Notice variant="plain" role={null} text={t('processVstMissing')} />
                     ) : vstPlugins === null ? (
                       <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
                         {scanning ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
@@ -427,7 +430,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                         <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
                           {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{scanning ? t('processVstScanning') : t('processVstRescan')}
                         </button>
-                        {!vstReady && <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processVstEmpty')}</p>}
+                        {!vstReady && <Notice variant="plain" text={t('processVstEmpty')} />}
                       </>
                     )}
                   </div>
@@ -482,7 +485,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                         <input ref={filePicker} type="file" accept={AUDIO_ACCEPT} className="hidden" onChange={event => void uploadReference(event.target.files?.[0])} />
                       </div>
                     )}
-                    {!reference && <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processReferenceNone')}</p>}
+                    {!reference && <Notice variant="plain" text={t('processReferenceNone')} />}
                   </div>
                 )}
               </section>
@@ -510,9 +513,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
           )}
 
           {(error || failed) && (
-            <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertTriangle size={14} /> {error || run?.error}
-            </p>
+            <ErrorNote text={failureStrings[language].process} detail={error || run?.error} />
           )}
         </div>
 
