@@ -1,4 +1,5 @@
 import samplingPresets from '../data/yue-sampling.json';
+import { flushSync } from 'react-dom';
 import { formatSize } from '../services/fileSize';
 import { yueSamplingStrings } from '../i18n/yueSampling';
 
@@ -87,7 +88,7 @@ import { CatalogSegments } from './kit/Catalog';
 import { Hint, Tip } from './kit/Hint';
 import { Switch } from './kit/Switch';
 import { UnitField } from './kit/UnitField';
-import { FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } from './kit/FieldLabel';
+import { FIELD_CONTROL, FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
@@ -275,8 +276,7 @@ const PROFILE_LABEL: Record<string, string> = {
   light: 'Light · Q5_K_M',
 };
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-hidden transition-colors focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/25 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 const LABEL = FIELD_LABEL;
 const ICON =
   'rounded-md p-1.5 text-zinc-400 transition-colors hover:bg-zinc-200 hover:text-black dark:hover:bg-white/10 dark:hover:text-white disabled:opacity-40';
@@ -396,6 +396,12 @@ const Card: React.FC<{ title: string; icon?: React.ReactNode; actions?: React.Re
   const [folded, setFolded] = useState(keptState);
   // React keeps a block's state when the simple mode's block in the same place turns into a studio one
   useEffect(() => setFolded(keptState()), [fold, foldedByDefault]);
+  useEffect(() => {
+    if (!fold) return;
+    const open = (event: Event) => { if ((event as CustomEvent<string>).detail === fold) setFolded(false); };
+    window.addEventListener('yue:unfold-card', open);
+    return () => window.removeEventListener('yue:unfold-card', open);
+  }, [fold]);
   const toggle = () => {
     if (!fold) return;
     setFolded(current => {
@@ -524,10 +530,16 @@ type CreateAction = { label: string; run: () => void };
 /** `system`: something is missing and needs the person; `wait`: it clears by itself; `field`: a field to fill. */
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
-/** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice. */
-function goToField(field?: string) {
-  const box = field ? document.querySelector<HTMLElement>(`[data-create-field="${field}"]`) : null;
-  if (!box) return;
+/** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
+const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source' };
+
+/** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
+ * the field is not on the form. */
+function goToField(field?: string): boolean {
+  const find = () => (field ? document.querySelector<HTMLElement>(`[data-create-field="${field}"]`) : null);
+  if (!find() && field && FIELD_CARD[field]) flushSync(() => window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: FIELD_CARD[field] })));
+  const box = find();
+  if (!box) return false;
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   box.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
   const target = box.matches('textarea, input, button, [role="combobox"]') ? box
@@ -538,6 +550,7 @@ function goToField(field?: string) {
     box.animate?.([{ boxShadow: '0 0 0 0 transparent' }, { boxShadow: `0 0 0 4px ${ring}` }, { boxShadow: '0 0 0 0 transparent' }],
       { duration: 450, iterations: 2, easing: 'ease-out' });
   }
+  return true;
 }
 
 export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
@@ -2129,13 +2142,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const unavailable = block !== null && block.kind !== 'field';
   /** The field a click on Create found empty; its error stays under it until the field is filled. */
   const [fieldIssue, setFieldIssue] = useState<string | null>(null);
-  const issueAt = (field: string) => (fieldIssue === field && block?.kind === 'field' && block.field === field ? <FieldError>{block.text}</FieldError> : null);
+  const openIssue = fieldIssue !== null && block?.kind === 'field' && block.field === fieldIssue ? fieldIssue : null;
+  const issueAt = (field: string) => (openIssue === field && block ? <FieldError>{block.text}</FieldError> : null);
+  useEffect(() => {
+    if (!openIssue) return;
+    const box = document.querySelector<HTMLElement>(`[data-create-field="${openIssue}"]`);
+    const fields = box?.matches('textarea, input') ? [box] : [...(box?.querySelectorAll<HTMLElement>('textarea, input:not([type="hidden"])') ?? [])];
+    fields.forEach(element => element.setAttribute('aria-invalid', 'true'));
+    return () => fields.forEach(element => element.removeAttribute('aria-invalid'));
+  }, [openIssue]);
   const submit = () => {
     const reason = createBlock();
     if (reason?.kind === 'field') {
       setFieldIssue(reason.field ?? null);
-      goToField(reason.field);
-      return;
+      if (goToField(reason.field)) return;
     }
     if (reason) {
       const action = reason.action ? { label: reason.action.label, onClick: reason.action.run } : undefined;
@@ -2478,7 +2498,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                               {t(field.label)}
                               <input type="number" aria-label={t(field.label)} min={field.min} max={field.max} step={field.step}
                                 placeholder={t('auto')} value={modelDraft[key] ?? ''} aria-invalid={invalidParameters.includes(key)}
-                                className={CONTROL + ' mt-1 aria-invalid:border-red-600'}
+                                className={CONTROL + ' mt-1'}
                                 onChange={event => {
                                   const value = event.target.value;
                                   setMusicParameterDrafts(previous => ({
@@ -2547,7 +2567,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 </span> : undefined}>
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)}
                   aria-label={t('lyrics')} />
-                {overBudget && <p role="alert" className="mt-1 text-[11px] leading-4 text-rose-600 dark:text-rose-300">{mmText.promptTooLong}</p>}
+                {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
                   <p key={`${issue.code}-${issue.line ?? 0}`} className="mt-1 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
                     {issue.code === 'words_on_tag_line'

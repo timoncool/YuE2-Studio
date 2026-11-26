@@ -1,4 +1,5 @@
 import React, { useRef, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { useI18n } from '../context/I18nContext';
 import { preferredTakeStrings } from '../i18n/preferredTake';
 import { selectNativePlaylistPreferredTake } from '../services/nativeLibrary';
@@ -54,7 +55,7 @@ export const PlaylistTakeComparison: React.FC<{
     <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
       <span className="font-semibold" aria-hidden>{side}</span>
       <Combobox className="min-w-0 flex-1" label={side} value={song.id} onChange={choose}
-        inputClassName="w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm font-semibold text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/25 dark:text-white"
+        inputClassName={`${FIELD_CONTROL} font-semibold`}
         options={songs.filter(candidate => candidate.id !== other.id).map(candidate => ({ value: candidate.id, label: label(candidate),
           cover: candidate.coverUrl || null, hint: [candidate.duration, candidate.createdAt && relativeMoment(new Date(candidate.createdAt), language)].filter(Boolean).join(' · ') }))} />
     </div>

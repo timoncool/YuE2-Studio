@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { openRouterSettingsChanged } from '../services/studioQueries';
 import { AlertTriangle, Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -57,8 +58,7 @@ interface OpenRouterSettings {
   environment_variable: string;
 }
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 export const ProviderSettings: React.FC = () => {
   const { t } = useI18n();

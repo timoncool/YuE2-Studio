@@ -5,6 +5,7 @@ import { readAudioCodes, SCHEDULERS, SOLVERS } from '../services/aceEngine';
 import { NumberField } from './NumberField';
 import { SecondaryButton } from './kit/Buttons';
 import { Switch } from './kit/Switch';
+import { FIELD_CONTROL, FieldError } from './kit/FieldLabel';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
 
@@ -49,8 +50,7 @@ export const DIT_DEFAULTS: Record<DitKind, { steps: number; guidance: number; sh
   merge: { steps: 60, guidance: 5, shift: 1, solver: 'euler', scheduler: 'linear' },
 };
 
-export const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-hidden transition-colors focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/25 dark:text-white';
+export const CONTROL = FIELD_CONTROL;
 export const LABEL = 'mb-1.5 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400';
 export const CHOICE = (on: boolean) => `rounded-lg border px-2 py-1.5 text-[11px] font-semibold transition-colors ${on
   ? 'border-pink-500 bg-pink-500/10 text-pink-600 dark:text-pink-300' : 'border-zinc-200 text-zinc-600 hover:border-pink-300 dark:border-white/10 dark:text-zinc-300'}`;
@@ -372,7 +372,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
               <Field label={tt('aceNegative')}><input value={get('lm_negative_prompt')} onChange={event => set('lm_negative_prompt')(event.target.value)} className={CONTROL} /></Field>
               <Field label={tt('aceCodes')} hint={tt('aceCodesHint')}>
                 <textarea value={get('audio_codes')} onChange={event => set('audio_codes')(event.target.value)} rows={2} aria-invalid={Boolean(codesProblem)} className={`${CONTROL} resize-y font-mono text-[11px]`} />
-                {codesProblem && <span role="alert" className="mt-1 block text-[11px] leading-4 text-rose-600 dark:text-rose-300">{codesProblem}</span>}
+                {codesProblem && <FieldError>{codesProblem}</FieldError>}
               </Field>
             </div>
           </Stage>

@@ -2364,6 +2364,18 @@ describe('the Create button', () => {
     expect(document.activeElement?.getAttribute('data-create-field')).toBe('style');
   });
 
+  it('opens a folded card to show the empty field in it', async () => {
+    localStorage.setItem('studio.createFolded', JSON.stringify(['style']));
+    act(() => root.render(panel({})));
+    await flush();
+    expect(host.querySelector('[data-create-field="style"]')).toBeNull();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(0);
+    expect(document.activeElement?.getAttribute('data-create-field')).toBe('style');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('styleOrLyricsRequired');
+    localStorage.removeItem('studio.createFolded');
+  });
+
   it('starts a song with Ctrl+Enter from a field of the form, and not from a dialog', async () => {
     act(() => root.render(panel({})));
     await flush();

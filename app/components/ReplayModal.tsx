@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { AlertTriangle, Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
@@ -26,7 +27,7 @@ interface ReplayModalProps {
 }
 
 const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+  FIELD_CONTROL;
 
 export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClose, onQueued }) => {
   const { language, t } = useI18n();

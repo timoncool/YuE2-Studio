@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { AlertTriangle, Check, Image as ImageIcon, Loader2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { changeCoverLook, type CoverLook, readJson, useCoverLook, useOpenRouterSettings } from '../services/studioQueries';
@@ -25,8 +26,7 @@ interface CoverTemplate {
 
 type Mode = 'photo' | 'pattern' | 'ai';
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const PLACEHOLDERS = ['title', 'style', 'lyrics', 'excerpt', 'duration'];
 

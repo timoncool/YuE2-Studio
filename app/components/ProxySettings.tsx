@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { AlertTriangle, Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { Select } from './kit/Select';
@@ -29,8 +30,7 @@ interface Probe {
   openrouter_error: string | null;
 }
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const KINDS: { id: Kind; label: string }[] = [
   { id: 'http', label: 'HTTP' },

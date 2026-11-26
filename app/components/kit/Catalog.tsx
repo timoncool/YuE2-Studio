@@ -1,11 +1,11 @@
 import React from 'react';
+import { FIELD_CONTROL } from './FieldLabel';
 import { ExternalLink, Search } from 'lucide-react';
 
 const CARD = 'rounded-2xl border bg-zinc-50 p-4 dark:bg-white/3';
 const OUTLINE =
   'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:text-zinc-200';
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/30 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 /** A catalogue's small coloured label: a kind, a family, a language. */
 const BADGE_TONES = {

@@ -27,7 +27,7 @@ import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { CatalogSegments } from './kit/Catalog';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
-import { FieldLabel } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
@@ -74,7 +74,7 @@ interface CatalogModel {
 }
 
 const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/30 dark:text-white';
+  FIELD_CONTROL;
 
 export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
 export type ToolId = typeof TOOL_IDS[number];

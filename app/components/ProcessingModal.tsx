@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { AudioWaveform } from './AudioWaveform';
 import { AudioCompare } from './AudioCompare';
 import { AlertTriangle, Check, FolderOpen, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
@@ -56,8 +57,7 @@ interface LibraryEntry {
 }
 
 const CARD = 'rounded-xl border border-zinc-200 p-3 dark:border-white/10';
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const Toggle: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint: string }> = ({ checked, onChange, label, hint }) => (
   <div className="flex items-start justify-between gap-3">

@@ -9,7 +9,7 @@ import { chooseLastRvcVoice, clearLastRvcVoice, useLastRvcVoice } from '../servi
 import { SELF_READ, useLibrarySongs } from '../services/studioQueries';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import Combobox from './kit/Combobox';
-import { FieldHint, FieldLabel } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
 import { Disclosure } from './kit/Disclosure';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { LibrarySongPicker } from './LibrarySongPicker';
@@ -23,7 +23,7 @@ import { TrainingPanel } from './TrainingPanel';
 
 const URL = '/v1/rvc/voices';
 const CARD = 'rounded-2xl border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-white/[0.03]';
-const CONTROL = 'block w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 focus:border-pink-500 focus:outline-none disabled:opacity-50 dark:border-white/10 dark:bg-black/25 dark:text-white';
+const CONTROL = `block ${FIELD_CONTROL}`;
 
 type Tab = 'installed' | 'catalog' | 'apply' | 'training';
 

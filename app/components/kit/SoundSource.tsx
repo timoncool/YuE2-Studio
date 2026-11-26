@@ -8,7 +8,7 @@ import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
 import type { Song } from '../../types';
 import { SecondaryButton } from './Buttons';
 import { CatalogSegments } from './Catalog';
-import { FieldHint, FieldLabel } from './FieldLabel';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './FieldLabel';
 import { Select } from './Select';
 
 export type SoundSourceKind = 'library' | 'mic' | 'file';
@@ -274,7 +274,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         </p>
       ) : (
         <LibrarySongPicker label={label} showLabel={false} value={value?.origin === 'library' ? value.songId : ''} placeholder={text.findTrack} none={none} missing={missing}
-          controlClassName="w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 dark:border-white/10 dark:bg-white/5 dark:text-white"
+          controlClassName={FIELD_CONTROL}
           onChange={(id, song) => onChange(id ? { songId: id, title: song?.title ?? '', origin: 'library', song } : null)} />
       ))}
 

@@ -2067,7 +2067,7 @@ export const pt = {
     samplingMinTokensCutsOff: 'Com este mínimo a música não pode acabar sozinha: vai até ao limite de duração e é cortada.',
     samplingMaxTokens: 'Máximo de tokens',
     scoreFileInvalid: 'Este ficheiro não é uma partitura ABC (não tem linha K:).',
-    styleOrLyricsRequired: 'Escrever um estilo ou uma letra: o modelo precisa de pelo menos um deles.',
+    styleOrLyricsRequired: 'Escreva um estilo ou uma letra.',
     stageScore: 'A escrever a partitura',
     stageSemanticProgress: 'A compor o áudio',
     stageAcoustic: 'A pintar o som',

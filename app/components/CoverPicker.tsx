@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { AlertTriangle, Image as ImageIcon, Loader2, Palette, RefreshCw, Search, Sparkles, Upload, Video } from 'lucide-react';
 import type { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
@@ -62,8 +63,7 @@ interface CoverPickerProps {
   startOn?: 'photo' | 'video';
 }
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const TAB = 'inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-bold transition-colors';
 
