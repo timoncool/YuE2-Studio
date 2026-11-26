@@ -1,4 +1,5 @@
 import { useEffect, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import { formatGigabytes } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
@@ -136,7 +137,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
     const running = row.installing && download && !download.done && download.total_bytes > 0;
     setPercent(running ? Math.min(100, Math.floor(100 * download.downloaded_bytes / download.total_bytes)) : undefined);
     setProgress(running ? { done: download.downloaded_bytes, total: download.total_bytes } : undefined);
-    if (!row.installing && download?.error) setError(download.error);
+    if (!row.installing && download?.error && download.error !== 'cancelled') setError(download.error);
     if (!row.installing && row.ready) onInstalled();
   }
 
@@ -200,7 +201,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
     )}
     {busy && canCancel && <SecondaryButton className="mt-2" disabled={cancelling}
       onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}
-    {error && <p role="alert">{error}</p>}
+    {error && <ErrorNote text={failed} detail={error} onClose={() => setError(undefined)} />}
     {licenseUrl && <a href={licenseUrl} target="_blank" rel="noreferrer" className="block underline">{(nativeMusicSourceStrings[language as keyof typeof nativeMusicSourceStrings] ?? nativeMusicSourceStrings.en).modelLicense}</a>}
   </div>;
 }

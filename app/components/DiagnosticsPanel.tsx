@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Bug, Check, Copy, FolderOpen, Loader2, Package, RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { type ReportFacts } from '../services/issueReport';
@@ -27,7 +28,7 @@ export const DiagnosticsPanel: React.FC = () => {
   const [reporting, setReporting] = useState(false);
   const setup = useSetupStatus<ReportFacts>();
   const [diagnostics, setDiagnostics] = useState<Diagnostics | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [copied, setCopied] = useState(false);
   const [packing, setPacking] = useState(false);
   const [pack, setPack] = useState<string | null>(null);
@@ -39,7 +40,7 @@ export const DiagnosticsPanel: React.FC = () => {
         if (!response.ok) throw new Error(await failure(response));
         return response.json() as Promise<Diagnostics>;
       })
-      .then((next) => { setDiagnostics(next); setProblem(null); }, (error: unknown) => setProblem(reason(error)));
+      .then((next) => { setDiagnostics(next); setProblem(null); }, (error: unknown) => setProblem(failureOf('diagnostics', error)));
   }, []);
   useEffect(() => load(true), [load]);
 
@@ -47,7 +48,7 @@ export const DiagnosticsPanel: React.FC = () => {
     if (!diagnostics) return;
     navigator.clipboard.writeText(diagnostics.text).then(
       () => { setCopied(true); window.setTimeout(() => setCopied(false), 1500); },
-      (error: unknown) => setProblem(reason(error)),
+      (error: unknown) => setProblem(failureOf('copy', error)),
     );
   };
   const makePack = async () => {
@@ -56,13 +57,13 @@ export const DiagnosticsPanel: React.FC = () => {
       setPack((await post<{ path: string }>('/v1/diagnostics/report')).path);
       setProblem(null);
     } catch (error) {
-      setProblem(reason(error));
+      setProblem(failureOf('diagnosticsPack', error));
     } finally {
       setPacking(false);
     }
   };
-  const reveal = () => { if (pack) post('/v1/diagnostics/report/reveal', { path: pack }).catch((error: unknown) => setProblem(reason(error))); };
-  const revealLogs = () => { post('/v1/diagnostics/logs/reveal').catch((error: unknown) => setProblem(reason(error))); };
+  const reveal = () => { if (pack) post('/v1/diagnostics/report/reveal', { path: pack }).catch((error: unknown) => setProblem(failureOf('folderOpen', error))); };
+  const revealLogs = () => { post('/v1/diagnostics/logs/reveal').catch((error: unknown) => setProblem(failureOf('folderOpen', error))); };
 
   const button = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-xs font-medium text-zinc-700 hover:border-pink-500 hover:text-pink-500 disabled:opacity-40 dark:border-white/10 dark:text-zinc-200';
   return (
@@ -90,7 +91,7 @@ export const DiagnosticsPanel: React.FC = () => {
           <button type="button" onClick={reveal} className="inline-flex items-center gap-1 text-zinc-500 underline hover:text-pink-500"><FolderOpen size={12} />{t('diagnosticsShow')}</button>
         </p>
       )}
-      {problem && <p role="alert" className="break-words font-mono text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+      {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
       {diagnostics
         ? <pre className="max-h-72 overflow-auto whitespace-pre-wrap break-words rounded-lg border border-zinc-200 bg-zinc-50 p-2 font-mono text-[11px] leading-snug text-zinc-600 dark:border-white/10 dark:bg-black/30 dark:text-zinc-400">{diagnostics.text}</pre>
         : !problem && <Loader2 size={14} className="animate-spin text-zinc-400" />}

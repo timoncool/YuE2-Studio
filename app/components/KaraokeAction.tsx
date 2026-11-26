@@ -1,4 +1,6 @@
 import React, { useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
 import { Loader2, Mic2 } from 'lucide-react';
 import { useKaraokeStatus } from '../services/studioQueries';
 import { karaokeReason } from '../services/karaoke';
@@ -6,7 +8,7 @@ import { useI18n } from '../context/I18nContext';
 import { Song } from '../types';
 
 export const KaraokeAction: React.FC<{ song: Song; onDone?: (lrc: string) => void; unavailable?: React.ReactNode }> = ({ song, onDone, unavailable = null }) => {
-    const { t } = useI18n();
+    const { t, language } = useI18n();
     const available = useKaraokeStatus().data?.ready === true;
     const [busy, setBusy] = useState(false);
     const [error, setError] = useState<string | null>(null);
@@ -28,7 +30,7 @@ export const KaraokeAction: React.FC<{ song: Song; onDone?: (lrc: string) => voi
             onDone?.(body.lrc as string);
         } catch (reason) {
             const message = reason instanceof Error ? reason.message : String(reason);
-            setError(karaokeReason(t, message) ?? message);
+            setError(message);
         } finally {
             setBusy(false);
         }
@@ -44,7 +46,7 @@ export const KaraokeAction: React.FC<{ song: Song; onDone?: (lrc: string) => voi
                 {busy ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
                 {busy ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
             </button>
-            {error && <p className="text-[11px] text-red-500">{error}</p>}
+            {error && <ErrorNote compact text={karaokeReason(t, error) ?? failureStrings[language].karaoke} detail={error} onClose={() => setError(null)} />}
         </div>
     );
 };

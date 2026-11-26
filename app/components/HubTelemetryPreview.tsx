@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { telemetryPreview } from '../services/studioHub';
@@ -7,11 +8,11 @@ import { telemetryPreview } from '../services/studioHub';
 export const HubTelemetryPreview: React.FC<{ onClose: () => void }> = ({ onClose }) => {
   const { t } = useI18n();
   const [report, setReport] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   useEffect(() => {
     telemetryPreview()
       .then((preview) => setReport(preview.report ? JSON.stringify(preview.report, null, 2) : null))
-      .catch((failure: Error) => setError(failure.message));
+      .catch((failure: Error) => setError(failureOf('telemetryPreview', failure)));
   }, []);
   return (
     <div className="fixed inset-0 z-[95] flex items-center justify-center bg-black/60 p-4" onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}>
@@ -22,7 +23,7 @@ export const HubTelemetryPreview: React.FC<{ onClose: () => void }> = ({ onClose
         </div>
         <div className="space-y-3 overflow-auto p-5 text-sm text-zinc-600 dark:text-zinc-400">
           <p>{t('hubTelemetryWhy')}</p>
-          {error && <p className="text-red-500">{error}</p>}
+          {error && <FailureNote compact failure={error} />}
           {report ? <pre className="overflow-auto rounded-xl bg-zinc-100 p-3 text-xs text-zinc-800 dark:bg-black/40 dark:text-zinc-200">{report}</pre> : !error && <p>{t('hubTelemetryNothing')}</p>}
         </div>
       </div>

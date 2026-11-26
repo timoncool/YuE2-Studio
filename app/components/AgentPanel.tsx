@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
@@ -55,7 +56,7 @@ const CopyField: React.FC<{ label: string; value: string; multiline?: boolean }>
 export const AgentPanel: React.FC = () => {
   const { t } = useI18n();
   const [status, setStatus] = useState<McpStatus | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -70,7 +71,7 @@ export const AgentPanel: React.FC = () => {
           setStatus(body);
           setFailed(null);
         })
-        .catch((error: Error) => alive && setFailed(error.message));
+        .catch((error: Error) => alive && setFailed(failureOf('agentStatus', error)));
     const stop = poll(load, 3000);
     return () => {
       alive = false;
@@ -103,7 +104,7 @@ export const AgentPanel: React.FC = () => {
             {t('agentRequests')}: {status?.requests_waiting}
           </div>
         )}
-        {failed && <div className="text-red-600 dark:text-red-300">{failed}</div>}
+        {failed && <FailureNote compact failure={failed} />}
       </div>
 
       <CopyField label={t('agentAddress')} value={url} />

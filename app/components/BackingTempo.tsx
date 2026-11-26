@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { backingTempo, failed } from '../services/scoreApi';
 
@@ -37,6 +38,6 @@ export function BackingTempo({ songId, onApply }: { songId: string; onApply: (bp
       )}
     </div>
     <p className="text-[11px] text-zinc-500">{hint}</p>
-    {result && 'error' in result && <p role="alert" className="text-xs text-red-600 dark:text-red-300">{result.error}</p>}
+    {result && 'error' in result && <FailureNote compact failure={failureOf('tempo', result.error)} />}
   </div>;
 }

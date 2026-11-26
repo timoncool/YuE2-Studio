@@ -39,7 +39,8 @@ it.each([
     await press('Install ');
     expect(host.textContent).toContain('40%');
     await press('cancelDownload');
-    expect(host.textContent).toContain('cancelled');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain('40%');
     await press('Install ');
     expect(host.textContent).toContain('40%');
     expect(mutations).toEqual([`POST ${installPath}`, `DELETE ${cancelPath}`, `POST ${installPath}`]);

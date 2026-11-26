@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FileUp } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { assistantStatusChanged } from '../services/studioQueries';
@@ -19,7 +20,7 @@ export const AssistantRules: React.FC = () => {
   const { t } = useI18n();
   const [rules, setRules] = useState<OwnRules>(EMPTY);
   const [avoid, setAvoid] = useState('');
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   // what the service holds, as the body that would save it: null until it is read
   const saved = useRef<string | null>(null);
   const picker = useRef<HTMLInputElement | null>(null);
@@ -34,7 +35,7 @@ export const AssistantRules: React.FC = () => {
         setRules(read);
         setAvoid(status.avoid_words ?? '');
       })
-      .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch((reason: unknown) => setError(failureOf('assistantRules', reason)));
   }, []);
 
   // saved as typed, once the typing stops; what was only read is not written back
@@ -49,7 +50,7 @@ export const AssistantRules: React.FC = () => {
           setError(null);
           assistantStatusChanged();
         })
-        .catch((reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+        .catch((reason: unknown) => setError(failureOf('assistantRulesSave', reason)));
     }, 600);
     return () => window.clearTimeout(timer);
   }, [rules, avoid]);
@@ -88,10 +89,10 @@ export const AssistantRules: React.FC = () => {
           const file = event.target.files?.[0];
           event.target.value = '';
           if (!file) return;
-          void file.text().then(text => setAvoid(text.trim()), (reason: unknown) => setError(reason instanceof Error ? reason.message : String(reason)));
+          void file.text().then(text => setAvoid(text.trim()), (reason: unknown) => setError(failureOf('fileRead', reason)));
         }}
       />
-      {error && <p role="alert" className="text-[11px] text-red-500">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };

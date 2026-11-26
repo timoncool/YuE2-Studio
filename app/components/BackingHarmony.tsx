@@ -1,4 +1,5 @@
 import { useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { backingHarmony, failed, type BackingHarmonyAnalysis, type BackingSpan } from '../services/scoreApi';
 
@@ -26,17 +27,17 @@ export function BackingHarmony({ songId, onApplyKey }: { songId: string; onApply
   const [analyze, useKey, chords, sections, review] = labels[language];
   const [busy, setBusy] = useState(false);
   const [result, setResult] = useState<BackingHarmonyAnalysis>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const detect = async () => {
     setBusy(true);
     setResult(undefined);
-    setError('');
+    setError(null);
     try {
       const answer = await backingHarmony(songId);
-      if (failed(answer)) setError(answer.error);
+      if (failed(answer)) setError(failureOf('harmony', answer.error));
       else setResult(answer.analysis);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(failureOf('harmony', problem));
     } finally {
       setBusy(false);
     }
@@ -53,6 +54,6 @@ export function BackingHarmony({ songId, onApplyKey }: { songId: string; onApply
       <Spans title={chords} spans={result.chords} />
       <Spans title={sections} spans={result.sections} />
     </>}
-    {error && <p role="alert" className="text-xs text-red-600 dark:text-red-300">{error}</p>}
+    {error && <FailureNote compact failure={error} />}
   </div>;
 }

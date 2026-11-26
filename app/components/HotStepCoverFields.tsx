@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import type { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { transcribe } from '../services/transcription';
@@ -27,13 +28,13 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
   const active = useRef<AbortController | null>(null);
   const [listening, setListening] = useState(false);
   const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   useEffect(() => () => active.current?.abort(), [draft.original]);
 
   const choose = (original: string) => {
     active.current?.abort();
     setListening(false);
-    setError('');
+    setError(null);
     const track = tracks.find(song => song.id === original);
     const savedAbc = (track?.generationParams as Song['generationParams'] & { abc?: string } | undefined)?.abc;
     onChange({ original, abc: typeof savedAbc === 'string' ? savedAbc : '' });
@@ -42,19 +43,19 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
     const run = new AbortController();
     active.current?.abort();
     active.current = run;
-    setError('');
+    setError(null);
     setListening(true);
     try {
       const abc = await transcribe({ songId: draft.original }, false, run.signal);
       if (!run.signal.aborted) onChange({ original: draft.original, abc });
     } catch (error) {
-      if (!run.signal.aborted) setError(String(error));
+      if (!run.signal.aborted) setError(failureOf('scoreByEar', error));
     } finally {
       if (active.current === run) setListening(false);
     }
   };
   const install = async () => {
-    setError('');
+    setError(null);
     setInstalling(true);
     try {
       const reply = await fetch('/v1/music/native/hotstep/install', { method: 'POST' });
@@ -62,7 +63,7 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
       if (!reply.ok || !state.ready) throw new Error(state.error || text.error);
       refresh();
     } catch (error) {
-      setError(String(error));
+      setError(failureOf('component', error));
     } finally {
       setInstalling(false);
     }
@@ -80,7 +81,7 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
     </label>
     {!ready && <button type="button" disabled={installing} className="block text-xs underline disabled:opacity-50"
       onClick={() => void install()}>{installing ? text.installing : text.install}</button>}
-    {error && <p role="alert" className="text-xs">{error}</p>}
+    {error && <FailureNote failure={error} onClose={() => setError(null)} />}
     <a className="text-xs underline" target="_blank" rel="noreferrer"
       href="https://github.com/HeartMuLa/MuLaCover/blob/e27fa7fa0da7c9817879cc6210cc5693f9327946/MODEL_LICENSE">{text.license}</a>
   </div>;
