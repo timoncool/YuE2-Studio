@@ -1,5 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings } from '../i18n/failures';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, CheckSquare, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOpen, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Music, Play, Plus, RotateCcw, Search, Square, Trash2, UploadCloud, Wand2, X } from 'lucide-react';
@@ -224,9 +227,7 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
       <p className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white"><Download size={16} className="text-pink-500" />{t('trainingSetupTitle')}</p>
       <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('trainingSetupNeeds').replace('{size}', downloadSize(total, language)).replace('{vram}', String(state.min_vram_gb))}</p>
       {!state.card_trains && (
-        <p role="note" className="mt-2 text-sm text-amber-700 dark:text-amber-300">
-          {state.card_needs === 'driver' ? t('trainingNeedsDriver').replace('{driver}', String(state.trainer_driver ?? '')) : t(state.card_needs === 'architecture' ? 'trainingNeedsTuring' : 'trainingNeedsNvidia')}
-        </p>
+        <div className="mt-2"><Notice role={null} text={state.card_needs === 'driver' ? t('trainingNeedsDriver').replace('{driver}', String(state.trainer_driver ?? '')) : t(state.card_needs === 'architecture' ? 'trainingNeedsTuring' : 'trainingNeedsNvidia')} /></div>
       )}
       <ul className="mt-3 space-y-1.5">
         {state.pack.map(file => (
@@ -256,7 +257,7 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
       )}
       {state.download?.done && state.download.error && state.download.error !== 'cancelled' && (
         <>
-          <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{state.download.error}</p>
+          <div className="mt-3"><ErrorNote text={failureStrings[language].trainingComponents} detail={state.download.error} /></div>
           <ManualRuntimeArchive archive={state.download.manual_archive} retryLabel={t('trainingDownload')} />
         </>
       )}
@@ -302,7 +303,7 @@ const ListenCard: React.FC<{ state: TrainingState; onError: (message: string) =>
       )}
       {listen.download?.done && listen.download.error && listen.download.error !== 'cancelled' && (
         <>
-          <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{listen.download.error}</p>
+          <div className="mt-3"><ErrorNote text={failureStrings[language].listenModel} detail={listen.download.error} /></div>
           <ManualRuntimeArchive archive={listen.download.manual_archive} retryLabel={t('trainingDownload')} />
         </>
       )}
@@ -312,7 +313,7 @@ const ListenCard: React.FC<{ state: TrainingState; onError: (message: string) =>
 
 /** Library songs with audio, searchable, several picked at once. */
 const LibraryPicker: React.FC<{ exclude: string[]; onAdd: (ids: string[]) => void; onClose: () => void }> = ({ exclude, onAdd, onClose }) => {
-  const { t } = useStrings();
+  const { t, language } = useStrings();
   const [library, setLibrary] = useState<{ id: string; title: string; caption: string }[]>([]);
   const [failed, setFailed] = useState<string | null>(null);
   const [query, setQuery] = useState('');
@@ -335,7 +336,7 @@ const LibraryPicker: React.FC<{ exclude: string[]; onAdd: (ids: string[]) => voi
         <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('trainingSearchLibrary')} aria-label={t('trainingSearchLibrary')} className={`${CONTROL} pl-9`} />
       </div>
-      {failed && <p className="mt-2 text-xs text-red-500">{t('trainingLibraryFailed')} {failed}</p>}
+      {failed && <div className="mt-2"><ErrorNote compact text={failureStrings[language].trainingLibrary} detail={failed} /></div>}
       <div className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-zinc-200 dark:border-white/10">
         {visible.map(song => {
           const on = picked.includes(song.id);
@@ -647,8 +648,8 @@ const SongsStep: React.FC<{
     <div className="space-y-3">
       {!listenReady && !voices && <ListenCard state={state} onError={onError} onChanged={onRefresh} />}
       {mine?.notices.filter(notice => notice !== 'listen_missing').map(notice => (
-        <div key={notice} className="flex flex-wrap items-center gap-3 rounded-xl border border-amber-500/30 bg-amber-500/10 px-3 py-2">
-          <p className="min-w-0 flex-1 text-xs text-amber-700 dark:text-amber-300">{tt(`trainingNotice_${notice}`)}</p>
+        <Notice key={notice} text={tt(`trainingNotice_${notice}`)}>
+          <div className="flex flex-wrap items-center gap-2">
           {notice === 'separator_on_cpu' && (
             <button type="button" onClick={() => void separateOnCard().catch(problem => onError(errorText(problem)))} className={OUTLINE}>
               <Cpu size={13} />{t('trainingSeparateOnCard')}
@@ -669,7 +670,8 @@ const SongsStep: React.FC<{
               <Mic2 size={13} />{t('trainingEnableRecogniser')}
             </button>
           )}
-        </div>
+          </div>
+        </Notice>
       ))}
 
       <section className={CARD}>
@@ -887,7 +889,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
           <button type="button" className={OUTLINE}
             onClick={() => void cancelTrainingBase().then(onRefresh).catch(problem => onError(errorText(problem)))}>{t('trainingStop')}</button>
         </div>}
-        {baseDownload?.error && <p className="mt-2 text-sm text-red-600">{baseDownload.error}</p>}
+        {baseDownload?.error && <div className="mt-2"><ErrorNote text={failureStrings[language].trainingBase} detail={baseDownload.error} /></div>}
       </div>}
       {!alternateBase && !packReady && <PackCard state={state} onError={onError} onChanged={onRefresh} />}
       <section className={CARD}>
@@ -1056,9 +1058,7 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
         </label>
       </div>
       {run.status === 'interrupted' && lastStep !== undefined && (
-        <p className="mt-1.5 text-[11px] leading-4 text-amber-700 dark:text-amber-300">
-          {tt('trainingInterruptedAt').replace('{step}', String(lastStep)).replace('{from}', String(from)).replace('{to}', String(target))}
-        </p>
+        <div className="mt-1.5"><Notice variant="plain" text={tt('trainingInterruptedAt').replace('{step}', String(lastStep)).replace('{from}', String(from)).replace('{to}', String(target))} /></div>
       )}
       <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{tt('trainingContinueHint').replace('{step}', String(from))}</p>
     </div>
@@ -1164,9 +1164,9 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
         </>
       )}
       {running && run.device && !onCpu && <p className="mt-1.5 text-[11px] text-zinc-500">{t('trainingOnDevice').replace('{device}', run.device)}</p>}
-      {onCpu && <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{t('trainingOnCpuWarning')}</p>}
-      {running && !onCpu && run.f32_path && <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{t('trainingF32Path')}</p>}
-      {running && !onCpu && cardFull && <p role="alert" className="mt-2 rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-700 dark:text-amber-300">{t(tunedRun ? 'trainingCardFullWarning' : 'trainingCardFullWarningPreset')}</p>}
+      {onCpu && <div className="mt-2"><Notice text={t('trainingOnCpuWarning')} /></div>}
+      {running && !onCpu && run.f32_path && <div className="mt-2"><Notice text={t('trainingF32Path')} /></div>}
+      {running && !onCpu && cardFull && <div className="mt-2"><Notice text={t(tunedRun ? 'trainingCardFullWarning' : 'trainingCardFullWarningPreset')} /></div>}
 
       {rvc && run.rvc_best_checkpoint && <p className="mt-2 text-xs">
         {t('trainingCheckpoints')} · {t('trainingStep')} {run.rvc_best_checkpoint.step} · Mel {run.rvc_best_checkpoint.mel.toFixed(3)}
@@ -1228,7 +1228,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
 
       {!running && <ContinueRun run={run} onChanged={onChanged} onError={onError} />}
 
-      {run.error && <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{run.error}</p>}
+      {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} /></div>}
       {run.log && run.log.length > 0 && (
         <details className="mt-2">
           <summary className="cursor-pointer text-[11px] text-zinc-500">{t('trainingLog')}</summary>
@@ -1465,13 +1465,8 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
         </div>
       )}
 
-      {offline && <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{offline}</p>}
-      {error && (
-        <div role="alert" className="flex items-start gap-3 rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">
-          <p className="min-w-0 flex-1">{error}</p>
-          <button type="button" onClick={() => setError(null)} className="shrink-0" aria-label={t('adaptersCancel')}><X size={14} /></button>
-        </div>
-      )}
+      {offline && <ErrorNote compact text={offline} />}
+      {error && <ErrorNote text={error} onClose={() => setError(null)} />}
 
       <ConfirmDialog
         isOpen={deleting !== null}
