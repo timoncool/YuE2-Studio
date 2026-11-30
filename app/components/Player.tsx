@@ -2,7 +2,7 @@ import React, { useMemo, useRef, useState, useEffect } from 'react';
 import { useKaraokeStatus } from '../services/studioQueries';
 import { TRACK_ARTIST } from '../services/studio';
 import { Song } from '../types';
-import { Play, Pause, SkipBack, SkipForward, Repeat, Shuffle, Download, Heart, MoreVertical, Volume2, VolumeX, Maximize2, Repeat1, CircleStop, ChevronDown, ChevronUp } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Repeat, Shuffle, Download, Heart, MoreVertical, Volume2, VolumeX, Maximize2, Repeat1, CircleStop, ChevronDown, ChevronUp, Mic2 } from 'lucide-react';
 import { useResponsive } from '../context/ResponsiveContext';
 import { useI18n } from '../context/I18nContext';
 import { SongDropdownMenu } from './SongDropdownMenu';
@@ -137,6 +137,15 @@ export const Player: React.FC<PlayerProps> = ({
     const volumeHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [showDropdown, setShowDropdown] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
+    const [lyricsOpen, setLyricsOpen] = useState(false);
+
+    const karaokeOn = useKaraokeStatus().data?.enabled === true;
+    const lrcContent = currentSong?.lrcContent;
+    const karaokeLines = useMemo(
+        () => (karaokeOn && lrcContent ? parseLrc(lrcContent) : []),
+        [karaokeOn, lrcContent],
+    );
+    const currentLineIndex = getCurrentLrcIndex(karaokeLines, currentTime);
 
     // Close fullscreen on Escape key
     useEffect(() => {
@@ -173,21 +182,67 @@ export const Player: React.FC<PlayerProps> = ({
 
     const progressPercent = duration ? (currentTime / duration) * 100 : 0;
 
-    // The karaoke switch governs the whole feature: with it off, a track that
-    // already carries timings simply does not show them.
-    const karaokeOn = useKaraokeStatus().data?.enabled === true;
-
-    // Karaoke: the line being sung right now, when this track has timings.
-    // Parsing is per track, not per tick.
-    const karaokeLines = useMemo(
-        () => (karaokeOn && currentSong?.lrcContent ? parseLrc(currentSong.lrcContent) : []),
-        [karaokeOn, currentSong?.lrcContent],
+    const lyricsControl = karaokeLines.length > 0 && (
+        <div className="relative">
+            <button
+                type="button"
+                aria-label={t('lyricsSection')}
+                aria-expanded={lyricsOpen}
+                onClick={(event) => {
+                    event.stopPropagation();
+                    setLyricsOpen(!lyricsOpen);
+                }}
+                className="flex max-w-full items-center gap-1 rounded-sm text-left text-xs font-medium text-zinc-800 hover:text-pink-600 dark:text-zinc-100 dark:hover:text-pink-400"
+            >
+                <Mic2 size={13} className="shrink-0" aria-hidden="true" />
+                <span className="truncate">{karaokeLines[currentLineIndex]?.text || t('lyricsSection')}</span>
+            </button>
+            {lyricsOpen && (
+                <ul
+                    aria-label={t('lyricsSection')}
+                    className="absolute bottom-full left-0 z-10 mb-2 max-h-[35vh] w-72 max-w-[calc(100vw-6rem)] overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 text-left text-sm text-zinc-800 shadow-xl dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
+                    onClick={(event) => event.stopPropagation()}
+                >
+                    {karaokeLines.map((line, index) => {
+                        const isCurrent = index === currentLineIndex;
+                        return (
+                            <li key={index} className={`relative rounded-md ${isCurrent ? 'bg-pink-500/10 font-semibold' : ''}`}>
+                                <button
+                                    type="button"
+                                    aria-label={line.words ? line.text : undefined}
+                                    aria-current={isCurrent ? 'true' : undefined}
+                                    aria-disabled={isCurrent ? true : undefined}
+                                    onClick={() => {
+                                        if (!isCurrent) onSeek(line.time);
+                                    }}
+                                    className={`w-full rounded-md px-3 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-500 ${line.words ? 'absolute inset-0' : ''} ${isCurrent ? '' : 'cursor-pointer hover:bg-zinc-500/10'}`}
+                                >
+                                    {!line.words && line.text}
+                                </button>
+                                {line.words && (
+                                    // Word buttons sit over the row button without nesting interactive elements.
+                                    <span className="pointer-events-none relative block px-3 py-1.5">
+                                        {line.words.map((word, wordIndex) => (
+                                            <React.Fragment key={wordIndex}>
+                                                {wordIndex > 0 && ' '}
+                                                <button
+                                                    type="button"
+                                                    onClick={() => onSeek(word.time)}
+                                                    className="pointer-events-auto cursor-pointer rounded-sm hover:underline focus-visible:outline-pink-500"
+                                                >
+                                                    {word.text}
+                                                </button>
+                                            </React.Fragment>
+                                        ))}
+                                    </span>
+                                )}
+                            </li>
+                        );
+                    })}
+                </ul>
+            )}
+        </div>
     );
-    const karaokeLine = useMemo(() => {
-        if (karaokeLines.length === 0) return '';
-        const index = getCurrentLrcIndex(karaokeLines, currentTime);
-        return index >= 0 ? karaokeLines[index].text : '';
-    }, [karaokeLines, currentTime]);
 
     const handleDownload = async () => {
         if (!currentSong) return;
@@ -237,6 +292,7 @@ export const Player: React.FC<PlayerProps> = ({
                                 <p className="text-sm text-zinc-500 dark:text-white/60 truncate mt-1">
                                     {currentSong.creator || TRACK_ARTIST}
                                 </p>
+                                {lyricsControl}
                             </div>
                             <button
                                 onClick={onToggleLike}
@@ -393,13 +449,15 @@ export const Player: React.FC<PlayerProps> = ({
                                 <ChevronUp size={20} className="text-white" />
                             </div>
                         </div>
-                        <div className="overflow-hidden flex-1 min-w-0">
+                        <div className="flex-1 min-w-0">
                             <h4 className="text-sm font-semibold text-zinc-900 dark:text-white truncate">
                                 {currentSong.title}
                             </h4>
-                            <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
-                                {currentSong.creator || TRACK_ARTIST}
-                            </p>
+                            {lyricsControl || (
+                                <p className="text-xs text-zinc-500 dark:text-zinc-400 truncate">
+                                    {currentSong.creator || TRACK_ARTIST}
+                                </p>
+                            )}
                         </div>
                     </div>
 
@@ -482,6 +540,7 @@ export const Player: React.FC<PlayerProps> = ({
                                 <p className="text-base lg:text-lg text-zinc-500 dark:text-white/60 truncate mt-2">
                                     {currentSong.creator || TRACK_ARTIST}
                                 </p>
+                                {lyricsControl}
                             </div>
 
                             {/* Progress Bar */}
@@ -647,13 +706,15 @@ export const Player: React.FC<PlayerProps> = ({
                     <div className="w-10 h-10 lg:w-12 lg:h-12 rounded-sm bg-zinc-200 dark:bg-zinc-800 overflow-hidden shadow-xs shrink-0">
                         <SongCover song={currentSong} size="full" className="w-full h-full" />
                     </div>
-                    <div className="overflow-hidden min-w-0">
+                    <div className="min-w-0">
                         <h4 className="text-xs sm:text-sm font-bold text-zinc-900 dark:text-white truncate">
                             {currentSong.title}
                         </h4>
-                        <p className={`text-[10px] sm:text-xs truncate ${karaokeLine ? 'font-medium text-zinc-800 dark:text-zinc-100' : 'text-zinc-500 dark:text-zinc-400'}`}>
-                            {karaokeLine || captionSummary(currentSong.style || '')}
-                        </p>
+                        {lyricsControl || (
+                            <p className="text-[10px] sm:text-xs truncate text-zinc-500 dark:text-zinc-400">
+                                {captionSummary(currentSong.style || '')}
+                            </p>
+                        )}
                     </div>
                     <button
                         onClick={onToggleLike}
