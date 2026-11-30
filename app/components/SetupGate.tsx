@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatSize } from '../services/fileSize';
-import { openRouterSettingsChanged, SELF_READ, useStudioConnection } from '../services/studioQueries';
+import { SELF_READ, useStudioConnection } from '../services/studioQueries';
+import { saveOpenRouterKey } from '../services/openRouterKey';
 import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
@@ -20,7 +21,7 @@ import { ModelStorageCard } from './ModelStorageCard';
 import { SecondaryButton } from './kit/Buttons';
 import { Disclosure } from './kit/Disclosure';
 import { Select } from './kit/Select';
-import { ErrorNote } from './kit/ErrorNote';
+import { ErrorNote, failureOf } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { failureStrings, type FailureKey } from '../i18n/failures';
 import { setTelemetry } from '../services/studioHub';
@@ -200,6 +201,7 @@ export const OptionalGroup: React.FC<{
   const [model, setModel] = useState('');
   const [savingModel, setSavingModel] = useState(false);
   const [apiKey, setApiKey] = useState('');
+  const [savingKey, setSavingKey] = useState(false);
   const [keyStored, setKeyStored] = useState(false);
 
   // The saved choice is read once: every later status is about downloads, and
@@ -417,20 +419,18 @@ export const OptionalGroup: React.FC<{
                     />
                     <button
                       type="button"
+                      disabled={!apiKey.trim() || savingKey}
                       onClick={() => {
                         setFailed(null);
-                        void fetch('/v1/openrouter/settings', {
-                          method: 'PUT',
-                          headers: { 'Content-Type': 'application/json' },
-                          body: JSON.stringify({ api_key: apiKey.trim() || null }),
-                        })
-                          .then(async (response) => {
-                            if (!response.ok) setFailed(await errorMessage(response), 'apiKey');
-                            else { setApiKey(''); setKeyStored(true); openRouterSettingsChanged(); }
-                          })
-                          .catch((error: Error) => setFailed(error.message, 'apiKey'));
+                        setSavingKey(true);
+                        void saveOpenRouterKey(apiKey.trim(), settings => {
+                          setApiKey('');
+                          setKeyStored(settings.configured);
+                        }, (operation, reason) => setFailed(failureOf(operation, reason).detail, operation))
+                          .catch(reason => setFailed(failureOf('apiKey', reason).detail, 'apiKey'))
+                          .finally(() => setSavingKey(false));
                       }}
-                      className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200"
+                      className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
                     >
                       {t('save')}
                     </button>

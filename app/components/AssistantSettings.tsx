@@ -1,7 +1,7 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
-import { assistantStatusChanged, useAssistantRuntime } from '../services/studioQueries';
+import { assistantStatusChanged, useAssistantRuntime, useAssistantStatus } from '../services/studioQueries';
 import { Check, Loader2, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { AgentPanel } from './AgentPanel';
@@ -31,6 +31,14 @@ interface RuntimeStatus {
   active_download?: { error?: string | null } | null;
 }
 
+interface AssistantStatus {
+  local_base_url?: string | null;
+  local_model?: string | null;
+  local_api_key_set?: boolean;
+  openrouter_model?: string | null;
+  managed_path?: string | null;
+}
+
 const INPUT =
   FIELD_CONTROL;
 
@@ -49,28 +57,44 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
-
-  // The catalog is already there; asking the user to press refresh to see it
-  // is the program making them do its work.
-  useEffect(() => {
-    void loadNativeOpenRouterCatalog()
-      .then((models) => setCatalog(models.filter((model) => model.capabilities.includes('prompt_enhancement'))))
-      .catch(() => undefined);
-  }, []);
+  const catalogRequest = useRef(0);
+  const openRouterModelEdited = useRef(false);
 
   useEffect(() => {
-    void fetch('/v1/assistant/status')
-      .then((response) => (response.ok ? response.json() : null))
-      .then((status: { local_base_url?: string | null; local_model?: string | null; local_api_key_set?: boolean; openrouter_model?: string | null; managed_path?: string | null } | null) => {
-        if (!status) return;
-        setLocalKeySet(Boolean(status.local_api_key_set));
-        setLocalBaseUrl(status.local_base_url ?? '');
-        setLocalModel(status.local_model ?? '');
-        setOpenRouterModel(status.openrouter_model ?? '');
-        setManagedPath(status.managed_path ?? '');
-      })
-      .catch(() => undefined);
-  }, []);
+    if (engine !== 'open_router') return;
+    const readCatalog = async () => {
+      const request = ++catalogRequest.current;
+      try {
+        const models = await loadNativeOpenRouterCatalog();
+        if (request === catalogRequest.current) {
+          setCatalog(models.filter(model => model.capabilities.includes('prompt_enhancement')));
+        }
+      } catch (reason) {
+        if (request === catalogRequest.current) {
+          setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+        }
+      }
+    };
+    void readCatalog();
+    window.addEventListener('yue:settings-changed', readCatalog);
+    return () => {
+      catalogRequest.current++;
+      window.removeEventListener('yue:settings-changed', readCatalog);
+    };
+  }, [engine]);
+
+  const { data: status } = useAssistantStatus<AssistantStatus>();
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!status) return;
+    if (!openRouterModelEdited.current) setOpenRouterModel(status.openrouter_model ?? '');
+    if (seeded.current) return;
+    seeded.current = true;
+    setLocalKeySet(Boolean(status.local_api_key_set));
+    setLocalBaseUrl(status.local_base_url ?? '');
+    setLocalModel(status.local_model ?? '');
+    setManagedPath(status.managed_path ?? '');
+  }, [status]);
 
   // The local server's settings save themselves as they change - no button to
   // press, and none to forget. Debounced so a URL is stored once it is typed,
@@ -151,13 +175,18 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   };
 
   const loadCatalog = async () => {
+    const request = ++catalogRequest.current;
     setBusy('catalog');
     setMessage(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
-      setCatalog(models.filter((model) => model.capabilities.includes('prompt_enhancement')));
+      if (request === catalogRequest.current) {
+        setCatalog(models.filter(model => model.capabilities.includes('prompt_enhancement')));
+      }
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      if (request === catalogRequest.current) {
+        setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      }
     } finally {
       setBusy(null);
     }
@@ -284,7 +313,9 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       {engine === 'open_router' && (
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Combobox label={t('assistantModel')} value={openRouterModel} onChange={setOpenRouterModel} className="min-w-0 flex-1" inputClassName={INPUT}
+            <Combobox label={t('assistantModel')} value={openRouterModel}
+              onChange={model => { openRouterModelEdited.current = true; setOpenRouterModel(model); }}
+              className="min-w-0 flex-1" inputClassName={INPUT}
               options={[
                 { value: '', label: t('assistantPickModel') },
                 ...(openRouterModel && !catalog.some((model) => model.id === openRouterModel) ? [{ value: openRouterModel, label: openRouterModel }] : []),

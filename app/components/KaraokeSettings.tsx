@@ -29,22 +29,40 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const catalogRequest = useRef(0);
+  const openRouterModelEdited = useRef(false);
 
   useEffect(() => {
-    void loadNativeOpenRouterCatalog()
-      .then((models) => setCatalog(models.filter((model) => model.capabilities.includes('speech_to_text'))))
-      .catch(() => undefined);
-  }, []);
+    if (engine !== 'open_router') return;
+    const readCatalog = async () => {
+      const request = ++catalogRequest.current;
+      try {
+        const models = await loadNativeOpenRouterCatalog();
+        if (request === catalogRequest.current) {
+          setCatalog(models.filter(model => model.capabilities.includes('speech_to_text')));
+        }
+      } catch (reason) {
+        if (request === catalogRequest.current) {
+          setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+        }
+      }
+    };
+    void readCatalog();
+    window.addEventListener('yue:settings-changed', readCatalog);
+    return () => {
+      catalogRequest.current++;
+      window.removeEventListener('yue:settings-changed', readCatalog);
+    };
+  }, [engine]);
 
-  // the form starts from the saved settings once; a later re-read must not
-  // overwrite what is being typed
   const { data: status } = useKaraokeStatus();
-  const seeded = useRef(false);
+  const enabledSeeded = useRef(false);
   useEffect(() => {
-    if (!status || seeded.current) return;
-    seeded.current = true;
+    if (!status) return;
+    if (!openRouterModelEdited.current) setOpenRouterModel(status.openrouter_model ?? '');
+    if (enabledSeeded.current) return;
+    enabledSeeded.current = true;
     setEnabled(Boolean(status.enabled));
-    setOpenRouterModel(status.openrouter_model ?? '');
   }, [status]);
 
   /// The recogniser and the device belong to the control above; sending them
@@ -63,6 +81,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   };
 
   const toggle = async (next: boolean) => {
+    enabledSeeded.current = true;
     setEnabled(next);
     setMessage(null);
     await write({ enabled: next }).catch((reason: Error) => setMessage({ tone: 'error', text: reason.message }));
@@ -82,13 +101,18 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   };
 
   const loadCatalog = async () => {
+    const request = ++catalogRequest.current;
     setBusy('catalog');
     setMessage(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
-      setCatalog(models.filter((model) => model.capabilities.includes('speech_to_text')));
+      if (request === catalogRequest.current) {
+        setCatalog(models.filter(model => model.capabilities.includes('speech_to_text')));
+      }
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      if (request === catalogRequest.current) {
+        setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      }
     } finally {
       setBusy(null);
     }
@@ -104,7 +128,9 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
       {engine === 'open_router' && (
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <Combobox label={t('assistantModel')} value={openRouterModel} onChange={setOpenRouterModel} className="min-w-0 flex-1" inputClassName={INPUT}
+            <Combobox label={t('assistantModel')} value={openRouterModel}
+              onChange={model => { openRouterModelEdited.current = true; setOpenRouterModel(model); }}
+              className="min-w-0 flex-1" inputClassName={INPUT}
               options={[
                 { value: '', label: t('assistantPickModel') },
                 ...(openRouterModel && !catalog.some((model) => model.id === openRouterModel) ? [{ value: openRouterModel, label: openRouterModel }] : []),
