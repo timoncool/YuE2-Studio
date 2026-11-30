@@ -26,11 +26,11 @@ function serve(answers: Record<string, { status: number; body: unknown }>) {
   }));
 }
 
-async function open() {
+async function open(onClose: () => void = () => undefined) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<ProblemReportDialog onClose={() => undefined} />));
+  await act(async () => root.render(<ProblemReportDialog onClose={onClose} />));
 }
 
 async function type(value: string) {
@@ -47,6 +47,19 @@ const settle = () => act(async () => new Promise(resolve => setTimeout(resolve, 
 const sendButton =() => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('problemSend'))!;
 
 describe('ProblemReportDialog', () => {
+  it('opens a native modal and handles its Escape cancellation', async () => {
+    const onClose = vi.fn();
+    await open(onClose);
+    const dialog = host.querySelector('dialog')!;
+    expect(dialog.open).toBe(true);
+    expect(dialog.getAttribute('aria-modal')).toBe('true');
+
+    const cancel = new Event('cancel', { cancelable: true });
+    await act(async () => dialog.dispatchEvent(cancel));
+    expect(cancel.defaultPrevented).toBe(true);
+    expect(onClose).toHaveBeenCalledTimes(1);
+  });
+
   it('sends only with what happened written, and keeps the GitHub form beside', async () => {
     serve({ '/v1/problem/report': { status: 200, body: { number: 77, url: 'https://github.com/x/y/issues/77' } } });
     await open();

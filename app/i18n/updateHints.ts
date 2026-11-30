@@ -1,10 +1,10 @@
 import type { Language } from './translations';
 
 export const updateHintStrings: Record<Language, { resume: string }> = {
-  en: { resume: 'What it downloaded stays; press Update to carry on.' },
-  ru: { resume: 'Скачанное остаётся — нажмите «Обновить», чтобы продолжить.' },
-  zh: { resume: '已下载的内容会保留；按“更新”继续。' },
-  ja: { resume: 'ダウンロード済みのものは残ります。「更新」を押すと続きから再開します。' },
-  ko: { resume: '내려받은 것은 남아 있습니다. «업데이트»를 누르면 이어서 진행합니다.' },
-  pt: { resume: 'O que já foi descarregado fica; carregar em Atualizar para continuar.' },
+  en: { resume: 'Finished parts stay; the file it stopped on may download again. Press Update to carry on.' },
+  ru: { resume: 'Готовые части остаются; файл, на котором остановилось, может скачаться заново. Нажмите «Обновить», чтобы продолжить.' },
+  zh: { resume: '已完成的部分会保留；中断时的文件可能需要重新下载。按“更新”继续。' },
+  ja: { resume: '完了した部分は残ります。止まったファイルは最初からダウンロードし直すことがあります。「更新」を押すと続きます。' },
+  ko: { resume: '끝난 부분은 남습니다. 멈춘 파일은 다시 내려받을 수 있습니다. «업데이트»를 누르면 이어서 진행합니다.' },
+  pt: { resume: 'As partes concluídas ficam; o ficheiro onde parou pode ser descarregado de novo. Carregue em Atualizar para continuar.' },
 };

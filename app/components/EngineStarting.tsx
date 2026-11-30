@@ -148,9 +148,7 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
         )}
         {runtime?.error && (
           <div className="mt-2">
-            <Notice text={t('engineStartFailed')}>
-              <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{runtime.error}</p>
-            </Notice>
+            <ErrorNote text={t('engineStartFailed')} detail={runtime.error} />
           </div>
         )}
 

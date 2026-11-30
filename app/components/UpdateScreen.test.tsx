@@ -48,6 +48,42 @@ describe('UpdatePlanView', () => {
     expect(host.querySelector('code')?.textContent).toBe(archive.path);
   });
 
+  it.each([false, true])('shows the resume hint when the Update button is present (%s)', async (showApply) => {
+    const retired = showApply ? [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] : [];
+    const plan = { version: '5.0.1', updated: [], added: [], retired, download: 0, freed: retired.length, show: true };
+    const job = { status: 'failed', error: 'connection timed out', updated: [], added: [] };
+    vi.stubGlobal('fetch', vi.fn(async () => ({ ok: true, json: async () => ({ plan, job }) })));
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView />));
+
+    const hint = 'Finished parts stay; the file it stopped on may download again. Press Update to carry on.';
+    expect([...host.querySelectorAll('button')].some(button => button.textContent === 'updateApply')).toBe(showApply);
+    expect(host.querySelector('[role="alert"]')!.textContent!.includes(hint)).toBe(showApply);
+  });
+
+  it('keeps the poll failure note mounted after a successful poll', async () => {
+    vi.useFakeTimers();
+    const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
+    const job = { status: 'running', error: null, updated: [], added: [] };
+    const response = { ok: true, json: async () => ({ plan, job }) };
+    const fetchPlan = vi.fn(async () => response)
+      .mockResolvedValueOnce(response)
+      .mockRejectedValueOnce(new Error('connection timed out'));
+    vi.stubGlobal('fetch', fetchPlan);
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView />));
+
+    const note = host.querySelector('[role="alert"]');
+    expect(note).not.toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(fetchPlan).toHaveBeenCalledTimes(3);
+    expect(host.querySelector('[role="alert"]')).toBe(note);
+  });
+
   it('asks for the plan again only after the last answer, not on a timer over a slow one', async () => {
     vi.useFakeTimers();
     const plan = { version: '3.9.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };

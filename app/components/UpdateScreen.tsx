@@ -76,7 +76,6 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
     if (!running) return;
     return poll(() => readUpdatePlan().then((next) => {
       setState(next);
-      setError(null);
       if (next.job?.status === 'done') onDoneRef.current?.();
     }, (problem: unknown) => setError(failureOf('updatePlan', problem))), 1000);
   }, [running]);
@@ -111,6 +110,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   const updated = running && job ? job.updated : plan?.updated ?? [];
   const added = running && job ? job.added : plan?.added ?? [];
   const empty = plan != null && !running && plan.updated.length + plan.added.length + plan.retired.length === 0;
+  const showApply = plan && !empty;
   const busy = running || starting;
 
   const group = (label: string, rows: React.ReactNode[]) => rows.length > 0 && (
@@ -144,12 +144,12 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
         <FailureNote
           failure={error}
           onClose={plan ? () => setError(null) : undefined}
-          action={!plan ? { label: errorNoteStrings[language].retry, run: () => { setError(null); void load(); } } : undefined}
+          action={!plan ? { label: errorNoteStrings[language].retry, run: () => { void load(); } } : undefined}
         />
       )}
       {job?.status === 'failed' && (
         <div className="space-y-2">
-          <FailureNote failure={failureOf('appUpdate', job.error)} hint={updateHintStrings[language].resume} />
+          <FailureNote failure={failureOf('appUpdate', job.error)} hint={showApply ? updateHintStrings[language].resume : undefined} />
           <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
         </div>
       )}
@@ -166,7 +166,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
       {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, row.name, version(row.from, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}
       {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}
       {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code, gone.reason), null)))}
-      {plan && !empty && (
+      {showApply && (
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <button
             type="button"
