@@ -5,7 +5,7 @@ type SoundSourceStrings = {
   findTrack: string; emptyLibrary: [string, string, string, string, string];
   microphone: string; searching: string; remote: string; checklist: string;
   record: string; stop: string; cancel: string; rerecord: string; replace: string; checkAgain: string; recordAgain: string;
-  getReady: string; recording: string; micStop: string; micSaved: string;
+  getReady: string; recording: string; limitReached: string; micStop: string; micSaved: string;
   needAtLeast: (time: string, min: string) => string; canSave: (time: string, good: string) => string; enough: (time: string, good: string) => string;
   reachedLimit: (max: string) => string; tooLoud: string; tooQuiet: string; saving: string; busyElsewhere: (time: string) => string;
   level: string;
@@ -31,7 +31,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: 'The recording uses the microphone of the computer the studio runs on.',
     checklist: 'A quiet room, the microphone 15–30 cm from your face, no music in the background, one voice.',
     record: 'Record', stop: 'Stop', cancel: 'Cancel', rerecord: 'Record again', replace: 'Replace', checkAgain: 'Check again', recordAgain: 'Record again',
-    getReady: 'Get ready…', recording: 'Recording',
+    getReady: 'Get ready…', recording: 'Recording', limitReached: 'The take reached its limit — stop it.',
     micStop: 'Stop recording', micSaved: 'The recording is in the library.',
     canSave: (time, good) => `${time} · can be kept, better from ${good}`,
     needAtLeast: (time, min) => `${time} · at least ${min} needed`, enough: (time, good) => `${time} · enough already, best up to ${good}`,
@@ -70,7 +70,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: 'Запись идёт с микрофона того компьютера, где запущена студия.',
     checklist: 'Тихая комната, микрофон в 15–30 см от лица, без музыки на фоне, один голос.',
     record: 'Записать', stop: 'Остановить', cancel: 'Отмена', rerecord: 'Перезаписать', replace: 'Заменить', checkAgain: 'Проверить снова', recordAgain: 'Записать ещё раз',
-    getReady: 'Приготовьтесь…', recording: 'Идёт запись',
+    getReady: 'Приготовьтесь…', recording: 'Идёт запись', limitReached: 'Запись достигла предела — остановите её.',
     micStop: 'Остановить запись', micSaved: 'Запись сохранена в медиатеке.',
     canSave: (time, good) => `${time} · уже можно сохранить, лучше от ${good}`,
     needAtLeast: (time, min) => `${time} · нужно хотя бы ${min}`, enough: (time, good) => `${time} · уже достаточно, лучше до ${good}`,
@@ -109,7 +109,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: '录音使用运行工作室的那台电脑上的麦克风。',
     checklist: '安静的房间，麦克风离脸 15–30 厘米，背景没有音乐，只有一个人的声音。',
     record: '录制', stop: '停止', cancel: '取消', rerecord: '重新录制', replace: '更换', checkAgain: '再次检查', recordAgain: '再录一次',
-    getReady: '准备…', recording: '正在录制',
+    getReady: '准备…', recording: '正在录制', limitReached: '录音已达上限——请停止。',
     micStop: '停止录音', micSaved: '录音已保存到媒体库。',
     canSave: (time, good) => `${time} · 已可保存，最好录到 ${good} 以上`,
     needAtLeast: (time, min) => `${time} · 至少需要 ${min}`, enough: (time, good) => `${time} · 已经够了，最好到 ${good}`,
@@ -148,7 +148,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: '録音にはスタジオが動いているコンピューターのマイクを使います。',
     checklist: '静かな部屋で、マイクは顔から 15〜30 cm、背景に音楽なし、声は一人。',
     record: '録音', stop: '停止', cancel: 'キャンセル', rerecord: '録り直す', replace: '差し替え', checkAgain: 'もう一度確認', recordAgain: 'もう一度録音',
-    getReady: '準備してください…', recording: '録音中',
+    getReady: '準備してください…', recording: '録音中', limitReached: '録音が上限に達しました——停止してください。',
     micStop: '録音を止める', micSaved: '録音をライブラリに保存しました。',
     canSave: (time, good) => `${time} · 保存できます。${good} 以上がおすすめ`,
     needAtLeast: (time, min) => `${time} · 最低 ${min} 必要`, enough: (time, good) => `${time} · もう十分です。${good} までが最適`,
@@ -187,7 +187,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: '녹음에는 스튜디오가 실행 중인 컴퓨터의 마이크가 쓰입니다.',
     checklist: '조용한 방, 얼굴에서 15–30cm 떨어진 마이크, 배경 음악 없이, 한 사람의 목소리.',
     record: '녹음', stop: '정지', cancel: '취소', rerecord: '다시 녹음', replace: '바꾸기', checkAgain: '다시 확인', recordAgain: '다시 녹음',
-    getReady: '준비하세요…', recording: '녹음 중',
+    getReady: '준비하세요…', recording: '녹음 중', limitReached: '녹음이 한도에 도달했습니다 — 중지하세요.',
     micStop: '녹음 중지', micSaved: '녹음을 미디어 보관함에 저장했습니다.',
     canSave: (time, good) => `${time} · 저장할 수 있습니다. ${good} 이상이 좋습니다`,
     needAtLeast: (time, min) => `${time} · 최소 ${min} 필요`, enough: (time, good) => `${time} · 이미 충분합니다, ${good}까지가 가장 좋음`,
@@ -226,7 +226,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     remote: 'A gravação usa o microfone do computador onde o estúdio está a correr.',
     checklist: 'Uma sala silenciosa, o microfone a 15–30 cm do rosto, sem música de fundo, uma só voz.',
     record: 'Gravar', stop: 'Parar', cancel: 'Cancelar', rerecord: 'Gravar de novo', replace: 'Substituir', checkAgain: 'Verificar de novo', recordAgain: 'Gravar de novo',
-    getReady: 'Prepare-se…', recording: 'A gravar',
+    getReady: 'Prepare-se…', recording: 'A gravar', limitReached: 'A gravação chegou ao limite — pare-a.',
     micStop: 'Parar a gravação', micSaved: 'A gravação está na biblioteca.',
     canSave: (time, good) => `${time} · já pode guardar, melhor a partir de ${good}`,
     needAtLeast: (time, min) => `${time} · são precisos pelo menos ${min}`, enough: (time, good) => `${time} · já chega, melhor até ${good}`,

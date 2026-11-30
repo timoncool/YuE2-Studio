@@ -4867,6 +4867,25 @@ struct MicStart {
     device: Option<String>,
     /// Seconds after which the take keeps what it has; at most ten minutes.
     limit_seconds: Option<f64>,
+    min_seconds: Option<f64>,
+}
+
+impl MicStart {
+    fn lock_take_minimum() -> Result<std::sync::MutexGuard<'static, Option<f64>>, (StatusCode, Json<Value>)> {
+        // Keep the minimum and the shared WAV paired with the recorder across start and stop.
+        static TAKE_MINIMUM: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
+        TAKE_MINIMUM.lock().map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))
+    }
+
+    fn record(self, path: &std::path::Path) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let device = self.device.filter(|device| !device.trim().is_empty());
+        let limit = Some(self.limit_seconds.unwrap_or(MIC_LIMIT_SECONDS).clamp(1.0, MIC_LIMIT_SECONDS));
+        let mut take_minimum = Self::lock_take_minimum()?;
+        mic::start(path, device, limit)
+            .map_err(|refusal| mic_refusal(StatusCode::CONFLICT, refusal.code, refusal.detail))?;
+        *take_minimum = self.min_seconds;
+        Ok(Json(serde_json::json!({ "recording": true, "limit_seconds": limit })))
+    }
 }
 
 fn mic_take_path(state: &AppState) -> PathBuf {
@@ -4879,14 +4898,10 @@ async fn mic_start(State(state): State<AppState>, headers: axum::http::HeaderMap
         return Err(mic_refusal(StatusCode::FORBIDDEN, "person_only", "The microphone is the person's: only their button turns it on."));
     }
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    let device = body.device.filter(|device| !device.trim().is_empty());
-    let limit = Some(body.limit_seconds.unwrap_or(MIC_LIMIT_SECONDS).clamp(1.0, MIC_LIMIT_SECONDS));
     let path = mic_take_path(&state);
-    tokio::task::spawn_blocking(move || mic::start(&path, device, limit))
+    tokio::task::spawn_blocking(move || body.record(&path))
         .await
         .map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))?
-        .map_err(|refusal| mic_refusal(StatusCode::CONFLICT, refusal.code, refusal.detail))?;
-    Ok(Json(serde_json::json!({ "recording": true, "limit_seconds": limit })))
 }
 
 #[derive(Deserialize, Default)]
@@ -4906,39 +4921,46 @@ async fn mic_stop(State(state): State<AppState>, headers: axum::http::HeaderMap,
         return Err(mic_refusal(StatusCode::FORBIDDEN, "person_only", "The microphone is the person's: only their button turns it off."));
     }
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    let path = tokio::task::spawn_blocking(mic::stop)
+    tokio::task::spawn_blocking(move || body.finish(&state.library))
         .await
         .map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))?
-        .map_err(|error| mic_refusal(StatusCode::CONFLICT, "not_recording", error))?;
-    if body.discard {
+}
+
+impl MicStop {
+    fn finish(self, library: &library::Library) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+        let mut take_minimum = MicStart::lock_take_minimum()?;
+        let path = mic::stop().map_err(|error| mic_refusal(StatusCode::CONFLICT, "not_recording", error))?;
+        let started_minimum = take_minimum.take();
+        if self.discard {
+            let _ = std::fs::remove_file(&path);
+            return Ok(Json(serde_json::json!({ "discarded": true })));
+        }
+        let (peak, seconds) = mic::measure(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error))?;
+        if peak < mic::SILENT_PEAK {
+            let _ = std::fs::remove_file(&path);
+            return Err(mic_refusal(StatusCode::BAD_REQUEST, "silent", "The recording is silent: the microphone is muted or closed to the studio in the system's privacy settings."));
+        }
+        if let Some(minimum) = self.min_seconds.or(started_minimum).filter(|minimum| seconds < *minimum) {
+            let _ = std::fs::remove_file(&path);
+            return Err(mic_refusal(StatusCode::BAD_REQUEST, "too_short", format!("The recording is {seconds:.1} s, shorter than the {minimum:.0} s needed.")));
+        }
+        let audio = std::fs::read(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{}: {error}", path.display())))?;
         let _ = std::fs::remove_file(&path);
-        return Ok(Json(serde_json::json!({ "discarded": true })));
+        let title = self.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Voice recording".into());
+        let song = library.import_audio_song(library::AudioImportInput {
+            title,
+            caption: String::new(),
+            lyrics: String::new(),
+            metadata: serde_json::json!({ "duration_seconds": seconds, "recorded": true }),
+            generation_settings: Value::Null,
+            engine_id: "mic".into(),
+            profile_id: None,
+            source: "mic".into(),
+            audio_extension: "wav".into(),
+            audio,
+        }).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{error:#}")))?.song;
+        Ok(Json(serde_json::json!({ "song_id": song.id, "title": song.title, "seconds": seconds, "peak": peak })))
     }
-    let (peak, seconds) = mic::measure(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error))?;
-    if peak < mic::SILENT_PEAK {
-        let _ = std::fs::remove_file(&path);
-        return Err(mic_refusal(StatusCode::BAD_REQUEST, "silent", "The recording is silent: the microphone is muted or closed to the studio in the system's privacy settings."));
-    }
-    if body.min_seconds.is_some_and(|least| seconds < least) {
-        let _ = std::fs::remove_file(&path);
-        return Err(mic_refusal(StatusCode::BAD_REQUEST, "too_short", format!("The recording is {seconds:.1} s, shorter than the {:.0} s needed.", body.min_seconds.unwrap_or_default())));
-    }
-    let audio = std::fs::read(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{}: {error}", path.display())))?;
-    let _ = std::fs::remove_file(&path);
-    let title = body.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Voice recording".into());
-    let song = state.library.import_audio_song(library::AudioImportInput {
-        title,
-        caption: String::new(),
-        lyrics: String::new(),
-        metadata: serde_json::json!({ "duration_seconds": seconds, "recorded": true }),
-        generation_settings: Value::Null,
-        engine_id: "mic".into(),
-        profile_id: None,
-        source: "mic".into(),
-        audio_extension: "wav".into(),
-        audio,
-    }).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{error:#}")))?.song;
-    Ok(Json(serde_json::json!({ "song_id": song.id, "title": song.title, "seconds": seconds, "peak": peak })))
 }
 
 /// Restoring after compression: the model, the server it runs in (the restoration's device), what is still to
@@ -14695,6 +14717,44 @@ fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn mic_stop_uses_the_minimum_from_start() {
+        const CHILD_DIR: &str = "YUE2_TEST_MIC_MINIMUM_DIR";
+        // Run the file-backed recorder without changing the test runner's process-wide environment.
+        if let Some(directory) = env::var_os(CHILD_DIR) {
+            let directory = PathBuf::from(directory);
+            let library = library::Library::open_at(directory.join("library.sqlite"), directory.join("media")).unwrap();
+            let take = library.media_dir().join("recording.wav");
+            MicStart { limit_seconds: Some(1.0), min_seconds: Some(5.0), ..MicStart::default() }.record(&take).unwrap();
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while mic::level() < mic::SILENT_PEAK && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let (status, Json(problem)) = MicStop::default().finish(&library).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(problem["code"], "too_short");
+            assert!(!take.exists());
+            return;
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let fixture = directory.path().join("mic.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&fixture, spec).unwrap();
+        for _ in 0..spec.sample_rate {
+            writer.write_sample(8000_i16).unwrap();
+        }
+        writer.finalize().unwrap();
+        let output = std::process::Command::new(env::current_exe().unwrap())
+            .args(["--exact", "tests::mic_stop_uses_the_minimum_from_start"])
+            .env(CHILD_DIR, directory.path())
+            .env("YUE2_STUDIO_MIC_FILE", fixture)
+            .output()
+            .unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"), "{stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    }
 
     #[test]
     fn separation_named_install_keeps_the_device_and_overrides_a_stale_engine_selection() {

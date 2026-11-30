@@ -125,20 +125,38 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const busy = phase !== 'idle' || uploading !== null;
   const fileDisabled = disabled || busy;
   const draggingFile = over && !fileDisabled;
+  const elsewhere = phase === 'idle' && mic?.recording === true;
 
-  const readMic = useCallback(async () => {
+  const readMic = useCallback(async (signal?: AbortSignal) => {
     try {
-      const state = await fetch(apiUrl('/v1/mic')).then(response => response.json()) as MicState;
+      const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicState;
+      if (signal?.aborted) return null;
       setMic(state);
       setDevice(current => current || state.devices[0] || '');
       return state;
     } catch (failure) {
-      setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+      if (!signal?.aborted) {
+        setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+      }
       return null;
     }
   }, []);
 
   useEffect(() => { if (source === 'mic' && !mic) void readMic(); }, [source, mic, readMic]);
+  useEffect(() => {
+    if (source !== 'mic' || !elsewhere) return;
+    const controller = new AbortController();
+    let reading = false;
+    const timer = window.setInterval(() => {
+      if (reading) return;
+      reading = true;
+      void readMic(controller.signal).finally(() => { reading = false; });
+    }, 1000);
+    return () => {
+      window.clearInterval(timer);
+      controller.abort();
+    };
+  }, [elsewhere, readMic, source]);
   useEffect(() => () => {
     player.current?.pause();
     if (countdown.current) window.clearInterval(countdown.current);
@@ -153,6 +171,11 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       });
       const body = await response.json().catch(() => null) as { song_id?: string; title?: string; seconds?: number; code?: string; error?: string } | null;
       if (!response.ok) {
+        if (body?.code === 'not_recording') {
+          setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
+          window.dispatchEvent(new CustomEvent('yue:library-changed'));
+          return;
+        }
         setProblem({ code: body?.code ?? 'unavailable', detail: body?.error ?? String(response.status) });
         return;
       }
@@ -201,7 +224,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     try {
       const response = await fetch(apiUrl('/v1/mic/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device: device || undefined, limit_seconds: need?.max }),
+        body: JSON.stringify({ device: device || undefined, limit_seconds: need?.max, min_seconds: need?.min }),
       });
       const body = await response.json().catch(() => null) as { code?: string; error?: string } | null;
       if (!response.ok) {
@@ -283,7 +306,6 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const level = mic?.level ?? 0;
   const loud = phase === 'recording' && level >= 0.98;
   const quiet = phase === 'recording' && quietSince !== null && Date.now() - quietSince > 3000;
-  const elsewhere = phase === 'idle' && mic?.recording;
   let title = value?.title ?? '';
   if (value?.origin === 'library' && !title) {
     title = songs.find(song => song.id === value.songId)?.title || value.songId;

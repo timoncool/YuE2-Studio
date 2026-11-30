@@ -3,6 +3,7 @@ import { Mic } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
 import { apiUrl } from '../../services/apiBase';
+import { PERSON_ONLY, byPerson } from '../../services/person';
 import { SecondaryButton } from './Buttons';
 import { micProblemText, micRecordingTitle, recordingTime, type MicState } from './SoundSource';
 
@@ -41,8 +42,10 @@ export function MicIndicator() {
 
   if (!mic?.recording) return null;
   const seconds = mic.seconds ?? 0;
+  const statusText = mic.full ? text.limitReached : text.recording;
 
-  const stop = async () => {
+  const stop = async (event: React.MouseEvent) => {
+    if (!byPerson(event)) return;
     setStopping(true);
     try {
       const response = await fetch(apiUrl('/v1/mic/stop'), {
@@ -51,6 +54,11 @@ export function MicIndicator() {
       });
       const body = await response.json() as { song_id?: string; code?: string; error?: string };
       if (!response.ok) {
+        if (body.code === 'not_recording') {
+          setMic(null);
+          window.dispatchEvent(new CustomEvent('yue:library-changed'));
+          return;
+        }
         const problem = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
         const message = micProblemText(language, problem, mic.devices[0] ?? '', seconds);
         window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error' } }));
@@ -69,11 +77,12 @@ export function MicIndicator() {
   };
 
   return (
-    <div role="status" className="fixed top-3 right-3 z-[90] flex items-center gap-2 rounded-full border border-rose-500 bg-white py-1 pr-1 pl-3 text-xs font-semibold text-rose-600 shadow-lg dark:bg-zinc-900 dark:text-rose-300">
-      <Mic size={14} className="animate-pulse" aria-hidden />
-      <span>{text.recording}</span>
-      <span className="tabular-nums">{recordingTime(seconds)}</span>
-      <SecondaryButton className="rounded-full" disabled={stopping} onClick={() => void stop()}>{text.micStop}</SecondaryButton>
+    <div className="fixed max-md:top-16 md:top-3 right-3 z-[90] flex items-center gap-2 rounded-full border border-rose-500 bg-white py-1 pr-1 pl-3 text-xs font-semibold text-rose-600 shadow-lg dark:bg-zinc-900 dark:text-rose-300">
+      <span role="status" className="sr-only">{statusText}</span>
+      <Mic size={14} className={mic.full ? undefined : 'animate-pulse'} aria-hidden />
+      <span aria-hidden>{statusText}</span>
+      {!mic.full && <span className="tabular-nums">{recordingTime(seconds)}</span>}
+      <SecondaryButton {...PERSON_ONLY} className="rounded-full" disabled={stopping} onClick={event => void stop(event)}>{text.micStop}</SecondaryButton>
     </div>
   );
 }
