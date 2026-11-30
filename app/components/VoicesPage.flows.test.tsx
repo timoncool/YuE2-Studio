@@ -7,6 +7,7 @@ import catalogue from '../../docs/components/1/components.json';
 const bundled = catalogue.voices;
 import { I18nProvider } from '../context/I18nContext';
 import { VoicesPage } from './VoicesPage';
+import { MidiTool } from './midi/MidiTool';
 
 vi.mock('./TrainingPanel', () => ({ TrainingPanel: () => null }));
 
@@ -157,13 +158,70 @@ it('applies the selected RVC voice to the track it was opened for', async () => 
     const [, request] = fetchStudio.mock.calls.find(([url]) => url === '/v1/rvc/apply')!;
     expect(JSON.parse(String(request?.body))).toMatchObject({ song_id: track.id, voice_id: voice.id, backend: 'auto' });
     expect(section.textContent).toContain('Saved a new take with Spare (audio.cpp).');
-    expect(section.querySelector('audio')?.getAttribute('src')).toContain('/v1/library/media/new-take');
+    const resultTab = [...section.querySelectorAll('[role="tab"][aria-selected="true"]')]
+      .find(tab => tab.textContent === 'After');
+    const resultPlayer = Array.from(resultTab!.closest('section')!.querySelectorAll('audio')).find(audio => !audio.muted);
+    expect(resultPlayer?.getAttribute('src')).toContain('/v1/library/media/new-take');
   } finally {
     act(() => root.unmount());
     query.clear();
     host.remove();
     localStorage.removeItem('language');
     localStorage.removeItem('studio.rvc.voiceId');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('makes a song only from MIDI loaded for the selected track', async () => {
+  const notes = { file: 'notes.mid', size: null, instruments: [], notes: [] };
+  let finishSecondMidi!: (response: Response) => void;
+  const secondMidi = new Promise<Response>(resolve => { finishSecondMidi = resolve; });
+  const fetchStudio = vi.fn(async (url: string) => {
+    if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
+    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/library/songs/first/midi') return Response.json(notes);
+    if (url === '/v1/library/songs/second/midi') return secondMidi;
+    if (url === '/v1/library/songs/second') return Response.json({ id: 'second', title: 'Second track' });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStudio);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('language', 'en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onCover = vi.fn();
+  window.addEventListener('yue:cover-midi', onCover);
+  const showTrack = (songId: string, songTitle: string) => act(async () => {
+    root.render(<QueryClientProvider client={query}><I18nProvider>
+      <MidiTool songId={songId} songTitle={songTitle} />
+    </I18nProvider></QueryClientProvider>);
+  });
+  const makeSong = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Song from notes')!;
+  try {
+    await showTrack('first', 'First track');
+    expect(makeSong().disabled).toBe(false);
+
+    await showTrack('second', 'Second track');
+    expect(makeSong().disabled).toBe(true);
+    await act(async () => makeSong().click());
+    expect(fetchStudio.mock.calls.some(([url]) => url === '/v1/library/songs/second')).toBe(false);
+    expect(onCover).not.toHaveBeenCalled();
+
+    await act(async () => finishSecondMidi(Response.json(notes)));
+    expect(makeSong().disabled).toBe(false);
+    await act(async () => makeSong().click());
+    expect(fetchStudio).toHaveBeenCalledWith('/v1/library/songs/second', { signal: expect.any(AbortSignal) });
+    expect(onCover).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      detail: { song: expect.objectContaining({ id: 'second' }) },
+    }));
+  } finally {
+    act(() => root.unmount());
+    window.removeEventListener('yue:cover-midi', onCover);
+    query.clear();
+    host.remove();
+    localStorage.removeItem('language');
     vi.unstubAllGlobals();
   }
 });

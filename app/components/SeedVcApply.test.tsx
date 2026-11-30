@@ -10,6 +10,8 @@ vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 it('takes the sample as a library song, shows the piece taken and converts with it into a separate take', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.setItem('studio.soundSource.voice-sample', 'file');
+  const preview = { play: vi.fn().mockResolvedValue(undefined), pause: vi.fn(), currentTime: 0 };
+  vi.stubGlobal('Audio', function Audio() { return preview; });
   const requests = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/v1/tools/devices') return Response.json({ tools: { voice: { device: 'auto', build: 'CUDA 13', error: null, auto: 'CUDA 13', card: 'CUDA 13' } } });
     if (url.endsWith('/v1/library/import')) return Response.json({ id: 'sample-song', title: 'voice' });
@@ -50,8 +52,13 @@ it('takes the sample as a library song, shows the piece taken and converts with 
     expect(host.querySelector('audio[controls]')).toBeNull();
     const resultButton = [...host.querySelectorAll('button')].find(item => item.textContent === 'Open in library');
     expect(resultButton).toBeDefined();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Listen: voice"]')!.click());
+    expect(preview.play).toHaveBeenCalledOnce();
+    preview.currentTime = 8;
     const otherSample = [...host.querySelectorAll('button')].find(item => item.textContent === 'Another sample')!;
     await act(async () => otherSample.click());
+    expect(preview.pause).toHaveBeenCalledOnce();
+    expect(preview.currentTime).toBe(0);
     expect(button().disabled).toBe(true);
     expect(host.textContent).not.toContain('Shorter than 0:25');
     expect(document.activeElement).toBe(host.querySelector('[role="radiogroup"] button'));

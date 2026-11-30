@@ -82,11 +82,12 @@ describe('RestoreTool', () => {
     expect(calls.some(call => call.path === '/v1/restore/cancel')).toBe(true);
 
     act(() => root.unmount());
-    serve({ ...ready, run: { song_id: 's1', title: 'Song', stage: 'done', started_ms: 1, done: true, error: null, used_gpu: true, library_song: 'r1' } });
-    await open({ songId: 'another-track' });
+    serve({ ...ready, run: { song_id: 's1', title: 'Restored source track', stage: 'done', started_ms: 1, done: true, error: null, used_gpu: true, library_song: 'r1' } });
+    await open({ songId: 'another-track', songTitle: 'Another track' });
     expect(button('processBefore')).toBeDefined();
     expect(button('processAfter')).toBeDefined();
     const [original, result] = host.querySelectorAll('audio');
+    expect(result.closest('section')?.parentElement?.previousElementSibling?.textContent).toBe('Restored source track');
     expect(original?.getAttribute('src')).toContain('/v1/library/media/s1');
     expect(result?.getAttribute('src')).toContain('/v1/library/media/r1');
     expect(button('Open in library')).toBeDefined();

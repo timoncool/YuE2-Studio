@@ -108,7 +108,7 @@ const idleMic = { ...recordingMic, recording: false, seconds: null, level: 0 };
 
 it.each([
   { status: 500, body: { code: 'unavailable', error: 'Could not save take' }, message: 'Could not save take' },
-  { status: 400, body: { code: 'too_short', min_seconds: 3 }, message: 'shorter than 0:03' },
+  { status: 400, body: { code: 'too_short', min_seconds: 3 }, message: 'shorter than 0:03 — that is too little. Record again, at least 0:10.' },
 ])('keeps the stop error for HTTP $status after refreshing mic status', async ({ status, body, message }) => {
   const fetchMic = vi.fn()
     .mockResolvedValueOnce({ ok: true, json: async () => recordingMic })
@@ -123,6 +123,26 @@ it.each([
   expect(fetchMic).toHaveBeenNthCalledWith(2, apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
   expect(fetchMic).toHaveBeenNthCalledWith(3, apiUrl('/v1/mic'), undefined);
   expect(host.querySelector('[role=alert]')?.textContent).toContain(message);
+});
+
+it('clears a failed stop when retrying saves the take', async () => {
+  const onChange = vi.fn();
+  const fetchMic = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => recordingMic })
+    .mockResolvedValueOnce({ ok: false, status: 503, json: async () => ({ code: 'unavailable', error: 'Could not save take' }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => recordingMic })
+    .mockResolvedValueOnce({ ok: true, json: async () => ({ song_id: 'take', title: 'Saved take', seconds: 2 }) })
+    .mockResolvedValueOnce({ ok: true, json: async () => idleMic });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], onChange }));
+
+  const stop = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Stop')!;
+  await act(async () => stop().click());
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Could not save take');
+
+  await act(async () => stop().click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 2 });
+  expect(host.querySelector('[role=alert]')).toBeNull();
 });
 
 it('clears a mic status error after the next successful poll', async () => {

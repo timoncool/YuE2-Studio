@@ -78,7 +78,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
-  const [songMidi, setSongMidi] = useState<SongMidi | null>(null);
+  const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string }) | null>(null);
   const [liveNotes, setLiveNotes] = useState<HeardNote[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<Failure | null>(null);
@@ -100,7 +100,8 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const loadSongMidi = useCallback(async () => {
     if (!songId) return setSongMidi(null);
     const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`);
-    setSongMidi(response.ok ? await response.json() : null);
+    const midi: SongMidi | null = response.ok ? await response.json() : null;
+    setSongMidi(midi && { ...midi, songId });
   }, [songId]);
 
   useEffect(() => {
@@ -172,13 +173,13 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   };
 
   const makeSongFromNotes = async () => {
-    if (!songId || coverRequest.current) return;
+    if (!songMidi || songMidi.songId !== songId || coverRequest.current) return;
     const request = new AbortController();
     coverRequest.current = request;
     setReadingCover(true);
     setCoverError(null);
     try {
-      const response = await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}`), { signal: request.signal });
+      const response = await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songMidi.songId)}`), { signal: request.signal });
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       const body: NativeLibrarySong = await response.json();
       if (!request.signal.aborted) {
@@ -268,7 +269,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               </p>
               <MidiPlayer key={`done-${songId}-${songMidi.notes.length}`} notes={songMidi.notes} sourceAudioUrl={audioUrl} live={false} />
               <div className="flex flex-wrap gap-2">
-                <SecondaryButton disabled={readingCover} onClick={() => void makeSongFromNotes()}>
+                <SecondaryButton disabled={readingCover || songMidi.songId !== songId} onClick={() => void makeSongFromNotes()}>
                   <Music size={13} aria-hidden /> {toolResultStrings[language].songFromNotes}
                 </SecondaryButton>
                 <SecondaryButton onClick={() => setEditing(true)}><PencilLine size={13} /> {tt('midiEdEdit')}</SecondaryButton>

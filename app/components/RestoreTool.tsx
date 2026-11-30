@@ -146,9 +146,12 @@ export const RestoreTool: React.FC<{
       )}
       result={<>
         {!running && run?.stage === 'done' && run.library_song && (
-          <ToolResult songId={run.library_song} title={`${run.title} · restored`}
-            resultUrl={apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`)}
-            originalUrl={run.song_id === null ? null : apiUrl(`/v1/library/media/${encodeURIComponent(run.song_id)}`)} fileExt="wav" />
+          <>
+            <p className="mb-2 truncate text-sm font-semibold" title={run.title}>{run.title}</p>
+            <ToolResult songId={run.library_song} title={`${run.title} · restored`}
+              resultUrl={apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`)}
+              originalUrl={run.song_id === null ? null : apiUrl(`/v1/library/media/${encodeURIComponent(run.song_id)}`)} fileExt="wav" />
+          </>
         )}
         {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('restoreStopped')}</p>}
       </>}

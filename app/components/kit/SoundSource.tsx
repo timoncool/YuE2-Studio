@@ -158,8 +158,17 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       controller.abort();
     };
   }, [elsewhere, readMic, source]);
+  useEffect(() => {
+    setPlaying(false);
+    return () => {
+      const audio = player.current;
+      player.current = null;
+      if (!audio) return;
+      audio.pause();
+      audio.currentTime = 0;
+    };
+  }, [value?.songId]);
   useEffect(() => () => {
-    player.current?.pause();
     if (countdown.current) window.clearInterval(countdown.current);
   }, []);
 
@@ -187,6 +196,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         return;
       }
       if (!discard && body?.song_id) {
+        setProblem(current => current?.code === 'unavailable' ? null : current);
         onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
         window.dispatchEvent(new CustomEvent('yue:library-changed'));
       }
@@ -304,9 +314,12 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     player.current?.pause();
     if (playing) { setPlaying(false); return; }
     const audio = new Audio(apiUrl(`/v1/library/media/${encodeURIComponent(value.songId)}`));
-    audio.onended = () => setPlaying(false);
+    const updatePlayback = (next: boolean) => {
+      if (player.current === audio) setPlaying(next);
+    };
+    audio.onended = () => updatePlayback(false);
     player.current = audio;
-    void audio.play().then(() => setPlaying(true)).catch(() => setPlaying(false));
+    void audio.play().then(() => updatePlayback(true), () => updatePlayback(false));
   };
 
   const seconds = mic?.seconds ?? 0;
@@ -319,7 +332,11 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   }
   const origin = value ? { library: text.fromLibrary, mic: text.fromMic, file: text.fromFile }[value.origin] : '';
   const minSeconds = problem?.minSeconds;
-  const problemNeed = minSeconds === undefined ? need : { min: minSeconds, good: minSeconds, max: minSeconds };
+  const problemNeed = minSeconds === undefined ? need : {
+    min: minSeconds,
+    good: Math.max(need?.good ?? minSeconds, minSeconds),
+    max: need?.max ?? minSeconds,
+  };
   const problemText = problem && micProblemText(language, problem, device, seconds, problemNeed);
 
   const elapsed = recordingTime(seconds);
