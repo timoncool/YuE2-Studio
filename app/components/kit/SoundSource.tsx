@@ -133,7 +133,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       }
       if (!discard && body?.song_id) {
         onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
-        window.dispatchEvent(new CustomEvent('studio:library-changed'));
+        window.dispatchEvent(new CustomEvent('yue:library-changed'));
       }
     } finally {
       setPhase('idle');
@@ -180,7 +180,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     if (value?.origin === 'mic') {
       // the take being replaced goes to the library's trash, where it can still be brought back
       void fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(value.songId)}`), { method: 'DELETE' })
-        .then(() => window.dispatchEvent(new CustomEvent('studio:library-changed')));
+        .then(() => window.dispatchEvent(new CustomEvent('yue:library-changed')));
       onChange(null);
     }
     setCount(3);
@@ -216,7 +216,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       const body = await response.json().catch(() => null) as { id?: string; title?: string; error?: string } | null;
       if (!response.ok || !body?.id) throw new Error(body?.error || String(response.status));
       onChange({ songId: body.id, title: body.title ?? file.name, origin: 'file' });
-      window.dispatchEvent(new CustomEvent('studio:library-changed'));
+      window.dispatchEvent(new CustomEvent('yue:library-changed'));
     } catch (failure) {
       setProblem({ code: 'upload', detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {

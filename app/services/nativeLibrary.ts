@@ -92,6 +92,7 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
     madeByJob: stringMetadata(metadata, 'job_id'),
     liked: metadata.liked === true,
     recorded: metadata.recorded === true,
+    fromPerson: song.source === 'mic' || song.source === 'audio_import',
     note: stringMetadata(metadata, 'note'),
     likedAt: metadata.liked === true && typeof metadata.liked_at === 'string' ? nativeDate(metadata.liked_at) : undefined,
     tags,

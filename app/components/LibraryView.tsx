@@ -1,7 +1,8 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Song, Playlist } from '../types';
-import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight, Mic } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { soundSourceStrings } from '../i18n/soundSource';
 import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { useSongActions } from '../context/SongActionsContext';
 import { deleteNativePlaylist } from '../services/nativeLibrary';
@@ -16,16 +17,18 @@ import { LibraryTrash } from './LibraryTrash';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { SoundSource } from './kit/SoundSource';
 
 /** The liked songs are read from the latest like first. */
 const LIKED_ORDERS: SongOrder[] = ['likedNewest', ...SONG_ORDERS];
 
-type LibraryTab = 'all' | 'playlists' | 'albums' | 'liked' | 'import' | 'trash';
+type LibraryTab = 'all' | 'playlists' | 'albums' | 'liked' | 'recordings' | 'import' | 'trash';
 const TAB_KEY = 'studio.library.tab';
 /** The tab last open: coming back from a playlist lands on the playlists. */
 function readTab(): LibraryTab {
   try {
     const kept = window.sessionStorage.getItem(TAB_KEY);
+    if (kept === 'recordings' || (kept === null && window.localStorage.getItem(TAB_KEY) === 'recordings')) return 'recordings';
     return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'import' || kept === 'trash' ? kept : 'all';
   } catch {
     return 'all';
@@ -102,12 +105,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     onOpenCoverRegen,
     detailsSongId,
 }) => {
-    const { t, songCount } = useI18n();
+    const { t, songCount, language } = useI18n();
+    const strings = soundSourceStrings[language];
     const songActions = useSongActions();
     const [activeTab, setTab] = useState<LibraryTab>(readTab);
     const setActiveTab = (tab: LibraryTab) => {
         setTab(tab);
-        try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
+        try {
+            window.sessionStorage.setItem(TAB_KEY, tab);
+            if (tab === 'recordings') window.localStorage.setItem(TAB_KEY, tab);
+            else window.localStorage.removeItem(TAB_KEY);
+        } catch (error) {
+            console.error('The library tab could not be kept:', error);
+        }
     };
     const [playlistMenu, setPlaylistMenu] = useState<{ playlist: Playlist; at: { x: number; y: number } } | null>(null);
     const [editing, setEditing] = useState<Playlist | null>(null);
@@ -197,6 +207,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
     // a stem is part of its song: the tab counts what the list under it counts
     const songsInLibrary = useMemo(() => foldStems(allSongs.filter(song => !isCard(song)), allSongs).songs.length, [allSongs]);
+    const recordedSongs = useMemo(() => allSongs.filter(song => song.fromPerson), [allSongs]);
     const tabButton = (tab: LibraryTab, label: string, count?: number) => (
         <button
             type="button"
@@ -230,6 +241,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
              <div role="tablist" className="mb-8 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-zinc-200 pb-1 dark:border-white/10">
                  {tabButton('all', t('allSongs'), songsInLibrary)}
                  {tabButton('liked', t('likedTab'), likedSongs.length)}
+                 {tabButton('recordings', strings.recordingsTab, recordedSongs.length)}
                  {tabButton('playlists', t('playlists'), ordinaryPlaylists.length)}
                   {tabButton('albums', t('albums'), albums.length)}
                  {tabButton('import', t('importAudioTab'))}
@@ -241,6 +253,12 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
              {activeTab === 'all' && (allSongs.length === 0
                  ? <div className="text-sm text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</div>
                  : songList(allSongs, 'library', SONG_ORDERS, 'newest'))}
+             {activeTab === 'recordings' && (recordedSongs.length === 0 ? (
+                 <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 px-6 py-16 text-center dark:border-white/5 dark:bg-white/2">
+                     <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-100 dark:bg-white/5"><Mic size={30} className="text-zinc-400" /></div>
+                     <p className="max-w-sm text-sm text-zinc-500">{strings.recordingsEmpty}</p>
+                 </div>
+             ) : songList(recordedSongs, 'recordings', SONG_ORDERS, 'newest'))}
              {activeTab === 'liked' && likedSongs.length === 0 && (
                  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 px-6 py-16 text-center dark:border-white/5 dark:bg-white/2">
                      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-100 dark:bg-white/5"><Heart size={30} className="text-zinc-400" /></div>
@@ -441,6 +459,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                          onChange={(event) => { void importAudio(event.target.files); event.target.value = ''; }}
                      />
                      {importError && <div className="mt-3"><FailureNote compact failure={importError} onClose={() => setImportError(null)} /></div>}
+                 </div>
+             )}
+             {activeTab === 'import' && (
+                 <div className="mt-4 rounded-2xl border-2 border-zinc-300 p-4 dark:border-white/15">
+                     <SoundSource
+                         place="library-record"
+                         label={strings.recordFromMic}
+                         sources={['mic']}
+                         need={{ min: 1, good: 10, max: 600 }}
+                         value={null}
+                         titleFor={() => `${strings.recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
+                         onChange={pick => { if (pick) setActiveTab('recordings'); }}
+                     />
                  </div>
              )}
         </div>

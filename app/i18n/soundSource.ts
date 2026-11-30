@@ -14,6 +14,7 @@ type SoundSourceStrings = {
   notAudio: (name: string) => string; retry: string;
   fromLibrary: string; fromMic: string; fromFile: string; listen: (name: string) => string; stopListening: string;
   recordingTitle: string;
+  recordingsTab: string; recordingsEmpty: string; recordFromMic: string;
   tookVocals: (length: string, start: string, end: string) => string; tookPiece: (length: string, start: string, end: string) => string;
   whole: (max: string) => string; noVocals: string; splitVocals: string; splitting: string; changePiece: string; preparing: string;
   trimStart: (at: string) => string; trimEnd: (at: string) => string; trimLength: (length: string) => string;
@@ -46,6 +47,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `Uploading ${name}…`, notAudio: name => `${name} is not a sound file. WAV, FLAC, MP3, M4A, OGG and AIFF will do.`, retry: 'Retry',
     fromLibrary: 'track from the library', fromMic: 'recording from the microphone', fromFile: 'file',
     listen: name => `Listen: ${name}`, stopListening: 'Stop listening', recordingTitle: 'Recording',
+    recordingsTab: 'Recordings',
+    recordingsEmpty: 'Recordings from the microphone and audio files you add appear here.',
+    recordFromMic: 'Record from the microphone',
     tookVocals: (length, start, end) => `We take the vocal of this track — ${length} from ${start} to ${end}.`,
     tookPiece: (length, start, end) => `We take ${length} from ${start} to ${end}.`,
     whole: max => `Shorter than ${max} — we take it whole.`,
@@ -79,6 +83,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `Загружаем ${name}…`, notAudio: name => `${name} — не звуковой файл. Подойдут WAV, FLAC, MP3, M4A, OGG, AIFF.`, retry: 'Повторить',
     fromLibrary: 'трек из медиатеки', fromMic: 'запись с микрофона', fromFile: 'файл',
     listen: name => `Прослушать: ${name}`, stopListening: 'Остановить прослушивание', recordingTitle: 'Запись',
+    recordingsTab: 'Записи',
+    recordingsEmpty: 'Здесь появятся записи с микрофона и добавленные вами аудиофайлы.',
+    recordFromMic: 'Записать с микрофона',
     tookVocals: (length, start, end) => `Возьмём вокал из этого трека — ${length} с ${start} по ${end}.`,
     tookPiece: (length, start, end) => `Возьмём ${length} с ${start} по ${end}.`,
     whole: max => `Короче ${max} — возьмём целиком.`,
@@ -112,6 +119,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `正在上传 ${name}…`, notAudio: name => `${name} 不是音频文件。可用 WAV、FLAC、MP3、M4A、OGG、AIFF。`, retry: '重试',
     fromLibrary: '媒体库中的音轨', fromMic: '麦克风录音', fromFile: '文件',
     listen: name => `试听：${name}`, stopListening: '停止试听', recordingTitle: '录音',
+    recordingsTab: '录音',
+    recordingsEmpty: '这里会显示麦克风录音和您添加的音频文件。',
+    recordFromMic: '用麦克风录音',
     tookVocals: (length, start, end) => `将使用这首音轨的人声——从 ${start} 到 ${end}，共 ${length}。`,
     tookPiece: (length, start, end) => `将使用从 ${start} 到 ${end} 的 ${length}。`,
     whole: max => `短于 ${max}——整段使用。`,
@@ -145,6 +155,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `${name} をアップロードしています…`, notAudio: name => `${name} は音声ファイルではありません。WAV、FLAC、MP3、M4A、OGG、AIFF が使えます。`, retry: '再試行',
     fromLibrary: 'メディアライブラリのトラック', fromMic: 'マイクの録音', fromFile: 'ファイル',
     listen: name => `試聴：${name}`, stopListening: '試聴を止める', recordingTitle: '録音',
+    recordingsTab: '録音',
+    recordingsEmpty: 'マイクの録音と追加した音声ファイルがここに表示されます。',
+    recordFromMic: 'マイクで録音',
     tookVocals: (length, start, end) => `このトラックのボーカルを使います——${start} から ${end} まで、${length}。`,
     tookPiece: (length, start, end) => `${start} から ${end} までの ${length} を使います。`,
     whole: max => `${max} より短いので、全体を使います。`,
@@ -178,6 +191,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `${name} 올리는 중…`, notAudio: name => `${name}은(는) 오디오 파일이 아닙니다. WAV, FLAC, MP3, M4A, OGG, AIFF를 쓸 수 있습니다.`, retry: '다시 시도',
     fromLibrary: '미디어 보관함의 트랙', fromMic: '마이크 녹음', fromFile: '파일',
     listen: name => `듣기: ${name}`, stopListening: '듣기 멈춤', recordingTitle: '녹음',
+    recordingsTab: '녹음',
+    recordingsEmpty: '마이크 녹음과 추가한 오디오 파일이 여기에 표시됩니다.',
+    recordFromMic: '마이크로 녹음',
     tookVocals: (length, start, end) => `이 트랙의 보컬을 씁니다 — ${start}부터 ${end}까지 ${length}.`,
     tookPiece: (length, start, end) => `${start}부터 ${end}까지 ${length}을(를) 씁니다.`,
     whole: max => `${max}보다 짧아 전체를 씁니다.`,
@@ -211,6 +227,9 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     uploading: name => `A carregar ${name}…`, notAudio: name => `${name} não é um ficheiro de som. Servem WAV, FLAC, MP3, M4A, OGG, AIFF.`, retry: 'Tentar de novo',
     fromLibrary: 'faixa da biblioteca', fromMic: 'gravação do microfone', fromFile: 'ficheiro',
     listen: name => `Ouvir: ${name}`, stopListening: 'Parar de ouvir', recordingTitle: 'Gravação',
+    recordingsTab: 'Gravações',
+    recordingsEmpty: 'As gravações do microfone e os ficheiros de áudio que adicionar aparecem aqui.',
+    recordFromMic: 'Gravar do microfone',
     tookVocals: (length, start, end) => `Usamos a voz desta faixa — ${length} de ${start} a ${end}.`,
     tookPiece: (length, start, end) => `Usamos ${length} de ${start} a ${end}.`,
     whole: max => `Mais curta que ${max} — usamos inteira.`,
