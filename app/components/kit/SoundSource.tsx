@@ -132,6 +132,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicState;
       if (signal?.aborted) return null;
       setMic(state);
+      setProblem(current => (current?.code === 'unavailable' ? null : current));
       setDevice(current => current || state.devices[0] || '');
       return state;
     } catch (failure) {

@@ -52,7 +52,7 @@ export function MicIndicator() {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ title: micRecordingTitle(language) }),
       });
-      const body = await response.json() as { song_id?: string; code?: string; error?: string };
+      const body = await response.json() as { song_id?: string; code?: string; error?: string; min_seconds?: number };
       if (!response.ok) {
         if (body.code === 'not_recording') {
           setMic(null);
@@ -60,7 +60,8 @@ export function MicIndicator() {
           return;
         }
         const problem = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
-        const message = micProblemText(language, problem, mic.devices[0] ?? '', seconds);
+        const least = body.min_seconds;
+        const message = micProblemText(language, problem, mic.devices[0] ?? '', seconds, least ? { min: least, good: least, max: least } : undefined);
         window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error' } }));
         return;
       }

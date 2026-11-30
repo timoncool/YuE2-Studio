@@ -4940,9 +4940,11 @@ impl MicStop {
             let _ = std::fs::remove_file(&path);
             return Err(mic_refusal(StatusCode::BAD_REQUEST, "silent", "The recording is silent: the microphone is muted or closed to the studio in the system's privacy settings."));
         }
-        if let Some(minimum) = self.min_seconds.or(started_minimum).filter(|minimum| seconds < *minimum) {
+        if let Some(minimum) = started_minimum.or(self.min_seconds).filter(|minimum| seconds < *minimum) {
             let _ = std::fs::remove_file(&path);
-            return Err(mic_refusal(StatusCode::BAD_REQUEST, "too_short", format!("The recording is {seconds:.1} s, shorter than the {minimum:.0} s needed.")));
+            let (status, Json(mut refusal)) = mic_refusal(StatusCode::BAD_REQUEST, "too_short", format!("The recording is {seconds:.1} s, shorter than the {minimum:.0} s needed."));
+            refusal["min_seconds"] = Value::from(minimum);
+            return Err((status, Json(refusal)));
         }
         let audio = std::fs::read(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{}: {error}", path.display())))?;
         let _ = std::fs::remove_file(&path);
