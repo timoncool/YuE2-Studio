@@ -333,6 +333,7 @@ statistics off entirely: no id exists and nothing is counted.
 - [stalexxx](https://github.com/stalexxx) for [pull request #51](https://github.com/timoncool/YuE2-Studio/pull/51): the service on macOS with Metal, a question before quitting during a song, and a stop that is kept at once.
 - [pytraveler](https://github.com/pytraveler) for [YuE2-ComfyUI](https://github.com/pytraveler/YuE2-ComfyUI) (Apache-2.0): the reader and writer of YuE2's score, the score as a MIDI file and a MIDI file read back into a score are ported from it.
 - [ryohey](https://github.com/ryohey) for [signal](https://github.com/ryohey/signal) (MIT), the MIDI editor, and Milton Paredes for the A320U SoundFonts it plays (GPL-2.0).
+- [chengzuopeng](https://github.com/chengzuopeng) for [pull request #586](https://github.com/timoncool/YuE2-Studio/pull/586): ♭ and ♯ in the chord names of a score's PDF.
 
 ## Report a problem
 
@@ -381,5 +382,7 @@ kept in [licenses/YuE2-ComfyUI-Apache-2.0.txt](licenses/YuE2-ComfyUI-Apache-2.0.
 editor is [signal](https://github.com/ryohey/signal), **MIT**, built from
 [our fork](https://github.com/timoncool/signal/tree/studio); the A320U SoundFonts it plays are
 **GPL-2.0**, their licence in [licenses/A320U-soundfont-GPL-2.0.txt](licenses/A320U-soundfont-GPL-2.0.txt).
+The ♭ ♮ ♯ of chord names in a score's PDF come from a subset of [DejaVu Sans](https://dejavu-fonts.github.io/),
+under the **Bitstream Vera** licence in [licenses/DejaVu-Sans-score-accidentals-Bitstream-Vera.md](licenses/DejaVu-Sans-score-accidentals-Bitstream-Vera.md).
 
 What changed and when is in [CHANGELOG.md](CHANGELOG.md).
