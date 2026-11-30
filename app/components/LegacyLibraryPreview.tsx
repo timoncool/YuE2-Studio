@@ -135,7 +135,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         {preview.space.available_bytes !== null && <> · {t('legacyLibraryFree').replace('{size}', sizeText(preview.space.available_bytes))}</>}
       </p>}
       {exclude.length === 0 && preview.space.available_bytes !== null && preview.space.required_bytes > preview.space.available_bytes &&
-        <Notice text={t('legacyLibraryNoSpace')} />}
+        <Notice role="alert" text={t('legacyLibraryNoSpace')} />}
       <details className="group">
         <summary className="min-h-8 cursor-pointer leading-8">
           <span className="font-medium">{t('legacyLibraryWhat')}:</span>{' '}
@@ -160,7 +160,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         {t(copying ? 'legacyLibraryCopying' : 'legacyLibraryCopy')}
       </PrimaryButton>
       {summary && <p role="status">{summary}</p>}
-      {issues.length > 0 && <Notice title={t('legacyLibraryImportIssues')}>
+      {issues.length > 0 && <Notice role="alert" title={t('legacyLibraryImportIssues')}>
         <ul className="max-h-48 list-disc space-y-1 overflow-auto pl-5">
           {issues.map((issue, index) => <li key={index} className="break-all">
             {issue.code !== 'playlist_incomplete' && <>{issue.title} · </>}

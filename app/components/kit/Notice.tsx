@@ -5,7 +5,8 @@ import type { NoteAction } from './ErrorNote';
 
 /** Not an error: a limit, a consequence, a mode in force, «needs X» with the action that gives it. `box` is a block
  * of its own, `plain` a line under a field. One line of text; `children` hold what goes under it (a list, a path, a
- * picker). `second` only goes with `action`. Notes that are there from the screen's start take `role={null}`. */
+ * picker). `second` only goes with `action`. Notes that are there from the screen's start take `role={null}`; a note that appears after an
+ * action and stops it (no room to copy, items that failed) takes `role="alert"`. */
 export function Notice({ tone = 'warn', variant = 'box', title, text, children, action, second, onClose, closeLabel, role = 'status' }: {
   tone?: 'warn' | 'info';
   variant?: 'box' | 'plain';
@@ -16,7 +17,7 @@ export function Notice({ tone = 'warn', variant = 'box', title, text, children, 
   second?: NoteAction;
   onClose?: () => void;
   closeLabel?: string;
-  role?: 'status' | null;
+  role?: 'status' | 'alert' | null;
 }) {
   const colour = tone === 'warn' ? 'text-[var(--color-warn)]' : 'text-[var(--color-muted)]';
   const Icon = tone === 'warn' ? TriangleAlert : Info;

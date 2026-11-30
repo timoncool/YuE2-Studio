@@ -256,7 +256,7 @@ export const MidiImportDialog: React.FC<{
             </div>
           )}
 
-          {answer && answer.ok === false && <FailureNote failure={failureOf('midiImport', answer.error)} />}
+          {answer && answer.ok === false && <FailureNote compact failure={failureOf('midiImport', answer.error)} />}
           {file && <div className="space-y-2">
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="flex flex-col gap-1 text-xs text-zinc-500">{optionsText.grid}
