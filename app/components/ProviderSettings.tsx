@@ -3,6 +3,7 @@ import { FIELD_CONTROL } from './kit/FieldLabel';
 import { openRouterSettingsChanged, readJson } from '../services/studioQueries';
 import { Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { musicSourceStrings } from '../i18n/musicSource';
 import { settingsTails } from '../i18n/settingsTails';
 import { ProxySettings } from './ProxySettings';
 import { Select } from './kit/Select';
@@ -46,6 +47,11 @@ interface CatalogModel {
   capabilities: CapabilityId[];
 }
 
+interface OpenRouterCatalog {
+  models: CatalogModel[];
+  suggested: Partial<Record<CapabilityId, string | null>>;
+}
+
 interface OpenRouterSettings {
   configured: boolean;
   source: 'environment' | 'local_store' | null;
@@ -53,6 +59,30 @@ interface OpenRouterSettings {
 }
 
 const CONTROL = FIELD_CONTROL;
+
+async function loadOpenRouterCatalog(refresh: boolean) {
+  if (refresh) {
+    const response = await fetch('/v1/openrouter/catalog/refresh', { method: 'POST' });
+    if (!response.ok) {
+      const body = await response.json();
+      throw new Error(body?.error || `OpenRouter catalog request failed (${response.status})`);
+    }
+  }
+  const catalog = await readJson<OpenRouterCatalog>('/v1/openrouter/catalog');
+  if (!Array.isArray(catalog.models) || !catalog.suggested || !('cover_art' in catalog.suggested)) {
+    throw new Error('Invalid OpenRouter catalog');
+  }
+  return catalog;
+}
+
+async function saveProviderSelections(selections: ProviderSelection[]) {
+  const response = await fetch('/v1/configuration', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ selections }),
+  });
+  if (!response.ok) throw new Error(`Saving the configuration failed (${response.status})`);
+}
 
 export const ProviderSettings: React.FC = () => {
   const { t } = useI18n();
@@ -63,11 +93,36 @@ export const ProviderSettings: React.FC = () => {
   const [error, setError] = useState<Failure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
+  const initializeCloudModels = useCallback(async (refresh: boolean) => {
+    let operation: Failure['key'] = 'openRouterCatalog';
+    try {
+      const { suggested } = await loadOpenRouterCatalog(refresh);
+      operation = 'settingsRead';
+      const { selections } = await readJson<{ selections: ProviderSelection[] }>('/v1/configuration');
+      if (!Array.isArray(selections)) throw new Error('Invalid provider configuration');
+
+      const updates: ProviderSelection[] = [];
+      for (const selection of selections) {
+        const model = suggested[selection.capability];
+        if (selection.mode === 'open_router' && !selection.cloud_model && model) {
+          updates.push({ ...selection, cloud_model: model });
+        }
+      }
+      operation = 'settingsSave';
+      if (updates.length > 0) await saveProviderSelections(updates);
+    } catch (reason) {
+      setError(failureOf(operation, reason));
+    }
+  }, []);
+
   useEffect(() => {
     readJson<OpenRouterSettings>('/v1/openrouter/settings')
-      .then(setSettings)
+      .then(current => {
+        setSettings(current);
+        if (current.configured) void initializeCloudModels(false);
+      })
       .catch(reason => setError(failureOf('settingsRead', reason)));
-  }, []);
+  }, [initializeCloudModels]);
 
   const saveKey = async (value: string | null) => {
     setBusy(true);
@@ -81,10 +136,11 @@ export const ProviderSettings: React.FC = () => {
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || `Storing the key failed (${response.status})`);
-      openRouterSettingsChanged();
       setSettings(body);
       setApiKey('');
       setNotice(value ? t('keyStored') : t('keyRemoved'));
+      if (value) await initializeCloudModels(true);
+      openRouterSettingsChanged();
     } catch (reason) {
       setError(failureOf('apiKey', reason));
     } finally {
@@ -173,13 +229,15 @@ export const ProviderSettings: React.FC = () => {
   );
 };
 
-export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady }) => {
+type CoverCatalog =
+  | { status: 'loading' | 'failed' }
+  | { status: 'ready'; data: OpenRouterCatalog };
+
+export const CoverModelChoice: React.FC<{ cloudReady: boolean | undefined }> = ({ cloudReady }) => {
   const { t, language } = useI18n();
   const [engines, setEngines] = useState<EngineDescriptor[]>([]);
   const [selection, setSelection] = useState<ProviderSelection | null>(null);
-  const [models, setModels] = useState<CatalogModel[]>([]);
-  const [suggested, setSuggested] = useState<string | null>(null);
-  const [loadingCatalog, setLoadingCatalog] = useState(false);
+  const [catalog, setCatalog] = useState<CoverCatalog>({ status: 'loading' });
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
 
@@ -199,25 +257,13 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
   }, []);
 
   const loadCatalog = useCallback(async (refresh: boolean) => {
-    setLoadingCatalog(true);
+    setCatalog({ status: 'loading' });
     try {
-      if (refresh) {
-        const response = await fetch('/v1/openrouter/catalog/refresh', { method: 'POST' });
-        if (!response.ok) {
-          const body = await response.json();
-          throw new Error(body?.error || `OpenRouter catalog request failed (${response.status})`);
-        }
-      }
-      const body = await readJson<{ models: CatalogModel[]; suggested: { cover_art: string | null } }>('/v1/openrouter/catalog');
-      if (!Array.isArray(body.models) || !body.suggested || !('cover_art' in body.suggested)) {
-        throw new Error('Invalid OpenRouter catalog');
-      }
-      setModels(body.models);
-      setSuggested(body.suggested.cover_art);
+      const data = await loadOpenRouterCatalog(refresh);
+      setCatalog({ status: 'ready', data });
     } catch (reason) {
+      setCatalog({ status: 'failed' });
       setError(failureOf('openRouterCatalog', reason));
-    } finally {
-      setLoadingCatalog(false);
     }
   }, []);
 
@@ -231,12 +277,7 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
     setSaving(true);
     setError(null);
     try {
-      const response = await fetch('/v1/configuration', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selections: [next] }),
-      });
-      if (!response.ok) throw new Error(`Saving the configuration failed (${response.status})`);
+      await saveProviderSelections([next]);
       setSelection(next);
     } catch (reason) {
       setError(failureOf('settingsSave', reason));
@@ -246,7 +287,9 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
   }, [selection]);
 
   const local = engines.filter(engine => engine.execution_mode === 'local' && engine.capabilities.includes('cover_art'));
-  const cloud = cloudReady ? models.filter(model => model.capabilities.includes('cover_art')) : [];
+  const cloud = catalog.status === 'ready' ? catalog.data.models.filter(model => model.capabilities.includes('cover_art')) : [];
+  const suggested = catalog.status === 'ready' ? catalog.data.suggested.cover_art : null;
+  const loadingCatalog = catalog.status === 'loading';
   const needsSuggestion = cloudReady && selection?.mode === 'open_router' && !selection.cloud_model;
 
   // Save the suggested model so the generation service uses what the chooser shows.
@@ -269,7 +312,7 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
           >
             <RefreshCw size={13} className={loadingCatalog ? 'animate-spin' : ''} /> {t('refreshCatalog')}
           </button>
-          <span className="text-xs text-zinc-500">{models.length > 0 ? models.length : t('catalogNotLoaded')}</span>
+          {catalog.status === 'ready' && <span className="text-xs text-zinc-500">{catalog.data.models.length}</span>}
         </div>
       )}
       {selection && (
@@ -316,7 +359,19 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
               ) : (
                 <Notice variant="plain" role={null} text={t('noLocalEngineForCapability')} />
               )
-            ) : cloud.length > 0 ? (
+            ) : cloudReady === false ? (
+              <Notice
+                variant="plain"
+                role={null}
+                text={settingsTails[language].coverNeedsKey}
+                action={{
+                  label: musicSourceStrings[language].openCloudSettings,
+                  run: () => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'cloud' })),
+                }}
+              />
+            ) : cloudReady && loadingCatalog ? (
+              <Notice variant="plain" tone="info" text={settingsTails[language].coverLoading} />
+            ) : cloudReady && cloud.length > 0 ? (
               <Combobox
                 label={t('coverArt')}
                 value={selection.cloud_model ?? suggested ?? ''}
@@ -325,9 +380,9 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean }> = ({ cloudReady
                 inputClassName={CONTROL}
                 options={[{ value: '', label: t('chooseCatalogModel') }, ...cloud.map(model => ({ value: model.id, label: model.name }))]}
               />
-            ) : (
+            ) : cloudReady && catalog.status === 'ready' ? (
               <Notice variant="plain" role={null} text={t('noCatalogModelForCapability')} />
-            )}
+            ) : null}
           </div>
         </div>
       )}

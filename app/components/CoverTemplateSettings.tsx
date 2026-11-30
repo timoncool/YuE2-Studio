@@ -231,7 +231,7 @@ const TemplateEditor: React.FC<{
 export const CoverTemplateSettings: React.FC = () => {
   const { t } = useI18n();
   const { data: look, error: lookError } = useCoverLook(true);
-  const { data: openRouter } = useOpenRouterSettings<{ configured?: boolean }>();
+  const { data: openRouter, error: openRouterError } = useOpenRouterSettings<{ configured: boolean }>();
   const [templates, setTemplates] = useState<CoverTemplate[]>([]);
   const [defaultId, setDefaultId] = useState<string | null>(null);
   // A cover generated as soon as a track is finished, the way karaoke times itself.
@@ -293,7 +293,8 @@ export const CoverTemplateSettings: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-3 rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-      <CoverModelChoice cloudReady={openRouter?.configured === true} />
+      <CoverModelChoice cloudReady={openRouter?.configured} />
+      {openRouterError && <FailureNote compact failure={failureOf('settingsRead', openRouterError)} />}
       <div>
         <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverLookTitle')}</span>
         <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookHint')}</span>

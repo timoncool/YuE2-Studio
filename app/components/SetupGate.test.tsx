@@ -285,10 +285,21 @@ describe('saving a model set from Settings', () => {
     ],
   };
 
-  async function mountSettings({ installed = true, selected = true, initialTarget = 'models' } = {}) {
+  const localCover = { capability: 'cover_art', mode: 'local', local_engine: 'cover-engine', cloud_model: null };
+  const cloudCover = { capability: 'cover_art', mode: 'open_router', local_engine: null, cloud_model: null };
+  const emptyCloudCatalog = { models: [], suggested: { cover_art: null } };
+
+  async function mountSettings({
+    installed = true, selected = true, initialTarget = 'models', configured = false,
+    selections = [localCover] as { capability: string; mode: string; local_engine: string | null; cloud_model: string | null }[],
+    readCloudCatalog = async () => response(emptyCloudCatalog),
+  } = {}) {
     const close = vi.fn();
     calls = [];
     save = async () => response({});
+    vi.mocked(useOpenRouterSettings).mockReturnValue({
+      data: { configured },
+    } as ReturnType<typeof useOpenRouterSettings>);
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
       if (url === '/setup/status') return response({
@@ -308,10 +319,13 @@ describe('saving a model set from Settings', () => {
       if (url === '/v1/capabilities') return response({
         engines: [{ id: 'cover-engine', display_name: 'Test cover engine', capabilities: ['cover_art'], execution_mode: 'local', installed: true }],
       });
-      if (url === '/v1/configuration') return response({
-        selections: [{ capability: 'cover_art', mode: 'local', local_engine: 'cover-engine', cloud_model: null }],
-      });
-      if (url === '/v1/openrouter/settings') return response({ configured: false, source: null });
+      if (url === '/v1/configuration') return response({ selections });
+      if (url === '/v1/openrouter/settings') {
+        if (init?.method === 'PUT') return response({ configured: true, source: 'local_store' });
+        return response({ configured, source: configured ? 'local_store' : null });
+      }
+      if (url === '/v1/openrouter/catalog/refresh') return response({ models: [] });
+      if (url === '/v1/openrouter/catalog') return readCloudCatalog();
       if (url === '/v1/network/proxy') return response({ mode: 'system', kind: 'http', address: null, huggingface_mirror: false });
       if (url === '/v1/covers/look') return response({ photo: false, pattern: 'waves', unique: false, keep: false });
       if (url === '/v1/components/updates') return response({ mode: 'notify', updates: [] });
@@ -382,6 +396,69 @@ describe('saving a model set from Settings', () => {
     expect(host.querySelector('input[aria-label="coverArt"]')).toBeNull();
     expect(host.querySelector('input[type="password"]')).not.toBeNull();
     expect(calls.filter(({ url }) => url === '/v1/configuration')).toHaveLength(1);
+  });
+
+  it.each([null, 'chosen/assistant'])('refreshes the catalogue on key save and fills only unset cloud models (%s)', async chosenAssistant => {
+    const assistant = { ...cloudCover, capability: 'prompt_enhancement', cloud_model: chosenAssistant };
+    const karaoke = { ...cloudCover, capability: 'speech_to_text' };
+    const music = { ...localCover, capability: 'music_generation' };
+    const suggested = {
+      cover_art: 'catalog/image',
+      prompt_enhancement: 'catalog/assistant',
+      speech_to_text: 'catalog/recogniser',
+      music_generation: 'catalog/music',
+    };
+    await mountSettings({
+      initialTarget: 'cloud',
+      selections: [assistant, karaoke, cloudCover, music],
+      readCloudCatalog: async () => response({ models: [], suggested }),
+    });
+    const key = host.querySelector<HTMLInputElement>('input[type="password"]')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(key, 'sk-or-test');
+      key.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    await press('saveKey');
+
+    expect(calls.filter(({ url }) => url.startsWith('/v1/openrouter')).map(({ url, init }) => [url, init?.method])).toEqual([
+      ['/v1/openrouter/settings', undefined],
+      ['/v1/openrouter/settings', 'PUT'],
+      ['/v1/openrouter/catalog/refresh', 'POST'],
+      ['/v1/openrouter/catalog', undefined],
+    ]);
+    const writes = calls.filter(({ url, init }) => url === '/v1/configuration' && init?.method === 'PUT');
+    expect(writes).toHaveLength(1);
+    const expected = [
+      { ...karaoke, cloud_model: suggested.speech_to_text },
+      { ...cloudCover, cloud_model: suggested.cover_art },
+    ];
+    if (!chosenAssistant) expected.unshift({ ...assistant, cloud_model: suggested.prompt_enhancement });
+    expect(JSON.parse(writes[0].init!.body as string)).toEqual({ selections: expected });
+  });
+
+  it('shows the key requirement and links to Cloud when Covers uses OpenRouter without a key', async () => {
+    await mountSettings({ initialTarget: 'covers', selections: [cloudCover] });
+    expect(host.textContent).toContain('To draw covers through OpenRouter, add a key in Cloud and network.');
+    expect(host.textContent).not.toContain('noCatalogModelForCapability');
+    expect(calls.some(({ url }) => url === '/v1/openrouter/catalog')).toBe(false);
+    const navigate = vi.fn();
+    window.addEventListener('yue:open-settings', navigate, { once: true });
+    await press('Open cloud settings');
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ detail: 'cloud' }));
+  });
+
+  it.each([200, 503])('waits for a successful catalogue read before reporting no cover models (%s)', async status => {
+    const pending = deferred<Response>();
+    await mountSettings({
+      initialTarget: 'covers', configured: true, selections: [cloudCover],
+      readCloudCatalog: () => pending.promise,
+    });
+    expect(host.textContent).toContain('Loading the model list…');
+    expect(host.textContent).not.toContain('noCatalogModelForCapability');
+    await act(async () => pending.resolve(response(emptyCloudCatalog, status)));
+    expect(host.textContent).not.toContain('Loading the model list…');
+    expect(host.textContent?.includes('noCatalogModelForCapability')).toBe(status === 200);
+    if (status !== 200) expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('returns to the requested page after a manual tab change and retains model edits', async () => {
