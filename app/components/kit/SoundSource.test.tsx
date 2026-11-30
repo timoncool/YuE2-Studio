@@ -28,6 +28,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 function mount(props: Partial<React.ComponentProps<typeof SoundSource>> = {}) {
@@ -100,4 +101,43 @@ it('omits the excluded track from the library options', () => {
   mount({ exclude: ['s1'] });
   act(() => host.querySelector<HTMLInputElement>('[role=combobox]')!.click());
   expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent)).toEqual(['Other track']);
+});
+
+const recordingMic = { devices: ['Test microphone'], recording: true, seconds: 2, level: 0.5, full: false };
+const idleMic = { ...recordingMic, recording: false, seconds: null, level: 0 };
+
+it.each([
+  { status: 500, body: { code: 'unavailable', error: 'Could not save take' }, message: 'Could not save take' },
+  { status: 400, body: { code: 'too_short', min_seconds: 3 }, message: 'shorter than 0:03' },
+])('keeps the stop error for HTTP $status after refreshing mic status', async ({ status, body, message }) => {
+  const fetchMic = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => recordingMic })
+    .mockResolvedValueOnce({ ok: false, status, json: async () => body })
+    .mockResolvedValueOnce({ ok: true, json: async () => idleMic });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], need: { min: 1, good: 10, max: 20 } }));
+
+  const stop = [...host.querySelectorAll('button')].find(button => button.textContent === 'Stop')!;
+  await act(async () => stop.click());
+
+  expect(fetchMic).toHaveBeenNthCalledWith(2, apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
+  expect(fetchMic).toHaveBeenNthCalledWith(3, apiUrl('/v1/mic'), undefined);
+  expect(host.querySelector('[role=alert]')?.textContent).toContain(message);
+});
+
+it('clears a mic status error after the next successful poll', async () => {
+  vi.useFakeTimers();
+  const fetchMic = vi.fn()
+    .mockResolvedValueOnce({ ok: true, json: async () => recordingMic })
+    .mockRejectedValueOnce(new Error('Mic status unavailable'))
+    .mockResolvedValueOnce({ ok: true, json: async () => idleMic });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'] }));
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('The microphone did not record: Mic status unavailable');
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  expect(fetchMic).toHaveBeenCalledTimes(3);
+  expect(host.querySelector('[role=alert]')).toBeNull();
 });

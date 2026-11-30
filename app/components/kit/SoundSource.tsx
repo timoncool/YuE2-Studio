@@ -50,7 +50,7 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
 }
 
 export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
-type Problem = { code: string; detail: string };
+type Problem = { code: string; detail: string; minSeconds?: number };
 
 export function micRecordingTitle(language: Language) {
   const stamp = new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -132,12 +132,12 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicState;
       if (signal?.aborted) return null;
       setMic(state);
-      setProblem(current => (current?.code === 'unavailable' ? null : current));
+      setProblem(current => (current?.code === 'mic_status' ? null : current));
       setDevice(current => current || state.devices[0] || '');
       return state;
     } catch (failure) {
       if (!signal?.aborted) {
-        setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+        setProblem({ code: 'mic_status', detail: failure instanceof Error ? failure.message : String(failure) });
       }
       return null;
     }
@@ -170,14 +170,20 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ discard, title: titleFor?.() ?? micRecordingTitle(language), min_seconds: need?.min }),
       });
-      const body = await response.json().catch(() => null) as { song_id?: string; title?: string; seconds?: number; code?: string; error?: string } | null;
+      const body = await response.json().catch(() => null) as {
+        song_id?: string; title?: string; seconds?: number; code?: string; error?: string; min_seconds?: number;
+      } | null;
       if (!response.ok) {
         if (body?.code === 'not_recording') {
           setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
           window.dispatchEvent(new CustomEvent('yue:library-changed'));
           return;
         }
-        setProblem({ code: body?.code ?? 'unavailable', detail: body?.error ?? String(response.status) });
+        setProblem({
+          code: body?.code ?? 'unavailable',
+          detail: body?.error ?? String(response.status),
+          minSeconds: body?.min_seconds,
+        });
         return;
       }
       if (!discard && body?.song_id) {
@@ -312,7 +318,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     title = songs.find(song => song.id === value.songId)?.title || value.songId;
   }
   const origin = value ? { library: text.fromLibrary, mic: text.fromMic, file: text.fromFile }[value.origin] : '';
-  const problemText = problem && micProblemText(language, problem, device, seconds, need);
+  const minSeconds = problem?.minSeconds;
+  const problemNeed = minSeconds === undefined ? need : { min: minSeconds, good: minSeconds, max: minSeconds };
+  const problemText = problem && micProblemText(language, problem, device, seconds, problemNeed);
 
   const elapsed = recordingTime(seconds);
   let lengthText = text.recording;
