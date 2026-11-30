@@ -1,8 +1,8 @@
 import React, { useEffect, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { PlugZap, RefreshCw } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../services/externalLinks';
+import { restartOrRecheck } from '../services/studioRestart';
 import { useI18n } from '../context/I18nContext';
 
 /**
@@ -27,15 +27,7 @@ export const StudioOffline: React.FC = () => {
     setChecking(true);
     setError(null);
     try {
-      if (desktop) {
-        await invoke('restart_offline_studio');
-      } else {
-        const response = await fetch('/health');
-        if (!response.ok) return;
-        const health = await response.json();
-        if (health?.music_engine?.id !== 'yue2-cpp' || health?.status !== 'ok') return;
-      }
-      window.location.reload();
+      await restartOrRecheck();
     } catch (reason) {
       if (desktop) setError(failureOf('studioRestart', reason));
     } finally {

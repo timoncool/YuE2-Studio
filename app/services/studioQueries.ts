@@ -1,5 +1,6 @@
-import { QueryClient, useQuery } from '@tanstack/react-query';
+import { QueryClient, useQuery, type Query } from '@tanstack/react-query';
 import type { Playlist, Song } from '../types';
+import { apiUrl } from './apiBase';
 import { listTrash, loadNativeLibrarySongs, loadNativePlaylists } from './nativeLibrary';
 
 /**
@@ -56,14 +57,74 @@ export function karaokeStatusChanged(): void {
 }
 
 const setupStatusKey = ['setup-status'] as const;
+const setupStatusFilter = { queryKey: setupStatusKey, exact: true };
+const failedSetupReads = new WeakMap<Query, number>();
 
 /** Whether the models are on disk and the engine answers; each screen reads the fields it shows. */
-export function useSetupStatus<T extends object>() {
-  return useQuery({ queryKey: setupStatusKey, queryFn: () => readJson<T>('/setup/status'), refetchInterval: 2_000 });
+export function useSetupStatus<T extends object>(watch = true) {
+  return useQuery({
+    queryKey: setupStatusKey,
+    queryFn: async ({ client }) => {
+      const query = client.getQueryCache().find(setupStatusFilter);
+      try {
+        const status = await readJson<T>('/setup/status');
+        if (query) failedSetupReads.delete(query);
+        return status;
+      } catch (error) {
+        if (query) failedSetupReads.set(query, (failedSetupReads.get(query) ?? 0) + 1);
+        throw error;
+      }
+    },
+    enabled: watch,
+    refetchInterval: watch ? 2_000 : false,
+  }, queryClient);
+}
+
+export function useStudioConnection(): { offline: boolean; failedPolls: number } {
+  const setup = useSetupStatus();
+  const query = queryClient.getQueryCache().find(setupStatusFilter);
+  const failedPolls = setup.errorUpdateCount > 0 && query ? failedSetupReads.get(query) ?? 0 : 0;
+  return { offline: setup.isError || failedPolls > 0, failedPolls };
 }
 
 export function setupStatusChanged(): void {
   void queryClient.invalidateQueries({ queryKey: setupStatusKey });
+}
+
+export type CatalogueModel = {
+  id: string;
+  label?: string;
+  name?: string;
+  ready: boolean;
+  missing_bytes?: number;
+  install_path?: string | null;
+  status?: string;
+  installing?: boolean;
+  download?: { done: boolean; downloaded_bytes: number; total_bytes: number; error?: string | null } | null;
+};
+
+export function useCatalogue(url: string, { idleMs, enabled = true }: { idleMs?: number; enabled?: boolean }) {
+  return useQuery({
+    queryKey: ['catalogue', url],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(apiUrl(url), { signal, headers: SELF_READ });
+      const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); }) as Partial<CatalogueModel> & {
+        engine_installed?: boolean;
+        models?: CatalogueModel[];
+        profiles?: CatalogueModel[];
+        error?: string;
+      };
+      if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+      const models = body?.profiles ?? body?.models;
+      if (Array.isArray(models)) return { engine_installed: body.engine_installed, models };
+      if (typeof body?.id === 'string' && typeof body.ready === 'boolean') {
+        return { engine_installed: body.engine_installed, models: [{ ...body, id: body.id, ready: body.ready }] };
+      }
+      throw new Error(`HTTP ${response.status}: invalid model catalogue`);
+    },
+    enabled,
+    refetchInterval: query => query.state.data?.models.some(model => model.installing) ? 1_000 : idleMs ?? false,
+  }, queryClient);
 }
 
 const assistantStatusKey = ['assistant-status'] as const;

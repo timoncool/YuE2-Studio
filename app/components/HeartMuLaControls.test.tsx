@@ -1,10 +1,13 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { afterEach, expect, it, vi } from 'vitest';
+import { queryClient } from '../services/studioQueries';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.hoisted(() => vi.stubGlobal('location', { protocol: 'https:', hostname: 'tauri.localhost' }));
+
+afterEach(() => queryClient.clear());
 
 it.each([
   ['heartmula', '/v1/music/audio-cpp/models', '/v1/music/audio-cpp/models/install', '/v1/music/audio-cpp/models/install'],
@@ -31,11 +34,14 @@ it.each([
   });
   const host = document.createElement('div');
   const root = createRoot(host);
-  const press = (label: string) => act(async () =>
-    [...host.querySelectorAll('button')].find(button => button.textContent?.includes(label))!.click());
+  const press = async (label: string) => {
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes(label))!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  };
   try {
     await act(async () => root.render(<AudioCppModelInstall model={model} bytes={0} language="en" onInstalled={vi.fn()}
       target={{ catalogue, installPath, label: model }} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await press('Install ');
     expect(host.textContent).toContain('40%');
     await press('cancelDownload');
@@ -70,8 +76,10 @@ it('installs a model identified by a compatible server catalogue route', async (
   try {
     await act(async () => root.render(<AudioCppModelInstall model={model} bytes={0} language="en" onInstalled={vi.fn()}
       target={{ catalogue, installPath, label: 'New compatible model' }} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.querySelector('button')?.textContent).toBe('Install New compatible model');
     await act(async () => host.querySelector('button')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
@@ -99,7 +107,9 @@ it('uses the desktop service address and observes the same installation after re
   let root = createRoot(host);
   try {
     await act(async () => root.render(<AudioCppModelInstall model="heartmula" bytes={0} language="en" onInstalled={finished} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => host.querySelector('button')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).toContain('40%');
     await act(async () => root.unmount());
     root = createRoot(host);
@@ -109,6 +119,32 @@ it('uses the desktop service address and observes the same installation after re
     expect(starts).toBe(1);
   } finally {
     await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('shares a single catalogue read across idle rows without polling', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const fetcher = vi.fn(async (url: string) => {
+    expect(url).toMatch(/\/v1\/music\/audio-cpp\/models$/);
+    return Response.json({ models: [{ id: 'heartmula', ready: false }, { id: 'stable_audio', ready: false }] });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<>
+      <AudioCppModelInstall model="heartmula" bytes={0} language="en" onInstalled={vi.fn()} />
+      <AudioCppModelInstall model="stable_audio" bytes={0} language="en" onInstalled={vi.fn()} />
+    </>));
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(fetcher).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });

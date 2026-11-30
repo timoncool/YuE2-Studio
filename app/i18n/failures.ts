@@ -119,6 +119,8 @@ const en = {
   updatePlan: 'Could not read the update plan',
   updateLater: 'Could not put off the update',
   cliAgents: 'Could not read the CLI agents',
+  audioCppModels: 'Could not read the audio.cpp models',
+  audioCppInstall: 'Could not download the model',
 };
 
 export type FailureKey = keyof typeof en;
@@ -243,6 +245,8 @@ export const failureStrings: Record<Language, typeof en> = {
     updatePlan: 'Не удалось прочитать план обновления',
     updateLater: 'Не удалось отложить обновление',
     cliAgents: 'Не удалось прочитать CLI-агентов',
+    audioCppModels: 'Не удалось прочитать модели audio.cpp',
+    audioCppInstall: 'Не удалось скачать модель',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -362,6 +366,8 @@ export const failureStrings: Record<Language, typeof en> = {
     updatePlan: '无法读取更新计划',
     updateLater: '无法推迟更新',
     cliAgents: '无法读取 CLI 智能体',
+    audioCppModels: '无法读取 audio.cpp 模型',
+    audioCppInstall: '无法下载模型',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -481,6 +487,8 @@ export const failureStrings: Record<Language, typeof en> = {
     updatePlan: '更新プランを読み込めませんでした',
     updateLater: '更新を後回しにできませんでした',
     cliAgents: 'CLI エージェントを読み込めませんでした',
+    audioCppModels: 'audio.cpp のモデルを読み込めませんでした',
+    audioCppInstall: 'モデルをダウンロードできませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -600,6 +608,8 @@ export const failureStrings: Record<Language, typeof en> = {
     updatePlan: '업데이트 계획을 읽지 못했습니다',
     updateLater: '업데이트를 미루지 못했습니다',
     cliAgents: 'CLI 에이전트를 읽지 못했습니다',
+    audioCppModels: 'audio.cpp 모델을 읽지 못했습니다',
+    audioCppInstall: '모델을 다운로드하지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -719,5 +729,7 @@ export const failureStrings: Record<Language, typeof en> = {
     updatePlan: 'Não foi possível ler o plano de atualização',
     updateLater: 'Não foi possível adiar a atualização',
     cliAgents: 'Não foi possível ler os agentes CLI',
+    audioCppModels: 'Não foi possível ler os modelos do audio.cpp',
+    audioCppInstall: 'Não foi possível descarregar o modelo',
   },
 };
