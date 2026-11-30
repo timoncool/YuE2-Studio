@@ -67,7 +67,7 @@ jobs:
     steps:
       - uses: actions/checkout@v7.0.1
       - name: System libraries (the file dialog's Wayland, FLAC's CMake)
-        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwayland-dev cmake
+        run: sudo apt-get update -q && sudo apt-get install -y -q --no-install-recommends libwayland-dev cmake libasound2-dev pkg-config
       - uses: Swatinem/rust-cache@v2
       - name: YuE2 training and checkpoints
         run: cargo test --locked -p music-engine --lib yue_train::tests
