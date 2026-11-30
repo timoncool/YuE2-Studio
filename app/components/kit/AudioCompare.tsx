@@ -15,7 +15,7 @@ export const AudioCompare: React.FC<{
   processed: string;
   labels?: [string, string];
   action?: (side: Side) => React.ReactNode;
-  onSideError?: (side: Side) => void;
+  onSideError?: (side: Side, transport: { position: number; playing: boolean }) => void;
 }> = ({ original, processed, labels, action, onSideError }) => {
   const { language, t } = useI18n();
   const words = toolResultStrings[language];
@@ -122,20 +122,26 @@ export const AudioCompare: React.FC<{
       if (value === 'before') setBeforeFailure(failure);
       else setAfterFailure(failure);
 
+      const other = value === 'before' ? 'after' : 'before';
+      const survivor = other === 'before' ? before.current : after.current;
+      const canPlay = survivor && !survivor.error && !failures[other];
+      const position = survivor?.currentTime ?? 0;
+      const atEnd = survivor && (survivor.ended || position >= survivor.duration);
+      const continuePlaying = Boolean(playing && canPlay && !atEnd);
+
       if (side === value) {
-        const other = value === 'before' ? 'after' : 'before';
-        const survivor = other === 'before' ? before.current : after.current;
-        if (survivor && !survivor.error && !failures[other]) {
+        if (survivor && canPlay) {
           failed.muted = true;
           survivor.muted = false;
           setSide(other);
-          setTime(survivor.currentTime);
-          if (playing && survivor.paused) playTrack(survivor);
+          setTime(position);
+          if (atEnd) stop();
+          else if (continuePlaying && survivor.paused) playTrack(survivor);
         } else {
           stop();
         }
       }
-      onSideError?.(value);
+      onSideError?.(value, { position, playing: continuePlaying });
     },
     onLoadedMetadata: (event: React.SyntheticEvent<HTMLAudioElement>) => {
       const length = event.currentTarget.duration;

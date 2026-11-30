@@ -33,11 +33,39 @@ it('compares by default and switches to the result player when the original fail
   expect(host.querySelector('[role="tablist"]')).not.toBeNull();
   expect(host.textContent).toContain('processCompareHint');
 
+  vi.spyOn(original, 'play').mockResolvedValue();
+  vi.spyOn(result, 'play').mockResolvedValue();
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${words.play}"]`)!.click());
+  result.currentTime = 12;
   await act(async () => original.dispatchEvent(new Event('error')));
 
   expect(host.querySelector('[role="tablist"]')).toBeNull();
   expect(Array.from(host.querySelectorAll('audio'), audio => audio.getAttribute('src'))).toEqual([props.resultUrl]);
   expect(host.querySelector('[role="status"]')?.textContent).toBe(words.noOriginal);
+  const replacement = host.querySelector('audio')!;
+  expect(replacement).not.toBe(result);
+  const playReplacement = vi.spyOn(replacement, 'play').mockResolvedValue();
+  Object.defineProperty(replacement, 'duration', { value: 30 });
+  await act(async () => replacement.dispatchEvent(new Event('loadedmetadata')));
+  expect(replacement.currentTime).toBe(12);
+  expect(playReplacement).toHaveBeenCalledOnce();
+  expect(host.querySelector(`button[aria-label="${words.pause}"]`)).not.toBeNull();
+});
+
+it('mounts a fresh comparison transport when the result URL changes', async () => {
+  await act(async () => root.render(<ToolResult {...props} originalUrl="original.wav" />));
+  const [original, result] = host.querySelectorAll('audio');
+  vi.spyOn(original, 'play').mockResolvedValue();
+  vi.spyOn(result, 'play').mockResolvedValue();
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${words.play}"]`)!.click());
+  expect(host.querySelector(`button[aria-label="${words.pause}"]`)).not.toBeNull();
+
+  await act(async () => root.render(<ToolResult {...props} resultUrl="new-result.wav" originalUrl="original.wav" />));
+  const [, replacement] = host.querySelectorAll('audio');
+  expect(replacement).not.toBe(result);
+  expect(replacement.getAttribute('src')).toBe('new-result.wav');
+  expect(host.querySelector(`button[aria-label="${words.pause}"]`)).toBeNull();
+  expect(host.querySelector(`button[aria-label="${words.play}"]`)).not.toBeNull();
 });
 
 it('shows an error in the comparison when the result fails', async () => {

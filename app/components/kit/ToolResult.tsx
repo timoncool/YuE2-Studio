@@ -19,22 +19,24 @@ export function ToolResult({ songId, title, resultUrl, originalUrl, fileExt, act
 }) {
   const { language } = useI18n();
   const words = toolResultStrings[language];
-  const [originalFailed, setOriginalFailed] = useState(false);
+  const playerKey = JSON.stringify([songId, resultUrl, originalUrl]);
+  const [handoff, setHandoff] = useState<{ key: string; position: number; playing: boolean } | null>(null);
+  const originalFailure = handoff?.key === playerKey ? handoff : null;
 
-  useEffect(() => setOriginalFailed(false), [songId, originalUrl]);
+  useEffect(() => setHandoff(null), [playerKey]);
 
   return (
     <section>
       <FieldLabel>{words.result}</FieldLabel>
-      {originalUrl && !originalFailed ? (
-        <AudioCompare original={originalUrl} processed={resultUrl} onSideError={side => {
-          if (side === 'before') setOriginalFailed(true);
+      {originalUrl && !originalFailure ? (
+        <AudioCompare key={playerKey} original={originalUrl} processed={resultUrl} onSideError={(side, transport) => {
+          if (side === 'before') setHandoff({ key: playerKey, ...transport });
         }} />
       ) : (
-        <StemPlayer src={resultUrl} />
+        <StemPlayer key={playerKey} src={resultUrl} startAt={originalFailure?.position} autoPlay={originalFailure?.playing} />
       )}
       <div className="mt-2 space-y-2">
-        {originalUrl && originalFailed && <Notice variant="plain" role="status" text={words.noOriginal} />}
+        {originalUrl && originalFailure && <Notice variant="plain" role="status" text={words.noOriginal} />}
         <div className="flex flex-wrap gap-2">
           <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:show-song', { detail: { songId } }))}>
             <Library size={14} aria-hidden />{words.openInLibrary}

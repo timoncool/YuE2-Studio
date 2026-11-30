@@ -30,7 +30,7 @@ export const mediaFailure = (error: MediaError | null): string => {
   return error.message ? `${kind} (${error.message})` : kind;
 };
 
-export const StemPlayer: React.FC<{ src: string; label?: string }> = ({ src, label }) => {
+export const StemPlayer: React.FC<{ src: string; label?: string; startAt?: number; autoPlay?: boolean }> = ({ src, label, startAt, autoPlay }) => {
   const { language } = useI18n();
   const words = toolResultStrings[language];
   const audio = useRef<HTMLAudioElement | null>(null);
@@ -39,6 +39,7 @@ export const StemPlayer: React.FC<{ src: string; label?: string }> = ({ src, lab
   const [position, setPosition] = useState(0);
   const [length, setLength] = useState(0);
   const [failure, setFailure] = useState<Failure | null>(null);
+  const initialTransportApplied = useRef(false);
   // the same player is handed another recording: what the last one did says nothing about this one
   useEffect(() => setFailure(null), [src]);
 
@@ -66,21 +67,43 @@ export const StemPlayer: React.FC<{ src: string; label?: string }> = ({ src, lab
     };
   }, []);
 
+  const play = useCallback((element: HTMLAudioElement) => {
+    setFailure(null);
+    setPlaying(true);
+    element.play().catch((reason: unknown) => {
+      setPlaying(false);
+      setFailure(failureOf('playAudio', element.error ? mediaFailure(element.error) : reason));
+    });
+  }, []);
+
+  useEffect(() => {
+    const element = audio.current;
+    if (!element || initialTransportApplied.current || (startAt === undefined && !autoPlay)) return;
+    const applyInitialTransport = () => {
+      if (initialTransportApplied.current) return;
+      initialTransportApplied.current = true;
+      if (startAt !== undefined) {
+        const end = Number.isFinite(element.duration) ? element.duration : Infinity;
+        element.currentTime = Math.max(0, Math.min(startAt, end));
+        setPosition(element.currentTime);
+      }
+      if (autoPlay) play(element);
+    };
+    if (element.readyState > 0) applyInitialTransport();
+    else element.addEventListener('loadedmetadata', applyInitialTransport);
+    return () => element.removeEventListener('loadedmetadata', applyInitialTransport);
+  }, [startAt, autoPlay, play]);
+
   const toggle = useCallback(() => {
     const element = audio.current;
     if (!element) return;
     if (element.paused) {
-      setFailure(null);
-      setPlaying(true);
-      element.play().catch((reason: unknown) => {
-        setPlaying(false);
-        setFailure(failureOf('playAudio', element.error ? mediaFailure(element.error) : reason));
-      });
+      play(element);
     } else {
       element.pause();
       setPlaying(false);
     }
-  }, []);
+  }, [play]);
 
   // Seeking from a pointer position, used by both the click and the drag.
   const seekTo = useCallback((clientX: number) => {

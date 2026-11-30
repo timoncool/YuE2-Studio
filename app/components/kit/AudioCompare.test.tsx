@@ -78,13 +78,37 @@ it('reports an after-side load failure and keeps the before side playing', async
     expect(details).not.toBeNull();
     await act(async () => details!.click());
     expect(note?.textContent).toContain('cannot decode (bad audio data)');
-    expect(onSideError).toHaveBeenCalledExactlyOnceWith('after');
+    expect(onSideError).toHaveBeenCalledExactlyOnceWith('after', { position: 0, playing: true });
     expect(host.querySelector('[aria-selected="true"]')?.textContent).toBe('Take A');
     expect(host.querySelector(`button[aria-label="${pause}"]`)).not.toBeNull();
     expect(before.muted).toBe(false);
     expect(playBefore).toHaveBeenCalledOnce();
     expect(pauseBefore).not.toHaveBeenCalled();
     expect(host.querySelector('button.bg-linear-to-r')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('selects an ended survivor without restarting it when the heard side fails', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<AudioCompare original="a.wav" processed="b.wav" labels={['A', 'B']} />));
+    const [before, after] = host.querySelectorAll('audio');
+    const playBefore = vi.spyOn(before, 'play').mockResolvedValue();
+    vi.spyOn(after, 'play').mockResolvedValue();
+    Object.defineProperty(before, 'duration', { value: 30 });
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${play}"]`)!.click());
+    expect(playBefore).toHaveBeenCalledOnce();
+    playBefore.mockClear();
+    before.currentTime = 30;
+    await act(async () => after.dispatchEvent(new Event('error')));
+
+    expect(host.querySelector('[aria-selected="true"]')?.textContent).toBe('A');
+    expect(host.querySelector(`button[aria-label="${play}"]`)).not.toBeNull();
+    expect(before.currentTime).toBe(30);
+    expect(playBefore).not.toHaveBeenCalled();
   } finally {
     act(() => root.unmount());
   }
