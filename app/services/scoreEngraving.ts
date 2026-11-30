@@ -48,14 +48,14 @@ export function fontScoreAccidentals(host: ParentNode, fontFamily: string): bool
       const parts = node.data.split(/([♭♮♯]+)/);
       if (parts.length === 1) continue;
       found = true;
-      node.replaceWith(...parts.map((part, index) => {
-        if (index % 2 === 0) return part;
+      node.replaceWith(...parts.flatMap((part, index): (string | Element)[] => {
+        if (index % 2 === 0) return part ? [part] : [];
         const span = document.createElementNS(chord.namespaceURI, 'tspan');
         span.setAttribute('font-family', fontFamily);
         span.setAttribute('font-style', 'normal');
         span.setAttribute('font-weight', 'normal');
         span.textContent = part;
-        return span;
+        return [span];
       }));
     }
   }

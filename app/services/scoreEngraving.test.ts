@@ -31,6 +31,16 @@ describe('fontScoreAccidentals', () => {
     expect(host.querySelector('[data-name="lyric"]')?.innerHTML).toBe('♭');
   });
 
+  it('starts a raised chord extension with its accidental, not with an empty text node', () => {
+    const host = document.createElement('div');
+    host.innerHTML = '<svg><text data-name="chord">D<tspan dy="-4">♮9</tspan></text></svg>';
+    expect(fontScoreAccidentals(host, 'ScoreAccidentals')).toBe(true);
+    const raised = host.querySelector('tspan[dy="-4"]')!;
+    expect(raised.childNodes).toHaveLength(2);
+    expect((raised.firstChild as Element).getAttribute('font-family')).toBe('ScoreAccidentals');
+    expect(raised.lastChild?.textContent).toBe('9');
+  });
+
   it('leaves an ordinary score untouched and does not request the embedded font', () => {
     const host = document.createElement('div');
     host.innerHTML = '<svg><text data-name="chord"><tspan x="10">Dm</tspan></text></svg>';
