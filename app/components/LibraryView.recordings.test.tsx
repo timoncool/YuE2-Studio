@@ -90,8 +90,8 @@ it('shows a localized empty state when there are no recordings', async () => {
   expect(host.textContent).toContain('Здесь появятся записи с микрофона и добавленные вами аудиофайлы.');
 });
 
-it('reopens the Recordings tab when it was kept in local storage', async () => {
-  localStorage.setItem(tabKey, 'recordings');
+it('reopens the Recordings tab when it was the last one open', async () => {
+  sessionStorage.setItem(tabKey, 'recordings');
   await renderLibrary(songs);
   expect(tab(soundSourceStrings.en.recordingsTab).getAttribute('aria-selected')).toBe('true');
 });

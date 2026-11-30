@@ -28,8 +28,7 @@ const TAB_KEY = 'studio.library.tab';
 function readTab(): LibraryTab {
   try {
     const kept = window.sessionStorage.getItem(TAB_KEY);
-    if (kept === 'recordings' || (kept === null && window.localStorage.getItem(TAB_KEY) === 'recordings')) return 'recordings';
-    return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'import' || kept === 'trash' ? kept : 'all';
+    return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'recordings' || kept === 'import' || kept === 'trash' ? kept : 'all';
   } catch {
     return 'all';
   }
@@ -111,13 +110,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const [activeTab, setTab] = useState<LibraryTab>(readTab);
     const setActiveTab = (tab: LibraryTab) => {
         setTab(tab);
-        try {
-            window.sessionStorage.setItem(TAB_KEY, tab);
-            if (tab === 'recordings') window.localStorage.setItem(TAB_KEY, tab);
-            else window.localStorage.removeItem(TAB_KEY);
-        } catch (error) {
-            console.error('The library tab could not be kept:', error);
-        }
+        try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
     };
     const [playlistMenu, setPlaylistMenu] = useState<{ playlist: Playlist; at: { x: number; y: number } } | null>(null);
     const [editing, setEditing] = useState<Playlist | null>(null);
