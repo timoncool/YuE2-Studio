@@ -2055,6 +2055,71 @@ describe('Auto max duration', () => {
   });
 });
 
+describe('Create file import problems', () => {
+  const upload = async (kind: 'prompt' | 'score', contents: string) => {
+    const input = host.querySelector<HTMLInputElement>(`input[type="file"][accept^="${kind === 'prompt' ? '.json' : '.abc'}"]`)!;
+    const file = new File([contents], kind === 'prompt' ? 'prompt.json' : 'score.abc');
+    Object.defineProperty(file, 'text', { value: async () => contents });
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+
+  it('unfolds the score card to show an invalid score', async () => {
+    localStorage.setItem('studio.createFolded', JSON.stringify(['score']));
+    act(() => root.render(panel({})));
+    await flush();
+    expect(host.querySelector('[aria-label="cotMode"]')).toBeNull();
+    await upload('score', 'not an ABC score');
+    expect(host.querySelector('[aria-label="cotMode"]')).not.toBeNull();
+    expect(host.textContent).toContain('scoreFileInvalid');
+  });
+
+  it('reports an invalid prompt separately from a music pair error', async () => {
+    const error = 'The music pair could not load';
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/pair'
+      ? { revision: 1, stage: 'error', requested: { kind: 'local' }, elapsed_ms: 0, error }
+      : {})));
+    localStorage.setItem('studio.createFolded', JSON.stringify(['style']));
+    act(() => root.render(panel({ musicEngine: 'local', onMusicEngineChange: vi.fn() })));
+    await flush();
+    expect(host.querySelector('[data-create-field="style"]')).toBeNull();
+    await upload('prompt', '{');
+    expect(host.querySelector('[data-create-field="style"]')).not.toBeNull();
+    expect(host.textContent).toContain('promptFileInvalid');
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ error, file_problem: 'promptFileInvalid' });
+  });
+
+  it('keeps a prompt problem when the score is cleared', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    await upload('score', 'X:1\nK:C\nC');
+    await upload('prompt', '{');
+    const clear = host.querySelector<HTMLButtonElement>('button[title="clearScore"]')!;
+    expect(clear.disabled).toBe(false);
+    click(clear);
+    expect(clear.disabled).toBe(true);
+    expect(host.textContent).toContain('promptFileInvalid');
+  });
+
+  it('clears a prompt problem when reusing a native song', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      engine: 'audio.cpp', engine_installed: true,
+      models: [{ id: 'ace_step', profile_id: 'ace-step-1.5-turbo-q8_0', quantization: 'Q8_0', ready: true, missing: [] }],
+    })));
+    const song = {
+      title: 'ACE take', ditModel: 'audio.cpp', style: 'dry instrumental funk', lyrics: '[Instrumental]',
+      generationParams: { music_source: { kind: 'audio_cpp', model: 'ace_step' }, duration_seconds: 10 },
+    } as Song;
+    act(() => root.render(panel({})));
+    await flush();
+    await upload('prompt', '{');
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ file_problem: 'promptFileInvalid' });
+    act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
+    await flush();
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ file_problem: null });
+  });
+});
+
 it('reuses a packed audio.cpp ACE-Step take without activating native ACE controls', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     engine: 'audio.cpp', engine_installed: true,

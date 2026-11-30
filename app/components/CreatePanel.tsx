@@ -1042,6 +1042,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // a track's MIDI sent to a cover, waiting in the MIDI import for its parts to be chosen
   const [midiCover, setMidiCover] = useState<{ name: string; data: string } | null>(null);
   const promptFile = useRef<HTMLInputElement | null>(null);
+  const promptRead = useRef(0);
   const scoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
   const lyricsBox = useRef<HTMLTextAreaElement | null>(null);
@@ -1269,6 +1270,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   useEffect(() => {
     if (!initialData?.song || appliedReuse.current === initialData.timestamp) return;
     appliedReuse.current = initialData.timestamp;
+    setFileProblem(null);
     const song = initialData.song;
     const settings = (song.generationParams ?? {}) as Record<string, unknown>;
     if (isProfileMusicEngine(song.ditModel) || song.ditModel === 'openrouter') {
@@ -1407,6 +1409,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const clearDraft = () => {
     cancelCoverRead();
+    promptRead.current += 1;
     setFileProblem(null);
     setResingFrom(null);
     typeName('');
@@ -1536,13 +1539,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const openPrompt = async (file: File) => {
+    const read = ++promptRead.current;
     try {
-      const parsed = parseRequestFile(file.name, await file.text());
+      const text = await file.text();
+      if (read !== promptRead.current) return;
+      const parsed = parseRequestFile(file.name, text);
       applyRequest(parsed, requestFileTitle(file.name, parsed));
       setFileProblem(null);
       setError(null);
     } catch {
+      if (read !== promptRead.current) return;
       setFileProblem({ field: 'prompt', text: t('promptFileInvalid') });
+      window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: 'style' }));
     }
   };
 
@@ -1550,7 +1558,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const signal = beginCoverRead();
     const text = await file.text();
     if (signal.aborted) return;
-    if (!/K:/.test(text)) { setFileProblem({ field: 'score', text: tt('scoreFileInvalid') }); return; }
+    if (!/K:/.test(text)) {
+      setFileProblem({ field: 'score', text: tt('scoreFileInvalid') });
+      window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: 'score' }));
+      return;
+    }
     setFileProblem(null);
     setAbc(text.trimEnd());
     setError(null);
@@ -2301,7 +2313,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     fields: { ...Object.fromEntries(Object.entries(formFields).map(([key, [value]]) => [key, value])), randomize_seed: randomizeSeed, adapters },
     request: buildRequest(),
     ready: !pair.blocked && (cloud ? Boolean(selectedMusicModel) : nativeEngine ? native.ready : ready),
-    error: (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? fileProblem?.text ?? pair.error ?? pair.status?.error,
+    error: (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? pair.error ?? pair.status?.error,
+    file_problem: fileProblem?.text ?? null,
     music_pair: pair.status,
     variations: { ready: canVary, presets: variationChoices.map(([name]) => name) },
     style_hints: styleHints,
@@ -3096,7 +3109,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 </button>
                 <button type="button" onClick={() => scoreFile.current?.click()} className={ICON} title={tt('openScore')}><FolderOpen size={14} /></button>
                 <button type="button" onClick={() => abc.trim() && download(`${safeName()}.abc`, `${abc.trim()}\n`, 'text/vnd.abc')} disabled={!abc.trim()} className={ICON} title={tt('saveScore')}><Save size={14} /></button>
-                <button type="button" onClick={() => { cancelCoverRead(); setAbc(''); setContinueScore(false); setFileProblem(null); }} disabled={!abc} className={ICON} title={tt('clearScore')}><X size={14} /></button>
+                <button type="button" onClick={() => { cancelCoverRead(); setAbc(''); setContinueScore(false); setFileProblem(problem => (problem?.field === 'score' ? null : problem)); }} disabled={!abc} className={ICON} title={tt('clearScore')}><X size={14} /></button>
                 <input
                   ref={scoreFile}
                   type="file"
