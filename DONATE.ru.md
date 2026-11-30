@@ -24,6 +24,14 @@
 | 🎨 Boosty (ежемесячно, замена Patreon) | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 Карта, PayPal или местный способ — из любой страны | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### Криптовалюта
+
+| Сеть | Адрес |
+|------|-------|
+| **BTC** (Bitcoin) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH** (Ethereum, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT** (Tether, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### Не деньгами
 
 - ⭐ Поставьте звезду репозиторию — так его находят другие.

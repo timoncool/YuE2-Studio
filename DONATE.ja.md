@@ -24,6 +24,14 @@
 | 🎨 Boosty（月額、Patreon の代わり） | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 カード・PayPal・各国の決済 — どの国からでも | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### 暗号資産
+
+| ネットワーク | アドレス |
+|--------------|----------|
+| **BTC**（ビットコイン） | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH**（イーサリアム、ERC20） | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT**（テザー、TRC20） | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### お金以外で
 
 - ⭐ リポジトリにスターを —— 他の人はそうやって見つけます。

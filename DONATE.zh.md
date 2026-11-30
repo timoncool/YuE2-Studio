@@ -23,6 +23,14 @@
 | 🎨 Boosty（按月支持，Patreon 的替代） | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 银行卡、PayPal 或本地支付——任何国家都可以 | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### 加密货币
+
+| 网络 | 地址 |
+|------|------|
+| **BTC**（比特币） | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH**（以太坊，ERC20） | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT**（泰达币，TRC20） | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### 除了钱以外
 
 - ⭐ 给仓库点个 star —— 别人正是这样找到它的。

@@ -24,6 +24,14 @@ that difference is what keeps work like this going.
 | 🎨 Boosty (monthly / Patreon alternative)   | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 Card, PayPal or a local method — from any country | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### Crypto
+
+| Network | Address |
+|---------|---------|
+| **BTC** (Bitcoin) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH** (Ethereum, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT** (Tether, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### Other than money
 
 - ⭐ Star the repository — it is how other people find it.

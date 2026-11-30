@@ -24,6 +24,14 @@
 | 🎨 Boosty (월 정기, Patreon 대체) | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 카드, PayPal 또는 현지 결제 — 어느 나라에서나 | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### 암호화폐
+
+| 네트워크 | 주소 |
+|----------|------|
+| **BTC** (비트코인) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH** (이더리움, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT** (테더, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### 돈이 아니어도
 
 - ⭐ 저장소에 별을 눌러 주세요 — 다른 사람들은 그렇게 찾아옵니다.

@@ -24,6 +24,14 @@ do Udio, é essa diferença que mantém vivo um trabalho como este.
 | 🎨 Boosty (mensal / alternativa ao Patreon)     | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
 | 🌍 Cartão, PayPal ou método local — de qualquer país | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
+### Criptomoedas
+
+| Rede | Endereço |
+|------|----------|
+| **BTC** (Bitcoin) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
+| **ETH** (Ethereum, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
+| **USDT** (Tether, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+
 ### Sem ser dinheiro
 
 - ⭐ Dar uma estrela ao repositório — é assim que outras pessoas o encontram.
