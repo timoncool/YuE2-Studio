@@ -130,4 +130,3 @@
 .donate .dfoot .links{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px;font-size:var(--fs-m)}
 .donate .lavaq{margin:10px 0 0;font-size:var(--fs-s);color:var(--body)}
 .donate .lavaq a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
-.donate .lavacn{margin:6px 0 0;font-size:var(--fs-s);color:var(--mut)}
