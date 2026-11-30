@@ -108,6 +108,8 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const strings = soundSourceStrings[language];
     const songActions = useSongActions();
     const [activeTab, setTab] = useState<LibraryTab>(readTab);
+    const tabNow = useRef(activeTab);
+    tabNow.current = activeTab;
     const setActiveTab = (tab: LibraryTab) => {
         setTab(tab);
         try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
@@ -463,7 +465,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                          need={{ min: 1, good: 10, max: 600 }}
                          value={null}
                          titleFor={() => `${strings.recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
-                         onChange={pick => { if (pick) setActiveTab('recordings'); }}
+                         onChange={pick => { if (pick && tabNow.current === 'import') setActiveTab('recordings'); }}
                      />
                  </div>
              )}

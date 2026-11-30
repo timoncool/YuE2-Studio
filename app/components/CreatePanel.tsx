@@ -1270,6 +1270,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   useEffect(() => {
     if (!initialData?.song || appliedReuse.current === initialData.timestamp) return;
     appliedReuse.current = initialData.timestamp;
+    promptRead.current += 1;
+    cancelCoverRead();
     setFileProblem(null);
     const song = initialData.song;
     const settings = (song.generationParams ?? {}) as Record<string, unknown>;
@@ -1550,7 +1552,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     } catch {
       if (read !== promptRead.current) return;
       setFileProblem({ field: 'prompt', text: t('promptFileInvalid') });
-      window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: 'style' }));
     }
   };
 
@@ -1560,13 +1561,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (signal.aborted) return;
     if (!/K:/.test(text)) {
       setFileProblem({ field: 'score', text: tt('scoreFileInvalid') });
-      window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: 'score' }));
       return;
     }
     setFileProblem(null);
     setAbc(text.trimEnd());
     setError(null);
   };
+
+  // Create lives in a React Activity: a failure read while it was hidden unfolds its card when it is shown again
+  useEffect(() => {
+    if (fileProblem) window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: fileProblem.field === 'prompt' ? 'style' : 'score' }));
+  }, [fileProblem]);
 
   const insertTag = (tag: string) => {
     const box = lyricsBox.current;
