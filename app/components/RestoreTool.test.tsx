@@ -5,6 +5,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest';
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key === 'restoreInstall' ? 'Download Apollo · {size}' : key, language: 'en' }),
 }));
+vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 
 const { RestoreTool } = await import('./RestoreTool');
 
@@ -82,9 +83,23 @@ describe('RestoreTool', () => {
 
     act(() => root.unmount());
     serve({ ...ready, run: { song_id: 's1', title: 'Song', stage: 'done', started_ms: 1, done: true, error: null, used_gpu: true, library_song: 'r1' } });
-    await open();
-    expect(host.textContent).toContain('Song · restored');
+    await open({ songId: 'another-track' });
+    expect(button('processBefore')).toBeDefined();
+    expect(button('processAfter')).toBeDefined();
+    const [original, result] = host.querySelectorAll('audio');
+    expect(original?.getAttribute('src')).toContain('/v1/library/media/s1');
+    expect(result?.getAttribute('src')).toContain('/v1/library/media/r1');
+    expect(button('Open in library')).toBeDefined();
     expect(button('Save WAV'), 'the result has a labelled save').toBeDefined();
+  });
+
+  it('plays a restored file without comparing it or reporting a missing original', async () => {
+    serve({ ...ready, run: { song_id: null, title: 'Audio file', stage: 'done', started_ms: 1, done: true, error: null, used_gpu: true, library_song: 'r1' } });
+    await open();
+    const tracks = host.querySelectorAll('audio');
+    expect(tracks).toHaveLength(1);
+    expect(tracks[0].getAttribute('src')).toContain('/v1/library/media/r1');
+    expect(host.textContent).not.toContain('The original is gone');
   });
 
   it('says a stopped run stopped, and a failure in words', async () => {

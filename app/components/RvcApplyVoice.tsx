@@ -3,12 +3,13 @@ import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { apiUrl } from '../services/apiBase';
-import { responseJson, type Voice } from '../services/rvcVoices';
+import { responseJson, voiceName, type Voice } from '../services/rvcVoices';
 import { chooseLastRvcVoice, readRvcBackend, RVC_BACKEND_STORAGE, type RvcBackend } from '../services/rvcQuick';
 import { AudioCompare } from './kit/AudioCompare';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
+import { ToolResult } from './kit/ToolResult';
 import { ToolDevice } from './ToolDevice';
 
 const URL = '/v1/rvc/apply';
@@ -43,7 +44,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
   const [blend, setBlend] = useState(0);
   const [busy, setBusy] = useState<'install' | 'convert' | 'preview'>();
   const [error, setError] = useState<Failure>();
-  const [take, setTake] = useState<Take>();
+  const [take, setTake] = useState<Take & { title: string }>();
   const [start, setStart] = useState('0');
   const [end, setEnd] = useState('8');
   const [previewState, setPreview] = useState<{ key: string; result: Preview }>();
@@ -118,7 +119,7 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(settings()),
       }));
-      setTake(result);
+      setTake({ ...result, title: `${song.title} · RVC · ${voiceName(voice)}` });
       onSaved?.();
     } catch (failure) {
       setError(failureOf('rvcConvert', failure));
@@ -197,7 +198,8 @@ export function RvcApplyVoice({ song, voice, control, onSaved }: {
             <p>{labels.requested.replace('{backend}', engineName(take.requested_backend))}</p>
           )}
           {take.fallback_reason && <p>{labels.fallbackReason} {take.fallback_reason}</p>}
-          <audio className="w-full" controls src={apiUrl(take.audio_url)} />
+          <ToolResult songId={take.song_id} title={take.title} resultUrl={apiUrl(take.audio_url)}
+            originalUrl={apiUrl(`/v1/library/media/${encodeURIComponent(song.id)}`)} fileExt="wav" />
         </div>
       )}
       {error && <FailureNote failure={error} onClose={() => setError(undefined)} />}

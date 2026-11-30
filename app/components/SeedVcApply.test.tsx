@@ -5,6 +5,7 @@ import { expect, it, vi } from 'vitest';
 import { SeedVcApply } from './SeedVcApply';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 
 it('takes the sample as a library song, shows the piece taken and converts with it into a separate take', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -19,6 +20,7 @@ it('takes the sample as a library song, shows the piece taken and converts with 
   });
   vi.stubGlobal('fetch', requests);
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   const onSaved = vi.fn();
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -42,10 +44,22 @@ it('takes the sample as a library song, shows the piece taken and converts with 
     await act(async () => button().click());
     const conversion = requests.mock.calls.find(([url, init]) => url.endsWith('/seed-vc') && init?.method === 'POST')!;
     expect(JSON.parse(String(conversion[1]?.body))).toEqual({ song_id: 'original', upload_id: 'reference-42.wav', model: 'seed_vc' });
-    expect(host.querySelector('audio')?.getAttribute('src')).toMatch(/\/v1\/library\/media\/new-take$/);
+    const [original, result] = host.querySelectorAll('audio');
+    expect(original?.getAttribute('src')).toMatch(/\/v1\/library\/media\/original$/);
+    expect(result?.getAttribute('src')).toMatch(/\/v1\/library\/media\/new-take$/);
+    expect(host.querySelector('audio[controls]')).toBeNull();
+    const resultButton = [...host.querySelectorAll('button')].find(item => item.textContent === 'Open in library');
+    expect(resultButton).toBeDefined();
+    const otherSample = [...host.querySelectorAll('button')].find(item => item.textContent === 'Another sample')!;
+    await act(async () => otherSample.click());
+    expect(button().disabled).toBe(true);
+    expect(host.textContent).not.toContain('Shorter than 0:25');
+    expect(document.activeElement).toBe(host.querySelector('[role="radiogroup"] button'));
+    expect(host.contains(resultButton!)).toBe(true);
     expect(onSaved).toHaveBeenCalledOnce();
   } finally {
     await act(async () => root.unmount());
+    host.remove();
     localStorage.removeItem('studio.soundSource.voice-sample');
     vi.unstubAllGlobals();
   }

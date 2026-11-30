@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { Song, Playlist } from '../types';
 import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight, Mic } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -110,10 +110,13 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const [activeTab, setTab] = useState<LibraryTab>(readTab);
     const tabNow = useRef(activeTab);
     tabNow.current = activeTab;
-    const setActiveTab = (tab: LibraryTab) => {
+    const setActiveTab = useCallback((tab: LibraryTab) => {
         setTab(tab);
         try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
-    };
+    }, []);
+    const libraryRef = useRef<HTMLDivElement>(null);
+    const [reveal, setReveal] = useState<{ songId: string; listReset?: boolean } | null>(null);
+    const [listRevision, setListRevision] = useState(0);
     const [playlistMenu, setPlaylistMenu] = useState<{ playlist: Playlist; at: { x: number; y: number } } | null>(null);
     const [editing, setEditing] = useState<Playlist | null>(null);
     const [deleting, setDeleting] = useState<Playlist | null>(null);
@@ -176,6 +179,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     // the list of a tab: the same rows, search, filters and selection as the create page's
     const songList = (songs: Song[], orderKey: string, orders: SongOrder[], defaultOrder: SongOrder, emptyMessage?: string) => (
         <SongList
+            key={listRevision}
             embedded
             songs={songs}
             librarySongs={allSongs}
@@ -203,6 +207,56 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     // a stem is part of its song: the tab counts what the list under it counts
     const songsInLibrary = useMemo(() => foldStems(allSongs.filter(song => !isCard(song)), allSongs).songs.length, [allSongs]);
     const recordedSongs = useMemo(() => allSongs.filter(song => song.fromPerson), [allSongs]);
+
+    useEffect(() => {
+        const requestReveal = (event: Event) => {
+            const songId = (event as CustomEvent<{ songId: string }>).detail?.songId;
+            if (songId) setReveal({ songId });
+        };
+        window.addEventListener('yue:library-reveal', requestReveal);
+        return () => window.removeEventListener('yue:library-reveal', requestReveal);
+    }, []);
+
+    useEffect(() => {
+        const library = libraryRef.current;
+        if (!reveal || !library) return;
+        const { songId } = reveal;
+        const tabSongs = activeTab === 'all' ? allSongs : activeTab === 'liked' ? likedSongs : activeTab === 'recordings' ? recordedSongs : [];
+        const { songs, stemsOf } = foldStems(tabSongs, allSongs);
+        const parent = [...stemsOf].find(([, stems]) => stems.some(song => song.id === songId))?.[0];
+        if (!parent && !songs.some(song => song.id === songId)) {
+            if (activeTab !== 'all') setActiveTab('all');
+            return;
+        }
+
+        const row = (id: string) => [...library.querySelectorAll<HTMLElement>('[data-mcp-context^="song "]')]
+            .find(element => element.dataset.mcpContext?.startsWith(`song ${id}:`));
+        const scrollToSong = () => {
+            const target = row(songId);
+            if (!target) return false;
+            target.scrollIntoView?.({ block: 'nearest' });
+            setReveal(null);
+            return true;
+        };
+        if (scrollToSong()) return;
+
+        const toggle = parent && row(parent)?.nextElementSibling?.querySelector<HTMLButtonElement>(':scope > button[aria-expanded="false"]');
+        if (toggle) {
+            const observer = new MutationObserver(() => {
+                if (scrollToSong()) observer.disconnect();
+            });
+            observer.observe(library, { childList: true, subtree: true });
+            toggle.click();
+            return () => observer.disconnect();
+        }
+
+        if (!reveal.listReset) {
+            // SongList owns the search and filter state; a fresh list starts unfiltered.
+            setListRevision(revision => revision + 1);
+            setReveal({ songId, listReset: true });
+        }
+    }, [reveal, activeTab, allSongs, likedSongs, recordedSongs, setActiveTab]);
+
     const tabButton = (tab: LibraryTab, label: string, count?: number) => (
         <button
             type="button"
@@ -219,7 +273,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
 
     return (
         <>
-        <div className="min-w-0 flex-1 overflow-y-auto bg-white p-4 pb-32 transition-colors duration-300 dark:bg-black sm:p-6 lg:p-10">
+        <div ref={libraryRef} className="min-w-0 flex-1 overflow-y-auto bg-white p-4 pb-32 transition-colors duration-300 dark:bg-black sm:p-6 lg:p-10">
              <div className="mb-8 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
                 <h1 className="min-w-0 truncate text-2xl font-bold text-zinc-900 dark:text-white sm:text-3xl">{t('yourLibrary')}</h1>
                 <div className="flex flex-wrap items-center gap-2">

@@ -35,6 +35,7 @@ import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { toolsPageStrings } from '../i18n/toolsPage';
+import { toolResultStrings } from '../i18n/toolResult';
 import { formatSize } from '../services/fileSize';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
@@ -472,6 +473,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
             <div className="grid gap-2">
               <textarea readOnly value={asrText} rows={8} className={`${CONTROL} resize-y font-mono text-[13px] leading-5`} />
               <div className="flex flex-wrap gap-2">
+                <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', { detail: { text: asrText } }))}>
+                  {toolResultStrings[language].insertLyrics}
+                </SecondaryButton>
                 <SecondaryButton onClick={() => void copyText()}>{copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('copied') : t('copy')}</SecondaryButton>
                 <SecondaryButton onClick={() => void saveFile(`${chosen?.title || 'lyrics'}.txt`, { blob: new Blob([asrText], { type: 'text/plain;charset=utf-8' }) })}>
                   <Download size={13} /> {page.saveText}</SecondaryButton>

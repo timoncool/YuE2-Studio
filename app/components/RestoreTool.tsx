@@ -3,11 +3,10 @@ import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, Play, Sparkles, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
-import { saveFile } from '../services/saveFile';
 import { SELF_READ } from '../services/studioQueries';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
-import { StemPlayer } from './kit/StemPlayer';
+import { ToolResult } from './kit/ToolResult';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
@@ -104,7 +103,6 @@ export const RestoreTool: React.FC<{
   const replaces = Boolean(restoredId);
   const reason = !songId ? page.chooseTrack : chosenIsRestored ? t('restoreOfRestored') : null;
   const canStart = Boolean(status?.ready) && !running && !busy && !reason;
-  const resultUrl = run?.library_song ? apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`) : null;
   const failure = run?.error || error || status?.error || status?.download?.error;
 
   return (
@@ -147,13 +145,10 @@ export const RestoreTool: React.FC<{
         </>
       )}
       result={<>
-        {!running && run?.stage === 'done' && resultUrl && (
-          <div className="grid gap-2">
-            <StemPlayer src={resultUrl} label={`${run.title} · ${page.restored}`} />
-            <SecondaryButton className="justify-self-start" onClick={() => void saveFile(`${run.title} - restored.wav`, { url: resultUrl })}>
-              <Download size={13} />{page.saveWav}
-            </SecondaryButton>
-          </div>
+        {!running && run?.stage === 'done' && run.library_song && (
+          <ToolResult songId={run.library_song} title={`${run.title} · restored`}
+            resultUrl={apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`)}
+            originalUrl={run.song_id === null ? null : apiUrl(`/v1/library/media/${encodeURIComponent(run.song_id)}`)} fileExt="wav" />
         )}
         {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('restoreStopped')}</p>}
       </>}

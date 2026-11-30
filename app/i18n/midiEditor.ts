@@ -3,6 +3,8 @@
  * that open it.
  */
 
+import { toolResultStrings } from './toolResult';
+
 const en = {
   midiEdTitle: 'MIDI editor',
   midiEdTitleOf: 'MIDI editor — {title}',
@@ -15,7 +17,7 @@ const en = {
   midiEdSaveTrackHint: "Keep the edited MIDI as this track's MIDI; the track's audio stays as it is.",
   midiEdSaveNew: 'Save to library',
   midiEdSaveNewHint: "Add the song to the library as a track: its audio played through the editor's sounds, with the MIDI beside it.",
-  midiEdCover: 'To cover',
+  midiEdCover: toolResultStrings.en.songFromNotes,
   midiEdCoverHint: 'Keep the song and open the form in cover mode with it: the score is read from the MIDI.',
   midiEdRendering: 'Rendering the audio…',
   midiEdSavedTrack: 'MIDI saved to “{title}”',
@@ -47,7 +49,7 @@ const ru: MidiEditorStrings = {
   midiEdSaveTrackHint: 'Сохранить исправленный MIDI как MIDI этого трека; звук трека остаётся прежним.',
   midiEdSaveNew: 'Сохранить в медиатеку',
   midiEdSaveNewHint: 'Добавить песню в медиатеку треком: звук, сыгранный инструментами редактора, и MIDI рядом с ним.',
-  midiEdCover: 'В кавер',
+  midiEdCover: toolResultStrings.ru.songFromNotes,
   midiEdCoverHint: 'Сохранить песню и открыть форму в режиме кавера с ней: партитура берётся из MIDI.',
   midiEdRendering: 'Рендер звука…',
   midiEdSavedTrack: 'MIDI сохранён в «{title}»',
@@ -77,7 +79,7 @@ const zh: MidiEditorStrings = {
   midiEdSaveTrackHint: '将编辑后的 MIDI 保存为此曲目的 MIDI；曲目的音频保持不变。',
   midiEdSaveNew: '保存到曲库',
   midiEdSaveNewHint: '将这首歌作为曲目添加到曲库：音频由编辑器的音色演奏，旁边附带 MIDI。',
-  midiEdCover: '转为翻唱',
+  midiEdCover: toolResultStrings.zh.songFromNotes,
   midiEdCoverHint: '保留这首歌，并以翻唱模式打开表单：乐谱从 MIDI 中读取。',
   midiEdRendering: '正在渲染音频…',
   midiEdSavedTrack: 'MIDI 已保存到“{title}”',
@@ -107,7 +109,7 @@ const ja: MidiEditorStrings = {
   midiEdSaveTrackHint: '編集したMIDIをこのトラックのMIDIとして保存します。トラックの音声はそのままです。',
   midiEdSaveNew: 'ライブラリに保存',
   midiEdSaveNewHint: '曲をトラックとしてライブラリに追加します。エディターの音源で演奏した音声と、MIDIが一緒に保存されます。',
-  midiEdCover: 'カバーにする',
+  midiEdCover: toolResultStrings.ja.songFromNotes,
   midiEdCoverHint: '曲を保存し、その曲でカバーモードのフォームを開きます。楽譜はMIDIから読み取られます。',
   midiEdRendering: '音声をレンダリング中…',
   midiEdSavedTrack: 'MIDIを「{title}」に保存しました',
@@ -137,7 +139,7 @@ const ko: MidiEditorStrings = {
   midiEdSaveTrackHint: '편집한 MIDI를 이 트랙의 MIDI로 저장합니다. 트랙의 오디오는 그대로 유지됩니다.',
   midiEdSaveNew: '라이브러리에 저장',
   midiEdSaveNewHint: '곡을 트랙으로 라이브러리에 추가합니다. 편집기의 악기 소리로 연주한 오디오와 MIDI가 함께 저장됩니다.',
-  midiEdCover: '커버로 보내기',
+  midiEdCover: toolResultStrings.ko.songFromNotes,
   midiEdCoverHint: '곡을 저장하고 그 곡으로 커버 모드 양식을 엽니다. 악보는 MIDI에서 읽어 옵니다.',
   midiEdRendering: '오디오 렌더링 중…',
   midiEdSavedTrack: 'MIDI를 “{title}”에 저장했습니다',

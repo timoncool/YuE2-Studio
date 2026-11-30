@@ -1,3 +1,5 @@
+import { toolResultStrings } from './toolResult';
+
 export const pt = {
     create: 'Criar',
     library: 'Biblioteca',
@@ -2643,7 +2645,7 @@ export const pt = {
     midiEdSaveTrackHint: 'Guardar o MIDI editado como o MIDI desta faixa; o áudio da faixa fica como está.',
     midiEdSaveNew: 'Guardar na biblioteca',
     midiEdSaveNewHint: 'Adicionar a música à biblioteca como faixa: o áudio tocado pelos sons do editor, com o MIDI ao lado.',
-    midiEdCover: 'Para versão',
+    midiEdCover: toolResultStrings.pt.songFromNotes,
     midiEdCoverHint: 'Guardar a música e abrir o formulário em modo de versão com ela: a partitura é lida do MIDI.',
     midiEdRendering: 'A gerar o áudio…',
     midiEdSavedTrack: 'MIDI guardado em “{title}”',

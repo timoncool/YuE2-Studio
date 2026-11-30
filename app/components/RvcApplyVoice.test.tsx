@@ -85,7 +85,11 @@ it('keeps explicit RVC backend selection and saves an audio.cpp take from the se
     });
     expect(saved).toHaveBeenCalledOnce();
     expect(host.textContent).toContain('Saved a new take with Spare (audio.cpp).');
-    expect(host.querySelector('audio')?.getAttribute('src')).toContain('/v1/library/media/new-take');
+    const [original, result] = host.querySelectorAll('audio');
+    expect(original?.getAttribute('src')).toContain('/v1/library/media/original');
+    expect(result?.getAttribute('src')).toContain('/v1/library/media/new-take');
+    expect(host.querySelector('audio[controls]')).toBeNull();
+    expect(host.textContent).toContain('Open in library');
   } finally {
     act(() => root.unmount());
     host.remove();

@@ -1,10 +1,12 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FailureNote, failureOf } from '../kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 import { SELF_READ } from '../../services/studioQueries';
-import { Download, Loader2, PencilLine, Piano, Play, Square, Trash2 } from 'lucide-react';
+import { Download, Loader2, Music, PencilLine, Piano, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { saveFile } from '../../services/saveFile';
 import { apiUrl } from '../../services/apiBase';
+import { mapNativeLibrarySong } from '../../services/nativeLibrary';
+import type { NativeLibrarySong } from '../../types';
 import { MidiEditor } from './MidiEditor';
 import { MidiPlayer, type HeardNote } from './MidiPlayer';
 import { WorkProgress } from '../WorkProgress';
@@ -15,6 +17,7 @@ import { ActionReason, ToolCard, ToolState } from '../kit/ToolCard';
 import { FieldLabel } from '../kit/FieldLabel';
 import { ToolModelPicker } from '../ToolModelPicker';
 import { toolsPageStrings } from '../../i18n/toolsPage';
+import { toolResultStrings } from '../../i18n/toolResult';
 import { formatSize } from '../../services/fileSize';
 
 /**
@@ -78,6 +81,9 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [songMidi, setSongMidi] = useState<SongMidi | null>(null);
   const [liveNotes, setLiveNotes] = useState<HeardNote[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [coverError, setCoverError] = useState<Failure | null>(null);
+  const [readingCover, setReadingCover] = useState(false);
+  const coverRequest = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
   const cardRef = useRef<HTMLDivElement | null>(null);
@@ -100,6 +106,11 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   useEffect(() => {
     void loadSongMidi().catch(() => setSongMidi(null));
   }, [loadSongMidi]);
+
+  useEffect(() => {
+    setCoverError(null);
+    return () => coverRequest.current?.abort();
+  }, [songId]);
 
   // the MIDI editor saved this track's MIDI
   useEffect(() => {
@@ -158,6 +169,28 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const remove = async () => {
     const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
     if (response.ok) setSongMidi(null);
+  };
+
+  const makeSongFromNotes = async () => {
+    if (!songId || coverRequest.current) return;
+    const request = new AbortController();
+    coverRequest.current = request;
+    setReadingCover(true);
+    setCoverError(null);
+    try {
+      const response = await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}`), { signal: request.signal });
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      const body: NativeLibrarySong = await response.json();
+      if (!request.signal.aborted) {
+        const song = mapNativeLibrarySong(body);
+        window.dispatchEvent(new CustomEvent('yue:cover-midi', { detail: { song } }));
+      }
+    } catch (reason) {
+      if (!request.signal.aborted) setCoverError(failureOf('songs', reason));
+    } finally {
+      coverRequest.current = null;
+      setReadingCover(false);
+    }
   };
 
   const download = status?.download && !status.download.done ? status.download : null;
@@ -235,12 +268,16 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               </p>
               <MidiPlayer key={`done-${songId}-${songMidi.notes.length}`} notes={songMidi.notes} sourceAudioUrl={audioUrl} live={false} />
               <div className="flex flex-wrap gap-2">
+                <SecondaryButton disabled={readingCover} onClick={() => void makeSongFromNotes()}>
+                  <Music size={13} aria-hidden /> {toolResultStrings[language].songFromNotes}
+                </SecondaryButton>
                 <SecondaryButton onClick={() => setEditing(true)}><PencilLine size={13} /> {tt('midiEdEdit')}</SecondaryButton>
                 <SecondaryButton onClick={() => void saveFile(`${songTitle || 'track'}.mid`, { url: apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/midi/file`) })}>
                   <Download size={13} /> {t('midiSave')}
                 </SecondaryButton>
                 <SecondaryButton onClick={() => setConfirmDelete(true)}><Trash2 size={13} /> {page.midiDelete}</SecondaryButton>
               </div>
+              {coverError && <FailureNote compact failure={coverError} />}
             </div>
           )}
           {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('midiStopped')}</p>}
