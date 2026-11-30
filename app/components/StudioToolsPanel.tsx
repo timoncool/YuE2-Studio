@@ -83,6 +83,7 @@ export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'ed
 export type ToolId = typeof TOOL_IDS[number];
 const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
+const recognitionRuns = new Map<string, number>();
 const rememberedTool = (): ToolId => {
   try {
     const saved = localStorage.getItem(TOOL_KEY);
@@ -279,6 +280,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
   const transcribe = async () => {
     if (!songId) return;
     if (asrWay === 'openrouter' && !asrModel) return;
+    const run = (recognitionRuns.get(songId) ?? 0) + 1;
+    recognitionRuns.set(songId, run);
     setAsrBusy(true);
     setAsrError(null);
     try {
@@ -286,7 +289,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
       const text = asrWay === 'karaoke'
         ? await recogniseLyrics({ songId }, language)
         : await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language);
-      transcripts.set(songId, text);
+      if (recognitionRuns.get(songId) === run) transcripts.set(songId, text);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
       setAsrError(karaokeReason(t, message) ?? message);

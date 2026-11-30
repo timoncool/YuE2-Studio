@@ -120,6 +120,7 @@ import { Toast, ToastType } from './components/Toast';
 import { MicIndicator } from './components/kit/MicIndicator';
 import { engineUpdateTarget } from './i18n/enginePage';
 import { toolResultStrings } from './i18n/toolResult';
+import { failureStrings } from './i18n/failures';
 import { FilesPanel } from './components/FilesPanel';
 import { SearchPage } from './components/SearchPage';
 import { NewsPage } from './components/NewsPage';
@@ -241,6 +242,7 @@ function AppContent() {
   const [rvcSongId, setRvcSongId] = useState<string | null>(null);
   const [stemsSongId, setStemsSongId] = useState<string | null>(null);
   const [toolsTool, setToolsTool] = useState<ToolId | null>(null);
+  const [recogniseReturn, setRecogniseReturn] = useState<{ songId: string; used: boolean } | null>(null);
   // Which of the three situations the studio is in. It starts unknown, and
   // unknown must not look like "nothing is installed": showing the download
   // page for a second on every launch is how a ready studio was made to look
@@ -270,6 +272,7 @@ function AppContent() {
         return;
       }
       const ask = (event as CustomEvent<string | { songId: string; tool: ToolId }>).detail;
+      setRecogniseReturn(target => target?.used ? null : target);
       setStemsSongId(typeof ask === 'string' ? ask : ask.songId);
       const tool = typeof ask === 'string' ? 'stems' : ask.tool;
       setToolsTool(tool);
@@ -333,6 +336,14 @@ function AppContent() {
     try { localStorage.setItem('studio.legacyLibraryOfferSeen', '1'); } catch { /* Private window. */ }
   };
   const [currentView, setCurrentView] = useState<View>('create');
+  useEffect(() => {
+    if (!recogniseReturn) return;
+    if (currentView === 'tools' && !recogniseReturn.used) {
+      setRecogniseReturn({ ...recogniseReturn, used: true });
+    } else if (currentView !== 'tools' && recogniseReturn.used) {
+      setRecogniseReturn(null);
+    }
+  }, [currentView, recogniseReturn]);
 
   // Content State: the library is the service's, read through the query cache
   // The playlist new songs go into, kept between sessions: the project the
@@ -754,6 +765,7 @@ function AppContent() {
         setCurrentView('news');
       } else if (path === '/tools' || path.startsWith('/tools/')) {
         const tool = path.split('/')[2];
+        if (tool) setRecogniseReturn(target => target?.used ? null : target);
         setToolsTool((TOOL_IDS as readonly string[]).includes(tool) ? tool as ToolId : null);
         setCurrentView('tools');
       } else if (path === '/adapters' || path === '/voices') {
@@ -1103,12 +1115,17 @@ function AppContent() {
       const song = mapNativeLibrarySong(await response.json());
       if (lookup !== libraryLookup.current) return 'superseded';
       if (!librarySongsNow()?.some(entry => entry.id === song.id)) {
-        await queryClient.invalidateQueries({ queryKey: ['library', 'songs'], exact: true }, { throwOnError: true });
+        try {
+          await queryClient.invalidateQueries({ queryKey: ['library', 'songs'], exact: true }, { throwOnError: true });
+        } catch (reason) {
+          if (lookup !== libraryLookup.current) return 'superseded';
+          showToast(`${failureStrings[language].songs}: ${reason instanceof Error ? reason.message : String(reason)}`, 'error');
+        }
         if (lookup !== libraryLookup.current) return 'superseded';
       }
       handleShowDetails(song);
       setCurrentView('library');
-      setLibraryReveal({ songId });
+      if (librarySongsNow()?.some(entry => entry.id === song.id)) setLibraryReveal({ songId });
       return 'opened';
     } catch (reason) {
       if (lookup !== libraryLookup.current) return 'superseded';
@@ -1507,8 +1524,7 @@ function AppContent() {
       } else if (event.type === 'yue:use-lyrics') {
         if (typeof detail?.text !== 'string') return;
         if (typeof detail.songId === 'string') {
-          setStemsSongId(detail.songId);
-          setToolsTool('recognise');
+          setRecogniseReturn({ songId: detail.songId, used: false });
         }
         setCreateRequest({ id: Date.now(), kind: 'lyrics', text: detail.text });
       }
@@ -1577,7 +1593,7 @@ function AppContent() {
   const renderContent = (view: typeof currentView = currentView) => {
     switch (view) {
       case 'tools':
-        return <StudioToolsPanel initialSongId={stemsSongId} initialTool={toolsTool}
+        return <StudioToolsPanel initialSongId={recogniseReturn?.songId ?? stemsSongId} initialTool={recogniseReturn ? 'recognise' : toolsTool}
           onGenerateEffect={generations.generate} generationBusy={generations.queueBusy} />;
 
       case 'adapters':

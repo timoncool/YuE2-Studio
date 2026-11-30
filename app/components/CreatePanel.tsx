@@ -1354,8 +1354,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // run again each time it is shown, and must not repeat what they already did.
   const appliedRequest = useRef<number | null>(null);
   const [pendingLyrics, setPendingLyrics] = useState<string | null>(null);
+  const lyricsCapabilityKnown = !nativeEngine || Boolean(native.profile);
   useEffect(() => {
     if (!request || appliedRequest.current === request.id) return;
+    if (request.kind === 'lyrics' && !lyricsCapabilityKnown) return;
     appliedRequest.current = request.id;
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
@@ -1418,7 +1420,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
     // The request uses the form state and actions from the render that received it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request]);
+  }, [request, lyricsCapabilityKnown]);
 
   const clearDraft = () => {
     cancelCoverRead();

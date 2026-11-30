@@ -1637,6 +1637,34 @@ describe('incoming lyrics requests', () => {
     }
   });
 
+  it('waits for the selected native profile before using imported lyrics', async () => {
+    let answerProfiles!: (response: Response) => void;
+    const profiles = new Promise<Response>(resolve => { answerProfiles = resolve; });
+    vi.mocked(fetch).mockImplementation(async url =>
+      url === '/v1/music/native/hotstep/profiles' ? profiles : Response.json({}));
+    localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'existing words' }));
+    const toast = vi.fn();
+    window.addEventListener('yue:toast', toast);
+    try {
+      act(() => root.render(panel({ musicEngine: 'hotstep', request: { id: 1, kind: 'lyrics', text } })));
+      await flush();
+      expect(host.textContent).not.toContain('Replace the lyrics?');
+      expect(toast).not.toHaveBeenCalled();
+
+      await act(async () => answerProfiles(Response.json({
+        engine: 'hotstep', engine_installed: true,
+        profiles: [{ id: 'stable-audio-3-medium', label: 'Stable Audio 3 Medium', recommended: true, ready: true, missing: [] }],
+      })));
+      expect(lyricsField()).toBeNull();
+      expect(host.textContent).not.toContain('Replace the lyrics?');
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ detail: expect.objectContaining({
+        type: 'info', message: expect.stringContaining('The chosen model does not sing words'),
+      }) }));
+    } finally {
+      window.removeEventListener('yue:toast', toast);
+    }
+  });
+
   it.each(['writeLyrics', 'formatLyrics'])('does not apply a late %s response after an import', async action => {
     assistantAvailable = true;
     let answer!: (response: Response) => void;
@@ -1713,6 +1741,24 @@ describe('tool result navigation', () => {
     }
   });
 
+  it('opens the details without revealing a row when refreshing the songs list fails', async () => {
+    const result = song('details-only-track');
+    const reads = vi.fn().mockReturnValueOnce(Response.json([])).mockImplementation(() => new Response(null, { status: 503 }));
+    await openStudio(url => url === '/v1/library/songs' ? reads() : url.endsWith(`/${result.id}`) ? Response.json(result) : undefined);
+    const reveal = vi.fn();
+    window.addEventListener('yue:library-reveal', reveal);
+    try {
+      showSong(result.id);
+      await flush();
+      expect([...host.querySelectorAll('h2')].some(heading => heading.textContent === result.title)).toBe(true);
+      expect(host.textContent).toContain('Could not load the songs: Native library request failed (503)');
+      expect(librarySongsNow()).toEqual([]);
+      expect(reveal).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('yue:library-reveal', reveal);
+    }
+  });
+
   it('ignores an older lookup that answers after the newer song was selected', async () => {
     const older = song('older-track');
     const newer = song('newer-track');
@@ -1740,7 +1786,7 @@ describe('tool result navigation', () => {
     }
   });
 
-  it('keeps the transcript when Create cancels replacement and Tools is shown again', async () => {
+  it('returns to the transcript once after Create cancels replacement, then resumes normal tool selection', async () => {
     const other = song('other-track');
     const source = song('recognised-track');
     const transcript = 'Words from the recognised track';
@@ -1751,9 +1797,11 @@ describe('tool result navigation', () => {
       if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
       if (url === '/v1/lyrics/recognise') return Response.json({ text: transcript });
     });
-    const navigate = () => act(() => { bridgeCommands.get('navigate')!({ view: 'tools' }); });
-    act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: { songId: other.id, tool: 'recognise' } })));
+    const navigate = (view: 'create' | 'tools') => act(() => { bridgeCommands.get('navigate')!({ view }); });
+    const recogniseTool = () => [...host.querySelectorAll('nav button')].find(button => button.textContent?.includes('Recognise text'))!;
+    act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: { songId: other.id, tool: 'stems' } })));
     await flush();
+    click(recogniseTool());
     pickSong('Track', source.title);
     await vi.waitFor(async () => {
       await flush();
@@ -1767,10 +1815,50 @@ describe('tool result navigation', () => {
     expect(host.textContent).toContain('Replace the lyrics?');
     click(buttonNamed('cancel')!);
     expect(field('textarea[data-create-field="lyrics"]')?.value).toBe('existing words');
-    navigate();
+    navigate('tools');
     await flush();
     expect(field('textarea[readonly]')?.value).toBe(transcript);
     expect(fetch).toHaveBeenCalledWith('/v1/lyrics/recognise', expect.objectContaining({ body: JSON.stringify({ song_id: source.id }) }));
+
+    navigate('create');
+    navigate('tools');
+    await flush();
+    expect(host.querySelector('main[aria-label="stemsTitle"]')).not.toBeNull();
+    expect(field('textarea[readonly]')).toBeNull();
+  });
+
+  it('keeps the newer recognition when an older run finishes after its Tools screen unmounts', async () => {
+    const source = song('recognition-race-track');
+    let finishOlder!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { finishOlder = resolve; });
+    const recognise = vi.fn().mockReturnValueOnce(pending).mockReturnValueOnce(Response.json({ text: 'Newer words' }));
+    await openStudio(url => {
+      if (url === '/v1/library/songs') return Response.json([source]);
+      if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
+      if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
+      if (url === '/v1/lyrics/recognise') return recognise();
+    });
+    const openRecognise = async () => {
+      act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: { songId: source.id, tool: 'recognise' } })));
+      await vi.waitFor(async () => {
+        await flush();
+        expect(buttonNamed('Recognise text')?.disabled).toBe(false);
+      });
+    };
+    const leaveTools = () => act(() => { bridgeCommands.get('navigate')!({ view: 'create' }); });
+    await openRecognise();
+    click(buttonNamed('Recognise text')!);
+    leaveTools();
+    await openRecognise();
+    click(buttonNamed('Recognise text')!);
+    await flush();
+    expect(recognise).toHaveBeenCalledTimes(2);
+    expect(field('textarea[readonly]')?.value).toBe('Newer words');
+
+    await act(async () => finishOlder(Response.json({ text: 'Older words' })));
+    leaveTools();
+    await openRecognise();
+    expect(field('textarea[readonly]')?.value).toBe('Newer words');
   });
 });
 
