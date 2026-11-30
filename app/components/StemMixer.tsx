@@ -4,18 +4,7 @@ import { Download, Pause, Play, Repeat, SlidersHorizontal } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import { useI18n } from '../context/I18nContext';
 import { keepContextRunning } from '../services/audioGraph';
-import { clampLoop, clampPan, drifted, freshChannel, heardGain, loopJump, panLabel, volumeDb, type LoopRegion, type StemChannel } from '../services/stemMix';
-
-/**
- * The stems of one song played together: one transport, and per stem mute,
- * solo, volume and pan, with a loop region to audition a section.
- *
- * Each stem is its own audio element feeding a gain and a stereo panner. The
- * transport is the first stem; the others follow it and are put back when
- * they drift more than 30 ms. Looping is done by seeking, so its seam is
- * about a frame of the screen, not a sample: this is for listening, and the
- * stems themselves are untouched by anything set here.
- */
+import { clampLoop, clampPan, freshChannel, heardGain, loopJump, panLabel, volumeDb, type LoopRegion, type StemChannel } from '../services/stemMix';
 
 const clock = (seconds: number): string => {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00.0';
@@ -37,30 +26,39 @@ interface Props {
 
 interface Graph {
   context: AudioContext;
-  nodes: Map<string, { gain: GainNode; pan: StereoPannerNode }>;
+  nodes: Map<string, { gain: GainNode; pan: StereoPannerNode; buffer?: AudioBuffer }>;
   /** Ends the watch that keeps the context running. */
   release: () => void;
 }
+
+interface Playback {
+  sources: AudioBufferSourceNode[];
+  startedAt: number;
+  offset: number;
+}
+
+const playbackPosition = (context: AudioContext, playback: Playback) =>
+  playback.offset + Math.max(0, context.currentTime - playback.startedAt);
 
 const SLIDER = 'h-1 w-20 accent-pink-500';
 const SMALL_BUTTON = 'grid h-6 w-6 place-items-center rounded text-[10px] font-bold transition';
 
 export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDownload, onEdit }) => {
   const { t } = useI18n();
-  const elements = useRef(new Map<string, HTMLAudioElement>());
   const graph = useRef<Graph | null>(null);
+  const playback = useRef<Playback | null>(null);
+  const loading = useRef<AbortController | null>(null);
+  const pausedAt = useRef(0);
   const [channels, setChannels] = useState<Record<string, StemChannel>>(() => Object.fromEntries(stems.map(stem => [stem, freshChannel()])));
   const [transport, setTransport] = useState<'paused' | 'starting' | 'playing'>('paused');
   const [playError, setPlayError] = useState<Failure | null>(null);
-  const attempt = useRef(0);
+  const [stemErrors, setStemErrors] = useState<{ stem: string; failure: Failure }[]>([]);
   const playing = transport === 'playing';
   const [position, setPosition] = useState(0);
   const [length, setLength] = useState(0);
   const [loop, setLoop] = useState<LoopRegion>({ on: false, start: 0, end: 0 });
-  const loopRef = useRef<LoopRegion | null>(null);
-  loopRef.current = clampLoop(loop, length);
-
-  const master = () => elements.current.get(stems[0]);
+  const loopRef = useRef(loop);
+  loopRef.current = loop;
 
   // a stem appearing or going (separated again with other choices) gets a fresh channel
   useEffect(() => {
@@ -68,23 +66,23 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
   }, [stems]);
 
   // the audio graph is built on the first play: browsers keep a context made earlier suspended
-  const ensureGraph = useCallback(() => {
+  const ensureGraph = () => {
     if (graph.current) return graph.current;
     const context = new AudioContext();
-    const release = keepContextRunning(context);
-    const nodes = new Map<string, { gain: GainNode; pan: StereoPannerNode }>();
+    const built: Graph = { context, nodes: new Map(), release: keepContextRunning(context) };
+    graph.current = built;
+    const all = stems.map(stem => channels[stem] ?? freshChannel());
     for (const stem of stems) {
-      const element = elements.current.get(stem);
-      if (!element) continue;
-      const source = context.createMediaElementSource(element);
+      const channel = channels[stem] ?? freshChannel();
       const gain = context.createGain();
       const pan = context.createStereoPanner();
-      source.connect(gain).connect(pan).connect(context.destination);
-      nodes.set(stem, { gain, pan });
+      gain.gain.value = heardGain(channel, all);
+      pan.pan.value = clampPan(channel.pan);
+      gain.connect(pan).connect(context.destination);
+      built.nodes.set(stem, { gain, pan });
     }
-    graph.current = { context, nodes, release };
-    return graph.current;
-  }, [stems]);
+    return built;
+  };
 
   // the graph follows the channel settings
   useEffect(() => {
@@ -98,99 +96,171 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       node.gain.gain.setTargetAtTime(heardGain(channel, all), built.context.currentTime, 0.01);
       node.pan.pan.setTargetAtTime(clampPan(channel.pan), built.context.currentTime, 0.01);
     }
-  }, [channels, stems, playing]);
+  }, [channels, stems]);
 
-  // the transport: follow the first stem, keep the rest with it, and loop
+  const stopSources = useCallback(() => {
+    const current = playback.current;
+    playback.current = null;
+    if (!current) return;
+    for (const source of current.sources) {
+      source.onended = null;
+      source.stop();
+      source.disconnect();
+    }
+  }, []);
+
+  const pauseAt = useCallback((time: number) => {
+    stopSources();
+    pausedAt.current = time;
+    setPosition(time);
+    setTransport('paused');
+  }, [stopSources]);
+
+  const startPlayback = useCallback(function start(built: Graph, offset: number, duration: number) {
+    stopSources();
+    const { context, nodes } = built;
+    const sources: AudioBufferSourceNode[] = [];
+    let longest: AudioBufferSourceNode | undefined;
+    for (const { buffer, gain } of nodes.values()) {
+      if (!buffer) continue;
+      const source = context.createBufferSource();
+      source.buffer = buffer;
+      source.connect(gain);
+      sources.push(source);
+      if (buffer.duration === duration) longest = source;
+    }
+    if (!longest) throw new Error('No decoded stem matches the playback duration');
+
+    const startedAt = context.currentTime + 0.05;
+    const current: Playback = { sources: [], startedAt, offset };
+    playback.current = current;
+    longest.onended = () => {
+      if (playback.current !== current) return;
+      const jump = loopJump(duration, clampLoop(loopRef.current, duration));
+      if (jump === null) pauseAt(duration);
+      else start(built, jump, duration);
+    };
+    for (const source of sources) {
+      source.start(startedAt, offset);
+      current.sources.push(source);
+    }
+    setPosition(offset);
+    setTransport('playing');
+  }, [pauseAt, stopSources]);
+
   useEffect(() => {
     if (!playing) return;
     let frame = 0;
     const tick = () => {
-      const lead = master();
-      if (lead) {
-        const jump = loopJump(lead.currentTime, loopRef.current);
-        if (jump !== null) {
-          for (const element of elements.current.values()) element.currentTime = jump;
-        } else {
-          for (const element of elements.current.values()) {
-            if (element !== lead && drifted(element.currentTime, lead.currentTime)) element.currentTime = lead.currentTime;
-          }
-        }
-        setPosition(lead.currentTime);
-        if (lead.ended) {
-          for (const element of elements.current.values()) element.pause();
-          setTransport('paused');
-        }
-      }
+      const built = graph.current;
+      const current = playback.current;
+      if (!built || !current) return;
+      const time = Math.min(length, playbackPosition(built.context, current));
+      const jump = loopJump(time, clampLoop(loopRef.current, length));
+      if (jump !== null) startPlayback(built, jump, length);
+      else setPosition(time);
       frame = requestAnimationFrame(tick);
     };
     frame = requestAnimationFrame(tick);
     return () => cancelAnimationFrame(frame);
-  }, [playing, stems]);
+  }, [length, playing, startPlayback]);
 
-  // stop everything on the way out
   useEffect(() => () => {
-    attempt.current++;
-    for (const element of elements.current.values()) element.pause();
-    graph.current?.release();
-    void graph.current?.context.close();
-  }, []);
+    loading.current?.abort();
+    loading.current = null;
+    stopSources();
+    const built = graph.current;
+    graph.current = null;
+    if (!built) return;
+    built.nodes.clear();
+    built.release();
+    void built.context.close();
+  }, [stopSources]);
 
   const toggle = async () => {
-    const id = ++attempt.current;
-    const tracks = [...elements.current.entries()];
-    const pauseAll = () => tracks.forEach(([, element]) => element.pause());
-    if (transport !== 'paused') {
-      pauseAll();
+    if (loading.current) {
+      loading.current.abort();
+      loading.current = null;
       setTransport('paused');
       return;
     }
+    if (graph.current && playback.current) {
+      pauseAt(Math.min(length, playbackPosition(graph.current.context, playback.current)));
+      return;
+    }
+
+    const controller = new AbortController();
+    const { signal } = controller;
+    loading.current = controller;
     setPlayError(null);
+    setStemErrors([]);
     setTransport('starting');
     try {
       const built = ensureGraph();
       await built.context.resume();
-      if (id !== attempt.current) return;
-      const time = master()?.currentTime ?? 0;
-      const at = loopJump(time, loopRef.current) ?? time;
-      await Promise.all(tracks.map(async ([stem, element]) => {
+      if (signal.aborted) return;
+      const failures = await Promise.all([...built.nodes].map(async ([stem, node]) => {
+        if (node.buffer) return null;
         try {
-          if (element.error) {
-            const source = new URL(urlFor(stem), document.baseURI);
-            source.searchParams.set('retry', String(id));
-            element.src = source.href;
-            element.load();
-          }
-          element.currentTime = at;
-          await element.play();
+          const response = await fetch(urlFor(stem), { signal });
+          if (!response.ok) throw new Error(`HTTP ${response.status}`);
+          const data = await response.arrayBuffer();
+          if (signal.aborted) return null;
+          const buffer = await built.context.decodeAudioData(data);
+          if (!signal.aborted) node.buffer = buffer;
+          return null;
         } catch (error) {
-          throw new Error(`${label(stem)}: ${error instanceof Error ? error.message : String(error)}`);
+          const reason = error instanceof Error ? error.message : String(error);
+          return { stem, failure: failureOf('playAudio', `${label(stem)}: ${reason}`) };
         }
       }));
-      if (id === attempt.current) setTransport('playing');
+      if (signal.aborted) return;
+      setStemErrors(failures.filter(failure => failure !== null));
+      let duration = 0;
+      for (const { buffer } of built.nodes.values()) {
+        if (buffer) duration = Math.max(duration, buffer.duration);
+      }
+      setLength(duration);
+      if (duration === 0) {
+        pauseAt(0);
+        return;
+      }
+      const time = pausedAt.current < duration ? pausedAt.current : 0;
+      startPlayback(built, loopJump(time, clampLoop(loopRef.current, duration)) ?? time, duration);
     } catch (error) {
-      if (id !== attempt.current) return;
-      pauseAll();
+      if (signal.aborted) return;
+      pauseAt(pausedAt.current);
       setPlayError(failureOf('playAudio', error));
-      setTransport('paused');
+    } finally {
+      if (loading.current === controller) loading.current = null;
     }
   };
 
   const seek = (share: number) => {
-    if (!Number.isFinite(length) || length <= 0) return;
-    const time = share * length;
-    for (const element of elements.current.values()) element.currentTime = time;
-    setPosition(time);
+    if (!Number.isFinite(share) || length <= 0) return;
+    const time = Math.max(0, Math.min(1, share)) * length;
+    if (graph.current && playback.current) {
+      if (time < length) startPlayback(graph.current, time, length);
+      else pauseAt(length);
+    } else {
+      pausedAt.current = time;
+      setPosition(time);
+    }
   };
 
   const update = (stem: string, change: Partial<StemChannel>) =>
     setChannels(current => ({ ...current, [stem]: { ...(current[stem] ?? freshChannel()), ...change } }));
 
-  const shownLoop = loopRef.current;
+  const shownLoop = clampLoop(loop, length);
   const transportLabel = t(transport === 'starting' ? 'cancel' : playing ? 'stemMixPause' : 'stemMixPlay');
 
   return (
     <div className="space-y-2" data-testid="stem-mixer">
       {playError && <FailureNote compact failure={playError} onClose={() => setPlayError(null)} />}
+      {stemErrors.map(({ stem, failure }) => (
+        <FailureNote key={stem} compact failure={failure} hint={label(stem)}
+          onClose={() => setStemErrors(current => current.filter(error => error.stem !== stem))} />
+      ))}
       {transport === 'starting' && <p role="status" className="text-sm">{t('starting')}</p>}
       <div className="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-white/10">
         <button
@@ -262,15 +332,6 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
             <button type="button" onClick={() => onDownload(stem)} className="shrink-0 text-zinc-400 hover:text-pink-500" title={t('stemMixSave')} aria-label={`${t('stemMixSave')}: ${label(stem)}`}>
               <Download size={15} />
             </button>
-            <audio
-              ref={element => { if (element) elements.current.set(stem, element); else elements.current.delete(stem); }}
-              src={urlFor(stem)}
-              // the desktop window is on another origin than the service: without CORS, Web Audio hears silence
-              crossOrigin="anonymous"
-              preload="auto"
-              onLoadedMetadata={event => { if (stem === stems[0]) setLength(event.currentTarget.duration); }}
-              className="hidden"
-            />
           </div>
         );
       })}
