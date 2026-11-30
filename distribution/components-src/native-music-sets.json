@@ -316,12 +316,12 @@
    {
     "id": "balanced-mxfp4",
     "label": {
-     "en": "Balanced · MXFP4 for RTX 50",
-     "ru": "Сбалансированная · MXFP4 для RTX 50",
-     "zh": "均衡 · 适用于 RTX 50 的 MXFP4",
-     "ja": "バランス · RTX 50 向け MXFP4",
-     "ko": "균형 · RTX 50용 MXFP4",
-     "pt": "Equilibrada · MXFP4 para RTX 50"
+     "en": "Balanced · for RTX 50",
+     "ru": "Сбалансированная · для RTX 50",
+     "zh": "均衡 · 适用于 RTX 50",
+     "ja": "バランス · RTX 50 向け",
+     "ko": "균형 · RTX 50용",
+     "pt": "Equilibrada · para RTX 50"
     },
     "vram_gb": 8.0,
     "requires": [],
@@ -355,12 +355,12 @@
    {
     "id": "quality-mxfp4",
     "label": {
-     "en": "Best · MXFP4 for RTX 50",
-     "ru": "Максимальная · MXFP4 для RTX 50",
-     "zh": "最佳 · 适用于 RTX 50 的 MXFP4",
-     "ja": "最高 · RTX 50 向け MXFP4",
-     "ko": "최고 · RTX 50용 MXFP4",
-     "pt": "Máxima · MXFP4 para RTX 50"
+     "en": "Best · for RTX 50",
+     "ru": "Максимальная · для RTX 50",
+     "zh": "最佳 · 适用于 RTX 50",
+     "ja": "最高 · RTX 50 向け",
+     "ko": "최고 · RTX 50용",
+     "pt": "Máxima · para RTX 50"
     },
     "vram_gb": 13.0,
     "requires": [],
@@ -477,12 +477,12 @@
    {
     "id": "quality-lm-nvfp4",
     "label": {
-     "en": "Best · NVFP4 language model for RTX 50",
-     "ru": "Максимальная · языковая модель NVFP4 для RTX 50",
-     "zh": "最佳 · 适用于 RTX 50 的 NVFP4 语言模型",
-     "ja": "最高 · RTX 50 向け NVFP4 言語モデル",
-     "ko": "최고 · RTX 50용 NVFP4 언어 모델",
-     "pt": "Máxima · modelo de linguagem NVFP4 para RTX 50"
+     "en": "Best · for RTX 50",
+     "ru": "Максимальная · для RTX 50",
+     "zh": "最佳 · 适用于 RTX 50",
+     "ja": "最高 · RTX 50 向け",
+     "ko": "최고 · RTX 50용",
+     "pt": "Máxima · para RTX 50"
     },
     "vram_gb": 11.5,
     "requires": [
@@ -500,12 +500,12 @@
    {
     "id": "quality-nvfp4",
     "label": {
-     "en": "NVFP4 for RTX 50",
-     "ru": "NVFP4 для RTX 50",
-     "zh": "适用于 RTX 50 的 NVFP4",
-     "ja": "RTX 50 向け NVFP4",
-     "ko": "RTX 50용 NVFP4",
-     "pt": "NVFP4 para RTX 50"
+     "en": "Balanced · for RTX 50",
+     "ru": "Сбалансированная · для RTX 50",
+     "zh": "均衡 · 适用于 RTX 50",
+     "ja": "バランス · RTX 50 向け",
+     "ko": "균형 · RTX 50용",
+     "pt": "Equilibrada · para RTX 50"
     },
     "vram_gb": 9.5,
     "requires": [

@@ -5,6 +5,7 @@ import { useI18n } from '../context/I18nContext';
 import { changeCoverLook, type CoverLook, readJson, useCoverLook, useOpenRouterSettings } from '../services/studioQueries';
 import { COVER_PATTERNS, patternArt } from '../services/coverArt';
 import type { CommonsPhoto } from './CoverPicker';
+import { CoverModelChoice } from './ProviderSettings';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 
@@ -292,6 +293,7 @@ export const CoverTemplateSettings: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-3 rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+      <CoverModelChoice cloudReady={openRouter?.configured === true} />
       <div>
         <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverLookTitle')}</span>
         <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookHint')}</span>

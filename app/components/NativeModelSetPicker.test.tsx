@@ -1,12 +1,46 @@
 import { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
+import nativeMusicSets from '../../distribution/components-src/native-music-sets.json';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 vi.mock('../services/studioQueries', () => ({ useStudioConnection: () => ({ offline: false, failedPolls: 0 }) }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+it('gives each native model set a unique label within its engine and language', () => {
+  for (const [engine, profiles] of Object.entries(nativeMusicSets.sets)) {
+    const seen = new Map<string, string>();
+    for (const profile of profiles) {
+      for (const [language, label] of Object.entries(profile.label)) {
+        const key = `${language}:${label}`;
+        expect(seen.get(key), `${engine}/${profile.id} repeats the ${language} label "${label}"`).toBeUndefined();
+        seen.set(key, profile.id);
+      }
+    }
+  }
+});
+
+it('shows the CUDA 13 driver requirement only on sets that need it', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const base = { label: 'Test set', total_bytes: 1, ready: true, missing: [] };
+  const profiles = [
+    { ...base, id: 'explicit', requires: ['cuda13'] },
+    { ...base, id: 'minimax', requires_cuda13: true },
+    { ...base, id: 'regular', requires: [] },
+    { ...base, id: 'unspecified' },
+  ];
+  try {
+    await act(async () => root.render(<NativeModelSetPicker engine="minimaxmusic-cpp" name="MiniMax" engineInstalled
+      profiles={profiles} onSelect={vi.fn()} onChanged={vi.fn()} />));
+    const rows = [...host.querySelectorAll('label')];
+    expect(rows.map(row => row.textContent?.includes('Needs an NVIDIA driver with CUDA 13.'))).toEqual([true, true, false, false]);
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
 
 it.each([
   { network: false, parent: true },

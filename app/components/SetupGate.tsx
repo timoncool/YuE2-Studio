@@ -4,6 +4,7 @@ import { openRouterSettingsChanged, SELF_READ, useStudioConnection } from '../se
 import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
+import { settingsTails } from '../i18n/settingsTails';
 import { trainingAssetLabel } from '../i18n/trainingAssets';
 import { poll } from '../services/poll';
 import { DevicePicker, type Device } from './DevicePicker';
@@ -16,6 +17,8 @@ import { KaraokeExtras } from './KaraokeSettings';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
+import { SecondaryButton } from './kit/Buttons';
+import { Disclosure } from './kit/Disclosure';
 import { Select } from './kit/Select';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -1013,6 +1016,64 @@ export const SetupGate: React.FC<{
     await refresh().catch(() => undefined);
   };
 
+  const roleChoices = (
+    <>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('pickOneQuantHint')}</p>
+      {groups.map((group) => {
+        const selectedId = choice[group.kind] || '';
+        const isInstalled = selectedId ? installedIds.includes(selectedId) : false;
+        return (
+          <div key={group.kind} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
+            <label className="min-w-0">
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind)}</span>
+              <Select<string>
+                label={componentKindLabel(group.kind)}
+                value={selectedId}
+                onChange={(id) => {
+                  if (id === selectedId) return;
+                  choiceEdited.current = true;
+                  setError(null);
+                  setChoice((current) => ({ ...current, [group.kind]: id }));
+                }}
+                disabled={savingSelection || active?.status === 'downloading'}
+                options={[
+                  { value: '', label: group.optional ? t(group.kind === 'vae-decoder' ? 'ownDecoder' : 'noTranscriber') : t('chooseComponent') },
+                  ...group.components.map((component) => ({
+                    value: component.id,
+                    label: `${componentPrecision(component)} — ${bytes(component.bytes)}${installedIds.includes(component.id) ? ` · ${t('installed')}` : ''}`,
+                  })),
+                ]}
+              />
+            </label>
+            <div className="mb-2 flex shrink-0 items-center gap-2">
+              {(selectedId || !group.optional) && (
+                <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${isInstalled ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}>
+                  {isInstalled
+                    ? selectedId && status?.taken_from?.[selectedId]
+                      ? t('takenFrom').replace('{app}', programName(status.taken_from[selectedId].app))
+                      : t('installed')
+                    : t('missingBadge')}
+                </span>
+              )}
+              {isInstalled && (
+                <button
+                  type="button"
+                  onClick={() => void removeComponents([selectedId])}
+                  disabled={active?.status === 'downloading'}
+                  title={t('removeDownloaded')}
+                  className="inline-flex items-center rounded-lg border border-zinc-300 p-1 text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"
+                >
+                  <Trash2 size={13} />
+                </button>
+              )}
+            </div>
+          </div>
+        );
+      })}
+      {!chosenIds && <Notice variant="plain" text={t('incompleteSet')} />}
+    </>
+  );
+
   return (
     <div className="flex h-full w-full justify-center overflow-y-auto bg-white px-5 py-10 dark:bg-suno">
       <fieldset disabled={offline} className={`w-full min-w-0 max-w-2xl ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
@@ -1170,68 +1231,83 @@ export const SetupGate: React.FC<{
               </div>
             )}
 
-            <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('pickOneQuantHint')}</p>
-            {groups.map((group) => {
-              const selectedId = choice[group.kind] || '';
-              const isInstalled = selectedId ? installedIds.includes(selectedId) : false;
-              return (
-                <div key={group.kind} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
-                  <label className="min-w-0">
-                    <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind)}</span>
-                    <Select<string>
-                      label={componentKindLabel(group.kind)}
-                      value={selectedId}
-                      onChange={(id) => {
-                        if (id === selectedId) return;
-                        choiceEdited.current = true;
-                        setError(null);
-                        setChoice((current) => ({ ...current, [group.kind]: id }));
-                      }}
-                      disabled={savingSelection || active?.status === 'downloading'}
-                      options={[
-                        { value: '', label: group.optional ? t(group.kind === 'vae-decoder' ? 'ownDecoder' : 'noTranscriber') : t('chooseComponent') },
-                        ...group.components.map((component) => ({
-                          value: component.id,
-                          label: `${componentPrecision(component)} — ${bytes(component.bytes)}${installedIds.includes(component.id) ? ` · ${t('installed')}` : ''}`,
-                        })),
-                      ]}
-                    />
-                  </label>
-                  <div className="mb-2 flex shrink-0 items-center gap-2">
-                    {(selectedId || !group.optional) && (
-                      <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold ${isInstalled ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}>
-                        {isInstalled
-                          ? selectedId && status?.taken_from?.[selectedId]
-                            ? t('takenFrom').replace('{app}', programName(status.taken_from[selectedId].app))
-                            : t('installed')
-                          : t('missingBadge')}
-                      </span>
-                    )}
-                    {isInstalled && (
-                      <button
-                        type="button"
-                        onClick={() => void removeComponents([selectedId])}
-                        disabled={active?.status === 'downloading'}
-                        title={t('removeDownloaded')}
-                        className="inline-flex items-center rounded-lg border border-zinc-300 p-1 text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"
-                      >
-                        <Trash2 size={13} />
-                      </button>
-                    )}
-                  </div>
+            {settings ? (
+              <Disclosure title={settingsTails[language].ownSet}>
+                <div className="space-y-3">
+                  {roleChoices}
+                  <ModelPreset
+                    inUse={status?.preset === 'ruach'}
+                    disabled={active?.status === 'downloading'}
+                    onDone={() => void refresh().catch(() => undefined)}
+                  />
+                  <OwnModelPanel />
                 </div>
-              );
-            })}
-            {!chosenIds && <Notice variant="plain" text={t('incompleteSet')} />}
-            {mode === 'settings' && (
-              <ModelPreset
-                inUse={status?.preset === 'ruach'}
-                disabled={active?.status === 'downloading'}
-                onDone={() => void refresh().catch(() => undefined)}
-              />
-            )}
-            {mode === 'settings' && <OwnModelPanel />}
-            <ModelStorageCard />
+              </Disclosure>
+            ) : roleChoices}
+            <section aria-label={settingsTails[language].storage} className="flex flex-col gap-3 rounded-lg border border-zinc-200 p-3 dark:border-white/10 [&>section]:m-0 [&>section]:border-0 [&>section]:p-0">
+              <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{settingsTails[language].storage}</h3>
+              <ModelStorageCard />
+              {status?.data_directory && (
+                <div>
+                  <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{t('dataFolder')}</p>
+                  <p className="mt-1 break-all font-mono text-[11px] text-zinc-600 dark:text-zinc-300">{status.data_directory}</p>
+                  {status.portable && <p className="mt-1 text-[11px] leading-4 text-emerald-600 dark:text-emerald-300">{t('portableFolder')}</p>}
+                  <SecondaryButton
+                    className="mt-2"
+                    onClick={() => void fetch('/v1/open-data-directory', { method: 'POST' })}
+                  >
+                    <FolderOpen size={13} />
+                    {t('openFolder')}
+                  </SecondaryButton>
+                  {/* Anyone who has run yue2.cpp by hand already has these files.
+                      Downloading ten gigabytes again to get them is a waste of a
+                      line and a disk. */}
+                  <SecondaryButton
+                    className="ml-2 mt-2"
+                    disabled={adopting}
+                    aria-busy={adopting}
+                    onClick={() => {
+                      setAdopting(true);
+                      setAdoptNote(null);
+                      setAdoptRefused([]);
+                      void fetch('/setup/adopt', { method: 'POST' })
+                        .then(async (response) => (response.ok ? response.json() : Promise.reject(new Error(await errorMessage(response)))))
+                        .then(async (body: { picked?: boolean; adopted?: string[]; verified_optional?: number; copied?: { id: string; bytes: number }[]; refused?: AdoptRefusal[] } | null) => {
+                          if (!body?.picked) return;
+                          setLibraryRevision((revision) => revision + 1);
+                          setAdoptRefused(body.refused ?? []);
+                          const next = await refresh();
+                          const wanted = chosenIds ?? chosenValues;
+                          const missing = (catalog?.components ?? []).filter((component) => wanted.includes(component.id) && !next.installed_components.includes(component.id));
+                          const copiedBytes = (body.copied ?? []).reduce((sum, file) => sum + file.bytes, 0);
+                          setAdoptNote([
+                            t('adoptTaken').replace('{count}', String(body.adopted?.length ?? 0)),
+                            body.verified_optional ? t('adoptVerifiedOptional').replace('{count}', String(body.verified_optional)) : '',
+                            copiedBytes > 0 ? t('adoptCopied').replace('{size}', bytes(copiedBytes)) : '',
+                            missing.length > 0 ? t('adoptMissing').replace('{files}', missing.map((component) => `${component.filename} (${bytes(component.bytes)})`).join(', ')) : '',
+                          ].filter(Boolean).join(' '));
+                        })
+                        .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason), 'modelsAdopt'))
+                        .finally(() => setAdopting(false));
+                    }}
+                  >
+                    {adopting ? <Loader2 size={13} className="animate-spin" /> : <FolderDown size={13} />}
+                    {t(adopting ? 'checkingExistingModels' : 'useExistingModels')}
+                  </SecondaryButton>
+                  {adoptNote && <p role="status" className="mt-2 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">{adoptNote}</p>}
+                  {adoptRefused.map((refusal) => (
+                    <div key={refusal.file} className="mt-1 break-all"><Notice variant="plain" text={<><span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
+                        ? t('adoptRefusedSize')
+                            .replace('{size}', (refusal.size ?? 0).toLocaleString())
+                            .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
+                            .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
+                        : refusal.kind === 'copy'
+                          ? t('adoptRefusedCopy').replace('{error}', refusal.error ?? '')
+                          : t('adoptRefusedUnknown')}</>} /></div>
+                  ))}
+                </div>
+              )}
+            </section>
             <ManualDownloads
               files={missing.flatMap((id) => catalog?.components.find((component) => component.id === id) ?? [])}
               folder={status?.model_root}
@@ -1244,70 +1320,6 @@ export const SetupGate: React.FC<{
                   <p key={id} className="font-mono">
                     {taken.file} — {t('takenFrom').replace('{app}', programName(taken.app))}
                   </p>
-                ))}
-              </div>
-            )}
-            {/* Where the weights actually are. People asked for this after
-                hunting through their profile folder for ten gigabytes. */}
-            {status?.data_directory && (
-              <div className="mt-2 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
-                <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{t('dataFolder')}</p>
-                <p className="mt-1 break-all font-mono text-[11px] text-zinc-600 dark:text-zinc-300">{status.data_directory}</p>
-                {status.portable && <p className="mt-1 text-[11px] leading-4 text-emerald-600 dark:text-emerald-300">{t('portableFolder')}</p>}
-                <button
-                  type="button"
-                  onClick={() => void fetch('/v1/open-data-directory', { method: 'POST' })}
-                  className="mt-2 inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
-                >
-                  <FolderOpen size={13} />
-                  {t('openFolder')}
-                </button>
-                {/* Anyone who has run yue2.cpp by hand already has these files.
-                    Downloading ten gigabytes again to get them is a waste of a
-                    line and a disk. */}
-                <button
-                  type="button"
-                  disabled={adopting}
-                  aria-busy={adopting}
-                  onClick={() => {
-                    setAdopting(true);
-                    setAdoptNote(null);
-                    setAdoptRefused([]);
-                    void fetch('/setup/adopt', { method: 'POST' })
-                      .then(async (response) => (response.ok ? response.json() : Promise.reject(new Error(await errorMessage(response)))))
-                      .then(async (body: { picked?: boolean; adopted?: string[]; verified_optional?: number; copied?: { id: string; bytes: number }[]; refused?: AdoptRefusal[] } | null) => {
-                        if (!body?.picked) return;
-                        setLibraryRevision((revision) => revision + 1);
-                        setAdoptRefused(body.refused ?? []);
-                        const next = await refresh();
-                        const wanted = chosenIds ?? chosenValues;
-                        const missing = (catalog?.components ?? []).filter((component) => wanted.includes(component.id) && !next.installed_components.includes(component.id));
-                        const copiedBytes = (body.copied ?? []).reduce((sum, file) => sum + file.bytes, 0);
-                        setAdoptNote([
-                          t('adoptTaken').replace('{count}', String(body.adopted?.length ?? 0)),
-                          body.verified_optional ? t('adoptVerifiedOptional').replace('{count}', String(body.verified_optional)) : '',
-                          copiedBytes > 0 ? t('adoptCopied').replace('{size}', bytes(copiedBytes)) : '',
-                          missing.length > 0 ? t('adoptMissing').replace('{files}', missing.map((component) => `${component.filename} (${bytes(component.bytes)})`).join(', ')) : '',
-                        ].filter(Boolean).join(' '));
-                      })
-                      .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason), 'modelsAdopt'))
-                      .finally(() => setAdopting(false));
-                  }}
-                  className="ml-2 mt-2 inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
-                >
-                  {adopting ? <Loader2 size={13} className="animate-spin" /> : <FolderDown size={13} />}
-                  {t(adopting ? 'checkingExistingModels' : 'useExistingModels')}
-                </button>
-                {adoptNote && <p role="status" className="mt-2 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">{adoptNote}</p>}
-                {adoptRefused.map((refusal) => (
-                  <div key={refusal.file} className="mt-1 break-all"><Notice variant="plain" text={<><span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
-                      ? t('adoptRefusedSize')
-                          .replace('{size}', (refusal.size ?? 0).toLocaleString())
-                          .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
-                          .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
-                      : refusal.kind === 'copy'
-                        ? t('adoptRefusedCopy').replace('{error}', refusal.error ?? '')
-                        : t('adoptRefusedUnknown')}</>} /></div>
                 ))}
               </div>
             )}

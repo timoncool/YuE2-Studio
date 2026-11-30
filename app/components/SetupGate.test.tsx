@@ -20,8 +20,7 @@ vi.mock('../services/studioQueries', async importOriginal => ({
 }));
 vi.mock('./EngineSettings', () => ({ EngineSettings: () => null }));
 vi.mock('./ModelPreset', () => ({ ModelPreset: () => null }));
-vi.mock('./ModelStorageCard', () => ({ ModelStorageCard: () => null }));
-vi.mock('./OwnModelPanel', () => ({ OwnModelPanel: () => null }));
+vi.mock('./OwnModelPanel', () => ({ OwnModelPanel: () => <div data-testid="own-model-panel" /> }));
 vi.mock('./AssistantSettings', () => ({ AssistantExtras: () => null }));
 vi.mock('./KaraokeSettings', () => ({ KaraokeExtras: () => null }));
 vi.mock('./HubTelemetryPreview', () => ({ HubTelemetryPreview: () => null }));
@@ -300,8 +299,21 @@ describe('saving a model set from Settings', () => {
         active: null,
         installed_components: installed ? [...previous, next[0]] : previous,
         selected_component_ids: selected ? previous : [],
+        data_directory: '/studio-data',
       });
       if (url === '/setup/catalog') return response(catalog);
+      if (url === '/v1/storage') return response({
+        storage: { directory: '/studio-models', chosen: null, free_bytes: 1000, total_bytes: 2000, used_bytes: 100 },
+      });
+      if (url === '/v1/capabilities') return response({
+        engines: [{ id: 'cover-engine', display_name: 'Test cover engine', capabilities: ['cover_art'], execution_mode: 'local', installed: true }],
+      });
+      if (url === '/v1/configuration') return response({
+        selections: [{ capability: 'cover_art', mode: 'local', local_engine: 'cover-engine', cloud_model: null }],
+      });
+      if (url === '/v1/openrouter/settings') return response({ configured: false, source: null });
+      if (url === '/v1/network/proxy') return response({ mode: 'system', kind: 'http', address: null, huggingface_mirror: false });
+      if (url === '/v1/covers/look') return response({ photo: false, pattern: 'waves', unique: false, keep: false });
       if (url === '/v1/components/updates') return response({ mode: 'notify', updates: [] });
       if (url === '/setup/select') return save();
       if (url === '/v1/music/audio-cpp/models' || url === '/v1/music/native/hotstep/profiles') return response({ engine_installed: false, models: [] });
@@ -330,6 +342,8 @@ describe('saving a model set from Settings', () => {
   const mutations = () => calls.filter(({ url }) => url === '/setup/select' || url === '/setup/download');
   // ready sets are chosen in the YuE2 card now; Done saves a hand-picked quantisation per role
   async function chooseNextBackbone() {
+    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent?.includes('Own set by roles'));
+    if (!summary?.closest('details')?.open) await act(async () => summary!.click());
     const role = [...host.querySelectorAll<HTMLInputElement>('input[role="combobox"]')].find(field => field.value.startsWith('Q8_0'))!;
     await act(async () => role.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>(`[role="listbox"][aria-label="${role.getAttribute('aria-label')}"] [role="option"]`)]
@@ -341,6 +355,33 @@ describe('saving a model set from Settings', () => {
     expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
     expect(host.querySelector('section[aria-label="Models and engines"]')).not.toBeNull();
     expect([...host.querySelectorAll('summary')].some(summary => summary.textContent?.includes('updateSettingsEntry'))).toBe(false);
+  });
+
+  it('folds the own set by default and groups both folders under Storage', async () => {
+    await mountSettings();
+    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent === 'Own set by roles: quants, Ruach, your own model');
+    const disclosure = summary?.closest('details');
+    expect(disclosure?.open).toBe(false);
+    expect(disclosure?.querySelector('[data-testid="own-model-panel"]')).not.toBeNull();
+    expect(disclosure?.querySelector('input[role="combobox"]')).not.toBeNull();
+
+    const storageSections = host.querySelectorAll('section[aria-label="Storage"]');
+    expect(storageSections).toHaveLength(1);
+    const storage = storageSections[0];
+    expect(storage.querySelector('[data-testid="model-storage"]')?.textContent).toContain('/studio-models');
+    expect(storage.querySelector('[data-testid="model-storage"]')?.nextElementSibling?.textContent).toContain('/studio-data');
+  });
+
+  it('shows the cover model chooser on Covers and not on Cloud and network', async () => {
+    await mountSettings({ initialTarget: 'covers' });
+    expect([...host.querySelectorAll('h4')].some(heading => heading.textContent?.includes('What draws the covers'))).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="coverArt"]')?.value).toBe('Test cover engine');
+
+    await press('Cloud and network');
+    expect(host.textContent).not.toContain('What draws the covers');
+    expect(host.querySelector('input[aria-label="coverArt"]')).toBeNull();
+    expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    expect(calls.filter(({ url }) => url === '/v1/configuration')).toHaveLength(1);
   });
 
   it('returns to the requested page after a manual tab change and retains model edits', async () => {

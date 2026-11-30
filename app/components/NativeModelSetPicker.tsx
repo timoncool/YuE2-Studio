@@ -3,6 +3,7 @@ import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { CheckCircle2, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
+import { settingsTails } from '../i18n/settingsTails';
 import { apiUrl } from '../services/apiBase';
 import { poll } from '../services/poll';
 import { useStudioConnection } from '../services/studioQueries';
@@ -11,6 +12,7 @@ import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 
 type Engine = 'acestep-cpp' | 'minimaxmusic-cpp' | 'yue2-cpp';
+type PickerProfile = NativeProfile & { requires?: string[]; requires_cuda13?: boolean };
 /** YuE2's own setup download: one job, the set's files by component id. */
 type SetupJob = { profile_id: string | null; status: 'downloading' | 'completed' | 'cancelled' | 'failed'; downloaded_bytes: number; total_bytes: number; error?: string | null };
 type Runtime = { supported: boolean; installed?: boolean; bytes?: number; download?: SetDownload | null };
@@ -31,7 +33,7 @@ async function answer(response: Response): Promise<Record<string, unknown>> {
 export function NativeModelSetPicker({ engine, name, profiles, selected, engineInstalled, onSelect, onChanged, onReady, onRemove, partial, onDiscardPartial, connectionShownByParent = false }: {
   engine: Engine;
   name: string;
-  profiles: NativeProfile[];
+  profiles: PickerProfile[];
   /** Where the owner of the sets can delete them: a downloaded set, and the files of one left half-way. */
   onRemove?: (id: string) => void;
   partial?: (id: string) => boolean;
@@ -246,6 +248,9 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
             <span className="min-w-0 flex-1">
               <span className="font-medium">{label(profile)}</span>
               {profile.vram_gb ? <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">{text.fromVram(new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(profile.vram_gb))}</span> : null}
+              {(profile.requires?.includes('cuda13') || profile.requires_cuda13) && (
+                <span className="block text-xs text-zinc-500 dark:text-zinc-400">{settingsTails[language].needsCuda13}</span>
+              )}
             </span>
             {profile.recommended && <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">{text.recommended}</span>}
             {!profile.ready && partial?.(profile.id) && <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-300">{text.partial}</span>}
