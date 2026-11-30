@@ -1569,8 +1569,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   // Create lives in a React Activity: a failure read while it was hidden unfolds its card when it is shown again
+  const unfoldedFor = useRef<typeof fileProblem>(null);
   useEffect(() => {
-    if (fileProblem) window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: fileProblem.field === 'prompt' ? 'style' : 'score' }));
+    if (!fileProblem || unfoldedFor.current === fileProblem) return;
+    unfoldedFor.current = fileProblem;
+    window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: fileProblem.field === 'prompt' ? 'style' : 'score' }));
   }, [fileProblem]);
 
   const insertTag = (tag: string) => {

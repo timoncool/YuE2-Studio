@@ -62,6 +62,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   const [state, setState] = useState<UpdateAnswer | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [starting, setStarting] = useState(false);
+  const [reloading, setReloading] = useState(false);
   const load = useCallback(() => readUpdatePlan().then((next) => {
     setState(next);
     setError(null);
@@ -144,7 +145,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
         <FailureNote
           failure={error}
           onClose={plan ? () => setError(null) : undefined}
-          action={!plan ? { label: errorNoteStrings[language].retry, run: () => { void load(); } } : undefined}
+          action={!plan ? { label: errorNoteStrings[language].retry, disabled: reloading, run: () => { setReloading(true); void load().finally(() => setReloading(false)); } } : undefined}
         />
       )}
       {job?.status === 'failed' && (

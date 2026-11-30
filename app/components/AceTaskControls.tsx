@@ -199,7 +199,7 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
         onChange={pick => onChange({ ...value, reference: pick?.songId ?? '' })} titleFor={recordingTitle} />
     </div>
-    {baseOnly(task) && value.source && tracks.length === 0 && <Notice variant="plain" role="status" text={tt('aceTrackRequired')} />}
+    <div role="status">{baseOnly(task) && value.source && tracks.length === 0 && <Notice variant="plain" role={null} text={tt('aceTrackRequired')} />}</div>
     {invalid && !(baseOnly(task) && tracks.length === 0) && <FieldError>{own.invalid}</FieldError>}
   </div>)}</>;
 }
