@@ -79,6 +79,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
   const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string }) | null>(null);
+  const songMidiRequest = useRef<AbortController | null>(null);
   const [liveNotes, setLiveNotes] = useState<HeardNote[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<Failure | null>(null);
@@ -98,14 +99,24 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const chosenSize = status?.sizes.find(entry => entry.id === chosen);
 
   const loadSongMidi = useCallback(async () => {
+    songMidiRequest.current?.abort();
     if (!songId) return setSongMidi(null);
-    const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`);
-    const midi: SongMidi | null = response.ok ? await response.json() : null;
-    setSongMidi(midi && { ...midi, songId });
+    const request = new AbortController();
+    songMidiRequest.current = request;
+    try {
+      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { signal: request.signal });
+      const midi: SongMidi | null = response.ok ? await response.json() : null;
+      if (!request.signal.aborted) setSongMidi(midi && { ...midi, songId });
+    } catch {
+      if (!request.signal.aborted) setSongMidi(null);
+    } finally {
+      if (songMidiRequest.current === request) songMidiRequest.current = null;
+    }
   }, [songId]);
 
   useEffect(() => {
-    void loadSongMidi().catch(() => setSongMidi(null));
+    void loadSongMidi();
+    return () => songMidiRequest.current?.abort();
   }, [loadSongMidi]);
 
   useEffect(() => {
@@ -116,7 +127,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   // the MIDI editor saved this track's MIDI
   useEffect(() => {
     const changed = (event: Event) => {
-      if ((event as CustomEvent<{ songId: string }>).detail?.songId === songId) void loadSongMidi().catch(() => setSongMidi(null));
+      if ((event as CustomEvent<{ songId: string }>).detail?.songId === songId) void loadSongMidi();
     };
     window.addEventListener('yue:midi-changed', changed);
     return () => window.removeEventListener('yue:midi-changed', changed);

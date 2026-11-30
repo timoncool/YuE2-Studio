@@ -225,3 +225,51 @@ it('makes a song only from MIDI loaded for the selected track', async () => {
     vi.unstubAllGlobals();
   }
 });
+
+it('keeps the selected track’s MIDI when a previous track responds late', async () => {
+  const midi = { file: 'notes.mid', size: null, instruments: ['piano'] };
+  const firstNote = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
+  const secondNote = { ...firstNote, pitch: 64 };
+  let finishFirstMidi!: (response: Response) => void;
+  const firstMidi = new Promise<Response>(resolve => { finishFirstMidi = resolve; });
+  const fetchStudio = vi.fn(async (url: string, _request?: RequestInit) => {
+    if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
+    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/library/songs/first/midi') return firstMidi;
+    if (url === '/v1/library/songs/second/midi') return Response.json({ ...midi, notes: [firstNote, secondNote] });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStudio);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('language', 'en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const showTrack = (songId: string, songTitle: string) => act(async () => {
+    root.render(<QueryClientProvider client={query}><I18nProvider>
+      <MidiTool songId={songId} songTitle={songTitle} />
+    </I18nProvider></QueryClientProvider>);
+  });
+  const makeSong = () => [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Song from notes');
+  try {
+    await showTrack('first', 'First track');
+    const firstRequest = fetchStudio.mock.calls.find(([url]) => url === '/v1/library/songs/first/midi');
+    expect(firstRequest).toBeDefined();
+
+    await showTrack('second', 'Second track');
+    expect(host.textContent).toContain('2 notes');
+    expect(makeSong()?.disabled).toBe(false);
+
+    await act(async () => finishFirstMidi(Response.json({ ...midi, notes: [firstNote] })));
+    expect(host.textContent).toContain('2 notes');
+    expect(makeSong()?.disabled).toBe(false);
+    expect(firstRequest?.[1]?.signal?.aborted).toBe(true);
+  } finally {
+    act(() => root.unmount());
+    query.clear();
+    host.remove();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+  }
+});
