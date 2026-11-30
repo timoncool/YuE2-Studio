@@ -48,7 +48,7 @@ export function fontScoreAccidentals(host: ParentNode, fontFamily: string): bool
       const parts = node.data.split(/([♭♮♯]+)/);
       if (parts.length === 1) continue;
       found = true;
-      node.replaceWith(...parts.flatMap((part, index): (string | Element)[] => {
+      const fragments = parts.flatMap((part, index): (string | Element)[] => {
         if (index % 2 === 0) return part ? [part] : [];
         const span = document.createElementNS(chord.namespaceURI, 'tspan');
         span.setAttribute('font-family', fontFamily);
@@ -56,7 +56,21 @@ export function fontScoreAccidentals(host: ParentNode, fontFamily: string): bool
         span.setAttribute('font-weight', 'normal');
         span.textContent = part;
         return [span];
-      }));
+      });
+      // svg2pdf applies a raised span's dy to every run inside it: it moves to the first run only
+      const holder = node.parentElement;
+      const dy = holder !== chord && holder?.firstChild === node ? holder.getAttribute('dy') : null;
+      if (holder && dy !== null) {
+        holder.removeAttribute('dy');
+        const first = fragments[0];
+        const lead = typeof first === 'string' ? document.createElementNS(chord.namespaceURI, 'tspan') : first;
+        if (typeof first === 'string') {
+          lead.textContent = first;
+          fragments[0] = lead;
+        }
+        lead.setAttribute('dy', dy);
+      }
+      node.replaceWith(...fragments);
     }
   }
   return found;

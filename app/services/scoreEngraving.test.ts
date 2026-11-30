@@ -35,9 +35,11 @@ describe('fontScoreAccidentals', () => {
     const host = document.createElement('div');
     host.innerHTML = '<svg><text data-name="chord">D<tspan dy="-4">♮9</tspan></text></svg>';
     expect(fontScoreAccidentals(host, 'ScoreAccidentals')).toBe(true);
-    const raised = host.querySelector('tspan[dy="-4"]')!;
+    const raised = host.querySelector('text > tspan')!;
+    expect(raised.hasAttribute('dy')).toBe(false);
     expect(raised.childNodes).toHaveLength(2);
     expect((raised.firstChild as Element).getAttribute('font-family')).toBe('ScoreAccidentals');
+    expect((raised.firstChild as Element).getAttribute('dy')).toBe('-4');
     expect(raised.lastChild?.textContent).toBe('9');
   });
 
