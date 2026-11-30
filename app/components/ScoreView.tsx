@@ -27,7 +27,9 @@ const noteName = (pitch: number) => `${NOTE_NAMES[((pitch % 12) + 12) % 12]}${Ma
 export const ScoreView: React.FC<{ abc: string; className?: string; title?: string; lyrics?: string; onChange?: (abc: string) => void; onEdit?: () => void }> = ({ abc, className, title, lyrics, onChange, onEdit }) => {
   const { t, language } = useI18n();
   const [songbook, setSongbook] = useState(false);
+  const view = useRef<HTMLDivElement | null>(null);
   const host = useRef<HTMLDivElement | null>(null);
+  const visibleScrollBox = useRef<HTMLElement | null>(null);
   const tune = useRef<abcjs.TuneObject | null>(null);
   const synth = useRef<MidiSynth | null>(null);
   const [failed, setFailed] = useState(false);
@@ -43,6 +45,19 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
   const shownSecond = useRef(-1);
   const [position, setPosition] = useState(0);
   const [length, setLength] = useState(0);
+
+  useEffect(() => {
+    const box = view.current?.parentElement;
+    if (!box) return;
+    const observer = new IntersectionObserver(([entry]) => {
+      visibleScrollBox.current = entry.isIntersecting && entry.intersectionRatio > 0 ? box : null;
+    });
+    observer.observe(box);
+    return () => {
+      observer.disconnect();
+      visibleScrollBox.current = null;
+    };
+  }, []);
 
   useEffect(() => {
     let current = true;
@@ -118,8 +133,18 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
     line.setAttribute('y1', String(cue.top));
     line.setAttribute('y2', String(cue.top + cue.height));
     line.setAttribute('visibility', 'visible');
-    // a new line of music scrolls into view; notes on the same line do not move the page
-    if (!before || before.top !== cue.top) cue.elements[0]?.scrollIntoView({ block: 'nearest', behavior: 'smooth' });
+    if (before?.top === cue.top) return;
+    const box = visibleScrollBox.current;
+    const note = cue.elements[0];
+    if (!box || !note || box.scrollHeight <= box.clientHeight) return;
+    const { overflowY } = window.getComputedStyle(box);
+    if (overflowY !== 'auto' && overflowY !== 'scroll') return;
+
+    const top = box.getBoundingClientRect().top + box.clientTop;
+    const bottom = top + box.clientHeight;
+    const noteBounds = note.getBoundingClientRect();
+    if (noteBounds.top < top) box.scrollTop += noteBounds.top - top;
+    else if (noteBounds.bottom > bottom) box.scrollTop += noteBounds.bottom - bottom;
   };
 
   const showSecond = (seconds: number) => {
@@ -238,7 +263,7 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
 
   const button = 'inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-pink-400 hover:text-pink-600';
   return (
-    <div className={className}>
+    <div ref={view} className={className}>
       {songbook && <SongbookDialog abc={abc} title={title} lyrics={lyrics} onClose={() => setSongbook(false)} />}
       {!failed && (
         <div className="sticky top-0 z-10 mb-1 flex flex-wrap items-center gap-1.5 bg-white py-0.5">

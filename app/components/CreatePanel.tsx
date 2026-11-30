@@ -7,7 +7,7 @@ import { chooseLastRvcVoice, readRvcBackend, useLastRvcVoice } from '../services
 import { responseJson, type Voice, voiceName } from '../services/rvcVoices';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
-import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { libraryChanged, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
 import { hasSungLines, karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -272,6 +272,7 @@ const BED_METERS = ['4/4', '3/4', '6/8', '2/4'];
 /** The catalogue LoRA an instrumental takes along. */
 const INSTRUMENTAL_LORA = 'yue2-instrumental';
 const SECTION_TAGS = ['[Intro]', '[Verse 1]', '[Pre-Chorus]', '[Chorus]', '[Verse 2]', '[Bridge]', '[Instrumental Break]', '[Outro]'];
+const STRESS_ALT_CODE = '0769';
 
 const PROFILE_LABEL: Record<string, string> = {
   native: 'Full Native · BF16',
@@ -445,14 +446,15 @@ const Stage: React.FC<{ title: string; hint: string; children: React.ReactNode }
 );
 
 /** Grows with its content up to `maxRows`, then scrolls inside itself. */
-const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { minRows?: number; maxRows?: number }> = ({ minRows = 3, maxRows = 24, value, ...rest }) => {
-  const node = useRef<HTMLTextAreaElement | null>(null);
-  useEffect(() => {
+const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { minRows?: number; maxRows?: number; inputRef?: React.RefObject<HTMLTextAreaElement | null> }> = ({ minRows = 3, maxRows = 24, value, inputRef, ...rest }) => {
+  const ownRef = useRef<HTMLTextAreaElement | null>(null);
+  const node = inputRef ?? ownRef;
+  useLayoutEffect(() => {
     const element = node.current;
     if (!element) return;
     element.style.height = 'auto';
     element.style.height = `${Math.min(Math.max(element.scrollHeight, minRows * 20), maxRows * 20)}px`;
-  }, [value, minRows, maxRows]);
+  }, [node, value, minRows, maxRows]);
   return <textarea ref={node} value={value} rows={minRows} {...rest} />;
 };
 
@@ -1049,6 +1051,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const scoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
   const lyricsBox = useRef<HTMLTextAreaElement | null>(null);
+  const lyricsAltDigits = useRef<string | null>(null);
 
   const ready = !serviceDown && setup?.ready === true && setup.engine_ready === true && setup.selection_matches_engine !== false;
   const enginePaused = setup?.engine_paused === true;
@@ -1589,19 +1592,53 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     window.dispatchEvent(new CustomEvent('yue:unfold-card', { detail: fileProblem.field === 'prompt' ? 'style' : 'score' }));
   }, [fileProblem]);
 
+  const lyricsAltCodeHandlers = {
+    onKeyDown(event) {
+      if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) {
+        lyricsAltDigits.current = null;
+        return;
+      }
+      if (event.repeat) return;
+      if (event.key === 'Alt') {
+        lyricsAltDigits.current = '';
+        return;
+      }
+      const digits = lyricsAltDigits.current;
+      if (digits === null) return;
+      const digit = /^Numpad([0-9])$/.exec(event.code)?.[1];
+      const next = `${digits}${digit}`;
+      lyricsAltDigits.current = digit && STRESS_ALT_CODE.startsWith(next) ? next : null;
+    },
+    onKeyUp(event) {
+      if (event.key !== 'Alt') return;
+      const digits = lyricsAltDigits.current;
+      lyricsAltDigits.current = null;
+      if (digits !== STRESS_ALT_CODE) return;
+
+      // Windows decimal Alt codes use a legacy code page, not Unicode code points.
+      event.preventDefault();
+      const box = event.currentTarget;
+      const { value, selectionStart, selectionEnd, scrollTop } = box;
+      const caret = selectionStart + 1;
+      flushSync(() => setLyrics(`${value.slice(0, selectionStart)}\u0301${value.slice(selectionEnd)}`));
+      box.setSelectionRange(caret, caret);
+      box.scrollTop = scrollTop;
+    },
+    onBlur() { lyricsAltDigits.current = null; },
+  } satisfies React.TextareaHTMLAttributes<HTMLTextAreaElement>;
+
   const insertTag = (tag: string) => {
     const box = lyricsBox.current;
-    const at = box?.selectionStart ?? lyrics.length;
+    if (!box) return;
+    const { selectionStart: at, scrollTop } = box;
     const before = lyrics.slice(0, at);
     const after = lyrics.slice(at);
     const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
-    setLyrics(`${before}${prefix}${tag}\n${after}`);
-    // the caret follows the tag, so tags pressed in turn stay in that order
+    flushSync(() => setLyrics(`${before}${prefix}${tag}\n${after}`));
     const caret = before.length + prefix.length + tag.length + 1;
-    window.requestAnimationFrame(() => {
-      box?.focus();
-      box?.setSelectionRange(caret, caret);
-    });
+    box.focus({ preventScroll: true });
+    box.setSelectionRange(caret, caret);
+    box.scrollTop = scrollTop;
   };
 
   /** Reads a recording into a score with SheetSage2, for a cover. */
@@ -2638,7 +2675,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
                 </span> : undefined}>
-                <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)}
+                <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
                   aria-label={t('lyrics')} data-create-field="lyrics" />
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
@@ -3123,7 +3160,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               minRows={10}
               maxRows={22}
               onChange={event => setLyrics(event.target.value)}
-              onFocus={event => { lyricsBox.current = event.currentTarget; }}
+              inputRef={lyricsBox}
+              {...lyricsAltCodeHandlers}
               placeholder={'[Verse 1]\n…\n\n[Chorus]\n…'}
               aria-label={t('lyrics')}
               data-create-field="lyrics"

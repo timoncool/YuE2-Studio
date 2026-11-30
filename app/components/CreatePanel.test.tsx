@@ -16,6 +16,7 @@ const transcribe = vi.fn();
 const instrumentalScore = vi.fn();
 const backingTempo = vi.fn();
 const backingHarmony = vi.fn();
+let scoreSeconds = 0;
 let ready = true;
 let enginePaused = false;
 let configured = false;
@@ -60,6 +61,11 @@ vi.mock('./AdapterPicker', async original => {
 });
 vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 vi.mock('./ScoreView', () => ({ ScoreView: () => null }));
+vi.mock('./midi/midiSynth', () => ({ MidiSynth: class {
+  get currentTime() { return scoreSeconds; }
+  async playAlone() {}
+  dispose() {}
+} }));
 vi.mock('./WindowAudioCapture', () => ({
   WindowAudioCapture: ({ disabled, onRecording }: { disabled: boolean; onRecording: (file: File) => void }) =>
     <button disabled={disabled} onClick={() => onRecording(new File(['RIFF'], 'window-audio.wav', { type: 'audio/wav' }))}>Finish fixture recording</button>,
@@ -213,6 +219,104 @@ it('follows the lyrics sections by default when the lyrics name them, and not wh
   type(field('textarea[aria-label="lyrics"]')!, 'The light is ours');
   click(buttonNamed('create')!);
   expect(sent.at(-1)?.harmony?.follow_lyrics).toBeUndefined();
+});
+
+it('inserts the advertised keypad stress mark and retains it as lyrics are typed', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  type(box, 'вариа');
+  act(() => {
+    box.focus();
+    box.setSelectionRange(5, 5);
+    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, bubbles: true }));
+    for (const digit of '0769') {
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: digit, code: `Numpad${digit}`, altKey: true, bubbles: true }));
+    }
+    box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true, cancelable: true }));
+  });
+  expect(box.value).toBe('вариа\u0301');
+  expect(box.selectionStart).toBe(6);
+  type(box, `${box.value}нты`);
+  expect(JSON.parse(localStorage.getItem('studio.createDraft')!).lyrics).toBe('вариа\u0301нты');
+});
+
+it('keeps the caret and scroll near quick tags inserted at the start of long lyrics', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  const lyrics = 'A long song\n'.repeat(80);
+  type(box, lyrics);
+  const intro = buttonNamed('[Intro]')!;
+  act(() => {
+    box.focus();
+    box.setSelectionRange(0, 0);
+    box.scrollTop = 0;
+    intro.focus();
+  });
+
+  click(intro);
+  expect(box.value).toBe(`[Intro]\n${lyrics}`);
+  expect(document.activeElement).toBe(box);
+  expect([box.selectionStart, box.selectionEnd, box.scrollTop]).toEqual([8, 8, 0]);
+
+  click(buttonNamed('[Verse 1]')!);
+  expect(box.value).toBe(`[Intro]\n\n[Verse 1]\n${lyrics}`);
+  expect([box.selectionStart, box.selectionEnd, box.scrollTop]).toEqual([19, 19, 0]);
+});
+
+it('follows a new score line only within the visible score scrollbox', async () => {
+  const { ScoreView } = await vi.importActual<typeof import('./ScoreView')>('./ScoreView');
+  scoreSeconds = 0;
+  const observe = vi.fn();
+  let reportVisibility: (visible: boolean) => void;
+  vi.stubGlobal('IntersectionObserver', class {
+    constructor(report: (entries: Pick<IntersectionObserverEntry, 'intersectionRatio' | 'isIntersecting'>[]) => void) {
+      reportVisibility = visible => report([{ isIntersecting: visible, intersectionRatio: Number(visible) }]);
+    }
+    observe = observe;
+    disconnect() {}
+  });
+  const pageScroll = vi.spyOn(window, 'scrollTo');
+  const ancestorScroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
+  try {
+    const abc = `X:1\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\n${'CDEF|'.repeat(16)}`;
+    act(() => root.render(<div style={{ overflowY: 'auto' }}><ScoreView abc={abc} /></div>));
+    const box = host.firstElementChild as HTMLDivElement;
+    expect(observe).toHaveBeenCalledWith(box);
+    Object.defineProperties(box, { clientHeight: { value: 100 }, scrollHeight: { value: 320 } });
+    const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
+      if (this === box) return new DOMRect(0, 20, 400, 100);
+      const top = this.classList.contains('abcjs-l0') ? 60 : 170;
+      return new DOMRect(0, top - box.scrollTop, 10, 10);
+    });
+    try {
+      reportVisibility!(true);
+      act(() => { vi.advanceTimersByTime(250); });
+      await act(async () => { buttonNamed('scoreListen')!.click(); });
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(box.scrollTop).toBe(0);
+
+      scoreSeconds = 31;
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(box.scrollTop).toBe(60);
+
+      reportVisibility!(false);
+      scoreSeconds = 0;
+      act(() => { vi.advanceTimersToNextFrame(); });
+      expect(box.scrollTop).toBe(60);
+      expect(host.scrollTop).toBe(0);
+      expect(pageScroll).not.toHaveBeenCalled();
+      expect(ancestorScroll).not.toHaveBeenCalled();
+    } finally {
+      bounds.mockRestore();
+    }
+  } finally {
+    vi.useRealTimers();
+    pageScroll.mockRestore();
+    ancestorScroll.mockRestore();
+  }
 });
 
 it('applies a measured backing tempo only when confirmed', async () => {
