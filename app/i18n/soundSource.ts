@@ -11,7 +11,7 @@ type SoundSourceStrings = {
   level: string;
   noDevice: string; silent: string; silentWhere: { windows: string; mac: string; linux: string }; openMicSettings: string;
   deviceGone: (name: string) => string; inUse: string; tooShort: (min: string, good: string) => string; failed: (detail: string) => string;
-  dropHere: string; chooseFile: string; formats: string; dropNow: string; uploading: (name: string) => string;
+  dropHere: string; chooseFile: string; formats: string; dropNow: string; fileToLibrary: string; uploading: (name: string) => string;
   notAudio: (name: string) => string; retry: string;
   fromLibrary: string; fromMic: string; fromFile: string; listen: (name: string) => string; stopListening: string;
   recordingTitle: string;
@@ -46,7 +46,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: 'The microphone is busy in another program. Close it or choose another microphone.',
     tooShort: (min, good) => `The recording is shorter than ${min} — that is too little. Record again, at least ${good}.`,
     failed: detail => `The microphone did not record: ${detail}`,
-    dropHere: 'Drop a file here', chooseFile: 'Choose file', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF', dropNow: 'Release the file',
+    dropHere: 'Drop a file here', chooseFile: 'Choose file', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF and other audio files', dropNow: 'Release the file',
+    fileToLibrary: 'The file is added to the library.',
     uploading: name => `Uploading ${name}…`, notAudio: name => `${name} is not a sound file. WAV, FLAC, MP3, M4A, OGG and AIFF will do.`, retry: 'Retry',
     fromLibrary: 'track from the library', fromMic: 'recording from the microphone', fromFile: 'file',
     listen: name => `Listen: ${name}`, stopListening: 'Stop listening', recordingTitle: 'Recording',
@@ -84,7 +85,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: 'Микрофон занят другой программой. Закройте её или выберите другой микрофон.',
     tooShort: (min, good) => `Запись короче ${min} — этого мало. Запишите ещё раз, хотя бы ${good}.`,
     failed: detail => `Микрофон не записал: ${detail}`,
-    dropHere: 'Перетащите файл сюда', chooseFile: 'Выбрать файл', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF', dropNow: 'Отпустите файл',
+    dropHere: 'Перетащите файл сюда', chooseFile: 'Выбрать файл', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF и другие аудиофайлы', dropNow: 'Отпустите файл',
+    fileToLibrary: 'Файл добавится в медиатеку.',
     uploading: name => `Загружаем ${name}…`, notAudio: name => `${name} — не звуковой файл. Подойдут WAV, FLAC, MP3, M4A, OGG, AIFF.`, retry: 'Повторить',
     fromLibrary: 'трек из медиатеки', fromMic: 'запись с микрофона', fromFile: 'файл',
     listen: name => `Прослушать: ${name}`, stopListening: 'Остановить прослушивание', recordingTitle: 'Запись',
@@ -122,7 +124,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: '麦克风正被其他程序占用。请关闭该程序或选择其他麦克风。',
     tooShort: (min, good) => `录音短于 ${min}，太短了。请再录一次，至少 ${good}。`,
     failed: detail => `麦克风未能录音：${detail}`,
-    dropHere: '把文件拖到这里', chooseFile: '选择文件', formats: 'WAV、FLAC、MP3、M4A、OGG、AIFF', dropNow: '松开文件',
+    dropHere: '把文件拖到这里', chooseFile: '选择文件', formats: 'WAV、FLAC、MP3、M4A、OGG、AIFF 等音频文件', dropNow: '松开文件',
+    fileToLibrary: '文件会添加到媒体库。',
     uploading: name => `正在上传 ${name}…`, notAudio: name => `${name} 不是音频文件。可用 WAV、FLAC、MP3、M4A、OGG、AIFF。`, retry: '重试',
     fromLibrary: '媒体库中的音轨', fromMic: '麦克风录音', fromFile: '文件',
     listen: name => `试听：${name}`, stopListening: '停止试听', recordingTitle: '录音',
@@ -160,7 +163,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: 'マイクは別のプログラムが使用中です。そのプログラムを閉じるか、別のマイクを選んでください。',
     tooShort: (min, good) => `録音が ${min} より短く、足りません。もう一度、最低 ${good} 録音してください。`,
     failed: detail => `マイクで録音できませんでした：${detail}`,
-    dropHere: 'ここにファイルをドロップ', chooseFile: 'ファイルを選ぶ', formats: 'WAV、FLAC、MP3、M4A、OGG、AIFF', dropNow: 'ファイルを放してください',
+    dropHere: 'ここにファイルをドロップ', chooseFile: 'ファイルを選ぶ', formats: 'WAV、FLAC、MP3、M4A、OGG、AIFF などの音声ファイル', dropNow: 'ファイルを放してください',
+    fileToLibrary: 'ファイルはライブラリに追加されます。',
     uploading: name => `${name} をアップロードしています…`, notAudio: name => `${name} は音声ファイルではありません。WAV、FLAC、MP3、M4A、OGG、AIFF が使えます。`, retry: '再試行',
     fromLibrary: 'メディアライブラリのトラック', fromMic: 'マイクの録音', fromFile: 'ファイル',
     listen: name => `試聴：${name}`, stopListening: '試聴を止める', recordingTitle: '録音',
@@ -198,7 +202,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: '다른 프로그램이 마이크를 쓰고 있습니다. 그 프로그램을 닫거나 다른 마이크를 고르세요.',
     tooShort: (min, good) => `녹음이 ${min}보다 짧아 부족합니다. 최소 ${good} 다시 녹음하세요.`,
     failed: detail => `마이크가 녹음하지 못했습니다: ${detail}`,
-    dropHere: '여기에 파일을 놓으세요', chooseFile: '파일 선택', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF', dropNow: '파일을 놓으세요',
+    dropHere: '여기에 파일을 놓으세요', chooseFile: '파일 선택', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF 및 기타 오디오 파일', dropNow: '파일을 놓으세요',
+    fileToLibrary: '파일은 미디어 보관함에 추가됩니다.',
     uploading: name => `${name} 올리는 중…`, notAudio: name => `${name}은(는) 오디오 파일이 아닙니다. WAV, FLAC, MP3, M4A, OGG, AIFF를 쓸 수 있습니다.`, retry: '다시 시도',
     fromLibrary: '미디어 보관함의 트랙', fromMic: '마이크 녹음', fromFile: '파일',
     listen: name => `듣기: ${name}`, stopListening: '듣기 멈춤', recordingTitle: '녹음',
@@ -236,7 +241,8 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     inUse: 'O microfone está ocupado por outro programa. Feche-o ou escolha outro microfone.',
     tooShort: (min, good) => `A gravação tem menos de ${min} — é pouco. Grave de novo, pelo menos ${good}.`,
     failed: detail => `O microfone não gravou: ${detail}`,
-    dropHere: 'Largue um ficheiro aqui', chooseFile: 'Escolher ficheiro', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF', dropNow: 'Solte o ficheiro',
+    dropHere: 'Largue um ficheiro aqui', chooseFile: 'Escolher ficheiro', formats: 'WAV, FLAC, MP3, M4A, OGG, AIFF e outros ficheiros de áudio', dropNow: 'Solte o ficheiro',
+    fileToLibrary: 'O ficheiro é adicionado à biblioteca.',
     uploading: name => `A carregar ${name}…`, notAudio: name => `${name} não é um ficheiro de som. Servem WAV, FLAC, MP3, M4A, OGG, AIFF.`, retry: 'Tentar de novo',
     fromLibrary: 'faixa da biblioteca', fromMic: 'gravação do microfone', fromFile: 'ficheiro',
     listen: name => `Ouvir: ${name}`, stopListening: 'Parar de ouvir', recordingTitle: 'Gravação',

@@ -6,11 +6,13 @@ import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
 import type { Language } from '../../i18n/translations';
 import { apiUrl } from '../../services/apiBase';
+import { AUDIO_ACCEPT, AUDIO_EXTENSIONS } from '../../services/audioFiles';
 import { PERSON_ONLY, byPerson } from '../../services/person';
 import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
 import type { Song } from '../../types';
 import { SecondaryButton } from './Buttons';
 import { CatalogSegments } from './Catalog';
+import { FailureNote, failureOf } from './ErrorNote';
 import { FIELD_CONTROL, FieldHint, FieldLabel } from './FieldLabel';
 import { Select } from './Select';
 
@@ -33,7 +35,6 @@ export interface SoundNeed {
   max: number;
 }
 
-const AUDIO = /\.(wav|flac|mp3|m4a|ogg|oga|opus|aiff?|aac|webm)$/i;
 export const recordingTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const remote = typeof window !== 'undefined' && !['localhost', '127.0.0.1', '[::1]', 'tauri.localhost'].includes(window.location.hostname)
   && window.location.protocol !== 'tauri:';
@@ -76,7 +77,7 @@ export function micProblemText(language: Language, problem: Problem, device: str
  * every place, Speech Studio's recorder underneath; whatever the person gives lands in the library, so every other
  * tool takes it from there too. The microphone turns on only by the person's own click.
  */
-export function SoundSource({ place, label, hint, checklist, sources = ['library', 'mic', 'file'], defaultSource, need, titleFor, value, onChange, disabled, none, showLabel = true, missing }: {
+export function SoundSource({ place, label, hint, checklist, sources = ['library', 'mic', 'file'], defaultSource, need, titleFor, value, onChange, disabled, none, showLabel = true, missing, exclude }: {
   /** The place's name, for the source it remembers. */
   place: string;
   label: string;
@@ -98,6 +99,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   showLabel?: boolean;
   /** The list's words for a chosen song that is no longer in the library. */
   missing?: string;
+  exclude?: string[];
 }) {
   const { language } = useI18n();
   const text = soundSourceStrings[language];
@@ -107,7 +109,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     setSourceState(next);
     try { localStorage.setItem(`studio.soundSource.${place}`, next); } catch { /* the choice is only a convenience */ }
   };
-  const { songs, loaded } = useFinishedSongs();
+  const { songs, loaded, error, retry } = useFinishedSongs();
   const [mic, setMic] = useState<MicState | null>(null);
   const [device, setDevice] = useState('');
   const [phase, setPhase] = useState<'idle' | 'countdown' | 'recording' | 'saving'>('idle');
@@ -121,6 +123,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const picker = useRef<HTMLInputElement>(null);
   const countdown = useRef<number | null>(null);
   const busy = phase !== 'idle' || uploading !== null;
+  const fileDisabled = disabled || busy;
+  const draggingFile = over && !fileDisabled;
 
   const readMic = useCallback(async () => {
     try {
@@ -242,7 +246,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
   const upload = async (file: File) => {
     setProblem(null);
-    if (!AUDIO.test(file.name)) {
+    const dot = file.name.lastIndexOf('.');
+    const extension = file.name.slice(dot + 1).toLowerCase();
+    if (dot === -1 || !AUDIO_EXTENSIONS.some(supported => supported === extension)) {
       setProblem({ code: 'not_audio', detail: file.name });
       return;
     }
@@ -278,6 +284,10 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const loud = phase === 'recording' && level >= 0.98;
   const quiet = phase === 'recording' && quietSince !== null && Date.now() - quietSince > 3000;
   const elsewhere = phase === 'idle' && mic?.recording;
+  let title = value?.title ?? '';
+  if (value?.origin === 'library' && !title) {
+    title = songs.find(song => song.id === value.songId)?.title || value.songId;
+  }
   const origin = value ? { library: text.fromLibrary, mic: text.fromMic, file: text.fromFile }[value.origin] : '';
   const problemText = problem && micProblemText(language, problem, device, seconds, need);
 
@@ -300,7 +310,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         </fieldset>
       )}
 
-      {source === 'library' && (loaded && songs.length === 0 ? (
+      {source === 'library' && (error != null && songs.length === 0 ? (
+        <FailureNote compact failure={failureOf('songs', error)} action={{ label: text.retry, run: retry }} />
+      ) : loaded && songs.length === 0 ? (
         <p className="text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
           {text.emptyLibrary[0]}
           {sources.includes('mic') && <button type="button" className="font-semibold text-pink-600 underline-offset-2 hover:underline dark:text-pink-300" onClick={() => setSource('mic')}>{text.emptyLibrary[1]}</button>}
@@ -310,7 +322,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         </p>
       ) : (
         <LibrarySongPicker label={label} showLabel={false} value={value?.origin === 'library' ? value.songId : ''} placeholder={text.findTrack} none={none} missing={missing}
-          controlClassName={FIELD_CONTROL}
+          controlClassName={FIELD_CONTROL} exclude={exclude}
           onChange={(id, song) => onChange(id ? { songId: id, title: song?.title ?? '', origin: 'library', song } : null)} />
       ))}
 
@@ -362,18 +374,30 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
       {source === 'file' && (
         <div
-          onDragOver={event => { event.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)}
-          onDrop={event => { event.preventDefault(); setOver(false); const file = event.dataTransfer.files[0]; if (file) void upload(file); }}
-          className={`flex flex-wrap items-center gap-3 rounded-lg border border-dashed px-3 py-3 ${over ? 'border-pink-500 bg-pink-500/5' : 'border-zinc-300 dark:border-white/15'}`}>
+          onDragOver={event => {
+            if (fileDisabled) return;
+            event.preventDefault();
+            setOver(true);
+          }}
+          onDragLeave={() => setOver(false)}
+          onDrop={event => {
+            if (fileDisabled) return;
+            event.preventDefault();
+            setOver(false);
+            const file = event.dataTransfer.files[0];
+            if (file) void upload(file);
+          }}
+          className={`flex flex-wrap items-center gap-3 rounded-lg border border-dashed px-3 py-3 ${draggingFile ? 'border-pink-500 bg-pink-500/5' : 'border-zinc-300 dark:border-white/15'}`}>
           {uploading ? (
             <p role="status" className="flex items-center gap-2 text-[13px] text-zinc-600 dark:text-zinc-400"><Loader2 size={13} className="animate-spin" />{text.uploading(uploading)}</p>
           ) : (
             <>
               <SecondaryButton disabled={disabled} onClick={() => picker.current?.click()}><Upload size={13} aria-hidden />{text.chooseFile}</SecondaryButton>
-              <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{over ? text.dropNow : text.dropHere} · {text.formats}</span>
+              <span className="text-[13px] text-zinc-600 dark:text-zinc-400">{draggingFile ? text.dropNow : text.dropHere} · {text.formats}</span>
+              <p className="basis-full text-[13px] text-zinc-600 dark:text-zinc-400">{text.fileToLibrary}</p>
             </>
           )}
-          <input ref={picker} type="file" className="hidden" accept="audio/*,.wav,.flac,.mp3,.m4a,.ogg,.aiff" aria-label={label}
+          <input ref={picker} type="file" className="hidden" accept={AUDIO_ACCEPT} aria-label={label}
             onChange={event => { const file = event.target.files?.[0]; if (file) void upload(file); event.target.value = ''; }} />
         </div>
       )}
@@ -389,15 +413,15 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         </div>
       )}
 
-      {value && value.origin !== 'library' && phase === 'idle' && (
+      {value && (value.origin !== 'library' || source !== 'library') && phase === 'idle' && (
         <div className="mt-2 flex min-w-0 items-center gap-2 rounded-lg border border-zinc-200 px-2 py-1.5 dark:border-white/10">
-          <button type="button" onClick={listen} aria-label={playing ? text.stopListening : text.listen(value.title)}
+          <button type="button" onClick={listen} aria-label={playing ? text.stopListening : text.listen(title)}
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/10">
             {playing ? <Pause size={14} /> : <Play size={14} />}
           </button>
           <FileAudio size={14} className="shrink-0 text-zinc-500" aria-hidden />
           <div className="min-w-0 flex-1">
-            <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white" title={value.title}>{value.title}</p>
+            <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white" title={title}>{title}</p>
             <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{value.seconds ? `${recordingTime(value.seconds)} · ` : ''}{origin}</p>
           </div>
           {value.origin !== 'mic' && <SecondaryButton disabled={disabled} onClick={() => onChange(null)}>{text.replace}</SecondaryButton>}

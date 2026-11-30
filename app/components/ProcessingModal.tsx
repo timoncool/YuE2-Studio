@@ -395,7 +395,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                   <div className="mt-3 space-y-2">
                     <SoundSource place="master-reference" label={t('processMaster')} showLabel={false}
                       sources={['library', 'file']} none={t('processReferenceNone')} value={referencePick}
-                      onChange={setReferencePick} disabled={running} />
+                      onChange={setReferencePick} disabled={running} exclude={[song.id]} />
                   </div>
                 )}
               </section>
