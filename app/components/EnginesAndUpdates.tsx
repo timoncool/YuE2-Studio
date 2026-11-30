@@ -19,7 +19,7 @@ import { NativeModelSetPicker } from './NativeModelSetPicker';
 import { YueModelSetPicker } from './YueModelSetPicker';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
 import { AudioCppModelInstall } from './HeartMuLaControls';
-import { UpdatePlanView } from './UpdateScreen';
+import { UpdatePlanView, type UpdatePlanHandle } from './UpdateScreen';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
 import { CatalogBadge } from './kit/Catalog';
 import { SecondaryButton } from './kit/Buttons';
@@ -108,13 +108,21 @@ function EngineCard({ id, name, about, focused, status, inUse, details, detailsL
 /** ACE-Step and MiniMax: the same quality choice as in the create form, so the words, sizes and downloads match. */
 function NativeEngineQuality({ engine, name, offline, onChanged }: { engine: 'acestep-cpp' | 'minimaxmusic-cpp'; name: string; offline: boolean; onChanged: () => void }) {
   const native = useNativeMusicProfiles(engine);
+  const { profiles, profile, installed, loading, error } = native;
+  const [lastProfiles, setLastProfiles] = useState<{ profiles: typeof profiles; installed: boolean }>();
+  useEffect(() => {
+    if (!loading && !error) setLastProfiles({ profiles, installed });
+  }, [loading, error, profiles, installed]);
   const wasOffline = useRef(offline);
   useEffect(() => {
     if (wasOffline.current && !offline) native.refresh();
     wasOffline.current = offline;
   }, [offline, native.refresh]);
-  if (!native.profiles.length) return null;
-  return <NativeModelSetPicker engine={engine} name={name} profiles={native.profiles} selected={native.profile} engineInstalled={native.installed}
+  const previous = loading || error ? lastProfiles : undefined;
+  const shown = previous?.profiles ?? profiles;
+  const selected = previous ? shown.find(entry => native.selectedId ? entry.id === native.selectedId : entry.recommended) : profile;
+  if (!shown.length) return null;
+  return <NativeModelSetPicker engine={engine} name={name} profiles={shown} selected={selected} engineInstalled={previous?.installed ?? installed} connectionShownByParent
     onSelect={native.select} onChanged={() => { native.refresh(); onChanged(); }} />;
 }
 
@@ -219,6 +227,8 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const [restartFailure, setRestartFailure] = useState<Failure | null>(null);
   const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
   const [checkedCatalogue, setCheckedCatalogue] = useState(false);
+  const [refreshUnreachable, setRefreshUnreachable] = useState(false);
+  const updatePlan = useRef<UpdatePlanHandle>(null);
   async function recheck() {
     setRestarting(true);
     setRestartFailure(null);
@@ -233,13 +243,21 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
 
   async function refreshCatalogue() {
     setRefreshingCatalogue(true);
+    let postFailed = false;
     try {
       // The POST can fail after recording a more precise problem in the catalogue status.
-      await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
+      const response = await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
+      postFailed = !response.ok;
     } catch (error) {
+      postFailed = true;
       if (!(error instanceof TypeError)) console.error('[ERROR] Could not check the component catalogue:', error);
     } finally {
-      await refetch();
+      const result = await refetch();
+      const next = result.isSuccess ? value(result.data.components) : undefined;
+      const freshProblem = next?.refresh_problem && (next.refresh_problem !== components?.refresh_problem
+        || next.refresh_error !== components?.refresh_error
+        || (next.checked_at != null && (components?.checked_at == null || next.checked_at > components.checked_at)));
+      setRefreshUnreachable(postFailed && !freshProblem);
       setCheckedCatalogue(true);
       setRefreshingCatalogue(false);
     }
@@ -259,20 +277,21 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const inUse = <CatalogBadge>{text.inUse}</CatalogBadge>;
   const activePair = value(data?.pair)?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
-  const catalogueProblem = components?.refresh_problem;
+  const catalogueProblem = refreshUnreachable ? 'unreachable' : components?.refresh_problem;
   const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
     : catalogueProblem === 'rejected' ? text.catalogueRejected : null;
-  const catalogueDetail = components?.refresh_error;
+  const catalogueDetail = refreshUnreachable ? undefined : components?.refresh_error;
   return (
     <section aria-label={title} className="space-y-4">
       {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}
         action={failedPolls >= 3 ? { label: t(desktop ? 'shellRestartStudio' : 'studioOfflineRetry'), disabled: restarting, run: () => void recheck() } : undefined} />}
       {offline && restartFailure && <FailureNote compact failure={restartFailure} onClose={() => setRestartFailure(null)} />}
-      {!offline && <UpdatePlanView quietWhenEmpty connection="window" />}
+      {!offline && <UpdatePlanView ref={updatePlan} quietWhenEmpty connection="window" />}
       {pairFailure && <FailureNote compact failure={pairFailure} />}
       <div className="flex flex-wrap items-center gap-3">
         <SecondaryButton disabled={offline || busy} onClick={() => {
           void refreshCatalogue();
+          void updatePlan.current?.reload();
           void setup.refetch();
           void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
           void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
@@ -282,7 +301,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
           {showUnsupportedEngines[language]}
         </label>}
       </div>
-      {!offline && catalogueWarning && (
+      {!offline && catalogueWarning && !(refreshUnreachable && componentsFailure) && (
         <Notice tone="warn" text={catalogueWarning} role="status"
           action={{ label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() }}>
           {catalogueDetail && <details className="text-[12px] text-[var(--color-muted)]">
@@ -302,7 +321,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
             {local.in_effect?.backend && <p>{text.facts.computesOn}: {local.in_effect.backend.toUpperCase()}</p>}
           </> : undefined}>
           {localFailure && <FailureNote compact failure={localFailure} />}
-          <YueModelSetPicker manage onChanged={() => void refresh()} />
+          <YueModelSetPicker manage connectionShownByParent onChanged={() => void refresh()} />
         </EngineCard>
         {native.map((engine, index) => {
           const modelCatalogue = engine.id === 'audio.cpp' ? audioCpp : engine.id === 'hotstep' ? hotstep : null;

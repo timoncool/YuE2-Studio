@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { formatSize } from '../services/fileSize';
@@ -17,6 +17,7 @@ type Gone = { what: string; name: string; paths: string[]; size: number; reason_
 export type UpdatePlan = { version: string; updated: Row[]; added: Row[]; retired: Gone[]; download: number; freed: number; show: boolean };
 type UpdateJob = { status: 'running' | 'done' | 'failed'; error: string | null; manual_archive?: RuntimeArchive | null; updated: Row[]; added: Row[] };
 type UpdateAnswer = { plan: UpdatePlan; job: UpdateJob | null; restart_to_apply?: boolean };
+export type UpdatePlanHandle = { reload: () => Promise<void> };
 
 /** The window's words for the reasons of the release's table of changes, by their codes. */
 const WHY: Record<string, TranslationKey> = {
@@ -56,7 +57,9 @@ export function useUpdateCount(): number {
 
 /** The update screen's plan: three groups, the totals and one button that downloads it all and then removes what is
  * no longer needed. `onDone` follows a finished update; `onLater` is given where the screen can be put off. */
-export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => void; quietWhenEmpty?: boolean; connection?: 'own' | 'window' }> = ({ onDone, onLater, quietWhenEmpty = false, connection = 'own' }) => {
+export const UpdatePlanView: React.FC<{
+  onDone?: () => void; onLater?: () => void; quietWhenEmpty?: boolean; connection?: 'own' | 'window'; ref?: React.Ref<UpdatePlanHandle>;
+}> = ({ onDone, onLater, quietWhenEmpty = false, connection = 'own', ref }) => {
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
@@ -64,14 +67,24 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   const [starting, setStarting] = useState(false);
   const [reloading, setReloading] = useState(false);
   const windowConnection = connection === 'window';
+  const plan = state?.plan ?? null;
+  const pendingRead = useRef<Promise<UpdateAnswer> | null>(null);
+  const read = useCallback(() => {
+    if (!pendingRead.current) pendingRead.current = readUpdatePlan().finally(() => { pendingRead.current = null; });
+    return pendingRead.current;
+  }, []);
   const showReadFailure = useCallback((problem: unknown) => {
     if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('updatePlan', problem));
   }, [windowConnection]);
-  const load = useCallback(() => readUpdatePlan().then((next) => {
+  const load = useCallback(() => read().then((next) => {
     setState(next);
     setError(null);
-  }, showReadFailure), [showReadFailure]);
-  useEffect(() => { void load(); }, [load]);
+  }, showReadFailure), [read, showReadFailure]);
+  useImperativeHandle(ref, () => ({ reload: load }), [load]);
+  useEffect(() => { if (!windowConnection) void load(); }, [load, windowConnection]);
+  useEffect(() => {
+    if (windowConnection && !plan && !error) return poll(load, 5_000);
+  }, [load, windowConnection, plan, error]);
 
   const running = state?.job?.status === 'running';
   // a parent that renders every second hands a new onDone each time; the poll must not restart with it
@@ -79,11 +92,11 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   onDoneRef.current = onDone;
   useEffect(() => {
     if (!running) return;
-    return poll(() => readUpdatePlan().then((next) => {
+    return poll(() => read().then((next) => {
       setState(next);
       if (next.job?.status === 'done') onDoneRef.current?.();
     }, showReadFailure), 1000);
-  }, [running, showReadFailure]);
+  }, [read, running, showReadFailure]);
 
   const apply = async () => {
     setError(null);
@@ -104,7 +117,6 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
       .catch((problem: unknown) => setError(failureOf('updateLater', problem)));
   };
 
-  const plan = state?.plan ?? null;
   const job = state?.job ?? null;
   const reason = (code: string, english: string) => (WHY[code] ? t(WHY[code]) : english);
   const progress = (row: Row): number | null => (running && row.bytes > 0 && row.download > 0 && row.download < row.bytes

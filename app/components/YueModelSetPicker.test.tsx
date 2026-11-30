@@ -54,6 +54,24 @@ it('only chooses in the create form', async () => {
   expect(host.querySelector('button[aria-label^="Delete"]')).toBeNull();
 });
 
+it('resumes progress only for the set named by the running setup job', async () => {
+  const fetchSetup = vi.mocked(fetch).getMockImplementation()!;
+  vi.mocked(fetch).mockImplementation((input, init) => String(input).endsWith('/setup/status')
+    ? Promise.resolve(Response.json({
+      selected_profile_id: 'max', installed_components: ['vae'],
+      active: { profile_id: 'light', status: 'downloading', downloaded_bytes: 1, total_bytes: 2 },
+    }))
+    : fetchSetup(input, init));
+  await act(async () => root.render(<YueModelSetPicker onChanged={vi.fn()} />));
+  expect(host.querySelector<HTMLInputElement>('input[value="max"]')?.checked).toBe(true);
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(host.querySelector('button')?.textContent).toContain('Download YuE2');
+
+  await act(async () => host.querySelector<HTMLInputElement>('input[value="light"]')!.click());
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('50');
+  expect(host.querySelector('button')?.textContent).toBe('Cancel');
+});
+
 it('keeps a network failure out of the card and reloads on reconnect', async () => {
   vi.mocked(fetch).mockRejectedValueOnce(new TypeError('Failed to fetch'));
   const render = () => root.render(<YueModelSetPicker manage onChanged={vi.fn()} />);

@@ -19,7 +19,7 @@ type Status = {
   selected_profile_id?: string | null;
   installed_components?: string[];
   components?: { id: string; bytes: number }[];
-  active?: { status: string } | null;
+  active?: { profile_id: string | null; status: string } | null;
   hardware?: { recommended?: string };
 };
 
@@ -35,7 +35,11 @@ async function responseError(response: Response): Promise<string> {
 }
 
 /** `manage` adds deleting a set and a half-finished download, for Settings; the create form only chooses. */
-export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: () => void; manage?: boolean }) {
+export function YueModelSetPicker({ onChanged, manage = false, connectionShownByParent = false }: {
+  onChanged: () => void;
+  manage?: boolean;
+  connectionShownByParent?: boolean;
+}) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
@@ -70,7 +74,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
       id: profile.id, label: profile.label, labels: profile.labels, vram_gb: profile.vram_gb, advanced: profile.advanced,
       recommended: profile.id === recommended, total_bytes: profile.total_bytes, components: profile.components,
       missing, missing_bytes: missing.reduce((sum, id) => sum + (bytes.get(id) ?? 0), 0), ready: missing.length === 0,
-      installing: status?.active?.status === 'downloading',
+      installing: status?.active?.status === 'downloading' && status.active.profile_id === profile.id,
     };
   });
   const selectedId = chosen ?? status?.selected_profile_id ?? recommended;
@@ -120,7 +124,7 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
   if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
   return (
     <fieldset disabled={offline} className="min-w-0">
-      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} engineInstalled
+      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} engineInstalled connectionShownByParent={connectionShownByParent}
         onSelect={id => { setChosen(id); if (profiles.find(entry => entry.id === id)?.ready) void settle(id); }}
         onChanged={() => { void load(); onChanged(); }}
         onReady={() => { if (selectedId) void settle(selectedId); }}

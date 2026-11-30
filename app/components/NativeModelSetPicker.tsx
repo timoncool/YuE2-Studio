@@ -12,7 +12,7 @@ import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 
 type Engine = 'acestep-cpp' | 'minimaxmusic-cpp' | 'yue2-cpp';
 /** YuE2's own setup download: one job, the set's files by component id. */
-type SetupJob = { status: 'downloading' | 'completed' | 'cancelled' | 'failed'; downloaded_bytes: number; total_bytes: number; error?: string | null };
+type SetupJob = { profile_id: string | null; status: 'downloading' | 'completed' | 'cancelled' | 'failed'; downloaded_bytes: number; total_bytes: number; error?: string | null };
 type Runtime = { supported: boolean; installed?: boolean; bytes?: number; download?: SetDownload | null };
 type Phase = 'idle' | 'engine' | 'model';
 
@@ -28,7 +28,7 @@ async function answer(response: Response): Promise<Record<string, unknown>> {
  * set's weights, with one bar for both. The main sets are offered with the one this card holds best marked; the
  * variants for particular cards wait under "all variants".
  */
-export function NativeModelSetPicker({ engine, name, profiles, selected, engineInstalled, onSelect, onChanged, onReady, onRemove, partial, onDiscardPartial }: {
+export function NativeModelSetPicker({ engine, name, profiles, selected, engineInstalled, onSelect, onChanged, onReady, onRemove, partial, onDiscardPartial, connectionShownByParent = false }: {
   engine: Engine;
   name: string;
   profiles: NativeProfile[];
@@ -38,6 +38,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   onDiscardPartial?: (id: string) => void;
   selected?: NativeProfile;
   engineInstalled: boolean;
+  connectionShownByParent?: boolean;
   onSelect: (id: string) => void;
   onChanged: () => void;
   /** The chosen set has every file now: the pair it belongs to can be asked for again. */
@@ -52,6 +53,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   const [runtime, setRuntime] = useState<Runtime>();
   const [download, setDownload] = useState<SetDownload | null>();
   const [error, setError] = useState<Failure | null>(null);
+  const runtimeCancellation = useRef({ pending: false });
   const changed = useRef(onChanged);
   useEffect(() => { changed.current = onChanged; }, [onChanged]);
   const readied = useRef(onReady);
@@ -64,7 +66,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   const label = (profile: NativeProfile) => profile.labels?.[language] ?? profile.labels?.en ?? profile.label;
 
   useEffect(() => {
-    if (selected?.installing) setPhase('model');
+    if (selected?.installing) setPhase(current => current === 'idle' ? 'model' : current);
   }, [selected?.id, selected?.installing]);
 
   useEffect(() => {
@@ -85,8 +87,10 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
     const stop = poll(async () => {
       try {
         if (phase === 'engine') {
+          const cancellation = runtimeCancellation.current;
+          if (cancellation.pending) return;
           const state = await answer(await fetch(runtimeUrl, { signal: abort.signal })) as Runtime;
-          if (!canRead()) return;
+          if (!canRead() || cancellation !== runtimeCancellation.current) return;
           setRuntime(state);
           setDownload(state.download);
           if (state.installed) {
@@ -97,7 +101,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
             try {
               await startWeights();
             } catch (problem) {
-              if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+              if (!connectionShownByParent || !(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
               setPhase('idle');
             } finally {
               setStarting(false);
@@ -111,7 +115,8 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
         if (setup) {
           const status = await answer(await fetch(apiUrl('/setup/status'), { signal: abort.signal }));
           if (!canRead()) return;
-          const job = status.active as SetupJob | null | undefined;
+          const active = status.active as SetupJob | null | undefined;
+          const job = active?.profile_id === selected?.id ? active : undefined;
           const installed = new Set((status.installed_components as string[] | undefined) ?? []);
           if (job) setDownload({ downloaded_bytes: job.downloaded_bytes, total_bytes: job.total_bytes, done: job.status !== 'downloading', error: job.error });
           if (selected?.components?.every(id => installed.has(id))) {
@@ -142,7 +147,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
     }, 1000);
     return () => { abort.abort(); stop(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, starting, offline, engine, runtimeUrl, selected?.id]);
+  }, [phase, starting, offline, engine, runtimeUrl, selected?.id, connectionShownByParent]);
 
   async function startWeights() {
     if (!selected) return;
@@ -176,7 +181,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
       setPhase('model');
       await startWeights();
     } catch (problem) {
-      if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+      if (!connectionShownByParent || !(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
       setPhase('idle');
     } finally {
       setStarting(false);
@@ -184,16 +189,31 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   }
 
   async function cancel() {
+    const cancellingRuntime = phase === 'engine';
+    if (cancellingRuntime) {
+      if (runtimeCancellation.current.pending) return;
+      runtimeCancellation.current = { pending: true };
+      setStarting(true);
+    }
     try {
       const response = await (setup
         ? fetch(apiUrl('/setup/cancel'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-        : phase === 'engine'
+        : cancellingRuntime
         ? fetch(runtimeUrl, { method: 'DELETE' })
         : fetch(installUrl, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: selected?.id }) }));
       if (!response.ok) await answer(response);
-      setPhase('idle');
+      try {
+        if (cancellingRuntime) setRuntime(await answer(await fetch(runtimeUrl)) as Runtime);
+      } finally {
+        setPhase('idle');
+      }
     } catch (problem) {
       if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+    } finally {
+      if (cancellingRuntime) {
+        runtimeCancellation.current.pending = false;
+        setStarting(false);
+      }
     }
   }
 

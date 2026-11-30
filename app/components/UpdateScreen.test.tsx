@@ -29,6 +29,27 @@ describe('UpdatePlanView', () => {
     else expect(note?.textContent).toContain('Could not read the update plan');
   });
 
+  it('retries a missing window plan every five seconds until it loads', async () => {
+    vi.useFakeTimers();
+    const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: false };
+    const fetchPlan = vi.fn(async () => Response.json({ plan, job: null }));
+    fetchPlan.mockRejectedValueOnce(new TypeError('Failed to fetch')).mockRejectedValueOnce(new TypeError('Failed to fetch'));
+    vi.stubGlobal('fetch', fetchPlan);
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView connection="window" />));
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => { await vi.advanceTimersByTimeAsync(4_999); });
+    expect(fetchPlan).toHaveBeenCalledTimes(1);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1); });
+    expect(fetchPlan).toHaveBeenCalledTimes(2);
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(fetchPlan).toHaveBeenCalledTimes(3);
+    expect(host.textContent).toContain('updateNothing');
+    await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
+    expect(fetchPlan).toHaveBeenCalledTimes(3);
+  });
+
   it('marks finished rows done and waiting rows queued while the update runs', async () => {
     const row = (id: string, download: number) => ({ id, part: 'engine', ids: [id], name: id, from: null, to: '1', bytes: 100 * 2 ** 20, download, reason_code: '', reason: '' });
     const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
