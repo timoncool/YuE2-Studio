@@ -12,6 +12,7 @@ import { libraryChanged, SELF_READ, useActivity, useAssistantStatus, useLibraryS
 import { hasSungLines, karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
 import { enginePauseStrings } from '../i18n/enginePause';
+import { toolResultStrings } from '../i18n/toolResult';
 import { AUTO_DURATION, durationAfterLoad, isAutoDuration, keptDurationText, scoreSeconds } from '../services/createDuration';
 import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
@@ -118,6 +119,7 @@ export type CreateRequest =
   | { id: number; kind: 'transcribe'; song: Song; melodyOnly: boolean }
   | { id: number; kind: 'midi'; song: Song }
   | { id: number; kind: 'resing'; song: Song }
+  | { id: number; kind: 'lyrics'; text: string }
   | { id: number; kind: 'score'; abc: string; cot?: YueCot; lyrics?: string; title?: string; edit?: boolean };
 
 interface CreatePanelProps {
@@ -533,7 +535,7 @@ type CreateAction = { label: string; run: () => void };
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
 /** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
-const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source' };
+const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source', lyrics: 'lyrics' };
 
 /** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
  * the field is not on the form. */
@@ -1350,9 +1352,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // A request from another page is applied once, by its id: the form's effects
   // run again each time it is shown, and must not repeat what they already did.
   const appliedRequest = useRef<number | null>(null);
+  const [pendingLyrics, setPendingLyrics] = useState<string | null>(null);
   useEffect(() => {
     if (!request || appliedRequest.current === request.id) return;
     appliedRequest.current = request.id;
+    if (request.kind === 'lyrics') {
+      const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
+      if (onlyTagsOrBlank) applyIncomingLyrics(request.text);
+      else setPendingLyrics(request.text);
+      return;
+    }
+    setPendingLyrics(null);
     if (request.kind === 'transcribe') {
       // a library track to cover: its recording becomes the score, and its own
       // words start the lyric sheet when there is nothing there yet
@@ -1405,7 +1415,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         setEditorOpen(true);
       }
     }
-    // runTranscription is the one from the render that received the request
+    // The request uses the form state and actions from the render that received it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [request]);
 
@@ -2375,12 +2385,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const durationOfScore = useMemo(() => hasManualScoreLimit ? scoreSeconds(abc) : undefined, [hasManualScoreLimit, abc]);
   // The model card: melody mode does not strip chord symbols by itself.
   const melodyWithChords = effectiveCot === 'melody' && CHORD_SYMBOL.test(abc);
+  const toolResultText = toolResultStrings[language];
+  const applyIncomingLyrics = (text: string) => {
+    setPendingLyrics(null);
+    if (instrumental) void switchInstrumental(false);
+    setLyrics(text);
+    window.requestAnimationFrame(() => goToField('lyrics'));
+  };
 
   return (
     <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white"
       onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
-        if (newPlaylistOpen || editorOpen || takeChoiceOpen) return;
+        if (newPlaylistOpen || editorOpen || takeChoiceOpen || pendingLyrics !== null) return;
         if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"], [data-own-enter]')) return;
         event.preventDefault();
         submit();
@@ -2599,7 +2616,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
                 </span> : undefined}>
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)}
-                  aria-label={t('lyrics')} />
+                  aria-label={t('lyrics')} data-create-field="lyrics" />
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
                   <div key={`${issue.code}-${issue.line ?? 0}`} className="mt-1.5"><Notice variant="plain" text={issue.code === 'words_on_tag_line'
@@ -3086,6 +3103,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               onFocus={event => { lyricsBox.current = event.currentTarget; }}
               placeholder={'[Verse 1]\n…\n\n[Chorus]\n…'}
               aria-label={t('lyrics')}
+              data-create-field="lyrics"
               className={`${CONTROL} resize-none overflow-y-auto font-mono text-xs leading-5 custom-scrollbar`}
             />
             {resingFrom && (
@@ -3698,6 +3716,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             setSemanticTokens('');
             setShowNotation(true);
           }}
+        />
+      )}
+      {pendingLyrics !== null && (
+        <ConfirmDialog
+          isOpen
+          title={toolResultText.replaceLyricsTitle}
+          message={toolResultText.replaceLyricsMessage}
+          confirmLabel={toolResultText.replace}
+          onConfirm={() => applyIncomingLyrics(pendingLyrics)}
+          onCancel={() => setPendingLyrics(null)}
         />
       )}
     </section>

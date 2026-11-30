@@ -1,5 +1,5 @@
 import { RvcQuickJobs } from './components/RvcQuickJobs';
-import React, { Activity, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { Activity, useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CreatePanel, type CreateRequest } from './components/CreatePanel';
 import { SongList } from './components/SongList';
@@ -119,6 +119,7 @@ import { PlaylistDetail } from './components/PlaylistDetail';
 import { Toast, ToastType } from './components/Toast';
 import { MicIndicator } from './components/kit/MicIndicator';
 import { engineUpdateTarget } from './i18n/enginePage';
+import { toolResultStrings } from './i18n/toolResult';
 import { FilesPanel } from './components/FilesPanel';
 import { SearchPage } from './components/SearchPage';
 import { NewsPage } from './components/NewsPage';
@@ -142,7 +143,8 @@ import { notePlayed } from './services/playHistory';
 import { moveAlbum } from './services/albumOrder';
 import { collectionToastKey } from './services/collectionToasts';
 import { deleteQuestion } from './services/deleteQuestion';
-import { createNativePlaylist, moveStoredLikes, reorderNativeAlbums, restoreTrashedSong, setNativeSongLiked, trashNativeSongs, updateNativePlaylist } from './services/nativeLibrary';
+import { createNativePlaylist, mapNativeLibrarySong, moveStoredLikes, reorderNativeAlbums, restoreTrashedSong, setNativeSongLiked, trashNativeSongs, updateNativePlaylist } from './services/nativeLibrary';
+import { libraryFailure } from './services/toolsSong';
 import { foldStems } from './services/songStems';
 import { noteStudioMessage } from './services/journal';
 import { JournalPanel } from './components/JournalPanel';
@@ -373,6 +375,7 @@ function AppContent() {
   // Selection State
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
+  const [libraryReveal, setLibraryReveal] = useState<{ songId: string } | null>(null);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
 
   // Player State
@@ -1089,6 +1092,38 @@ function AppContent() {
     }
   };
 
+  const openLibrarySong = async (songId: string) => {
+    const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}`);
+    if (response.status === 404) return false;
+    if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
+    const song = mapNativeLibrarySong(await response.json());
+    handleShowDetails(song);
+    setCurrentView('library');
+    setLibraryReveal({ songId });
+    return true;
+  };
+
+  const showLibrarySong = useEffectEvent(async (songId: string) => {
+    const strings = toolResultStrings[language];
+    try {
+      if (!await openLibrarySong(songId)) showToast(strings.songGone, 'info');
+    } catch (reason) {
+      showToast(`${strings.songOpenFailed}: ${reason instanceof Error ? reason.message : String(reason)}`, 'error');
+    }
+  });
+  useEffect(() => {
+    const show = (event: Event) => {
+      const songId = (event as CustomEvent<{ songId: string }>).detail?.songId;
+      if (typeof songId === 'string') void showLibrarySong(songId);
+    };
+    window.addEventListener('yue:show-song', show);
+    return () => window.removeEventListener('yue:show-song', show);
+  }, []);
+  useEffect(() => {
+    // The library installs its reveal listener when the view mounts.
+    if (libraryReveal) window.dispatchEvent(new CustomEvent('yue:library-reveal', { detail: libraryReveal }));
+  }, [libraryReveal]);
+
   // An agent connected over MCP works this window like a user
   const VIEWS: View[] = ['create', 'library', 'tools', 'adapters', 'voices', 'playlist', 'search', 'news'];
   const songById = (id: unknown) => {
@@ -1096,7 +1131,13 @@ function AppContent() {
     if (!song) throw new Error(`No song ${String(id)} in the library; library_songs_list gives the ids.`);
     return song;
   };
-  useBridgeCommand('navigate', ({ view }) => {
+  useBridgeCommand('navigate', async ({ view, song_id }) => {
+    if (song_id !== undefined) {
+      if (view !== 'library') throw new Error('song_id is for the library view');
+      if (typeof song_id !== 'string') throw new Error('song_id must be a string');
+      if (!await openLibrarySong(song_id)) throw new Error(`song not found: ${song_id}`);
+      return { text: `On library, song ${song_id} open.` };
+    }
     if (!VIEWS.includes(view as View)) throw new Error(`Pages: ${VIEWS.join(', ')}.`);
     setCurrentView(view as View);
     return { text: `On ${String(view)}.` };
@@ -1448,6 +1489,9 @@ function AppContent() {
         setCreateRequest({ id: Date.now(), kind: 'midi', song: detail.song });
       } else if (event.type === 'yue:resing' && detail?.song) {
         setCreateRequest({ id: Date.now(), kind: 'resing', song: detail.song });
+      } else if (event.type === 'yue:use-lyrics') {
+        if (typeof detail?.text !== 'string') return;
+        setCreateRequest({ id: Date.now(), kind: 'lyrics', text: detail.text });
       }
       setCurrentView('create');
       if (window.innerWidth < 768) setMobileShowList(false);
@@ -1456,7 +1500,9 @@ function AppContent() {
     window.addEventListener('yue:use-score', open);
     window.addEventListener('yue:cover-midi', open);
     window.addEventListener('yue:resing', open);
+    window.addEventListener('yue:use-lyrics', open);
     return () => {
+      window.removeEventListener('yue:use-lyrics', open);
       window.removeEventListener('yue:resing', open);
       window.removeEventListener('yue:transcribe-song', open);
       window.removeEventListener('yue:use-score', open);

@@ -1554,6 +1554,55 @@ describe('selecting a second cover source', () => {
   });
 });
 
+describe('incoming lyrics requests', () => {
+  const text = 'Recognised words\nOn another line';
+  const lyricsField = () => field('textarea[data-create-field="lyrics"]')!;
+  const sendLyrics = (id: number) => act(() => root.render(panel({ request: { id, kind: 'lyrics', text } })));
+
+  it('inserts into an empty field, unfolds it, and focuses it without asking', async () => {
+    localStorage.setItem('studio.createFolded', JSON.stringify(['lyrics']));
+    act(() => root.render(panel({})));
+    expect(lyricsField()).toBeNull();
+
+    sendLyrics(1);
+
+    await vi.waitFor(() => expect(lyricsField()?.value).toBe(text));
+    expect(document.activeElement).toBe(lyricsField());
+    expect(buttonNamed('Replace')).toBeUndefined();
+  });
+
+  it('leaves words and instrumental mode on Cancel, then turns instrumental off on Replace', async () => {
+    act(() => root.render(panel({})));
+    type(lyricsField(), 'old words');
+    click(instrumentalSwitch()!);
+    await flush();
+
+    sendLyrics(1);
+    expect(host.textContent).toContain('Replace the lyrics?');
+    expect(lyricsField().value).toBe('old words');
+    expect(instrumentalSwitch()?.getAttribute('aria-checked')).toBe('true');
+    click(buttonNamed('cancel')!);
+    expect(host.textContent).not.toContain('Replace the lyrics?');
+    expect(lyricsField().value).toBe('old words');
+    expect(instrumentalSwitch()?.getAttribute('aria-checked')).toBe('true');
+
+    sendLyrics(2);
+    click(buttonNamed('Replace')!);
+    expect(lyricsField().value).toBe(text);
+    expect(instrumentalSwitch()?.getAttribute('aria-checked')).toBe('false');
+  });
+
+  it('treats lyrics containing only section tags as empty', () => {
+    act(() => root.render(panel({})));
+    type(lyricsField(), '[Verse]\n\n[Chorus]');
+
+    sendLyrics(1);
+
+    expect(lyricsField().value).toBe(text);
+    expect(buttonNamed('Replace')).toBeUndefined();
+  });
+});
+
 describe('lyrics from a cover recording', () => {
   const sourceButton = () => host.querySelector<HTMLButtonElement>('button[title="recogniseFromSourceHint"]')!;
   const lyricsBox = () => field('textarea[aria-label="lyrics"]')!;
