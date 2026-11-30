@@ -1216,6 +1216,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   /** Fills the form from a stored request: a reused track, a file, an example. */
   const applyRequest = useCallback((request: Record<string, unknown>, title?: string) => {
     cancelCoverRead();
+    setFileProblem(null);
     setResingFrom(null);
     instrumentalRun.current += 1;
     instrumentalChange.current = null;
@@ -1406,6 +1407,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const clearDraft = () => {
     cancelCoverRead();
+    setFileProblem(null);
     setResingFrom(null);
     typeName('');
     setStyle(''); setLyrics(''); setAbc(''); setCot(''); setContinueScore(false);
@@ -1538,6 +1540,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const parsed = parseRequestFile(file.name, await file.text());
       applyRequest(parsed, requestFileTitle(file.name, parsed));
       setFileProblem(null);
+      setError(null);
     } catch {
       setFileProblem({ field: 'prompt', text: t('promptFileInvalid') });
     }
@@ -2298,7 +2301,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     fields: { ...Object.fromEntries(Object.entries(formFields).map(([key, [value]]) => [key, value])), randomize_seed: randomizeSeed, adapters },
     request: buildRequest(),
     ready: !pair.blocked && (cloud ? Boolean(selectedMusicModel) : nativeEngine ? native.ready : ready),
-    error: (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? pair.error ?? pair.status?.error,
+    error: (error ? [error.title, error.detail].filter(Boolean).join(': ') : null) ?? fileProblem?.text ?? pair.error ?? pair.status?.error,
     music_pair: pair.status,
     variations: { ready: canVary, presets: variationChoices.map(([name]) => name) },
     style_hints: styleHints,
@@ -2970,10 +2973,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   className="hidden"
                   onChange={event => { const file = event.target.files?.[0]; if (file) void openPrompt(file); event.target.value = ''; }}
                 />
-                {fileProblem?.field === 'prompt' && <FieldError>{fileProblem.text}</FieldError>}
               </>
             }
           >
+            {fileProblem?.field === 'prompt' && <FieldError>{fileProblem.text}</FieldError>}
             {examplesOpen && (
               <div className="mb-3 rounded-lg border border-zinc-200 bg-zinc-50 p-2 dark:border-white/10 dark:bg-black/25">
                 <div className="mb-2 flex items-center justify-between">
@@ -3093,7 +3096,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 </button>
                 <button type="button" onClick={() => scoreFile.current?.click()} className={ICON} title={tt('openScore')}><FolderOpen size={14} /></button>
                 <button type="button" onClick={() => abc.trim() && download(`${safeName()}.abc`, `${abc.trim()}\n`, 'text/vnd.abc')} disabled={!abc.trim()} className={ICON} title={tt('saveScore')}><Save size={14} /></button>
-                <button type="button" onClick={() => { cancelCoverRead(); setAbc(''); setContinueScore(false); }} disabled={!abc} className={ICON} title={tt('clearScore')}><X size={14} /></button>
+                <button type="button" onClick={() => { cancelCoverRead(); setAbc(''); setContinueScore(false); setFileProblem(null); }} disabled={!abc} className={ICON} title={tt('clearScore')}><X size={14} /></button>
                 <input
                   ref={scoreFile}
                   type="file"
@@ -3101,10 +3104,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   className="hidden"
                   onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }}
                 />
-                {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
               </>
             }
           >
+            {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
             <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-black/30" role="radiogroup" aria-label={tt('cotMode')}>
               {(['full', 'melody', 'off'] as const).map(value => (
                 <button
