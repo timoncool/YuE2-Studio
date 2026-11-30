@@ -5,17 +5,17 @@ import { Notice } from './kit/Notice';
 import { failureStrings } from '../i18n/failures';
 import { AudioWaveform } from './AudioWaveform';
 import { AudioCompare } from './AudioCompare';
-import { AlertTriangle, Check, FolderOpen, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
 import { Song } from '../types';
 import { processingUnitStrings } from '../i18n/processing';
 import { useI18n } from '../context/I18nContext';
-import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { apiUrl } from '../services/apiBase';
 import { SELF_READ } from '../services/studioQueries';
 import { activeVersionLabel } from '../services/songDownload';
 import { NumberField } from './NumberField';
 import Combobox from './kit/Combobox';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 
 /**
  * Processing a finished track: noise reduction, the Spectral Lifter, vocal
@@ -51,12 +51,6 @@ interface VstSlot {
   name: string;
   state_id?: string | null;
   enabled: boolean;
-}
-
-interface LibraryEntry {
-  id: string;
-  title: string;
-  audio_path?: string | null;
 }
 
 const CARD = 'rounded-xl border border-zinc-200 p-3 dark:border-white/10';
@@ -117,12 +111,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [sourceDuration, setSourceDuration] = useState(0);
   const [normalizeOn, setNormalizeOn] = useState(false);
   const [peakClip, setPeakClip] = useState(10);
-  const [referenceMode, setReferenceMode] = useState<'library' | 'file'>('library');
-  const [referenceSong, setReferenceSong] = useState<LibraryEntry | null>(null);
-  const [upload, setUpload] = useState<{ upload_id: string; name: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [library, setLibrary] = useState<LibraryEntry[]>([]);
-  const [query, setQuery] = useState('');
+  const [referencePick, setReferencePick] = useState<SoundPick | null>(null);
 
   const [run, setRun] = useState<Run | null>(null);
   // what the running preview was made with, fixed when it starts
@@ -130,17 +119,6 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [error, setError] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const kept = useRef(false);
-  const filePicker = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    void fetch('/v1/library/songs')
-      .then(async response => {
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        return response.json() as Promise<LibraryEntry[]>;
-      })
-      .then(list => setLibrary(list.filter(entry => entry.audio_path && entry.id !== song.id)))
-      .catch((problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem)));
-  }, [song.id]);
 
   useEffect(() => {
     void fetch('/v1/processing/vst')
@@ -216,15 +194,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     if (!kept.current) void fetch('/v1/processing/discard', { method: 'POST' }).catch(() => undefined);
   }, []);
 
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (needle ? library.filter(entry => entry.title.toLowerCase().includes(needle)) : library).slice(0, 60);
-  }, [library, query]);
-
-  const reference = referenceMode === 'library'
-    ? referenceSong && { type: 'song', song_id: referenceSong.id }
-    : upload && { type: 'upload', upload_id: upload.upload_id };
-  const referenceTitle = referenceMode === 'library' ? referenceSong?.title : upload?.name;
+  const reference = referencePick && { type: 'song', song_id: referencePick.songId };
+  const referenceTitle = referencePick?.title;
   const vstReady = vstChain.some(slot => slot.enabled);
   const nothing = !denoiseOn && !lifterOn && !naturalizeOn && !(vstOn && vstReady) && !masterOn && !normalizeOn;
   const startSeconds = Number(regionStart);
@@ -233,25 +204,6 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     Number.isFinite(endSeconds) && startSeconds >= 0 && endSeconds > startSeconds &&
     (!sourceDuration || endSeconds <= sourceDuration);
   const ready = !nothing && (!masterOn || Boolean(reference)) && (!regionOn || regionValid);
-
-  const uploadReference = async (file: File | undefined) => {
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append('audio', file, file.name);
-      const response = await fetch('/v1/processing/reference', { method: 'POST', body: form });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      setUpload(body);
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
-      setUploading(false);
-      if (filePicker.current) filePicker.current.value = '';
-    }
-  };
 
   const start = async () => {
     if (!ready || running) return;
@@ -441,51 +393,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 <Toggle checked={masterOn} onChange={setMasterOn} label={t('processMaster')} hint={t('processMasterHint')} />
                 {masterOn && (
                   <div className="mt-3 space-y-2">
-                    <div role="tablist" className="flex rounded-lg bg-zinc-100 p-1 dark:bg-white/5">
-                      {(['library', 'file'] as const).map(mode => (
-                        <button
-                          key={mode}
-                          type="button"
-                          role="tab"
-                          aria-selected={referenceMode === mode}
-                          onClick={() => setReferenceMode(mode)}
-                          className={`flex-1 rounded-md py-1 text-xs font-semibold transition-all ${referenceMode === mode ? 'bg-white text-black shadow-xs dark:bg-zinc-800 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'}`}
-                        >
-                          {mode === 'library' ? t('processReferenceLibrary') : t('processReferenceFile')}
-                        </button>
-                      ))}
-                    </div>
-                    {referenceMode === 'library' ? (
-                      <div>
-                        <div className="relative">
-                          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-                          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('processReferenceSearch')} className={`${CONTROL} pl-9`} />
-                        </div>
-                        <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-zinc-200 dark:border-white/10">
-                          {visible.map(entry => (
-                            <button
-                              key={entry.id}
-                              type="button"
-                              onClick={() => setReferenceSong(entry)}
-                              className={`flex w-full items-center gap-2 border-b border-zinc-100 px-3 py-1.5 text-left text-sm last:border-b-0 dark:border-white/5 ${referenceSong?.id === entry.id ? 'bg-pink-500/10' : 'hover:bg-zinc-100 dark:hover:bg-white/5'}`}
-                            >
-                              <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200">{entry.title}</span>
-                              {referenceSong?.id === entry.id && <Check size={14} className="shrink-0 text-pink-500" />}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => filePicker.current?.click()} disabled={uploading} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
-                          {uploading ? <Loader2 size={13} className="animate-spin" /> : <FolderOpen size={13} />}
-                          {t('processReferenceChoose')}
-                        </button>
-                        <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-300">{upload?.name}</span>
-                        <input ref={filePicker} type="file" accept={AUDIO_ACCEPT} className="hidden" onChange={event => void uploadReference(event.target.files?.[0])} />
-                      </div>
-                    )}
-                    {!reference && <Notice variant="plain" text={t('processReferenceNone')} />}
+                    <SoundSource place="master-reference" label={t('processMaster')} showLabel={false}
+                      sources={['library', 'file']} none={t('processReferenceNone')} value={referencePick}
+                      onChange={setReferencePick} disabled={running} />
                   </div>
                 )}
               </section>
