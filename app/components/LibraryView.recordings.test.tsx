@@ -96,6 +96,12 @@ it('reopens the Recordings tab when it was the last one open', async () => {
   expect(tab(soundSourceStrings.en.recordingsTab).getAttribute('aria-selected')).toBe('true');
 });
 
+it('opens All songs in a fresh session even when local storage kept Recordings', async () => {
+  localStorage.setItem(tabKey, 'recordings');
+  await renderLibrary(songs);
+  expect(tab('allSongs').getAttribute('aria-selected')).toBe('true');
+});
+
 it('shows the microphone recorder below the import drop zone', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     expect(url).toBe(apiUrl('/v1/mic'));

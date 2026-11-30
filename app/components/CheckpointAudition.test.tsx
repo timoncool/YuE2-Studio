@@ -85,7 +85,7 @@ it('opens a newly created training playlist and plays the media for the selected
     await act(async () => step.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.startsWith('3. Step 2'))!.click());
     const controls = host.querySelector('[role="tablist"]')?.parentElement;
-    const playButton = controls?.querySelector<HTMLButtonElement>('button[aria-label="play"]');
+    const playButton = controls?.querySelector<HTMLButtonElement>('button[aria-label^="Play"]');
     expect(playButton).toBeDefined();
     await act(async () => playButton!.click());
     expect(audioStarted).toHaveBeenCalledWith('/v1/library/media/take-2?v=1');
