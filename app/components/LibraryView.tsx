@@ -14,6 +14,8 @@ import { foldStems } from '../services/songStems';
 import { LegacyLibraryPreview, type LegacySource } from './LegacyLibraryPreview';
 import { LibraryTrash } from './LibraryTrash';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 
 /** The liked songs are read from the latest like first. */
 const LIKED_ORDERS: SongOrder[] = ['likedNewest', ...SONG_ORDERS];
@@ -137,7 +139,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }
     };
     const [importing, setImporting] = useState(false);
-    const [importError, setImportError] = useState<string | null>(null);
+    const [importError, setImportError] = useState<Failure | null>(null);
     const importInput = useRef<HTMLInputElement | null>(null);
 
     /// Imports an existing MP3, WAV, FLAC or OGG into the local library. The service
@@ -160,7 +162,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }
             onImported?.(done);
         } catch (reason) {
-            setImportError(reason instanceof Error ? reason.message : 'Import failed.');
+            setImportError(failureOf('audioImport', reason));
         } finally {
             setImporting(false);
         }
@@ -362,10 +364,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                      <h3 className="truncate font-bold text-zinc-900 dark:text-white">{playlist.name}</h3>
                                      <p className="line-clamp-2 text-sm text-zinc-500 dark:text-zinc-400">{playlist.description || songCount(songs.length)}</p>
                                      {bin.isSuccess && availability.inBin.length > 0 && (
-                                         <p className="text-xs text-amber-500">{t('collectionInBin').replace('{count}', String(availability.inBin.length))}</p>
+                                         <Notice variant="plain" role={null} text={t('collectionInBin').replace('{count}', String(availability.inBin.length))} />
                                      )}
                                      {bin.isSuccess && availability.missingIds.length > 0 && (
-                                         <p className="text-xs text-amber-500">{t('collectionMissing').replace('{count}', String(availability.missingIds.length))}</p>
+                                         <Notice variant="plain" role={null} text={t('collectionMissing').replace('{count}', String(availability.missingIds.length))} />
                                      )}
                                  </div>
                                  <button
@@ -438,7 +440,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                          className="hidden"
                          onChange={(event) => { void importAudio(event.target.files); event.target.value = ''; }}
                      />
-                     {importError && <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{importError}</p>}
+                     {importError && <div className="mt-3"><FailureNote compact failure={importError} onClose={() => setImportError(null)} /></div>}
                  </div>
              )}
         </div>

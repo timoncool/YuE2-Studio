@@ -5,6 +5,8 @@ import { apiUrl } from '../services/apiBase';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { libraryChanged, playlistsChanged } from '../services/studioQueries';
 import { useI18n } from '../context/I18nContext';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 
 interface LegacySong {
   id: string;
@@ -40,7 +42,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
   const [busy, setBusy] = useState(false);
   const [copying, setCopying] = useState(false);
   const [summary, setSummary] = useState('');
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const [exclude, setExclude] = useState<Category[]>([]);
   const [issues, setIssues] = useState<ImportIssue[]>([]);
   const opened = useRef(false);
@@ -53,7 +55,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
   }, [sources]);
   async function chooseFolder(path?: string, registeredName?: string) {
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       const response = await fetch(apiUrl('/v1/library/migration/preview'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(path ? { path } : { pick: true }),
@@ -71,7 +73,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         setExclude([]);
       }
     } catch (reason) {
-      setError(String(reason instanceof Error ? reason.message : reason));
+      setError(failureOf('legacyRead', reason));
     } finally {
       setBusy(false);
     }
@@ -81,7 +83,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
     if (!preview || copying) return;
     setCopying(true);
     setSummary('');
-    setError('');
+    setError(null);
     setIssues([]);
     try {
       const response = await fetch(apiUrl('/v1/library/migration/import'), {
@@ -105,7 +107,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         if (refreshed.ok) setPreview(await refreshed.json());
       } catch { /* The import already completed. */ }
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('legacyImport', reason));
     } finally {
       setCopying(false);
     }
@@ -123,7 +125,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
       {busy ? <Loader2 size={15} className="animate-spin" /> : <FolderOpen size={15} />}
       {t(busy ? 'legacyLibraryOpening' : 'legacyLibraryChoose')}
     </SecondaryButton>
-    {error && <p role="alert" className="mt-2 text-sm text-rose-600 dark:text-rose-300">{error}</p>}
+    {error && <div className="mt-2"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>}
     {preview && <div className="mt-3 space-y-2 text-sm">
       <p role="status"><strong>{sourceName}</strong> · {songCount(preview.songs.length)} · {t('playlists')} ({preview.playlists.length})
         {!sources.some(source => source.path === preview.path) &&
@@ -133,7 +135,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         {preview.space.available_bytes !== null && <> · {t('legacyLibraryFree').replace('{size}', sizeText(preview.space.available_bytes))}</>}
       </p>}
       {exclude.length === 0 && preview.space.available_bytes !== null && preview.space.required_bytes > preview.space.available_bytes &&
-        <p role="alert" className="text-amber-700 dark:text-amber-300">{t('legacyLibraryNoSpace')}</p>}
+        <Notice text={t('legacyLibraryNoSpace')} />}
       <details className="group">
         <summary className="min-h-8 cursor-pointer leading-8">
           <span className="font-medium">{t('legacyLibraryWhat')}:</span>{' '}
@@ -152,14 +154,13 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         </label>)}
       </fieldset>
       </details>
-      {incomplete > 0 && <p className="text-xs text-amber-700 dark:text-amber-300">{t('legacyLibraryIncomplete').replace('{n}', String(incomplete))}</p>}
+      {incomplete > 0 && <Notice text={t('legacyLibraryIncomplete').replace('{n}', String(incomplete))} role={null} />}
       <PrimaryButton disabled={busy || copying || (exclude.length === 0 && preview.space.available_bytes !== null && preview.space.required_bytes > preview.space.available_bytes) || (!preview.songs.length && (!preview.playlists.length || exclude.includes('playlists')))} onClick={() => void importLibrary()}>
         {copying && <Loader2 size={15} className="animate-spin" />}
         {t(copying ? 'legacyLibraryCopying' : 'legacyLibraryCopy')}
       </PrimaryButton>
       {summary && <p role="status">{summary}</p>}
-      {issues.length > 0 && <div role="alert" className="text-rose-700 dark:text-rose-300">
-        <p className="font-medium">{t('legacyLibraryImportIssues')}</p>
+      {issues.length > 0 && <Notice title={t('legacyLibraryImportIssues')}>
         <ul className="max-h-48 list-disc space-y-1 overflow-auto pl-5">
           {issues.map((issue, index) => <li key={index} className="break-all">
             {issue.code !== 'playlist_incomplete' && <>{issue.title} · </>}
@@ -168,7 +169,7 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
               : issue.error || t('legacyLibraryImportIssues')}
           </li>)}
         </ul>
-      </div>}
+      </Notice>}
       {preview.songs.length > 0 && <details>
         <summary className="min-h-6 cursor-pointer">{songCount(preview.songs.length)}</summary>
       <ul className="mt-1 max-h-64 divide-y divide-zinc-200 overflow-auto rounded-lg border border-zinc-200 dark:divide-white/10 dark:border-white/10">

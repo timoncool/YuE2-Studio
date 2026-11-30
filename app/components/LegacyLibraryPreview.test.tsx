@@ -79,10 +79,9 @@ it('copies selected content and shows the successful count with each failed file
     expect(request.mock.calls[1][1].body).toBe(JSON.stringify({ path: 'X:/mixed', exclude: ['covers'] }));
     expect(host.textContent).toContain('legacyLibraryResult');
     expect(host.textContent).toContain('legacyLibraryUpdated');
-    const errors = host.querySelector('[role="alert"]')!;
-    expect(errors.textContent).toContain('Broken · missing.wav');
-    expect(errors.textContent).toContain('cover.png · Permission denied');
-    expect(errors.textContent).toContain('Together · legacyLibraryPlaylistIncomplete');
+    expect(host.textContent).toContain('Broken · missing.wav');
+    expect(host.textContent).toContain('cover.png · Permission denied');
+    expect(host.textContent).toContain('Together · legacyLibraryPlaylistIncomplete');
   } finally {
     act(() => root.unmount());
     vi.unstubAllGlobals();

@@ -112,6 +112,10 @@ const en = {
   journal: 'Could not read the log',
   exportZip: 'Could not make the archive',
   export: 'Could not export',
+  legacyRead: 'Could not read the library',
+  legacyImport: 'Could not import the library',
+  midiImport: 'Could not read the MIDI file',
+  audioImport: 'Could not add the audio files',
 };
 
 export type FailureKey = keyof typeof en;
@@ -229,6 +233,10 @@ export const failureStrings: Record<Language, typeof en> = {
     journal: 'Не удалось прочитать журнал',
     exportZip: 'Не удалось собрать архив',
     export: 'Не удалось экспортировать',
+    legacyRead: 'Не удалось прочитать медиатеку',
+    legacyImport: 'Не удалось перенести медиатеку',
+    midiImport: 'Не удалось прочитать MIDI-файл',
+    audioImport: 'Не удалось добавить аудиофайлы',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -341,6 +349,10 @@ export const failureStrings: Record<Language, typeof en> = {
     journal: '无法读取日志',
     exportZip: '无法生成压缩包',
     export: '无法导出',
+    legacyRead: '无法读取媒体库',
+    legacyImport: '无法导入媒体库',
+    midiImport: '无法读取 MIDI 文件',
+    audioImport: '无法添加音频文件',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -453,6 +465,10 @@ export const failureStrings: Record<Language, typeof en> = {
     journal: 'ログを読み込めませんでした',
     exportZip: 'アーカイブを作れませんでした',
     export: '書き出せませんでした',
+    legacyRead: 'ライブラリを読み込めませんでした',
+    legacyImport: 'ライブラリを取り込めませんでした',
+    midiImport: 'MIDI ファイルを読み込めませんでした',
+    audioImport: '音声ファイルを追加できませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -565,6 +581,10 @@ export const failureStrings: Record<Language, typeof en> = {
     journal: '기록을 읽지 못했습니다',
     exportZip: '압축 파일을 만들지 못했습니다',
     export: '내보내지 못했습니다',
+    legacyRead: '라이브러리를 읽지 못했습니다',
+    legacyImport: '라이브러리를 가져오지 못했습니다',
+    midiImport: 'MIDI 파일을 읽지 못했습니다',
+    audioImport: '오디오 파일을 추가하지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -677,5 +697,9 @@ export const failureStrings: Record<Language, typeof en> = {
     journal: 'Não foi possível ler o registo',
     exportZip: 'Não foi possível criar o arquivo',
     export: 'Não foi possível exportar',
+    legacyRead: 'Não foi possível ler a biblioteca',
+    legacyImport: 'Não foi possível importar a biblioteca',
+    midiImport: 'Não foi possível ler o ficheiro MIDI',
+    audioImport: 'Não foi possível adicionar os ficheiros de áudio',
   },
 };

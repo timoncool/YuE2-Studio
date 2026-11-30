@@ -6,6 +6,8 @@ import type { TranslationKey } from '../i18n/translations';
 import { isMidiFile, MIDI_EXTENSIONS, noteName } from '../services/midiFiles';
 import { midiImportOptions } from '../i18n/midiImportOptions';
 import { Select } from './kit/Select';
+import { ErrorNote, FailureNote, failureOf } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 
 /** The largest MIDI file the service reads: a long song is tens of kilobytes. */
 const LARGEST = 8 * 1024 * 1024;
@@ -211,7 +213,7 @@ export const MidiImportDialog: React.FC<{
               }}
             />
           </div>
-          {problem && <p className="text-xs text-red-600 dark:text-red-400">{problem}</p>}
+          {problem && <ErrorNote compact text={problem} />}
 
           {file && (
             <div className="grid gap-3 sm:grid-cols-2">
@@ -254,7 +256,7 @@ export const MidiImportDialog: React.FC<{
             </div>
           )}
 
-          {answer && answer.ok === false && <p className="rounded-lg bg-red-500/10 p-2 text-xs leading-5 text-red-700 dark:text-red-300">{answer.error}</p>}
+          {answer && answer.ok === false && <FailureNote failure={failureOf('midiImport', answer.error)} />}
           {file && <div className="space-y-2">
             <div className="grid gap-3 sm:grid-cols-3">
               <label className="flex flex-col gap-1 text-xs text-zinc-500">{optionsText.grid}
@@ -305,9 +307,11 @@ export const MidiImportDialog: React.FC<{
           )}
 
           {answer?.ok && answer.notices.length > 0 && (
-            <ul className="space-y-1.5 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
-              {answer.notices.map((item, index) => <li key={index} className="rounded-lg bg-amber-500/10 px-2.5 py-1.5">{notice(item)}</li>)}
-            </ul>
+            <Notice role={null}>
+              <ul className="space-y-1.5 text-xs leading-5 text-zinc-600 dark:text-zinc-300">
+                {answer.notices.map((item, index) => <li key={index}>{notice(item)}</li>)}
+              </ul>
+            </Notice>
           )}
         </div>
 
