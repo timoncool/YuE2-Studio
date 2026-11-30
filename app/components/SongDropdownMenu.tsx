@@ -259,160 +259,182 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
             onClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
         >
-            {actions.queue && (
-                <>
-                    <MenuItem
-                        icon={<ListStart size={14} />}
-                        label={t('playNextMenu')}
-                        onClick={() => handleAction(() => actions.queue?.([song], true))}
-                        disabled={!song.audioUrl || song.isGenerating}
-                    />
-                    <MenuItem
-                        icon={<ListEnd size={14} />}
-                        label={t('addToQueueMenu')}
-                        onClick={() => handleAction(() => actions.queue?.([song], false))}
-                        disabled={!song.audioUrl || song.isGenerating}
-                    />
-                </>
-            )}
-            <MenuItem
-                icon={<ListPlus size={14} />}
-                label={t('addToPlaylist')}
-                onClick={() => handleAction(() => actions.addToPlaylist?.(song))}
-            />
-            {actions.addToAlbum && <MenuItem
-                icon={<ListPlus size={14} />}
-                label={t('addToAlbum')}
-                onClick={() => handleAction(() => actions.addToAlbum?.(song))}
-            />}
-            <MenuItem
-                icon={<Download size={14} />}
-                label={t('download')}
-                onClick={handleDownload}
-            />
-            <MenuItem
-                icon={<FileOutput size={14} />}
-                label={t('exportMenu')}
-                onClick={() => handleAction(() => openExport(song))}
-            />
-            {actions.exportVideo && (
+            <div role="group" aria-label={t(actions.queue ? 'playNextMenu' : 'addToPlaylist')}>
+                {actions.queue && (
+                    <>
+                        <MenuItem
+                            icon={<ListStart size={14} />}
+                            label={t('playNextMenu')}
+                            onClick={() => handleAction(() => actions.queue?.([song], true))}
+                            disabled={!song.audioUrl || song.isGenerating}
+                        />
+                        <MenuItem
+                            icon={<ListEnd size={14} />}
+                            label={t('addToQueueMenu')}
+                            onClick={() => handleAction(() => actions.queue?.([song], false))}
+                            disabled={!song.audioUrl || song.isGenerating}
+                        />
+                    </>
+                )}
                 <MenuItem
-                    icon={<Clapperboard size={14} />}
-                    label={t('videoExport')}
-                    onClick={() => handleAction(() => actions.exportVideo?.(song))}
-                    disabled={!song.audioUrl}
+                    icon={<ListPlus size={14} />}
+                    label={t('addToPlaylist')}
+                    onClick={() => handleAction(() => actions.addToPlaylist?.(song))}
                 />
-            )}
+                {actions.addToAlbum && <MenuItem
+                    icon={<ListPlus size={14} />}
+                    label={t('addToAlbum')}
+                    onClick={() => handleAction(() => actions.addToAlbum?.(song))}
+                />}
+                <MenuItem
+                    icon={<Download size={14} />}
+                    label={t('download')}
+                    onClick={handleDownload}
+                />
+            </div>
 
             <MenuDivider />
-            <MenuHeading>{menuText.sound}</MenuHeading>
-            {isOwner && (
+            <div role="group" aria-label={t('exportMenu')}>
                 <MenuItem
-                    icon={<Edit3 size={14} />}
-                    label={t('editAudio')}
-                    onClick={handleEditAudio}
+                    icon={<FileOutput size={14} />}
+                    label={t('exportMenu')}
+                    onClick={() => handleAction(() => openExport(song))}
                 />
-            )}
-            {song.audioUrl && (
-                <MenuItem
-                    icon={<Wand2 size={14} />}
-                    label={t('processMenu')}
-                    onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:process-song', { detail: song })))}
-                />
-            )}
-            <MenuItem
-                icon={<Scissors size={14} />}
-                label={t('stemsTitle')}
-                onClick={() => handleAction(() => openStems(song))}
-                disabled={!song.audioUrl || stemOf(song) !== null}
-                hint={stemOf(song) !== null ? t('stemOfStem') : undefined}
-            />
-            {song.audioUrl && (
-                <>
+                {actions.exportVideo && (
                     <MenuItem
-                        icon={<Mic2 size={14} />}
-                        label={rvcVoiceStrings[language].title}
-                        onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:open-rvc', { detail: song.id })))}
+                        icon={<Clapperboard size={14} />}
+                        label={t('videoExport')}
+                        onClick={() => handleAction(() => actions.exportVideo?.(song))}
+                        disabled={!song.audioUrl}
                     />
-                    {rvcVoice && stemOf(song) === null && (
+                )}
+            </div>
+
+            <MenuDivider />
+            <div role="group" aria-label={menuText.sound}>
+                <MenuHeading>{menuText.sound}</MenuHeading>
+                {isOwner && (
+                    <MenuItem
+                        icon={<Edit3 size={14} />}
+                        label={t('editAudio')}
+                        onClick={handleEditAudio}
+                    />
+                )}
+                {song.audioUrl && (
+                    <MenuItem
+                        icon={<Wand2 size={14} />}
+                        label={t('processMenu')}
+                        onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:process-song', { detail: song })))}
+                    />
+                )}
+                <MenuItem
+                    icon={<Scissors size={14} />}
+                    label={t('stemsTitle')}
+                    onClick={() => handleAction(() => openStems(song))}
+                    disabled={!song.audioUrl || stemOf(song) !== null}
+                    hint={stemOf(song) !== null ? t('stemOfStem') : undefined}
+                />
+                {song.audioUrl && (
+                    <>
                         <MenuItem
                             icon={<Mic2 size={14} />}
-                            label={rvcQuickStrings[language].quick}
-                            onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent(RVC_QUICK_EVENT, {
-                                detail: { songId: song.id, voiceId: rvcVoice },
-                            })))}
+                            label={rvcVoiceStrings[language].title}
+                            onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:open-rvc', { detail: song.id })))}
                         />
-                    )}
-                </>
-            )}
+                        {rvcVoice && stemOf(song) === null && (
+                            <MenuItem
+                                icon={<Mic2 size={14} />}
+                                label={rvcQuickStrings[language].quick}
+                                onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent(RVC_QUICK_EVENT, {
+                                    detail: { songId: song.id, voiceId: rvcVoice },
+                                })))}
+                            />
+                        )}
+                    </>
+                )}
+            </div>
 
-            {song.audioUrl && (
+            {(song.audioUrl || karaokeFailed) && (
                 <>
                     <MenuDivider />
-                    <MenuHeading>{menuText.notes}</MenuHeading>
-                    <MenuItem
-                        icon={<Piano size={14} />}
-                        label={t('midiMenu')}
-                        onClick={() => handleAction(() => openMidi(song))}
-                    />
-                    <MenuItem
-                        icon={<FileMusic size={14} />}
-                        label={`${menuText.score}: ${t('transcribeMelody').toLowerCase()}`}
-                        onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:transcribe-song', { detail: { song, melodyOnly: true } })))}
-                    />
-                    <MenuItem
-                        icon={<FileMusic size={14} />}
-                        label={`${menuText.score}: ${t('transcribeFull').toLowerCase()}`}
-                        onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:transcribe-song', { detail: { song, melodyOnly: false } })))}
-                    />
+                    <div role="group" aria-label={menuText.notes}>
+                        <MenuHeading>{menuText.notes}</MenuHeading>
+                        {song.audioUrl && (
+                            <>
+                                <MenuItem
+                                    icon={<Piano size={14} />}
+                                    label={t('midiMenu')}
+                                    onClick={() => handleAction(() => openMidi(song))}
+                                />
+                                <MenuItem
+                                    icon={<FileMusic size={14} />}
+                                    label={`${menuText.score}: ${t('transcribeMelody').toLowerCase()}`}
+                                    onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:transcribe-song', { detail: { song, melodyOnly: true } })))}
+                                />
+                                <MenuItem
+                                    icon={<FileMusic size={14} />}
+                                    label={`${menuText.score}: ${t('transcribeFull').toLowerCase()}`}
+                                    onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:transcribe-song', { detail: { song, melodyOnly: false } })))}
+                                />
+                                {karaokeReady && hasSungLines(song.lyrics) && (
+                                    <MenuItem
+                                        icon={karaokeBusy ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
+                                        label={karaokeBusy ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
+                                        onClick={() => void makeKaraoke()}
+                                        disabled={karaokeBusy}
+                                    />
+                                )}
+                            </>
+                        )}
+                        {karaokeFailed && (
+                            <div className="px-3 py-1.5"><ErrorNote compact text={karaokeReason(t, karaokeFailed) ?? failureStrings[language].karaoke} detail={karaokeFailed} /></div>
+                        )}
+                    </div>
                 </>
             )}
-            {karaokeReady && song.audioUrl && hasSungLines(song.lyrics) && (
-                <MenuItem
-                    icon={karaokeBusy ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
-                    label={karaokeBusy ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
-                    onClick={() => void makeKaraoke()}
-                    disabled={karaokeBusy}
-                />
-            )}
-            {karaokeFailed && (
-                <div className="px-3 py-1.5"><ErrorNote compact text={karaokeReason(t, karaokeFailed) ?? failureStrings[language].karaoke} detail={karaokeFailed} /></div>
-            )}
 
-            <MenuDivider />
-            <MenuHeading>{menuText.again}</MenuHeading>
-            {actions.reusePrompt && (
-                <MenuItem
-                    icon={<Repeat size={14} />}
-                    label={t('reusePrompt')}
-                    onClick={() => handleAction(() => actions.reusePrompt?.(song))}
-                />
-            )}
-            {actions.reusePrompt && typeof (song.generationParams as Record<string, unknown> | undefined)?.abc === 'string' && (
-                <MenuItem
-                    icon={<Repeat size={14} />}
-                    label={t('resingNewLyrics' as never)}
-                    onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:resing', { detail: { song } })))}
-                />
-            )}
-            {actions.replay && song.nativeReplayAvailable && (
-                <MenuItem
-                    icon={<Repeat size={14} />}
-                    label={t('replayTitle')}
-                    onClick={() => handleAction(() => actions.replay?.(song))}
-                />
+            {(actions.reusePrompt || (actions.replay && song.nativeReplayAvailable)) && (
+                <>
+                    <MenuDivider />
+                    <div role="group" aria-label={menuText.again}>
+                        <MenuHeading>{menuText.again}</MenuHeading>
+                        {actions.reusePrompt && (
+                            <MenuItem
+                                icon={<Repeat size={14} />}
+                                label={t('reusePrompt')}
+                                onClick={() => handleAction(() => actions.reusePrompt?.(song))}
+                            />
+                        )}
+                        {actions.reusePrompt && typeof (song.generationParams as Record<string, unknown> | undefined)?.abc === 'string' && (
+                            <MenuItem
+                                icon={<Repeat size={14} />}
+                                label={t('resingNewLyrics' as never)}
+                                onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:resing', { detail: { song } })))}
+                            />
+                        )}
+                        {actions.replay && song.nativeReplayAvailable && (
+                            <MenuItem
+                                icon={<Repeat size={14} />}
+                                label={t('replayTitle')}
+                                onClick={() => handleAction(() => actions.replay?.(song))}
+                            />
+                        )}
+                    </div>
+                </>
             )}
 
             {/* Owner-only Actions */}
             {isOwner && (
                 <>
                     <MenuDivider />
-                    <MenuItem
-                        icon={<Trash2 size={14} />}
-                        label={t('deleteSong')}
-                        onClick={() => handleAction(() => actions.remove?.(song))}
-                        danger
-                    />
+                    <div role="group" aria-label={t('deleteSong')}>
+                        <MenuItem
+                            icon={<Trash2 size={14} />}
+                            label={t('deleteSong')}
+                            onClick={() => handleAction(() => actions.remove?.(song))}
+                            danger
+                        />
+                    </div>
                 </>
             )}
         </div>

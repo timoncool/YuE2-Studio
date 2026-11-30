@@ -19,8 +19,11 @@ it('shows transposed jianpu key changes independently of capo and ukulele shapes
     };
     const keyLabels = () => [...sheet.querySelectorAll('.songbook-cell > span')]
       .map(label => label.textContent).filter(value => value?.startsWith('Key'));
+    const numbered = sheet.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Numbered notation (jianpu)"]')!;
+    expect(numbered.getAttribute('aria-checked')).toBe('false');
     expect(keyLabels()).toEqual([]);
-    act(() => sheet.querySelector<HTMLButtonElement>('[role="switch"]')!.click());
+    act(() => numbered.click());
+    expect(numbered.getAttribute('aria-checked')).toBe('true');
     expect(keyLabels()).toEqual(['Key D']);
     step('Transpose (semitones)', 2);
     expect(keyLabels()).toEqual(['Key E']);
@@ -29,6 +32,9 @@ it('shows transposed jianpu key changes independently of capo and ukulele shapes
     expect(keyLabels()).toEqual(['Key E']);
     expect(sheet.querySelector('h3')?.textContent).toBe('Ukulele');
     expect(sheet.querySelector('figure svg[aria-label^="C:"]')?.getAttribute('aria-label')?.split(' ').slice(1)).toHaveLength(4);
+    act(() => numbered.click());
+    expect(numbered.getAttribute('aria-checked')).toBe('false');
+    expect(keyLabels()).toEqual([]);
   } finally {
     act(() => root.unmount());
     host.remove();

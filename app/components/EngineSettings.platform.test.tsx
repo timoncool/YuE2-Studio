@@ -29,3 +29,36 @@ it.each([
     vi.unstubAllGlobals();
   }
 });
+
+it('opens a configured engine file initially and keeps the user’s collapse across option reloads', async () => {
+  let engineBin: string | null = 'custom-engine.exe';
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/engine/options') return Response.json({ options: { backend: 'auto', engine_bin: engineBin } });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const summary = [...host.querySelectorAll('summary')].find(node => node.textContent?.startsWith('engineBinLabel'))!;
+    const details = summary.closest('details')!;
+    expect(details.open).toBe(true);
+    act(() => summary.click());
+    expect(details.open).toBe(false);
+
+    const restart = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'restartEngine')!;
+    engineBin = null;
+    await act(async () => restart.click());
+    expect(summary.textContent).toBe('engineBinLabel');
+    expect(details.open).toBe(false);
+
+    engineBin = 'other-engine.exe';
+    await act(async () => restart.click());
+    expect(summary.textContent).toContain(engineBin);
+    expect(details.open).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

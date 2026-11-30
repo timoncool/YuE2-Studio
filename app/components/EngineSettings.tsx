@@ -114,7 +114,7 @@ type NumberKey = 'max_batch' | 'max_seq' | 'vae_core' | 'vae_halo' | 'chunk_over
 const CONTROL = FIELD_CONTROL;
 
 const Toggle: React.FC<{ label: string; hint: string; checked: boolean; onChange: (value: boolean) => void; disabled?: boolean; note?: string | null }> = ({ label, hint, checked, onChange, disabled, note }) => (
-  <label className={`flex items-start gap-3 rounded-xl border border-zinc-200 p-3 dark:border-white/10 ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
+  <label className={`flex items-start gap-3 py-2 ${disabled ? 'cursor-not-allowed opacity-60' : 'cursor-pointer'}`}>
     <input type="checkbox" checked={checked} disabled={disabled} onChange={event => onChange(event.target.checked)} className="mt-0.5 h-4 w-4 accent-pink-500" />
     <span className="min-w-0">
       <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{label}</span>
@@ -131,6 +131,10 @@ export const EngineSettings: React.FC = () => {
   const { data: setup } = useSetupStatus<{ hardware?: { onProcessor?: boolean; shortOfSmallestSet?: number | null; totalVramGb?: number }; engine_on_processor?: boolean }>();
   const [options, setOptions] = useState<EngineOptions>(DEFAULTS);
   const [saved, setSaved] = useState<EngineOptions>(DEFAULTS);
+  const [openEngineFileInitially, setOpenEngineFileInitially] = useState<boolean | null>(null);
+  const engineFileDetails = useCallback((details: HTMLDetailsElement | null) => {
+    if (details && openEngineFileInitially) details.open = true;
+  }, [openEngineFileInitially]);
   const [hostPlatform, setHostPlatform] = useState<string>();
   const macHost = hostPlatform === 'macos';
   // Which engine executable a start takes and which one is running, so the
@@ -185,6 +189,7 @@ export const EngineSettings: React.FC = () => {
       // the default keeps the comparison below honest.
       setOptions({ ...DEFAULTS, ...body.options });
       setSaved({ ...DEFAULTS, ...body.options });
+      setOpenEngineFileInitially(initial => initial ?? Boolean(body.options.engine_bin));
       setRuntime({
         executable: body.executable ?? null,
         executable_source: body.executable_source ?? 'bundled',
@@ -192,6 +197,7 @@ export const EngineSettings: React.FC = () => {
         engine_starting: body.engine_starting === true,
       });
     } catch (reason) {
+      setOpenEngineFileInitially(initial => initial ?? false);
       setError(failureOf('engineOptions', reason));
     }
   }, []);
@@ -396,7 +402,7 @@ export const EngineSettings: React.FC = () => {
         </label>
       )}
 
-      <details className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+      <details ref={engineFileDetails} hidden={openEngineFileInitially === null} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
         <summary className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
           {options.engine_bin && <span className="ml-1.5 font-mono text-xs font-normal text-pink-600 dark:text-pink-300">· {options.engine_bin.split(/[\\/]/).pop()}</span>}</summary>
         <input
@@ -489,67 +495,64 @@ export const EngineSettings: React.FC = () => {
       <details className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
         <summary className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{cardText.fineTuning}</summary>
         <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{cardText.fineTuningHint}</p>
-        <div className="mt-3 space-y-3">
-      <label className="block border-t border-zinc-100 pt-3 first:border-t-0 first:pt-0 dark:border-white/5">
-        <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('flashAttentionLabel')}</span>
-        <Select<string>
-          label={tt('flashAttentionLabel')}
-          value={options.flash_attention}
-          onChange={mode => setOptions(current => ({ ...current, flash_attention: mode as FlashAttention }))}
-          className="mt-2"
-          inputClassName={CONTROL}
-          options={[{ value: 'auto', label: tt('flashAttentionAuto') }, { value: 'on', label: tt('flashAttentionOn') }, { value: 'off', label: tt('flashAttentionOff') }]}
-        />
-        <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt('flashAttentionHint')}</span>
-      </label>
+        <div className="mt-2 divide-y divide-zinc-100 dark:divide-white/5">
+          <label className="block py-2">
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('flashAttentionLabel')}</span>
+            <Select<string>
+              label={tt('flashAttentionLabel')}
+              value={options.flash_attention}
+              onChange={mode => setOptions(current => ({ ...current, flash_attention: mode as FlashAttention }))}
+              className="mt-2"
+              inputClassName={CONTROL}
+              options={[{ value: 'auto', label: tt('flashAttentionAuto') }, { value: 'on', label: tt('flashAttentionOn') }, { value: 'off', label: tt('flashAttentionOff') }]}
+            />
+            <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt('flashAttentionHint')}</span>
+          </label>
 
-      <label className="block border-t border-zinc-100 pt-3 first:border-t-0 first:pt-0 dark:border-white/5">
-        <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('kvCacheLabel')}</span>
-        <Select<string>
-          label={tt('kvCacheLabel')}
-          value={options.kv_cache}
-          onChange={cache => setOptions(current => ({ ...current, kv_cache: cache as KvCache }))}
-          className="mt-2"
-          inputClassName={CONTROL}
-          options={[{ value: 'auto', label: tt('kvCacheAuto') }, { value: 'f16', label: 'F16' }, { value: 'q8', label: 'Q8', disabled: kvQ8Off !== null }]}
-        />
-        <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt('kvCacheHint')}</span>
-        {kvQ8Off !== null && (
-          <span className="mt-1 block"><Notice variant="plain" role={null}
-            text={kvQ8Off === 'processor' ? tt('kvQ8OffProcessor') : kvQ8Off === 'vulkan' ? tt('kvQ8OffVulkan') : kvQ8Off === 'hip' ? tt('kvQ8OffHip') : tt('kvQ8OffFlashAttention')} /></span>
-        )}
-        {kvCacheNow && <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{kvCacheNowLine(tt, kvCacheNow)}</span>}
-      </label>
+          <label className="block py-2">
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('kvCacheLabel')}</span>
+            <Select<string>
+              label={tt('kvCacheLabel')}
+              value={options.kv_cache}
+              onChange={cache => setOptions(current => ({ ...current, kv_cache: cache as KvCache }))}
+              className="mt-2"
+              inputClassName={CONTROL}
+              options={[{ value: 'auto', label: tt('kvCacheAuto') }, { value: 'f16', label: 'F16' }, { value: 'q8', label: 'Q8', disabled: kvQ8Off !== null }]}
+            />
+            <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{tt('kvCacheHint')}</span>
+            {kvQ8Off !== null && (
+              <span className="mt-1 block"><Notice variant="plain" role={null}
+                text={kvQ8Off === 'processor' ? tt('kvQ8OffProcessor') : kvQ8Off === 'vulkan' ? tt('kvQ8OffVulkan') : kvQ8Off === 'hip' ? tt('kvQ8OffHip') : tt('kvQ8OffFlashAttention')} /></span>
+            )}
+            {kvCacheNow && <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{kvCacheNowLine(tt, kvCacheNow)}</span>}
+          </label>
 
-      <div className="block border-t border-zinc-100 pt-3 first:border-t-0 first:pt-0 dark:border-white/5">
-        <div className="space-y-3">
-          <div className="grid gap-3 sm:grid-cols-2">
+          <div className="grid gap-3 py-2 sm:grid-cols-2">
             {numberField('vae_core', t('vaeCoreLabel'), '512', t('vaeCoreHint'), 64, 4096, 64)}
             {numberField('vae_halo', t('vaeHaloLabel'), '16', t('vaeHaloHint'), 0, 256, 4)}
           </div>
+
           <Toggle
             label={t('clampFp16Label')}
             hint={t('clampFp16Hint')}
             checked={options.clamp_fp16}
             onChange={value => setOptions(current => ({ ...current, clamp_fp16: value }))}
           />
-        </div>
-      </div>
 
-      <div className="block border-t border-zinc-100 pt-3 first:border-t-0 first:pt-0 dark:border-white/5">
-        <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('extraArgsLabel')}</span>
-        <div className="mt-2 space-y-2">
-          <textarea
-            value={options.extra_args}
-            onChange={event => setOptions(current => ({ ...current, extra_args: event.target.value }))}
-            rows={2}
-            spellCheck={false}
-            placeholder="--flag value --other=1"
-            className={`${CONTROL} resize-y font-mono text-xs`}
-          />
-          <span className="block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('extraArgsHint')}</span>
-        </div>
-      </div>
+          <div className="py-2">
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('extraArgsLabel')}</span>
+            <div className="mt-2 space-y-2">
+              <textarea
+                value={options.extra_args}
+                onChange={event => setOptions(current => ({ ...current, extra_args: event.target.value }))}
+                rows={2}
+                spellCheck={false}
+                placeholder="--flag value --other=1"
+                className={`${CONTROL} resize-y font-mono text-xs`}
+              />
+              <span className="block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('extraArgsHint')}</span>
+            </div>
+          </div>
         </div>
       </details>
 

@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { SongActionsProvider } from '../context/SongActionsContext';
 import type { Song } from '../types';
 
 const queries = new QueryClient();
@@ -68,6 +69,36 @@ it('shows audio.cpp on a Music3 card while the song is being generated', () => {
   })));
   expect(host.textContent).toContain('audio.cpp');
   expect(host.textContent).not.toContain('YuE2');
+});
+
+it('groups video with Export and karaoke and its failure with Notes', async () => {
+  const exportVideo = vi.fn();
+  queries.setQueryData(['karaoke-status'], { ready: true });
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/v1/karaoke/status') return Response.json({ ready: true });
+    if (url === '/v1/library/songs/s1/karaoke') return Response.json({ error: 'karaoke.no-match' }, { status: 422 });
+    return new Response('{}', { status: 404 });
+  }));
+  await act(async () => root.render(
+    <SongActionsProvider value={{ exportVideo }}>
+      {item(false, false, vi.fn(), { ...song, lyrics: 'Neon nights' })}
+    </SongActionsProvider>,
+  ));
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"][aria-label="moreActions"]')!.click());
+
+  const menu = host.querySelector('[role="menu"]')!;
+  const exports = menu.querySelector('[role="group"][aria-label="exportMenu"]')!;
+  const notes = menu.querySelector('[role="group"][aria-label="Notes"]')!;
+  const exportButtons = [...exports.querySelectorAll('button')];
+  expect(exportButtons.map(button => button.textContent)).toEqual(['exportMenu', 'videoExport']);
+  const noteButtons = [...notes.querySelectorAll('button')];
+  expect(noteButtons.map(button => button.textContent)).toEqual([
+    'midiMenu', 'Score: transcribemelody', 'Score: transcribefull', 'karaokeMake',
+  ]);
+  await act(async () => noteButtons[3].click());
+  expect(notes.querySelector('[role="alert"]')?.textContent).toContain('karaokeNoMatch');
+  act(() => exportButtons[1].click());
+  expect(exportVideo).toHaveBeenCalledWith(expect.objectContaining({ id: song.id }));
 });
 
 describe('the play control of a song row (YuE2 Studio #171)', () => {
