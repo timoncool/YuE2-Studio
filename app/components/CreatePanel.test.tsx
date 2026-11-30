@@ -6,6 +6,9 @@ import type { Song, YueRequest } from '../types';
 import { useGenerations } from '../services/generations';
 import { fetchAdapters } from '../services/adapters';
 import { afterGenerationPause } from '../services/generationPause';
+import { AuthProvider } from '../context/AuthContext';
+import { ResponsiveProvider } from '../context/ResponsiveContext';
+import { librarySongsNow, queryClient, useLibrarySongs } from '../services/studioQueries';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
@@ -16,15 +19,19 @@ const backingHarmony = vi.fn();
 let ready = true;
 let enginePaused = false;
 let configured = false;
+let assistantAvailable = false;
 let librarySongs: Song[] = [];
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+vi.mock('../context/I18nContext', async original => ({
+  ...await original<typeof import('../context/I18nContext')>(),
+  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => `${count} songs` }),
+}));
 vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
-  useLibrarySongs: () => ({ data: librarySongs }),
+  useLibrarySongs: vi.fn(() => ({ data: librarySongs })),
   SELF_READ: {},
   libraryChanged: vi.fn(),
   useActivity: () => ({ data: [] }),
-  useAssistantStatus: () => ({ data: null }),
+  useAssistantStatus: () => ({ data: { available: assistantAvailable } }),
   setupStatusChanged: vi.fn(),
   useSetupStatus: () => ({ isError: false, data: { ready, engine_ready: ready && !enginePaused, engine_paused: enginePaused } }),
   useOpenRouterSettings: () => ({ data: { configured } }),
@@ -63,7 +70,8 @@ vi.mock('./midi/MidiEditor', () => ({
 vi.mock('./MidiImportDialog', () => ({
   MidiImportDialog: ({ initial }: { initial: { name: string } }) => <div role="dialog" aria-label="MIDI import">{initial.name}</div>,
 }));
-vi.mock('./PlaylistModals', () => ({ CreatePlaylistModal: () => null }));
+vi.mock('./PlaylistModals', () => ({ CreatePlaylistModal: () => null, AddToPlaylistModal: () => null }));
+vi.mock('./NewsPage', () => ({ NewsPage: () => null }));
 vi.mock('./SlideToEnable', () => ({
   SlideToEnable: ({ on, onChange, offLabel, stopLabel }: { on: boolean; onChange: (on: boolean) => void; offLabel: string; stopLabel: string }) =>
     <button onClick={() => onChange(!on)}>{on ? stopLabel : offLabel}</button>,
@@ -82,6 +90,7 @@ beforeEach(() => {
   ready = true;
   enginePaused = false;
   configured = false;
+  assistantAvailable = false;
   librarySongs = [];
   localStorage.clear();
   // the logic below works in cards a person would have opened; folding itself has its own test
@@ -1600,6 +1609,168 @@ describe('incoming lyrics requests', () => {
 
     expect(lyricsField().value).toBe(text);
     expect(buttonNamed('Replace')).toBeUndefined();
+  });
+
+  it('preserves the draft and asks for a singing model when the lyrics card is absent', async () => {
+    const model = 'magenta_realtime_2';
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ engine: 'audio.cpp', models: [
+      { id: model, name: 'Magenta RealTime 2', profile_id: 'small-f16', quantization: 'F16', ready: true, missing: [] },
+    ] })));
+    const song = { title: 'Saved instrumental', ditModel: 'audio.cpp', style: 'jazz piano', lyrics: 'old words',
+      generationParams: { music_source: { kind: 'audio_cpp', model } } } as Song;
+    act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
+    await flush();
+    expect(lyricsField()).toBeNull();
+
+    const toast = vi.fn();
+    window.addEventListener('yue:toast', toast, { once: true });
+    try {
+      act(() => root.render(panel({ musicEngine: 'audio.cpp', request: { id: 1, kind: 'lyrics', text } })));
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ detail: {
+        type: 'info', message: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
+      } }));
+      expect(buttonNamed('Replace')).toBeUndefined();
+      act(() => root.render(panel({ musicEngine: 'local' })));
+      expect(lyricsField().value).toBe('old words');
+    } finally {
+      window.removeEventListener('yue:toast', toast);
+    }
+  });
+
+  it.each(['writeLyrics', 'formatLyrics'])('does not apply a late %s response after an import', async action => {
+    assistantAvailable = true;
+    let answer!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { answer = resolve; });
+    const path = action === 'writeLyrics' ? '/v1/assistant/write/stream' : '/v1/assistant/sections';
+    vi.mocked(fetch).mockImplementation(async url => url === path ? pending : Response.json({}));
+    act(() => root.render(panel({})));
+    type(lyricsField(), 'old words');
+
+    click(host.querySelector(`button[title="${action}"]`)!);
+    expect(fetch).toHaveBeenCalledWith(path, expect.objectContaining({ method: 'POST' }));
+    sendLyrics(1);
+    click(buttonNamed('Replace')!);
+    expect(lyricsField().value).toBe(text);
+
+    const words = { lyrics: 'late assistant words' };
+    await act(async () => answer(action === 'writeLyrics'
+      ? new Response(`data: ${JSON.stringify({ draft: words })}\n\n`)
+      : Response.json(words)));
+    expect(lyricsField().value).toBe(text);
+  });
+});
+
+describe('tool result navigation', () => {
+  const song = (id: string) => ({ id, title: id, caption: '', lyrics: '', created_at: '2026-01-01', audio_path: `${id}.wav` });
+  const showSong = (songId: string) => act(() => {
+    window.dispatchEvent(new CustomEvent('yue:show-song', { detail: { songId } }));
+  });
+
+  beforeEach(async () => {
+    const queries = await vi.importActual<typeof import('../services/studioQueries')>('../services/studioQueries');
+    vi.mocked(useLibrarySongs).mockImplementation(queries.useLibrarySongs);
+  });
+
+  afterEach(() => {
+    act(() => root.render(null));
+    vi.mocked(useLibrarySongs).mockReset();
+    queryClient.clear();
+  });
+
+  const openStudio = async (reply: (url: string) => Response | Promise<Response> | undefined) => {
+    vi.mocked(fetch).mockImplementation(async url => {
+      if (typeof url === 'string') {
+        const response = reply(url);
+        if (response) return response;
+        if (url === '/v1/library/playlists') return Response.json([]);
+        if (url === '/v1/music/jobs' || url === '/v1/music/jobs/ended') return Response.json([]);
+        if (url === '/v1/mic') return Response.json({ recording: false });
+        if (url.startsWith('/v1/hub/state?')) return Response.json({ items: [], telemetry: { enabled: false, acknowledged: true } });
+        if (url === '/setup/update') return Response.json({ plan: { show: false, updated: [], added: [] } });
+      }
+      return Response.json({});
+    });
+    const { default: App } = await import('../App');
+    act(() => root.render(<AuthProvider><ResponsiveProvider><App /></ResponsiveProvider></AuthProvider>));
+    await act(async () => vi.waitFor(() => expect(librarySongsNow()).toBeDefined()));
+  };
+
+  it('refreshes the shared songs list before revealing a result missing from it', async () => {
+    const result = song('restored-track');
+    const reads = vi.fn().mockReturnValueOnce(Response.json([])).mockReturnValueOnce(Response.json([result]));
+    await openStudio(url => url === '/v1/library/songs' ? reads() : url.endsWith(`/${result.id}`) ? Response.json(result) : undefined);
+    expect(librarySongsNow()).toEqual([]);
+    const reveal = vi.fn(() => librarySongsNow()?.map(entry => entry.id));
+    window.addEventListener('yue:library-reveal', reveal);
+    try {
+      showSong(result.id);
+      await flush();
+      expect(reads).toHaveBeenCalledTimes(2);
+      expect(reveal.mock.results.map(reply => reply.value)).toEqual([[result.id]]);
+      expect(host.querySelector(`[data-mcp-context="song ${result.id}: ${result.title}"]`)).not.toBeNull();
+    } finally {
+      window.removeEventListener('yue:library-reveal', reveal);
+    }
+  });
+
+  it('ignores an older lookup that answers after the newer song was selected', async () => {
+    const older = song('older-track');
+    const newer = song('newer-track');
+    let answerOlder!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { answerOlder = resolve; });
+    await openStudio(url => {
+      if (url === '/v1/library/songs') return Response.json([older, newer]);
+      if (url.endsWith(`/${older.id}`)) return pending;
+      if (url.endsWith(`/${newer.id}`)) return Response.json(newer);
+    });
+    const reveal = vi.fn((event: Event) => (event as CustomEvent<{ songId: string }>).detail.songId);
+    window.addEventListener('yue:library-reveal', reveal);
+    try {
+      showSong(older.id);
+      showSong(newer.id);
+      await vi.waitFor(async () => {
+        await flush();
+        expect(reveal).toHaveBeenCalledTimes(1);
+      });
+      await act(async () => answerOlder(Response.json(older)));
+      expect(reveal.mock.results.map(reply => reply.value)).toEqual([newer.id]);
+      expect(host.querySelector(`[data-mcp-context="song ${newer.id}: ${newer.title}"]`)?.classList.contains('bg-zinc-100')).toBe(true);
+    } finally {
+      window.removeEventListener('yue:library-reveal', reveal);
+    }
+  });
+
+  it('keeps the transcript when Create cancels replacement and Tools is shown again', async () => {
+    const other = song('other-track');
+    const source = song('recognised-track');
+    const transcript = 'Words from the recognised track';
+    localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'existing words' }));
+    await openStudio(url => {
+      if (url === '/v1/library/songs') return Response.json([other, source]);
+      if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
+      if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
+      if (url === '/v1/lyrics/recognise') return Response.json({ text: transcript });
+    });
+    const navigate = () => act(() => { bridgeCommands.get('navigate')!({ view: 'tools' }); });
+    act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: { songId: other.id, tool: 'recognise' } })));
+    await flush();
+    pickSong('Track', source.title);
+    await vi.waitFor(async () => {
+      await flush();
+      expect(buttonNamed('Recognise text')?.disabled).toBe(false);
+    });
+    click(buttonNamed('Recognise text')!);
+    await flush();
+    expect(field('textarea[readonly]')?.value).toBe(transcript);
+
+    click(buttonNamed('Use as lyrics')!);
+    expect(host.textContent).toContain('Replace the lyrics?');
+    click(buttonNamed('cancel')!);
+    expect(field('textarea[data-create-field="lyrics"]')?.value).toBe('existing words');
+    navigate();
+    await flush();
+    expect(field('textarea[readonly]')?.value).toBe(transcript);
+    expect(fetch).toHaveBeenCalledWith('/v1/lyrics/recognise', expect.objectContaining({ body: JSON.stringify({ song_id: source.id }) }));
   });
 });
 

@@ -16,7 +16,7 @@ import { SongActions, SongActionsProvider } from './context/SongActionsContext';
 import { useBridgeCommand } from './services/mcpBridge';
 import { apiUrl } from './services/apiBase';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { libraryChanged, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
+import { libraryChanged, librarySongsNow, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
 import { preferredTakeStrings } from './i18n/preferredTake';
 import { useGenerations } from './services/generations';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
@@ -1092,21 +1092,34 @@ function AppContent() {
     }
   };
 
+  const libraryLookup = useRef(0);
   const openLibrarySong = async (songId: string) => {
-    const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}`);
-    if (response.status === 404) return false;
-    if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-    const song = mapNativeLibrarySong(await response.json());
-    handleShowDetails(song);
-    setCurrentView('library');
-    setLibraryReveal({ songId });
-    return true;
+    const lookup = ++libraryLookup.current;
+    try {
+      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}`);
+      if (lookup !== libraryLookup.current) return 'superseded';
+      if (response.status === 404) return 'missing';
+      if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
+      const song = mapNativeLibrarySong(await response.json());
+      if (lookup !== libraryLookup.current) return 'superseded';
+      if (!librarySongsNow()?.some(entry => entry.id === song.id)) {
+        await queryClient.invalidateQueries({ queryKey: ['library', 'songs'], exact: true }, { throwOnError: true });
+        if (lookup !== libraryLookup.current) return 'superseded';
+      }
+      handleShowDetails(song);
+      setCurrentView('library');
+      setLibraryReveal({ songId });
+      return 'opened';
+    } catch (reason) {
+      if (lookup !== libraryLookup.current) return 'superseded';
+      throw reason;
+    }
   };
 
   const showLibrarySong = useEffectEvent(async (songId: string) => {
     const strings = toolResultStrings[language];
     try {
-      if (!await openLibrarySong(songId)) showToast(strings.songGone, 'info');
+      if (await openLibrarySong(songId) === 'missing') showToast(strings.songGone, 'info');
     } catch (reason) {
       showToast(`${strings.songOpenFailed}: ${reason instanceof Error ? reason.message : String(reason)}`, 'error');
     }
@@ -1135,7 +1148,9 @@ function AppContent() {
     if (song_id !== undefined) {
       if (view !== 'library') throw new Error('song_id is for the library view');
       if (typeof song_id !== 'string') throw new Error('song_id must be a string');
-      if (!await openLibrarySong(song_id)) throw new Error(`song not found: ${song_id}`);
+      const result = await openLibrarySong(song_id);
+      if (result === 'missing') throw new Error(`song not found: ${song_id}`);
+      if (result === 'superseded') return { text: `Opening song ${song_id} was superseded by another lookup.` };
       return { text: `On library, song ${song_id} open.` };
     }
     if (!VIEWS.includes(view as View)) throw new Error(`Pages: ${VIEWS.join(', ')}.`);
@@ -1491,6 +1506,10 @@ function AppContent() {
         setCreateRequest({ id: Date.now(), kind: 'resing', song: detail.song });
       } else if (event.type === 'yue:use-lyrics') {
         if (typeof detail?.text !== 'string') return;
+        if (typeof detail.songId === 'string') {
+          setStemsSongId(detail.songId);
+          setToolsTool('recognise');
+        }
         setCreateRequest({ id: Date.now(), kind: 'lyrics', text: detail.text });
       }
       setCurrentView('create');

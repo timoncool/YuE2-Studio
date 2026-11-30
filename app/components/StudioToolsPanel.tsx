@@ -82,6 +82,7 @@ const CONTROL =
 export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
 export type ToolId = typeof TOOL_IDS[number];
 const TOOL_KEY = 'yue2.tools.tool';
+const transcripts = new Map<string, string>();
 const rememberedTool = (): ToolId => {
   try {
     const saved = localStorage.getItem(TOOL_KEY);
@@ -104,7 +105,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
 
   const [songs, setSongs] = useState<NativeLibrarySong[]>([]);
   const [midiEditorOpen, setMidiEditorOpen] = useState(false);
-  const [songId, setSongId] = useState('');
+  const [songId, setSongId] = useState(initialSongId ?? '');
   const [trackPick, setTrackPick] = useState<SoundPick | null>(null);
   const [status, setStatus] = useState<SeparationStatus | null>(null);
   const [stems, setStems] = useState<string[]>([]);
@@ -129,7 +130,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
   const [asrModel, setAsrModel] = useState('');
   const [asrLanguage, setAsrLanguage] = useState('');
   const [asrBusy, setAsrBusy] = useState(false);
-  const [asrText, setAsrText] = useState('');
+  const asrText = transcripts.get(songId);
   const { data: karaoke } = useKaraokeStatus();
   const cloudReady = useOpenRouterSettings<{ configured: boolean }>().data?.configured === true;
   const karaokeRecogniser = Boolean(karaoke?.provider && karaoke.provider !== 'none');
@@ -280,12 +281,12 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
     if (asrWay === 'openrouter' && !asrModel) return;
     setAsrBusy(true);
     setAsrError(null);
-    setAsrText('');
     try {
       const language = asrLanguage || undefined;
-      setAsrText(asrWay === 'karaoke'
+      const text = asrWay === 'karaoke'
         ? await recogniseLyrics({ songId }, language)
-        : await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language));
+        : await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language);
+      transcripts.set(songId, text);
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
       setAsrError(karaokeReason(t, message) ?? message);
@@ -295,6 +296,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
   };
 
   const copyText = async () => {
+    if (!asrText) return;
     try {
       await navigator.clipboard.writeText(asrText);
       setCopied(true);
@@ -473,7 +475,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
             <div className="grid gap-2">
               <textarea readOnly value={asrText} rows={8} className={`${CONTROL} resize-y font-mono text-[13px] leading-5`} />
               <div className="flex flex-wrap gap-2">
-                <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', { detail: { text: asrText } }))}>
+                <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', { detail: { songId, text: asrText } }))}>
                   {toolResultStrings[language].insertLyrics}
                 </SecondaryButton>
                 <SecondaryButton onClick={() => void copyText()}>{copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('copied') : t('copy')}</SecondaryButton>

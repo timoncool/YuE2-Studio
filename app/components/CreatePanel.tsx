@@ -638,6 +638,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const soulx = audioFamily === 'soulx_singer' || soulxConversion;
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
+  const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
   const [vevoReferences, setVevoReferences] = useState<Vevo2References>({ voice_song_id: '' });
@@ -1358,7 +1359,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     appliedRequest.current = request.id;
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
-      if (onlyTagsOrBlank) applyIncomingLyrics(request.text);
+      if (!hasLyricsField || onlyTagsOrBlank) applyIncomingLyrics(request.text);
       else setPendingLyrics(request.text);
       return;
     }
@@ -1729,6 +1730,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         body: payload,
         signal: run.signal,
       });
+      if (assistRun.current !== run) return;
       if (!live.ok || !live.body) {
         const refused = await live.json().catch(() => null);
         throw new Error(refused?.error || String(live.status));
@@ -1740,6 +1742,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         let carry = '';
         for (;;) {
           const { done, value } = await reader.read();
+          if (assistRun.current !== run) return;
           if (done) break;
           carry += decoder.decode(value, { stream: true });
           let split = carry.indexOf('\n\n');
@@ -1776,12 +1779,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
-      if (!cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
+      if (assistRun.current === run && !cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
     } finally {
-      assistRun.current = null;
-      setAssisting(null);
-      setAssistStage(null);
-      setAssistDraft('');
+      if (assistRun.current === run) {
+        assistRun.current = null;
+        setAssisting(null);
+        setAssistStage(null);
+        setAssistDraft('');
+      }
     }
   };
 
@@ -1801,14 +1806,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         signal: run.signal,
       });
       const body = await response.json().catch(() => null);
+      if (assistRun.current !== run) return;
       if (!response.ok || typeof body?.lyrics !== 'string') throw new Error(body?.error || String(response.status));
       setLyrics(body.lyrics);
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
-      if (!cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
+      if (assistRun.current === run && !cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
     } finally {
-      assistRun.current = null;
-      setAssisting(null);
+      if (assistRun.current === run) {
+        assistRun.current = null;
+        setAssisting(null);
+      }
     }
   };
 
@@ -2388,6 +2396,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const toolResultText = toolResultStrings[language];
   const applyIncomingLyrics = (text: string) => {
     setPendingLyrics(null);
+    if (!hasLyricsField) {
+      const needsLyricsModel = {
+        ru: 'Выбранная модель не поёт слова — выберите модель с текстом и вставьте снова.',
+        en: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
+        zh: '所选模型不会演唱歌词，请选择支持歌词的模型后再粘贴。',
+        ja: '選択したモデルは歌詞を歌いません。歌詞に対応するモデルを選んでから、もう一度挿入してください。',
+        ko: '선택한 모델은 가사를 노래하지 않습니다. 가사를 지원하는 모델을 선택한 뒤 다시 삽입하세요.',
+        pt: 'O modelo escolhido não canta palavras. Escolha um modelo com suporte a letras e insira o texto de novo.',
+      };
+      window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: needsLyricsModel[language], type: 'info' } }));
+      return;
+    }
+    if (assistRun.current) stopAssistant();
     if (instrumental) void switchInstrumental(false);
     setLyrics(text);
     window.requestAnimationFrame(() => goToField('lyrics'));
@@ -2610,7 +2631,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   placeholder={tt('stylePlaceholder')} aria-label={tt('styleCardTitle')} data-create-field="style" />}
                 {issueAt('style')}
               </Card>
-              {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div>{issueAt('scene')}</Card> : !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx && <Card title={t('lyrics')}
+              {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div>{issueAt('scene')}</Card> : hasLyricsField && <Card title={t('lyrics')}
                 actions={miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
