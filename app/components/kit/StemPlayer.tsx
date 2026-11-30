@@ -1,8 +1,11 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Pause, Play } from 'lucide-react';
-import { AudioWaveform } from './AudioWaveform';
-import { apiUrl } from '../services/apiBase';
+import { useI18n } from '../../context/I18nContext';
+import { toolResultStrings } from '../../i18n/toolResult';
+import { apiUrl } from '../../services/apiBase';
+import { AudioWaveform } from '../AudioWaveform';
+import { SecondaryButton } from './Buttons';
+import { FailureNote, failureOf, type Failure } from './ErrorNote';
 
 /**
  * A stem, playable.
@@ -21,13 +24,15 @@ const clock = (seconds: number): string => {
 };
 
 /** What the browser says about a recording it would not play, in its own words where it gives any. */
-const mediaFailure = (error: MediaError | null): string => {
+export const mediaFailure = (error: MediaError | null): string => {
   if (!error) return 'unknown error';
   const kind = ['', 'aborted', 'network error', 'cannot decode', 'format not supported'][error.code] ?? `code ${error.code}`;
   return error.message ? `${kind} (${error.message})` : kind;
 };
 
-export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, label }) => {
+export const StemPlayer: React.FC<{ src: string; label?: string }> = ({ src, label }) => {
+  const { language } = useI18n();
+  const words = toolResultStrings[language];
   const audio = useRef<HTMLAudioElement | null>(null);
   const bar = useRef<HTMLDivElement | null>(null);
   const [playing, setPlaying] = useState(false);
@@ -45,7 +50,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
     const onEnd = () => setPlaying(false);
     const onError = () => {
       setPlaying(false);
-      setFailure(failureOf('stemPlay', mediaFailure(element.error)));
+      setFailure(failureOf('playAudio', mediaFailure(element.error)));
     };
     element.addEventListener('error', onError);
     element.addEventListener('timeupdate', onTime);
@@ -69,7 +74,7 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
       setPlaying(true);
       element.play().catch((reason: unknown) => {
         setPlaying(false);
-        setFailure(failureOf('stemPlay', element.error ? mediaFailure(element.error) : reason));
+        setFailure(failureOf('playAudio', element.error ? mediaFailure(element.error) : reason));
       });
     } else {
       element.pause();
@@ -88,23 +93,24 @@ export const StemPlayer: React.FC<{ src: string; label: string }> = ({ src, labe
     setPosition(element.currentTime);
   }, []);
 
+  const playLabel = playing ? words.pause : words.play;
+
   return (
     <div>
     <div className="flex items-center gap-3 rounded-lg border border-zinc-200 px-3 py-2 dark:border-white/10">
-      <span className="w-24 shrink-0 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</span>
-      <button
-        type="button"
+      {label && <span className="w-24 shrink-0 truncate text-xs font-semibold uppercase tracking-wide text-zinc-500">{label}</span>}
+      <SecondaryButton
         onClick={toggle}
-        className="grid h-8 w-8 shrink-0 place-items-center rounded-full bg-linear-to-r from-orange-500 to-pink-600 text-white"
-        aria-label={label}
+        className="shrink-0"
+        aria-label={label ? `${playLabel}: ${label}` : playLabel}
       >
-        {playing ? <Pause size={14} /> : <Play size={14} className="ml-0.5" />}
-      </button>
+        {playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
+      </SecondaryButton>
       <span className="w-11 shrink-0 text-right text-[11px] tabular-nums text-zinc-500">{clock(position)}</span>
       <div
         ref={bar}
         role="slider"
-        aria-label={label}
+        aria-label={label ?? words.result}
         aria-valuemin={0}
         aria-valuemax={Math.round(length)}
         aria-valuenow={Math.round(position)}

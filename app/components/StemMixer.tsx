@@ -170,7 +170,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
     } catch (error) {
       if (id !== attempt.current) return;
       pauseAll();
-      setPlayError(failureOf('stemPlay', error));
+      setPlayError(failureOf('playAudio', error));
       setTransport('paused');
     }
   };

@@ -13,7 +13,7 @@ import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { karaokeReason } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ManualRuntimeArchive } from './ManualDownloads';
-import { StemPlayer } from './StemPlayer';
+import { StemPlayer } from './kit/StemPlayer';
 import { TrainingGuide } from './TrainingGuide';
 import { Select } from './kit/Select';
 import { SoundSource } from './kit/SoundSource';

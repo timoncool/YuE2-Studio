@@ -5,7 +5,7 @@ import { rvcApplyStrings } from '../i18n/rvcApply';
 import { apiUrl } from '../services/apiBase';
 import { responseJson, type Voice } from '../services/rvcVoices';
 import { chooseLastRvcVoice, readRvcBackend, RVC_BACKEND_STORAGE, type RvcBackend } from '../services/rvcQuick';
-import { AudioCompare } from './AudioCompare';
+import { AudioCompare } from './kit/AudioCompare';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';

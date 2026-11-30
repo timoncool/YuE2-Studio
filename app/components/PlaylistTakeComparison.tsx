@@ -6,7 +6,7 @@ import { selectNativePlaylistPreferredTake } from '../services/nativeLibrary';
 import { updateLibraryPlaylists } from '../services/studioQueries';
 import type { Playlist, Song } from '../types';
 import { TakeWords } from './TakeWords';
-import { AudioCompare } from './AudioCompare';
+import { AudioCompare } from './kit/AudioCompare';
 import Combobox from './kit/Combobox';
 import { relativeMoment } from '../services/dates';
 

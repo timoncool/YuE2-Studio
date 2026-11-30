@@ -4,7 +4,7 @@ import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { failureStrings } from '../i18n/failures';
 import { AudioWaveform } from './AudioWaveform';
-import { AudioCompare } from './AudioCompare';
+import { AudioCompare } from './kit/AudioCompare';
 import { AlertTriangle, Check, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
 import { Song } from '../types';
 import { processingUnitStrings } from '../i18n/processing';

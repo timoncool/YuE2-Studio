@@ -1,0 +1,91 @@
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { expect, it, vi } from 'vitest';
+import { failureStrings } from '../../i18n/failures';
+import { toolResultStrings } from '../../i18n/toolResult';
+import { AudioCompare } from './AudioCompare';
+
+vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+vi.mock('../AudioWaveform', () => ({
+  AudioWaveform: ({ url, duration, currentTime }: { url: string; duration: number; currentTime: number }) => (
+    <output>{url} {currentTime}/{duration}</output>
+  ),
+}));
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const { play, pause } = toolResultStrings.en;
+
+it.each([[30, 50], [50, 30]])('plays the full active take with %ss and %ss sources', async (aLength, bLength) => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const button = (name: string) => Array.from(host.querySelectorAll('button'))
+    .find(element => element.textContent === name || element.getAttribute('aria-label') === name)!;
+  const click = (name: string) => act(async () => button(name).click());
+  const shortSide = aLength < bLength ? 'A' : 'B';
+  const longSide = aLength < bLength ? 'B' : 'A';
+  try {
+    await act(async () => root.render(<AudioCompare original="a.wav" processed="b.wav" labels={['A', 'B']} />));
+    const [a, b] = Array.from(host.querySelectorAll('audio'));
+    const [short, long] = aLength < bLength ? [a, b] : [b, a];
+    const pauseLong = vi.spyOn(long, 'pause');
+    for (const [audio, length] of [[a, aLength], [b, bLength]] as const) {
+      Object.defineProperties(audio, { duration: { value: length }, readyState: { value: 1 } });
+      vi.spyOn(audio, 'play').mockResolvedValue();
+      await act(async () => audio.dispatchEvent(new Event('loadedmetadata')));
+    }
+    await click(longSide);
+    expect(host.querySelector('output')?.textContent).toBe(`${long.getAttribute('src')} 0/50`);
+    await click(play);
+    short.currentTime = 30;
+    long.currentTime = 40;
+    await act(async () => short.dispatchEvent(new Event('ended')));
+    expect(pauseLong).not.toHaveBeenCalled();
+    expect(button(pause)).toBeDefined();
+    await click(shortSide);
+    expect(host.querySelector('output')?.textContent).toBe(`${short.getAttribute('src')} 30/30`);
+    expect(short.currentTime).toBe(30);
+    expect(pauseLong).toHaveBeenCalledOnce();
+    expect(button(play)).toBeDefined();
+    await click(play);
+    expect(short.currentTime).toBe(0);
+    expect(long.currentTime).toBe(0);
+    await act(async () => short.dispatchEvent(new Event('ended')));
+    expect(button(play)).toBeDefined();
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('reports an after-side load failure and keeps the before side playing', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onSideError = vi.fn();
+  try {
+    await act(async () => root.render(<AudioCompare original="a.wav" processed="b.wav" labels={['Take A', 'Take B']} onSideError={onSideError} />));
+    const [before, after] = host.querySelectorAll('audio');
+    const playBefore = vi.spyOn(before, 'play').mockResolvedValue();
+    const pauseBefore = vi.spyOn(before, 'pause');
+    vi.spyOn(after, 'play').mockResolvedValue();
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${play}"]`)!.click());
+    Object.defineProperty(before, 'paused', { value: false });
+    Object.defineProperty(after, 'error', { value: { code: 3, message: 'bad audio data' } });
+    await act(async () => after.dispatchEvent(new Event('error')));
+
+    const note = host.querySelector('[role="alert"]');
+    expect(note?.textContent).toContain(failureStrings.en.playAudio);
+    expect(note?.textContent).toContain('Take B');
+    const details = note?.querySelector<HTMLButtonElement>('button[aria-expanded="false"]');
+    expect(details).not.toBeNull();
+    await act(async () => details!.click());
+    expect(note?.textContent).toContain('cannot decode (bad audio data)');
+    expect(onSideError).toHaveBeenCalledExactlyOnceWith('after');
+    expect(host.querySelector('[aria-selected="true"]')?.textContent).toBe('Take A');
+    expect(host.querySelector(`button[aria-label="${pause}"]`)).not.toBeNull();
+    expect(before.muted).toBe(false);
+    expect(playBefore).toHaveBeenCalledOnce();
+    expect(pauseBefore).not.toHaveBeenCalled();
+    expect(host.querySelector('button.bg-linear-to-r')).toBeNull();
+  } finally {
+    act(() => root.unmount());
+  }
+});

@@ -7,7 +7,7 @@ import { saveFile } from '../services/saveFile';
 import { SELF_READ } from '../services/studioQueries';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
-import { StemPlayer } from './StemPlayer';
+import { StemPlayer } from './kit/StemPlayer';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';

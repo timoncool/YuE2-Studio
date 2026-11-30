@@ -1,0 +1,75 @@
+import React, { act } from 'react';
+import { createRoot } from 'react-dom/client';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import { failureStrings } from '../../i18n/failures';
+import { toolResultStrings } from '../../i18n/toolResult';
+import { saveFile } from '../../services/saveFile';
+import { ToolResult } from './ToolResult';
+
+vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+vi.mock('../../services/saveFile', () => ({ saveFile: vi.fn().mockResolvedValue('saved') }));
+vi.mock('../AudioWaveform', () => ({ AudioWaveform: () => null }));
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+const words = toolResultStrings.en;
+const props = { songId: 'song-123', title: 'New take', resultUrl: 'result.wav', fileExt: 'wav' };
+let host: HTMLDivElement;
+let root: ReturnType<typeof createRoot>;
+
+beforeEach(() => {
+  host = document.createElement('div');
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+});
+
+it('compares by default and switches to the result player when the original fails', async () => {
+  await act(async () => root.render(<ToolResult {...props} originalUrl="original.wav" />));
+  const [original, result] = host.querySelectorAll('audio');
+  expect(original.muted).toBe(true);
+  expect(result.muted).toBe(false);
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(host.textContent).toContain('processCompareHint');
+
+  await act(async () => original.dispatchEvent(new Event('error')));
+
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(Array.from(host.querySelectorAll('audio'), audio => audio.getAttribute('src'))).toEqual([props.resultUrl]);
+  expect(host.querySelector('[role="status"]')?.textContent).toBe(words.noOriginal);
+});
+
+it('shows an error in the comparison when the result fails', async () => {
+  await act(async () => root.render(<ToolResult {...props} originalUrl="original.wav" />));
+  const [, result] = host.querySelectorAll('audio');
+  await act(async () => result.dispatchEvent(new Event('error')));
+
+  expect(host.querySelector('[role="tablist"]')).not.toBeNull();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain(failureStrings.en.playAudio);
+  expect(host.textContent).not.toContain(words.noOriginal);
+});
+
+it('plays just the result without a notice if there is no original', async () => {
+  await act(async () => root.render(<ToolResult {...props} />));
+  expect(host.querySelector('[role="tablist"]')).toBeNull();
+  expect(Array.from(host.querySelectorAll('audio'), audio => audio.getAttribute('src'))).toEqual([props.resultUrl]);
+  expect(host.querySelector(`button[aria-label="${words.play}"]`)).not.toBeNull();
+  expect(host.textContent).not.toContain(words.noOriginal);
+});
+
+it('opens the result in the library, places custom actions next, and saves the named WAV', async () => {
+  const onShowSong = vi.fn();
+  window.addEventListener('yue:show-song', onShowSong);
+  try {
+    await act(async () => root.render(<ToolResult {...props} actions={<button type="button">Custom action</button>} />));
+    const [open, custom, save] = Array.from(host.querySelectorAll('button')).filter(button => button.textContent);
+    expect([open.textContent, custom.textContent, save.textContent]).toEqual([words.openInLibrary, 'Custom action', words.saveWav]);
+    await act(async () => open.click());
+    expect(onShowSong).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { songId: props.songId } }));
+    await act(async () => save.click());
+    expect(saveFile).toHaveBeenCalledExactlyOnceWith(`${props.title}.wav`, { url: props.resultUrl });
+  } finally {
+    window.removeEventListener('yue:show-song', onShowSong);
+  }
+});

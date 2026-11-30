@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { Pause, Play } from 'lucide-react';
-import { useI18n } from '../context/I18nContext';
-import { AudioWaveform } from './AudioWaveform';
+import { useI18n } from '../../context/I18nContext';
+import { toolResultStrings } from '../../i18n/toolResult';
+import { apiUrl } from '../../services/apiBase';
+import { AudioWaveform } from '../AudioWaveform';
+import { SecondaryButton } from './Buttons';
+import { FailureNote, failureOf, type Failure } from './ErrorNote';
+import { mediaFailure } from './StemPlayer';
 
 type Side = 'before' | 'after';
 
@@ -10,15 +15,24 @@ export const AudioCompare: React.FC<{
   processed: string;
   labels?: [string, string];
   action?: (side: Side) => React.ReactNode;
-}> = ({ original, processed, labels, action }) => {
-  const { t } = useI18n();
+  onSideError?: (side: Side) => void;
+}> = ({ original, processed, labels, action, onSideError }) => {
+  const { language, t } = useI18n();
+  const words = toolResultStrings[language];
+  const sideLabels = { before: labels?.[0] ?? t('processBefore'), after: labels?.[1] ?? t('processAfter') };
   const before = useRef<HTMLAudioElement | null>(null);
   const after = useRef<HTMLAudioElement | null>(null);
   const [side, setSide] = useState<Side>('after');
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [durations, setDurations] = useState<Record<Side, number>>({ before: 0, after: 0 });
+  const [beforeFailure, setBeforeFailure] = useState<Failure | null>(null);
+  const [afterFailure, setAfterFailure] = useState<Failure | null>(null);
+  const failures = { before: beforeFailure, after: afterFailure };
   const duration = durations[side];
+
+  useEffect(() => setBeforeFailure(null), [original]);
+  useEffect(() => setAfterFailure(null), [processed]);
 
   useEffect(() => {
     if (before.current) before.current.muted = side !== 'before';
@@ -39,7 +53,7 @@ export const AudioCompare: React.FC<{
       if (!a || !b) return;
       const [lead, follow] = side === 'after' ? [b, a] : [a, b];
       setTime(lead.currentTime);
-      if (follow.readyState > 0 && lead.currentTime < follow.duration) {
+      if (!follow.error && follow.readyState > 0 && lead.currentTime < follow.duration) {
         if (Math.abs(follow.currentTime - lead.currentTime) > 0.05) follow.currentTime = lead.currentTime;
       }
     }, 200);
@@ -51,27 +65,31 @@ export const AudioCompare: React.FC<{
     both().forEach(element => element.pause());
     setPlaying(false);
   };
-  const toggle = async () => {
+  const playTrack = (element: HTMLAudioElement) => {
+    void element.play().catch((reason: unknown) => {
+      if (element.error || (reason instanceof DOMException && reason.name === 'AbortError')) return;
+      if (!element.muted) stop();
+      console.error('[ERROR] comparison playback failed:', reason);
+    });
+  };
+  const toggle = () => {
     if (playing) {
       stop();
     } else {
       const audible = side === 'before' ? before.current : after.current;
-      if (!audible) return;
+      if (!audible || audible.error || failures[side]) return;
       if (audible.ended || (duration > 0 && audible.currentTime >= duration)) seek(0);
+      setPlaying(true);
       const silent = side === 'before' ? after.current : before.current;
-      if (silent && (!Number.isFinite(silent.duration) || silent.currentTime < silent.duration)) {
-        void silent.play().catch(() => undefined);
+      const other = side === 'before' ? 'after' : 'before';
+      if (silent && !silent.error && !failures[other] && (!Number.isFinite(silent.duration) || silent.currentTime < silent.duration)) {
+        playTrack(silent);
       }
-      try {
-        await audible.play();
-        setPlaying(true);
-      } catch {
-        stop();
-      }
+      playTrack(audible);
     }
   };
   const switchSide = (value: Side) => {
-    if (value === side) return;
+    if (value === side || failures[value]) return;
     const a = before.current;
     const b = after.current;
     if (a && b) {
@@ -85,18 +103,40 @@ export const AudioCompare: React.FC<{
       if (end > 0 && position >= end) {
         stop();
       } else if (playing && follow.paused) {
-        void follow.play().catch(stop);
+        playTrack(follow);
       }
     }
     setSide(value);
   };
   const seek = (value: number) => {
     both().forEach(element => {
+      if (element.error) return;
       element.currentTime = Number.isFinite(element.duration) ? Math.min(value, element.duration) : value;
     });
     setTime(value);
   };
   const mediaEvents = (value: Side) => ({
+    onError: (event: React.SyntheticEvent<HTMLAudioElement>) => {
+      const failed = event.currentTarget;
+      const failure = failureOf('playAudio', mediaFailure(failed.error));
+      if (value === 'before') setBeforeFailure(failure);
+      else setAfterFailure(failure);
+
+      if (side === value) {
+        const other = value === 'before' ? 'after' : 'before';
+        const survivor = other === 'before' ? before.current : after.current;
+        if (survivor && !survivor.error && !failures[other]) {
+          failed.muted = true;
+          survivor.muted = false;
+          setSide(other);
+          setTime(survivor.currentTime);
+          if (playing && survivor.paused) playTrack(survivor);
+        } else {
+          stop();
+        }
+      }
+      onSideError?.(value);
+    },
     onLoadedMetadata: (event: React.SyntheticEvent<HTMLAudioElement>) => {
       const length = event.currentTarget.duration;
       setDurations(previous => ({ ...previous, [value]: Number.isFinite(length) ? length : 0 }));
@@ -110,13 +150,13 @@ export const AudioCompare: React.FC<{
   const clock = (value: number) => `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, '0')}`;
 
   return (
-    <section className="rounded-xl border border-pink-400/40 bg-pink-500/5 p-3">
-      <audio ref={before} src={original} preload="auto" muted {...mediaEvents('before')} />
-      <audio ref={after} src={processed} preload="auto" {...mediaEvents('after')} />
+    <section className="rounded-xl border border-[var(--color-line)] p-3">
+      <audio ref={before} src={apiUrl(original)} preload="auto" muted={side !== 'before'} {...mediaEvents('before')} />
+      <audio ref={after} src={apiUrl(processed)} preload="auto" muted={side !== 'after'} {...mediaEvents('after')} />
       <div className="flex items-center gap-3">
-        <button type="button" onClick={() => void toggle()} className="flex h-10 w-10 shrink-0 items-center justify-center rounded-full bg-linear-to-r from-orange-500 to-pink-600 text-white" aria-label={playing ? 'pause' : 'play'}>
-          {playing ? <Pause size={16} /> : <Play size={16} className="ml-0.5" />}
-        </button>
+        <SecondaryButton onClick={toggle} className="shrink-0" aria-label={playing ? words.pause : words.play} disabled={Boolean(failures[side])}>
+          {playing ? <Pause size={16} aria-hidden /> : <Play size={16} aria-hidden />}
+        </SecondaryButton>
         <div role="tablist" className="flex flex-1 rounded-lg bg-zinc-100 p-1 dark:bg-white/5">
           {(['before', 'after'] as const).map(value => (
             <button
@@ -124,10 +164,11 @@ export const AudioCompare: React.FC<{
               type="button"
               role="tab"
               aria-selected={side === value}
+              disabled={Boolean(failures[value])}
               onClick={() => switchSide(value)}
               className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-all ${side === value ? 'bg-white text-black shadow-xs dark:bg-zinc-800 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'}`}
             >
-              {value === 'before' ? labels?.[0] ?? t('processBefore') : labels?.[1] ?? t('processAfter')}
+              {sideLabels[value]}
             </button>
           ))}
         </div>
@@ -135,11 +176,19 @@ export const AudioCompare: React.FC<{
       <div className="mt-3 flex items-center gap-2 text-[11px] tabular-nums text-zinc-500">
         <span>{clock(time)}</span>
         <div className="min-w-0 flex-1">
-          <AudioWaveform url={side === 'before' ? original : processed} currentTime={time} duration={duration} height={36} onSeek={share => seek(share * duration)} />
+          <AudioWaveform url={apiUrl(side === 'before' ? original : processed)} currentTime={time} duration={duration} height={36} onSeek={share => seek(share * duration)} />
         </div>
         <span>{clock(duration)}</span>
       </div>
       <p className="mt-2 text-[11px] text-zinc-500">{t('processCompareHint')}</p>
+      {(['before', 'after'] as const).map(value => {
+        const failure = failures[value];
+        return failure && (
+          <div key={value} className="mt-2">
+            <FailureNote compact failure={failure} hint={sideLabels[value]} />
+          </div>
+        );
+      })}
       {action?.(side)}
     </section>
   );

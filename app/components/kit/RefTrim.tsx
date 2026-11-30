@@ -57,7 +57,7 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
     audio.ontimeupdate = () => { if (audio.currentTime >= end) { audio.pause(); setPlaying(false); } };
     audio.onended = () => setPlaying(false);
     setPlaying(true);
-    audio.play().catch((failure: unknown) => { setPlaying(false); setError(failureOf('stemPlay', failure)); });
+    audio.play().catch((failure: unknown) => { setPlaying(false); setError(failureOf('playAudio', failure)); });
   };
   const bars = useMemo(() => peaks?.map((peak, index) => {
     const at = (index / BARS) * duration;
