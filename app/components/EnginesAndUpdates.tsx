@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useEffect, useRef, useState, type Dispatch, type ReactNode, type SetStateAction } from 'react';
 import { Notice } from './kit/Notice';
-import { FailureNote, failureOf } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Skeleton } from './kit/Skeleton';
 import { errorNoteStrings } from '../i18n/errorNote';
 import { useQuery } from '@tanstack/react-query';
@@ -52,9 +52,23 @@ function modelInstallPath(engine: string, path?: string | null) {
   if ((engine === 'acestep-cpp' || engine === 'minimaxmusic-cpp') && path === `/v1/music/native/${engine}/profiles/install`) return path;
 }
 
-async function read<T>(path: string, signal: AbortSignal): Promise<T | null> {
+async function read<T>(path: string, signal: AbortSignal): Promise<T> {
   const response = await fetch(apiUrl(path), { signal, headers: SELF_READ });
-  return response.ok ? await response.json() : null;
+  const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
+  if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+  return body as T;
+}
+
+function value<T>(result?: PromiseSettledResult<T>): T | undefined {
+  return result?.status === 'fulfilled' ? result.value : undefined;
+}
+
+function engineFailure(...results: (PromiseSettledResult<unknown> | undefined)[]): Failure | undefined {
+  for (const result of results) {
+    if (result?.status === 'rejected' && !(result.reason instanceof TypeError)) {
+      return failureOf('engineStatus', result.reason);
+    }
+  }
 }
 
 /** One engine: its name and state at a glance, what it takes next, and the technical facts folded away. */
@@ -92,15 +106,23 @@ function EngineCard({ id, name, about, focused, status, inUse, details, detailsL
 
 
 /** ACE-Step and MiniMax: the same quality choice as in the create form, so the words, sizes and downloads match. */
-function NativeEngineQuality({ engine, name, onChanged }: { engine: 'acestep-cpp' | 'minimaxmusic-cpp'; name: string; onChanged: () => void }) {
+function NativeEngineQuality({ engine, name, offline, onChanged }: { engine: 'acestep-cpp' | 'minimaxmusic-cpp'; name: string; offline: boolean; onChanged: () => void }) {
   const native = useNativeMusicProfiles(engine);
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline) native.refresh();
+    wasOffline.current = offline;
+  }, [offline, native.refresh]);
   if (!native.profiles.length) return null;
   return <NativeModelSetPicker engine={engine} name={name} profiles={native.profiles} selected={native.profile} engineInstalled={native.installed}
     onSelect={native.select} onChanged={() => { native.refresh(); onChanged(); }} />;
 }
 
 /** audio.cpp and HOT-Step: every model as a row with what it does, its state and its own download. */
-function ModelRows({ engine, catalogue, models, onChanged, offline }: { engine: string; catalogue: string; models: CatalogueModel[]; onChanged: () => void; offline: boolean }) {
+function ModelRows({ engine, catalogue, models, onChanged, offline, setPendingInstalls }: {
+  engine: string; catalogue: string; models: CatalogueModel[]; onChanged: () => void; offline: boolean;
+  setPendingInstalls: Dispatch<SetStateAction<number>>;
+}) {
   const { language } = useI18n();
   const text = engineCardText[language];
   const hints = musicSourceStrings[language].hintModels as Record<string, string>;
@@ -122,7 +144,7 @@ function ModelRows({ engine, catalogue, models, onChanged, offline }: { engine: 
                 {meta && <span className="block text-xs text-zinc-500 dark:text-zinc-400">{meta}</span>}
               </span>
               {installPath ? <AudioCppModelInstall secondary compact model={model.id} bytes={model.missing_bytes ?? 0} language={language} onInstalled={onChanged}
-                offline={offline} idleMs={10_000} windowRow={{ downloadedLabel: text.downloaded }} target={{ catalogue, installPath, label: title }} />
+                offline={offline} windowRow={{ model, setPendingInstalls, downloadedLabel: text.downloaded }} target={{ catalogue, installPath, label: title }} />
                 : <span className="text-xs font-semibold text-emerald-700 dark:text-emerald-300">{text.downloaded}</span>}
             </li>
           );
@@ -135,6 +157,7 @@ function ModelRows({ engine, catalogue, models, onChanged, offline }: { engine: 
 export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const { language, t } = useI18n();
   const { offline, failedPolls } = useStudioConnection();
+  const desktop = isDesktop();
   const wasOffline = useRef(false);
   const [showUnsupported, setShowUnsupported] = useState(false);
   const list = useRef<HTMLUListElement>(null);
@@ -147,26 +170,42 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const card = engineCardStrings[language];
   const text = engineCardText[language];
   const setup = useSetupStatus<{ ready?: boolean; engine_ready?: boolean }>(false);
-  const audioCpp = useCatalogue(audioCppCatalogue, { idleMs: 10_000, enabled: !offline });
-  const hotstep = useCatalogue(hotstepCatalogue, { idleMs: 10_000, enabled: !offline });
+  const [audioCppPending, setAudioCppPending] = useState(0);
+  const [hotstepPending, setHotstepPending] = useState(0);
+  const audioCpp = useCatalogue(audioCppCatalogue, { idleMs: audioCppPending > 0 ? 1_000 : 10_000, enabled: !offline });
+  const hotstep = useCatalogue(hotstepCatalogue, { idleMs: hotstepPending > 0 ? 1_000 : 10_000, enabled: !offline });
   const catalogue = useQuery({
     queryKey: ['engine-page'],
     enabled: !offline,
     queryFn: async ({ signal }) => {
-      const [pair, local, rvc, profiles, ace, minimax, components] = await Promise.all([
+      const reads = await Promise.allSettled([
         read<PairStatus>('/v1/music/pair', signal),
         read<{ executable?: string | null; executable_source?: string; in_effect?: { backend?: string } }>('/engine/options', signal),
         read<RvcStatus>('/v1/rvc/native/runtime', signal),
-        Promise.all(profileEngines.map(engine => read<ProfileStatus>(engine.path, signal))),
+        read<ProfileStatus>(profileEngines[0].path, signal),
+        read<ProfileStatus>(profileEngines[1].path, signal),
         read<RuntimeStatus>('/v1/music/native/acestep-cpp/runtime', signal),
         read<RuntimeStatus>('/v1/music/native/minimaxmusic-cpp/runtime', signal),
         read<ComponentsState>('/v1/components', signal),
       ]);
-      return { pair, local, rvc, profiles, ace, minimax, components };
+      const [pair, local, rvc, aceProfile, minimaxProfile, ace, minimax, components] = reads;
+      if (local.status === 'rejected' && reads.every(result => result.status === 'rejected' && result.reason instanceof TypeError)) {
+        throw local.reason;
+      }
+      return { pair, local, rvc, profiles: [aceProfile, minimaxProfile], ace, minimax, components };
     },
     staleTime: 0,
   });
   const data = catalogue.data;
+  const local = value(data?.local);
+  const rvc = value(data?.rvc);
+  const ace = value(data?.ace);
+  const minimax = value(data?.minimax);
+  const components = value(data?.components);
+  const localFailure = engineFailure(data?.local);
+  const rvcFailure = engineFailure(data?.rvc);
+  const pairFailure = engineFailure(data?.pair);
+  const componentsFailure = engineFailure(data?.components);
   const { refetch } = catalogue;
   useEffect(() => {
     if (wasOffline.current && !offline) {
@@ -177,14 +216,16 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   }, [offline, refetch]);
 
   const [restarting, setRestarting] = useState(false);
+  const [restartFailure, setRestartFailure] = useState<Failure | null>(null);
   const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
-  const [catalogueError, setCatalogueError] = useState('');
+  const [checkedCatalogue, setCheckedCatalogue] = useState(false);
   async function recheck() {
     setRestarting(true);
+    setRestartFailure(null);
     try {
       await restartOrRecheck();
     } catch (error) {
-      if (!(error instanceof TypeError)) console.error('[ERROR] Could not restart or recheck the studio:', error);
+      if (desktop) setRestartFailure(failureOf('studioRestart', error));
     } finally {
       setRestarting(false);
     }
@@ -192,23 +233,20 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
 
   async function refreshCatalogue() {
     setRefreshingCatalogue(true);
-    setCatalogueError('');
     try {
-      const components = await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
-      if (!components.ok) {
-        const body = await components.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error ?? `HTTP ${components.status}`);
-      }
+      // The POST can fail after recording a more precise problem in the catalogue status.
+      await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
     } catch (error) {
-      setCatalogueError(error instanceof Error ? error.message : String(error));
+      if (!(error instanceof TypeError)) console.error('[ERROR] Could not check the component catalogue:', error);
     } finally {
+      await refetch();
+      setCheckedCatalogue(true);
       setRefreshingCatalogue(false);
-      void catalogue.refetch();
     }
   }
-  const hasUnsupported = data?.rvc?.supported === false
-    || (data?.ace?.supported === false && data.profiles[0]?.engine_installed === false)
-    || (data?.minimax?.supported === false && data.profiles[1]?.engine_installed === false);
+  const hasUnsupported = rvc?.supported === false
+    || (ace?.supported === false && value(data?.profiles[0])?.engine_installed === false)
+    || (minimax?.supported === false && value(data?.profiles[1])?.engine_installed === false);
   const refresh = async () => { await Promise.all([catalogue.refetch(), setup.refetch()]); };
   const busy = catalogue.isFetching || setup.isFetching || refreshingCatalogue;
   // one state in words: what the engine can do now, not three badges to add up
@@ -219,21 +257,25 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
     : ready === false ? <CatalogBadge tone="muted">{text.noModel}</CatalogBadge>
     : <CatalogBadge tone="good">{text.ready}</CatalogBadge>;
   const inUse = <CatalogBadge>{text.inUse}</CatalogBadge>;
-  const activePair = data?.pair?.active;
+  const activePair = value(data?.pair)?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
-  const catalogueProblem = catalogueError ? 'unreachable' : data?.components?.refresh_problem;
+  const catalogueProblem = components?.refresh_problem;
   const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
     : catalogueProblem === 'rejected' ? text.catalogueRejected : null;
-  const catalogueDetail = catalogueError || data?.components?.refresh_error;
+  const catalogueDetail = components?.refresh_error;
   return (
     <section aria-label={title} className="space-y-4">
       {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}
-        action={failedPolls >= 3 ? { label: t(isDesktop() ? 'shellRestartStudio' : 'studioOfflineRetry'), disabled: restarting, run: () => void recheck() } : undefined} />}
-      {!offline && <UpdatePlanView quietWhenEmpty />}
+        action={failedPolls >= 3 ? { label: t(desktop ? 'shellRestartStudio' : 'studioOfflineRetry'), disabled: restarting, run: () => void recheck() } : undefined} />}
+      {offline && restartFailure && <FailureNote compact failure={restartFailure} onClose={() => setRestartFailure(null)} />}
+      {!offline && <UpdatePlanView quietWhenEmpty connection="window" />}
+      {pairFailure && <FailureNote compact failure={pairFailure} />}
       <div className="flex flex-wrap items-center gap-3">
         <SecondaryButton disabled={offline || busy} onClick={() => {
-          if (!refreshingCatalogue) void refreshCatalogue();
-          void refresh();
+          void refreshCatalogue();
+          void setup.refetch();
+          void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
+          void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
         }}><RefreshCw size={14} className={`mr-1.5 inline ${!offline && busy ? 'animate-spin' : ''}`} aria-hidden />{text.checkUpdates}</SecondaryButton>
         {hasUnsupported && <label className="flex items-center gap-2 text-sm">
           <input type="checkbox" checked={showUnsupported} onChange={event => setShowUnsupported(event.target.checked)} />
@@ -241,7 +283,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
         </label>}
       </div>
       {!offline && catalogueWarning && (
-        <Notice tone="warn" text={catalogueWarning} role={catalogueError ? 'alert' : 'status'}
+        <Notice tone="warn" text={catalogueWarning} role="status"
           action={{ label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() }}>
           {catalogueDetail && <details className="text-[12px] text-[var(--color-muted)]">
             <summary className="cursor-pointer">{(errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).details}</summary>
@@ -253,22 +295,25 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
       <fieldset disabled={offline} className={`min-w-0 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
       <ul ref={list} className="grid gap-3" aria-label={title}>
         <EngineCard id="local" name="YuE2" about={text.about.local} focused={focus === 'local'} detailsLabel={text.versionAndFiles}
-          status={state(data?.local ? Boolean(data.local.executable || setup.data?.engine_ready) : undefined, setup.data?.ready)}
+          status={state(local ? Boolean(local.executable || setup.data?.engine_ready) : undefined, setup.data?.ready)}
           inUse={activeId === 'local' ? inUse : undefined}
-          details={data?.local?.executable ? <>
-            <p>{data.local.executable_source === 'settings' || data.local.executable_source === 'environment' ? text.facts.executable : text.facts.executableFile}: {data.local.executable}{data.local.executable_source === 'environment' && <> · {t('engineBinEnvOverride')}</>}</p>
-            {data.local.in_effect?.backend && <p>{text.facts.computesOn}: {data.local.in_effect.backend.toUpperCase()}</p>}
+          details={local?.executable ? <>
+            <p>{local.executable_source === 'settings' || local.executable_source === 'environment' ? text.facts.executable : text.facts.executableFile}: {local.executable}{local.executable_source === 'environment' && <> · {t('engineBinEnvOverride')}</>}</p>
+            {local.in_effect?.backend && <p>{text.facts.computesOn}: {local.in_effect.backend.toUpperCase()}</p>}
           </> : undefined}>
+          {localFailure && <FailureNote compact failure={localFailure} />}
           <YueModelSetPicker manage onChanged={() => void refresh()} />
         </EngineCard>
         {native.map((engine, index) => {
           const modelCatalogue = engine.id === 'audio.cpp' ? audioCpp : engine.id === 'hotstep' ? hotstep : null;
-          const profile = data?.profiles[index];
+          const profileRead = data?.profiles[index];
+          const profile = value(profileRead);
           const models = modelCatalogue ? modelCatalogue.data?.models : profile?.profiles ?? profile?.models;
           const modelReadError = modelCatalogue?.error;
-          const hasInstallRows = modelCatalogue?.data?.models.some(model => modelInstallPath(engine.id, model.install_path));
           const ready = models ? models.some(model => model.ready) : undefined;
-          const runtime = engine.id === 'acestep-cpp' ? data?.ace : engine.id === 'minimaxmusic-cpp' ? data?.minimax : null;
+          const runtimeRead = engine.id === 'acestep-cpp' ? data?.ace : engine.id === 'minimaxmusic-cpp' ? data?.minimax : undefined;
+          const runtime = value(runtimeRead);
+          const statusFailure = engineFailure(profileRead, runtimeRead);
           const installedRevision = runtime?.installed_revision ?? (runtime?.installed ? runtime.revision : undefined);
           const unsupported = runtime?.supported === false && profile?.engine_installed === false;
           if (unsupported && !showUnsupported && focus !== engine.id) return null;
@@ -284,25 +329,31 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
             {unsupported && <p className="text-xs text-zinc-500 dark:text-zinc-400">{text.noBuild}</p>}
             {sets && profile && runtime?.supported && profile.engine_installed && profile.adapter_runtime_update &&
               <NativeMusicRuntimeInstall engine={engine.id} update onInstalled={refresh} />}
-            {sets && !unsupported && <NativeEngineQuality engine={engine.id} name={engine.name} onChanged={() => void refresh()} />}
+            {statusFailure && <FailureNote compact failure={statusFailure} />}
+            {sets && !unsupported && <NativeEngineQuality engine={engine.id} name={engine.name} offline={offline} onChanged={() => void refresh()} />}
             {modelCatalogue?.data && modelCatalogue.data.models.length > 0 && <ModelRows engine={engine.id} catalogue={engine.path}
-              models={modelCatalogue.data.models} onChanged={() => void refresh()} offline={offline} />}
-            {!offline && modelReadError && !(modelReadError instanceof TypeError) && !hasInstallRows &&
+              models={modelCatalogue.data.models} onChanged={() => void refresh()} offline={offline}
+              setPendingInstalls={engine.id === 'audio.cpp' ? setAudioCppPending : setHotstepPending} />}
+            {!offline && modelReadError && !(modelReadError instanceof TypeError) &&
               <FailureNote compact failure={failureOf('audioCppModels', modelReadError)} />}
           </EngineCard>;
         })}
-        {(data?.rvc?.supported !== false || showUnsupported || focus === 'rvc') &&
+        {(rvc?.supported !== false || showUnsupported || focus === 'rvc') &&
           <EngineCard id="rvc" name="RVC" about={text.about.rvc} focused={focus === 'rvc'} detailsLabel={text.versionAndFiles}
-            status={state(data?.rvc?.installed, undefined, data?.rvc?.supported === false)}>
-            {data?.rvc?.supported === false && data.rvc.reason && <p className="text-xs text-zinc-500 dark:text-zinc-400">{data.rvc.reason}</p>}
-            {data?.rvc?.supported && !data.rvc.installed && <RvcNativeRuntime onInstalled={refresh} disabled={offline} />}
+            status={state(rvc?.installed, undefined, rvc?.supported === false)}>
+            {rvcFailure && <FailureNote compact failure={rvcFailure} />}
+            {rvc?.supported === false && rvc.reason && <p className="text-xs text-zinc-500 dark:text-zinc-400">{rvc.reason}</p>}
+            {rvc?.supported && !rvc.installed && <RvcNativeRuntime onInstalled={refresh} disabled={offline} />}
           </EngineCard>}
       </ul>
       </fieldset>}
-      {data?.components && <p className="text-xs text-zinc-500 dark:text-zinc-400">
-        {text.catalogue}: {catalogueText.list(data.components.sequence, new Date(data.components.published).toLocaleDateString(language))}
-        {data.components.source === 'built-in' && <> · {catalogueText.builtIn}</>}
-        {data.components.checked_at && <> · {catalogueText.checked(new Date(data.components.checked_at * 1000).toLocaleString(language))}</>}
+      {!offline && componentsFailure && <FailureNote compact failure={componentsFailure}
+        hint={checkedCatalogue ? text.catalogueUnreachable : undefined}
+        action={checkedCatalogue ? { label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() } : undefined} />}
+      {components && <p className="text-xs text-zinc-500 dark:text-zinc-400">
+        {text.catalogue}: {catalogueText.list(components.sequence, new Date(components.published).toLocaleDateString(language))}
+        {components.source === 'built-in' && <> · {catalogueText.builtIn}</>}
+        {components.checked_at && <> · {catalogueText.checked(new Date(components.checked_at * 1000).toLocaleString(language))}</>}
       </p>}
     </section>
   );

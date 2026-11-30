@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatSize } from '../services/fileSize';
-import { openRouterSettingsChanged, SELF_READ } from '../services/studioQueries';
+import { openRouterSettingsChanged, SELF_READ, useStudioConnection } from '../services/studioQueries';
 import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
@@ -801,6 +801,9 @@ export const SetupGate: React.FC<{
   selectionRef?: React.Ref<SetupSelection>;
 }> = ({ onReady, mode = 'first-run', focus = null, selectionRef }) => {
   const { t, language } = useI18n();
+  const connection = useStudioConnection();
+  const settings = mode === 'settings';
+  const offline = settings && connection.offline;
   const bytes = (value: number) => formatSize(value, language);
   const tt = t as unknown as (key: string) => string;
   const assistantEngines = useMemo<EngineChoice[]>(() => [
@@ -846,11 +849,15 @@ export const SetupGate: React.FC<{
   const refresh = useCallback(async () => {
     const response = await fetch('/setup/status', { headers: SELF_READ });
     if (!response.ok) throw new Error(await errorMessage(response));
-    const next: SetupStatus = await response.json();
+    const next: SetupStatus = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
     setStatus(next);
     if (next.ready && next.engine_ready) ready.current?.();
     return next;
   }, []);
+  const showReadFailure = useCallback((reason: unknown) => {
+    if (settings && reason instanceof TypeError) return;
+    setErrorNote({ key: 'modelList', detail: reason instanceof Error ? reason.message : String(reason) });
+  }, [settings]);
 
   // What to show as chosen: what the studio is actually set to, not what it
   // would recommend. Preselecting the recommendation made an installed studio
@@ -878,18 +885,22 @@ export const SetupGate: React.FC<{
   }, [catalog, status]);
 
   useEffect(() => {
-    void fetch('/setup/catalog')
+    if (offline) return;
+    const abort = new AbortController();
+    void fetch('/setup/catalog', { signal: abort.signal })
       .then(async (response) => {
         if (!response.ok) throw new Error(await errorMessage(response));
-        return response.json() as Promise<Catalog>;
+        return response.json().catch(() => { throw new Error(`HTTP ${response.status}`); }) as Promise<Catalog>;
       })
-      .then(setCatalog)
-      .catch((reason) => setError(reason.message, 'modelList'));
-  }, []);
+      .then(next => { if (!abort.signal.aborted) setCatalog(next); })
+      .catch(reason => { if (!abort.signal.aborted) showReadFailure(reason); });
+    return () => abort.abort();
+  }, [offline, showReadFailure]);
 
   useEffect(() => {
-    return poll(() => refresh().catch((reason) => setError(reason.message, 'modelList')), 1000);
-  }, [refresh]);
+    if (offline) return;
+    return poll(() => refresh().catch(showReadFailure), 1000);
+  }, [offline, refresh, showReadFailure]);
 
   const groups = useMemo(() => componentsByKind(catalog?.components || []), [catalog]);
   const chosenIds = useMemo(() => completeCustomComponentIds(catalog?.components || [], choice), [catalog, choice]);
@@ -920,7 +931,7 @@ export const SetupGate: React.FC<{
 
   const apply = () => {
     if (pendingSelection.current) return pendingSelection.current;
-    if (!canApply || !chosenIds) return Promise.resolve(false);
+    if (offline || !canApply || !chosenIds) return Promise.resolve(false);
     setError(null);
     setSavingSelection(true);
     const save = (async () => {
@@ -935,7 +946,7 @@ export const SetupGate: React.FC<{
         await refresh().catch(() => undefined);
         return true;
       } catch (problem) {
-        setError(problem instanceof Error ? problem.message : String(problem), 'modelSet');
+        if (!settings || !(problem instanceof TypeError)) setError(problem instanceof Error ? problem.message : String(problem), 'modelSet');
         return false;
       }
     })();
@@ -1004,7 +1015,7 @@ export const SetupGate: React.FC<{
 
   return (
     <div className="flex h-full w-full justify-center overflow-y-auto bg-white px-5 py-10 dark:bg-suno">
-      <div className="w-full max-w-2xl">
+      <fieldset disabled={offline} className={`w-full min-w-0 max-w-2xl ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
         {mode === 'first-run' && (
           <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-pink-500">
             <span className="h-2 w-2 rounded-full bg-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.75)]" />
@@ -1022,14 +1033,14 @@ export const SetupGate: React.FC<{
         {mode === 'settings' && <WhereItRuns trainingVram={trainingInfo?.min_vram_gb ?? null} />}
 
         {(error || (active?.status === 'failed' && active.error)) && (
-          <div className="mt-5">{error?.key ? <ErrorNote text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} />
-            : error ? <Notice text={error.detail} /> : <ErrorNote text={failureStrings[language].models} detail={active?.error} />}</div>
+          <div className="mt-5">{error?.key ? <ErrorNote compact={settings} text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} />
+            : error ? <Notice text={error.detail} /> : <ErrorNote compact={settings} text={failureStrings[language].models} detail={active?.error} />}</div>
         )}
 
         {(mode === 'first-run' || active?.status === 'failed') && (
           <MirrorOffer
             recheck={status?.active?.status === 'failed' ? status.active.id : ''}
-            onSwitched={() => void refresh().catch((reason) => setError(reason.message, 'modelList'))}
+            onSwitched={() => void refresh().catch(showReadFailure)}
           />
         )}
 
@@ -1472,7 +1483,7 @@ export const SetupGate: React.FC<{
             )}
           </div>
         </div>
-      </div>
+      </fieldset>
     </div>
   );
 };

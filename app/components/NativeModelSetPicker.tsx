@@ -1,9 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
-import { ErrorNote } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { CheckCircle2, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { apiUrl } from '../services/apiBase';
+import { poll } from '../services/poll';
+import { useStudioConnection } from '../services/studioQueries';
 import type { NativeProfile, SetDownload } from '../services/nativeMusicProfiles';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
@@ -15,9 +17,10 @@ type Runtime = { supported: boolean; installed?: boolean; bytes?: number; downlo
 type Phase = 'idle' | 'engine' | 'model';
 
 async function answer(response: Response): Promise<Record<string, unknown>> {
-  const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
+  const body = (await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); })) as Record<string, unknown> | null;
   if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`);
-  return body ?? {};
+  if (!body) throw new Error(`HTTP ${response.status}: invalid download state`);
+  return body;
 }
 
 /**
@@ -41,12 +44,14 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   onReady?: () => void;
 }) {
   const { language } = useI18n();
+  const { offline } = useStudioConnection();
   const text = nativeModelSetStrings[language];
   const [showAll, setShowAll] = useState(() => Boolean(selected?.advanced));
   const [phase, setPhase] = useState<Phase>('idle');
+  const [starting, setStarting] = useState(false);
   const [runtime, setRuntime] = useState<Runtime>();
   const [download, setDownload] = useState<SetDownload | null>();
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const changed = useRef(onChanged);
   useEffect(() => { changed.current = onChanged; }, [onChanged]);
   const readied = useRef(onReady);
@@ -60,38 +65,52 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
 
   useEffect(() => {
     if (selected?.installing) setPhase('model');
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [selected?.id]);
+  }, [selected?.id, selected?.installing]);
 
   useEffect(() => {
-    if (engineInstalled || setup) return;
+    if (engineInstalled || setup || offline) return;
     const abort = new AbortController();
-    void fetch(runtimeUrl, { signal: abort.signal }).then(answer).then(body => setRuntime(body as Runtime)).catch(() => undefined);
+    void fetch(runtimeUrl, { signal: abort.signal }).then(answer).then(body => {
+      if (!abort.signal.aborted) setRuntime(body as Runtime);
+    }).catch(problem => {
+      if (!abort.signal.aborted && !(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+    });
     return () => abort.abort();
-  }, [engineInstalled, runtimeUrl]);
+  }, [engineInstalled, offline, runtimeUrl, setup]);
 
   useEffect(() => {
-    if (phase === 'idle') return;
+    if (phase === 'idle' || starting || offline) return;
     const abort = new AbortController();
-    const poll = async () => {
+    const canRead = () => !abort.signal.aborted;
+    const stop = poll(async () => {
       try {
         if (phase === 'engine') {
           const state = await answer(await fetch(runtimeUrl, { signal: abort.signal })) as Runtime;
+          if (!canRead()) return;
           setRuntime(state);
           setDownload(state.download);
           if (state.installed) {
+            setStarting(true);
             setPhase('model');
             setDownload(undefined);
             changed.current();
-            await startWeights();
+            try {
+              await startWeights();
+            } catch (problem) {
+              if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+              setPhase('idle');
+            } finally {
+              setStarting(false);
+            }
           } else if (state.download?.done && state.download.error) {
-            setError(state.download.error);
+            setError(failureOf('nativeSet', state.download.error));
             setPhase('idle');
           }
           return;
         }
         if (setup) {
           const status = await answer(await fetch(apiUrl('/setup/status'), { signal: abort.signal }));
+          if (!canRead()) return;
           const job = status.active as SetupJob | null | undefined;
           const installed = new Set((status.installed_components as string[] | undefined) ?? []);
           if (job) setDownload({ downloaded_bytes: job.downloaded_bytes, total_bytes: job.total_bytes, done: job.status !== 'downloading', error: job.error });
@@ -100,12 +119,13 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
             changed.current();
             readied.current?.();
           } else if (job?.status === 'failed' || job?.status === 'cancelled') {
-            if (job.status === 'failed') setError(job.error ?? text.failed);
+            if (job.status === 'failed') setError(failureOf('nativeSet', job.error));
             setPhase('idle');
           }
           return;
         }
         const catalog = await answer(await fetch(apiUrl(`/v1/music/native/${engine}/profiles`), { signal: abort.signal }));
+        if (!canRead()) return;
         const row = (catalog.profiles as NativeProfile[] | undefined)?.find(profile => profile.id === selected?.id);
         setDownload(row?.download);
         if (row?.ready) {
@@ -113,18 +133,16 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
           changed.current();
           readied.current?.();
         } else if (row?.download?.done && row.download.error) {
-          setError(row.download.error);
+          setError(failureOf('nativeSet', row.download.error));
           setPhase('idle');
         }
       } catch (problem) {
-        if (!abort.signal.aborted) setError(problem instanceof Error ? problem.message : String(problem));
+        if (canRead() && !(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
       }
-    };
-    const timer = window.setInterval(() => void poll(), 1000);
-    void poll();
-    return () => { abort.abort(); window.clearInterval(timer); };
+    }, 1000);
+    return () => { abort.abort(); stop(); };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [phase, engine, runtimeUrl, selected?.id]);
+  }, [phase, starting, offline, engine, runtimeUrl, selected?.id]);
 
   async function startWeights() {
     if (!selected) return;
@@ -145,7 +163,8 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   }
 
   async function begin() {
-    setError('');
+    setStarting(true);
+    setError(null);
     setDownload(undefined);
     try {
       if (!engineInstalled) {
@@ -157,19 +176,25 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
       setPhase('model');
       await startWeights();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
       setPhase('idle');
+    } finally {
+      setStarting(false);
     }
   }
 
-  function cancel() {
-    const request = setup
-      ? fetch(apiUrl('/setup/cancel'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      : phase === 'engine'
-      ? fetch(runtimeUrl, { method: 'DELETE' })
-      : fetch(installUrl, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: selected?.id }) });
-    void request.catch(problem => setError(String(problem)));
-    setPhase('idle');
+  async function cancel() {
+    try {
+      const response = await (setup
+        ? fetch(apiUrl('/setup/cancel'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+        : phase === 'engine'
+        ? fetch(runtimeUrl, { method: 'DELETE' })
+        : fetch(installUrl, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: selected?.id }) }));
+      if (!response.ok) await answer(response);
+      setPhase('idle');
+    } catch (problem) {
+      if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+    }
   }
 
   const main = profiles.filter(profile => !profile.advanced);
@@ -182,7 +207,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
   const busy = phase !== 'idle';
 
   return (
-    <fieldset className="min-w-0 space-y-2">
+    <fieldset disabled={offline} className={`min-w-0 space-y-2 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
       <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{text.quality}</legend>
       <div role="radiogroup" aria-label={text.quality} className="space-y-1">
         {shown.map(profile => (
@@ -226,14 +251,14 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
       ) : busy ? (
         <div>
           <WorkProgress label={`${phase === 'engine' ? text.engineStage : text.modelStage}${download?.total_bytes ? ` · ${text.of(gb(download.downloaded_bytes), gb(download.total_bytes))}` : ''}`} percent={percent} />
-          <SecondaryButton className="mt-2" onClick={cancel}>{text.cancel}</SecondaryButton>
+          <SecondaryButton className="mt-2" disabled={starting} onClick={() => void cancel()}>{text.cancel}</SecondaryButton>
         </div>
       ) : (
         <PrimaryButton className="w-full" onClick={() => void begin()}>
           {text.download(name, gb(total))}
         </PrimaryButton>
       ))}
-      {error && phase === 'idle' && <ErrorNote text={text.failed} detail={error} />}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </fieldset>
   );
 }

@@ -52,6 +52,9 @@ it('names the component catalogue, refreshes it and offers the native engines fr
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(refreshed).toBe(1);
     expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
+    for (const path of ['/v1/music/audio-cpp/models', '/v1/music/native/hotstep/profiles']) {
+      expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
+    }
     expect(request.mock.calls.some(([url]) => String(url).startsWith('/v1/components/music-engines'))).toBe(false);
   } finally {
     await act(async () => root.unmount());
@@ -59,10 +62,16 @@ it('names the component catalogue, refreshes it and offers the native engines fr
   }
 });
 
-it.each(['not_found', 'rejected'] as const)('handles a %s component catalogue refresh', async (problem) => {
+it.each(['not_found', 'rejected'] as const)('uses the fresh %s status when the manual refresh returns 502', async (problem) => {
+  let checked = false;
   vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/v1/components/refresh') {
+      checked = true;
+      return Response.json({ error: 'refresh failed' }, { status: 502 });
+    }
     if (url === '/v1/components') return Response.json({
-      sequence: 12, published: '2026-11-23', source: 'built-in', refresh_problem: problem, refresh_error: 'raw refresh problem',
+      sequence: 12, published: '2026-11-23', source: 'built-in',
+      refresh_problem: checked ? problem : null, refresh_error: checked ? 'raw refresh problem' : null,
     });
     if (url.endsWith('/profiles')) return Response.json({ profiles: [] });
     if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [] });
@@ -75,6 +84,10 @@ it.each(['not_found', 'rejected'] as const)('handles a %s component catalogue re
     await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).toContain('Download list no. 12');
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(checked).toBe(true);
+    expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
     const notice = host.querySelector('[role="status"]');
     if (problem === 'not_found') {
       expect(notice).toBeNull();
@@ -83,6 +96,35 @@ it.each(['not_found', 'rejected'] as const)('handles a %s component catalogue re
       expect(notice?.querySelector('button')?.textContent).toBe('Try again');
       expect(notice?.querySelector('details:not([open])')?.textContent).toContain('raw refresh problem');
     }
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('puts a failed components read on the catalogue line without dropping the engine cards', async () => {
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/v1/components') return Response.json({ error: 'Catalogue refused' }, { status: 500 });
+    if (url === '/engine/options') return Response.json({ executable: '/engines/yue-server' });
+    if (url.endsWith('/profiles')) return Response.json({ engine_installed: true, profiles: [] });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [] });
+    if (url === '/setup/catalog') return Response.json({ profiles: [] });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.querySelector('[data-engine="local"]')?.textContent).toContain('/engines/yue-server');
+    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('ACE-Step');
+    expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    const note = host.querySelector('section > [role="alert"]')!;
+    expect(note.textContent).toContain('Could not read the engine state');
+    expect(note.textContent).not.toContain('Diagnostics');
+    await act(async () => [...note.querySelectorAll('button')].find(button => button.textContent === 'Details')!.click());
+    expect(note.textContent).toContain('Catalogue refused');
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

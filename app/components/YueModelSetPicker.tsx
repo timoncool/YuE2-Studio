@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
+import { useStudioConnection } from '../services/studioQueries';
 import type { NativeProfile } from '../services/nativeMusicProfiles';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -24,8 +25,13 @@ type Status = {
 
 async function read<T>(path: string): Promise<T> {
   const response = await fetch(apiUrl(path));
-  if (!response.ok) throw new Error(`${path} answered ${response.status}`);
-  return (await response.json()) as T;
+  if (!response.ok) throw new Error(await responseError(response));
+  return (await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); })) as T;
+}
+
+async function responseError(response: Response): Promise<string> {
+  const body = await response.json().catch(() => null) as { error?: string } | null;
+  return body?.error ?? `HTTP ${response.status}`;
 }
 
 /** `manage` adds deleting a set and a half-finished download, for Settings; the create form only chooses. */
@@ -33,8 +39,9 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
-  const [error, setError] = useState<Failure | null>(null);
+  const [error, setError] = useState<'offline' | Failure | null>(null);
   const [removing, setRemoving] = useState<CatalogProfile | null>(null);
+  const { offline } = useStudioConnection();
   const { language } = useI18n();
   const text = nativeModelSetStrings[language];
 
@@ -43,12 +50,16 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
       const [nextCatalog, nextStatus] = await Promise.all([read<Catalog>('/setup/catalog'), read<Status>('/setup/status')]);
       setCatalog(nextCatalog);
       setStatus(nextStatus);
-      setError(null);
+      setError(current => current === 'offline' || current?.key === 'modelList' ? null : current);
     } catch (reason) {
-      setError(failureOf('modelList', reason));
+      setError(current => {
+        if (current && current !== 'offline' && current.key !== 'modelList') return current;
+        if (reason instanceof TypeError) return current ?? 'offline';
+        return failureOf('modelList', reason);
+      });
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => { if (!offline) void load(); }, [load, offline]);
 
   const installed = new Set(status?.installed_components ?? []);
   const bytes = new Map((status?.components ?? []).map(component => [component.id, component.bytes]));
@@ -67,15 +78,16 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
 
   // a set the setup does not hold yet stays chosen in the window until its download finishes
   const settle = async (id: string) => {
-    const profile = catalog?.profiles.find(entry => entry.id === id);
-    const onDisk = new Set((await read<Status>('/setup/status')).installed_components ?? []);
-    if (!profile || !profile.components.every(component => onDisk.has(component))) return;
-    const response = await fetch(apiUrl('/setup/select'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile_id: id }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      setError(failureOf('modelSet', body?.error ?? String(response.status)));
+    try {
+      const profile = catalog?.profiles.find(entry => entry.id === id);
+      const onDisk = new Set((await read<Status>('/setup/status')).installed_components ?? []);
+      if (!profile || !profile.components.every(component => onDisk.has(component))) return;
+      const response = await fetch(apiUrl('/setup/select'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile_id: id }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+    } catch (reason) {
+      if (!(reason instanceof TypeError)) setError(failureOf('modelSet', reason));
       return;
     }
     setChosen(null);
@@ -91,21 +103,23 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
   };
   const remove = async (ids: string[]) => {
     if (!ids.length) return;
-    const response = await fetch(apiUrl('/setup/remove'), {
-      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null) as { error?: string } | null;
-      setError(failureOf('modelsRemove', body?.error ?? String(response.status)));
+    try {
+      const response = await fetch(apiUrl('/setup/remove'), {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids }),
+      });
+      if (!response.ok) throw new Error(await responseError(response));
+    } catch (reason) {
+      if (!(reason instanceof TypeError)) setError(failureOf('modelsRemove', reason));
       return;
     }
     await load();
     onChanged();
   };
 
-  if (!catalog) return error ? <FailureNote failure={error} /> : null;
+  const failure = error === 'offline' ? null : error;
+  if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
   return (
-    <>
+    <fieldset disabled={offline} className="min-w-0">
       <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} engineInstalled
         onSelect={id => { setChosen(id); if (profiles.find(entry => entry.id === id)?.ready) void settle(id); }}
         onChanged={() => { void load(); onChanged(); }}
@@ -113,10 +127,10 @@ export function YueModelSetPicker({ onChanged, manage = false }: { onChanged: ()
         onRemove={manage ? id => setRemoving(catalog.profiles.find(entry => entry.id === id) ?? null) : undefined}
         partial={id => partialIds(id).length > 0}
         onDiscardPartial={manage ? id => void remove(partialIds(id)) : undefined} />
-      {error && <FailureNote failure={error} onClose={() => setError(null)} />}
+      {failure && <FailureNote compact failure={failure} onClose={() => setError(null)} />}
       {removing && <ConfirmDialog isOpen title={text.removeSet(removing.labels?.[language] ?? removing.label)} confirmLabel={text.remove}
         message={text.removeSetConfirm(removing.labels?.[language] ?? removing.label)}
         onConfirm={() => { const set = removing; setRemoving(null); void remove(set.components); }} onCancel={() => setRemoving(null)} />}
-    </>
+    </fieldset>
   );
 }

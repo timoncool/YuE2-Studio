@@ -121,6 +121,8 @@ const en = {
   cliAgents: 'Could not read the CLI agents',
   audioCppModels: 'Could not read the audio.cpp models',
   audioCppInstall: 'Could not download the model',
+  nativeSet: 'Could not download the set',
+  engineStatus: 'Could not read the engine state',
 };
 
 export type FailureKey = keyof typeof en;
@@ -247,6 +249,8 @@ export const failureStrings: Record<Language, typeof en> = {
     cliAgents: 'Не удалось прочитать CLI-агентов',
     audioCppModels: 'Не удалось прочитать модели audio.cpp',
     audioCppInstall: 'Не удалось скачать модель',
+    nativeSet: 'Не удалось скачать набор',
+    engineStatus: 'Не удалось прочитать состояние движка',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -368,6 +372,8 @@ export const failureStrings: Record<Language, typeof en> = {
     cliAgents: '无法读取 CLI 智能体',
     audioCppModels: '无法读取 audio.cpp 模型',
     audioCppInstall: '无法下载模型',
+    nativeSet: '无法下载该套模型',
+    engineStatus: '无法读取引擎状态',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -489,6 +495,8 @@ export const failureStrings: Record<Language, typeof en> = {
     cliAgents: 'CLI エージェントを読み込めませんでした',
     audioCppModels: 'audio.cpp のモデルを読み込めませんでした',
     audioCppInstall: 'モデルをダウンロードできませんでした',
+    nativeSet: 'セットをダウンロードできませんでした',
+    engineStatus: 'エンジンの状態を読み込めませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -610,6 +618,8 @@ export const failureStrings: Record<Language, typeof en> = {
     cliAgents: 'CLI 에이전트를 읽지 못했습니다',
     audioCppModels: 'audio.cpp 모델을 읽지 못했습니다',
     audioCppInstall: '모델을 다운로드하지 못했습니다',
+    nativeSet: '세트를 내려받지 못했습니다',
+    engineStatus: '엔진 상태를 읽지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -731,5 +741,7 @@ export const failureStrings: Record<Language, typeof en> = {
     cliAgents: 'Não foi possível ler os agentes CLI',
     audioCppModels: 'Não foi possível ler os modelos do audio.cpp',
     audioCppInstall: 'Não foi possível descarregar o modelo',
+    nativeSet: 'Não foi possível descarregar o conjunto',
+    engineStatus: 'Não foi possível ler o estado do motor',
   },
 };

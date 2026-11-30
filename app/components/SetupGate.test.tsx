@@ -5,17 +5,19 @@ import { OptionalGroup, SetupGate, WHERE_IT_RUNS } from './SetupGate';
 import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
-import { useOpenRouterSettings, useSetupStatus } from '../services/studioQueries';
+import { useOpenRouterSettings, useSetupStatus, useStudioConnection } from '../services/studioQueries';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
   t: (key: string) => key === 'ramShort' ? 'Have {have} GB, need {need} GB' : key,
   language: 'en',
 }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { username: 'test' }, setDisplayName: vi.fn() }) }));
-vi.mock('../services/studioQueries', async importOriginal => ({ openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
+vi.mock('../services/studioQueries', async importOriginal => ({
+  ...await importOriginal<typeof import('../services/studioQueries')>(),
+  openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
   useOpenRouterSettings: vi.fn(() => ({})), SELF_READ: { 'x-hub-skip': '1' },
   useStudioConnection: vi.fn(() => ({ offline: false, failedPolls: 0 })),
-  useCatalogue: (await importOriginal<typeof import('../services/studioQueries')>()).useCatalogue }));
+}));
 vi.mock('./EngineSettings', () => ({ EngineSettings: () => null }));
 vi.mock('./ModelPreset', () => ({ ModelPreset: () => null }));
 vi.mock('./ModelStorageCard', () => ({ ModelStorageCard: () => null }));
@@ -182,6 +184,40 @@ afterEach(() => {
   host?.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('leaves connection notes to the settings window and reloads the setup catalogue once on reconnect', async () => {
+  let offline = false;
+  let reachable = false;
+  const connection = vi.mocked(useStudioConnection).mockImplementation(() => ({ offline, failedPolls: 0 }));
+  const fetchSetup = vi.fn(async (url: string) => {
+    if (url === '/setup/catalog' || url === '/setup/status') {
+      if (!reachable) throw new TypeError('Failed to fetch');
+      return url === '/setup/catalog' ? response({ profiles: [], components: [] }) : response({ active: null });
+    }
+    return response({});
+  });
+  vi.stubGlobal('fetch', fetchSetup);
+  host = document.createElement('div');
+  root = createRoot(host);
+  const render = () => root.render(<SetupGate mode="settings" />);
+  const reads = () => fetchSetup.mock.calls.filter(([url]) => url === '/setup/catalog').length;
+  try {
+    await act(async () => render());
+    expect(reads()).toBe(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    offline = true;
+    await act(async () => render());
+    expect(host.querySelector('fieldset')?.disabled).toBe(true);
+    offline = false;
+    reachable = true;
+    await act(async () => render());
+    expect(reads()).toBe(2);
+    expect(host.querySelector('fieldset')?.disabled).toBe(false);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    connection.mockImplementation(() => ({ offline: false, failedPolls: 0 }));
+  }
 });
 
 describe('first-run memory recommendation', () => {

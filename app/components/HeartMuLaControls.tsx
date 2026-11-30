@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import { formatGigabytes } from '../services/fileSize';
@@ -110,7 +110,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   fit?: true;
   offline?: boolean;
   idleMs?: number;
-  windowRow?: { downloadedLabel: string };
+  windowRow?: { downloadedLabel: string; model: CatalogueModel; setPendingInstalls: Dispatch<SetStateAction<number>> };
 }) {
   const [starting, setStarting] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
@@ -118,6 +118,8 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const [cancelling, setCancelling] = useState(false);
   const installed = useRef(onInstalled);
   installed.current = onInstalled;
+  const offlineNow = useRef(offline);
+  offlineNow.current = offline;
   const previous = useRef<{ model: string; url: string; ready: boolean | undefined } | undefined>(undefined);
   const { t } = useI18n();
   const hotstepHeart = model === 'heartmula-3b-q8_0';
@@ -130,12 +132,18 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const [install, installing] = (installLabels[language] ?? installLabels.en).map(label => label.replace('HeartMuLa', name));
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const managedByWindow = windowRow !== undefined;
+  const setPendingInstalls = windowRow?.setPendingInstalls;
+  useEffect(() => {
+    if (!starting || !setPendingInstalls) return;
+    setPendingInstalls(count => count + 1);
+    return () => setPendingInstalls(count => count - 1);
+  }, [starting, setPendingInstalls]);
   const catalogue = useCatalogue(url, {
     // The sound-effects tool relies on its single-model status to notice installs started elsewhere.
-    idleMs: url === '/v1/tools/sound-effects/model' ? 1_000 : idleMs,
+    idleMs: starting || url === '/v1/tools/sound-effects/model' ? 1_000 : idleMs,
     enabled: !offline && !managedByWindow,
   });
-  const row = catalogue.data?.models.find(item => item.id === model);
+  const row = windowRow ? windowRow.model : catalogue.data?.models.find(item => item.id === model);
   const ready = row && row.ready && !row.installing;
   const busy = starting || row?.installing;
   const download = row?.download;
@@ -177,7 +185,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       const latest = state?.status === 'success' ? state.data?.models.find(item => item.id === model) : undefined;
       if (latest?.ready && !latest.installing) notifyReady(true);
     } catch (cause) {
-      if (!(cause instanceof TypeError)) setError(failureOf('audioCppInstall', cause));
+      if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('audioCppInstall', cause));
     } finally {
       setStarting(false);
     }
@@ -199,7 +207,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       }
       await queryClient.invalidateQueries({ queryKey: ['catalogue', url], exact: true });
     } catch (cause) {
-      if (!(cause instanceof TypeError)) setError(failureOf('componentCancel', cause));
+      if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('componentCancel', cause));
     } finally {
       setCancelling(false);
     }
@@ -218,7 +226,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
     )}
     {busy && canCancel && <SecondaryButton className="mt-2" disabled={offline || cancelling}
       onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}
-    {!offline && catalogue.error && !(catalogue.error instanceof TypeError) && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
+    {!offline && !managedByWindow && catalogue.error && !(catalogue.error instanceof TypeError) && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
     {installError && <FailureNote compact failure={installError} onClose={() => {
       if (error) setError(null);
       else setDismissedDownload(download);

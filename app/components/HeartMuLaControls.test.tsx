@@ -148,3 +148,44 @@ it('shares a single catalogue read across idle rows without polling', async () =
     vi.unstubAllGlobals();
   }
 });
+
+it('reads HOT-Step progress a second after starting, before the install POST answers', async () => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const model = 'hotstep-ace-step-1.5';
+  let catalogueReads = 0;
+  let finishInstall!: (response: Response) => void;
+  const pendingInstall = new Promise<Response>(resolve => { finishInstall = resolve; });
+  let installing = false;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      installing = true;
+      return pendingInstall;
+    }
+    expect(url).toMatch(/\/v1\/music\/native\/hotstep\/profiles$/);
+    catalogueReads++;
+    return Response.json({ profiles: [{ id: model, ready: false, installing,
+      download: installing ? { downloaded_bytes: 40, total_bytes: 100, done: false } : null,
+    }] });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  try {
+    await act(async () => root.render(<AudioCppModelInstall model={model} bytes={0} language="en" onInstalled={vi.fn()} />));
+    await advance(5);
+    expect(catalogueReads).toBe(1);
+    await act(async () => host.querySelector('button')!.click());
+    await advance(999);
+    expect(catalogueReads).toBe(1);
+    await advance(5);
+    expect(catalogueReads).toBe(2);
+    expect(host.textContent).toContain('40%');
+    expect(host.textContent).toContain('cancelDownload');
+    await act(async () => finishInstall(Response.json({ installing: true })));
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});

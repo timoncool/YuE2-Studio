@@ -41,7 +41,7 @@ const WHY: Record<string, TranslationKey> = {
 
 
 async function answer(response: Response): Promise<UpdateAnswer> {
-  const body = await response.json().catch(() => null);
+  const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
   if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
   return body as UpdateAnswer;
 }
@@ -56,17 +56,21 @@ export function useUpdateCount(): number {
 
 /** The update screen's plan: three groups, the totals and one button that downloads it all and then removes what is
  * no longer needed. `onDone` follows a finished update; `onLater` is given where the screen can be put off. */
-export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => void; quietWhenEmpty?: boolean }> = ({ onDone, onLater, quietWhenEmpty = false }) => {
+export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => void; quietWhenEmpty?: boolean; connection?: 'own' | 'window' }> = ({ onDone, onLater, quietWhenEmpty = false, connection = 'own' }) => {
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [starting, setStarting] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const windowConnection = connection === 'window';
+  const showReadFailure = useCallback((problem: unknown) => {
+    if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('updatePlan', problem));
+  }, [windowConnection]);
   const load = useCallback(() => readUpdatePlan().then((next) => {
     setState(next);
     setError(null);
-  }, (problem: unknown) => setError(failureOf('updatePlan', problem))), []);
+  }, showReadFailure), [showReadFailure]);
   useEffect(() => { void load(); }, [load]);
 
   const running = state?.job?.status === 'running';
@@ -78,8 +82,8 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
     return poll(() => readUpdatePlan().then((next) => {
       setState(next);
       if (next.job?.status === 'done') onDoneRef.current?.();
-    }, (problem: unknown) => setError(failureOf('updatePlan', problem))), 1000);
-  }, [running]);
+    }, showReadFailure), 1000);
+  }, [running, showReadFailure]);
 
   const apply = async () => {
     setError(null);
@@ -89,7 +93,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
       setState(next);
       if (next.job?.status === 'done') onDone?.();
     } catch (problem) {
-      setError(failureOf('appUpdate', problem));
+      if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('appUpdate', problem));
     } finally {
       setStarting(false);
     }
@@ -143,6 +147,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
     <div className="space-y-3">
       {error && (
         <FailureNote
+          compact={windowConnection}
           failure={error}
           onClose={plan ? () => setError(null) : undefined}
           action={!plan ? { label: errorNoteStrings[language].retry, disabled: reloading, run: () => { setReloading(true); void load().finally(() => setReloading(false)); } } : undefined}
@@ -150,7 +155,7 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
       )}
       {job?.status === 'failed' && (
         <div className="space-y-2">
-          <FailureNote failure={failureOf('appUpdate', job.error)} hint={showApply ? updateHintStrings[language].resume : undefined} />
+          <FailureNote compact={windowConnection} failure={failureOf('appUpdate', job.error)} hint={showApply ? updateHintStrings[language].resume : undefined} />
           <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
         </div>
       )}

@@ -19,6 +19,16 @@ afterEach(() => {
 });
 
 describe('UpdatePlanView', () => {
+  it.each([undefined, 'window'] as const)('only shows its own network failure outside the models window (%s)', async connection => {
+    vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView connection={connection} />));
+    const note = host.querySelector('[role="alert"]');
+    if (connection === 'window') expect(note).toBeNull();
+    else expect(note?.textContent).toContain('Could not read the update plan');
+  });
+
   it('marks finished rows done and waiting rows queued while the update runs', async () => {
     const row = (id: string, download: number) => ({ id, part: 'engine', ids: [id], name: id, from: null, to: '1', bytes: 100 * 2 ** 20, download, reason_code: '', reason: '' });
     const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
