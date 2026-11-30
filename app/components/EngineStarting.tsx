@@ -108,8 +108,8 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
       ];
 
   return (
-    <div className="flex h-full w-full items-center justify-center bg-white px-5 py-10 dark:bg-suno">
-      <div className="w-full max-w-md">
+    <div className="flex h-full w-full justify-center overflow-y-auto bg-white px-5 py-10 dark:bg-suno">
+      <div className="my-auto w-full max-w-md">
         <div className="flex items-center gap-2 text-xs font-medium uppercase tracking-[0.18em] text-pink-500">
           <span className="h-2 w-2 animate-pulse rounded-full bg-pink-500 shadow-[0_0_10px_rgba(236,72,153,0.75)]" />
           {t('engineStartingBadge')}
@@ -146,7 +146,13 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
             )}
           </p>
         )}
-        {runtime?.error && <div className="mt-2"><ErrorNote text={t('engineStartFailed')} detail={runtime.error} /></div>}
+        {runtime?.error && (
+          <div className="mt-2">
+            <Notice text={t('engineStartFailed')}>
+              <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{runtime.error}</p>
+            </Notice>
+          </div>
+        )}
 
         {foreign !== null && (
           <div className="mt-3"><Notice text={t('engineForeignService')}>
@@ -159,7 +165,7 @@ export const EngineStarting: React.FC<{ onReady?: () => void }> = ({ onReady }) 
             <ErrorNote text={engineErrorText(startError.code, language) ?? t('engineStartFailed')} detail={startError.text} />
           </div>
         )}
-        {failed && foreign === null && !startError && <div className="mt-3"><ErrorNote text={failed} /></div>}
+        {failed && foreign === null && !startError && <div className="mt-3"><Notice text={failed} /></div>}
 
         <button
           type="button"

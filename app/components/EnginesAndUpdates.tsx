@@ -205,11 +205,12 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
         </label>}
       </div>
       {catalogueProblem && (
-        <Notice text={card.offline} action={{ label: card.retry, run: () => { if (!refreshingCatalogue) void refreshCatalogue(); } }}>
-          {catalogueProblem && <details className="text-[12px] text-[var(--color-muted)]">
+        <Notice text={card.offline} role={catalogueError ? 'alert' : 'status'}
+          action={{ label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() }}>
+          <details className="text-[12px] text-[var(--color-muted)]">
             <summary className="cursor-pointer">{(errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).details}</summary>
             <p className="mono mt-1 select-text break-words">{catalogueProblem}</p>
-          </details>}
+          </details>
         </Notice>
       )}
       <ul ref={list} className="grid gap-3" aria-label={title}>

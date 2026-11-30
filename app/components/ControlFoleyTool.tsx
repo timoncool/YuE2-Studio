@@ -87,7 +87,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         style: description.trim(), lyrics: '', duration_seconds: seconds, output_format: 'wav32' });
       return true;
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(problem instanceof Error && problem.message ? problem.message : text.error);
       return false;
     } finally {
       setUploading(false);

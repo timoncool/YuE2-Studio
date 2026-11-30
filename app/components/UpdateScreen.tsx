@@ -8,6 +8,8 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 import { poll } from '../services/poll';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient, SELF_READ } from '../services/studioQueries';
+import { errorNoteStrings } from '../i18n/errorNote';
+import { updateHintStrings } from '../i18n/updateHints';
 import type { TranslationKey } from '../i18n/translations';
 
 type Row = { id: string; part: string; ids: string[]; name: string; from: string | null; to: string; bytes: number; download: number; reason_code: string; reason: string };
@@ -60,7 +62,10 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   const [state, setState] = useState<UpdateAnswer | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [starting, setStarting] = useState(false);
-  const load = useCallback(() => readUpdatePlan().then(setState, (problem: unknown) => setError(failureOf('appUpdate', problem))), []);
+  const load = useCallback(() => readUpdatePlan().then((next) => {
+    setState(next);
+    setError(null);
+  }, (problem: unknown) => setError(failureOf('updatePlan', problem))), []);
   useEffect(() => { void load(); }, [load]);
 
   const running = state?.job?.status === 'running';
@@ -71,8 +76,9 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
     if (!running) return;
     return poll(() => readUpdatePlan().then((next) => {
       setState(next);
+      setError(null);
       if (next.job?.status === 'done') onDoneRef.current?.();
-    }, (problem: unknown) => setError(failureOf('appUpdate', problem))), 1000);
+    }, (problem: unknown) => setError(failureOf('updatePlan', problem))), 1000);
   }, [running]);
 
   const apply = async () => {
@@ -90,8 +96,8 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   };
   const later = () => {
     void fetch('/setup/update/seen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setError(failureOf('appUpdate', body?.error ?? `HTTP ${response.status}`)))))
-      .catch((problem: unknown) => setError(failureOf('appUpdate', problem)));
+      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setError(failureOf('updateLater', body?.error ?? `HTTP ${response.status}`)))))
+      .catch((problem: unknown) => setError(failureOf('updateLater', problem)));
   };
 
   const plan = state?.plan ?? null;
@@ -135,11 +141,15 @@ export const UpdatePlanView: React.FC<{ onDone?: () => void; onLater?: () => voi
   return (
     <div className="space-y-3">
       {error && (
-        <FailureNote failure={error} onClose={() => setError(null)} />
+        <FailureNote
+          failure={error}
+          onClose={plan ? () => setError(null) : undefined}
+          action={!plan ? { label: errorNoteStrings[language].retry, run: () => { setError(null); void load(); } } : undefined}
+        />
       )}
       {job?.status === 'failed' && (
         <div className="space-y-2">
-          <FailureNote failure={failureOf('appUpdate', job.error)} />
+          <FailureNote failure={failureOf('appUpdate', job.error)} hint={updateHintStrings[language].resume} />
           <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
         </div>
       )}

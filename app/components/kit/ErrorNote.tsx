@@ -8,7 +8,7 @@ import type { ReportFacts } from '../../services/issueReport';
 import { ProblemReportDialog } from '../ProblemReportDialog';
 import { SecondaryButton } from './Buttons';
 
-export type NoteAction = { label: string; run: () => void };
+export type NoteAction = { label: string; run: () => void; disabled?: boolean };
 
 /** A failed action: which one (its title comes from the window's language when shown) and the raw reason. */
 export type Failure = { key: FailureKey; detail: string | null };
@@ -53,7 +53,7 @@ export function ErrorNote({ text, detail, hint, action, compact = false, onClose
       </div>
       {(hint || (!compact && !action)) && <div className="mt-1 ml-6 text-[var(--color-muted)]">{hint ?? words.whatToDo}</div>}
       <div className="mt-1.5 ml-6 flex flex-wrap items-center gap-1.5">
-        {action && <SecondaryButton onClick={action.run}>{action.label}</SecondaryButton>}
+        {action && <SecondaryButton onClick={action.run} disabled={action.disabled}>{action.label}</SecondaryButton>}
         {raw && <SecondaryButton aria-expanded={open} onClick={() => setOpen(value => !value)}>{open ? words.hideDetails : words.details}</SecondaryButton>}
         {(raw || !compact) && <SecondaryButton onClick={copy}>{copied ? <Check size={12} aria-hidden /> : <Copy size={12} aria-hidden />}{copied ? words.copied : words.copy}</SecondaryButton>}
         {!compact && <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'engine' }))}><Stethoscope size={12} aria-hidden />{words.diagnostics}</SecondaryButton>}

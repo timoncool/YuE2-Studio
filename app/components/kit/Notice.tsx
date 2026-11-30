@@ -34,8 +34,8 @@ export function Notice({ tone = 'warn', variant = 'box', title, text, children, 
           {text && <p className={title ? 'mt-0.5 text-[var(--color-muted)]' : ''}>{text}</p>}
           {children && <div className="mt-1.5">{children}</div>}
           {action && <div className="mt-2 flex flex-wrap items-center gap-1.5">
-            <Main onClick={action.run}>{action.label}</Main>
-            {second && <SecondaryButton onClick={second.run}>{second.label}</SecondaryButton>}
+            <Main onClick={action.run} disabled={action.disabled}>{action.label}</Main>
+            {second && <SecondaryButton onClick={second.run} disabled={second.disabled}>{second.label}</SecondaryButton>}
           </div>}
         </div>
         {onClose && <button type="button" onClick={onClose} aria-label={closeLabel}

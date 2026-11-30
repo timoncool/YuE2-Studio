@@ -138,7 +138,7 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
 
   return (
     <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/60 backdrop-blur-xs" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label={tt('problemTitle')} className="mx-4 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-zinc-900">
+      <div role="dialog" aria-modal="true" aria-label={tt('problemTitle')} className="mx-4 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-zinc-900">
         <div className="mb-4 flex items-start justify-between gap-3">
           <h3 className="text-base font-semibold text-zinc-900 dark:text-white">{tt('problemTitle')}</h3>
           <button type="button" onClick={onClose} aria-label={tt('close')} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>

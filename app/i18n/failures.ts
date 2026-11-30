@@ -116,6 +116,9 @@ const en = {
   legacyImport: 'Could not import the library',
   midiImport: 'Could not read the MIDI file',
   audioImport: 'Could not add the audio files',
+  updatePlan: 'Could not read the update plan',
+  updateLater: 'Could not put off the update',
+  cliAgents: 'Could not read the CLI agents',
 };
 
 export type FailureKey = keyof typeof en;
@@ -237,6 +240,9 @@ export const failureStrings: Record<Language, typeof en> = {
     legacyImport: 'Не удалось перенести медиатеку',
     midiImport: 'Не удалось прочитать MIDI-файл',
     audioImport: 'Не удалось добавить аудиофайлы',
+    updatePlan: 'Не удалось прочитать план обновления',
+    updateLater: 'Не удалось отложить обновление',
+    cliAgents: 'Не удалось прочитать CLI-агентов',
   },
   zh: {
     trainingComponents: '无法下载训练组件',
@@ -353,6 +359,9 @@ export const failureStrings: Record<Language, typeof en> = {
     legacyImport: '无法导入媒体库',
     midiImport: '无法读取 MIDI 文件',
     audioImport: '无法添加音频文件',
+    updatePlan: '无法读取更新计划',
+    updateLater: '无法推迟更新',
+    cliAgents: '无法读取 CLI 智能体',
   },
   ja: {
     trainingComponents: '学習コンポーネントをダウンロードできませんでした',
@@ -469,6 +478,9 @@ export const failureStrings: Record<Language, typeof en> = {
     legacyImport: 'ライブラリを取り込めませんでした',
     midiImport: 'MIDI ファイルを読み込めませんでした',
     audioImport: '音声ファイルを追加できませんでした',
+    updatePlan: '更新プランを読み込めませんでした',
+    updateLater: '更新を後回しにできませんでした',
+    cliAgents: 'CLI エージェントを読み込めませんでした',
   },
   ko: {
     trainingComponents: '학습 구성 요소를 다운로드하지 못했습니다',
@@ -585,6 +597,9 @@ export const failureStrings: Record<Language, typeof en> = {
     legacyImport: '라이브러리를 가져오지 못했습니다',
     midiImport: 'MIDI 파일을 읽지 못했습니다',
     audioImport: '오디오 파일을 추가하지 못했습니다',
+    updatePlan: '업데이트 계획을 읽지 못했습니다',
+    updateLater: '업데이트를 미루지 못했습니다',
+    cliAgents: 'CLI 에이전트를 읽지 못했습니다',
   },
   pt: {
     trainingComponents: 'Não foi possível descarregar os componentes de treino',
@@ -701,5 +716,8 @@ export const failureStrings: Record<Language, typeof en> = {
     legacyImport: 'Não foi possível importar a biblioteca',
     midiImport: 'Não foi possível ler o ficheiro MIDI',
     audioImport: 'Não foi possível adicionar os ficheiros de áudio',
+    updatePlan: 'Não foi possível ler o plano de atualização',
+    updateLater: 'Não foi possível adiar a atualização',
+    cliAgents: 'Não foi possível ler os agentes CLI',
   },
 };

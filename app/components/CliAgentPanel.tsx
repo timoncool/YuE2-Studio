@@ -66,7 +66,7 @@ export const CliAgentPanel: React.FC = () => {
         setLoaded(true);
         setFailed(null);
       } catch (error) {
-        if (alive) setFailed(failureOf('agentStatus', error));
+        if (alive) setFailed(failureOf('cliAgents', error));
       }
     };
     void load();

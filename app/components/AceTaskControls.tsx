@@ -148,7 +148,7 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         </div>
         <p className="text-[11px] leading-4 text-zinc-500">{tt(`aceTaskHint_${task}`)}</p>
         {needsBase && (
-          <Notice text={baseDits?.length ? tt('aceBaseOnlyPick') : own.installBase}>
+          <Notice role={null} text={baseDits?.length ? tt('aceBaseOnlyPick') : own.installBase}>
             {baseDits && baseDits.length > 0 && (
               <Select label={tt('aceChooseBase')} value="" onChange={file => file && onPickDit(file)} className="mt-2" inputClassName={CONTROL}
                 options={[{ value: '', label: tt('aceChooseBase') }, ...baseDits.map(file => ({ value: file, label: `${tt(`aceVariant_${splitDit(file).variant}`)} · ${file.replace(/\.gguf$/, '')}` }))]} />
@@ -199,7 +199,7 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
         onChange={pick => onChange({ ...value, reference: pick?.songId ?? '' })} titleFor={recordingTitle} />
     </div>
-    {baseOnly(task) && value.source && tracks.length === 0 && <FieldError>{tt('aceTrackRequired')}</FieldError>}
+    {baseOnly(task) && value.source && tracks.length === 0 && <Notice variant="plain" role={null} text={tt('aceTrackRequired')} />}
     {invalid && !(baseOnly(task) && tracks.length === 0) && <FieldError>{own.invalid}</FieldError>}
   </div>)}</>;
 }

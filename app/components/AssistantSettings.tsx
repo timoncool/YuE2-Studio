@@ -1,5 +1,5 @@
 import React, { useEffect, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { FailureNote, failureOf } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { assistantStatusChanged, useAssistantRuntime } from '../services/studioQueries';
 import { Check, Loader2, Square } from 'lucide-react';
@@ -336,10 +336,10 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
             {message.text}
           </span>
         )}
-        {runtime?.active_download?.error && (
-          <span className="block w-full"><FailureNote compact failure={failureOf('component', runtime.active_download.error)} /></span>
-        )}
       </div>
+      {runtime?.active_download?.error && (
+        <div className="mt-2"><FailureNote compact failure={failureOf('component', runtime.active_download.error)} /></div>
+      )}
       {runtime?.llama_note && (
         <p className="px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
           {t('assistantVulkanGlibc').replace('{need}', runtime.llama_note.need).replace('{glibc}', runtime.llama_note.glibc)}
