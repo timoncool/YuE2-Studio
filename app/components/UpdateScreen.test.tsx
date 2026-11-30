@@ -1,6 +1,7 @@
-import React, { act } from 'react';
+import React, { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import type { UpdatePlanHandle } from './UpdateScreen';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.mock('../services/studioQueries', () => ({ SELF_READ: { 'x-hub-skip': '1' } }));
@@ -48,6 +49,33 @@ describe('UpdatePlanView', () => {
     expect(host.textContent).toContain('updateNothing');
     await act(async () => { await vi.advanceTimersByTimeAsync(5_000); });
     expect(fetchPlan).toHaveBeenCalledTimes(3);
+  });
+
+  it('keeps the successful Apply state when an older plan read finishes afterward', async () => {
+    const plan = { version: '5.0.1', updated: [], added: [], download: 0, freed: 1, show: true,
+      retired: [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] };
+    const stalePlan = { plan, job: null };
+    let finishRead!: (response: Response) => void;
+    const pendingRead = new Promise<Response>(resolve => { finishRead = resolve; });
+    const request = vi.fn(async (url: string) => {
+      if (url === '/setup/update/apply') return Response.json({
+        plan: { ...plan, retired: [] }, job: { status: 'done', error: null, updated: [], added: [] },
+      });
+      return Response.json(stalePlan);
+    });
+    vi.stubGlobal('fetch', request);
+    const ref = createRef<UpdatePlanHandle>();
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView ref={ref} />));
+    request.mockReturnValueOnce(pendingRead);
+    await act(async () => { void ref.current!.reload(); });
+    expect(request).toHaveBeenLastCalledWith('/setup/update', expect.anything());
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'updateApply')!.click());
+    expect(host.textContent).toContain('updateDone');
+    await act(async () => finishRead(Response.json(stalePlan)));
+    expect(host.textContent).toContain('updateDone');
+    expect(host.textContent).not.toContain('Old engine');
   });
 
   it('marks finished rows done and waiting rows queued while the update runs', async () => {

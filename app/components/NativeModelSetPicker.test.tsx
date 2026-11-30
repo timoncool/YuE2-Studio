@@ -44,12 +44,50 @@ it.each([
   }
 });
 
+it.each([undefined, 'another-set'])('leaves the YuE2 download when the job profile becomes %s', async (nextProfile) => {
+  vi.useFakeTimers();
+  let activeProfile: string | undefined = 'light';
+  const request = vi.fn(async (url: string) => {
+    if (url === '/setup/status') return Response.json({
+      installed_components: [],
+      active: activeProfile ? { profile_id: activeProfile, status: 'downloading', downloaded_bytes: 25, total_bytes: 100 } : undefined,
+    });
+    return Response.json({});
+  });
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const selected = { id: 'light', label: 'Light', total_bytes: 100, ready: false, missing: ['backbone'], components: ['backbone'] };
+  try {
+    await act(async () => root.render(<NativeModelSetPicker engine="yue2-cpp" name="YuE2" engineInstalled
+      profiles={[selected]} selected={selected} onSelect={vi.fn()} onChanged={vi.fn()} />));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('button')?.textContent).toBe('Cancel');
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25');
+
+    activeProfile = nextProfile;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    const cancel = [...host.querySelectorAll('button')].find(button => button.textContent === 'Cancel');
+    await act(async () => cancel?.click());
+    expect(request.mock.calls.some(([url]) => url === '/setup/cancel')).toBe(false);
+    expect(cancel).toBeUndefined();
+    expect(host.querySelector('[role="progressbar"]')).toBeNull();
+    expect(host.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled).toBe(false);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('does not start weights if the runtime becomes installed while cancellation is pending', async () => {
   vi.useFakeTimers();
   let finishPoll!: (response: Response) => void;
   let finishCancel!: (response: Response) => void;
+  let finishMetadata!: (response: Response) => void;
   const runtimePoll = new Promise<Response>(resolve => { finishPoll = resolve; });
   const cancelRequest = new Promise<Response>(resolve => { finishCancel = resolve; });
+  const metadata = new Promise<Response>(resolve => { finishMetadata = resolve; });
   let runtimeReads = 0;
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     if (!url.endsWith('/runtime')) return Response.json({});
@@ -57,7 +95,8 @@ it('does not start weights if the runtime becomes installed while cancellation i
     if (options?.method === 'DELETE') return cancelRequest;
     runtimeReads += 1;
     if (runtimeReads === 2) return runtimePoll;
-    return Response.json({ supported: true, installed: runtimeReads > 2, bytes: 100 });
+    if (runtimeReads === 3) return metadata;
+    return Response.json({ supported: true, installed: false, bytes: 100 });
   });
   vi.stubGlobal('fetch', request);
   const host = document.createElement('div');
@@ -78,9 +117,11 @@ it('does not start weights if the runtime becomes installed while cancellation i
     expect(request.mock.calls.some(([url]) => url.endsWith('/profiles/install'))).toBe(false);
 
     await act(async () => finishCancel(Response.json({ cancelled: false })));
-    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(runtimeReads).toBe(3);
     expect(host.querySelector('button')?.textContent).not.toBe('Cancel');
+    expect(host.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled).toBe(false);
+    await act(async () => finishMetadata(Response.json({ supported: true, installed: true, bytes: 100 })));
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(request.mock.calls.some(([url]) => url.endsWith('/profiles/install'))).toBe(false);
   } finally {
     await act(async () => root.unmount());

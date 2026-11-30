@@ -118,13 +118,13 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
           const active = status.active as SetupJob | null | undefined;
           const job = active?.profile_id === selected?.id ? active : undefined;
           const installed = new Set((status.installed_components as string[] | undefined) ?? []);
-          if (job) setDownload({ downloaded_bytes: job.downloaded_bytes, total_bytes: job.total_bytes, done: job.status !== 'downloading', error: job.error });
+          setDownload(job ? { downloaded_bytes: job.downloaded_bytes, total_bytes: job.total_bytes, done: job.status !== 'downloading', error: job.error } : undefined);
           if (selected?.components?.every(id => installed.has(id))) {
             setPhase('idle');
             changed.current();
             readied.current?.();
-          } else if (job?.status === 'failed' || job?.status === 'cancelled') {
-            if (job.status === 'failed') setError(failureOf('nativeSet', job.error));
+          } else if (!job || job.status === 'failed' || job.status === 'cancelled') {
+            if (job?.status === 'failed') setError(failureOf('nativeSet', job.error));
             setPhase('idle');
           }
           return;
@@ -173,6 +173,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
     setDownload(undefined);
     try {
       if (!engineInstalled) {
+        runtimeCancellation.current = { pending: false };
         setPhase('engine');
         const body = await answer(await fetch(runtimeUrl, { method: 'POST' }));
         if (body.started !== true && body.installed !== true) throw new Error(typeof body.error === 'string' ? body.error : text.failed);
@@ -195,6 +196,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
       runtimeCancellation.current = { pending: true };
       setStarting(true);
     }
+    const cancellation = runtimeCancellation.current;
     try {
       const response = await (setup
         ? fetch(apiUrl('/setup/cancel'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
@@ -202,17 +204,22 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, engineI
         ? fetch(runtimeUrl, { method: 'DELETE' })
         : fetch(installUrl, { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ model: selected?.id }) }));
       if (!response.ok) await answer(response);
-      try {
-        if (cancellingRuntime) setRuntime(await answer(await fetch(runtimeUrl)) as Runtime);
-      } finally {
-        setPhase('idle');
-      }
+      setPhase('idle');
     } catch (problem) {
       if (!(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
+      return;
     } finally {
       if (cancellingRuntime) {
-        runtimeCancellation.current.pending = false;
+        cancellation.pending = false;
         setStarting(false);
+      }
+    }
+    if (cancellingRuntime) {
+      try {
+        const state = await answer(await fetch(runtimeUrl)) as Runtime;
+        if (cancellation === runtimeCancellation.current) setRuntime(state);
+      } catch (problem) {
+        if (cancellation === runtimeCancellation.current && !(problem instanceof TypeError)) setError(failureOf('nativeSet', problem));
       }
     }
   }

@@ -46,6 +46,7 @@ type RuntimeStatus = { supported: boolean; installed?: boolean; revision?: strin
 type RvcStatus = { installed: boolean; supported: boolean; reason?: string | null };
 type ComponentsState = { sequence: number; published: string; source: 'built-in' | 'downloaded'; checked_at?: number | null; refresh_error?: string | null;
   refresh_problem?: 'unreachable' | 'not_found' | 'rejected' | null };
+type CatalogueRefresh = { problem: ComponentsState['refresh_problem']; detail?: string | null } | 'unreachable';
 function modelInstallPath(engine: string, path?: string | null) {
   if (engine === 'audio.cpp' && path === '/v1/music/audio-cpp/models/install') return path;
   if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9-]+\/)?install$/.test(path)) return path;
@@ -226,8 +227,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const [restarting, setRestarting] = useState(false);
   const [restartFailure, setRestartFailure] = useState<Failure | null>(null);
   const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
-  const [checkedCatalogue, setCheckedCatalogue] = useState(false);
-  const [refreshUnreachable, setRefreshUnreachable] = useState(false);
+  const [refreshOutcome, setRefreshOutcome] = useState<CatalogueRefresh>();
   const updatePlan = useRef<UpdatePlanHandle>(null);
   async function recheck() {
     setRestarting(true);
@@ -241,26 +241,27 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
     }
   }
 
-  async function refreshCatalogue() {
+  async function refreshCatalogue(reloadPlan = false) {
     setRefreshingCatalogue(true);
-    let postFailed = false;
+    let attempt: { status: number; ok: boolean; body: (Partial<ComponentsState> & { error?: string }) | null } | undefined;
     try {
-      // The POST can fail after recording a more precise problem in the catalogue status.
       const response = await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
-      postFailed = !response.ok;
+      attempt = { status: response.status, ok: response.ok, body: await response.json() };
     } catch (error) {
-      postFailed = true;
       if (!(error instanceof TypeError)) console.error('[ERROR] Could not check the component catalogue:', error);
-    } finally {
-      const result = await refetch();
-      const next = result.isSuccess ? value(result.data.components) : undefined;
-      const freshProblem = next?.refresh_problem && (next.refresh_problem !== components?.refresh_problem
-        || next.refresh_error !== components?.refresh_error
-        || (next.checked_at != null && (components?.checked_at == null || next.checked_at > components.checked_at)));
-      setRefreshUnreachable(postFailed && !freshProblem);
-      setCheckedCatalogue(true);
-      setRefreshingCatalogue(false);
     }
+    if (reloadPlan) void updatePlan.current?.reload();
+    const result = await refetch();
+    const next = result.isSuccess ? value(result.data.components) : undefined;
+    if (attempt?.ok && attempt.body) {
+      setRefreshOutcome({ problem: attempt.body.refresh_problem, detail: attempt.body.refresh_error });
+    } else if (attempt?.status === 502 && typeof attempt.body?.error === 'string' && next?.refresh_problem && attempt.body.error === next.refresh_error) {
+      // The 502 body and catalogue status contain the same error for this attempt.
+      setRefreshOutcome({ problem: next.refresh_problem, detail: next.refresh_error });
+    } else {
+      setRefreshOutcome('unreachable');
+    }
+    setRefreshingCatalogue(false);
   }
   const hasUnsupported = rvc?.supported === false
     || (ace?.supported === false && value(data?.profiles[0])?.engine_installed === false)
@@ -277,10 +278,11 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const inUse = <CatalogBadge>{text.inUse}</CatalogBadge>;
   const activePair = value(data?.pair)?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
-  const catalogueProblem = refreshUnreachable ? 'unreachable' : components?.refresh_problem;
+  const refreshUnreachable = refreshOutcome === 'unreachable';
+  const catalogueProblem = refreshUnreachable ? 'unreachable' : refreshOutcome ? refreshOutcome.problem : components?.refresh_problem;
   const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
     : catalogueProblem === 'rejected' ? text.catalogueRejected : null;
-  const catalogueDetail = refreshUnreachable ? undefined : components?.refresh_error;
+  const catalogueDetail = refreshUnreachable ? undefined : refreshOutcome ? refreshOutcome.detail : components?.refresh_error;
   return (
     <section aria-label={title} className="space-y-4">
       {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}
@@ -290,8 +292,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
       {pairFailure && <FailureNote compact failure={pairFailure} />}
       <div className="flex flex-wrap items-center gap-3">
         <SecondaryButton disabled={offline || busy} onClick={() => {
-          void refreshCatalogue();
-          void updatePlan.current?.reload();
+          void refreshCatalogue(true);
           void setup.refetch();
           void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
           void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
@@ -367,8 +368,8 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
       </ul>
       </fieldset>}
       {!offline && componentsFailure && <FailureNote compact failure={componentsFailure}
-        hint={checkedCatalogue ? text.catalogueUnreachable : undefined}
-        action={checkedCatalogue ? { label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() } : undefined} />}
+        hint={refreshUnreachable ? text.catalogueUnreachable : undefined}
+        action={refreshOutcome ? { label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue() } : undefined} />}
       {components && <p className="text-xs text-zinc-500 dark:text-zinc-400">
         {text.catalogue}: {catalogueText.list(components.sequence, new Date(components.published).toLocaleDateString(language))}
         {components.source === 'built-in' && <> · {catalogueText.builtIn}</>}

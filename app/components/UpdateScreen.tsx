@@ -68,19 +68,30 @@ export const UpdatePlanView: React.FC<{
   const [reloading, setReloading] = useState(false);
   const windowConnection = connection === 'window';
   const plan = state?.plan ?? null;
-  const pendingRead = useRef<Promise<UpdateAnswer> | null>(null);
-  const read = useCallback(() => {
-    if (!pendingRead.current) pendingRead.current = readUpdatePlan().finally(() => { pendingRead.current = null; });
-    return pendingRead.current;
-  }, []);
-  const showReadFailure = useCallback((problem: unknown) => {
-    if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('updatePlan', problem));
+  const readGeneration = useRef(0);
+  const pendingRead = useRef<{ generation: number; request: Promise<UpdateAnswer> } | null>(null);
+  const read = useCallback((accept: (next: UpdateAnswer) => void, fresh = false) => {
+    if (fresh) readGeneration.current += 1;
+    const generation = readGeneration.current;
+    if (pendingRead.current?.generation !== generation) {
+      const request = readUpdatePlan().finally(() => {
+        if (pendingRead.current?.generation === generation) pendingRead.current = null;
+      });
+      pendingRead.current = { generation, request };
+    }
+    return pendingRead.current.request.then(next => {
+      if (generation === readGeneration.current) accept(next);
+    }, problem => {
+      if (generation === readGeneration.current && (!windowConnection || !(problem instanceof TypeError))) {
+        setError(failureOf('updatePlan', problem));
+      }
+    });
   }, [windowConnection]);
-  const load = useCallback(() => read().then((next) => {
+  const load = useCallback((fresh = false) => read(next => {
     setState(next);
     setError(null);
-  }, showReadFailure), [read, showReadFailure]);
-  useImperativeHandle(ref, () => ({ reload: load }), [load]);
+  }, fresh), [read]);
+  useImperativeHandle(ref, () => ({ reload: () => load(true) }), [load]);
   useEffect(() => { if (!windowConnection) void load(); }, [load, windowConnection]);
   useEffect(() => {
     if (windowConnection && !plan && !error) return poll(load, 5_000);
@@ -92,17 +103,18 @@ export const UpdatePlanView: React.FC<{
   onDoneRef.current = onDone;
   useEffect(() => {
     if (!running) return;
-    return poll(() => read().then((next) => {
+    return poll(() => read(next => {
       setState(next);
       if (next.job?.status === 'done') onDoneRef.current?.();
-    }, showReadFailure), 1000);
-  }, [read, running, showReadFailure]);
+    }), 1000);
+  }, [read, running]);
 
   const apply = async () => {
     setError(null);
     setStarting(true);
     try {
       const next = await fetch('/setup/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(answer);
+      readGeneration.current += 1;
       setState(next);
       if (next.job?.status === 'done') onDone?.();
     } catch (problem) {

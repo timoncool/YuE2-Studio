@@ -13,22 +13,33 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => queryClient.clear());
 
-it('names the component catalogue and checks it and the release plan for updates', async () => {
+it.each([false, true])('checks the release plan after the catalogue refresh (older read pending: %s)', async (pendingPlan) => {
   let refreshed = 0;
+  let finishRefresh!: () => void;
+  let finishFirstPlan!: (response: Response) => void;
+  let planReads = 0;
+  const refreshResponse = new Promise<void>(resolve => { finishRefresh = resolve; });
+  const firstPlan = new Promise<Response>(resolve => { finishFirstPlan = resolve; });
+  const components = () => ({
+    sequence: 12, published: '2026-11-23', source: refreshed ? 'downloaded' : 'built-in', checked_at: refreshed ? 1_795_400_000 : null,
+    refresh_problem: refreshed ? null : 'unreachable', refresh_error: refreshed ? null : 'no answer',
+  });
   const request = vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/setup/update') return Response.json({
-      plan: { version: '5.0.1', updated: [], added: [], download: 0, freed: 1, show: true,
-        retired: refreshed ? [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] : [] },
-      job: null,
-    });
-    if (url === '/v1/components') return Response.json({
-      sequence: 12, published: '2026-11-23', source: refreshed ? 'downloaded' : 'built-in', checked_at: refreshed ? 1_795_400_000 : null,
-      refresh_problem: refreshed ? null : 'unreachable', refresh_error: refreshed ? null : 'no answer',
-    });
+    if (url === '/setup/update') {
+      planReads += 1;
+      if (pendingPlan && planReads === 1) return firstPlan;
+      return Response.json({
+        plan: { version: '5.0.1', updated: [], added: [], download: 0, freed: 1, show: true,
+          retired: refreshed ? [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] : [] },
+        job: null,
+      });
+    }
+    if (url === '/v1/components') return Response.json(components());
     if (url === '/v1/components/refresh') {
       expect(options?.method).toBe('POST');
+      await refreshResponse;
       refreshed += 1;
-      return Response.json({ sequence: 12 });
+      return Response.json(components());
     }
     if (url.endsWith('/profiles')) return Response.json({ engine_installed: false, profiles: [] });
     if (url === '/v1/music/audio-cpp/models') return Response.json({ engine_installed: false, models: [] });
@@ -53,10 +64,19 @@ it('names the component catalogue and checks it and the release plan for updates
     expect(host.textContent).not.toContain('OpenRouter');
     expect(host.textContent).not.toContain('Old engine');
     await act(async () => refresh.click());
+    expect(refreshed).toBe(0);
+    expect(planReads).toBe(1);
+    await act(async () => finishRefresh());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(refreshed).toBe(1);
     expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
     expect(host.textContent).toContain('Old engine');
+    if (pendingPlan) {
+      await act(async () => finishFirstPlan(Response.json({
+        plan: { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: false }, job: null,
+      })));
+      expect(host.textContent).toContain('Old engine');
+    }
     expect(request.mock.calls.filter(([url]) => url === '/setup/update')).toHaveLength(2);
     for (const path of ['/v1/music/audio-cpp/models', '/v1/music/native/hotstep/profiles']) {
       expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
@@ -102,16 +122,20 @@ it.each([false, true])('shows an unreachable warning if the failed refresh leave
   }
 });
 
-it.each(['not_found', 'rejected'] as const)('uses the fresh %s status when the manual refresh returns 502', async (problem) => {
+it.each([
+  { problem: 'not_found', repeated: false },
+  { problem: 'rejected', repeated: false },
+  { problem: 'rejected', repeated: true },
+])('uses the $problem status when the manual refresh returns 502 (repeated: $repeated)', async ({ problem, repeated }) => {
   let checked = false;
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/v1/components/refresh') {
       checked = true;
-      return Response.json({ error: 'refresh failed' }, { status: 502 });
+      return Response.json({ error: 'raw refresh problem' }, { status: 502 });
     }
     if (url === '/v1/components') return Response.json({
       sequence: 12, published: '2026-11-23', source: 'built-in',
-      refresh_problem: checked ? problem : null, refresh_error: checked ? 'raw refresh problem' : null,
+      refresh_problem: checked || repeated ? problem : null, refresh_error: checked || repeated ? 'raw refresh problem' : null,
     });
     if (url.endsWith('/profiles')) return Response.json({ profiles: [] });
     if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [] });
