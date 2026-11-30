@@ -117,6 +117,7 @@ import { I18nProvider, useI18n } from './context/I18nContext';
 import { List, Menu } from 'lucide-react';
 import { PlaylistDetail } from './components/PlaylistDetail';
 import { Toast, ToastType } from './components/Toast';
+import { MicIndicator } from './components/kit/MicIndicator';
 import { engineUpdateTarget } from './i18n/enginePage';
 import { FilesPanel } from './components/FilesPanel';
 import { SearchPage } from './components/SearchPage';
@@ -1907,6 +1908,7 @@ function AppContent() {
         onReorderAlbums={reorderAlbums}
       />
       <FilesPanel />
+      <MicIndicator />
       <Toast
         message={toast.message}
         type={toast.type}

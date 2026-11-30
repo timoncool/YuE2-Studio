@@ -4,6 +4,7 @@ import { Notice } from './Notice';
 import { Circle, FileAudio, Loader2, Pause, Play, Square, Upload } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
+import type { Language } from '../../i18n/translations';
 import { apiUrl } from '../../services/apiBase';
 import { PERSON_ONLY, byPerson } from '../../services/person';
 import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
@@ -33,7 +34,7 @@ export interface SoundNeed {
 }
 
 const AUDIO = /\.(wav|flac|mp3|m4a|ogg|oga|opus|aiff?|aac|webm)$/i;
-const time = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
+export const recordingTime = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 const remote = typeof window !== 'undefined' && !['localhost', '127.0.0.1', '[::1]', 'tauri.localhost'].includes(window.location.hostname)
   && window.location.protocol !== 'tauri:';
 const os = typeof navigator === 'undefined' ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : /Mac/i.test(navigator.userAgent) ? 'mac' : 'linux';
@@ -47,8 +48,28 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
   }
 }
 
-type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
+export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
 type Problem = { code: string; detail: string };
+
+export function micRecordingTitle(language: Language) {
+  const stamp = new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
+  return `${soundSourceStrings[language].recordingTitle} · ${stamp}`;
+}
+
+export function micProblemText(language: Language, problem: Problem, device: string, seconds: number, need?: SoundNeed) {
+  const text = soundSourceStrings[language];
+  switch (problem.code) {
+    case 'no_device': return text.noDevice;
+    case 'device_gone': return text.deviceGone(device);
+    case 'in_use': return text.inUse;
+    case 'silent': return `${text.silent} ${text.silentWhere[os]}.`;
+    case 'too_short': return text.tooShort(recordingTime(need?.min ?? 1), recordingTime(need?.good ?? 10));
+    case 'not_audio': return text.notAudio(problem.detail);
+    case 'busy': return text.busyElsewhere(recordingTime(seconds));
+    case 'upload': return problem.detail;
+    default: return text.failed(problem.detail);
+  }
+}
 
 /**
  * Where a tool takes its sound: a track of the library, a recording from the microphone, or a file. One control in
@@ -124,7 +145,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     try {
       const response = await fetch(apiUrl('/v1/mic/stop'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ discard, title: titleFor?.() ?? `${text.recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`, min_seconds: need?.min }),
+        body: JSON.stringify({ discard, title: titleFor?.() ?? micRecordingTitle(language), min_seconds: need?.min }),
       });
       const body = await response.json().catch(() => null) as { song_id?: string; title?: string; seconds?: number; code?: string; error?: string } | null;
       if (!response.ok) {
@@ -140,18 +161,36 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       setQuietSince(null);
       void readMic();
     }
-  }, [need?.min, onChange, readMic, text.recordingTitle, titleFor]);
+  }, [language, need?.min, onChange, readMic, text.recordingTitle, titleFor]);
 
   useEffect(() => {
     if (phase !== 'recording') return;
+    let active = true;
+    let reading = false;
     const timer = window.setInterval(() => {
+      if (!active || reading) return;
+      reading = true;
       void readMic().then(state => {
-        if (!state) return;
-        if (state.full) { void stop(); return; }
+        reading = false;
+        if (!active || !state) return;
+        if (!state.recording) {
+          active = false;
+          setPhase(current => current === 'recording' ? 'idle' : current);
+          setQuietSince(null);
+          return;
+        }
+        if (state.full) {
+          active = false;
+          void stop();
+          return;
+        }
         setQuietSince(since => state.level < 0.05 ? since ?? Date.now() : null);
       });
     }, 150);
-    return () => window.clearInterval(timer);
+    return () => {
+      active = false;
+      window.clearInterval(timer);
+    };
   }, [phase, readMic, stop]);
 
   const begin = async () => {
@@ -240,20 +279,15 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const quiet = phase === 'recording' && quietSince !== null && Date.now() - quietSince > 3000;
   const elsewhere = phase === 'idle' && mic?.recording;
   const origin = value ? { library: text.fromLibrary, mic: text.fromMic, file: text.fromFile }[value.origin] : '';
-  const problemText = (() => {
-    if (!problem) return null;
-    switch (problem.code) {
-      case 'no_device': return text.noDevice;
-      case 'device_gone': return text.deviceGone(device);
-      case 'in_use': return text.inUse;
-      case 'silent': return `${text.silent} ${text.silentWhere[os]}.`;
-      case 'too_short': return text.tooShort(time(need?.min ?? 1), time(need?.good ?? 10));
-      case 'not_audio': return text.notAudio(problem.detail);
-      case 'busy': return text.busyElsewhere(time(seconds));
-      case 'upload': return problem.detail;
-      default: return text.failed(problem.detail);
-    }
-  })();
+  const problemText = problem && micProblemText(language, problem, device, seconds, need);
+
+  const elapsed = recordingTime(seconds);
+  let lengthText = text.recording;
+  if (need) {
+    if (seconds < need.min) lengthText = text.needAtLeast(elapsed, recordingTime(need.min));
+    else if (seconds < need.good) lengthText = text.canSave(elapsed, recordingTime(need.good));
+    else lengthText = text.enough(elapsed, recordingTime(need.max));
+  }
 
   return (
     <div className="grid text-xs">
@@ -296,7 +330,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
               <div className={`h-full transition-[width] duration-100 ${loud ? 'bg-rose-500' : 'bg-pink-500'}`} style={{ width: `${phase === 'recording' ? Math.min(100, level * 140) : 0}%` }} />
             </div>
             <span className="w-24 text-right font-mono text-[13px] tabular-nums text-zinc-700 dark:text-zinc-200">
-              {phase === 'countdown' ? <span className="text-lg font-semibold">{count}</span> : time(phase === 'recording' || elsewhere ? seconds : value?.origin === 'mic' ? value.seconds ?? 0 : 0)}
+              {phase === 'countdown' ? <span className="text-lg font-semibold">{count}</span> : recordingTime(phase === 'recording' || elsewhere ? seconds : value?.origin === 'mic' ? value.seconds ?? 0 : 0)}
             </span>
             {phase === 'countdown' ? (
               <SecondaryButton onClick={cancelCountdown}>{text.cancel}</SecondaryButton>
@@ -314,9 +348,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
           </div>
           <p role="status" className="text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
             {phase === 'countdown' ? text.getReady
-              : phase === 'recording' ? (loud ? text.tooLoud : quiet ? text.tooQuiet
-                : need ? (seconds < need.good ? text.needAtLeast(time(seconds), time(need.good)) : text.enough(time(seconds), time(need.max))) : text.recording)
-                : elsewhere ? text.busyElsewhere(time(seconds)) : ''}
+              : phase === 'recording' ? (loud ? text.tooLoud : quiet ? text.tooQuiet : lengthText)
+                : elsewhere ? text.busyElsewhere(elapsed) : ''}
           </p>
           {mic && mic.devices.length === 0 && !problem && (
             <div className="flex flex-wrap items-center gap-2">
@@ -365,7 +398,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
           <FileAudio size={14} className="shrink-0 text-zinc-500" aria-hidden />
           <div className="min-w-0 flex-1">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white" title={value.title}>{value.title}</p>
-            <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{value.seconds ? `${time(value.seconds)} · ` : ''}{origin}</p>
+            <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{value.seconds ? `${recordingTime(value.seconds)} · ` : ''}{origin}</p>
           </div>
           {value.origin !== 'mic' && <SecondaryButton disabled={disabled} onClick={() => onChange(null)}>{text.replace}</SecondaryButton>}
         </div>
