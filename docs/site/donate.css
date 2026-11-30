@@ -46,11 +46,6 @@
 .donate ol.dsteps li::before{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:var(--fs-s);font-weight:700;display:flex;align-items:center;justify-content:center}
 .donate .world{font-size:var(--fs-m);border-radius:var(--r2);padding:12px 16px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--ink);margin:4px 0 12px}
 .donate .pmeth{font-size:var(--fs-s);color:var(--mut)}
-.donate .lavam{margin:12px 0 0;padding-inline-start:20px;color:var(--body);font-size:var(--fs-m)}
-.donate #lava .act{display:flex;flex-wrap:wrap;gap:10px}
-.donate #lava .act > .btn{position:static}
-.donate #lava .act > details.howto{flex-basis:100%}
-@media (max-width:520px){.donate #lava .act > details.howto{flex-basis:auto}}
 .donate details.howto{margin-top:16px}
 .donate details.howto summary{list-style:none;font-size:14px}
 .donate details.howto summary::-webkit-details-marker{display:none}

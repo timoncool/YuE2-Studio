@@ -6,6 +6,7 @@
 
 [![カード / PayPal](https://img.shields.io/badge/カード_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/毎月支援-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -21,14 +22,7 @@
 |------|--------|
 | 💳 カード / PayPal / Apple Pay（通貨は問いません） | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty（月額、Patreon の代わり） | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
-
-### 暗号資産
-
-| ネットワーク | アドレス |
-|--------------|----------|
-| **BTC**（ビットコイン） | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
-| **ETH**（イーサリアム、ERC20） | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
-| **USDT**（テザー、TRC20） | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+| 🌍 カード・PayPal・各国の決済 — どの国からでも | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### お金以外で
 

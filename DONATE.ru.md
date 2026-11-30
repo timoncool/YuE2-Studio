@@ -6,6 +6,7 @@
 
 [![Карта / PayPal](https://img.shields.io/badge/Карта_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/Ежемесячно-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -21,14 +22,7 @@
 |--------|--------|
 | 💳 Карта / PayPal / Apple Pay (любая валюта) | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty (ежемесячно, замена Patreon) | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
-
-### Криптовалюта
-
-| Сеть | Адрес |
-|------|-------|
-| **BTC** (Bitcoin) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
-| **ETH** (Ethereum, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
-| **USDT** (Tether, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+| 🌍 Карта, PayPal или местный способ — из любой страны | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### Не деньгами
 

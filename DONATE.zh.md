@@ -6,6 +6,7 @@
 
 [![银行卡 / PayPal](https://img.shields.io/badge/银行卡_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/每月支持-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -20,14 +21,7 @@
 |------|------|
 | 💳 银行卡 / PayPal / Apple Pay（任意货币） | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty（按月支持，Patreon 的替代） | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
-
-### 加密货币
-
-| 网络 | 地址 |
-|------|------|
-| **BTC**（比特币） | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
-| **ETH**（以太坊，ERC20） | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
-| **USDT**（泰达币，TRC20） | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+| 🌍 银行卡、PayPal 或本地支付——任何国家都可以 | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### 除了钱以外
 

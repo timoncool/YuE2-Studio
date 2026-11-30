@@ -6,6 +6,7 @@
 
 [![카드 / PayPal](https://img.shields.io/badge/카드_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/매월_후원-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -21,14 +22,7 @@
 |------|------|
 | 💳 카드 / PayPal / Apple Pay (통화 무관) | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty (월 정기, Patreon 대체) | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
-
-### 암호화폐
-
-| 네트워크 | 주소 |
-|----------|------|
-| **BTC** (비트코인) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
-| **ETH** (이더리움, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
-| **USDT** (테더, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+| 🌍 카드, PayPal 또는 현지 결제 — 어느 나라에서나 | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### 돈이 아니어도
 

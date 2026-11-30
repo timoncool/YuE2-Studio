@@ -249,11 +249,6 @@ footer p { margin: 0 0 8px; }
 .donate ol.dsteps li::before{width:26px;height:26px;border-radius:50%;background:var(--accent-soft);color:var(--accent-ink);font-size:var(--fs-s);font-weight:700;display:flex;align-items:center;justify-content:center}
 .donate .world{font-size:var(--fs-m);border-radius:var(--r2);padding:12px 16px;background:var(--accent-soft);border:1px solid var(--accent-line);color:var(--ink);margin:4px 0 12px}
 .donate .pmeth{font-size:var(--fs-s);color:var(--mut)}
-.donate .lavam{margin:12px 0 0;padding-inline-start:20px;color:var(--body);font-size:var(--fs-m)}
-.donate #lava .act{display:flex;flex-wrap:wrap;gap:10px}
-.donate #lava .act > .btn{position:static}
-.donate #lava .act > details.howto{flex-basis:100%}
-@media (max-width:520px){.donate #lava .act > details.howto{flex-basis:auto}}
 .donate details.howto{margin-top:16px}
 .donate details.howto summary{list-style:none;font-size:14px}
 .donate details.howto summary::-webkit-details-marker{display:none}
@@ -399,14 +394,7 @@ footer p { margin: 0 0 8px; }
         <div class="ghead"><h3 data-i18n="lava_h">Card, PayPal or a local method — from any country</h3></div>
         <p data-i18n="lava_p">A one-time donation on lava.top. Choose your currency: the page shows the ways to pay that work for it.</p>
         <div class="pmeth" data-i18n="lava_meth">Visa · Mastercard · UnionPay · JCB · American Express · PayPal</div>
-        <ul class="lavam">
-          <li data-i18n="lava_usd">USD: card, PayPal, PIX</li>
-          <li data-i18n="lava_eur">EUR: card, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX</li>
-          <li data-i18n="lava_rub">RUB: Mir card, SBP</li>
-        </ul>
         <div class="act">
-          <a class="btn primary" data-hub-b="b30" href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD" target="_blank" rel="noopener" data-i18n="lava_btn">Donate</a>
-          <a class="btn g" data-hub-b="b31" href="https://app.lava.top/timoncool?tabId=subscriptions" target="_blank" rel="noopener" data-i18n="lava_sub">Monthly support</a>
           <details class="howto"><summary data-i18n="howto">Instructions</summary>
             <ol class="dsteps">
               <li><span data-i18n="lv_1">Pick an amount and enter your email.</span><a href="donate-img/lava-1.png" target="_blank" rel="noopener"><img src="donate-img/lava-1.png" alt="lava.top, step 1" loading="lazy"></a></li>
@@ -414,6 +402,7 @@ footer p { margin: 0 0 8px; }
               <li><span data-i18n="lv_3">Choose how to pay and press Pay.</span><a href="donate-img/lava-3.png" target="_blank" rel="noopener"><img src="donate-img/lava-3.png" alt="lava.top, step 3" loading="lazy"></a></li>
             </ol>
           </details>
+          <a class="btn primary" data-hub-b="b30" href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD" target="_blank" rel="noopener" data-i18n="lava_btn">Donate</a>
         </div>
       </div>
   </section>
@@ -552,14 +541,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"Card, PayPal or a local method — from any country",
       lava_p:"A one-time donation on lava.top. Choose your currency: the page shows the ways to pay that work for it.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal",
-      lava_usd:"USD: card, PayPal, PIX",
-      lava_eur:"EUR: card, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB: Mir card, SBP",
       lv_1:"Pick an amount and enter your email.",
       lv_2:"Choose the currency.",
       lv_3:"Choose how to pay and press Pay.",
-      lava_btn:"Donate",
-      lava_sub:"Monthly support",
+      lava_btn:"Donate on lava.top",
       does_h:"Where the money goes",
       help_h:"Other ways to help",
       help_1:"Star the repository: that's how other people find it",
@@ -638,14 +623,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"Карта, PayPal или местный способ — из любой страны",
       lava_p:"Разовый донат через lava.top. Выберите валюту — страница покажет способы оплаты для неё.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal · «Мир» · СБП",
-      lava_usd:"USD: карта, PayPal, PIX",
-      lava_eur:"EUR: карта, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB: карта «Мир», СБП",
       lv_1:"Выберите сумму и введите email.",
       lv_2:"Выберите валюту.",
       lv_3:"Выберите способ оплаты и нажмите Pay.",
-      lava_btn:"Задонатить",
-      lava_sub:"Ежемесячная поддержка",
+      lava_btn:"Задонатить на lava.top",
       does_h:"На что уходят деньги",
       help_h:"Другие способы помочь",
       help_1:"Поставьте звезду репозиторию — так его находят другие",
@@ -724,14 +705,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"银行卡、PayPal 或本地支付——任何国家都可以",
       lava_p:"通过 lava.top 一次性捐助。选择货币后，页面会显示可用的支付方式。",
       lava_meth:"Visa · Mastercard · 银联 UnionPay · JCB · American Express · PayPal",
-      lava_usd:"美元：银行卡、PayPal、PIX",
-      lava_eur:"欧元：银行卡、PayPal、SEPA、iDEAL、Bancontact、MB WAY、PIX",
-      lava_rub:"卢布：Mir 卡、SBP",
       lv_1:"选择金额并填写邮箱。",
       lv_2:"选择货币。",
       lv_3:"选择支付方式，然后点击 Pay。",
-      lava_btn:"捐助",
-      lava_sub:"每月支持",
+      lava_btn:"在 lava.top 捐助",
       does_h:"钱花在哪里",
       help_h:"其他支持方式",
       help_1:"给仓库点个 star，别人就是这样发现它的",
@@ -810,14 +787,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"カード・PayPal・各国の決済 — どの国からでも",
       lava_p:"lava.top で一回だけ寄付できます。通貨を選ぶと、使える支払い方法が表示されます。",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal",
-      lava_usd:"USD：カード、PayPal、PIX",
-      lava_eur:"EUR：カード、PayPal、SEPA、iDEAL、Bancontact、MB WAY、PIX",
-      lava_rub:"RUB：Mir カード、SBP",
       lv_1:"金額を選び、メールアドレスを入力します。",
       lv_2:"通貨を選びます。",
       lv_3:"支払い方法を選び、Pay を押します。",
-      lava_btn:"寄付する",
-      lava_sub:"毎月の支援",
+      lava_btn:"lava.top で寄付する",
       does_h:"支援金の使いみち",
       help_h:"ほかの手伝い方",
       help_1:"リポジトリにスターを付けてください。ほかの人が見つけるきっかけになります",
@@ -896,14 +869,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"카드, PayPal 또는 현지 결제 — 어느 나라에서나",
       lava_p:"lava.top에서 한 번 후원할 수 있습니다. 통화를 고르면 쓸 수 있는 결제 방법이 나옵니다.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal",
-      lava_usd:"USD: 카드, PayPal, PIX",
-      lava_eur:"EUR: 카드, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB: Mir 카드, SBP",
       lv_1:"금액을 고르고 이메일을 입력합니다.",
       lv_2:"통화를 고릅니다.",
       lv_3:"결제 방법을 고르고 Pay를 누릅니다.",
-      lava_btn:"후원하기",
-      lava_sub:"매달 후원",
+      lava_btn:"lava.top에서 후원하기",
       does_h:"후원금이 쓰이는 곳",
       help_h:"도울 수 있는 다른 방법",
       help_1:"저장소에 스타를 눌러 주세요. 그래야 다른 사람들도 찾을 수 있습니다",
@@ -982,14 +951,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"Cartão, PayPal ou método local — de qualquer país",
       lava_p:"Uma doação única pelo lava.top. Escolha a moeda e a página mostra as formas de pagamento disponíveis.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal · PIX",
-      lava_usd:"USD: cartão, PayPal, PIX",
-      lava_eur:"EUR: cartão, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB: cartão Mir, SBP",
       lv_1:"Escolha o valor e informe seu e-mail.",
       lv_2:"Escolha a moeda.",
       lv_3:"Escolha a forma de pagamento e toque em Pay.",
-      lava_btn:"Doar",
-      lava_sub:"Apoio mensal",
+      lava_btn:"Doar no lava.top",
       does_h:"Para onde vai o dinheiro",
       help_h:"Outras formas de ajudar",
       help_1:"Dê uma estrela ao repositório — é assim que outras pessoas o encontram",
@@ -1068,14 +1033,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"Tarjeta, PayPal o un método local — desde cualquier país",
       lava_p:"Una donación puntual en lava.top. Elige la moneda y la página te mostrará las formas de pago disponibles.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal",
-      lava_usd:"USD: tarjeta, PayPal, PIX",
-      lava_eur:"EUR: tarjeta, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB: tarjeta Mir, SBP",
       lv_1:"Elige un importe e introduce tu correo electrónico.",
       lv_2:"Elige la moneda.",
       lv_3:"Elige cómo pagar y pulsa Pay.",
-      lava_btn:"Donar",
-      lava_sub:"Apoyo mensual",
+      lava_btn:"Donar en lava.top",
       does_h:"Adónde va el dinero",
       help_h:"Otras formas de ayudar",
       help_1:"Dale una estrella al repositorio — así lo encuentran los demás",
@@ -1154,14 +1115,10 @@ footer p { margin: 0 0 8px; }
       lava_h:"Carte, PayPal ou moyen de paiement local — depuis n’importe quel pays",
       lava_p:"Un don ponctuel sur lava.top. Choisissez votre devise : la page affiche les moyens de paiement disponibles.",
       lava_meth:"Visa · Mastercard · UnionPay · JCB · American Express · PayPal",
-      lava_usd:"USD : carte, PayPal, PIX",
-      lava_eur:"EUR : carte, PayPal, SEPA, iDEAL, Bancontact, MB WAY, PIX",
-      lava_rub:"RUB : carte Mir, SBP",
       lv_1:"Choisissez un montant et saisissez votre e-mail.",
       lv_2:"Choisissez la devise.",
       lv_3:"Choisissez votre moyen de paiement et appuyez sur Pay.",
-      lava_btn:"Faire un don",
-      lava_sub:"Soutien mensuel",
+      lava_btn:"Faire un don sur lava.top",
       does_h:"Où va l'argent",
       help_h:"Autres façons d'aider",
       help_1:"Mettez une étoile au dépôt — c'est ainsi que les autres le trouvent",

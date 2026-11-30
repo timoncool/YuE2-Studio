@@ -6,6 +6,7 @@
 
 [![Donate Card](https://img.shields.io/badge/Card_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/Monthly-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -21,14 +22,7 @@ that difference is what keeps work like this going.
 |--------|------|
 | 💳 Card / PayPal / Apple Pay (any currency) | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty (monthly / Patreon alternative)   | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
-
-### Crypto
-
-| Network | Address |
-|---------|---------|
-| **BTC** (Bitcoin) | `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC` |
-| **ETH** (Ethereum, ERC20) | `0xb5db65adf478983186d4897ba92fe2c25c594a0c` |
-| **USDT** (Tether, TRC20) | `TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C` |
+| 🌍 Card, PayPal or a local method — from any country | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### Other than money
 
