@@ -12,8 +12,10 @@ vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
   language: 'en',
 }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { username: 'test' }, setDisplayName: vi.fn() }) }));
-vi.mock('../services/studioQueries', () => ({ openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
-  useOpenRouterSettings: vi.fn(() => ({})), SELF_READ: { 'x-hub-skip': '1' } }));
+vi.mock('../services/studioQueries', async importOriginal => ({ openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
+  useOpenRouterSettings: vi.fn(() => ({})), SELF_READ: { 'x-hub-skip': '1' },
+  useStudioConnection: vi.fn(() => ({ offline: false, failedPolls: 0 })),
+  useCatalogue: (await importOriginal<typeof import('../services/studioQueries')>()).useCatalogue }));
 vi.mock('./EngineSettings', () => ({ EngineSettings: () => null }));
 vi.mock('./ModelPreset', () => ({ ModelPreset: () => null }));
 vi.mock('./ModelStorageCard', () => ({ ModelStorageCard: () => null }));
@@ -266,6 +268,7 @@ describe('saving a model set from Settings', () => {
       if (url === '/setup/catalog') return response(catalog);
       if (url === '/v1/components/updates') return response({ mode: 'notify', updates: [] });
       if (url === '/setup/select') return save();
+      if (url === '/v1/music/audio-cpp/models' || url === '/v1/music/native/hotstep/profiles') return response({ engine_installed: false, models: [] });
       return response({});
     }));
     host = document.createElement('div');
