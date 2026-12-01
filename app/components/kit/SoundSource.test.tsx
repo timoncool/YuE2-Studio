@@ -13,7 +13,9 @@ vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 let host: HTMLDivElement;
-const fetchAudio = vi.fn(async () => ({ ok: true, json: async () => ({ id: 'imported', title: 'Imported sound' }) }));
+const fetchAudio = vi.fn(async () => Response.json({
+  id: 'imported', title: 'Imported sound', metadata: { duration_seconds: 601.5 },
+}));
 
 beforeEach(() => {
   localStorage.removeItem('studio.soundSource.sound-source-test');
@@ -51,7 +53,7 @@ it.each(['a.mp4', 'a.MP4'])('imports %s into the library', async name => {
   expect(host.textContent).toContain('The file is added to the library.');
   await act(async () => chooseFile(name));
   expect(fetchAudio).toHaveBeenCalledWith(apiUrl('/v1/library/import'), { method: 'POST', body: expect.any(FormData) });
-  expect(onChange).toHaveBeenCalledWith({ songId: 'imported', title: 'Imported sound', origin: 'file' });
+  expect(onChange).toHaveBeenCalledWith({ songId: 'imported', title: 'Imported sound', origin: 'file', seconds: 601.5 });
 });
 
 it('refuses a.opus without importing it', () => {
@@ -126,6 +128,80 @@ it('keeps the original take selected and in the library when the re-record count
   expect(host.textContent).toContain(originalTake.title);
   expect(onChange).not.toHaveBeenCalled();
   expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
+});
+
+it('discards an owned recording when the sound source unmounts', async () => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  const discard = vi.fn();
+  let mic = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = recordingMic;
+      return Response.json({ recording: true });
+    }
+    if (url === apiUrl('/v1/mic/stop')) {
+      discard(JSON.parse(options?.body as string));
+      mic = idleMic;
+      return Response.json({ discarded: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], value: originalTake, onChange }));
+  act(() => micButton('Record again').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record again').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(micButton('Stop')).toBeDefined();
+
+  await act(async () => root.render(null));
+  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it('does not stop a recording it did not start when unmounted', async () => {
+  const fetchMic = vi.fn<typeof fetch>(async () => Response.json(recordingMic));
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'] }));
+  expect(micButton('Stop')).toBeDefined();
+  await act(async () => root.render(null));
+  expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
+});
+
+it.each(['Cancel', 'unmount'])('discards a pending start that succeeds after %s', async action => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  let finishStart!: (response: Response) => void;
+  const start = new Promise<Response>(resolve => { finishStart = resolve; });
+  const discard = vi.fn();
+  const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
+    if (url === apiUrl('/v1/mic')) return Response.json(idleMic);
+    if (url === apiUrl('/v1/mic/start')) return start;
+    if (url === apiUrl('/v1/mic/stop')) {
+      discard(JSON.parse(options?.body as string));
+      return Response.json({ discarded: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], value: originalTake, onChange }));
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record again').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(fetchMic).toHaveBeenCalledWith(apiUrl('/v1/mic/start'), expect.objectContaining({ method: 'POST' }));
+
+  if (action === 'Cancel') act(() => micButton('Cancel').click());
+  else act(() => root.render(null));
+  expect(discard).not.toHaveBeenCalled();
+  await act(async () => finishStart(Response.json({ recording: true })));
+  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
+  expect(onChange).not.toHaveBeenCalled();
+  expect(micButton('Stop')).toBeUndefined();
+  if (action === 'Cancel') expect(host.textContent).toContain(originalTake.title);
 });
 
 it('moves the original take to the bin only after saving the replacement', async () => {

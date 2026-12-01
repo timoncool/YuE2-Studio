@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FieldError } from './FieldLabel';
 import { Notice } from './Notice';
 import { Circle, FileAudio, Loader2, Pause, Play, Square, Upload } from 'lucide-react';
@@ -123,6 +123,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const player = useRef<HTMLAudioElement | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const countdown = useRef<number | null>(null);
+  const cancelTake = useRef<(() => void) | null>(null);
   const replacedTake = useRef<string | null>(null);
   const busy = phase !== 'idle' || uploading !== null;
   const fileDisabled = disabled || busy;
@@ -170,14 +171,20 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       audio.currentTime = 0;
     };
   }, [value?.songId]);
-  useEffect(() => () => {
-    if (countdown.current) window.clearInterval(countdown.current);
+  useLayoutEffect(() => () => {
+    if (countdown.current !== null) {
+      window.clearInterval(countdown.current);
+      countdown.current = null;
+      setPhase('idle');
+    }
+    cancelTake.current?.();
   }, []);
 
   const stop = useCallback(async (discard = false) => {
+    cancelTake.current = null;
     const replacedSongId = phase === 'recording' ? replacedTake.current : null;
     replacedTake.current = null;
-    setPhase(discard ? 'idle' : 'saving');
+    setPhase('saving');
     try {
       const response = await fetch(apiUrl('/v1/mic/stop'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -232,6 +239,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         if (!active || !state) return;
         if (!state.recording) {
           active = false;
+          cancelTake.current = null;
           setPhase(current => current === 'recording' ? 'idle' : current);
           setQuietSince(null);
           return;
@@ -251,6 +259,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   }, [phase, readMic, stop]);
 
   const begin = async () => {
+    let cancelled = false;
+    const cancelStart = () => { cancelled = true; };
+    cancelTake.current = cancelStart;
     try {
       const response = await fetch(apiUrl('/v1/mic/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -258,15 +269,23 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       });
       const body = await response.json().catch(() => null) as { code?: string; error?: string } | null;
       if (!response.ok) {
-        setPhase('idle');
-        setProblem({ code: body?.code ?? 'unavailable', detail: body?.error ?? String(response.status) });
+        if (!cancelled) setProblem({ code: body?.code ?? 'unavailable', detail: body?.error ?? String(response.status) });
         return;
       }
+      if (cancelled) {
+        await stop(true);
+        return;
+      }
+      cancelTake.current = () => { void stop(true); };
       setPhase('recording');
       void readMic();
     } catch (failure) {
-      setPhase('idle');
-      setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+      if (!cancelled) setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      if (cancelTake.current === cancelStart) {
+        cancelTake.current = null;
+        setPhase('idle');
+      }
     }
   };
 
@@ -289,7 +308,10 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const cancelCountdown = () => {
     if (countdown.current) window.clearInterval(countdown.current);
     countdown.current = null;
-    setPhase('idle');
+    if (cancelTake.current) {
+      cancelTake.current();
+      setPhase('saving');
+    } else setPhase('idle');
   };
 
   const upload = async (file: File) => {
@@ -306,9 +328,11 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       form.append('audio', file);
       form.append('title', file.name.replace(/\.[^.]+$/, ''));
       const response = await fetch(apiUrl('/v1/library/import'), { method: 'POST', body: form });
-      const body = await response.json().catch(() => null) as { id?: string; title?: string; error?: string } | null;
+      const body = await response.json().catch(() => null) as {
+        id?: string; title?: string; metadata?: { duration_seconds?: number | null }; error?: string;
+      } | null;
       if (!response.ok || !body?.id) throw new Error(body?.error || String(response.status));
-      onChange({ songId: body.id, title: body.title ?? file.name, origin: 'file' });
+      onChange({ songId: body.id, title: body.title ?? file.name, origin: 'file', seconds: body.metadata?.duration_seconds ?? undefined });
       window.dispatchEvent(new CustomEvent('yue:library-changed'));
     } catch (failure) {
       setProblem({ code: 'upload', detail: failure instanceof Error ? failure.message : String(failure) });

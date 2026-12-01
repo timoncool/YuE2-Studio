@@ -2109,6 +2109,8 @@ export const pt = {
     scoreTakeWords: 'Usar a letra',
     scoreRecogniserNeeded: 'Para transcrever as notas, é preciso o reconhecedor de notas · {size}.',
     scoreRecogniserInstallFailed: 'Não foi possível instalar o reconhecedor de notas.',
+    scoreRecogniserCancelFailed: 'Não foi possível cancelar a transferência do reconhecedor de notas.',
+    scoreRecogniserCancelled: 'Transferência do reconhecedor de notas cancelada.',
     scoreBadAudio: 'Não é possível abrir este ficheiro. Escolha um ficheiro de áudio até {minutes} min.',
     scoreChooseAnother: 'Escolher outro ficheiro',
     scoreMidiNoNotes: 'Este ficheiro MIDI não tem notas.',

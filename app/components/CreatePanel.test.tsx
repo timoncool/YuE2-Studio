@@ -26,6 +26,7 @@ let configured = false;
 let assistantAvailable = false;
 let librarySongs: Song[] = [];
 let setupExtras: Record<string, unknown> = {};
+let useRealScoreSoundSource = false;
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
   useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
@@ -102,7 +103,7 @@ vi.mock('./kit/SoundSource', async original => {
   const { SoundSource } = await original<typeof import('./kit/SoundSource')>();
   return {
     SoundSource: (props: React.ComponentProps<typeof SoundSource>) => {
-      if (props.place !== 'score-mic' && props.place !== 'score-track') return <SoundSource {...props} />;
+      if (useRealScoreSoundSource || (props.place !== 'score-mic' && props.place !== 'score-track')) return <SoundSource {...props} />;
       return <div data-sound-sources={props.sources?.join(',')}>
         {props.sources?.map(origin => <button key={origin} disabled={props.disabled} onClick={() => {
           const song = origin === 'library' ? librarySongs[0] : undefined;
@@ -120,6 +121,7 @@ vi.mock('./SlideToEnable', () => ({
 }));
 
 const { CreatePanel } = await import('./CreatePanel');
+const { useScoreCompositionQueue } = await import('../App');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -135,6 +137,7 @@ beforeEach(() => {
   assistantAvailable = false;
   librarySongs = [];
   setupExtras = {};
+  useRealScoreSoundSource = false;
   localStorage.clear();
   // the logic below works in cards a person would have opened; folding itself has its own test
   localStorage.setItem('studio.createFolded', JSON.stringify(['!native-settings', '!quality', '!ace-source', '!ace-Song parameters', '!ace-Quality']));
@@ -159,14 +162,18 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-function panel(props: Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: { song: Song; timestamp: number } | null; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void }) {
+type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: { song: Song; timestamp: number } | null; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
+function ScoreQueueTestPanel(props: PanelProps) {
+  const queueBusy = props.queueBusy ?? Boolean(props.activeJobCount);
+  const queuedScoreComposition = useScoreCompositionQueue(queueBusy, true);
   return (
     <Activity mode={props.visible === false ? 'hidden' : 'visible'}>
-      <CreatePanel musicEngine={props.musicEngine} onMusicEngineChange={props.onMusicEngineChange} onOpenEngines={props.onOpenEngines} onCancelJob={props.onCancelJob} onGenerate={props.onGenerate ?? (request => sent.push(request))} isGenerating={Boolean(props.activeJobCount)} queueBusy={props.queueBusy} activeJobCount={props.activeJobCount} request={props.request} initialData={props.initialData ?? null}
+      <CreatePanel musicEngine={props.musicEngine} onMusicEngineChange={props.onMusicEngineChange} onOpenEngines={props.onOpenEngines} onCancelJob={props.onCancelJob} onGenerate={props.onGenerate ?? (request => sent.push(request))} isGenerating={Boolean(props.activeJobCount)} queueBusy={queueBusy} queuedScoreComposition={queuedScoreComposition} activeJobCount={props.activeJobCount} request={props.request} initialData={props.initialData ?? null}
         playlists={props.playlists ?? []} onCreatePlaylist={async () => null} playlistId={props.playlistId ?? ''} onChoosePlaylist={props.onChoosePlaylist ?? (() => undefined)} />
     </Activity>
   );
 }
+const panel = (props: PanelProps) => <ScoreQueueTestPanel {...props} />;
 
 const field = (name: string) => host.querySelector<HTMLTextAreaElement | HTMLInputElement>(name);
 const type = (element: HTMLTextAreaElement | HTMLInputElement, value: string) => act(() => {
@@ -769,6 +776,12 @@ describe('Create score card', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   };
+  const startAudioUpload = () => {
+    click(host.querySelector('[role="radio"][data-value="file"]')!);
+    const input = host.querySelector<HTMLInputElement>('input[type="file"][aria-label="scoreSourceTrack"]')!;
+    Object.defineProperty(input, 'files', { value: [new File(['audio'], 'track.wav')] });
+    act(() => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
 
   describe('server score check', () => {
     const checkPath = '/v1/score/check';
@@ -1006,14 +1019,36 @@ describe('Create score card', () => {
     expect(field('textarea[aria-label="lyrics"]')?.value).toBe('');
     click(buttonNamed('scoreTakeWords')!);
     expect(field('textarea[aria-label="lyrics"]')?.value).toBe('words from the track');
+    expect(buttonNamed('scoreTakeWords')).toBeUndefined();
   });
 
-  it('downloads the recogniser through model setup, shows progress, then opens the selected source', async () => {
+  it('keeps the track lyrics offer until a replacement is confirmed', async () => {
+    draft({ lyrics: 'Draft lyrics' });
+    librarySongs = [{ id: 'track-id', title: 'Track', lyrics: 'Words from the track' } as Song];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    click(buttonNamed('Pick fixture library')!);
+    await flush();
+    click(buttonNamed('scoreTakeWords')!);
+    expect(host.textContent).toContain('Replace the lyrics?');
+    click(buttonNamed('cancel')!);
+    expect(field('textarea[aria-label="lyrics"]')?.value).toBe('Draft lyrics');
+    click(buttonNamed('scoreTakeWords')!);
+    click(buttonNamed('Replace')!);
+    expect(field('textarea[aria-label="lyrics"]')?.value).toBe('Words from the track');
+    expect(buttonNamed('scoreTakeWords')).toBeUndefined();
+  });
+
+  it.each(['transcriber', 'transcriber-base'])('offers download if the selected recogniser is missing %s, then opens the source once ready', async missing => {
     const component = (kind: string) => ({ id: kind, kind, filename: `${kind}-Q8_0.gguf`, bytes: 1024 });
     const components = ['backbone', 'vae', 'transcriber', 'transcriber-base'].map(component);
-    const models = { components, profiles: [{ id: 'light', components: ['backbone', 'vae'] }] };
+    const ids = components.map(entry => entry.id);
+    const models = { components, profiles: [{ id: 'selected', components: ids }] };
     const job = { id: 'install', status: 'downloading', downloaded_bytes: 0, total_bytes: 2048, error: null };
-    setupExtras = { selected_profile_id: 'light', installed_components: ['backbone', 'vae'] };
+    setupExtras = { selected_profile_id: 'selected', profile_files: { transcriber: 'transcriber-Q8_0.gguf' },
+      installed_components: ids.filter(id => id !== missing) };
     let transcriber: string | null = null;
     const fetcher = vi.fn(async (url: string, _options?: RequestInit) => Response.json(
       url === '/setup/catalog' ? models : url === '/setup/download' ? job : { catalog: { transcriber } },
@@ -1033,12 +1068,95 @@ describe('Create score card', () => {
     act(() => root.render(panel({})));
     expect(host.querySelector('progress')?.value).toBe(50);
     transcriber = 'present';
-    setupExtras = { ...setupExtras, selected_component_ids: models.components.map(entry => entry.id) };
+    setupExtras = { ...setupExtras, installed_components: ids, active: { ...job, status: 'completed' } };
     act(() => root.render(panel({})));
     await flush();
     expect(host.querySelector('progress')).toBeNull();
     expect(host.querySelector('[data-sound-sources="mic"]')).not.toBeNull();
     expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it('does not offer a download when both selected recogniser weights are installed but the engine is loading', async () => {
+    const ids = ['backbone', 'vae', 'transcriber', 'transcriber-base'];
+    setupExtras = { selected_component_ids: ids, installed_components: ids };
+    const components = ids.map(kind => ({ id: kind, kind, filename: `${kind}-Q8_0.gguf`, bytes: 1024 }));
+    vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/setup/catalog'
+      ? { components, profiles: [] } : { catalog: { transcriber: null } }));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('mic', false);
+    await flush();
+    expect(host.textContent).toContain('engineStartingHint');
+    expect(buttonNamed('download')).toBeUndefined();
+  });
+
+  it('cancels the recogniser download from its progress notice', async () => {
+    const ids = ['backbone', 'vae', 'transcriber', 'transcriber-base'];
+    const components = ids.map(kind => ({ id: kind, kind, filename: `${kind}-Q8_0.gguf`, bytes: 1024 }));
+    const job = { id: 'install', status: 'downloading', downloaded_bytes: 1024, total_bytes: 2048, error: null };
+    setupExtras = { selected_component_ids: ids, installed_components: ['backbone', 'vae'] };
+    vi.mocked(fetch).mockImplementation(async url => {
+      if (url === '/setup/catalog') return Response.json({ components, profiles: [] });
+      if (url === '/setup/download') return Response.json(job);
+      if (url === '/setup/cancel') setupExtras = { ...setupExtras, active: { ...job, status: 'cancelled' } };
+      return Response.json({});
+    });
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('mic', false);
+    await flush();
+    click(buttonNamed('download')!);
+    await flush();
+    expect(host.querySelector('progress')?.value).toBe(50);
+    click(buttonNamed('cancel')!);
+    await flush();
+    expect(fetch).toHaveBeenCalledWith('/setup/cancel', expect.objectContaining({ method: 'POST', body: '{}' }));
+    expect(host.querySelector('progress')).toBeNull();
+    expect(host.textContent).toContain('scoreRecogniserCancelled');
+    expect(buttonNamed('download')).toBeDefined();
+  });
+
+  it.each(['reset', 'edit', 'No score', 'Only melody'])('ignores an upload completed after %s', async change => {
+    useRealScoreSoundSource = true;
+    draft({ cot: 'full' });
+    let finishUpload!: (response: Response) => void;
+    const upload = new Promise<Response>(resolve => { finishUpload = resolve; });
+    vi.mocked(fetch).mockImplementation(async url => url === '/v1/library/import'
+      ? upload : Response.json({ catalog: { transcriber: 'present' } }));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    startAudioUpload();
+    expect(fetch).toHaveBeenCalledWith('/v1/library/import', expect.objectContaining({ method: 'POST' }));
+    if (change === 'reset') click(host.querySelector('button[aria-label="resetCreateForm"]')!);
+    if (change === 'edit') type(abcField()!, another);
+    if (change === 'No score') click(buttonNamed('cotOff')!);
+    if (change === 'Only melody') click(buttonNamed('cotMelody')!);
+    await act(async () => finishUpload(Response.json({ id: 'late', title: 'Late upload', metadata: { duration_seconds: 20 } })));
+    expect(transcribe).not.toHaveBeenCalled();
+    if (change === 'No score') click(buttonNamed('cotFull')!);
+    expect(notation()).toBe(change === 'reset' ? undefined : change === 'edit' ? another : opening);
+  });
+
+  it.each([600, 601])('enforces the ten-minute limit on an imported file of %i seconds', async seconds => {
+    useRealScoreSoundSource = true;
+    draft();
+    vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/v1/library/import'
+      ? { id: 'recording', title: 'Recording', metadata: { duration_seconds: seconds } }
+      : { catalog: { transcriber: 'present' } }));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    startAudioUpload();
+    await flush();
+    if (seconds === 600) {
+      expect(transcribe).toHaveBeenCalledExactlyOnceWith({ songId: 'recording' }, false, expect.any(AbortSignal));
+      expect(notation()).toBe('X:1\nK:C\nC');
+    } else {
+      expect(transcribe).not.toHaveBeenCalled();
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('scoreBadAudio');
+      expect(notation()).toBe(opening);
+    }
   });
 
   it('shows a transcription failure with its raw detail and lets the user choose another track', async () => {
@@ -1132,6 +1250,56 @@ describe('Create score card', () => {
     expect(notation()).toBe(completed);
     expect(host.textContent).not.toContain('scoreReplaced');
     expect(buttonNamed('scoreUndo')).toBeUndefined();
+  });
+
+  it('starts queued composition exactly once when the song finishes with Create hidden', async () => {
+    draft();
+    composePlans.mockResolvedValueOnce([{ abc: completed }]);
+    act(() => root.render(panel({ queueBusy: true })));
+    await flush();
+    click(buttonNamed('composeScoreAgain')!);
+    expect(host.textContent).toContain('scoreComposeWaiting');
+    expect(composePlans).not.toHaveBeenCalled();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'acoustic folk');
+    act(() => root.render(panel({ queueBusy: true, visible: false })));
+    await flush();
+    expect(composePlans).not.toHaveBeenCalled();
+    act(() => root.render(panel({ queueBusy: false, visible: false })));
+    await flush();
+    expect(composePlans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ style: 'acoustic folk' }), expect.any(AbortSignal));
+    act(() => root.render(panel({ queueBusy: false })));
+    await flush();
+    expect(notation()).toBe(completed);
+    expect(composePlans).toHaveBeenCalledTimes(1);
+  });
+
+  it('does not start a cancelled queued composition when the song finishes', async () => {
+    draft();
+    act(() => root.render(panel({ queueBusy: true })));
+    await flush();
+    click(buttonNamed('composeContinue')!);
+    click(buttonNamed('scoreDontWait')!);
+    act(() => root.render(panel({ queueBusy: false, visible: false })));
+    await flush();
+    expect(composeScore).not.toHaveBeenCalled();
+  });
+
+  it('sets and removes the keep flag on an edited score without changing its notes', async () => {
+    const marked = opening.replace('K:C', '%yue2-words 0123456789abcdef\nK:C');
+    const kept = marked.replace('0123456789abcdef', '0123456789abcdef keep');
+    draft({ abc: marked, lyrics: 'New words' });
+    act(() => root.render(panel({})));
+    await flush();
+    const label = [...host.querySelectorAll('label')].find(node => node.textContent === 'Keep the edited score for new words');
+    const checkbox = label?.querySelector('input[type="checkbox"]');
+    expect(checkbox?.checked).toBe(false);
+    act(() => checkbox!.click());
+    expect(checkbox?.checked).toBe(true);
+    expect(notation()).toBe(kept);
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)?.abc).toBe(kept);
+    act(() => checkbox!.click());
+    expect(notation()).toBe(marked);
   });
 
   it('adds variants without replacing the score and keeps an edited variant when switching', async () => {

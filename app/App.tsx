@@ -185,6 +185,17 @@ function NativeUnavailableView({ title, detail }: { title: string; detail: strin
 }
 
 
+export function useScoreCompositionQueue(busy: boolean, enabled: boolean) {
+  const queued = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (enabled && busy) return;
+    const start = queued.current;
+    queued.current = null;
+    if (enabled) start?.();
+  }, [busy, enabled]);
+  return queued;
+}
+
 function AppContent() {
   // i18n
   const { t, language } = useI18n();
@@ -1569,6 +1580,7 @@ function AppContent() {
   // page shows: leaving it for the library used to throw away the style, the
   // lyrics, the score and every setting typed into it.
   const createKept = nativeModels !== 'offline' && (nativeSetupReady || enteredOtherEditor);
+  const queuedScoreComposition = useScoreCompositionQueue(generations.queueBusy, createKept);
   const showingCreate = !['tools', 'adapters', 'voices', 'library', 'playlist', 'search', 'news'].includes(currentView);
   const pageTitle = {
     create: t('createMusic'),
@@ -1774,6 +1786,7 @@ function AppContent() {
                 isGenerating={generations.isGenerating}
                 activeJobCount={generations.activeJobCount}
                 queueBusy={generations.queueBusy}
+                queuedScoreComposition={queuedScoreComposition}
                 initialData={reuseData}
                 request={createRequest}
                 playlists={playlists}

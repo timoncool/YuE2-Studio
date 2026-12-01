@@ -31,6 +31,7 @@ import { EXAMPLES, randomExample } from '../services/examples';
 import { ScoreView } from './ScoreView';
 import { MidiEditor } from './midi/MidiEditor';
 import { MidiImportDialog } from './MidiImportDialog';
+import { midiImportOptions } from '../i18n/midiImportOptions';
 import { isMidiFile, MIDI_EXTENSIONS } from '../services/midiFiles';
 import { trackMidiBase64 } from '../services/midiEditor';
 import { composePlans, composeScore, transcribe, type ScorePlan } from '../services/transcription';
@@ -133,6 +134,7 @@ interface CreatePanelProps {
   isGenerating: boolean;
   activeJobCount?: number;
   queueBusy?: boolean;
+  queuedScoreComposition: React.RefObject<(() => void) | null>;
   initialData?: { song: Song; timestamp: number } | null;
   request?: CreateRequest | null;
   playlists: Playlist[];
@@ -620,7 +622,7 @@ function goToField(field?: string): boolean {
   return true;
 }
 
-export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
+export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
   const rvcVoice = useLastRvcVoice();
   const [rvcAfter, setRvcAfter] = useState(false);
@@ -880,8 +882,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const promptQuery = usePromptCheck(style, lyrics, false, miniMaxEngine);
   const promptCheck = miniMaxEngine ? promptQuery.data : undefined;
   const overBudget = promptCheck?.issues.some(issue => issue.code === 'prompt_too_long') === true;
-  const [abc, setAbc] = useState(() => keptText(draft, 'abc'));
-  const [cot, setCot] = useState<YueCot | ''>(() =>
+  const [abc, setAbcState] = useState(() => keptText(draft, 'abc'));
+  const [cot, setCotState] = useState<YueCot | ''>(() =>
     draft.cot === 'off' || draft.cot === 'melody' || draft.cot === 'full' ? draft.cot : '');
   const [scoreOpening, setScoreOpening] = useState(() => draft.scoreOpening === true || draft.continueScore === '1' || draft.abc_continue === true);
   const [scoreCover, setScoreCover] = useState<ScoreCover | null>(() => {
@@ -1090,6 +1092,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [transcribing, setTranscribing] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
   const [waitingToCompose, setWaitingToCompose] = useState<'compose' | 'extend' | null>(null);
+  const cancelQueuedComposition = useCallback(() => {
+    queuedScoreComposition.current = null;
+    setWaitingToCompose(null);
+  }, [queuedScoreComposition]);
   const [compositionStopped, setCompositionStopped] = useState(false);
   const [planCount, setPlanCount] = useState(1);
   const [plans, setPlans] = useState<ScoreVariant[]>([]);
@@ -1102,12 +1108,27 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [scoreOrigin, setScoreOrigin] = useState<ScoreOrigin | null>(null);
   const [melodySource, setMelodySource] = useState<'mic' | 'track' | null>(null);
   const melodyPanel = useRef(0);
+  const [panelId, setPanelId] = useState(0);
   const [melodyPick, setMelodyPick] = useState<SoundPick | null>(null);
+  const invalidateMelodyPick = useCallback(() => {
+    setPanelId(++melodyPanel.current);
+    setMelodyPick(null);
+  }, []);
+  const setAbc = useCallback((value: string) => {
+    invalidateMelodyPick();
+    setAbcState(value);
+  }, [invalidateMelodyPick]);
+  const setCot = useCallback((value: YueCot | '') => {
+    invalidateMelodyPick();
+    if (value === 'off') cancelQueuedComposition();
+    setCotState(value);
+  }, [cancelQueuedComposition, invalidateMelodyPick]);
   const [melodyReading, setMelodyReading] = useState(false);
   const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean } | null>(null);
   const [modelCatalogue, setModelCatalogue] = useState<ModelCatalogue | null>(null);
   const [modelCatalogueProblem, setModelCatalogueProblem] = useState<string | null>(null);
   const [recogniserDownload, setRecogniserDownload] = useState<ModelDownload | 'starting' | null>(null);
+  const [cancellingRecogniser, setCancellingRecogniser] = useState(false);
   const composeRun = useRef<AbortController | null>(null);
   const [continueCommand, setContinueCommand] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -1179,10 +1200,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const placeholder = (key: string) => asText(defaults[key]);
   const maxBatch = Math.max(1, catalog?.max_batch ?? setup?.effective_max_batch ?? 1);
   const transcriberReady = Boolean(catalog?.transcriber);
-  const needsRecogniser = !transcriberReady && !setup?.profile_files?.transcriber;
   const [recogniserLookup, setRecogniserLookup] = useState(0);
   useEffect(() => {
-    if (!melodySource || !needsRecogniser || modelCatalogue) return;
+    if (!melodySource || transcriberReady || modelCatalogue) return;
     const controller = new AbortController();
     setModelCatalogueProblem(null);
     void fetch('/setup/catalog', { signal: controller.signal }).then(responseJson<ModelCatalogue>)
@@ -1194,7 +1214,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         if (!controller.signal.aborted) setModelCatalogueProblem(String(reason));
       });
     return () => controller.abort();
-  }, [melodySource, needsRecogniser, modelCatalogue, recogniserLookup]);
+  }, [melodySource, transcriberReady, modelCatalogue, recogniserLookup]);
   const recogniserSet = useMemo(() => {
     if (!modelCatalogue || !setup) return null;
     const { components, profiles } = modelCatalogue;
@@ -1207,8 +1227,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       && (!byKind.transcriber || component.id === byKind.transcriber));
     const sets = options.flatMap(head => {
       const base = components.find(component => component.kind === 'transcriber-base' && componentPrecision(head) === componentPrecision(component));
-      const ids = base && completeCustomComponentIds(components, { ...byKind, transcriber: head.id });
-      return ids ? [{ ids, bytes: selectedComponentBytes(components, ids.filter(id => !installed.includes(id))) }] : [];
+      if (!base) return [];
+      const ids = completeCustomComponentIds(components, { ...byKind, transcriber: head.id });
+      return ids ? [{
+        ids,
+        bytes: selectedComponentBytes(components, ids.filter(id => !installed.includes(id))),
+        installed: byKind.transcriber === head.id && installed.includes(head.id) && installed.includes(base.id),
+      }] : [];
     });
     return sets.sort((left, right) => left.bytes - right.bytes)[0] ?? null;
   }, [modelCatalogue, setup]);
@@ -1236,6 +1261,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     } catch (reason) {
       setRecogniserDownload(null);
       setMelodyProblem({ text: tt('scoreRecogniserInstallFailed'), detail: String(reason) });
+    }
+  };
+  const cancelRecogniser = async () => {
+    if (cancellingRecogniser || downloadJob?.status !== 'downloading'
+      || (setup?.active && setup.active.id !== downloadJob.id)) return;
+    setCancellingRecogniser(true);
+    setMelodyProblem(null);
+    try {
+      await responseJson(await fetch('/setup/cancel', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}',
+      }));
+    } catch (reason) {
+      setMelodyProblem({ text: tt('scoreRecogniserCancelFailed'), detail: String(reason) });
+    } finally {
+      setupStatusChanged();
+      setCancellingRecogniser(false);
     }
   };
   const effectiveCot: YueCot = cot || (defaults.cot as YueCot) || 'full';
@@ -1384,6 +1425,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
 
   const selectionKey = JSON.stringify([setup?.selected_profile_id, setup?.selected_component_ids, setup?.own_model]);
+  const recogniserInstalled = recogniserSet?.installed === true;
   useEffect(() => {
     if (!ready) { setCatalog(null); return; }
     const controller = new AbortController();
@@ -1392,7 +1434,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       .then((body: { catalog?: EngineCatalog }) => { if (!controller.signal.aborted) setCatalog(body.catalog ?? null); })
       .catch(() => { if (!controller.signal.aborted) setCatalog(null); });
     return () => controller.abort();
-  }, [ready, selectionKey]);
+  }, [ready, recogniserInstalled, selectionKey]);
 
 
   const coverRead = useRef<AbortController | null>(null);
@@ -1412,6 +1454,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
   const selectMode = (next: typeof mode) => {
     if (next !== 'cover') cancelCoverRead();
+    if (next !== mode) invalidateMelodyPick();
     setMode(next);
   };
 
@@ -1420,10 +1463,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setSelectedPlan(0);
     setScoreUndo(null);
     setScoreOrigin(null);
-    setWaitingToCompose(null);
+    cancelQueuedComposition();
     setCompositionStopped(false);
     setEditingEmptyAbc(false);
-  }, []);
+  }, [cancelQueuedComposition]);
 
   const editScore = (value: string) => {
     setAbc(value);
@@ -1483,7 +1526,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const clearScore = () => {
     cancelCoverRead();
     replaceScore('');
-    melodyPanel.current += 1;
     setMelodySource(null);
     setMelodyProblem(null);
     setBedOpen(false);
@@ -1542,7 +1584,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (request.output_format === 'mp3' || request.output_format === 'flac' || request.output_format === 'wav32') setFormat(request.output_format);
     if (Array.isArray(request.adapters)) setAdapters(savedAdapters);
     setError(null);
-  }, [cancelCoverRead, resetScoreVariants]);
+  }, [cancelCoverRead, resetScoreVariants, setAbc, setCot]);
 
   // Create is kept in a React Activity: showing it again reruns this effect with the same Reuse, which would put the
   // song's request back over what was edited since; each Reuse is applied once, by its timestamp
@@ -1624,7 +1666,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     // A song made without LoRA reuses without it, whatever was picked before.
     setAdapters(usesFromSettings(settings));
     setMode('studio');
-  }, [initialData, applyRequest, changeMusicModel, native.restore, pair.select, resetScoreVariants]);
+  }, [initialData, applyRequest, changeMusicModel, native.restore, pair.select, resetScoreVariants, setAbc, setCot]);
 
   useEffect(() => {
     setCoverPlaying(false);
@@ -1636,7 +1678,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // A request from another page is applied once, by its id: the form's effects
   // run again each time it is shown, and must not repeat what they already did.
   const appliedRequest = useRef<number | null>(null);
-  const [pendingLyrics, setPendingLyrics] = useState<string | null>(null);
+  const [pendingLyrics, setPendingLyrics] = useState<{ text: string; origin?: ScoreOrigin } | null>(null);
   const lyricsProfileMissing = (audioCpp || nativeEngine === 'hotstep') && !native.profile;
   const lyricsProfilePending = lyricsProfileMissing && (native.loading || native.error);
   useEffect(() => {
@@ -1646,11 +1688,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
       if (lyricsProfileMissing || !hasLyricsField || onlyTagsOrBlank) applyIncomingLyrics(request.text);
-      else setPendingLyrics(request.text);
+      else setPendingLyrics({ text: request.text });
       return;
     }
     setPendingLyrics(null);
     if (request.kind === 'transcribe') {
+      invalidateMelodyPick();
       // a library track to cover: its recording becomes the score, and its own
       // words start the lyric sheet when there is nothing there yet
       const { song, melodyOnly } = request;
@@ -1672,6 +1715,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setMode('studio');
       setResingFrom({ title: song.title, lyrics: song.lyrics ?? '' });
     } else if (request.kind === 'midi') {
+      invalidateMelodyPick();
       // a track made or edited in the MIDI editor: its MIDI becomes the score,
       // through the MIDI import, where the voice's part is chosen
       if (!yue) chooseRoute('local');
@@ -1875,9 +1919,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const openMelodySource = (source: MelodySource) => {
     if (scoreDisabled || scoreEditsDisabled) return;
     cancelCoverRead();
-    melodyPanel.current += 1;
+    invalidateMelodyPick();
     setMelodySource(source === 'mic' || source === 'track' ? source : null);
-    setMelodyPick(null);
     setMelodyProblem(null);
     setCompositionStopped(false);
     setBedOpen(source === 'bed');
@@ -1903,9 +1946,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (signal.aborted) return;
       replaceScore(score.trimEnd());
       setScoreOrigin({ words: pick.origin === 'library' ? pick.song?.lyrics?.trim() || undefined : undefined });
-      melodyPanel.current += 1;
       setMelodySource(null);
-      setMelodyPick(null);
     } catch (reason) {
       if (signal.aborted) return;
       const detail = reason instanceof Error ? reason.message : String(reason);
@@ -2043,7 +2084,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (!ready) { setError(unavailableHint); return; }
     if (!style.trim() && !lyrics.trim()) { setFieldIssue('style'); goToField('style'); return; }
     setCompositionStopped(false);
-    if (queueBusy) { setWaitingToCompose(extend ? 'extend' : 'compose'); return; }
+    if (queueBusy && !fromQueue) {
+      queuedScoreComposition.current = () => {
+        setWaitingToCompose(null);
+        void runComposition(extend, true);
+      };
+      setWaitingToCompose(extend ? 'extend' : 'compose');
+      return;
+    }
     cancelCoverRead();
     setError(null);
     setComposing(true);
@@ -2083,17 +2131,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setComposing(false);
     }
   };
-  const composeAfterSong = useEffectEvent((extend: boolean) => void runComposition(extend, true));
-  useEffect(() => {
-    if (!waitingToCompose || queueBusy) return;
-    setWaitingToCompose(null);
-    composeAfterSong(waitingToCompose === 'extend');
-  }, [waitingToCompose, queueBusy]);
+  useLayoutEffect(() => {
+    if (!waitingToCompose || !queuedScoreComposition.current) return;
+    queuedScoreComposition.current = () => {
+      setWaitingToCompose(null);
+      void runComposition(waitingToCompose === 'extend', true);
+    };
+  });
 
   const stopComposition = () => {
     if (!composing && !waitingToCompose) return;
     composeRun.current?.abort();
-    setWaitingToCompose(null);
+    cancelQueuedComposition();
     setCompositionStopped(true);
   };
 
@@ -2824,7 +2873,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // The model card: melody mode does not strip chord symbols by itself.
   const melodyWithChords = effectiveCot === 'melody' && CHORD_SYMBOL.test(abc);
   const toolResultText = toolResultStrings[language];
-  const applyIncomingLyrics = (text: string) => {
+  const applyIncomingLyrics = (text: string, origin?: ScoreOrigin) => {
     setPendingLyrics(null);
     if (lyricsProfileMissing || !hasLyricsField) {
       const selectLyricsProfile = {
@@ -2850,25 +2899,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (assistRun.current) stopAssistant();
     if (instrumental) void switchInstrumental(false);
     setLyrics(text);
+    if (origin) setScoreOrigin(current => current === origin ? {} : current);
     window.requestAnimationFrame(() => goToField('lyrics'));
   };
 
   const scoreContinueAction = { label: tt('composeContinue'), run: () => void runComposition(true), disabled: continueDisabled };
   const selectScoreMode = (value: YueCot) => {
-    if (value !== effectiveCot) {
-      if (melodyReading) cancelCoverRead();
-      if (value === 'off') setWaitingToCompose(null);
-    }
+    if (value === effectiveCot) return;
+    if (melodyReading) cancelCoverRead();
     setCot(value);
   };
   const closeMelodySource = () => {
     cancelCoverRead();
-    melodyPanel.current += 1;
+    invalidateMelodyPick();
     setMelodySource(null);
-    setMelodyPick(null);
     setMelodyProblem(null);
   };
-  const panelId = melodyPanel.current;
   const scoreAudioLabel = melodySource === 'mic' ? tt('scoreSourceMic') : tt('scoreSourceTrack');
   const scoreAudioBusy = melodySource === 'mic' ? tt('scoreListeningMic')
     : tt('scoreListeningTrack').replace('{name}', () => melodyPick?.title || t('untitled'));
@@ -2925,9 +2971,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <Notice tone="info" text={tt('scoreSourceOpening')} action={scoreContinueAction} />
               {scoreOrigin.words && <Notice tone="info" text={tt('scoreTrackHasWords')} action={{ label: tt('scoreTakeWords'), run: () => {
                 if (!scoreOrigin.words) return;
-                if (lyrics.trim() && lyrics !== scoreOrigin.words) setPendingLyrics(scoreOrigin.words);
-                else applyIncomingLyrics(scoreOrigin.words);
-                setScoreOrigin({});
+                if (lyrics.trim() && lyrics !== scoreOrigin.words) setPendingLyrics({ text: scoreOrigin.words, origin: scoreOrigin });
+                else applyIncomingLyrics(scoreOrigin.words, scoreOrigin);
               } }} />}
             </div>}
             {hasScore && scoreCoverTitle && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">
@@ -3004,6 +3049,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 className={`${CONTROL} resize-none overflow-y-auto font-mono text-[11px] leading-4 custom-scrollbar`}
               />
             </Disclosure>}
+            {/%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
+              <input type="checkbox" className="mt-0.5 accent-pink-500" disabled={scoreEditsDisabled}
+                checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)}
+                onChange={event => {
+                  cancelCoverRead();
+                  editScore(abc.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`));
+                }} />
+              {midiImportOptions[language].keep}
+            </label>}
             {!hasScore && !editingEmptyAbc && <div className="mt-3">
               <p className="text-sm font-semibold">{tt('scoreEmptyTitle')}</p>
               <p className="mt-1 text-xs text-zinc-500">{tt('scoreEmptyHint')}</p>
@@ -3066,20 +3120,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </div>
               {!transcriberReady && (installingRecogniser ? (
                 <Notice tone="info" text={downloadJob?.status === 'completed' ? unavailableHint : t('downloading')}
-                  action={downloadJob?.status === 'completed' && (enginePaused || Boolean(setup?.engine_error)) ? scoreEngineAction : undefined}>
+                  action={downloadJob?.status === 'downloading' && (!setup?.active || setup.active.id === downloadJob.id)
+                    ? { label: t('cancel'), run: () => void cancelRecogniser(), disabled: cancellingRecogniser }
+                    : downloadJob?.status === 'completed' && (enginePaused || Boolean(setup?.engine_error)) ? scoreEngineAction : undefined}>
                   <progress className="w-full accent-pink-600" aria-label={t('downloading')}
                     max={100} value={downloadJob?.status === 'completed' ? 100 : scoreDownloadProgress} />
                 </Notice>
-              ) : needsRecogniser && recogniserSet ? (
+              ) : recogniserSet && !recogniserInstalled ? (
                 <Notice text={tt('scoreRecogniserNeeded').replace('{size}', formatSize(recogniserSet.bytes, language))}
                   action={{ label: t('download'), run: () => void downloadRecogniser(), disabled: setup?.active?.status === 'downloading' }} />
-              ) : modelCatalogueProblem || (modelCatalogue && setup && needsRecogniser) ? (
+              ) : modelCatalogueProblem || (modelCatalogue && setup && !recogniserSet) ? (
                 <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={modelCatalogueProblem || unavailableHint}
                   action={modelCatalogueProblem ? { label: createText.retry, run: () => setRecogniserLookup(value => value + 1) } : scoreEngineAction} />
-              ) : <Notice tone="info" text={needsRecogniser ? t('modelLoading') : unavailableHint} action={scoreEngineAction} />)}
+              ) : <Notice tone="info" text={recogniserInstalled ? unavailableHint : t('modelLoading')} action={scoreEngineAction} />)}
               {!installingRecogniser && downloadJob?.status === 'failed' &&
                 <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={downloadJob.error || undefined} />}
-              {downloadJob?.status === 'cancelled' && <Notice tone="info" text={tt('scoreComposeStopped')} />}
+              {downloadJob?.status === 'cancelled' && <Notice tone="info" text={tt('scoreRecogniserCancelled')} />}
               {transcriberReady && <div inert={melodyReading}>
                 <SoundSource key={panelId} place={melodySource === 'mic' ? 'score-mic' : 'score-track'} label={scoreAudioLabel} showLabel={false}
                   sources={melodySource === 'mic' ? ['mic'] : ['library', 'file']}
@@ -4326,7 +4382,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             replaceScore(imported.abc.trimEnd());
             setScoreOrigin({});
             if (imported.lyrics) {
-              if (lyrics.trim() && lyrics !== imported.lyrics) setPendingLyrics(imported.lyrics);
+              if (lyrics.trim() && lyrics !== imported.lyrics) setPendingLyrics({ text: imported.lyrics });
               else applyIncomingLyrics(imported.lyrics);
             }
           }}
@@ -4338,7 +4394,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           title={toolResultText.replaceLyricsTitle}
           message={toolResultText.replaceLyricsMessage}
           confirmLabel={toolResultText.replace}
-          onConfirm={() => applyIncomingLyrics(pendingLyrics)}
+          onConfirm={() => applyIncomingLyrics(pendingLyrics.text, pendingLyrics.origin)}
           onCancel={() => setPendingLyrics(null)}
         />
       )}
