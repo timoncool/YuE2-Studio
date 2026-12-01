@@ -1,0 +1,6 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="220" height="52" viewBox="0 0 220 52" role="img" aria-label="Boosty">
+<rect x="0.5" y="0.5" width="219" height="51" rx="12" fill="#ffffff" stroke="#1f2328" stroke-opacity="0.16"/>
+<rect x="14" y="12" width="6" height="28" rx="3" fill="#F15F2C"/>
+<text x="34" y="33" fill="#1f2328" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans',sans-serif" font-size="19" font-weight="700">Boosty</text>
+<text x="200" y="34" fill="#F15F2C" font-family="-apple-system,'Segoe UI',Roboto,Arial,sans-serif" font-size="21" font-weight="700" text-anchor="end">→</text>
+</svg>

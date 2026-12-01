@@ -952,7 +952,19 @@ form with your draft filled in. You can preview the report before choosing
 
 I build open-source software and do AI research. Most of what I create is free and available to everyone. Your donations help me keep creating without worrying about where the next meal comes from =)
 
-**[All donation methods](DONATE.md)** · [Русский](DONATE.ru.md) · [中文](DONATE.zh.md) · [日本語](DONATE.ja.md) · [한국어](DONATE.ko.md) · [Português](DONATE.pt.md) | **[dalink.to/nerual_dreming](https://dalink.to/nerual_dreming)** | **[boosty.to/neuro_art](https://boosty.to/neuro_art)** | **[lava.top/timoncool](https://app.lava.top/timoncool)**
+<!-- donate:start -->
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
+<sub><b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay</sub>
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
+<sub><b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP</sub>
+</p>
+<p>
+<a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>
+</p>
+<!-- donate:end -->
 
 - **BTC:** `1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC`
 - **ETH (ERC20):** `0xb5db65adf478983186d4897ba92fe2c25c594a0c`
