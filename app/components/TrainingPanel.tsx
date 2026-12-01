@@ -1,8 +1,12 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
+import { Disclosure } from './kit/Disclosure';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { Skeleton } from './kit/Skeleton';
 import { failureStrings } from '../i18n/failures';
+import { trainingPanelStrings } from '../i18n/training';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, CheckSquare, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOpen, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Music, Play, Plus, RotateCcw, Search, Square, Trash2, UploadCloud, Wand2, X } from 'lucide-react';
@@ -218,6 +222,7 @@ const errorText = (problem: unknown) => (problem instanceof Error ? problem.mess
 /** The pack: what it holds, the requirements, and its download. */
 const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => void; onChanged: () => void }> = ({ state, onError, onChanged }) => {
   const { t, language } = useStrings();
+  const words = trainingPanelStrings[language];
   const total = state.pack.reduce((sum, file) => sum + file.bytes, 0);
   const missing = state.pack.filter(file => !file.installed).reduce((sum, file) => sum + file.bytes, 0);
   const download = state.download && !state.download.done ? state.download : null;
@@ -227,7 +232,15 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
       <p className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white"><Download size={16} className="text-pink-500" />{t('trainingSetupTitle')}</p>
       <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('trainingSetupNeeds').replace('{size}', downloadSize(total, language)).replace('{vram}', String(state.min_vram_gb))}</p>
       {!state.card_trains && (
-        <div className="mt-2"><Notice role={null} text={state.card_needs === 'driver' ? t('trainingNeedsDriver').replace('{driver}', String(state.trainer_driver ?? '')) : t(state.card_needs === 'architecture' ? 'trainingNeedsTuring' : 'trainingNeedsNvidia')} /></div>
+        <div className="mt-2">
+          {state.card_needs === 'driver' ? (
+            <Notice role={null} text={words.needsDriver.replace('{driver}', String(state.trainer_driver ?? ''))}>
+              <a href="https://www.nvidia.com/Download/index.aspx" target="_blank" rel="noopener noreferrer" className={SECONDARY_BUTTON}>
+                {words.downloadDriver}
+              </a>
+            </Notice>
+          ) : <Notice role={null} text={t(state.card_needs === 'architecture' ? 'trainingNeedsTuring' : 'trainingNeedsNvidia')} />}
+        </div>
       )}
       <ul className="mt-3 space-y-1.5">
         {state.pack.map(file => (
@@ -246,7 +259,7 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
           <div className="mt-2 h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
             <div className="h-full bg-linear-to-r from-orange-500 to-pink-600 transition-[width]" style={{ width: `${percent}%` }} />
           </div>
-          <button type="button" onClick={() => void cancelTrainingPack().then(onChanged)} className={`${OUTLINE} mt-3`}><X size={13} />{t('adaptersCancel')}</button>
+          <button type="button" onClick={() => void cancelTrainingPack().then(onChanged).catch(problem => onError(errorText(problem)))} className={`${OUTLINE} mt-3`}><X size={13} />{t('adaptersCancel')}</button>
         </div>
       ) : (
         missing > 0 && state.card_trains && (
@@ -255,11 +268,15 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
           </button>
         )
       )}
-      {state.download?.done && state.download.error && state.download.error !== 'cancelled' && (
-        <>
-          <div className="mt-3"><ErrorNote text={failureStrings[language].trainingComponents} detail={state.download.error} /></div>
-          <ManualRuntimeArchive archive={state.download.manual_archive} retryLabel={t('trainingDownload')} />
-        </>
+      {state.download?.done && state.download.error && (
+        state.download.error === 'cancelled' ? (
+          <div className="mt-3"><Notice tone="info" text={words.downloadCancelled} /></div>
+        ) : (
+          <>
+            <div className="mt-3"><ErrorNote text={failureStrings[language].trainingComponents} detail={state.download.error} /></div>
+            <ManualRuntimeArchive archive={state.download.manual_archive} retryLabel={t('trainingDownload')} />
+          </>
+        )
       )}
     </section>
   );
@@ -803,8 +820,10 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
   const { language } = useI18n();
+  const words = trainingPanelStrings[language];
   const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula' | 'rvc'>(voices ? 'rvc' : 'yue2');
   const [installingBase, setInstallingBase] = useState(false);
+  const [revealError, setRevealError] = useState<string | null>(null);
   const base = state.training_bases?.find(option => option.id === baseId);
   const alternateBase = Boolean(base && base.id !== 'stock');
   const baseDownload = state.training_base_download;
@@ -824,6 +843,15 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
     : state.pack_ready;
   const packReady = selectedPackReady
     && (state.separator_ready || String(recipe.preset) !== 'tuned' || recipe.lyric_timing !== true);
+  const revealOwnBase = async () => {
+    setRevealError(null);
+    try {
+      const response = await fetch('/v1/training/own-base/reveal', { method: 'POST' });
+      if (!response.ok) throw new Error(`HTTP ${response.status}: ${await response.text()}`);
+    } catch (problem) {
+      setRevealError(errorText(problem));
+    }
+  };
   const installBase = async (id: string) => {
     setInstallingBase(true);
     try {
@@ -876,9 +904,15 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
             options={(state.training_bases ?? []).map(option => ({ value: option.id, label: option.label }))} />
         </label>
         {alternateBase && base?.note && <p className={HINT}>{base.note}</p>}
-        {state.training_own_base_folder && <p className={HINT}>
-          {t('trainingOwnBase')} <code className="break-all">{state.training_own_base_folder}</code>
-        </p>}
+        {state.training_own_base_folder && (
+          <>
+            <div className="mt-2 flex flex-wrap items-center gap-2">
+              <span className="text-sm text-zinc-700 dark:text-zinc-200">{words.ownBase}</span>
+              <SecondaryButton onClick={() => void revealOwnBase()}>{words.openFolder}</SecondaryButton>
+            </div>
+            {revealError !== null && <div className="mt-2"><ErrorNote compact text={words.revealFailed} detail={revealError} /></div>}
+          </>
+        )}
         {alternateBase && base && !selectedPackReady && !(baseDownload && !baseDownload.done) &&
           <button type="button" className={`${OUTLINE} mt-2`}
             disabled={installingBase || !state.card_trains} onClick={() => void installBase(base.id)}>
@@ -1230,10 +1264,9 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
 
       {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} /></div>}
       {run.log && run.log.length > 0 && (
-        <details className="mt-2">
-          <summary className="cursor-pointer text-[11px] text-zinc-500">{t('trainingLog')}</summary>
+        <Disclosure className="mt-2" title={t('trainingLog')}>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-600 dark:bg-black/30 dark:text-zinc-400">{run.log.join('\n')}</pre>
-        </details>
+        </Disclosure>
       )}
     </section>
   );
@@ -1278,12 +1311,16 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
 
   // the service being away is its own message, gone as soon as it answers again
   const [offline, setOffline] = useState<string | null>(null);
+  const refreshId = useRef(0);
   const refresh = useCallback(async () => {
+    const id = ++refreshId.current;
     try {
-      setState(await fetchTraining());
+      const next = await fetchTraining();
+      if (id !== refreshId.current) return;
+      setState(next);
       setOffline(null);
     } catch (problem) {
-      setOffline(errorText(problem));
+      if (id === refreshId.current) setOffline(errorText(problem));
     }
   }, []);
 
@@ -1379,7 +1416,11 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
     }
   };
 
-  if (!state) return <p className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />{offline}</p>;
+  const words = trainingPanelStrings[language];
+  const loadError = offline === null ? null : (
+    <ErrorNote compact text={words.loadFailed} detail={offline} action={{ label: words.retry, run: () => void refresh() }} />
+  );
+  if (!state) return loadError ?? <Skeleton />;
   const jobFailures = job && dataset && job.dataset === dataset.id && job.finished
     ? job.failures.filter(failure => !failure.item)
     : [];
@@ -1477,7 +1518,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
         </div>
       )}
 
-      {offline && <ErrorNote compact text={offline} />}
+      {loadError}
       {error && <ErrorNote text={error} onClose={() => setError(null)} />}
 
       <ConfirmDialog
