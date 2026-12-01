@@ -1,6 +1,6 @@
 <#
 Publish the component catalogue: assemble docs/components/1/components.json from
-distribution/components-src/*.json, check every new or changed file address
+distribution/components-src/*.json, check every new or changed file or engine archive address
 (size and SHA-256 of the bytes actually served), raise the sequence above both the
 committed and the published catalogue, sign it with the studio's updater key and verify it.
 The pair in docs/ is replaced only once the new one is signed and verified.
@@ -19,6 +19,22 @@ function Invoke-Native([string]$Failure, [scriptblock]$Command) {
     $ErrorActionPreference = 'Continue'
     & $Command 2>&1 | ForEach-Object { Write-Host "$_" }
     if ($LASTEXITCODE -ne 0) { throw "[ERROR] $Failure" }
+}
+
+function Assert-Download([string]$Name, $Entry, $PreviousEntries, [string]$Temp) {
+    foreach ($before in $PreviousEntries) {
+        if ($before.url -ceq $Entry.url -and $before.sha256 -eq $Entry.sha256 -and $before.bytes -eq $Entry.bytes) { return }
+    }
+
+    Write-Output "[..] checking $Name"
+    try {
+        Invoke-Native "${Name}: $($Entry.url) is not reachable" { curl.exe -fsSL --retry 3 -o $Temp $Entry.url }
+        $length = (Get-Item $Temp).Length
+        $sha = (Get-FileHash -Algorithm SHA256 $Temp).Hash.ToLowerInvariant()
+        if ($length -ne $Entry.bytes -or $sha -ne $Entry.sha256) {
+            throw "[ERROR] ${Name}: served $length bytes, SHA $sha; the table says $($Entry.bytes), $($Entry.sha256)"
+        }
+    } finally { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
 }
 
 $root = Split-Path -Parent $PSScriptRoot
@@ -52,20 +68,17 @@ try {
 
     $data = Get-Content -Raw -Encoding utf8 $next | ConvertFrom-Json
     if (-not $SkipFetch) {
+        $temp = Join-Path $work 'download'
         foreach ($property in $data.files.PSObject.Properties) {
-            $file = $property.Value
             $before = if ($old) { $old.files.($property.Name) } else { $null }
-            if ($before -and $before.url -eq $file.url -and $before.sha256 -eq $file.sha256 -and $before.bytes -eq $file.bytes) { continue }
-            Write-Output "[..] checking $($property.Name)"
-            $temp = Join-Path $work 'download'
-            try {
-                Invoke-Native "$($property.Name): $($file.url) is not reachable" { curl.exe -fsSL --retry 3 -o $temp $file.url }
-                $length = (Get-Item $temp).Length
-                $sha = (Get-FileHash -Algorithm SHA256 $temp).Hash.ToLowerInvariant()
-                if ($length -ne $file.bytes -or $sha -ne $file.sha256) {
-                    throw "[ERROR] $($property.Name): served $length bytes, SHA $sha; the table says $($file.bytes), $($file.sha256)"
-                }
-            } finally { Remove-Item -LiteralPath $temp -Force -ErrorAction SilentlyContinue }
+            Assert-Download $property.Name $property.Value $before $temp
+        }
+        foreach ($engine in $data.engines) {
+            $previous = $old.engines | Where-Object {
+                $_.engine -ceq $engine.engine -and $_.platform -ceq $engine.platform -and
+                $_.revision -ceq $engine.revision -and $_.archive -ceq $engine.archive
+            }
+            Assert-Download $engine.archive $engine $previous $temp
         }
     }
 
