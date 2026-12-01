@@ -4,15 +4,13 @@
 
 Je crée des applications gratuites qui tournent sur votre propre ordinateur : musique, doublage, voix et plus encore. Tout le code source est ouvert et disponible sur GitHub.
 
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/fr-lava-button.svg" alt="lava.top: Ponctuel ou mensuel · carte, PayPal, Apple Pay, SBP · tout pays" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-button.svg" alt="Boosty: Abonnement mensuel · carte, SBP" height="58"></a>
+</p>
+
 ## Pourquoi c'est important
 
 Sans soutien, les applications ne disparaîtront pas du jour au lendemain, mais elles vont s'éteindre peu à peu : moins de mises à jour, des bugs qui traînent, de nouveaux modèles qui arrivent en retard. Avec du soutien, c'est l'inverse. Ce qui arrivera dépend de vous.
-
-<table>
-<tr><th>Ponctuel</th><th>Mensuel</th></tr>
-<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/fr-lava.svg" alt="Faire un don" height="40"></a><br><sub><b>lava.top</b> · carte, PayPal, Apple Pay, SBP · tout pays, y compris la Chine</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/fr-lavasub.svg" alt="S'abonner" height="40"></a><br><sub><b>lava.top</b> · carte, PayPal · tout pays, y compris la Chine</sub></td></tr>
-<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/fr-dalink.svg" alt="Faire un don" height="40"></a><br><sub><b>DaLink</b> · carte, SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty.svg" alt="S'abonner" height="40"></a><br><sub><b>Boosty</b> · carte, SBP</sub></td></tr>
-</table>
 
 ## Comment faire un don
 

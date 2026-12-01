@@ -4,15 +4,13 @@
 
 I build free apps that run on your own computer: music, dubbing, voice and more. All the source code is open and lives on GitHub.
 
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava-button.svg" alt="lava.top: One-time or monthly · card, PayPal, Apple Pay, SBP · any country" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty-button.svg" alt="Boosty: Monthly subscription · card, SBP" height="58"></a>
+</p>
+
 ## Why it matters
 
 Without support, the apps won't vanish overnight, but they'll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it's the other way round. Which of the two happens is up to you.
-
-<table>
-<tr><th>One-time</th><th>Monthly</th></tr>
-<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava.svg" alt="Donate" height="40"></a><br><sub><b>lava.top</b> · card, PayPal, Apple Pay, SBP · any country, including China</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/en-lavasub.svg" alt="Subscribe" height="40"></a><br><sub><b>lava.top</b> · card, PayPal · any country, including China</sub></td></tr>
-<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/en-dalink.svg" alt="Donate" height="40"></a><br><sub><b>DaLink</b> · card, SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty.svg" alt="Subscribe" height="40"></a><br><sub><b>Boosty</b> · card, SBP</sub></td></tr>
-</table>
 
 ## How to donate
 
