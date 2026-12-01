@@ -654,7 +654,7 @@ impl YueServerSupervisor {
         // Through `spawn_dying_with_parent`, not `Command::spawn`: the engine must
         // not outlive a studio that is killed rather than closed.
         let process = music_core::process::spawn_dying_with_parent(command)
-            .with_context(|| format!("start yue-server {}", self.config.executable.display()))?;
+            .map_err(|error| spawn_error(&self.config.executable, error))?;
         // The engine must not outlive the studio, however the studio ends.
         music_core::process::adopt(&process);
         self.child = Some(YueServerChild { process, log, output_start });
@@ -955,6 +955,14 @@ fn last_startup_line(log: &mut fs::File, output_start: u64) -> Result<String> {
     Ok(last_line)
 }
 
+fn spawn_error(executable: &Path, error: std::io::Error) -> anyhow::Error {
+    if music_core::process::blocked_by_app_control(None, Some(&error)) {
+        anyhow::Error::new(error).context(music_core::process::APP_CONTROL_BLOCKED)
+    } else {
+        anyhow::Error::new(error).context(format!("start yue-server {}", executable.display()))
+    }
+}
+
 /// Keep the processor capabilities even if Windows never supplies an Event 1000.
 fn illegal_instruction_diagnostic(code: Option<i32>, fault: Option<&music_core::process::Fault>) -> Option<String> {
     if code != Some(0xc000001du32 as i32) {
@@ -1055,6 +1063,17 @@ fn hip_tensile_uses_the_installed_library_folder_and_handles_legacy_limits() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn engine_spawn_diagnoses_app_control_refusals() {
+        let executable = Path::new(EXECUTABLE);
+        let blocked = spawn_error(executable, std::io::Error::from_raw_os_error(4551));
+        assert_eq!(blocked.to_string(), music_core::process::APP_CONTROL_BLOCKED);
+
+        let missing = spawn_error(executable, std::io::Error::from_raw_os_error(2));
+        assert_eq!(missing.to_string(), format!("start yue-server {EXECUTABLE}"));
+        assert_eq!(missing.downcast_ref::<std::io::Error>().unwrap().raw_os_error(), Some(2));
+    }
 
     #[test]
     fn illegal_instruction_keeps_cpu_capabilities_even_without_an_event_record() {
