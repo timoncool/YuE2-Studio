@@ -14,9 +14,10 @@ export function setLibraryPlaybackRate(
 export function loadLibraryTrack(
   audio: HTMLAudioElement,
   previousId: string | null,
-  track: { id: string; audioUrl: string },
+  track: { id: string; audioUrl: string; activeVersion?: string },
+  previousVersion = 'original',
 ): boolean {
-  if (previousId === track.id) return false;
+  if (previousId === track.id && previousVersion === (track.activeVersion ?? 'original')) return false;
   setLibraryPlaybackRate(audio, 1);
   audio.src = track.audioUrl;
   audio.load();

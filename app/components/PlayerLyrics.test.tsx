@@ -2,6 +2,7 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { Player } from './Player';
+import { loadLibraryTrack } from '../services/playerTempo';
 import type { Song } from '../types';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
@@ -162,32 +163,38 @@ it('keeps lyric seeks enabled after the playing library track is renamed without
   expect(seek).toHaveBeenCalledTimes(2);
 });
 
-it('only seeks within the active library audio version once it is loaded', () => {
+it('reloads the active library audio version and only enables lyric seeks once it is loaded', () => {
   const mediaUrl = 'https://studio.example/v1/library/media/karaoke';
-  audio.src = `${mediaUrl}?v=1`;
+  const originalSong = { ...song, audioUrl: `${mediaUrl}?v=1` };
+  const renamedSong = { ...originalSong, title: 'Renamed track', activeVersion: 'original', audioUrl: `${mediaUrl}?v=2` };
+  const processedSong = { ...renamedSong, activeVersion: 'processed', audioUrl: `${mediaUrl}?v=3` };
+  const load = vi.spyOn(audio, 'load').mockImplementation(() => undefined);
+
   currentSrc = '';
-  renderPlayer({ ...song, audioUrl: audio.src });
+  expect(loadLibraryTrack(audio, null, originalSong)).toBe(true);
+  renderPlayer(originalSong);
   currentSrc = audio.src;
   act(() => audio.dispatchEvent(new Event('loadedmetadata')));
-
-  const processedSong = { ...song, activeVersion: 'processed', audioUrl: `${mediaUrl}?v=2` };
-  renderPlayer(processedSong);
   act(() => lyricsTrigger().click());
+
+  expect(loadLibraryTrack(audio, originalSong.id, renamedSong, originalSong.activeVersion)).toBe(false);
+  renderPlayer(renamedSong);
+  expect(load).toHaveBeenCalledOnce();
+  expect(audio.src).toBe(originalSong.audioUrl);
+  expect(lyricButton('Third line').hasAttribute('aria-disabled')).toBe(false);
+
+  renderPlayer(processedSong);
+  expect(lyricButton('Third line').getAttribute('aria-disabled')).toBe('true');
+  expect(loadLibraryTrack(audio, renamedSong.id, processedSong, renamedSong.activeVersion)).toBe(true);
+  expect(load).toHaveBeenCalledTimes(2);
+  expect(audio.src).toBe(processedSong.audioUrl);
+  act(() => audio.dispatchEvent(new Event('emptied')));
 
   for (const name of ['Third line', 'words']) {
     const button = lyricButton(name);
     expect(button.getAttribute('aria-disabled')).toBe('true');
     act(() => button.click());
   }
-  expect(seek).not.toHaveBeenCalled();
-
-  renderPlayer({ ...song, activeVersion: 'original', audioUrl: `${mediaUrl}?v=3` });
-  expect(lyricButton('Third line').hasAttribute('aria-disabled')).toBe(false);
-
-  renderPlayer(processedSong);
-  audio.src = processedSong.audioUrl;
-  act(() => audio.dispatchEvent(new Event('emptied')));
-  act(() => lyricButton('Third line').click());
   expect(seek).not.toHaveBeenCalled();
 
   currentSrc = audio.src;

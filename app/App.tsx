@@ -465,7 +465,7 @@ function AppContent() {
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const selectedSongRef = useRef<Song | null>(null);
-  const currentSongIdRef = useRef<string | null>(null);
+  const loadedTrackRef = useRef<Pick<Song, 'id' | 'activeVersion'> | null>(null);
   const changePlaybackRate = useCallback((rate: number) => {
     if (audioRef.current) setLibraryPlaybackRate(audioRef.current, rate);
     setPlaybackRate(rate);
@@ -980,11 +980,12 @@ function AppContent() {
       }
     };
 
-    const loaded = loadLibraryTrack(audio, currentSongIdRef.current, {
-      id: currentSong.id, audioUrl: currentSong.audioUrl,
-    });
+    const loadedTrack = loadedTrackRef.current;
+    const loaded = loadLibraryTrack(audio, loadedTrack?.id ?? null, {
+      id: currentSong.id, audioUrl: currentSong.audioUrl, activeVersion: currentSong.activeVersion,
+    }, loadedTrack?.activeVersion);
     if (loaded) {
-      currentSongIdRef.current = currentSong.id;
+      loadedTrackRef.current = currentSong;
       setPlaybackRate(1);
     }
     if (isPlaying) playAudio();
@@ -1356,7 +1357,7 @@ function AppContent() {
             if (audioRef.current) {
               audioRef.current.pause();
               audioRef.current.src = '';
-              currentSongIdRef.current = null;
+              loadedTrackRef.current = null;
             }
           }
 
