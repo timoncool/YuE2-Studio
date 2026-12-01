@@ -9,14 +9,16 @@
 //! How much a file weighs is asked of the server serving it, never assumed -
 //! see `sizes` for what assuming it cost.
 
+use std::collections::{HashMap, VecDeque};
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::{Arc, Mutex as QueueMutex};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, MutexGuard, Notify};
 
 /// What a downloadable asset is for.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -72,6 +74,7 @@ pub struct AssetStatus {
     pub vram_gb: Option<u32>,
     pub note: &'static str,
     pub installed: bool,
+    pub queued: bool,
     /// Bytes already on disk, so a resumed download reports honestly.
     pub downloaded_bytes: u64,
     /// The program (yue2, dub...) it was taken from in this run instead of being downloaded.
@@ -107,6 +110,61 @@ pub struct ManualArchive {
     path: PathBuf,
 }
 
+#[derive(Default)]
+struct DownloadQueue {
+    running: bool,
+    waiting: VecDeque<Arc<QueuedDownload>>,
+}
+
+impl DownloadQueue {
+    fn wake_next(&self) {
+        if !self.running && let Some(next) = self.waiting.front() {
+            next.ready.notify_one();
+        }
+    }
+}
+
+struct QueuedDownload {
+    progress: DownloadProgress,
+    assets: Vec<&'static Asset>,
+    ready: Notify,
+    cancelled: AtomicBool,
+}
+
+struct DownloadTurn {
+    queue: Arc<QueueMutex<DownloadQueue>>,
+    request: Arc<QueuedDownload>,
+    started: bool,
+}
+
+impl DownloadTurn {
+    fn try_start(&mut self) -> Result<bool> {
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        if self.request.cancelled.load(Ordering::Relaxed) {
+            bail!("cancelled");
+        }
+        if queue.running || !queue.waiting.front().is_some_and(|next| Arc::ptr_eq(next, &self.request)) {
+            return Ok(false);
+        }
+        queue.waiting.pop_front();
+        queue.running = true;
+        self.started = true;
+        Ok(true)
+    }
+}
+
+impl Drop for DownloadTurn {
+    fn drop(&mut self) {
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        if self.started {
+            queue.running = false;
+        } else {
+            queue.waiting.retain(|request| !Arc::ptr_eq(request, &self.request));
+        }
+        queue.wake_next();
+    }
+}
+
 /// Owns one capability's download directory.
 #[derive(Clone)]
 pub struct Downloader {
@@ -116,11 +174,12 @@ pub struct Downloader {
     runtime_root: PathBuf,
     http: reqwest::Client,
     progress: Arc<Mutex<Option<DownloadProgress>>>,
-    rejected: Arc<Mutex<std::collections::HashMap<String, DownloadProgress>>>,
+    finished: Arc<Mutex<HashMap<String, DownloadProgress>>>,
+    queue: Arc<QueueMutex<DownloadQueue>>,
     /// Raised to stop whatever is downloading. What has already arrived stays
     /// on disk with its manifest, so pressing this is a pause as much as a
     /// cancel: the next attempt carries on from the last finished piece.
-    cancel: Arc<std::sync::atomic::AtomicBool>,
+    cancel: Arc<AtomicBool>,
 }
 
 impl Downloader {
@@ -137,8 +196,9 @@ impl Downloader {
             runtime_root,
             http: crate::net::download_client(),
             progress: Arc::new(Mutex::new(None)),
-            rejected: Default::default(),
-            cancel: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+            finished: Default::default(),
+            queue: Default::default(),
+            cancel: Arc::new(AtomicBool::new(false)),
         }
     }
 
@@ -347,6 +407,8 @@ impl Downloader {
         self.link_from_neighbors(
             assets.iter().copied().filter(|asset| asset.kind == AssetKind::Model && asset.pick.is_empty() && asset.unzip_into.is_none() && !self.is_installed(asset)).collect(),
         );
+        let queued: std::collections::HashSet<_> = self.queue.lock().expect("download queue poisoned")
+            .waiting.iter().flat_map(|request| request.assets.iter().map(|asset| asset.id)).collect();
         assets
             .iter()
             .map(|asset| AssetStatus {
@@ -357,6 +419,7 @@ impl Downloader {
                 vram_gb: asset.vram_gb,
                 note: asset.note,
                 installed: self.is_installed(asset),
+                queued: queued.contains(asset.id),
                 downloaded_bytes: if self.is_installed(asset) { crate::sizes::or_listed(asset.url, asset.bytes) } else { self.partial_bytes(asset) },
                 taken_from: taken_from(asset.id),
             })
@@ -468,20 +531,34 @@ impl Downloader {
     }
 
     pub async fn active(&self) -> Option<DownloadProgress> {
-        self.progress.lock().await.clone()
+        let active = self.progress.lock().await;
+        if active.as_ref().is_some_and(|progress| !progress.done) {
+            return active.clone();
+        }
+        let queue = self.queue.lock().expect("download queue poisoned");
+        queue.waiting.front().map(|request| request.progress.clone()).or_else(|| active.clone())
     }
     /// Stops the running download.
     pub fn cancel(&self) {
-        self.cancel.store(true, std::sync::atomic::Ordering::Relaxed);
+        self.cancel.store(true, Ordering::Relaxed);
     }
 
-    /// The running download, but only if this panel started it.
+    /// The running or next queued download for this panel, or its last result.
     pub async fn active_for(&self, scope: &str) -> Option<DownloadProgress> {
         let active = self.progress.lock().await;
-        if let Some(ours) = active.as_ref().filter(|progress| progress.scope.as_deref() == Some(scope)) {
+        let ours = active.as_ref().filter(|progress| progress.scope.as_deref() == Some(scope));
+        if let Some(ours) = ours.filter(|progress| !progress.done) {
             return Some(ours.clone());
         }
-        self.rejected.lock().await.get(scope).cloned()
+        if let Some(request) = self.queue.lock().expect("download queue poisoned").waiting.iter()
+            .find(|request| request.progress.scope.as_deref() == Some(scope))
+        {
+            return Some(request.progress.clone());
+        }
+        if let Some(ours) = ours {
+            return Some(ours.clone());
+        }
+        self.finished.lock().await.get(scope).cloned()
     }
 
     /// Clear an earlier result before accepting a new background transfer.
@@ -490,18 +567,36 @@ impl Downloader {
         if active.as_ref().is_some_and(|progress| progress.done && progress.scope.as_deref() == Some(scope)) {
             *active = None;
         }
-        self.rejected.lock().await.remove(scope);
+        self.finished.lock().await.remove(scope);
     }
 
-    /// Stops the running download only when the panel of `scope` started it: a downloader two panels share (audio.cpp's
-    /// server carries the stems and Audio to MIDI) keeps the other panel's download going.
+    /// Stops the panel's active download or, if it is waiting, removes its next queued download.
     pub async fn cancel_for(&self, scope: &str) -> bool {
-        let active = self.progress.lock().await;
+        let mut active = self.progress.lock().await;
         let ours = active.as_ref().is_some_and(|progress| !progress.done && progress.scope.as_deref() == Some(scope));
         if ours {
             self.cancel();
+            return true;
         }
-        ours
+        let request = {
+            let mut queue = self.queue.lock().expect("download queue poisoned");
+            let Some(index) = queue.waiting.iter().position(|request| request.progress.scope.as_deref() == Some(scope)) else {
+                return false;
+            };
+            let request = queue.waiting.remove(index).expect("queued download disappeared");
+            request.cancelled.store(true, Ordering::Relaxed);
+            request.ready.notify_one();
+            queue.wake_next();
+            request
+        };
+        let mut cancelled = request.progress.clone();
+        cancelled.done = true;
+        cancelled.error = Some("cancelled".into());
+        if active.as_ref().is_some_and(|progress| progress.done && progress.scope.as_deref() == Some(scope)) {
+            *active = None;
+        }
+        self.finished.lock().await.insert(scope.to_owned(), cancelled);
+        true
     }
 
     /// The panel's set failed after its files arrived: the step that completes it did not, and the panel shows the
@@ -520,12 +615,59 @@ impl Downloader {
         failed.done = true;
         failed.error = Some(error);
         if let Some(running) = progress.as_ref().filter(|active| !active.done) {
-            // A rejected request cannot finish the transfer which still owns the downloader.
             if running.scope.as_deref() != Some(scope) {
-                self.rejected.lock().await.insert(scope.to_owned(), failed);
+                self.finished.lock().await.insert(scope.to_owned(), failed);
             }
         } else {
-            *progress = Some(failed);
+            self.replace_progress(scope, &mut progress, failed).await;
+        }
+    }
+
+    async fn replace_progress(&self, scope: &str, progress: &mut Option<DownloadProgress>, next: DownloadProgress) {
+        let mut finished = self.finished.lock().await;
+        if let Some(previous) = progress.replace(next).filter(|previous| previous.done) {
+            if let Some(previous_scope) = &previous.scope {
+                finished.insert(previous_scope.clone(), previous);
+            }
+        }
+        finished.remove(scope);
+    }
+
+    fn enqueue(&self, scope: &str, assets: Vec<&'static Asset>) -> DownloadTurn {
+        let request = Arc::new(QueuedDownload {
+            progress: DownloadProgress {
+                asset_id: if assets.len() == 1 { assets[0].id } else { SET }.to_owned(),
+                scope: Some(scope.to_owned()),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                done: false,
+                error: None,
+                manual_archive: None,
+            },
+            assets,
+            ready: Notify::new(),
+            cancelled: AtomicBool::new(false),
+        });
+        self.queue.lock().expect("download queue poisoned").waiting.push_back(request.clone());
+        DownloadTurn { queue: self.queue.clone(), request, started: false }
+    }
+
+    async fn wait_for_turn(
+        &self, turn: &mut DownloadTurn, cancelled: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<MutexGuard<'_, Option<DownloadProgress>>> {
+        loop {
+            let progress = self.progress.lock().await;
+            if cancelled.is_some_and(|check| check()) {
+                bail!("cancelled");
+            }
+            if turn.try_start()? {
+                return Ok(progress);
+            }
+            drop(progress);
+            tokio::select! {
+                _ = turn.request.ready.notified() => {},
+                _ = tokio::time::sleep(std::time::Duration::from_millis(50)), if cancelled.is_some() => {},
+            }
         }
     }
 
@@ -547,40 +689,69 @@ impl Downloader {
     }
 
     pub(crate) async fn install_with_hint(&self, scope: &str, assets: &[&'static Asset], hint: &mut Option<ManualArchive>) -> Result<()> {
-        self.install_set(scope, assets, None, hint, Self::is_installed, None).await
+        self.install_set(scope, assets, None, hint, None).await
     }
 
     pub(crate) async fn install_all_with_cancel(
         &self, scope: &str, assets: &[&'static Asset], cancelled: Option<&(dyn Fn() -> bool + Sync)>,
     ) -> Result<()> {
-        self.install_set(scope, assets, None, &mut None, Self::is_installed, cancelled).await
+        self.install_set(scope, assets, None, &mut None, cancelled).await
     }
 
     pub(crate) async fn install_local_archive(&self, scope: &str, asset: &'static Asset, source: &Path) -> Result<()> {
         anyhow::ensure!(release_archive_name(asset).is_some(), "this component has no pinned runtime archive");
-        self.install_set(scope, &[asset], Some(source), &mut None, Self::is_installed, None).await
+        self.install_set(scope, &[asset], Some(source), &mut None, None).await
     }
 
     /// Reserve the verified transfer before acknowledging that it has started.
     pub(crate) async fn start_verified(&self, scope: &str, assets: Vec<&'static Asset>) -> Result<bool> {
         anyhow::ensure!(assets.iter().all(|asset| crate::pin_sha::sha256(asset.url).is_some()),
             "verified installation requires a checksum for each component");
+        self.start_background(scope, assets, true).await
+    }
 
+    async fn start_background(&self, scope: &str, assets: Vec<&'static Asset>, verified: bool) -> Result<bool> {
         let mut progress = self.progress.lock().await;
-        if progress.as_ref().is_some_and(|active| !active.done && active.scope.as_deref() == Some(scope)) {
+        if verified && (
+            progress.as_ref().is_some_and(|active| !active.done && active.scope.as_deref() == Some(scope))
+                || self.queue.lock().expect("download queue poisoned").waiting.iter()
+                    .any(|request| request.progress.scope.as_deref() == Some(scope))
+        ) {
             return Ok(true);
         }
-        let pending: Vec<_> = assets.iter().copied().filter(|asset| !self.is_verified_install(asset)).collect();
+        let mut pending: Vec<_> = assets.iter().copied().filter(|asset| !verified || !self.is_verified_install(asset)).collect();
         if pending.is_empty() {
             return Ok(false);
         }
-        let total = self.register_set(scope, &pending, &mut progress).await?;
+        let mut turn = self.enqueue(scope, pending.clone());
+        let total = if turn.try_start()? {
+            Some(self.register_set(scope, &turn.request, &pending, &mut progress).await?)
+        } else {
+            None
+        };
         drop(progress);
 
         let downloader = self.clone();
         let scope = scope.to_owned();
         tokio::spawn(async move {
-            if let Err(error) = downloader.finish_set(&scope, &assets, &pending, total, None, &mut None, Self::is_verified_install).await {
+            let outcome = async {
+                let total = match total {
+                    Some(total) => total,
+                    None => {
+                        let mut progress = downloader.wait_for_turn(&mut turn, None).await?;
+                        if verified {
+                            pending.retain(|asset| !downloader.is_verified_install(asset));
+                        }
+                        downloader.register_set(&scope, &turn.request, &pending, &mut progress).await?
+                    }
+                };
+                if verified {
+                    downloader.finish_set(&scope, &assets, &pending, total, None, &mut None, Self::is_verified_install).await
+                } else {
+                    downloader.finish_single(pending[0]).await
+                }
+            }.await;
+            if verified && let Err(error) = outcome {
                 crate::studio_log!("Verified install failed for {scope}: {error:#}");
             }
         });
@@ -589,50 +760,50 @@ impl Downloader {
 
     async fn install_set(
         &self, scope: &str, assets: &[&'static Asset], source: Option<&Path>,
-        hint: &mut Option<ManualArchive>, is_installed: fn(&Self, &Asset) -> bool,
-        cancelled: Option<&(dyn Fn() -> bool + Sync)>,
+        hint: &mut Option<ManualArchive>, cancelled: Option<&(dyn Fn() -> bool + Sync)>,
     ) -> Result<()> {
         *hint = None;
-        let pending: Vec<_> = assets.iter().copied().filter(|asset| !is_installed(self, asset)).collect();
+        let mut pending: Vec<_> = assets.iter().copied().filter(|asset| !self.is_installed(asset)).collect();
         if pending.is_empty() {
             return Ok(());
         }
-        let mut progress = self.progress.lock().await;
-        // cancel_for takes this same lock. A queued owner may already have
-        // been stopped before this set could publish its progress.
-        if cancelled.is_some_and(|check| check()) {
-            bail!("cancelled");
-        }
-        let total = self.register_set(scope, &pending, &mut progress).await?;
+        let mut turn = self.enqueue(scope, pending.clone());
+        let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
+        pending.retain(|asset| !self.is_installed(asset));
+        let total = self.register_set(scope, &turn.request, &pending, &mut progress).await?;
         drop(progress);
-        self.finish_set(scope, assets, &pending, total, source, hint, is_installed).await
+
+        // Once active, the worker owns the turn and progress even if the caller stops waiting.
+        let downloader = self.clone();
+        let scope = scope.to_owned();
+        let assets = assets.to_vec();
+        let source = source.map(Path::to_owned);
+        let (outcome, archive) = tokio::spawn(async move {
+            let mut archive = None;
+            let outcome = downloader.finish_set(&scope, &assets, &pending, total, source.as_deref(), &mut archive, Self::is_installed).await;
+            drop(turn);
+            (outcome, archive)
+        }).await.context("download worker stopped")?;
+        *hint = archive;
+        outcome
     }
 
     async fn register_set(
-        &self, scope: &str, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
+        &self, scope: &str, request: &QueuedDownload, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
     ) -> Result<u64> {
-        if progress.as_ref().is_some_and(|active| !active.done && active.error.is_none()) {
-            bail!("another download is already running");
-        }
-        self.rejected.lock().await.remove(scope);
-        self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
+        self.cancel.store(false, Ordering::Relaxed);
         let total = pending.iter().map(|asset| asset.bytes).sum();
-        let asset_id = if pending.len() == 1 { pending[0].id.to_string() } else { SET.to_string() };
-        // Report a preflight rejection through the same progress slot.
-        if let Err(error) = pending.iter().try_for_each(|asset| refuse_foreign_runtime(asset)) {
-            *progress = Some(DownloadProgress { asset_id, scope: Some(scope.to_string()), downloaded_bytes: 0, total_bytes: total, done: true, error: Some(error.to_string()), manual_archive: None });
-            return Err(error);
+        let validation = pending.iter().try_for_each(|asset| refuse_foreign_runtime(asset));
+        let mut active = request.progress.clone();
+        active.total_bytes = total;
+        if let Err(error) = &validation {
+            active.done = true;
+            active.error = Some(error.to_string());
+        } else {
+            active.downloaded_bytes = pending.iter().map(|asset| self.partial_bytes(asset)).sum();
         }
-        *progress = Some(DownloadProgress {
-            asset_id,
-            scope: Some(scope.to_string()),
-            downloaded_bytes: pending.iter().map(|asset| self.partial_bytes(asset)).sum(),
-            total_bytes: total,
-            done: false,
-            error: None,
-            manual_archive: None,
-        });
-        Ok(total)
+        self.replace_progress(scope, progress, active).await;
+        validation.map(|()| total)
     }
 
     async fn finish_set(
@@ -727,10 +898,8 @@ impl Downloader {
         })
     }
 
-    /// Downloads one asset and waits for it, without the single-slot rule that
-    /// `install` keeps for the panel's own buttons. Reports into the cell it is
-    /// given rather than the downloader's own, because several of these run at
-    /// the same time.
+    /// Downloads one asset into the given progress cell, which can be private
+    /// to that asset when several are running as one set.
     async fn fetch_now(&self, asset: &'static Asset, cell: &Arc<Mutex<Option<DownloadProgress>>>) -> Result<()> {
         let target = self.path_of(asset);
         let record = self.record_of(asset);
@@ -751,83 +920,28 @@ impl Downloader {
         settle_apart(asset, target, record, self.root.clone(), asset.unzip_into.map(|flavour| self.runtime_dir(flavour)), false).await
     }
 
-    /// Starts one download in the background. Only one runs at a time, and an
-    /// interrupted file resumes from what is already on disk.
+    /// Queues one download in the background. An interrupted file resumes
+    /// from what is already on disk.
     pub async fn install(&self, scope: &str, asset: &'static Asset) -> Result<()> {
         refuse_foreign_runtime(asset)?;
-        {
-            let mut progress = self.progress.lock().await;
-            if progress.as_ref().is_some_and(|active| !active.done && active.error.is_none()) {
-                bail!("another download is already running");
-            }
-            self.rejected.lock().await.remove(scope);
-            // The archive is normally discarded after unpacking. A repeated
-            // setup request must also work offline after moving the data folder.
-            if asset.id == "onnxruntime" && self.is_installed(asset) {
-                *progress = Some(DownloadProgress {
-                    asset_id: asset.id.to_owned(), scope: Some(scope.to_owned()),
-                    downloaded_bytes: 0, total_bytes: 0, done: true,
-                    error: None, manual_archive: None,
-                });
-                return Ok(());
-            }
-            self.cancel.store(false, std::sync::atomic::Ordering::Relaxed);
-            *progress = Some(DownloadProgress {
-                asset_id: asset.id.to_string(),
-                scope: Some(scope.to_owned()),
-                downloaded_bytes: self.partial_bytes(asset),
-                total_bytes: asset.bytes,
-                done: false,
-                error: None,
-                manual_archive: None,
-            });
-        }
+        self.start_background(scope, vec![asset], false).await.map(|_| ())
+    }
 
-        let target = self.path_of(asset);
-        let record = self.record_of(asset);
-        let root = self.root.clone();
-        let runtime_root = self.runtime_root.clone();
-        let http = self.http.clone();
-        let progress = self.progress.clone();
-        let cancel = self.cancel.clone();
-        tokio::spawn(async move {
-            // A named-file asset: the whole archive over the resumable
-            // downloader, then the wanted files extracted locally. The old path
-            // read them straight out of a remote zip with a client that could
-            // not resume or retry, so a bad connection sat at nought bytes.
-            if !asset.pick.is_empty() {
-                let destination = match asset.unzip_into {
-                    Some(flavour) => runtime_root.join(flavour),
-                    None => root.clone(),
-                };
-                let outcome = download_and_extract_named(&http, asset, &target, &destination, &progress, cancel, &record, &root)
-                    .await
-                    .and_then(|(sha256, files)| {
-                        make_programs_executable(asset.marker, &files)?;
-                        crate::install_record::write(&record, asset.url, &sha256, &files, &root)
-                    });
-                let mut guard = progress.lock().await;
-                if let Some(active) = guard.as_mut() {
-                    active.done = true;
-                    active.manual_archive = outcome.as_ref().err().and_then(|error| manual_archive_hint(asset, &target, error));
-                    active.error = outcome.err().map(|error| error.to_string());
-                }
-                return;
+    async fn finish_single(&self, asset: &'static Asset) -> Result<()> {
+        // The archive is normally discarded after unpacking. A repeated
+        // setup request must also work offline after moving the data folder.
+        let already_installed = asset.id == "onnxruntime" && self.is_installed(asset);
+        let outcome = if already_installed { Ok(()) } else { self.fetch_now(asset, &self.progress).await };
+        if let Some(active) = self.progress.lock().await.as_mut() {
+            active.done = true;
+            active.error = outcome.as_ref().err().map(|error| error.to_string());
+            active.manual_archive = outcome.as_ref().err().and_then(|error| manual_archive_hint(asset, &self.path_of(asset), error));
+            if already_installed {
+                active.downloaded_bytes = 0;
+                active.total_bytes = 0;
             }
-            let outcome = match fetch(&http, asset, &target, &progress, cancel).await {
-                Ok(archive) => settle_apart(asset, archive, record, root, asset.unzip_into.map(|flavour| runtime_root.join(flavour)), false).await,
-                Err(error) => Err(error),
-            };
-            let mut guard = progress.lock().await;
-            let manual_archive = outcome.as_ref().err().and_then(|error| manual_archive_hint(asset, &target, error));
-            let error = outcome.err().map(|error| error.to_string());
-            if let Some(active) = guard.as_mut() {
-                active.done = true;
-                active.error = error;
-                active.manual_archive = manual_archive;
-            }
-        });
-        Ok(())
+        }
+        outcome
     }
 }
 
@@ -1100,6 +1214,7 @@ async fn fetch_from(
     let attempt_stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
     let outcome = unless_cancelled(&cancel, crate::chunked::fetch(http, &url, &part, plan, written.clone(), attempt_stop)).await;
     reporter.abort();
+    let _ = reporter.await;
     outcome?;
     if let Some(active) = progress.lock().await.as_mut() {
         active.downloaded_bytes = written.load(std::sync::atomic::Ordering::Relaxed);
@@ -2005,7 +2120,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn rejecting_a_second_panel_keeps_the_first_transfer_cancellable() {
+    async fn reporting_a_panel_error_keeps_the_active_transfer_cancellable() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
         *downloader.progress.lock().await = Some(DownloadProgress {
@@ -2013,7 +2128,7 @@ mod tests {
             total_bytes: 100, done: false, error: None, manual_archive: None,
         });
         for scope in ["listen", "karaoke"] {
-            downloader.fail(scope, "another download is already running".into()).await;
+            downloader.fail(scope, "setup failed".into()).await;
         }
         let first = downloader.active_for("karaoke").await.unwrap();
         assert!(!first.done && first.error.is_none());
@@ -2021,6 +2136,101 @@ mod tests {
         assert!(downloader.active_for("listen").await.unwrap().error.is_some());
         assert!(!downloader.cancel_for("listen").await);
         assert!(downloader.cancel_for("karaoke").await);
+    }
+
+    async fn concurrent_downloads(cancel_queued: bool) {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        let started = Arc::new(Notify::new());
+        let (release, first_can_finish) = tokio::sync::watch::channel(false);
+        let second_requested = Arc::new(AtomicBool::new(false));
+        let app = axum::Router::new()
+            .route("/first", axum::routing::get({
+                let started = started.clone();
+                move || {
+                    let mut first_can_finish = first_can_finish.clone();
+                    let started = started.clone();
+                    async move {
+                        started.notify_one();
+                        first_can_finish.wait_for(|ready| *ready).await.unwrap();
+                        "first"
+                    }
+                }
+            }))
+            .route("/second", axum::routing::get({
+                let first_path = temp.path().join("first.bin");
+                let second_requested = second_requested.clone();
+                move || {
+                    let first_path = first_path.clone();
+                    let second_requested = second_requested.clone();
+                    async move {
+                        second_requested.store(true, Ordering::Relaxed);
+                        assert_eq!(fs::read(first_path).unwrap(), b"first");
+                        "second"
+                    }
+                }
+            }));
+        let (base, server) = onnx_fixture(app).await;
+        let first: &'static Asset = Box::leak(Box::new(Asset {
+            id: "first", url: Box::leak(format!("{base}/first").into_boxed_str()),
+            relative_path: "first.bin", bytes: 5, ..asset()
+        }));
+        let second: &'static Asset = Box::leak(Box::new(Asset {
+            id: "second", url: Box::leak(format!("{base}/second").into_boxed_str()),
+            relative_path: "second.bin", bytes: 6, ..asset()
+        }));
+        tokio::time::timeout(std::time::Duration::from_secs(10), async {
+            downloader.install("first", first).await.unwrap();
+            started.notified().await;
+            let second_set = [second];
+            let (outcome, ()) = tokio::join!(downloader.install_all("second", &second_set), async {
+                let queued = downloader.active_for("second").await.unwrap();
+                assert_eq!(queued.asset_id, second.id);
+                assert!(!queued.done && queued.error.is_none());
+                assert_eq!(queued.total_bytes, 0);
+                assert!(!second_requested.load(Ordering::Relaxed));
+                if cancel_queued {
+                    assert!(downloader.cancel_for("second").await);
+                    assert!(!downloader.cancel_for("second").await);
+                    let cancelled = downloader.active_for("second").await.unwrap();
+                    assert!(cancelled.done);
+                    assert_eq!(cancelled.error.as_deref(), Some("cancelled"));
+                    assert!(!downloader.active_for("first").await.unwrap().done);
+                } else {
+                    release.send(true).unwrap();
+                }
+            });
+            if cancel_queued {
+                assert_eq!(outcome.unwrap_err().to_string(), "cancelled");
+                assert!(!second_requested.load(Ordering::Relaxed));
+                assert!(!downloader.path_of(second).exists());
+                release.send(true).unwrap();
+            } else {
+                outcome.unwrap();
+                assert_eq!(fs::read(downloader.path_of(second)).unwrap(), b"second");
+            }
+            loop {
+                let progress = downloader.active_for("first").await.unwrap();
+                if progress.done {
+                    assert!(progress.error.is_none());
+                    break;
+                }
+                tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+            }
+            assert_eq!(fs::read(downloader.path_of(first)).unwrap(), b"first");
+        }).await.unwrap();
+        server.abort();
+    }
+
+    #[tokio::test]
+    async fn downloads_finish_in_fifo_order() {
+        concurrent_downloads(false).await;
+    }
+
+    #[tokio::test]
+    async fn downloads_can_cancel_a_queued_request_without_stopping_the_active_one() {
+        concurrent_downloads(true).await;
     }
 
     #[tokio::test]
@@ -2064,9 +2274,6 @@ mod tests {
                     installs.run(Build::Cpu, "separation", |_| downloader.install_all("separation", &assets), || async {}),
                     async {
                         started.notified().await;
-                        // Before coordination, this is the second tool's actual failure.
-                        let rejected = downloader.install_all("midi", &assets).await.unwrap_err();
-                        assert_eq!(rejected.to_string(), "another download is already running");
                         let (midi, karaoke, ()) = tokio::join!(
                             installs.run(Build::Cpu, "midi", |_| async { panic!("MIDI must share the transfer") },
                                 || async { midi_waiting.notify_one(); }),
