@@ -17,8 +17,8 @@ import { AUTO_DURATION, durationAfterLoad, isAutoDuration, keptDurationText, sco
 import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
 import {
-  AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Eye, EyeOff, FileMusic, FolderOpen, Loader2,
-  Grid2x2, Guitar, ListChecks, Music2, Pause, Piano, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
+  AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Ellipsis, FileMusic, FolderOpen, Loader2,
+  Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
 } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import type { MusicEngine, Playlist, Song, YueCot, YueHarmony, YueOutputFormat, YueRequest, YueSampling } from '../types';
@@ -44,7 +44,7 @@ import { REQUEST_FILE_ACCEPT, parseRequestFile, requestFileTitle, serializeReque
 import { AdapterPicker } from './AdapterPicker';
 import { CreatePlaylistModal } from './PlaylistModals';
 import { fetchAdapters, installCatalogAdapters, startingScales, usesFromSettings, type AdapterUse } from '../services/adapters';
-import { engineParityLabels, planLabels } from '../i18n/engineParity';
+import { engineParityLabels } from '../i18n/engineParity';
 import { midiImportOptions } from '../i18n/midiImportOptions';
 import { SongTextParts } from './SongTextParts';
 import { styleLint, writerInstruction } from '../services/songWriting';
@@ -95,6 +95,9 @@ import { FIELD_CONTROL, FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } f
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
+import { Segments } from './kit/Segments';
+import { Stepper } from './kit/Stepper';
+import { Disclosure } from './kit/Disclosure';
 import Combobox from './kit/Combobox';
 import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
@@ -227,12 +230,24 @@ function keptManualDuration(): string {
 }
 
 /** The file format last chosen by hand, kept between sessions like the duration. */
+type ScoreCover = { title: string } | { songId: string };
+type ScoreVariant = ScorePlan & { edited?: boolean; opening?: boolean; cover?: ScoreCover | null };
+type ScoreUndo = {
+  abc: string;
+  opening: boolean;
+  cover: ScoreCover | null;
+  semanticTokens: string;
+  compositionTitle: string;
+  plans: ScoreVariant[];
+  selectedPlan: number;
+};
+
 /** The words of the form (name, style, lyrics), kept across restarts until Reset clears them. */
 const DRAFT_KEY = 'studio.createDraft';
-function keptDraft(): Record<string, string> {
+function keptDraft(): Record<string, unknown> {
   try {
     const kept: unknown = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? '{}');
-    return kept && typeof kept === 'object' ? (kept as Record<string, string>) : {};
+    return kept && typeof kept === 'object' ? (kept as Record<string, unknown>) : {};
   } catch { return {}; }
 }
 
@@ -822,11 +837,26 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [abc, setAbc] = useState(() => keptText(draft, 'abc'));
   const [cot, setCot] = useState<YueCot | ''>(() =>
     draft.cot === 'off' || draft.cot === 'melody' || draft.cot === 'full' ? draft.cot : '');
-  const [continueScore, setContinueScore] = useState(() => draft.continueScore === '1');
+  const [scoreOpening, setScoreOpening] = useState(() => draft.scoreOpening === true || draft.continueScore === '1' || draft.abc_continue === true);
+  const [scoreCover, setScoreCover] = useState<ScoreCover | null>(() => {
+    const title = keptText(draft, 'scoreCoverTitle');
+    const songId = keptText(draft, 'scoreCoverSongId');
+    return title ? { title } : songId ? { songId } : null;
+  });
+  const coverScoreLibrary = useLibrarySongs(Boolean(scoreCover && 'songId' in scoreCover));
+  const scoreCoverTitle = scoreCover && ('title' in scoreCover ? scoreCover.title
+    : coverScoreLibrary.data?.find(song => song.id === scoreCover.songId)?.title);
+  const [editingEmptyAbc, setEditingEmptyAbc] = useState(false);
   useEffect(() => {
-    try { window.localStorage.setItem(DRAFT_KEY, JSON.stringify({ name, style, lyrics, abc, cot, continueScore: continueScore ? '1' : '', nameFilled: nameFilled ? '1' : '' })); } catch { /* kept until a reload */ }
-  }, [name, style, lyrics, abc, cot, continueScore, nameFilled]);
-  const [showNotation, setShowNotation] = useState(true);
+    try {
+      window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
+        name, style, lyrics, abc, cot, nameFilled: nameFilled ? '1' : '',
+        scoreOpening: scoreOpening || undefined,
+        scoreCoverTitle: scoreCover && 'title' in scoreCover ? scoreCover.title : undefined,
+        scoreCoverSongId: scoreCover && 'songId' in scoreCover ? scoreCover.songId : undefined,
+      }));
+    } catch { /* kept until a reload */ }
+  }, [name, style, lyrics, abc, cot, nameFilled, scoreOpening, scoreCover]);
 
   // Strings, so an empty field can mean "engine default".
   // The ceiling last set by hand, kept between sessions like the playlist:
@@ -852,6 +882,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [lmSeed, setLmSeed] = useState(() => keptText(kept, 'lmSeed'));
   const [seed, setSeed] = useState(() => keptText(kept, 'seed'));
   const [semanticTokens, setSemanticTokens] = useState('');
+  const [compositionTitle, setCompositionTitle] = useState('');
+  const compositionLocked = Boolean(semanticTokens.trim());
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [takeChoiceOpen, setTakeChoiceOpen] = useState(false);
   const [abcSampling, setAbcSampling] = useState<SamplingText>(() => keptFields(kept.abcSampling, emptySampling()));
@@ -1011,10 +1043,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [transcribing, setTranscribing] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
-  const [planCount, setPlanCount] = useState('1');
-  const [plans, setPlans] = useState<ScorePlan[]>([]);
+  const [planCount, setPlanCount] = useState(1);
+  const [plans, setPlans] = useState<ScoreVariant[]>([]);
   const [selectedPlan, setSelectedPlan] = useState(0);
+  const [scoreUndo, setScoreUndo] = useState<ScoreUndo | null>(null);
   const composeRun = useRef<AbortController | null>(null);
+  const [continueCommand, setContinueCommand] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
   const [bedOpen, setBedOpen] = useState(false);
   const [backingSongId, setBackingSongId] = useState('');
@@ -1082,6 +1116,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const maxBatch = Math.max(1, catalog?.max_batch ?? setup?.effective_max_batch ?? 1);
   const transcriberReady = Boolean(catalog?.transcriber);
   const effectiveCot: YueCot = cot || (defaults.cot as YueCot) || 'full';
+  const hasScore = Boolean(abc.trim());
+  const scoreDisabled = effectiveCot === 'off';
+  const scoreBusy = composing || bedBusy || assisting === 'score';
+  const scoreEditsDisabled = compositionLocked || scoreBusy;
+  const continueUnavailable = !yue;
+  const continueDisabled = scoreEditsDisabled || continueUnavailable || !ready || !hasScore || scoreDisabled;
+  const variantLimit = Math.min(maxBatch, 9);
+  const variantCount = Math.min(planCount, variantLimit);
 
   const profileLabel = useMemo(() => setupLabel(t, language, setup), [setup, t, language]);
   const modelOptions: { value: string; label: string; group: string; ready?: boolean; experimental?: boolean }[] = [
@@ -1221,9 +1263,56 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setMode(next);
   };
 
-  /** Fills the form from a stored request: a reused track, a file, an example. */
-  const applyRequest = useCallback((request: Record<string, unknown>, title?: string) => {
+  const resetScoreVariants = useCallback(() => {
+    setPlans([]);
+    setSelectedPlan(0);
+    setScoreUndo(null);
+    setEditingEmptyAbc(false);
+  }, []);
+
+  const editScore = (value: string) => {
+    setAbc(value);
+    if (value !== abc) {
+      setPlans(current => current.map((plan, index) => index === selectedPlan ? { ...plan, abc: value, edited: true } : plan));
+    }
+  };
+
+  const replaceScore = (value: string, keepOrigin = false) => {
+    setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan });
+    setAbc(value);
+    if (!keepOrigin) setScoreCover(null);
+    setScoreOpening(keepOrigin && scoreOpening);
+    setSemanticTokens('');
+    setCompositionTitle('');
+    setPlans([]);
+    setSelectedPlan(0);
+    setEditingEmptyAbc(false);
+  };
+
+  const undoScore = () => {
+    if (!scoreUndo) return;
     cancelCoverRead();
+    setAbc(scoreUndo.abc);
+    setScoreOpening(scoreUndo.opening);
+    setScoreCover(scoreUndo.cover);
+    setSemanticTokens(scoreUndo.semanticTokens);
+    setCompositionTitle(scoreUndo.compositionTitle);
+    setPlans(scoreUndo.plans);
+    setSelectedPlan(scoreUndo.selectedPlan);
+    setEditingEmptyAbc(false);
+    setScoreUndo(null);
+  };
+
+  const clearScore = () => {
+    cancelCoverRead();
+    replaceScore('');
+    setFileProblem(problem => (problem?.field === 'score' ? null : problem));
+  };
+
+  /** Fills the form from a stored request: a reused track, a file, an example. */
+  const applyRequest = useCallback((request: Record<string, unknown>, title?: string, coverTitle?: string) => {
+    cancelCoverRead();
+    composeRun.current?.abort();
     setFileProblem(null);
     setResingFrom(null);
     instrumentalRun.current += 1;
@@ -1239,7 +1328,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (typeof request.style === 'string') setStyle(request.style);
     if (typeof request.lyrics === 'string') setLyrics(request.lyrics);
     setAbc(typeof request.abc === 'string' ? request.abc.trimEnd() : '');
-    setPlans([]); setSelectedPlan(0);
+    resetScoreVariants();
+    setScoreCover(typeof request.cover_of === 'string' && request.cover_of
+      ? coverTitle ? { title: coverTitle } : { songId: request.cover_of } : null);
     setCot(request.cot === 'full' || request.cot === 'melody' || request.cot === 'off' ? request.cot : '');
     setDuration(durationAfterLoad(Number(request.duration ?? request.duration_seconds), keptCreateDuration(), MAX_DURATION_SECONDS));
     setLmBatch('');
@@ -1254,10 +1345,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setSeed(storedSeed === '-1' ? '' : storedSeed);
     setRandomizeSeed(!((storedLmSeed && storedLmSeed !== '-1') || (storedSeed && storedSeed !== '-1')));
     setSemanticTokens(typeof request.semantic_tokens === 'string' ? request.semantic_tokens : '');
+    setCompositionTitle(title || '');
     setAbcSampling(samplingText(request.abc_sampling));
     setSemanticSampling(samplingText(request.semantic_sampling));
     setHarmony(harmonyText(request.harmony));
-    setContinueScore(request.abc_continue === true);
+    setScoreOpening(request.abc_continue === true);
     setTranspose(asText(request.transpose) || '0');
     setVocalsOnly(request.vocals_only === true);
     setBackingSongId(typeof request.backing_song_id === 'string' ? request.backing_song_id : '');
@@ -1269,7 +1361,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (request.output_format === 'mp3' || request.output_format === 'flac' || request.output_format === 'wav32') setFormat(request.output_format);
     if (Array.isArray(request.adapters)) setAdapters(savedAdapters);
     setError(null);
-  }, [cancelCoverRead]);
+  }, [cancelCoverRead, resetScoreVariants]);
 
   // Create is kept in a React Activity: showing it again reruns this effect with the same Reuse, which would put the
   // song's request back over what was edited since; each Reuse is applied once, by its timestamp
@@ -1299,9 +1391,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const profile = song.ditModel === 'audio.cpp' ? (source?.kind === 'audio_cpp' ? source.model : audioCppMiniMax)
           : source?.kind === 'native' && source.engine === song.ditModel ? source.model : song.lmModel;
         if (profile === audioCppYueProfile || profile === hotStepYueProfile) {
+          composeRun.current?.abort();
+          resetScoreVariants();
           setAbc(typeof settings.abc === 'string' ? settings.abc : '');
+          setScoreOpening(settings.abc_continue === true);
+          setScoreCover(typeof settings.cover_of === 'string' && settings.cover_of
+            ? song.derived?.fromTitle ? { title: song.derived.fromTitle } : { songId: settings.cover_of } : null);
           setCot(settings.cot === 'off' || settings.cot === 'melody' || settings.cot === 'full' ? settings.cot : '');
           setSemanticTokens(typeof settings.semantic_tokens === 'string' ? settings.semantic_tokens : '');
+          setCompositionTitle(song.title);
           setSemanticSampling(samplingText(settings.semantic_sampling));
         }
         if (profile === magentaModel) setMagentaOptions(restoreMagentaOptions(settings.magenta));
@@ -1341,11 +1439,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       return;
     }
     if (song.ditModel === 'yue2-cpp') pair.select();
-    applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '');
+    applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '', song.derived?.fromTitle);
     // A song made without LoRA reuses without it, whatever was picked before.
     setAdapters(usesFromSettings(settings));
     setMode('studio');
-  }, [initialData, applyRequest, changeMusicModel, native.restore, pair.select]);
+  }, [initialData, applyRequest, changeMusicModel, native.restore, pair.select, resetScoreVariants]);
 
   useEffect(() => {
     setCoverPlaying(false);
@@ -1387,7 +1485,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       // sing the old words whatever the lyrics say
       const { song } = request;
       const settings = (song.generationParams ?? {}) as Record<string, unknown>;
-      applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '');
+      applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '', song.derived?.fromTitle);
       setAdapters(usesFromSettings(settings));
       setSemanticTokens('');
       setMode('studio');
@@ -1410,8 +1508,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         .catch(reason => { if (!signal.aborted) setError(failText.songMidi, reason); });
     } else {
       cancelCoverRead();
+      composeRun.current?.abort();
       // a score from elsewhere: a transcribed library track, an edited plan
       setAbc(request.abc.trimEnd());
+      resetScoreVariants();
+      setScoreOpening(false);
+      setScoreCover(null);
       if (request.cot) setCot(request.cot);
       if (request.lyrics) setLyrics(current => (current.trim() ? current : request.lyrics ?? ''));
       if (request.title && !nameNow.current.trim()) { setName(request.title); setNameFilled(true); }
@@ -1419,7 +1521,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setMode('studio');
       if (request.edit) {
         if (!yue) chooseRoute('local');
-        setShowNotation(true);
         setEditorOpen(true);
       }
     }
@@ -1429,14 +1530,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const clearDraft = () => {
     cancelCoverRead();
+    composeRun.current?.abort();
     promptRead.current += 1;
     setFileProblem(null);
     setResingFrom(null);
     typeName('');
-    setStyle(''); setLyrics(''); setAbc(''); setCot(''); setContinueScore(false);
+    setStyle(''); setLyrics(''); setAbc(''); setCot('');
+    setScoreOpening(false);
+    setScoreCover(null);
     setMagentaOptions({});
     setSoulxInputs({ reference_song_id: '' });
-    setPlans([]); setSelectedPlan(0);
+    resetScoreVariants();
     setError(null);
   };
 
@@ -1466,7 +1570,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setCoverPlaying(false); setCoverTime(0); setCoverDuration(0); setCoverMelodyOnly(true);
     if (audioFile.current) audioFile.current.value = '';
     setAssistInstruction(''); setWriterLanguage(''); setWriterLines(''); setWriterExtra('');
-    setScoreInstruction(''); setPlanCount('1');
+    setScoreInstruction(''); setPlanCount(1);
     setBedBpm('100'); setBedKey('C'); setBedMeter('4/4'); setBedWritten(null);
     resetParameters();
   };
@@ -1539,7 +1643,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (semanticPreset) request.semantic_sampling = semanticPreset;
     const harmonyValue = harmonyFrom(harmony, lyrics);
     if (harmonyValue) request.harmony = harmonyValue;
-    if (continueScore && request.abc) request.abc_continue = true;
     const bitrate = numberOrUndefined(mp3Bitrate);
     if (bitrate !== undefined && format === 'mp3') request.mp3_bitrate = bitrate;
     if (name.trim()) request.title = name.trim();
@@ -1574,6 +1677,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const openScore = async (file: File) => {
+    if (scoreEditsDisabled || scoreDisabled) return;
     const signal = beginCoverRead();
     const text = await file.text();
     if (signal.aborted) return;
@@ -1582,7 +1686,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       return;
     }
     setFileProblem(null);
-    setAbc(text.trimEnd());
+    replaceScore(text.trimEnd());
     setError(null);
   };
 
@@ -1658,11 +1762,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     try {
       const score = await transcribe(source, melodyOnly, signal);
       if (signal.aborted) return;
+      composeRun.current?.abort();
       setAbc(score.trimEnd());
+      resetScoreVariants();
+      setScoreOpening(false);
+      setScoreCover({ title: name });
       // The model card: covers take a melody-only score in melody mode.
       setCot(melodyOnly ? 'melody' : 'full');
       setSemanticTokens('');
-      setShowNotation(true);
     } catch (reason) {
       if (!signal.aborted) setError(failText.transcribe, reason);
     } finally {
@@ -1689,7 +1796,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   /** The score the model writes from the form's style and lyrics, nothing sung. */
-  const writeScoreAlone = (signal: AbortSignal) => {
+  const writeScoreAlone = (signal: AbortSignal, opening?: string) => {
     if (!ready) throw new Error(unavailableHint);
     if (!style.trim() && !lyrics.trim()) throw new Error(tt('styleOrLyricsRequired'));
     const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
@@ -1700,28 +1807,46 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       lmSeed: pinned !== undefined && pinned >= 0 ? pinned : undefined,
       abcSampling: samplingFrom(abcSampling),
       harmony: harmonyFrom(harmony, lyrics),
-      opening: continueScore && abc.trim() ? abc : undefined,
+      opening,
     }, signal);
   };
 
   /** Writes the score alone, so it can be read and edited before a song is sung from it. */
-  const runComposition = async () => {
+  const runComposition = async (extend = false) => {
+    if (composeRun.current || scoreEditsDisabled || scoreDisabled || (extend && continueDisabled)) return;
     if (!ready) { setError(unavailableHint); return; }
     if (!style.trim() && !lyrics.trim()) { setFieldIssue('style'); goToField('style'); return; }
+    cancelCoverRead();
     setError(null);
     setComposing(true);
     const controller = new AbortController();
     composeRun.current = controller;
     try {
-      const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
-      const choices = await composePlans({ style: finishedStyle(style), lyrics: lyrics.replace(/\r\n?/g, '\n').trim(), cot: effectiveCot, lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), opening: continueScore && abc.trim() ? abc : undefined, count: Math.max(1, Math.min(Number(planCount), maxBatch, 9)) }, controller.signal);
-      setPlans(choices); setSelectedPlan(0);
-      setAbc(choices[0].abc);
-      setContinueScore(false);
-      setSemanticTokens('');
-      setShowNotation(true);
+      if (extend) {
+        const completed = await writeScoreAlone(controller.signal, abc);
+        if (controller.signal.aborted) return;
+        replaceScore(completed, true);
+        setScoreOpening(false);
+      } else {
+        const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
+        const choices = await composePlans({
+          style: finishedStyle(style), lyrics: lyrics.replace(/\r\n?/g, '\n').trim(), cot: effectiveCot,
+          lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), count: variantCount,
+        }, controller.signal);
+        if (controller.signal.aborted) return;
+        if (!choices.length) throw new Error('The composition returned no score variants.');
+        const earlier = hasScore || plans.length
+          ? [{ ...plans[selectedPlan], abc, opening: scoreOpening, cover: scoreCover }, ...plans.filter((_, index) => index !== selectedPlan)]
+          : [];
+        setPlans([...earlier, ...choices]);
+        setSelectedPlan(earlier.length);
+        setAbc(choices[0].abc);
+        setScoreOpening(false);
+        setScoreCover(null);
+        setEditingEmptyAbc(false);
+      }
     } catch (reason) {
-      if (!(reason instanceof DOMException && reason.name === 'AbortError')) {
+      if (!controller.signal.aborted && !(reason instanceof DOMException && reason.name === 'AbortError')) {
         setError(failText.compose, reason);
       }
     } finally {
@@ -1744,7 +1869,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const askAssistant = async (target: 'all' | 'lyrics' | 'style' | 'score') => {
-    if (!assistantReady || assisting) return;
+    if (!assistantReady || assisting || (target === 'score' && scoreEditsDisabled)) return;
+    if (target === 'score') cancelCoverRead();
     const run = new AbortController();
     assistRun.current = run;
     setAssisting(target);
@@ -1753,8 +1879,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     // the last one - its words, its sound, its score - is carried into it.
     const freshSong = mode === 'simple' && target === 'all';
     if (freshSong) {
+      composeRun.current?.abort();
       setAbc('');
       setSemanticTokens('');
+      setScoreOpening(false);
+      setScoreCover(null);
+      resetScoreVariants();
     }
     try {
       const lyricsLangName = LYRIC_LANGUAGES.find(lang => lang.code === writerLanguage)?.name ?? '';
@@ -1816,10 +1946,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           }
         }
       }
+      if (run.signal.aborted) return;
       if (!body) throw new Error(t('assistantNoAnswer'));
       if (typeof body?.lyrics === 'string') setLyrics(body.lyrics);
       if (typeof body?.style === 'string') setStyle(body.style);
-      if (typeof body?.abc === 'string') setAbc(body.abc.trimEnd());
+      if (typeof body?.abc === 'string' && !compositionLocked) editScore(body.abc.trimEnd());
       if (typeof body?.title === 'string' && body.title.trim() && target !== 'score') { setName(body.title.trim()); setNameFilled(true); }
       if (typeof body?.cover_prompt === 'string' && body.cover_prompt.trim()) setCoverPrompt(body.cover_prompt.trim());
       if (typeof body?.duration_seconds === 'number' && body.duration_seconds >= 10 && target === 'all') {
@@ -2351,7 +2482,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     title: [name, typeName],
     style: [style, setStyle],
     lyrics: [lyrics, setLyrics],
-    abc: [abc, setAbc],
+    abc: [abc, value => {
+      if (scoreEditsDisabled) return;
+      cancelCoverRead();
+      editScore(value);
+    }],
     cot: [cot, (value) => setCot(value as YueCot | '')],
     duration_seconds: [duration, value => setDuration(value || AUTO_DURATION)],
     lm_batch_size: [lmBatch, setLmBatch],
@@ -2379,9 +2514,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     outside_bonus: [harmony.outside_bonus, harmonyField('outside_bonus')],
     section_strength: [harmony.section_strength, harmonyField('section_strength')],
     follow_sections: [harmony.follow_lyrics, harmonyField('follow_lyrics')],
-    continue_score: [continueScore, value => setContinueScore(value === 'true')],
+    continue_score: [false, value => { if (value === 'true') setContinueCommand(true); }],
     companion_scale: [realaudio === 'auto' ? '' : realaudio === 'on' ? '1' : '0', value => setRealaudio(value === '' ? 'auto' : Number(value) !== 0 ? 'on' : 'off')],
   };
+  useEffect(() => {
+    if (!continueCommand) return;
+    setContinueCommand(false);
+    void runComposition(true);
+  });
   useBridgeCommand('create_get', () => ({
     mode,
     fields: { ...Object.fromEntries(Object.entries(formFields).map(([key, [value]]) => [key, value])), randomize_seed: randomizeSeed, adapters },
@@ -2436,7 +2576,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const semanticBudget = Math.round(effectiveDuration * SEMANTIC_CODES_PER_SECOND);
   const semanticMaxTokens = numberOrUndefined(semanticSampling.max_tokens);
   const budgetText = (key: string) => tt(key).replace('{frames}', String(semanticBudget)).replace('{time}', formatDuration(effectiveDuration));
-  const scoreDisabled = effectiveCot === 'off';
   const hasManualScoreLimit = musicEngine === 'local' && !scoreDisabled && manualDuration !== undefined && !semanticTokens.trim();
   const durationOfScore = useMemo(() => hasManualScoreLimit ? scoreSeconds(abc) : undefined, [hasManualScoreLimit, abc]);
   // The model card: melody mode does not strip chord symbols by itself.
@@ -2470,6 +2609,219 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setLyrics(text);
     window.requestAnimationFrame(() => goToField('lyrics'));
   };
+
+  const scoreContinueAction = { label: tt('composeContinue'), run: () => void runComposition(true), disabled: continueDisabled };
+  const scoreCard = (
+    <Card
+      title={tt('scoreCardTitle')}
+      fold="score"
+      icon={<FileMusic size={13} />}
+      actions={<input ref={scoreFile} type="file" accept=".abc,text/plain" className="hidden"
+        onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }} />}
+    >
+      <div className="@container">
+        <Segments<YueCot> value={effectiveCot} onChange={setCot} label={tt('cotMode')} options={[
+          { value: 'full', label: tt('cotFull'), marked: scoreDisabled && hasScore },
+          { value: 'melody', label: tt('cotMelody'), marked: scoreDisabled && hasScore },
+          { value: 'off', label: tt('cotOff') },
+        ]} />
+        <p className="mt-2 text-[11px] leading-4 text-zinc-500">
+          {tt(effectiveCot === 'full' ? 'cotFullHint' : effectiveCot === 'melody' ? 'cotMelodyHint' : 'cotOffHint')}
+        </p>
+        {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
+          <>
+            <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('coverScoreDifference')}</p>
+            {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
+            {scoreUndo && <div className="mt-3">
+              <Notice tone="info" text={tt('scoreReplaced')} action={{ label: tt('scoreUndo'), run: undoScore, disabled: scoreBusy }} />
+            </div>}
+            {compositionLocked && <div className="mt-3">
+              <Notice tone="info" text={tt('scoreCompositionKept').replace('{name}', () => compositionTitle || name || t('untitled'))}
+                action={{ label: tt('scoreChangeMelody'), run: () => replaceScore(abc, true) }} />
+            </div>}
+            {hasScore && scoreOpening && <div className="mt-3">
+              <Notice tone="info" text={tt('scoreOpening')} action={scoreContinueAction} />
+            </div>}
+            {hasScore && scoreCoverTitle && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">
+              {tt('scoreFromCover').replace('{name}', () => scoreCoverTitle)}
+            </p>}
+            {plans.length > 1 && <div className="mt-3 flex flex-wrap items-center gap-2 text-xs">
+              {plans.map((plan, index) => <button key={index} type="button" aria-pressed={index === selectedPlan}
+                disabled={scoreEditsDisabled} className={`${CHIP} ${index === selectedPlan ? 'border-pink-500 text-pink-500' : ''}`}
+                onClick={() => {
+                  cancelCoverRead();
+                  setSelectedPlan(index);
+                  setAbc(plan.abc);
+                  setScoreOpening(plan.opening === true);
+                  setScoreCover(plan.cover || null);
+                  setEditingEmptyAbc(false);
+                }}>
+                {tt('scoreVariant').replace('{count}', String(index + 1))}{plan.edited && ` · ${tt('scoreVariantEdited')}`}
+              </button>)}
+            </div>}
+            {melodyWithChords && (
+              <div className="mt-2"><Notice text={tt('melodyScoreHasChords')} action={{ label: tt('stripChords'), run: () => {
+                cancelCoverRead();
+                editScore(abc.replace(CHORD_SYMBOLS, ''));
+              }, disabled: scoreEditsDisabled }} /></div>
+            )}
+            {hasScore && <ScoreView key={selectedPlan} className="mt-3" abc={abc} title={name} lyrics={lyrics}
+              onChange={value => { cancelCoverRead(); editScore(value); }}
+              onEdit={() => { cancelCoverRead(); setEditorOpen(true); }} editsDisabled={scoreEditsDisabled}
+              showSongbook={false}
+              afterActions={<div className="mb-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <input value={scoreInstruction} onChange={event => setScoreInstruction(event.target.value)} data-own-enter
+                    disabled={!assistantReady || scoreEditsDisabled}
+                    onKeyDown={event => { if (event.key === 'Enter' && scoreInstruction.trim()) void askAssistant('score'); }}
+                    placeholder={tt('scoreEditPlaceholder')} aria-label={tt('scoreEditPlaceholder')}
+                    className={`${CONTROL} min-w-0 flex-1`} />
+                  <SecondaryButton onClick={() => void askAssistant('score')}
+                    disabled={!assistantReady || scoreEditsDisabled || assisting !== null || !scoreInstruction.trim()}>
+                    {assisting === 'score' ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
+                    {tt('scoreEditApply')}
+                  </SecondaryButton>
+                </div>
+                {!assistantReady && <div className="mt-1.5">
+                  <Notice variant="plain" text={t('assistantNeedsModel')} action={{ label: t('setUpAssistant'), run: openAssistantSetup }} />
+                </div>}
+              </div>} />}
+            <Disclosure title={tt('scoreAbcText')} open={!hasScore || editingEmptyAbc ? true : undefined}
+              className={hasScore ? 'mt-3' : '[&>summary]:hidden'}>
+              <AutoTextarea
+                value={abc}
+                minRows={5}
+                maxRows={14}
+                disabled={scoreEditsDisabled}
+                onChange={event => {
+                  cancelCoverRead();
+                  if (!hasScore) setEditingEmptyAbc(true);
+                  editScore(event.target.value);
+                }}
+                placeholder={tt('scorePlaceholder')}
+                aria-label={tt('scoreCardTitle')}
+                spellCheck={false}
+                className={`${CONTROL} resize-none overflow-y-auto font-mono text-[11px] leading-4 custom-scrollbar`}
+              />
+            </Disclosure>
+            {/%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
+              <input type="checkbox" className="mt-0.5 accent-pink-500" disabled={scoreEditsDisabled}
+                checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)}
+                onChange={event => {
+                  cancelCoverRead();
+                  editScore(abc.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`));
+                }} />
+              {midiImportOptions[language].keep}
+            </label>}
+            <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
+              <SecondaryButton
+                onClick={() => (composing ? composeRun.current?.abort() : void runComposition())}
+                disabled={!composing && (scoreEditsDisabled || !ready)}
+              >
+                {composing ? <Loader2 size={13} className="animate-spin" /> : <FileMusic size={13} />}
+                {composing ? tt('composingScore') : hasScore ? tt('composeScoreAgain') : tt('composeScore')}
+              </SecondaryButton>
+              <div inert={scoreEditsDisabled} className="flex [&>div]:w-full [&_[role=spinbutton]]:flex-1 @[480px]:[&>div]:w-auto">
+                <Stepper value={variantCount} min={1} max={variantLimit} onChange={setPlanCount} label={tt('scoreVariantCountLabel')}
+                  format={count => tt('scoreVariantCount').replace('{count}', String(count))} />
+              </div>
+              {hasScore && <SecondaryButton onClick={scoreContinueAction.run} disabled={scoreContinueAction.disabled} title={tt('continueScoreHint')}>
+                {scoreContinueAction.label}
+              </SecondaryButton>}
+              {scoreEditsDisabled
+                ? <SecondaryButton disabled aria-label={tt('scoreMore')}><Ellipsis size={16} aria-hidden /></SecondaryButton>
+                : <PickerPill label={tt('scoreMore')} align="right" icon={<Ellipsis size={16} aria-hidden />}
+                  className="[&>button]:w-full @[480px]:[&>button]:w-9">
+                  {close => <div data-score-card-menu>
+                    <PickerOption action selected={false} name={tt('clearScore')} disabled={!abc}
+                      onPick={() => { close(); clearScore(); }} />
+                    <PickerOption action selected={false} name={tt('openScore')}
+                      onPick={() => { close(); scoreFile.current?.click(); }} />
+                  </div>}
+                </PickerPill>}
+              {yue && <SecondaryButton
+                onClick={() => setBedOpen(open => !open)}
+                disabled={scoreEditsDisabled}
+                aria-expanded={bedOpen}
+                title={tt('chordBedHint')}
+              >
+                <Grid2x2 size={13} />
+                {tt('chordBed')}
+              </SecondaryButton>}
+            </div>
+            <style>{`@media (width < 480px) {
+              [role="menu"]:has(> [data-score-card-menu]) {
+                inset: auto 0 0 !important;
+                width: 100% !important;
+                max-height: min(50dvh, 24rem) !important;
+                border-radius: 0.75rem 0.75rem 0 0;
+              }
+            }`}</style>
+            <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{composing ? tt('composeScoreCancel') : tt('composeScoreHint')}</p>
+            {hasScore && continueUnavailable && <div className="mt-2">
+              <Notice text={tt('scoreContinueLocalOnly')} action={{ label: tt('scoreChooseYue'), run: () => chooseRoute('local') }} />
+            </div>}
+            {yue && bedOpen && !compositionLocked && (
+              <div className="mt-2 rounded-lg border border-zinc-100 p-2 dark:border-white/5">
+                <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('chordBedHint')}</p>
+                {musicEngine === 'local' && mode !== 'cover' && (
+                  <SoundSource place="backing" label={backingLabel} sources={['library', 'file']} none={formCardStrings[language].noBacking}
+                    value={backingSongId ? { songId: backingSongId, title: '', origin: 'library' } : null}
+                    onChange={pick => setBackingSongId(pick?.songId ?? '')} />
+                )}
+                {musicEngine === 'local' && mode !== 'cover' && backingSongId && (
+                  <div key={backingSongId}>
+                    <BackingTempo songId={backingSongId} onApply={bpm => setBedBpm(String(bpm))} />
+                    <BackingHarmony songId={backingSongId} onApplyKey={setBedKey} />
+                  </div>
+                )}
+                <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2">
+                  <Field label={tt('chordBedTempo')}>
+                    <input value={bedBpm} onChange={event => setBedBpm(event.target.value)} inputMode="numeric" className={CONTROL} />
+                  </Field>
+                  <Field label={tt('chordBedKey')}>
+                    <Combobox label={tt('chordBedKey')} value={bedKey} onChange={setBedKey} inputClassName={CONTROL}
+                      options={BED_KEYS.map(key => ({ value: key, label: key }))} />
+                  </Field>
+                  <Field label={tt('chordBedMeter')}>
+                    <Select<string> label={tt('chordBedMeter')} value={bedMeter} onChange={setBedMeter} inputClassName={CONTROL}
+                      options={BED_METERS.map(meter => ({ value: meter, label: meter }))} />
+                  </Field>
+                </div>
+                <button
+                  type="button"
+                  disabled={scoreEditsDisabled}
+                  onClick={() => {
+                    setError(null);
+                    setBedBusy(true);
+                    void chordBed({ bpm: Math.max(0, Math.round(Number(bedBpm))) || 0, key: bedKey, meter: bedMeter, lyrics: lyrics.replace(/\r\n?/g, '\n') })
+                      .then(answer => {
+                        if (failed(answer)) { setError(failText.chordBed, answer.error); return; }
+                        setAbc(answer.abc.trimEnd());
+                        resetScoreVariants();
+                        setScoreCover(null);
+                        setScoreOpening(false);
+                        setBedWritten(answer.sections);
+                      })
+                      .finally(() => setBedBusy(false));
+                  }}
+                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                >
+                  {bedBusy ? <Loader2 size={13} className="animate-spin" /> : <Grid2x2 size={13} />}
+                  {abc.trim() ? tt('chordBedWriteAgain') : tt('chordBedWrite')}
+                </button>
+                {bedWritten && (
+                  <p className="mt-2 text-[11px] leading-4 text-zinc-500">
+                    {tt('chordBedWritten').replace('{sections}', () => bedLine(bedWritten))}
+                  </p>
+                )}
+              </div>
+            )}
+          </>
+        )}
+      </div>
+    </Card>
+  );
 
   return (
     <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white"
@@ -2702,15 +3054,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       : mmText.captionVocalGenderMissing} /></div>
                 ))}
               </Card>}
-              {packedYue && <Card title={tt('scoreCardTitle')}>
-                <label className="mb-2 flex items-center gap-2 text-xs">
-                  {tt('cotMode')}
-                  <Select label={tt('cotMode')} className="min-w-0 flex-1" inputClassName={CONTROL} value={effectiveCot} onChange={value => setCot(value as 'full' | 'melody' | 'off')}
-                    options={[{ value: 'full', label: tt('cotFull') }, { value: 'melody', label: tt('cotMelody') }, { value: 'off', label: tt('cotOff') }]} />
-                </label>
-                <AutoTextarea className={CONTROL} value={abc} onChange={event => setAbc(event.target.value)}
-                  disabled={effectiveCot === 'off'} aria-label={tt('scoreCardTitle')} />
-              </Card>}
+              {packedYue && scoreCard}
               {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={aceDit || native.profile?.roles?.dit}
                 onPickDit={file => setAceStudio(current => ({ ...current, synth_model: file }))} listening={aceListening} onListen={what => void listenAce(what)}
                 card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />{issueAt('ace')}</div>}
@@ -2857,6 +3201,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
           {mode === 'cover' && (
             <Card title={tt('coverTitle')} icon={<AudioLines size={13} />}>
+              <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('coverScoreDifference')}</p>
               <Switch checked={coverMelodyOnly} onChange={setCoverMelodyOnly} label={tt('coverMelodyOnly')} hint={tt('coverMelodyOnlyHint')} />
               {!transcriberReady && (
                 <div className="mt-3"><Notice text={tt('transcriberMissing')}
@@ -3205,198 +3550,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             <SongTextParts kind="lyrics" value={lyrics} onChange={setLyrics} style={style} cot={effectiveCot} />
           </Card>
 
-          <Card
-            title={tt('scoreCardTitle')}
-            fold="score"
-            icon={<FileMusic size={13} />}
-            actions={
-              <>
-                <button type="button" onClick={() => setShowNotation(value => !value)} className={ICON} title={showNotation ? tt('hideNotation') : tt('showNotation')}>
-                  {showNotation ? <EyeOff size={14} /> : <Eye size={14} />}
-                </button>
-                <button type="button" onClick={() => scoreFile.current?.click()} className={ICON} title={tt('openScore')}><FolderOpen size={14} /></button>
-                <button type="button" onClick={() => abc.trim() && download(`${safeName()}.abc`, `${abc.trim()}\n`, 'text/vnd.abc')} disabled={!abc.trim()} className={ICON} title={tt('saveScore')}><Save size={14} /></button>
-                <button type="button" onClick={() => { cancelCoverRead(); setAbc(''); setContinueScore(false); setFileProblem(problem => (problem?.field === 'score' ? null : problem)); }} disabled={!abc} className={ICON} title={tt('clearScore')}><X size={14} /></button>
-                <input
-                  ref={scoreFile}
-                  type="file"
-                  accept=".abc,text/plain"
-                  className="hidden"
-                  onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }}
-                />
-              </>
-            }
-          >
-            {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
-            <div className="grid grid-cols-3 gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-black/30" role="radiogroup" aria-label={tt('cotMode')}>
-              {(['full', 'melody', 'off'] as const).map(value => (
-                <button
-                  key={value}
-                  type="button"
-                  role="radio"
-                  aria-checked={effectiveCot === value}
-                  onClick={() => setCot(value)}
-                  className={`rounded-md px-2 py-1.5 text-[11px] font-semibold transition-all ${effectiveCot === value ? 'bg-white text-black shadow-xs dark:bg-zinc-700 dark:text-white' : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'}`}
-                >
-                  {tt(value === 'full' ? 'cotFull' : value === 'melody' ? 'cotMelody' : 'cotOff')}
-                </button>
-              ))}
-            </div>
-            <p className="mt-2 text-[11px] leading-4 text-zinc-500">
-              {tt(effectiveCot === 'full' ? 'cotFullHint' : effectiveCot === 'melody' ? 'cotMelodyHint' : 'cotOffHint')}
-            </p>
-            {!scoreDisabled && (
-              <>
-                {showNotation && abc.trim() && (
-                  <div className="mt-3 max-h-80 overflow-auto rounded-lg border border-zinc-200 bg-white p-2 dark:border-white/10 custom-scrollbar">
-                    <ScoreView abc={abc} title={name} lyrics={lyrics} onChange={setAbc} onEdit={composing ? undefined : () => setEditorOpen(true)} />
-                  </div>
-                )}
-                <AutoTextarea
-                  value={abc}
-                  minRows={5}
-                  maxRows={14}
-                  onChange={event => { cancelCoverRead(); setAbc(event.target.value); }}
-                  placeholder={tt('scorePlaceholder')}
-                  aria-label={tt('scoreCardTitle')}
-                  spellCheck={false}
-                  className={`${CONTROL} mt-3 resize-none overflow-y-auto font-mono text-[11px] leading-4 custom-scrollbar`}
-                />
-                <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('scoreHint')}</p>
-                {/%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
-                  <input type="checkbox" className="mt-0.5 accent-pink-500" checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)} onChange={event => setAbc(current => current.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`))} />
-                  {midiImportOptions[language].keep}
-                </label>}
-                {abc.trim() && (
-                  <div className="mt-2">
-                    <Switch checked={continueScore} onChange={setContinueScore} label={tt('continueScore')} hint={tt('continueScoreHint')} disabled={Boolean(semanticTokens.trim())} />
-                  </div>
-                )}
-                <div className="mt-2 flex flex-wrap items-center gap-2">
-                  <Select<string> className="w-full max-w-24" inputClassName={CONTROL} value={planCount} label={planLabels[language]} onChange={setPlanCount} disabled={composing}
-                    options={Array.from({ length: Math.min(maxBatch, 9) }, (_, index) => index + 1).map(count => ({ value: String(count), label: String(count) }))} />
-                  <button
-                    type="button"
-                    onClick={() => (composing ? composeRun.current?.abort() : void runComposition())}
-                    disabled={!composing && !ready}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-pink-500/40 px-3 py-1.5 text-xs font-semibold text-pink-600 transition hover:bg-pink-500/10 disabled:opacity-50 dark:text-pink-300"
-                  >
-                    {composing ? <Loader2 size={13} className="animate-spin" /> : <FileMusic size={13} />}
-                    {composing ? tt('composingScore') : continueScore && abc.trim() ? tt('composeContinue') : abc.trim() ? tt('composeScoreAgain') : tt('composeScore')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setEditorOpen(true)}
-                    disabled={composing}
-                    title={tt('scoreEditorHint')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-pink-500/40 px-3 py-1.5 text-xs font-semibold text-pink-600 transition hover:bg-pink-500/10 disabled:opacity-50 dark:text-pink-300"
-                  >
-                    <Piano size={13} />
-                    {tt('scoreEditor')}
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setBedOpen(open => !open)}
-                    disabled={composing}
-                    aria-expanded={bedOpen}
-                    title={tt('chordBedHint')}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-pink-500/40 px-3 py-1.5 text-xs font-semibold text-pink-600 transition hover:bg-pink-500/10 disabled:opacity-50 dark:text-pink-300"
-                  >
-                    <Grid2x2 size={13} />
-                    {tt('chordBed')}
-                  </button>
-                  <span className="text-[11px] leading-4 text-zinc-500">{composing ? tt('composeScoreCancel') : tt('composeScoreHint')}</span>
-                </div>
-                {bedOpen && (
-                  <div className="mt-2 rounded-lg border border-zinc-100 p-2 dark:border-white/5">
-                    <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('chordBedHint')}</p>
-                    {musicEngine === 'local' && mode !== 'cover' && (
-                      <SoundSource place="backing" label={backingLabel} sources={['library', 'file']} none={formCardStrings[language].noBacking}
-                        value={backingSongId ? { songId: backingSongId, title: '', origin: 'library' } : null}
-                        onChange={pick => setBackingSongId(pick?.songId ?? '')} />
-                    )}
-                    {musicEngine === 'local' && mode !== 'cover' && backingSongId && (
-                      <div key={backingSongId}>
-                        <BackingTempo songId={backingSongId} onApply={bpm => setBedBpm(String(bpm))} />
-                        <BackingHarmony songId={backingSongId} onApplyKey={setBedKey} />
-                      </div>
-                    )}
-                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2">
-                      <Field label={tt('chordBedTempo')}>
-                        <input value={bedBpm} onChange={event => setBedBpm(event.target.value)} inputMode="numeric" className={CONTROL} />
-                      </Field>
-                      <Field label={tt('chordBedKey')}>
-                        <Combobox label={tt('chordBedKey')} value={bedKey} onChange={setBedKey} inputClassName={CONTROL}
-                          options={BED_KEYS.map(key => ({ value: key, label: key }))} />
-                      </Field>
-                      <Field label={tt('chordBedMeter')}>
-                        <Select<string> label={tt('chordBedMeter')} value={bedMeter} onChange={setBedMeter} inputClassName={CONTROL}
-                          options={BED_METERS.map(meter => ({ value: meter, label: meter }))} />
-                      </Field>
-                    </div>
-                    <button
-                      type="button"
-                      disabled={bedBusy}
-                      onClick={() => {
-                        setError(null);
-                        setBedBusy(true);
-                        void chordBed({ bpm: Math.max(0, Math.round(Number(bedBpm))) || 0, key: bedKey, meter: bedMeter, lyrics: lyrics.replace(/\r\n?/g, '\n') })
-                          .then(answer => {
-                            if (failed(answer)) { setError(failText.chordBed, answer.error); return; }
-                            setAbc(answer.abc.trimEnd());
-                            setPlans([]); setSelectedPlan(0); setSemanticTokens(''); setContinueScore(false);
-                            setBedWritten(answer.sections);
-                          })
-                          .finally(() => setBedBusy(false));
-                      }}
-                      className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
-                    >
-                      {bedBusy ? <Loader2 size={13} className="animate-spin" /> : <Grid2x2 size={13} />}
-                      {abc.trim() ? tt('chordBedWriteAgain') : tt('chordBedWrite')}
-                    </button>
-                    {bedWritten && (
-                      <p className="mt-2 text-[11px] leading-4 text-zinc-500">
-                        {tt('chordBedWritten').replace('{sections}', () => bedLine(bedWritten))}
-                      </p>
-                    )}
-                  </div>
-                )}
-                {plans.length > 1 && <div className="mt-2 flex flex-wrap items-center gap-2 text-xs">
-                  <span className="text-zinc-500">{planLabels[language]}</span>
-                  {plans.map((plan, index) => <button key={index} type="button" aria-pressed={index === selectedPlan} className={`${CHIP} ${index === selectedPlan ? 'border-pink-500 text-pink-500' : ''}`} onClick={() => { setSelectedPlan(index); setAbc(plan.abc); setSemanticTokens(''); }}>
-                    {index + 1}{plan.lm_seed !== undefined && plan.lm_seed !== null ? ` · ${plan.lm_seed}` : ''}
-                  </button>)}
-                </div>}
-                {melodyWithChords && (
-                  <div className="mt-2"><Notice text={tt('melodyScoreHasChords')} action={{ label: tt('stripChords'), run: () => setAbc(current => current.replace(CHORD_SYMBOLS, '')) }} /></div>
-                )}
-                {assistantReady && abc.trim() && (
-                  <div className="mt-3 rounded-lg border border-pink-500/20 bg-pink-500/5 p-2">
-                    <span className={LABEL}>{tt('scoreEditTitle')}</span>
-                    <div className="flex gap-2">
-                      <input
-                        value={scoreInstruction}
-                        onChange={event => setScoreInstruction(event.target.value)}
-                        data-own-enter
-                        onKeyDown={event => { if (event.key === 'Enter' && scoreInstruction.trim()) void askAssistant('score'); }}
-                        placeholder={tt('scoreEditPlaceholder')}
-                        className={CONTROL}
-                      />
-                      <button
-                        type="button"
-                        onClick={() => void askAssistant('score')}
-                        disabled={assisting !== null || !scoreInstruction.trim()}
-                        className="inline-flex shrink-0 items-center gap-1.5 rounded-lg bg-pink-600 px-3 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
-                      >
-                        {assisting === 'score' ? <Loader2 size={13} className="animate-spin" /> : <Wand2 size={13} />}
-                        {tt('scoreEditApply')}
-                      </button>
-                    </div>
-                  </div>
-                )}
-              </>
-            )}
-          </Card>
+          {scoreCard}
 
           <AdapterPicker
             value={adapters}
@@ -3763,7 +3917,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </div>
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
       </footer>
-      {yue && editorOpen && (
+      {(yue || packedYue) && editorOpen && !compositionLocked && (
         <MidiEditor
           source={{
             kind: 'score',
@@ -3775,10 +3929,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             cot: effectiveCot,
             onApply: (value, words) => {
               cancelCoverRead();
-              setAbc(value);
+              editScore(value);
               if (words !== null) setLyrics(current => (current.trim() ? current : words));
-              setSemanticTokens('');
-              setShowNotation(true);
             },
           }}
           onClose={() => setEditorOpen(false)}
@@ -3791,11 +3943,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onCancel={() => setMidiCover(null)}
           onOpen={imported => {
             setMidiCover(null);
+            composeRun.current?.abort();
             setAbc(imported.abc.trimEnd());
+            resetScoreVariants();
+            setScoreOpening(false);
+            setScoreCover({ title: midiCover.name });
             setCot(imported.mode);
             if (imported.lyrics) setLyrics(current => (current.trim() ? current : imported.lyrics ?? ''));
             setSemanticTokens('');
-            setShowNotation(true);
           }}
         />
       )}

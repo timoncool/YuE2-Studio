@@ -13,6 +13,7 @@ import { yue2 } from '../i18n/yue2';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
+const composePlans = vi.fn();
 const transcribe = vi.fn();
 const instrumentalScore = vi.fn();
 const backingTempo = vi.fn();
@@ -25,7 +26,7 @@ let assistantAvailable = false;
 let librarySongs: Song[] = [];
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' ? yue2.en[key] : key,
+  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' || key === 'scoreVariant' ? yue2.en[key] : key,
     songCount: (count: number) => `${count} songs` }),
 }));
 vi.mock('../services/studioQueries', async original => ({
@@ -42,7 +43,11 @@ vi.mock('../services/studioQueries', async original => ({
 vi.mock('../services/mcpBridge', () => ({
   useBridgeCommand: (name: string, handler: (args: Record<string, unknown>) => unknown) => bridgeCommands.set(name, handler),
 }));
-vi.mock('../services/transcription', () => ({ composeScore: (...args: unknown[]) => composeScore(...args), composePlans: vi.fn(), transcribe: (...args: unknown[]) => transcribe(...args) }));
+vi.mock('../services/transcription', () => ({
+  composeScore: (...args: unknown[]) => composeScore(...args),
+  composePlans: (...args: unknown[]) => composePlans(...args),
+  transcribe: (...args: unknown[]) => transcribe(...args),
+}));
 vi.mock('../services/scoreApi', () => ({
   instrumentalScore: (abc: string) => instrumentalScore(abc),
   failed: (answer: { error?: string }) => typeof answer?.error === 'string',
@@ -62,7 +67,14 @@ vi.mock('./AdapterPicker', async original => {
   return { AdapterPicker: (props: React.ComponentProps<typeof AdapterPicker>) => props.nativeLibrary ? <AdapterPicker {...props} /> : null };
 });
 vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
-vi.mock('./ScoreView', () => ({ ScoreView: () => null }));
+vi.mock('./ScoreView', () => ({
+  ScoreView: ({ abc, afterActions, editsDisabled, onEdit }: React.ComponentProps<typeof import('./ScoreView')['ScoreView']>) =>
+    <div data-notation={abc}>
+      <button>scoreListen</button><button>scoreDownload</button>
+      <button onClick={onEdit} disabled={editsDisabled}>scoreEdit</button>
+      {afterActions}
+    </div>,
+}));
 vi.mock('./midi/midiSynth', () => ({ MidiSynth: class {
   get currentTime() { return scoreSeconds; }
   async playAlone() {}
@@ -104,6 +116,7 @@ beforeEach(() => {
   // the logic below works in cards a person would have opened; folding itself has its own test
   localStorage.setItem('studio.createFolded', JSON.stringify(['!native-settings', '!quality', '!ace-source', '!ace-Song parameters', '!ace-Quality']));
   composeScore.mockReset();
+  composePlans.mockReset();
   transcribe.mockReset().mockResolvedValue('X:1\nK:C\nC');
   instrumentalScore.mockReset();
   backingTempo.mockReset();
@@ -348,7 +361,7 @@ it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags aft
   expect([box.selectionStart, box.selectionEnd, box.scrollTop]).toEqual([19, 19, 0]);
 });
 
-it('follows a new score line in an edge-first intersecting score scrollbox, but not outside view', async () => {
+it('follows a new score line inside its own frame at 150% zoom without scrolling the page', async () => {
   const { ScoreView } = await vi.importActual<typeof import('./ScoreView')>('./ScoreView');
   scoreSeconds = 0;
   const observe = vi.fn();
@@ -362,17 +375,31 @@ it('follows a new score line in an edge-first intersecting score scrollbox, but 
   });
   const pageScroll = vi.spyOn(window, 'scrollTo');
   const ancestorScroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+  const startingScroll = window.scrollY;
+  document.documentElement.style.zoom = '1.5';
   vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'requestAnimationFrame', 'cancelAnimationFrame'] });
   try {
     const abc = `X:1\nM:4/4\nL:1/4\nQ:1/4=120\nK:C\n${'CDEF|'.repeat(16)}`;
-    act(() => root.render(<div style={{ overflowY: 'auto' }}><ScoreView abc={abc} /></div>));
-    const box = host.firstElementChild as HTMLDivElement;
+    act(() => root.render(<div style={{ overflowY: 'auto' }}>
+      <ScoreView abc={abc} editsDisabled onChange={vi.fn()} onEdit={vi.fn()} showSongbook={false} />
+    </div>));
+    const outer = host.firstElementChild as HTMLDivElement;
+    const box = host.querySelector<HTMLDivElement>('.score-view')!.parentElement!;
+    box.style.overflowY = 'auto';
     expect(observe).toHaveBeenCalledWith(box);
-    Object.defineProperties(box, { clientHeight: { value: 100 }, scrollHeight: { value: 320 } });
+    expect(box.contains(buttonNamed('scoreListen')!)).toBe(false);
+    const actions = buttonNamed('scoreListen')!.parentElement!;
+    expect([...actions.querySelectorAll('button')].map(button => button.textContent)).toEqual([
+      'scoreListen', 'scoreInstrumental', 'scoreVoiceDown', 'scoreVoiceUp', 'scoreEdit', 'scoreDownload',
+    ]);
+    expect([...actions.querySelectorAll('button:disabled')].map(button => button.textContent)).toEqual([
+      'scoreListen', 'scoreInstrumental', 'scoreVoiceDown', 'scoreVoiceUp', 'scoreEdit',
+    ]);
+    Object.defineProperties(box, { clientHeight: { value: 100 }, clientTop: { value: 2 }, scrollHeight: { value: 320 } });
     const bounds = vi.spyOn(Element.prototype, 'getBoundingClientRect').mockImplementation(function (this: Element) {
-      if (this === box) return new DOMRect(0, 20, 400, 100);
-      const top = this.classList.contains('abcjs-l0') ? 60 : 170;
-      return new DOMRect(0, top - box.scrollTop, 10, 10);
+      if (this === box) return new DOMRect(0, 20, 600, 156);
+      const top = this.classList.contains('abcjs-l0') ? 60 : 248;
+      return new DOMRect(0, top - box.scrollTop * 1.5, 15, 15);
     });
     try {
       reportVisibility!(true);
@@ -390,12 +417,15 @@ it('follows a new score line in an edge-first intersecting score scrollbox, but 
       act(() => { vi.advanceTimersToNextFrame(); });
       expect(box.scrollTop).toBe(60);
       expect(host.scrollTop).toBe(0);
+      expect(outer.scrollTop).toBe(0);
+      expect(window.scrollY).toBe(startingScroll);
       expect(pageScroll).not.toHaveBeenCalled();
       expect(ancestorScroll).not.toHaveBeenCalled();
     } finally {
       bounds.mockRestore();
     }
   } finally {
+    document.documentElement.style.zoom = '';
     vi.useRealTimers();
     pageScroll.mockRestore();
     ancestorScroll.mockRestore();
@@ -691,7 +721,158 @@ it('keeps an edited score across a cloud session and reopening the native form',
   expect(field('textarea[aria-label="scoreCardTitle"]')!.value).toBe(score);
   expect(JSON.parse(localStorage.getItem('studio.createDraft')!)).toMatchObject({ style: 'folk', lyrics: 'verse', abc: score, cot: 'melody' });
   click(host.querySelector('button[title="resetPrompt"]')!);
-  expect(JSON.parse(localStorage.getItem('studio.createDraft')!)).toMatchObject({ style: '', lyrics: '', abc: '', cot: '', continueScore: '' });
+  const draft = JSON.parse(localStorage.getItem('studio.createDraft')!);
+  expect(draft).toMatchObject({ style: '', lyrics: '', abc: '', cot: '' });
+  expect(draft).not.toHaveProperty('continueScore');
+});
+
+describe('Create score card', () => {
+  const opening = 'X:1\nK:C\nCDEF|';
+  const completed = `${opening}GABc|`;
+  const another = 'X:1\nK:D\nDEFG|';
+  const draft = (fields = {}) => localStorage.setItem('studio.createDraft', JSON.stringify({ abc: opening, style: 'folk', ...fields }));
+  const abcField = () => field('textarea[aria-label="scoreCardTitle"]');
+  const notation = () => host.querySelector<HTMLElement>('[data-notation]')?.dataset.notation;
+
+  it('opens the notes and editor, and keeps the score when No score collapses the card', async () => {
+    draft();
+    act(() => root.render(panel({})));
+    await flush();
+    expect(notation()).toBe(opening);
+    expect(abcField()?.closest('details')?.open).toBe(false);
+    click(buttonNamed('scoreEdit')!);
+    expect(host.querySelector('[aria-label="MIDI editor"]')?.textContent).toBe(opening);
+
+    const melody = buttonNamed('cotMelody')!;
+    act(() => { melody.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })); });
+    expect(buttonNamed('cotOff')?.getAttribute('aria-checked')).toBe('true');
+    expect(host.textContent).toContain('scoreSavedOff');
+    expect(buttonNamed('cotFull')?.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    expect(melody.querySelector('[aria-hidden="true"]')).not.toBeNull();
+    expect(notation()).toBeUndefined();
+    expect(abcField()).toBeNull();
+    click(melody);
+    expect(notation()).toBe(opening);
+  });
+
+  it('continues from the displayed score and keeps exactly one replacement to undo', async () => {
+    draft();
+    composeScore.mockResolvedValueOnce(completed).mockResolvedValueOnce(another);
+    act(() => root.render(panel({})));
+    await flush();
+    click(buttonNamed('composeContinue')!);
+    await flush();
+    expect(composeScore).toHaveBeenNthCalledWith(1, expect.objectContaining({ opening }), expect.any(AbortSignal));
+    expect(notation()).toBe(completed);
+    expect(host.textContent).toContain('scoreReplaced');
+    click(buttonNamed('composeContinue')!);
+    await flush();
+    expect(composeScore).toHaveBeenNthCalledWith(2, expect.objectContaining({ opening: completed }), expect.any(AbortSignal));
+    expect(notation()).toBe(another);
+    click(buttonNamed('scoreUndo')!);
+    expect(notation()).toBe(completed);
+    expect(host.textContent).not.toContain('scoreReplaced');
+    expect(buttonNamed('scoreUndo')).toBeUndefined();
+  });
+
+  it('adds variants without replacing the score and keeps an edited variant when switching', async () => {
+    draft();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/local-models/music'
+      ? { catalog: { max_batch: 2 } } : {})));
+    composePlans.mockResolvedValueOnce([{ abc: completed }, { abc: another }]);
+    act(() => root.render(panel({})));
+    await flush();
+    click(host.querySelector('button[aria-label="scoreVariantCountLabel: +1"]')!);
+    click(buttonNamed('composeScoreAgain')!);
+    await flush();
+    expect(composePlans).toHaveBeenCalledWith(expect.objectContaining({ count: 2 }), expect.any(AbortSignal));
+    expect(host.textContent).not.toContain('scoreReplaced');
+    const first = buttonNamed('Variant 1')!;
+    const second = buttonNamed('Variant 2')!;
+    expect(first.getAttribute('aria-pressed')).toBe('false');
+    expect(second.getAttribute('aria-pressed')).toBe('true');
+    expect(buttonNamed('Variant 3')).toBeDefined();
+    expect(notation()).toBe(completed);
+    const details = abcField()!.closest('details')!;
+    details.open = true;
+    const edited = `${completed}\n% Changed`;
+    type(abcField()!, edited);
+    expect(second.textContent).toContain('scoreVariantEdited');
+    click(first);
+    expect(notation()).toBe(opening);
+    click(second);
+    expect(notation()).toBe(edited);
+    expect(second.textContent).toContain('scoreVariantEdited');
+    expect(JSON.parse(localStorage.getItem('studio.createDraft')!)).not.toHaveProperty('plans');
+  });
+
+  it('locks editing for a kept composition and undo restores the lock', async () => {
+    assistantAvailable = true;
+    const song = { title: 'Kept composition', ditModel: 'yue2-cpp', style: 'folk', lyrics: '', generationParams: {
+      abc: opening, semantic_tokens: '20,33',
+    } } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    expect(host.textContent).toContain('scoreCompositionKept');
+    for (const label of ['composeScoreAgain', 'composeContinue', 'scoreEdit']) expect(buttonNamed(label)?.disabled).toBe(true);
+    expect(abcField()?.disabled).toBe(true);
+    expect(field('[aria-label="scoreEditPlaceholder"]')?.disabled).toBe(true);
+    expect(host.querySelector<HTMLButtonElement>('button[aria-label="scoreMore"]')?.disabled).toBe(true);
+    expect(buttonNamed('scoreListen')?.disabled).toBe(false);
+    expect(buttonNamed('scoreDownload')?.disabled).toBe(false);
+    expect(buttonNamed('cotOff')?.disabled).toBe(false);
+    click(buttonNamed('scoreChangeMelody')!);
+    expect(buttonNamed('composeContinue')?.disabled).toBe(false);
+    expect(abcField()?.disabled).toBe(false);
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { abc: opening } });
+    expect((bridgeCommands.get('create_get')!({}) as { request: YueRequest }).request.semantic_tokens).toBeUndefined();
+    click(buttonNamed('scoreUndo')!);
+    expect(buttonNamed('scoreEdit')?.disabled).toBe(true);
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { semantic_tokens: '20,33' } });
+  });
+
+  it.each([{ abc_continue: true }, { continueScore: '1' }])('reads a legacy opening without persisting or submitting the flag (%j)', async legacy => {
+    draft(legacy);
+    act(() => root.render(panel({})));
+    await flush();
+    expect(host.textContent).toContain('scoreOpening');
+    expect(host.querySelector('[aria-label="continueScore"]')).toBeNull();
+    expect((bridgeCommands.get('create_get')!({}) as { request: YueRequest }).request.abc_continue).toBeUndefined();
+    const saved = JSON.parse(localStorage.getItem('studio.createDraft')!);
+    expect(saved).not.toHaveProperty('continueScore');
+    expect(saved).not.toHaveProperty('abc_continue');
+  });
+
+  it('uses the replayed opening and runs the MCP continue action once with the new form fields', async () => {
+    const song = { title: 'Opening', ditModel: 'yue2-cpp', style: 'folk', lyrics: '', generationParams: {
+      abc: opening, abc_continue: true,
+    } } as Song;
+    composeScore.mockResolvedValueOnce(completed);
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    expect(host.textContent).toContain('scoreOpening');
+    const set = bridgeCommands.get('create_set')!;
+    act(() => { set({ fields: { continue_score: false } }); });
+    expect(composeScore).not.toHaveBeenCalled();
+    act(() => { set({ fields: { continue_score: true, abc: another } }); });
+    await flush();
+    expect(composeScore).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ opening: another }), expect.any(AbortSignal));
+    expect(notation()).toBe(completed);
+    expect(host.textContent).not.toContain('scoreOpening');
+    expect(host.textContent).toContain('scoreReplaced');
+  });
+
+  it('keeps the disabled assistant in view and opens its settings', async () => {
+    draft();
+    act(() => root.render(panel({})));
+    await flush();
+    expect(field('[aria-label="scoreEditPlaceholder"]')?.disabled).toBe(true);
+    expect(host.textContent).toContain('assistantNeedsModel');
+    const receive = vi.fn();
+    window.addEventListener('yue:open-settings', receive, { once: true });
+    click(buttonNamed('setUpAssistant')!);
+    expect(receive).toHaveBeenCalledWith(expect.objectContaining({ detail: 'models:assistant' }));
+  });
 });
 
 it.each(['midi', 'score'] as const)('opens the YuE2 %s editor when the library action arrives in OpenRouter', async kind => {
@@ -2846,10 +3027,13 @@ describe('Create file import problems', () => {
     await flush();
     await upload('score', 'X:1\nK:C\nC');
     await upload('prompt', '{');
-    const clear = host.querySelector<HTMLButtonElement>('button[title="clearScore"]')!;
+    const menu = host.querySelector<HTMLButtonElement>('button[aria-label="scoreMore"]')!;
+    click(menu);
+    const clear = buttonNamed('clearScore')!;
     expect(clear.disabled).toBe(false);
     click(clear);
-    expect(clear.disabled).toBe(true);
+    click(menu);
+    expect(buttonNamed('clearScore')!.disabled).toBe(true);
     expect(host.textContent).toContain('promptFileInvalid');
   });
 
@@ -2907,12 +3091,20 @@ it('reuses a packed YuE2 audio.cpp take with its score and token bounds', async 
     generationParams: { music_source, abc, cot: 'full', duration_seconds: 4, seed: 42, steps: 2,
       semantic_sampling: { min_tokens: 100, max_tokens: 100 } },
   } as Song;
+  const onMusicEngineChange = vi.fn();
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
   await flush();
+  expect(buttonNamed('composeContinue')?.disabled).toBe(true);
+  expect(host.textContent).toContain('scoreContinueLocalOnly');
   click(buttonNamed('create')!);
   expect(sent.at(-1)).toMatchObject({ music_source, abc, cot: 'full', style: 'warm piano',
     lyrics: '[Verse] Morning', duration_seconds: 4, seed: 42, steps: 2,
     semantic_sampling: { min_tokens: 100, max_tokens: 100 } });
+  act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 }, onMusicEngineChange })));
+  await flush();
+  click(buttonNamed('scoreChooseYue')!);
+  await flush();
+  expect(onMusicEngineChange).toHaveBeenCalledWith('local');
 });
 
 it('restores a HOT-Step Stable Audio 3 take with its sampler and adapter without asking for a cover', async () => {

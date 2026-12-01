@@ -1,6 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import abcjs from 'abcjs';
-import { ArrowDown, ArrowUp, BookOpen, Download, FileText, Guitar, Pause, Pencil, Play } from 'lucide-react';
+import { ArrowDown, ArrowUp, BookOpen, Guitar, Pause, Pencil, Play } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { MidiSynth, type PlayNote } from './midi/midiSynth';
 import { cueIndex, scoreCues, scoreNotes, type Cue } from '../services/scorePlayback';
@@ -9,6 +9,9 @@ import { failed as refusedScore, instrumentalScore, vocalOctave } from '../servi
 import { engravedScore, fontScoreAccidentals } from '../services/scoreEngraving';
 import { SongbookDialog } from './SongbookDialog';
 import { songbookStrings } from '../i18n/songbook';
+import { pageZoom } from '../services/uiScale';
+import { SecondaryButton } from './kit/Buttons';
+import { PickerOption, PickerPill } from './kit/PickerPill';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 /** A MIDI pitch as a note name with its octave: 60 is C4. */
@@ -24,10 +27,20 @@ const noteName = (pitch: number) => `${NOTE_NAMES[((pitch % 12) + 12) % 12]}${Ma
  * It can be heard and saved as MIDI too: the notes abcjs reads from the score
  * play on the studio's own MIDI voices, so no sound font is downloaded.
  */
-export const ScoreView: React.FC<{ abc: string; className?: string; title?: string; lyrics?: string; onChange?: (abc: string) => void; onEdit?: () => void }> = ({ abc, className, title, lyrics, onChange, onEdit }) => {
+export const ScoreView: React.FC<{
+  abc: string;
+  className?: string;
+  title?: string;
+  lyrics?: string;
+  onChange?: (abc: string) => void;
+  onEdit?: () => void;
+  editsDisabled?: boolean;
+  showSongbook?: boolean;
+  afterActions?: React.ReactNode;
+}> = ({ abc, className, title, lyrics, onChange, onEdit, editsDisabled, showSongbook = true, afterActions }) => {
   const { t, language } = useI18n();
   const [songbook, setSongbook] = useState(false);
-  const view = useRef<HTMLDivElement | null>(null);
+  const scoreFrame = useRef<HTMLDivElement | null>(null);
   const host = useRef<HTMLDivElement | null>(null);
   const visibleScrollBox = useRef<HTMLElement | null>(null);
   const tune = useRef<abcjs.TuneObject | null>(null);
@@ -47,7 +60,7 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
   const [length, setLength] = useState(0);
 
   useEffect(() => {
-    const box = view.current?.parentElement;
+    const box = scoreFrame.current;
     if (!box) return;
     const observer = new IntersectionObserver(([entry]) => {
       visibleScrollBox.current = entry.isIntersecting ? box : null;
@@ -140,11 +153,12 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
     const { overflowY } = window.getComputedStyle(box);
     if (overflowY !== 'auto' && overflowY !== 'scroll') return;
 
-    const top = box.getBoundingClientRect().top + box.clientTop;
-    const bottom = top + box.clientHeight;
+    const zoom = pageZoom();
+    const top = box.getBoundingClientRect().top + box.clientTop * zoom;
+    const bottom = top + box.clientHeight * zoom;
     const noteBounds = note.getBoundingClientRect();
-    if (noteBounds.top < top) box.scrollTop += noteBounds.top - top;
-    else if (noteBounds.bottom > bottom) box.scrollTop += noteBounds.bottom - bottom;
+    if (noteBounds.top < top) box.scrollTop += (noteBounds.top - top) / zoom;
+    else if (noteBounds.bottom > bottom) box.scrollTop += (noteBounds.bottom - bottom) / zoom;
   };
 
   const showSecond = (seconds: number) => {
@@ -239,86 +253,81 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
     await saveFile(`${fileStem(title)}.mid`, { blob: new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'audio/midi' }) });
   };
 
-  const makeInstrumental = async () => {
-    if (!onChange) return;
-    const answer = await instrumentalScore(abc);
-    if (refusedScore(answer)) {
-      setNotice(answer.error);
-      return;
+  const saveAbc = () => saveFile(`${fileStem(title)}.abc`, {
+    blob: new Blob([`${abc.trim()}\n`], { type: 'text/vnd.abc' }),
+  });
+
+  const scoreChange = useRef<symbol | null>(null);
+  useEffect(() => () => { scoreChange.current = null; }, [abc, editsDisabled]);
+
+  const changeScore = async (octaves?: -1 | 1) => {
+    if (!onChange || editsDisabled || scoreChange.current) return;
+    const change = Symbol();
+    scoreChange.current = change;
+    try {
+      if (octaves === undefined) {
+        const answer = await instrumentalScore(abc);
+        if (scoreChange.current !== change) return;
+        if (refusedScore(answer)) { setNotice(answer.error); return; }
+        onChange(answer.abc);
+        setNotice(t('scoreInstrumentalDone').replace('{moved}', String(answer.moved)).replace('{trimmed}', String(answer.trimmed + answer.dropped)));
+      } else {
+        const answer = await vocalOctave(abc, octaves);
+        if (scoreChange.current !== change) return;
+        if (refusedScore(answer)) { setNotice(answer.error); return; }
+        onChange(answer.abc);
+        setNotice(t(octaves < 0 ? 'scoreVoiceDownDone' : 'scoreVoiceUpDone').replace('{note}', answer.middle === null ? '' : noteName(answer.middle)));
+      }
+    } finally {
+      if (scoreChange.current === change) scoreChange.current = null;
     }
-    onChange(answer.abc);
-    setNotice(t('scoreInstrumentalDone').replace('{moved}', String(answer.moved)).replace('{trimmed}', String(answer.trimmed + answer.dropped)));
   };
 
-  const moveVoice = async (octaves: number) => {
-    if (!onChange) return;
-    const answer = await vocalOctave(abc, octaves);
-    if (refusedScore(answer)) {
-      setNotice(answer.error);
-      return;
-    }
-    onChange(answer.abc);
-    setNotice(t(octaves < 0 ? 'scoreVoiceDownDone' : 'scoreVoiceUpDone').replace('{note}', answer.middle === null ? '' : noteName(answer.middle)));
-  };
-
-  const button = 'inline-flex items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-pink-400 hover:text-pink-600';
   return (
-    <div ref={view} className={className}>
+    <div className={className}>
       {songbook && <SongbookDialog abc={abc} title={title} lyrics={lyrics} onClose={() => setSongbook(false)} />}
-      {!failed && (
-        <div className="sticky top-0 z-10 mb-1 flex flex-wrap items-center gap-1.5 bg-white py-0.5">
-          <button type="button" onClick={listen} className={button} title={t('scoreListenHint')}>
-            {playing ? <Pause size={12} /> : <Play size={12} />}{playing ? t('scorePause') : t('scoreListen')}
-          </button>
-          <input
-            type="range"
-            min={0}
-            max={Math.max(length, 0.1)}
-            step={0.1}
-            value={Math.min(position, length)}
-            onChange={event => seek(Number(event.target.value))}
-            title={t('scoreSeekHint')}
-            aria-label={t('scoreSeekHint')}
-            className="h-1 min-w-24 flex-1 cursor-pointer accent-pink-500"
-          />
-          <span className="font-mono text-[10px] tabular-nums text-zinc-500">{clock(position)} / {clock(length)}</span>
-          {onEdit && (
-            <button type="button" onClick={onEdit} className={button} title={t('scoreEditHint')}>
-              <Pencil size={12} />{t('scoreEdit')}
-            </button>
-          )}
-          <button type="button" onClick={() => setSongbook(true)} className={button}>
-            <BookOpen size={12} />{songbookStrings[language].title}
-          </button>
-          <button type="button" onClick={() => void saveMidi()} className={button}>
-            <Download size={12} />MIDI
-          </button>
-          <button type="button" onClick={() => void savePdf()} className={button} title={t('scorePdfHint')}>
-            <FileText size={12} />PDF
-          </button>
-          {onChange && (
-            <button type="button" onClick={() => void makeInstrumental()} className={button} title={t('scoreInstrumentalHint')}>
-              <Guitar size={12} />{t('scoreInstrumental')}
-            </button>
-          )}
-          {onChange && (
-            <>
-              <button type="button" onClick={() => void moveVoice(-1)} className={button} title={t('scoreVoiceDownHint')}>
-                <ArrowDown size={12} />{t('scoreVoiceDown')}
-              </button>
-              <button type="button" onClick={() => void moveVoice(1)} className={button} title={t('scoreVoiceUpHint')}>
-                <ArrowUp size={12} />{t('scoreVoiceUp')}
-              </button>
-            </>
-          )}
-        </div>
-      )}
+      <div className="mb-2 flex flex-wrap items-center gap-1.5">
+        <SecondaryButton onClick={listen} disabled={!length || failed} title={t('scoreListenHint')}>
+          {playing ? <Pause size={12} /> : <Play size={12} />}{playing ? t('scorePause') : t('scoreListen')}
+        </SecondaryButton>
+        {onChange && <>
+          <SecondaryButton onClick={() => void changeScore()} disabled={editsDisabled || failed} title={t('scoreInstrumentalHint')}>
+            <Guitar size={12} />{t('scoreInstrumental')}
+          </SecondaryButton>
+          <SecondaryButton onClick={() => void changeScore(-1)} disabled={editsDisabled || failed} title={t('scoreVoiceDownHint')}>
+            <ArrowDown size={12} />{t('scoreVoiceDown')}
+          </SecondaryButton>
+          <SecondaryButton onClick={() => void changeScore(1)} disabled={editsDisabled || failed} title={t('scoreVoiceUpHint')}>
+            <ArrowUp size={12} />{t('scoreVoiceUp')}
+          </SecondaryButton>
+        </>}
+        {onEdit && <SecondaryButton onClick={onEdit} disabled={editsDisabled} title={t('scoreEditHint')}>
+          <Pencil size={12} />{t('scoreEdit')}
+        </SecondaryButton>}
+        <PickerPill label={t('scoreDownload')} value={t('scoreDownload')} showLabel={false}>
+          {close => <>
+            <PickerOption action selected={false} name="MIDI" disabled={failed} onPick={() => { close(); void saveMidi(); }} />
+            <PickerOption action selected={false} name="PDF" disabled={failed} onPick={() => { close(); void savePdf(); }} />
+            <PickerOption action selected={false} name=".abc" onPick={() => { close(); void saveAbc(); }} />
+          </>}
+        </PickerPill>
+        {showSongbook && !failed && <SecondaryButton onClick={() => setSongbook(true)}>
+          <BookOpen size={12} />{songbookStrings[language].title}
+        </SecondaryButton>}
+        <input type="range" min={0} max={Math.max(length, 0.1)} step={0.1} value={Math.min(position, length)}
+          onChange={event => seek(Number(event.target.value))} disabled={!length || failed}
+          title={t('scoreSeekHint')} aria-label={t('scoreSeekHint')} className="h-1 min-w-24 flex-1 cursor-pointer accent-pink-500" />
+        <span className="font-mono text-[10px] tabular-nums text-zinc-500">{clock(position)} / {clock(length)}</span>
+      </div>
+      {afterActions}
       {notice && <p className="mb-1 rounded-md bg-zinc-100 px-2 py-1 text-[11px] leading-4 text-zinc-600">{notice}</p>}
       {voice && !voice.inRange && (
         <p className="mb-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] leading-4 text-amber-700">{t('scoreVoiceOutside').replace('{note}', noteName(voice.middle))}</p>
       )}
-      <div ref={host} className="score-view text-zinc-900" />
-      {failed && <p className="p-2 text-[11px] text-zinc-500">ABC</p>}
+      <div ref={scoreFrame} className="max-h-80 overflow-y-auto overscroll-contain rounded-lg border border-zinc-200 bg-white p-2 dark:border-white/10 custom-scrollbar">
+        <div ref={host} className="score-view text-zinc-900" />
+        {failed && <p className="p-2 text-[11px] text-zinc-500">ABC</p>}
+      </div>
     </div>
   );
 };
