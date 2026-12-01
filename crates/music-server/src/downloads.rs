@@ -104,13 +104,28 @@ pub struct DownloadProgress {
     pub manual_archive: Option<ManualArchive>,
 }
 
+impl DownloadProgress {
+    fn pending(scope: &str, assets: &[&Asset]) -> Self {
+        Self {
+            asset_id: if assets.len() == 1 { assets[0].id } else { SET }.to_owned(),
+            scope: Some(scope.to_owned()),
+            downloaded_bytes: 0,
+            total_bytes: 0,
+            done: false,
+            error: None,
+            manual_archive: None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Serialize)]
 pub struct ManualArchive {
     url: &'static str,
     path: PathBuf,
-    #[serde(skip)]
-    transfer_error: String,
 }
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) struct RequestId(u64);
 
 #[derive(Default)]
 struct DownloadQueue {
@@ -128,12 +143,12 @@ impl DownloadQueue {
         }
     }
 
-    fn next_request_id(&mut self) -> u64 {
+    fn next_request_id(&mut self) -> RequestId {
         self.last_request_id += 1;
-        self.last_request_id
+        RequestId(self.last_request_id)
     }
 
-    fn publish_result(&mut self, request_id: u64, result: DownloadProgress) {
+    fn publish_result(&mut self, request_id: RequestId, result: DownloadProgress) {
         let scope = result.scope.clone().expect("download result has no scope");
         if self.finished.get(&scope).is_some_and(|finished| finished.request_id > request_id) {
             return;
@@ -153,12 +168,12 @@ impl DownloadQueue {
 }
 
 struct FinishedDownload {
-    request_id: u64,
+    request_id: RequestId,
     progress: DownloadProgress,
 }
 
 struct QueuedDownload {
-    id: u64,
+    id: RequestId,
     progress: DownloadProgress,
     assets: Vec<&'static Asset>,
     ready: Notify,
@@ -267,9 +282,11 @@ impl Downloader {
     /// Installed when its files are there and, for a runtime, its record names
     /// today's pin (`install_record`), or its files are today's pin byte for byte
     /// whichever address put them there; a runtime from before records counts as
-    /// in `take_over`. A model counts by its file: its address can move to
-    /// another revision of the same weights without them being fetched again.
+    /// in `take_over`. Native catalogue weights must also match their pin.
     pub fn is_installed(&self, asset: &Asset) -> bool {
+        if is_native_model_file(asset) {
+            return model_file_matches(asset.bytes, asset.url, &self.path_of(asset));
+        }
         if !self.present(asset) {
             return false;
         }
@@ -624,53 +641,26 @@ impl Downloader {
         true
     }
 
-    /// The panel's set failed after its files arrived: the step that completes it did not, and the panel shows the
-    /// reason as it shows a failed download.
-    pub async fn fail(&self, scope: &str, error: String) {
-        let progress = self.progress.lock().await;
-        if progress.as_ref().is_some_and(|active| active.scope.as_deref() == Some(scope)) {
-            return;
-        }
+    /// Reserve an ID when setup starts, even if it needs no transfer.
+    pub(crate) fn reserve_attempt(&self) -> RequestId {
+        self.queue.lock().expect("download queue poisoned").next_request_id()
+    }
+
+    pub(crate) fn fail_attempt(&self, scope: &str, request_id: RequestId, error: String) {
         let mut queue = self.queue.lock().expect("download queue poisoned");
-        let matches_error = |previous: &str| {
-            error == previous || error.strip_suffix(previous).is_some_and(|context| context.ends_with(": "))
-        };
-        let previous = queue.finished.get(scope).filter(|finished| {
-            let Some(previous_error) = finished.progress.error.as_deref() else {
-                return false;
-            };
-            matches_error(previous_error) || finished.progress.manual_archive.as_ref()
-                .is_some_and(|archive| matches_error(&archive.transfer_error))
-        });
-        let (request_id, mut failed) = match previous {
-            Some(previous) => (previous.request_id, previous.progress.clone()),
-            None => (queue.next_request_id(), DownloadProgress {
-                asset_id: SET.to_string(),
-                scope: Some(scope.to_string()),
-                downloaded_bytes: 0,
-                total_bytes: 0,
-                done: true,
-                error: None,
-                manual_archive: None,
-            }),
-        };
+        let mut failed = queue.finished.get(scope)
+            .filter(|finished| finished.request_id == request_id)
+            .map_or_else(|| DownloadProgress::pending(scope, &[]), |finished| finished.progress.clone());
+        failed.done = true;
         failed.error = Some(error);
         queue.publish_result(request_id, failed);
     }
 
-    fn enqueue(&self, scope: &str, assets: Vec<&'static Asset>) -> DownloadTurn {
+    fn enqueue(&self, scope: &str, assets: Vec<&'static Asset>, request_id: Option<RequestId>) -> DownloadTurn {
         let mut queue = self.queue.lock().expect("download queue poisoned");
         let request = Arc::new(QueuedDownload {
-            id: queue.next_request_id(),
-            progress: DownloadProgress {
-                asset_id: if assets.len() == 1 { assets[0].id } else { SET }.to_owned(),
-                scope: Some(scope.to_owned()),
-                downloaded_bytes: 0,
-                total_bytes: 0,
-                done: false,
-                error: None,
-                manual_archive: None,
-            },
+            id: request_id.unwrap_or_else(|| queue.next_request_id()),
+            progress: DownloadProgress::pending(scope, &assets),
             assets,
             ready: Notify::new(),
             cancelled: AtomicBool::new(false),
@@ -715,19 +705,30 @@ impl Downloader {
         self.install_with_hint(scope, assets, &mut None).await
     }
 
+    pub(crate) async fn install_all_for_attempt(
+        &self, scope: &str, request_id: RequestId, assets: &[&'static Asset], cancelled: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<()> {
+        self.install_set(scope, assets, Some(request_id), None, &mut None, cancelled).await
+    }
+
     pub(crate) async fn install_with_hint(&self, scope: &str, assets: &[&'static Asset], hint: &mut Option<ManualArchive>) -> Result<()> {
-        self.install_set(scope, assets, None, hint, None).await
+        self.install_set(scope, assets, None, None, hint, None).await
     }
 
     pub(crate) async fn install_all_with_cancel(
         &self, scope: &str, assets: &[&'static Asset], cancelled: Option<&(dyn Fn() -> bool + Sync)>,
     ) -> Result<()> {
-        self.install_set(scope, assets, None, &mut None, cancelled).await
+        self.install_set(scope, assets, None, None, &mut None, cancelled).await
     }
 
     pub(crate) async fn install_local_archive(&self, scope: &str, asset: &'static Asset, source: &Path) -> Result<()> {
-        anyhow::ensure!(release_archive_name(asset).is_some(), "this component has no pinned runtime archive");
-        self.install_set(scope, &[asset], Some(source), &mut None, None).await
+        self.install_set(scope, &[asset], None, Some(source), &mut None, None).await
+    }
+
+    pub(crate) async fn install_local_archive_for_attempt(
+        &self, scope: &str, request_id: RequestId, asset: &'static Asset, source: &Path,
+    ) -> Result<()> {
+        self.install_set(scope, &[asset], Some(request_id), Some(source), &mut None, None).await
     }
 
     /// Reserve the verified transfer before acknowledging that it has started.
@@ -750,7 +751,7 @@ impl Downloader {
         if pending.is_empty() {
             return Ok(false);
         }
-        let mut turn = self.enqueue(scope, pending.clone());
+        let mut turn = self.enqueue(scope, pending.clone(), None);
         let total = if turn.try_start(&self.cancel)? {
             Some(self.register_set(&turn.request, &pending, &mut progress)?)
         } else {
@@ -786,15 +787,24 @@ impl Downloader {
     }
 
     async fn install_set(
-        &self, scope: &str, assets: &[&'static Asset], source: Option<&Path>,
+        &self, scope: &str, assets: &[&'static Asset], request_id: Option<RequestId>, source: Option<&Path>,
         hint: &mut Option<ManualArchive>, cancelled: Option<&(dyn Fn() -> bool + Sync)>,
     ) -> Result<()> {
         *hint = None;
+        if source.is_some() {
+            anyhow::ensure!(assets.len() == 1 && release_archive_name(assets[0]).is_some(),
+                "this component has no pinned runtime archive");
+        }
         let mut pending: Vec<_> = assets.iter().copied().filter(|asset| !self.is_installed(asset)).collect();
         if pending.is_empty() {
+            if let Some(request_id) = request_id {
+                let mut result = DownloadProgress::pending(scope, assets);
+                result.done = true;
+                self.queue.lock().expect("download queue poisoned").publish_result(request_id, result);
+            }
             return Ok(());
         }
-        let mut turn = self.enqueue(scope, pending.clone());
+        let mut turn = self.enqueue(scope, pending.clone(), request_id);
         let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
         pending.retain(|asset| !self.is_installed(asset));
         let total = self.register_set(&turn.request, &pending, &mut progress)?;
@@ -977,6 +987,17 @@ impl Downloader {
     }
 }
 
+fn is_native_model_file(asset: &Asset) -> bool {
+    asset.kind == AssetKind::Model && Path::new(asset.relative_path).strip_prefix("models").is_ok_and(|path| {
+        path.starts_with(crate::ace::ENGINE_ID) || path.starts_with(crate::native_minimax::ENGINE_ID)
+    })
+}
+
+fn model_file_matches(bytes: u64, url: &'static str, path: &Path) -> bool {
+    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == bytes)
+        && crate::pin_sha::sha256(url).is_none_or(|sha| crate::pin_sha::holds(path, sha))
+}
+
 async fn fetch(
     http: &reqwest::Client,
     asset: &Asset,
@@ -987,7 +1008,13 @@ async fn fetch(
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    if holds_todays(asset.kind == AssetKind::Model, asset.url, target).await {
+    let reusable = if is_native_model_file(asset) {
+        let (bytes, url, target) = (asset.bytes, asset.url, target.to_path_buf());
+        tokio::task::spawn_blocking(move || model_file_matches(bytes, url, &target)).await?
+    } else {
+        holds_todays(asset.kind == AssetKind::Model, asset.url, target).await
+    };
+    if reusable {
         return Ok(target.to_path_buf());
     }
     if let Some(archive) = release_archive_alias(asset, target).filter(|path| path.is_file()) {
@@ -1046,7 +1073,6 @@ fn manual_archive_hint(asset: &Asset, target: &Path, error: &anyhow::Error) -> O
     Some(ManualArchive {
         url: asset.url,
         path: target.with_file_name(release_archive_name(asset)?),
-        transfer_error: format!("{error:#}"),
     })
 }
 
@@ -1093,7 +1119,10 @@ fn take_model_from_installations(asset: &Asset, target: &Path, own_root: &Path, 
     for neighbor in neighbors {
         let source = neighbor.data_dir.join(relative);
         if !source.is_file() { continue; }
-        match studio_hub_client::neighbors::take_file(&source, target, true, |staged| crate::pin_sha::accepts(asset.url, staged)) {
+        match studio_hub_client::neighbors::take_file(&source, target, true, |staged| {
+            if is_native_model_file(asset) { model_file_matches(asset.bytes, asset.url, staged) }
+            else { crate::pin_sha::accepts(asset.url, staged) }
+        }) {
             Ok(()) => {
                 note_taken(asset.id, target, &neighbor.app);
                 return true;
@@ -1218,10 +1247,14 @@ async fn fetch_from(
             crate::sizes::learn(asset.url, plan.total);
         }
         // another program of timoncool's has it: taken from there, by copy too when it is on another drive
-        let (to, total, pinned) = (target.to_path_buf(), plan.total, asset.url);
+        let (to, total) = (target.to_path_buf(), plan.total);
+        let (native_model, bytes, url) = (is_native_model_file(asset), asset.bytes, asset.url);
         let taken = tokio::task::spawn_blocking(move || {
             let (source, app) = to.file_name().and_then(|name| studio_hub_client::neighbors::find_file(name, total, to.parent().and_then(Path::file_name)))?;
-            Some((studio_hub_client::neighbors::take_file(&source, &to, true, |staged| crate::pin_sha::accepts(pinned, staged)), app))
+            Some((studio_hub_client::neighbors::take_file(&source, &to, true, |staged| {
+                if native_model { model_file_matches(bytes, url, staged) }
+                else { crate::pin_sha::accepts(url, staged) }
+            }), app))
         })
         .await
         .ok()
@@ -1265,6 +1298,9 @@ async fn fetch_from(
     let size = fs::metadata(&part)?.len();
     if plan.total > 0 && size != plan.total {
         bail!("{} has {size} bytes, the server said {}", asset.label, plan.total);
+    }
+    if is_native_model_file(asset) && size != asset.bytes {
+        bail!("{} has {size} bytes, the catalogue requires {}", asset.label, asset.bytes);
     }
     if verify_before_publish {
         let (original, staged) = (asset.url, part.clone());
@@ -1960,6 +1996,63 @@ mod tests {
         }
     }
 
+    #[tokio::test]
+    async fn downloads_native_music_replaces_wrong_size_and_reuses_valid_weights() {
+        let replacement_requested = Arc::new(AtomicBool::new(false));
+        let reuse_requested = Arc::new(AtomicBool::new(false));
+        let (base, server) = onnx_fixture(axum::Router::new()
+            .route("/replacement", axum::routing::get({
+                let requested = replacement_requested.clone();
+                move || async move {
+                    requested.store(true, Ordering::Relaxed);
+                    "right"
+                }
+            }))
+            .route("/reuse", axum::routing::get({
+                let requested = reuse_requested.clone();
+                move || async move {
+                    requested.store(true, Ordering::Relaxed);
+                    "right"
+                }
+            }))).await;
+        let replacement = Box::leak(Box::new(Asset {
+            id: "replacement",
+            relative_path: "models/acestep-cpp/replacement.gguf",
+            url: Box::leak(format!("{base}/replacement").into_boxed_str()),
+            bytes: 5,
+            ..asset()
+        }));
+        let reuse = Box::leak(Box::new(Asset {
+            id: "reuse",
+            relative_path: "models/acestep-cpp/reuse.gguf",
+            url: Box::leak(format!("{base}/reuse").into_boxed_str()),
+            bytes: 5,
+            ..asset()
+        }));
+        let assets: [&'static Asset; 2] = [replacement, reuse];
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        let wrong = downloader.path_of(replacement);
+        let right = downloader.path_of(reuse);
+        fs::create_dir_all(wrong.parent().unwrap()).unwrap();
+        fs::write(&wrong, b"bad").unwrap();
+        fs::write(&right, b"saved").unwrap();
+        assert!(!downloader.is_installed(replacement));
+        assert!(downloader.is_installed(reuse));
+        let pinned = Asset { url: ONNX_FIXTURE_PIN, ..*reuse };
+        assert!(!downloader.is_installed(&pinned), "matching size is not enough for a pinned weight");
+
+        downloader.install_all("native_music", &assets).await.unwrap();
+
+        assert!(assets.iter().all(|asset| downloader.is_installed(asset)));
+        assert!(replacement_requested.load(Ordering::Relaxed));
+        assert!(!reuse_requested.load(Ordering::Relaxed));
+        assert_eq!(fs::read(wrong).unwrap(), b"right");
+        assert_eq!(fs::read(right).unwrap(), b"saved");
+        server.abort();
+    }
+
     #[test]
     fn picked_archive_progress_uses_the_resumable_file_in_the_runtime_folder() {
         let root = tempfile::tempdir().unwrap();
@@ -2197,7 +2290,7 @@ mod tests {
             total_bytes: 100, done: false, error: None, manual_archive: None,
         });
         for scope in ["listen", "karaoke"] {
-            downloader.fail(scope, "setup failed".into()).await;
+            downloader.fail_attempt(scope, downloader.reserve_attempt(), "setup failed".into());
         }
         let first = downloader.active_for("karaoke").await.unwrap();
         assert!(!first.done && first.error.is_none());
@@ -2208,15 +2301,15 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn reporting_a_handed_off_error_preserves_manual_archive_instructions() {
+    async fn downloads_attempt_preserves_a_manual_archive_only_for_its_own_failure() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
+        let request_id = downloader.reserve_attempt();
         let archive = ManualArchive {
             url: "https://example.invalid/onnxruntime.zip",
             path: temp.path().join("onnxruntime.zip"),
-            transfer_error: "network error: invalid certificate".into(),
         };
-        downloader.queue.lock().expect("download queue poisoned").publish_result(0, DownloadProgress {
+        downloader.queue.lock().expect("download queue poisoned").publish_result(request_id, DownloadProgress {
             asset_id: "onnxruntime".into(), scope: Some("listen".into()), downloaded_bytes: 17,
             total_bytes: 100, done: true, error: Some("network error".into()), manual_archive: Some(archive.clone()),
         });
@@ -2225,73 +2318,53 @@ mod tests {
             total_bytes: 200, done: false, error: None, manual_archive: None,
         });
 
-        downloader.fail("listen", "ONNX Runtime: network error: invalid certificate".into()).await;
+        let error = "ONNX Runtime: certificate rejected by the server";
+        downloader.fail_attempt("listen", request_id, error.into());
 
         let failed = downloader.active_for("listen").await.unwrap();
         assert!(failed.done);
-        assert_eq!(failed.error.as_deref(), Some("ONNX Runtime: network error: invalid certificate"));
+        assert_eq!(failed.error.as_deref(), Some(error));
         let hint = failed.manual_archive.expect("the cached failure should retain its manual archive");
         assert_eq!(hint.url, archive.url);
         assert_eq!(hint.path, archive.path);
         assert_eq!(failed.asset_id, "onnxruntime");
         assert_eq!(failed.downloaded_bytes, 17);
         assert_eq!(failed.total_bytes, 100);
-        assert!(!downloader.active_for("karaoke").await.unwrap().done);
-    }
+        let unrelated = downloader.reserve_attempt();
+        downloader.fail_attempt("listen", unrelated, error.into());
 
-    #[tokio::test]
-    async fn a_new_setup_failure_does_not_reuse_a_handed_off_archive_hint() {
-        let temp = tempfile::tempdir().unwrap();
-        let downloader = Downloader::new(temp.path().to_owned());
-        downloader.queue.lock().expect("download queue poisoned").publish_result(0, DownloadProgress {
-            asset_id: "roformer-cpu".into(), scope: Some("separation".into()), downloaded_bytes: 17,
-            total_bytes: 100, done: true, error: Some("network error".into()),
-            manual_archive: Some(ManualArchive {
-                url: "https://example.invalid/roformer-cpu.zip",
-                path: temp.path().join("roformer-cpu.zip"),
-                transfer_error: "network error: invalid certificate".into(),
-            }),
-        });
-        *downloader.progress.lock().await = Some(DownloadProgress {
-            asset_id: "recogniser".into(), scope: Some("karaoke".into()), downloaded_bytes: 8,
-            total_bytes: 200, done: false, error: None, manual_archive: None,
-        });
-
-        let cuda = Box::leak(Box::new(Asset { relative_path: "roformer-cuda.bin", ..asset() }));
-        fs::write(downloader.path_of(cuda), b"installed").unwrap();
-        downloader.install_all("separation", &[cuda]).await.unwrap();
-        downloader.fail("separation", "BSRoformer.cpp has no cuBLAS beside it: missing library".into()).await;
-
-        let failed = downloader.active_for("separation").await.unwrap();
+        let failed = downloader.active_for("listen").await.unwrap();
         assert!(failed.done);
-        assert_eq!(failed.error.as_deref(), Some("BSRoformer.cpp has no cuBLAS beside it: missing library"));
+        assert_eq!(failed.error.as_deref(), Some(error));
         assert!(failed.manual_archive.is_none());
         assert_eq!(failed.asset_id, SET);
         assert!(!downloader.active_for("karaoke").await.unwrap().done);
     }
 
     #[tokio::test]
-    async fn downloads_fail_annotating_a_cancelled_request_lets_a_newer_retry_replace_it() {
+    async fn downloads_attempt_annotating_a_cancelled_request_lets_a_newer_retry_replace_it() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
         let runtime = Box::leak(Box::new(Asset {
             id: "onnxruntime", relative_path: "onnxruntime.bin", ..asset()
         }));
         let assets: [&'static Asset; 1] = [runtime];
-        let mut karaoke = downloader.enqueue("karaoke", Vec::new());
+        let mut karaoke = downloader.enqueue("karaoke", Vec::new(), None);
         assert!(karaoke.try_start(&downloader.cancel).unwrap());
 
-        let mut first = std::pin::pin!(downloader.install_all("listen", &assets));
-        let mut retry = std::pin::pin!(downloader.install_all("listen", &assets));
+        let first_id = downloader.reserve_attempt();
+        let mut first = std::pin::pin!(downloader.install_all_for_attempt("listen", first_id, &assets, None));
         assert!(futures_util::poll!(&mut first).is_pending());
+        let mut retry = std::pin::pin!(downloader.install_all("listen", &assets));
         assert!(futures_util::poll!(&mut retry).is_pending());
 
         assert!(downloader.cancel_for("listen").await);
         let error = first.await.unwrap_err();
-        downloader.fail("listen", format!("ONNX Runtime: {error:#}")).await;
+        let annotated = format!("ONNX Runtime: {error:#} by the user");
+        downloader.fail_attempt("listen", first_id, annotated.clone());
         assert_eq!(
             downloader.queue.lock().expect("download queue poisoned").finished["listen"].progress.error.as_deref(),
-            Some("ONNX Runtime: cancelled"),
+            Some(annotated.as_str()),
         );
 
         fs::write(downloader.path_of(runtime), b"installed").unwrap();
@@ -2305,28 +2378,27 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn downloads_fail_after_a_successful_install_is_not_erased_by_an_older_queued_request() {
+    async fn downloads_attempt_after_a_successful_install_is_not_erased_by_an_older_queued_request() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
         let older_model = Box::leak(Box::new(Asset {
             id: "roformer-cpu", relative_path: "roformer-cpu.bin", ..asset()
         }));
         let assets: [&'static Asset; 1] = [older_model];
-        {
-            let mut queue = downloader.queue.lock().expect("download queue poisoned");
-            let request_id = queue.next_request_id();
-            queue.publish_result(request_id, DownloadProgress {
-                asset_id: "roformer-gpu".into(), scope: Some("separation".into()), downloaded_bytes: 64,
-                total_bytes: 64, done: true, error: None, manual_archive: None,
-            });
-        }
-        let mut training = downloader.enqueue("training", Vec::new());
+        let error = "BSRoformer.cpp has no cuBLAS beside it: missing library";
+        downloader.fail_attempt("separation", downloader.reserve_attempt(), error.into());
+        let mut training = downloader.enqueue("training", Vec::new(), None);
         assert!(training.try_start(&downloader.cancel).unwrap());
         let mut older = std::pin::pin!(downloader.install_all("separation", &assets));
         assert!(futures_util::poll!(&mut older).is_pending());
 
-        let error = "BSRoformer.cpp has no cuBLAS beside it: x";
-        downloader.fail("separation", error.into()).await;
+        let gpu = Box::leak(Box::new(Asset {
+            id: "roformer-gpu", relative_path: "roformer-gpu.bin", ..asset()
+        }));
+        fs::write(downloader.path_of(gpu), b"installed").unwrap();
+        let setup_id = downloader.reserve_attempt();
+        downloader.install_all_for_attempt("separation", setup_id, &[gpu], None).await.unwrap();
+        downloader.fail_attempt("separation", setup_id, error.into());
 
         fs::write(downloader.path_of(older_model), b"installed").unwrap();
         drop(training);
@@ -2335,14 +2407,97 @@ mod tests {
         let finished = downloader.active_for("separation").await.unwrap();
         assert!(finished.done);
         assert_eq!(finished.error.as_deref(), Some(error));
+        assert_eq!(finished.asset_id, "roformer-gpu");
+    }
+
+    #[tokio::test]
+    async fn downloads_attempt_roformer_link_failure_does_not_hide_a_queued_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let gpu = Box::leak(Box::new(Asset {
+            id: "roformer-gpu", relative_path: "roformer-gpu.bin", ..asset()
+        }));
+        let assets: [&'static Asset; 1] = [gpu];
+        let first_id = downloader.reserve_attempt();
+        let mut first = downloader.enqueue("separation", assets.to_vec(), Some(first_id));
+        let mut progress = downloader.wait_for_turn(&mut first, None).await.unwrap();
+        let total = downloader.register_set(&first.request, &assets, &mut progress).unwrap();
+        drop(progress);
+
+        let retry_id = downloader.reserve_attempt();
+        let mut retry = std::pin::pin!(downloader.install_all_for_attempt("separation", retry_id, &assets, None));
+        assert!(futures_util::poll!(&mut retry).is_pending());
+
+        fs::write(downloader.path_of(gpu), b"installed").unwrap();
+        downloader.finish_set(&first.request, &assets, &[], total, None, &mut None, Downloader::is_installed).await.unwrap();
+        drop(first);
+        let link_error = "BSRoformer.cpp has no cuBLAS beside it: missing library";
+        downloader.fail_attempt("separation", first_id, link_error.into());
+        {
+            let queue = downloader.queue.lock().expect("download queue poisoned");
+            assert_eq!(queue.finished["separation"].progress.error.as_deref(), Some(link_error));
+        }
+        retry.await.unwrap();
+        downloader.fail_attempt("separation", first_id, link_error.into());
+
+        let finished = downloader.active_for("separation").await.unwrap();
+        assert!(finished.done);
+        assert_eq!(finished.asset_id, gpu.id);
+        assert_eq!(finished.error, None);
+    }
+
+    #[tokio::test]
+    async fn downloads_attempt_listening_io_context_does_not_hide_a_queued_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let runtime = Box::leak(Box::new(Asset {
+            id: "onnxruntime", relative_path: "tools/onnxruntime.bin", ..asset()
+        }));
+        let assets: [&'static Asset; 1] = [runtime];
+        let path = downloader.path_of(runtime);
+        let parent = path.parent().unwrap();
+        fs::write(parent, b"blocks directory creation").unwrap();
+        let mut karaoke = downloader.enqueue("karaoke", Vec::new(), None);
+        assert!(karaoke.try_start(&downloader.cancel).unwrap());
+
+        let first_id = downloader.reserve_attempt();
+        let mut first = std::pin::pin!(downloader.install_all_for_attempt("listen", first_id, &assets, None));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        let mut retry = std::pin::pin!(downloader.install_all("listen", &assets));
+        assert!(futures_util::poll!(&mut retry).is_pending());
+        drop(karaoke);
+
+        let error = first.await.unwrap_err();
+        let annotated = format!("ONNX Runtime: {error:#}");
+        {
+            let queue = downloader.queue.lock().expect("download queue poisoned");
+            let failed = &queue.finished["listen"].progress;
+            let cached = failed.error.as_deref().unwrap();
+            assert!(cached.starts_with("create "));
+            assert!(!annotated.ends_with(cached));
+            assert!(failed.manual_archive.is_none());
+        }
+        downloader.fail_attempt("listen", first_id, annotated.clone());
+        assert_eq!(
+            downloader.queue.lock().expect("download queue poisoned").finished["listen"].progress.error.as_deref(),
+            Some(annotated.as_str()),
+        );
+        fs::remove_file(parent).unwrap();
+        fs::create_dir(parent).unwrap();
+        fs::write(&path, b"installed").unwrap();
+        retry.await.unwrap();
+
+        let finished = downloader.active_for("listen").await.unwrap();
+        assert!(finished.done);
+        assert_eq!(finished.error, None);
     }
 
     #[tokio::test]
     async fn stopping_a_queued_midi_download_replaces_the_previous_result() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
-        downloader.fail("midi", "previous failure".into()).await;
-        let mut finishing = downloader.enqueue("midi", Vec::new());
+        downloader.fail_attempt("midi", downloader.reserve_attempt(), "previous failure".into());
+        let mut finishing = downloader.enqueue("midi", Vec::new(), None);
         assert!(finishing.try_start(&downloader.cancel).unwrap());
 
         let model = Box::leak(Box::new(asset()));
@@ -2367,7 +2522,7 @@ mod tests {
         let downloader = Downloader::new(temp.path().to_owned());
         let older_model = Box::leak(Box::new(Asset { id: "older-model", relative_path: "older.bin", ..asset() }));
         let older_assets: [&'static Asset; 1] = [older_model];
-        let mut older = downloader.enqueue("midi", older_assets.to_vec());
+        let mut older = downloader.enqueue("midi", older_assets.to_vec(), None);
         let mut progress = downloader.wait_for_turn(&mut older, None).await.unwrap();
         let total = downloader.register_set(&older.request, &older_assets, &mut progress).unwrap();
         drop(progress);
@@ -2397,7 +2552,7 @@ mod tests {
         let downloader = Downloader::new(temp.path().to_owned());
         let model = Box::leak(Box::new(asset()));
         let assets: [&'static Asset; 1] = [model];
-        let mut manual_install = downloader.enqueue("midi", assets.to_vec());
+        let mut manual_install = downloader.enqueue("midi", assets.to_vec(), None);
         let mut progress = downloader.wait_for_turn(&mut manual_install, None).await.unwrap();
         downloader.register_set(&manual_install.request, &assets, &mut progress).unwrap();
         drop(progress);
@@ -2418,7 +2573,7 @@ mod tests {
         assert!(downloader.queue.lock().expect("download queue poisoned").waiting.is_empty());
         drop(manual_install);
 
-        let mut retry = downloader.enqueue("midi", assets.to_vec());
+        let mut retry = downloader.enqueue("midi", assets.to_vec(), None);
         let mut progress = downloader.wait_for_turn(&mut retry, None).await.unwrap();
         downloader.register_set(&retry.request, &assets, &mut progress).unwrap();
         assert!(!downloader.cancel.load(Ordering::Relaxed));

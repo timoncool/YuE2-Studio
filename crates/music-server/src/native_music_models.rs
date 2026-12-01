@@ -47,7 +47,7 @@ fn missing_assets(engine: &str, profile: &str) -> anyhow::Result<Vec<&'static As
     let mut missing = Vec::new();
     for id in set.roles.values() {
         let asset = crate::components::asset(id)?;
-        if !std::fs::metadata(downloader.path_of(asset)).is_ok_and(|file| file.len() == asset.bytes) {
+        if !downloader.is_installed(asset) {
             missing.push(asset);
         }
     }
@@ -134,8 +134,9 @@ pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<Inst
     downloader.clear_finished(&scope).await;
     tokio::spawn(async move {
         let _guard = guard;
-        if let Err(error) = downloader.install_all(&scope, &assets).await {
-            downloader.fail(&scope, format!("{error:#}")).await;
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = downloader.install_all_for_attempt(&scope, request_id, &assets, None).await {
+            downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
         }
         crate::mcp::announce("music_pair");
     });
@@ -168,7 +169,7 @@ pub(crate) async fn dits() -> Result<Json<Value>, Failure> {
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let mut rows = Vec::new();
     for asset in dit_assets() {
-        let installed = std::fs::metadata(downloader.path_of(asset)).is_ok_and(|file| file.len() == asset.bytes);
+        let installed = downloader.is_installed(asset);
         let download = downloader.active_for(&dit_scope(asset.id)).await;
         rows.push(serde_json::json!({"file": asset.id, "bytes": asset.bytes, "installed": installed, "download": download}));
     }
@@ -184,7 +185,7 @@ pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let asset = dit_assets().into_iter().find(|asset| asset.id == request.file)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("The catalogue has no ACE-Step DiT {}.", request.file)))?;
-    if std::fs::metadata(downloader.path_of(asset)).is_ok_and(|file| file.len() == asset.bytes) {
+    if downloader.is_installed(asset) {
         return Ok(Json(serde_json::json!({"ready": true})));
     }
     let scope = dit_scope(asset.id);
@@ -193,8 +194,9 @@ pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<
     }
     downloader.clear_finished(&scope).await;
     tokio::spawn(async move {
-        if let Err(error) = downloader.install_all(&scope, &[asset]).await {
-            downloader.fail(&scope, format!("{error:#}")).await;
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = downloader.install_all_for_attempt(&scope, request_id, &[asset], None).await {
+            downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
         }
         crate::mcp::announce("music_pair");
     });

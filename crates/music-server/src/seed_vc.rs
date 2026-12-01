@@ -70,14 +70,17 @@ pub(super) async fn install(State(state): State<AppState>) -> Result<Json<Value>
     state.acpp.downloader().clear_finished(SCOPE).await;
     tokio::spawn(async move {
         let _lease = lease;
+        let downloader = state.acpp.downloader();
+        let request_id = downloader.reserve_attempt();
         let result = async {
             if !state.acpp.installed(build) {
-                install_acpp(&state, build, SCOPE).await.context("Installing audio.cpp runtime")?;
+                install_acpp_for_attempt(&state, build, SCOPE, request_id)
+                    .await.context("Installing audio.cpp runtime")?;
             }
-            state.acpp.downloader().install_all(SCOPE, &[weights().0]).await.context("Installing the Seed-VC weights")
+            downloader.install_all_for_attempt(SCOPE, request_id, &[weights().0], None).await.context("Installing the Seed-VC weights")
         }.await;
         if let Err(error) = result {
-            state.acpp.downloader().fail(SCOPE, format!("{error:#}")).await;
+            downloader.fail_attempt(SCOPE, request_id, format!("{error:#}"));
         }
         crate::mcp::announce("seed_vc");
     });

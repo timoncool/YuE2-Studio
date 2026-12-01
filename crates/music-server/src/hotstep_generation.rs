@@ -173,6 +173,7 @@ async fn install_family(
     downloader.clear_finished(scope).await;
     tokio::spawn(async move {
         let _lease = lease;
+        let request_id = downloader.reserve_attempt();
         let result = async {
             let assets = downloader.clone();
             let repair = missing.clone();
@@ -185,11 +186,11 @@ async fn install_family(
                 Ok(())
             })
             .await??;
-            downloader.install_all(scope, &missing).await
+            downloader.install_all_for_attempt(scope, request_id, &missing, None).await
         }
         .await;
         if let Err(error) = result {
-            downloader.fail(scope, format!("{error:#}")).await;
+            downloader.fail_attempt(scope, request_id, format!("{error:#}"));
         }
     });
     Ok(Json(serde_json::json!({"installing": true})))

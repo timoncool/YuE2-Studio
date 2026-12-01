@@ -437,17 +437,18 @@ pub(super) async fn install(
     runtime.downloads.clear_finished(SCOPE).await;
     tokio::spawn(async move {
         let _guard = guard;
+        let request_id = runtime.downloads.reserve_attempt();
         let result = async {
             runtime
                 .downloads
-                .install_all(SCOPE, &[&package.asset])
+                .install_all_for_attempt(SCOPE, request_id, &[&package.asset], None)
                 .await?;
             let staging = runtime.clone();
             tokio::task::spawn_blocking(move || staging.unpack(package)).await?
         }
         .await;
         if let Err(error) = result {
-            runtime.downloads.fail(SCOPE, format!("{error:#}")).await;
+            runtime.downloads.fail_attempt(SCOPE, request_id, format!("{error:#}"));
         }
     });
     Ok((

@@ -301,8 +301,8 @@ mod tests {
             .unwrap();
         let downloader = downloader(temp.path()).with_test_http(http);
         let asset = Profile::Cuda12.assets(false).find(|asset| asset.id == "content").unwrap();
-        downloader.fail(SCOPE, "previous failure".into()).await;
-        downloader.fail("other", "previous failure".into()).await;
+        downloader.fail_attempt(SCOPE, downloader.reserve_attempt(), "previous failure".into());
+        downloader.fail_attempt("other", downloader.reserve_attempt(), "previous failure".into());
 
         for previous in ["previous failure", "cancelled"] {
             let earlier = downloader.active_for(SCOPE).await.unwrap();

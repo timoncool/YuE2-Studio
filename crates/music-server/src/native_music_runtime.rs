@@ -12,7 +12,7 @@ use serde::Deserialize;
 
 use crate::{
     AppState, api_error,
-    downloads::{Asset, AssetKind, Downloader},
+    downloads::{Asset, AssetKind, Downloader, RequestId},
     install_record,
 };
 
@@ -315,12 +315,11 @@ pub(super) async fn start(
         .await;
     tokio::spawn(async move {
         let _guard = guard;
-        let result = install(&state, &engine, runtime).await;
+        let downloader = &state.native_music_downloads;
+        let request_id = downloader.reserve_attempt();
+        let result = install(&state, &engine, runtime, request_id).await;
         if let Err(error) = result {
-            state
-                .native_music_downloads
-                .fail(&engine, format!("{error:#}"))
-                .await;
+            downloader.fail_attempt(&engine, request_id, format!("{error:#}"));
         }
     });
     (
@@ -330,7 +329,7 @@ pub(super) async fn start(
         .into_response()
 }
 
-async fn install(state: &AppState, engine: &str, runtime: &'static Runtime) -> Result<()> {
+async fn install(state: &AppState, engine: &str, runtime: &'static Runtime, request_id: RequestId) -> Result<()> {
     if let Some(cuda) = cuda_build() {
         state
             .engine_runtime
@@ -345,10 +344,10 @@ async fn install(state: &AppState, engine: &str, runtime: &'static Runtime) -> R
     match cache {
         Some(path) => {
             downloader
-                .install_local_archive(engine, &runtime.asset, &path)
+                .install_local_archive_for_attempt(engine, request_id, &runtime.asset, &path)
                 .await
         }
-        None => downloader.install_all(engine, &[&runtime.asset]).await,
+        None => downloader.install_all_for_attempt(engine, request_id, &[&runtime.asset], None).await,
     }
 }
 

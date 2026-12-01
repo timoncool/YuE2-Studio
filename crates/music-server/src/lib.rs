@@ -2894,9 +2894,16 @@ async fn write_tool_device(
 /// shares with the music engine through the engine runtime that downloads them (`shared_cuda`).
 async fn install_acpp(state: &AppState, build: acpp_server::asset::Build, scope: &str) -> anyhow::Result<()> {
     state.acpp.downloader().clear_finished(scope).await;
+    let request_id = state.acpp.downloader().reserve_attempt();
+    install_acpp_for_attempt(state, build, scope, request_id).await
+}
+
+async fn install_acpp_for_attempt(
+    state: &AppState, build: acpp_server::asset::Build, scope: &str, request_id: downloads::RequestId,
+) -> anyhow::Result<()> {
     state.acpp.installs.run(build, scope, |request| async move {
         let cancelled = || request.cancelled();
-        state.acpp.downloader().install_all_with_cancel(scope, &state.acpp.missing(build), Some(&cancelled)).await?;
+        state.acpp.downloader().install_all_for_attempt(scope, request_id, &state.acpp.missing(build), Some(&cancelled)).await?;
         request.check_cancelled()?;
         if let Some(cuda) = shared_cuda(build) {
             state.engine_runtime.install_missing_with_cancel(Some(cuda), scope, Some(&cancelled)).await?;
@@ -3045,11 +3052,13 @@ async fn install_separation_asset(
         let separator = state.separator.clone();
         let libraries = roformer_library_sources(&state);
         tokio::spawn(async move {
-            match separator.downloader().install_all("separation", &set).await {
+            let downloader = separator.downloader();
+            let request_id = downloader.reserve_attempt();
+            match downloader.install_all_for_attempt("separation", request_id, &set, None).await {
                 Ok(()) if gpu => {
                     if let Err(error) = separator.link_cuda_libraries(&libraries) {
                         eprintln!("[ERROR] BSRoformer.cpp has no cuBLAS beside it: {error:#}");
-                        separator.downloader().fail("separation", format!("BSRoformer.cpp has no cuBLAS beside it: {error:#}")).await;
+                        downloader.fail_attempt("separation", request_id, format!("BSRoformer.cpp has no cuBLAS beside it: {error:#}"));
                     }
                 }
                 Ok(()) => {}
@@ -4135,14 +4144,15 @@ async fn install_listen_pack(State(state): State<AppState>) -> Json<Value> {
     tokio::spawn(async move {
         if let Err(error) = background.training.install_listen().await {
             eprintln!("[ERROR] listening pack: {error:#}");
-            background.training.downloader().fail(training::LISTEN_SCOPE, format!("{error:#}")).await;
             return;
         }
         if background.lyrics_sync.onnxruntime_library().is_none() {
             let runtime: Vec<&'static lyrics_sync::Asset> = lyrics_sync::asset("onnxruntime").into_iter().collect();
-            if let Err(error) = background.lyrics_sync.downloader().install_all(training::LISTEN_SCOPE, &runtime).await {
+            let downloader = background.lyrics_sync.downloader();
+            let request_id = downloader.reserve_attempt();
+            if let Err(error) = downloader.install_all_for_attempt(training::LISTEN_SCOPE, request_id, &runtime, None).await {
                 eprintln!("[ERROR] ONNX Runtime for the listening pack: {error:#}");
-                background.lyrics_sync.downloader().fail(training::LISTEN_SCOPE, format!("ONNX Runtime: {error:#}")).await;
+                downloader.fail_attempt(training::LISTEN_SCOPE, request_id, format!("ONNX Runtime: {error:#}"));
                 return;
             }
         }
@@ -9743,17 +9753,19 @@ async fn karaoke_install(
             None
         };
         tokio::spawn(async move {
+            let downloader = sync.downloader();
+            let request_id = downloader.reserve_attempt();
             if let Some(build) = server {
                 if let Err(error) = install_acpp(&installed_state, build, "karaoke").await {
                     if !acpp_download(&installed_state, "karaoke").await.is_some_and(|progress| progress.error.is_some()) {
                         // A shared CUDA library can fail after the audio.cpp archive was installed successfully.
-                        sync.downloader().fail("karaoke", format!("{error:#}")).await;
+                        downloader.fail_attempt("karaoke", request_id, format!("{error:#}"));
                     }
                     eprintln!("audio.cpp's server for CrisperWhisper could not be installed: {error:#}");
                     return;
                 }
             }
-            match sync.downloader().install_all("karaoke", &set).await {
+            match downloader.install_all_for_attempt("karaoke", request_id, &set, None).await {
                 Err(error) => eprintln!("the karaoke recogniser could not be installed: {error}"),
                 // Installing a recogniser is choosing it: the timings button
                 // appears once it is on disk, without a second trip to Settings.

@@ -365,13 +365,14 @@ pub(crate) async fn start(
     }
     downloader.clear_finished(scope).await;
     tokio::spawn(async move {
-        if let Err(error) = downloader.install_all(scope, &assets).await {
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = downloader.install_all_for_attempt(scope, request_id, &assets, None).await {
             if downloader
                 .active_for(other)
                 .await
                 .is_some_and(|progress| !progress.done)
             {
-                downloader.fail(scope, error.to_string()).await;
+                downloader.fail_attempt(scope, request_id, error.to_string());
             }
             eprintln!("Could not install native RVC: {error:#}");
         }

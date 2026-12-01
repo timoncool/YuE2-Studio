@@ -536,12 +536,10 @@ pub(super) async fn install(
     state.acpp.downloader().clear_finished(managed.scope).await;
     tokio::spawn(async move {
         let _lease = lease;
-        if let Err(error) = install_managed_model(&state, build, root, &managed).await {
-            state
-                .acpp
-                .downloader()
-                .fail(managed.scope, format!("{error:#}"))
-                .await;
+        let downloader = state.acpp.downloader();
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = install_managed_model(&state, build, root, &managed, request_id).await {
+            downloader.fail_attempt(managed.scope, request_id, format!("{error:#}"));
         }
     });
     Ok(Json(
@@ -554,6 +552,7 @@ async fn install_managed_model(
     build: Build,
     root: PathBuf,
     managed: &ManagedModel,
+    request_id: downloads::RequestId,
 ) -> anyhow::Result<()> {
     let name = managed.family.name();
     let downloader = state.acpp.downloader();
@@ -566,19 +565,22 @@ async fn install_managed_model(
         Ok(())
     }).await??;
     if !state.acpp.installed(build) {
-        install_acpp(state, build, managed.scope)
+        install_acpp_for_attempt(state, build, managed.scope, request_id)
             .await
             .context("Installing audio.cpp runtime")?;
     }
     if matches!(managed.family, Family::SoulX(audio_cpp_soulx::Variant::Conversion)) {
         #[cfg(windows)]
         if !state.acpp.soxr_ready() {
-            state.acpp.install_soxr_for(managed.scope).await.context("Installing SoulX-Singer SVC resampler")?;
+            let soxr = acpp::assets(build).into_iter().find(|asset| asset.url == acpp::SOXR_URL)
+                .context("The audio.cpp build has no libsoxr asset")?;
+            downloader.install_all_for_attempt(managed.scope, request_id, &[soxr], None)
+                .await.context("Installing SoulX-Singer SVC resampler")?;
         }
         anyhow::ensure!(state.acpp.soxr_ready(), "Install the libsoxr runtime for SoulX-Singer SVC.");
     }
     downloader
-        .install_all(managed.scope, &managed.assets.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
+        .install_all_for_attempt(managed.scope, request_id, &managed.assets.iter().map(|(asset, _)| *asset).collect::<Vec<_>>(), None)
         .await
         .with_context(|| format!("Installing {name} weights"))?;
     anyhow::ensure!(
