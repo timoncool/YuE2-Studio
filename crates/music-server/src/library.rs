@@ -583,18 +583,37 @@ impl Library {
  /// version, so a track can always go back to what it was generated as. Kept in
  /// the metadata, like the karaoke timings, so no migration is needed.
  pub fn select_song_version(&self, id: &str, version: &str) -> Result<Option<Song>> {
-    self.edit_song(id, |song| self.apply_song_version(song, version))
+    self.edit_song_prepared(
+        id,
+        |snapshot| self.resolve_song_version(snapshot, version),
+        |snapshot, song, audio| Self::apply_song_version(snapshot, song, version, audio),
+    )
  }
 
- fn apply_song_version(&self, song: &mut Song, version: &str) -> Result<()> {
-    let audio = if version == "original" {
-        let original = song.metadata.get("original_audio_path").and_then(Value::as_str)
-            .context("this track has no other version")?;
-        self.resolve_media(original).context("the original's file is missing")?
+ fn song_version_source<'a>(song: &'a Song, version: &str) -> Option<&'a str> {
+    if version == "original" {
+        song.metadata.get("original_audio_path").and_then(Value::as_str)
     } else {
-        let file = Self::audio_version_file(song, version).context("no such version")?;
-        self.media_file(file).context("the version's file is missing")?
-    };
+        Self::audio_version_file(song, version)
+    }
+ }
+
+ fn resolve_song_version(&self, song: &Song, version: &str) -> Result<PathBuf> {
+    let source = Self::song_version_source(song, version);
+    if version == "original" {
+        self.resolve_media(source.context("this track has no other version")?)
+            .context("the original's file is missing")
+    } else {
+        self.media_file(source.context("no such version")?)
+            .context("the version's file is missing")
+    }
+ }
+
+ fn apply_song_version(snapshot: &Song, song: &mut Song, version: &str, audio: PathBuf) -> Result<()> {
+    anyhow::ensure!(
+        Self::song_version_source(song, version) == Self::song_version_source(snapshot, version),
+        "the track's audio version changed while finding its file",
+    );
     song_metadata_object(song).insert("active_version".into(), Value::String(version.to_owned()));
     song.audio_path = Some(audio.to_string_lossy().into_owned());
     song.updated_at = now();
@@ -604,18 +623,34 @@ impl Library {
  /// Returns the file to remove.
  pub fn remove_song_version(&self, id: &str, version: &str) -> Result<Option<(Song, Option<PathBuf>)>> {
     let mut file = None;
-    let song = self.edit_song(id, |song| {
-        if song.metadata.get("active_version").and_then(Value::as_str) == Some(version) {
-            self.apply_song_version(song, "original")?;
-        }
-        if let Some(list) = song.metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
-            if let Some(index) = list.iter().position(|entry| entry.get("id").and_then(Value::as_str) == Some(version)) {
-                file = list.remove(index).get("file").and_then(Value::as_str).and_then(|name| self.media_file(name));
+    let song = self.edit_song_prepared(
+        id,
+        |snapshot| {
+            let active = snapshot.metadata.get("active_version").and_then(Value::as_str) == Some(version);
+            let original = active.then(|| self.resolve_song_version(snapshot, "original")).transpose()?;
+            let file = Self::audio_version_file(snapshot, version).and_then(|name| self.media_file(name));
+            Ok((original, file))
+        },
+        |snapshot, song, (original, prepared_file)| {
+            let active = song.metadata.get("active_version").and_then(Value::as_str) == Some(version);
+            anyhow::ensure!(
+                active == original.is_some()
+                    && Self::audio_version_file(song, version) == Self::audio_version_file(snapshot, version),
+                "the track's audio version changed while finding its file",
+            );
+            if let Some(original) = original {
+                Self::apply_song_version(snapshot, song, "original", original)?;
             }
-        }
-        song.updated_at = now();
-        Ok(())
-    })?;
+            if let Some(list) = song.metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
+                if let Some(index) = list.iter().position(|entry| entry.get("id").and_then(Value::as_str) == Some(version)) {
+                    list.remove(index);
+                }
+            }
+            file = prepared_file;
+            song.updated_at = now();
+            Ok(())
+        },
+    )?;
     Ok(song.map(|song| (song, file)))
  }
  pub fn rename_song(&self, id: &str, title: &str) -> Result<Option<Song>> {
@@ -649,6 +684,17 @@ impl Library {
         song.updated_at = now();
         Ok(())
     })
+ }
+
+ fn edit_song_prepared<T>(
+    &self,
+    id: &str,
+    prepare: impl FnOnce(&Song) -> Result<T>,
+    edit: impl FnOnce(&Song, &mut Song, T) -> Result<()>,
+ ) -> Result<Option<Song>> {
+    let Some(snapshot) = self.get_song(id)? else { return Ok(None) };
+    let prepared = prepare(&snapshot)?;
+    self.edit_song(id, |song| edit(&snapshot, song, prepared))
  }
 
  fn edit_song(&self, id: &str, edit: impl FnOnce(&mut Song) -> Result<()>) -> Result<Option<Song>> {
@@ -1105,6 +1151,50 @@ mod edit_tests {
         assert_eq!(stored.metadata["liked_at"], "100");
         assert_eq!(stored.metadata["note"], "A note");
         assert_eq!(stored.metadata["lrc"], "[00:01.00] One");
+    }
+
+    #[test]
+    fn library_version_resolution_runs_unlocked_and_rejects_a_changed_source() {
+        let root = tempfile::tempdir().unwrap();
+        let media = root.path().join("media");
+        fs::create_dir(&media).unwrap();
+        for file in ["original.wav", "take.wav", "replacement.wav"] {
+            fs::write(media.join(file), []).unwrap();
+        }
+        let db = Library::open_at(root.path().join("library.sqlite"), media.clone()).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Track", "engine_id": "manual", "metadata": {
+                "original_audio_path": root.path().join("old-media/original.wav"),
+                "audio_versions": [{ "id": "take", "file": "take.wav" }]
+            }
+        })).unwrap()).unwrap();
+
+        let selected = db.edit_song_prepared(&song.id, |snapshot| {
+            assert!(db.connection.try_lock().is_ok());
+            db.set_song_rating(&song.id, Some(4))?;
+            db.resolve_song_version(snapshot, "take")
+        }, |snapshot, song, audio| Library::apply_song_version(snapshot, song, "take", audio)).unwrap().unwrap();
+        assert_eq!(selected.metadata["rating"], 4);
+        assert_eq!(selected.metadata["active_version"], "take");
+
+        let error = db.edit_song_prepared(&song.id, |snapshot| {
+            let audio = db.resolve_song_version(snapshot, "take")?;
+            db.edit_song(&song.id, |song| {
+                song.metadata["audio_versions"][0]["file"] = Value::from("replacement.wav");
+                Ok(())
+            })?;
+            Ok(audio)
+        }, |snapshot, song, audio| Library::apply_song_version(snapshot, song, "take", audio)).unwrap_err();
+        assert_eq!(error.to_string(), "the track's audio version changed while finding its file");
+        let latest = db.select_song_version(&song.id, "take").unwrap().unwrap();
+        assert_eq!(latest.audio_path.as_deref().map(Path::new), Some(media.join("replacement.wav").as_path()));
+
+        let (restored, removed_file) = db.remove_song_version(&song.id, "take").unwrap().unwrap();
+        assert_eq!(removed_file, Some(media.join("replacement.wav")));
+        assert_eq!(restored.metadata["audio_versions"], serde_json::json!([]));
+        assert_eq!(restored.metadata["active_version"], "original");
+        assert_eq!(restored.metadata["rating"], 4);
+        assert_eq!(restored.audio_path.as_deref().map(Path::new), Some(media.join("original.wav").canonicalize().unwrap().as_path()));
     }
 
     #[test]
