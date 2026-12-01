@@ -1,4 +1,5 @@
 import { act } from 'react';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VoicesPage } from './VoicesPage';
@@ -25,6 +26,72 @@ afterEach(() => {
   host.remove();
   localStorage.removeItem('studio.rvc.voiceId');
   vi.unstubAllGlobals();
+  vi.useRealTimers();
+});
+
+it.each([
+  { result: 'failed', error: 'Separator failed to open the track', stems: [] },
+  { result: 'cancelled', error: 'cancelled', stems: [] },
+  { result: 'done', error: null, stems: ['vocals', 'instrumental'] },
+])('stops polling when the selected track’s separation is $result', async ({ result, error, stems }) => {
+  vi.useFakeTimers();
+  const track = { id: 'source-song', audio_path: 'source.wav', title: 'Source track', engine_id: 'manual',
+    caption: '', lyrics: '', metadata: {}, generation_settings: {}, source: 'manual' };
+  const voice = { id: 'installed-voice', model_name: 'voice.pth', index_name: null, version: 1 };
+  const stemsUrl = `/v1/library/songs/${track.id}/stems`;
+  const readStems = vi.fn<() => Response>()
+    .mockReturnValueOnce(Response.json({ stems: [], run: null }))
+    .mockReturnValueOnce(Response.json({ stems: [], run: { song_id: 'other-song', done: true, error: 'Unrelated failure' } }))
+    .mockReturnValueOnce(Response.json({ stems: [], run: { song_id: track.id, done: false, error: null } }))
+    .mockReturnValueOnce(Response.json({ stems, run: { song_id: track.id, done: true, error } }));
+  const request = vi.fn<typeof fetch>(async (url, init) => {
+    if (url === '/v1/rvc/voices') return Response.json([voice]);
+    if (url === '/v1/library/songs') return Response.json([track]);
+    if (url === stemsUrl) return init?.method === 'POST' ? Response.json({ started: true, song_id: track.id }) : readStems();
+    if (url === '/v1/rvc/native/runtime') return Response.json({
+      supported: false, installed: false, missing_bytes: 0, reason: null, download: null,
+    });
+    if (url === '/v1/rvc/apply/setup') return Response.json({ effective_backend: 'audio.cpp', backends: {
+      'vocal-fast-rs': { ready: false }, 'audio.cpp': { ready: true },
+    } });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', request);
+  localStorage.setItem('studio.rvc.voiceId', voice.id);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false, gcTime: Infinity } } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={query}>
+      <VoicesPage initialSongId={track.id} />
+    </QueryClientProvider>));
+    await advance(1);
+    click(buttonNamed('Separate the vocal')!);
+    expect(request).toHaveBeenCalledWith(stemsUrl, expect.objectContaining({ method: 'POST' }));
+    await advance(4000);
+    expect(buttonNamed('Separating the vocal…')?.disabled).toBe(true);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+
+    await advance(2000);
+    expect(buttonNamed('Separating the vocal…')).toBeUndefined();
+    if (result === 'done') {
+      expect(buttonNamed('Separate the vocal')).toBeUndefined();
+      expect(buttonNamed('Save a new take with this voice')?.disabled).toBe(false);
+    } else {
+      expect(buttonNamed('Separate the vocal')?.disabled).toBe(false);
+    }
+    if (result === 'failed') {
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not split the song into stems');
+      click(buttonNamed('Details')!);
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain(error);
+    } else {
+      expect(host.querySelector('[role="alert"]')).toBeNull();
+    }
+    await advance(4000);
+    expect(readStems).toHaveBeenCalledTimes(4);
+    expect(request.mock.calls.map(([url]) => url)).not.toContain('/v1/separation');
+  } finally {
+    query.clear();
+  }
 });
 
 it('imports paired RVC files into my voices and selects the new voice', async () => {

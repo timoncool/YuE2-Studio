@@ -8,6 +8,7 @@ import type { Language } from '../../i18n/translations';
 import { apiUrl } from '../../services/apiBase';
 import { AUDIO_ACCEPT, AUDIO_EXTENSIONS } from '../../services/audioFiles';
 import { PERSON_ONLY, byPerson } from '../../services/person';
+import { responseJson } from '../../services/rvcVoices';
 import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
 import type { Song } from '../../types';
 import { SecondaryButton } from './Buttons';
@@ -122,6 +123,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const player = useRef<HTMLAudioElement | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const countdown = useRef<number | null>(null);
+  const replacedTake = useRef<string | null>(null);
   const busy = phase !== 'idle' || uploading !== null;
   const fileDisabled = disabled || busy;
   const draggingFile = over && !fileDisabled;
@@ -173,6 +175,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   }, []);
 
   const stop = useCallback(async (discard = false) => {
+    const replacedSongId = phase === 'recording' ? replacedTake.current : null;
+    replacedTake.current = null;
     setPhase(discard ? 'idle' : 'saving');
     try {
       const response = await fetch(apiUrl('/v1/mic/stop'), {
@@ -195,17 +199,26 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         });
         return;
       }
-      if (!discard && body?.song_id) {
+      if (!discard) {
+        if (!body?.song_id) throw new Error('No song ID returned for the recording');
         setProblem(current => current?.code === 'unavailable' ? null : current);
         onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
-        window.dispatchEvent(new CustomEvent('yue:library-changed'));
+        try {
+          if (replacedSongId && replacedSongId !== body.song_id) {
+            await responseJson(await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(replacedSongId)}`), { method: 'DELETE' }));
+          }
+        } finally {
+          window.dispatchEvent(new CustomEvent('yue:library-changed'));
+        }
       }
+    } catch (failure) {
+      setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {
       setPhase('idle');
       setQuietSince(null);
       void readMic();
     }
-  }, [language, need?.min, onChange, readMic, text.recordingTitle, titleFor]);
+  }, [language, need?.min, onChange, phase, readMic, text.recordingTitle, titleFor]);
 
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -260,12 +273,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const record = (event: React.MouseEvent) => {
     if (!byPerson(event)) return;
     setProblem(null);
-    if (value?.origin === 'mic') {
-      // the take being replaced goes to the library's trash, where it can still be brought back
-      void fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(value.songId)}`), { method: 'DELETE' })
-        .then(() => window.dispatchEvent(new CustomEvent('yue:library-changed')));
-      onChange(null);
-    }
+    replacedTake.current = value?.origin === 'mic' ? value.songId : null;
     setCount(3);
     setPhase('countdown');
     let left = 3;
@@ -395,7 +403,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
             {phase === 'countdown' ? (
               <SecondaryButton onClick={cancelCountdown}>{text.cancel}</SecondaryButton>
             ) : phase === 'recording' || elsewhere ? (
-              <button type="button" onClick={() => void stop()} className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 max-md:min-h-11">
+              <button type="button" {...PERSON_ONLY} onClick={event => { if (byPerson(event)) void stop(); }}
+                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 max-md:min-h-11">
                 <Square size={12} aria-hidden />{text.stop}
               </button>
             ) : phase === 'saving' ? (

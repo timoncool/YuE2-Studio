@@ -3,7 +3,8 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../services/apiBase';
 import { AUDIO_ACCEPT } from '../../services/audioFiles';
-import { SoundSource } from './SoundSource';
+import * as person from '../../services/person';
+import { SoundSource, type SoundPick } from './SoundSource';
 
 const { useLibrarySongs } = vi.hoisted(() => ({ useLibrarySongs: vi.fn() }));
 vi.mock('../../services/studioQueries', () => ({ useLibrarySongs }));
@@ -27,6 +28,7 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
   vi.useRealTimers();
 });
@@ -105,6 +107,62 @@ it('omits the excluded track from the library options', () => {
 
 const recordingMic = { devices: ['Test microphone'], recording: true, seconds: 2, level: 0.5, full: false };
 const idleMic = { ...recordingMic, recording: false, seconds: null, level: 0 };
+const originalTake: SoundPick = { songId: 'original', title: 'Original take', origin: 'mic', seconds: 5 };
+const micButton = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
+
+it('keeps the original take selected and in the library when the re-record countdown is canceled', async () => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  const fetchMic = vi.fn<typeof fetch>().mockResolvedValue(Response.json(idleMic));
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], value: originalTake, onChange }));
+
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record again').click());
+  expect(micButton('Cancel')).toBeDefined();
+  act(() => micButton('Cancel').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+  expect(host.textContent).toContain(originalTake.title);
+  expect(onChange).not.toHaveBeenCalled();
+  expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
+});
+
+it('moves the original take to the bin only after saving the replacement', async () => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  let finishSave!: (response: Response) => void;
+  const save = new Promise<Response>(resolve => { finishSave = resolve; });
+  const originalUrl = apiUrl(`/v1/library/songs/${originalTake.songId}`);
+  let mic = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async (url) => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = recordingMic;
+      return Response.json({ recording: true });
+    }
+    if (url === apiUrl('/v1/mic/stop')) return save;
+    if (url === originalUrl) return Response.json({ trashed: true });
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], value: originalTake, onChange }));
+
+  const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record again').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  trusted.mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
+
+  expect(fetchMic).toHaveBeenCalledWith(apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
+  expect(fetchMic).not.toHaveBeenCalledWith(originalUrl, { method: 'DELETE' });
+  expect(onChange).not.toHaveBeenCalled();
+
+  mic = idleMic;
+  await act(async () => finishSave(Response.json({ song_id: 'new', title: 'New take', seconds: 2 })));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'new', title: 'New take', origin: 'mic', seconds: 2 });
+  expect(fetchMic).toHaveBeenCalledWith(originalUrl, { method: 'DELETE' });
+});
 
 it.each([
   { status: 500, body: { code: 'unavailable', error: 'Could not save take' }, message: 'Could not save take' },
@@ -117,8 +175,8 @@ it.each([
   vi.stubGlobal('fetch', fetchMic);
   await act(async () => mount({ sources: ['mic'], need: { min: 1, good: 10, max: 20 } }));
 
-  const stop = [...host.querySelectorAll('button')].find(button => button.textContent === 'Stop')!;
-  await act(async () => stop.click());
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
 
   expect(fetchMic).toHaveBeenNthCalledWith(2, apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
   expect(fetchMic).toHaveBeenNthCalledWith(3, apiUrl('/v1/mic'), undefined);
@@ -136,13 +194,34 @@ it('clears a failed stop when retrying saves the take', async () => {
   vi.stubGlobal('fetch', fetchMic);
   await act(async () => mount({ sources: ['mic'], onChange }));
 
-  const stop = () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Stop')!;
-  await act(async () => stop().click());
+  const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
   expect(host.querySelector('[role=alert]')?.textContent).toContain('Could not save take');
 
-  await act(async () => stop().click());
+  trusted.mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 2 });
   expect(host.querySelector('[role=alert]')).toBeNull();
+});
+
+it('ignores untrusted inline Stop clicks but saves on a trusted click', async () => {
+  const onChange = vi.fn();
+  const fetchMic = vi.fn<typeof fetch>()
+    .mockResolvedValueOnce(Response.json(recordingMic))
+    .mockResolvedValueOnce(Response.json({ song_id: 'take', title: 'Saved take', seconds: 2 }))
+    .mockResolvedValueOnce(Response.json(idleMic));
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], onChange }));
+
+  expect(micButton('Stop').hasAttribute('data-person-only')).toBe(true);
+  await act(async () => micButton('Stop').click());
+  expect(fetchMic).toHaveBeenCalledTimes(1);
+  expect(onChange).not.toHaveBeenCalled();
+
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
+  expect(fetchMic).toHaveBeenNthCalledWith(2, apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 2 });
 });
 
 it('clears a mic status error after the next successful poll', async () => {

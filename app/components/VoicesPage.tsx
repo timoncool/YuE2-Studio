@@ -8,6 +8,7 @@ import { voicesPageStrings } from '../i18n/voicesPage';
 import { responseJson, type Voice, voiceName } from '../services/rvcVoices';
 import { chooseLastRvcVoice, clearLastRvcVoice, useLastRvcVoice } from '../services/rvcQuick';
 import { SELF_READ, useLibrarySongs } from '../services/studioQueries';
+import type { DjSeparationStatus } from '../services/djSeparation';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import Combobox from './kit/Combobox';
 import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
@@ -205,42 +206,59 @@ function ApplyToTrack({ voices, voice, initialSongId, onSaved, onOpenCatalog }: 
   const [songId, setSongId] = useState(initialSongId ?? '');
   const [stems, setStems] = useState<string[] | null>(null);
   const [stemsError, setStemsError] = useState<Failure | null>(null);
-  const [stemsRevision, setStemsRevision] = useState(0);
   const [splitting, setSplitting] = useState(false);
+  const splitRequest = useRef<AbortController | null>(null);
+  const stemsUrl = `/v1/library/songs/${encodeURIComponent(songId)}/stems`;
   const take = soundSourceStrings[language];
   useEffect(() => {
-    if (!songId) { setStems(null); return; }
-    const controller = new AbortController();
     setStems(null);
-    void fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { headers: SELF_READ, signal: controller.signal })
+    setStemsError(null);
+    setSplitting(false);
+    if (!songId) return;
+    const controller = new AbortController();
+    void fetch(stemsUrl, { headers: SELF_READ, signal: controller.signal })
       .then(responseJson<{ stems: string[] }>)
-      .then(body => { if (!controller.signal.aborted) { setStems(body.stems); setStemsError(null); } })
+      .then(body => { if (!controller.signal.aborted) setStems(body.stems); })
       .catch((failure: Error) => { if (!controller.signal.aborted) setStemsError(failureOf('stemsRead', failure)); });
-    return () => controller.abort();
-  }, [songId, stemsRevision]);
+    return () => {
+      controller.abort();
+      splitRequest.current?.abort();
+      splitRequest.current = null;
+    };
+  }, [songId, stemsUrl]);
   const hasVocals = Boolean(stems?.includes('vocals'));
   // the form needs the song's vocal apart from its music, whichever model replaces it: separated here, not elsewhere
   const split = async () => {
+    const controller = new AbortController();
+    const { signal } = controller;
+    splitRequest.current = controller;
     setSplitting(true);
     setStemsError(null);
     try {
-      const started = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' });
-      if (!started.ok) {
-        const body = await started.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error || String(started.status));
-      }
-      for (;;) {
+      await fetch(stemsUrl, { method: 'POST', signal }).then(responseJson);
+      while (!signal.aborted) {
         await new Promise(resolve => setTimeout(resolve, 2000));
-        const body = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { headers: SELF_READ }).then(responseJson<{ stems: string[] }>);
-        if (body.stems.includes('vocals')) break;
-        const run = await fetch('/v1/separation', { headers: SELF_READ }).then(response => response.json()).catch(() => null) as { run?: { done?: boolean; error?: string | null } } | null;
-        if (run?.run?.done && run.run.error) throw new Error(run.run.error);
+        if (signal.aborted) return;
+        const { stems: savedStems, run } = await fetch(stemsUrl, { headers: SELF_READ, signal })
+          .then(responseJson<{ stems: string[]; run: DjSeparationStatus['run'] }>);
+        if (signal.aborted) return;
+        if (run?.song_id === songId) {
+          if (!run.done) continue;
+          if (run.error === 'cancelled') return;
+          if (run.error) throw new Error(run.error);
+        } else if (!savedStems.includes('vocals')) {
+          continue;
+        }
+        setStems(savedStems);
+        return;
       }
-      setStemsRevision(value => value + 1);
     } catch (failure) {
-      setStemsError(failureOf('separate', failure));
+      if (!signal.aborted) setStemsError(failureOf('separate', failure));
     } finally {
-      setSplitting(false);
+      if (!signal.aborted) {
+        splitRequest.current = null;
+        setSplitting(false);
+      }
     }
   };
   const song = songs.find(entry => entry.id === songId);
