@@ -1,7 +1,7 @@
 use anyhow::Context;
 use axum::{
     Json,
-    extract::{Path as RoutePath, State},
+    extract::{Path as RoutePath, State, rejection::{JsonRejection, PathRejection}},
     http::{StatusCode, header},
     response::{IntoResponse, Response},
 };
@@ -13,11 +13,29 @@ use tokio::io::AsyncWriteExt;
 mod archive;
 
 use crate::{
-    AppState, api_error, net,
+    AppState, coded_error, net,
     rvc_catalog_progress::{self, Installation, Stage},
     rvc_voices::{self, ApiFailure, StagedFile, Voice, VoiceOrigin},
     update_data_root,
 };
+
+type Failure = (StatusCode, Json<serde_json::Value>);
+
+fn catalog_read_error(error: impl std::fmt::Display) -> Failure {
+    coded_error(StatusCode::INTERNAL_SERVER_ERROR, "catalog_offline", format!("{error:#}"))
+}
+
+fn transfer_error(error: anyhow::Error) -> Failure {
+    let offline = error.chain().any(|cause| {
+        cause.downcast_ref::<reqwest::Error>().is_some_and(reqwest::Error::is_connect)
+    });
+    let code = if offline { "offline" } else { "download_failed" };
+    coded_error(StatusCode::BAD_GATEWAY, code, format!("{error:#}"))
+}
+
+fn install_error((status, Json(error)): ApiFailure) -> Failure {
+    coded_error(status, "download_failed", error.error)
+}
 
 const SAMPLE_LIMIT: u64 = 5_000_000;
 /// The voices of the component catalogue built into this binary: their verified samples stay with a newer catalogue.
@@ -246,23 +264,28 @@ fn attach_bundled_samples(active: &mut [CatalogVoice], bundled: Vec<CatalogVoice
     }
 }
 
-pub(super) async fn sample(RoutePath(id): RoutePath<String>) -> Result<Response, ApiFailure> {
+pub(super) async fn sample(id: Result<RoutePath<String>, PathRejection>) -> Result<Response, Failure> {
+    let RoutePath(id) = id.map_err(|error| {
+        coded_error(error.status(), "download_failed", error.body_text())
+    })?;
     let file = active_manifest()
         .await
-        .map_err(rvc_voices::internal)?
+        .map_err(catalog_read_error)?
         .into_iter()
         .find(|voice| voice.id == id)
         .and_then(|voice| voice.sample)
         .ok_or_else(|| {
-            api_error(
+            coded_error(
                 StatusCode::NOT_FOUND,
-                "No published demo for this RVC voice.".into(),
+                "download_failed",
+                "No published demo for this RVC voice.",
             )
         })?;
     let unavailable = || {
-        api_error(
+        coded_error(
             StatusCode::BAD_GATEWAY,
-            "The published RVC demo could not be verified.".into(),
+            "download_failed",
+            "The published RVC demo could not be verified.",
         )
     };
     let mut stream = net::download_client()
@@ -271,9 +294,9 @@ pub(super) async fn sample(RoutePath(id): RoutePath<String>) -> Result<Response,
         .send()
         .await
         .and_then(reqwest::Response::error_for_status)
-        .map_err(|_| unavailable())?;
+        .map_err(|error| transfer_error(error.into()))?;
     let mut audio = Vec::with_capacity(file.size as usize);
-    while let Some(chunk) = stream.chunk().await.map_err(|_| unavailable())? {
+    while let Some(chunk) = stream.chunk().await.map_err(|error| transfer_error(error.into()))? {
         if audio.len() as u64 + chunk.len() as u64 > file.size {
             return Err(unavailable());
         }
@@ -303,9 +326,9 @@ pub(super) async fn sample(RoutePath(id): RoutePath<String>) -> Result<Response,
         .into_response())
 }
 
-pub(super) async fn refresh() -> Result<Json<serde_json::Value>, ApiFailure> {
-    crate::components::refresh(&net::download_client()).await.map_err(rvc_voices::internal)?;
-    let voices = active_manifest().await.map_err(rvc_voices::internal)?.len();
+pub(super) async fn refresh() -> Result<Json<serde_json::Value>, Failure> {
+    crate::components::refresh(&net::download_client()).await.map_err(catalog_read_error)?;
+    let voices = active_manifest().await.map_err(catalog_read_error)?.len();
     Ok(Json(
         serde_json::json!({ "source": "signed", "voices": voices }),
     ))
@@ -313,9 +336,9 @@ pub(super) async fn refresh() -> Result<Json<serde_json::Value>, ApiFailure> {
 
 pub(super) async fn list(
     State(state): State<AppState>,
-) -> Result<Json<Vec<ListedVoice>>, ApiFailure> {
+) -> Result<Json<Vec<ListedVoice>>, Failure> {
     let root = update_data_root(&state).join("rvc/voices");
-    let voices = active_manifest().await.map_err(rvc_voices::internal)?;
+    let voices = active_manifest().await.map_err(catalog_read_error)?;
     tokio::task::spawn_blocking(move || {
         voices
             .into_iter()
@@ -339,9 +362,9 @@ pub(super) async fn list(
             .collect::<anyhow::Result<Vec<_>>>()
     })
     .await
-    .map_err(rvc_voices::internal)?
+    .map_err(catalog_read_error)?
     .map(Json)
-    .map_err(rvc_voices::internal)
+    .map_err(catalog_read_error)
 }
 
 #[derive(Deserialize)]
@@ -351,17 +374,21 @@ pub(super) struct InstallRequest {
 
 pub(super) async fn install(
     State(state): State<AppState>,
-    Json(request): Json<InstallRequest>,
-) -> Result<(StatusCode, Json<Voice>), ApiFailure> {
+    request: Result<Json<InstallRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Voice>), Failure> {
+    let Json(request) = request.map_err(|error| {
+        coded_error(error.status(), "download_failed", error.body_text())
+    })?;
     let voice = active_manifest()
         .await
-        .map_err(rvc_voices::internal)?
+        .map_err(catalog_read_error)?
         .into_iter()
         .find(|voice| voice.id == request.id)
         .ok_or_else(|| {
-            api_error(
+            coded_error(
                 StatusCode::NOT_FOUND,
-                "No RVC catalog voice with that ID.".into(),
+                "voice_missing",
+                "No RVC catalog voice with that ID.",
             )
         })?;
     let root = update_data_root(&state).join("rvc/voices");
@@ -372,22 +399,23 @@ async fn install_catalog_voice(
     root: PathBuf,
     client: &reqwest::Client,
     voice: CatalogVoice,
-) -> Result<(StatusCode, Json<Voice>), ApiFailure> {
-    let local_id = voice.local_id().map_err(rvc_voices::internal)?;
+) -> Result<(StatusCode, Json<Voice>), Failure> {
+    let local_id = voice.local_id().map_err(catalog_read_error)?;
     let id = voice.id.clone();
-    let _installation = Installation::begin(&id)?;
+    let _installation = Installation::begin(&id).map_err(install_error)?;
+    let worker_error = |error: tokio::task::JoinError| {
+        coded_error(StatusCode::INTERNAL_SERVER_ERROR, "download_failed", error.to_string())
+    };
     let installed = tokio::task::spawn_blocking({
         let root = root.clone();
         move || rvc_voices::read_voice(&root, &local_id)
     })
     .await
-    .map_err(rvc_voices::internal)?;
+    .map_err(worker_error)?;
     if let Some(installed) = installed {
         return Ok((StatusCode::OK, Json(installed)));
     }
-    let stage = rvc_voices::new_stage(&root).await?;
-    let transfer_error =
-        |error: anyhow::Error| api_error(StatusCode::BAD_GATEWAY, error.to_string());
+    let stage = rvc_voices::new_stage(&root).await.map_err(install_error)?;
     if let Some(source) = &voice.archive {
         let archive_path = stage.path().join("voice.zip");
         rvc_catalog_progress::downloading(
@@ -400,24 +428,24 @@ async fn install_catalog_voice(
             .await
             .map_err(transfer_error)?;
         rvc_catalog_progress::verifying(&voice.id);
-        let weights_hash = parse_hash(&source.weights_sha256).map_err(rvc_voices::internal)?;
-        let index_hash = parse_hash(&source.index_sha256).map_err(rvc_voices::internal)?;
+        let weights_hash = parse_hash(&source.weights_sha256).map_err(catalog_read_error)?;
+        let index_hash = parse_hash(&source.index_sha256).map_err(catalog_read_error)?;
         let (stage, weights, index) = tokio::task::spawn_blocking(move || {
             let (weights, index) =
                 archive::unpack(&archive_path, stage.path(), weights_hash, index_hash)?;
             Ok::<_, anyhow::Error>((stage, weights, index))
         })
         .await
-        .map_err(rvc_voices::internal)?
+        .map_err(worker_error)?
         .map_err(transfer_error)?;
         return rvc_voices::install_staged(root, stage, weights, Some(index), Some(voice.origin()))
-            .await;
+            .await.map_err(install_error);
     }
     let weights = voice
         .weights
         .as_ref()
         .context("Missing RVC weights.")
-        .map_err(rvc_voices::internal)?;
+        .map_err(catalog_read_error)?;
     let model_path = stage.path().join("voice.pth");
     rvc_catalog_progress::downloading(
         &voice.id,
@@ -441,7 +469,7 @@ async fn install_catalog_voice(
         None => None,
     };
     rvc_catalog_progress::verifying(&voice.id);
-    rvc_voices::install_staged(root, stage, model, index, Some(voice.origin())).await
+    rvc_voices::install_staged(root, stage, model, index, Some(voice.origin())).await.map_err(install_error)
 }
 
 async fn download(
@@ -603,12 +631,14 @@ mod tests {
             sample: None,
         };
         let bad = install_catalog_voice(root.clone(), &client, voice("a".repeat(64))).await;
-        assert!(matches!(bad, Err((StatusCode::BAD_GATEWAY, _))));
+        let (status, Json(error)) = bad.err().expect("wrong pin rejected");
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(error["code"], "download_failed");
         assert_eq!(std::fs::read_dir(&root).unwrap().count(), 0);
         let good = install_catalog_voice(root.clone(), &client, voice(expected)).await;
         let (status, Json(installed)) = match good {
             Ok(result) => result,
-            Err((status, Json(error))) => panic!("{status}: {}", error.error),
+            Err((status, Json(error))) => panic!("{status}: {error}"),
         };
         assert_eq!(status, StatusCode::CREATED);
         assert!(rvc_voices::read_voice(&root, &installed.id).is_some());
@@ -770,8 +800,9 @@ mod tests {
             if position + 1 < variants.len() {
                 let (status, Json(error)) = outcome.err().expect("invalid ZIP rejected");
                 assert_eq!(status, StatusCode::BAD_GATEWAY);
+                assert_eq!(error["code"], "download_failed");
                 if let Some(message) = expected_error {
-                    assert!(error.error.contains(message), "{}", error.error);
+                    assert!(error["error"].as_str().unwrap().contains(message), "{error}");
                 }
                 assert_eq!(std::fs::read_dir(root.path()).unwrap().count(), 0);
             } else {

@@ -220,11 +220,24 @@ pub(super) fn present(downloader: &Downloader, asset: &Asset) -> bool {
     downloader.is_verified_install(asset)
 }
 
+fn download_code(error: &str) -> &'static str {
+    if error == "cancelled" {
+        "download_cancelled"
+    } else if error.contains("could not connect to ") {
+        "offline"
+    } else {
+        "download_failed"
+    }
+}
+
 pub(super) async fn status(state: &AppState, runtime: &rvc_burn::Runtime) -> Value {
     let downloader = &state.rvc_burn_downloads;
     let profile = runtime.install_profile();
     let managed = profile.as_ref().ok().copied().flatten();
-    let download = downloader.active_for(SCOPE).await;
+    let mut download = serde_json::json!(downloader.active_for(SCOPE).await);
+    if let Some(error) = download["error"].as_str() {
+        download["code"] = serde_json::json!(download_code(error));
+    }
     let missing_bytes = managed.map_or(0, |profile| {
         profile
             .assets(true)
@@ -246,13 +259,16 @@ pub(super) async fn start(State(state): State<AppState>) -> impl IntoResponse {
     let profile = match runtime.install_profile() {
         Ok(Some(profile)) => profile,
         Ok(None) => return Json(serde_json::json!({ "started": false })).into_response(),
-        Err(reason) => return api_error(StatusCode::CONFLICT, reason).into_response(),
+        Err(reason) => return coded_error(StatusCode::CONFLICT, "download_failed", reason).into_response(),
     };
     let assets = profile.assets(true).collect();
     match state.rvc_burn_downloads.start_verified(SCOPE, assets).await {
         Ok(true) => (StatusCode::ACCEPTED, Json(serde_json::json!({ "started": true }))).into_response(),
         Ok(false) => Json(serde_json::json!({ "started": false })).into_response(),
-        Err(error) => api_error(StatusCode::CONFLICT, error.to_string()).into_response(),
+        Err(error) => {
+            let detail = format!("{error:#}");
+            coded_error(StatusCode::CONFLICT, download_code(&detail), detail).into_response()
+        }
     }
 }
 
@@ -265,6 +281,13 @@ pub(super) async fn cancel(State(state): State<AppState>) -> Json<Value> {
 mod tests {
     use super::*;
     use std::io::Write as _;
+
+    #[test]
+    fn rvc_burn_download_results_have_distinct_codes() {
+        assert_eq!(download_code("cancelled"), "download_cancelled");
+        assert_eq!(download_code("could not connect to example.com (3 attempts)"), "offline");
+        assert_eq!(download_code("the file did not match the pinned checksum"), "download_failed");
+    }
 
     #[tokio::test]
     async fn burn_needs_a_verified_onnx_record_even_for_a_correctly_sized_dll() {

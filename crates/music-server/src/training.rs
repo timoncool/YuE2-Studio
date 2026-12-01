@@ -18,6 +18,7 @@ use tokio::io::{AsyncBufReadExt, BufReader};
 use tokio::sync::RwLock;
 
 use crate::downloads::{Asset, AssetKind, Downloader};
+use crate::rvc_burn::{self, training_failed};
 use crate::unix_millis;
 
 /// The downloader scope the training page reads its progress under.
@@ -222,6 +223,7 @@ const VOCALS_STAGE: &str = "vocals";
 pub enum RunStatus {
     Running,
     Done,
+    Completed,
     Failed,
     Cancelled,
     /// The studio closed while it ran.
@@ -281,6 +283,8 @@ pub struct Run {
     pub steps: Vec<TrainingStepRecord>,
     #[serde(default)]
     pub error: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub code: Option<String>,
     pub created_at: String,
     #[serde(default)]
     pub finished_at: Option<String>,
@@ -300,6 +304,14 @@ pub struct Run {
     pub rvc_burn_settings: Option<crate::rvc_burn::Settings>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub rvc_voice_id: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub install_error: Option<VoiceInstallError>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct VoiceInstallError {
+    pub code: String,
+    pub error: String,
 }
 
 pub(super) const BUILTIN_TRAINER: &str = "music-train-bundled";
@@ -1661,6 +1673,8 @@ impl Training {
             hotstep_heartmula_settings: None,
             rvc_burn_settings: None,
             rvc_voice_id: None,
+            install_error: None,
+            code: None,
         };
         self.save_run(&run)?;
         let cancel = Arc::new(tokio::sync::Notify::new());
@@ -1674,7 +1688,7 @@ impl Training {
                 Ok(true) => training.work(&trainer, libraries.as_deref(), &run_dir, &run_id, stages, cancel).await,
                 other => other,
             };
-            training.settle(&run_id, outcome, (card.give_back)()).await;
+            training.settle(&run_id, outcome, (card.give_back)(), None).await;
         });
         Ok(run)
     }
@@ -1745,6 +1759,8 @@ impl Training {
             hotstep_heartmula_settings: heart.then_some(settings),
             rvc_burn_settings: None,
             rvc_voice_id: None,
+            install_error: None,
+            code: None,
         };
         self.save_run(&run)?;
         let cancel = Arc::new(tokio::sync::Notify::new());
@@ -1780,7 +1796,7 @@ impl Training {
                 training.save_run(&finished)?;
                 Ok(true)
             }.await;
-            training.settle(&run_id, outcome, (card.give_back)()).await;
+            training.settle(&run_id, outcome, (card.give_back)(), None).await;
         });
         Ok(run)
     }
@@ -1792,10 +1808,51 @@ impl Training {
         dataset_id: &str,
         name: &str,
         settings: crate::rvc_burn::Settings,
+        voices_root: PathBuf,
         card: CardHooks,
-    ) -> Result<Run> {
-        let dataset = self.dataset(dataset_id)?;
-        let audio = self.dataset_dir(dataset_id)?.join("audio");
+    ) -> Result<Run, rvc_burn::Failure> {
+        let mut active = self.active.write().await;
+        if let Some(active) = active.as_ref() {
+            return Err(self.rvc_burn_already_running(&active.run_id));
+        }
+        let dataset = self.dataset(dataset_id).map_err(training_failed)?;
+        if !dataset.items.iter().any(|item| !item.instrumental) {
+            return Err(crate::coded_error(
+                crate::StatusCode::CONFLICT,
+                "training_no_items",
+                "Add at least one isolated voice recording to the dataset.",
+            ));
+        }
+        let (run, run_dir, stage, inputs) = self.prepare_rvc_burn(&runtime, dataset, name, settings)
+            .map_err(training_failed)?;
+        let run_id = run.id.clone();
+        let cancel = Arc::new(tokio::sync::Notify::new());
+        *active = Some(Active { run_id: run_id.clone(), cancel: cancel.clone() });
+        drop(active);
+        let training = self.clone();
+        tokio::spawn(async move {
+            (card.take)().await;
+            let outcome = training.work(&runtime.exe, None, &run_dir, &run_id, vec![stage], cancel).await
+                .and_then(|done| {
+                    if done && !run_dir.join(rvc_burn::CHECKPOINT).is_file() {
+                        bail!("RVC Burn completed without exporting a voice.");
+                    }
+                    Ok(done)
+                });
+            drop(inputs);
+            training.settle(&run_id, outcome, (card.give_back)(), Some(voices_root)).await;
+        });
+        Ok(run)
+    }
+
+    fn prepare_rvc_burn(
+        &self,
+        runtime: &rvc_burn::Runtime,
+        dataset: Dataset,
+        name: &str,
+        settings: rvc_burn::Settings,
+    ) -> Result<(Run, PathBuf, yue_train::TrainingStage, tempfile::TempDir)> {
+        let audio = self.dataset_dir(&dataset.id)?.join("audio");
         let clips = dataset.items.iter().filter(|item| !item.instrumental).map(|item| {
             let name = Path::new(&item.file);
             if name.components().count() != 1 || !matches!(name.components().next(), Some(std::path::Component::Normal(_))) {
@@ -1805,9 +1862,6 @@ impl Training {
             if !path.is_file() { bail!("Recording does not exist: {}", item.title); }
             Ok(path)
         }).collect::<Result<Vec<_>>>()?;
-        if clips.is_empty() { bail!("Add at least one isolated voice recording to the dataset."); }
-        let mut active = self.active.write().await;
-        if active.is_some() { bail!("a training run is already going"); }
         let run_id = new_id();
         let run_dir = self.run_dir(&run_id)?;
         std::fs::create_dir_all(run_dir.join("rvc-output"))?;
@@ -1836,31 +1890,27 @@ impl Training {
             steps:vec![], error:None, created_at:now(), finished_at:None,
             installed:vec![], continuations:vec![], output_adapter:None, hotstep_sa3_settings:None,
             hotstep_heartmula_settings:None, rvc_burn_settings:Some(settings), rvc_voice_id:None,
+            install_error: None, code: None,
         };
         self.save_run(&run)?;
-        let cancel = Arc::new(tokio::sync::Notify::new());
-        *active = Some(Active { run_id:run_id.clone(), cancel:cancel.clone() });
-        drop(active);
-        let training = self.clone();
-        tokio::spawn(async move {
-            (card.take)().await;
-            let outcome = training.work(&runtime.exe, None, &run_dir, &run_id, vec![stage], cancel).await
-                .and_then(|done| {
-                    if done && !run_dir.join(crate::rvc_burn::CHECKPOINT).is_file() {
-                        bail!("RVC Burn completed without exporting a voice.");
-                    }
-                    Ok(done)
-                });
-            drop(inputs);
-            training.settle(&run_id, outcome, (card.give_back)()).await;
-        });
-        Ok(run)
+        Ok((run, run_dir, stage, inputs))
+    }
+
+    pub(super) fn rvc_burn_already_running(&self, id: &str) -> rvc_burn::Failure {
+        match self.run(id) {
+            Ok(run) => crate::coded_error(
+                crate::StatusCode::CONFLICT,
+                "training_already_running",
+                format!("Уже идёт обучение «{}».", run.name),
+            ),
+            Err(error) => training_failed(error),
+        }
     }
 
     pub(super) fn rvc_burn_checkpoint(&self, id: &str) -> Result<PathBuf> {
         let run = self.run(id)?;
         let root = self.run_dir(id)?;
-        let path = if run.status == RunStatus::Done { root.join(crate::rvc_burn::CHECKPOINT) }
+        let path = if matches!(run.status, RunStatus::Done | RunStatus::Completed) { root.join(rvc_burn::CHECKPOINT) }
             else if let Some(saved) = crate::rvc_burn::best_snapshot(&root) { saved.join("voice.safetensors") }
             else { root.join("rvc-output/checkpoint/voice.best.safetensors") };
         if !path.is_file() { bail!("This RVC run has no saved voice."); }
@@ -1881,6 +1931,7 @@ impl Training {
         let _edit = self.edits.lock().unwrap_or_else(|error| error.into_inner());
         let mut run = self.run(id)?;
         run.rvc_voice_id = Some(voice.to_owned());
+        run.install_error = None;
         self.save_run(&run)
     }
 
@@ -1941,16 +1992,34 @@ impl Training {
         tokio::spawn(async move {
             (card.take)().await;
             let outcome = training.work(&trainer, libraries.as_deref(), &run_dir, &run_id, vec![stage], cancel).await;
-            training.settle(&run_id, outcome, (card.give_back)()).await;
+            training.settle(&run_id, outcome, (card.give_back)(), None).await;
         });
         Ok(run)
     }
 
     /// Records how a run ended and lets the next one start.
-    async fn settle(&self, run_id: &str, outcome: Result<bool>, restore_engine: impl std::future::Future<Output = ()>) {
+    async fn settle(
+        &self,
+        run_id: &str,
+        outcome: Result<bool>,
+        restore_engine: impl std::future::Future<Output = ()>,
+        voices_root: Option<PathBuf>,
+    ) {
         // Restoring the engine can restart its process. Keep the card reserved
         // until then so a song submitted after training survives that restart.
         restore_engine.await;
+        let installation = match (&outcome, voices_root) {
+            (Ok(true), Some(root)) => Some(async {
+                let run = self.run(run_id).map_err(|error| format!("{error:#}"))?;
+                let checkpoint = self.run_dir(run_id).map_err(|error| format!("{error:#}"))?
+                    .join(rvc_burn::CHECKPOINT);
+                crate::rvc_voices::install_trained_burn(root, checkpoint, run.name)
+                    .await
+                    .map(|(_, voice)| voice.0.id)
+                    .map_err(|(_, error)| error.0.error)
+            }.await),
+            _ => None,
+        };
         if let Some(ended) = self.ended.get() {
             match &outcome {
                 Ok(true) => ended(Ok(()), false),
@@ -1964,16 +2033,32 @@ impl Training {
                 run.finished_at = Some(now());
                 match outcome {
                     Ok(true) => {
-                        run.status = RunStatus::Done;
                         run.stage = None;
+                        run.status = if let Some(installation) = installation {
+                            match installation {
+                                Ok(voice) => run.rvc_voice_id = Some(voice),
+                                Err(error) => run.install_error = Some(VoiceInstallError {
+                                    code: rvc_burn::INSTALL_FAILED.into(),
+                                    error,
+                                }),
+                            }
+                            RunStatus::Completed
+                        } else {
+                            RunStatus::Done
+                        };
                     }
                     Ok(false) => run.status = RunStatus::Cancelled,
                     Err(error) => {
                         run.status = RunStatus::Failed;
                         run.error = Some(format!("{error:#}"));
+                        if run.engine == rvc_burn::STAGE {
+                            run.code = Some("training_failed".into());
+                        }
                     }
                 }
-                let _ = self.save_run(&run);
+                if let Err(error) = self.save_run(&run) {
+                    crate::studio_log!("Could not save training result {run_id}: {error:#}");
+                }
             }
         }
         *self.active.write().await = None;
@@ -2735,7 +2820,92 @@ mod tests {
             *training.active.write().await = Some(Active { run_id: "test".into(), cancel: Default::default() });
             training.settle("test", outcome, async {
                 assert_eq!(training.active_run().await.as_deref(), Some("test"));
-            }).await;
+            }, None).await;
+            assert!(training.active_run().await.is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn rvc_burn_training_completion_installs_the_voice_or_records_the_install_error() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), "yue2");
+        let runtime = rvc_burn::Runtime::from_folder(root.path().join("burn"));
+        let mut dataset = training.create_dataset("Из набора", "").unwrap();
+        dataset.items.push(serde_json::from_value(serde_json::json!({
+            "id": "clip", "title": "Recording", "file": "clip.wav", "seconds": 10.0,
+            "lyrics_state": "wanted", "style_state": "wanted"
+        })).unwrap());
+        let audio = training.dataset_dir(&dataset.id).unwrap().join("audio/clip.wav");
+        std::fs::write(audio, b"unused recording fixture").unwrap();
+        let header = serde_json::to_vec(&serde_json::json!({
+            "__metadata__": {"producer": "burn"},
+            "enc_p.emb_phone.weight": {"shape": [768], "data_offsets": [0, 1]},
+            "emb_g.weight": {"data_offsets": [1, 2]},
+            "dec.conv_post.weight": {"data_offsets": [2, 3]},
+        })).unwrap();
+        let mut voice = (header.len() as u64).to_le_bytes().to_vec();
+        voice.extend(header);
+        voice.extend([1, 2, 3]);
+
+        let voices_root = root.path().join("rvc/voices");
+        for (name, expected, checkpoint_bytes) in [
+            ("  ", "Из набора", voice.as_slice()),
+            (" Свой голос ", "Свой голос", b"bad checkpoint".as_slice()),
+        ] {
+            let (run, run_dir, _, _inputs) = training.prepare_rvc_burn(
+                &runtime, dataset.clone(), name, rvc_burn::Settings::default(),
+            ).unwrap();
+            assert_eq!(run.name, expected);
+            let checkpoint = run_dir.join(rvc_burn::CHECKPOINT);
+            std::fs::write(&checkpoint, checkpoint_bytes).unwrap();
+            training.settle(&run.id, Ok(true), async {}, Some(voices_root.clone())).await;
+
+            let completed = training.run(&run.id).unwrap();
+            assert_eq!(completed.status, RunStatus::Completed);
+            assert_eq!(serde_json::to_value(&completed).unwrap()["status"], "completed");
+            assert!(completed.error.is_none());
+            assert_eq!(training.rvc_burn_checkpoint(&run.id).unwrap(), checkpoint);
+            if checkpoint_bytes == voice.as_slice() {
+                assert!(completed.install_error.is_none());
+                let installed = crate::rvc_voices::read_voice(&voices_root, &completed.rvc_voice_id.unwrap()).unwrap();
+                assert_eq!(serde_json::to_value(installed).unwrap()["model_name"], expected);
+            } else {
+                assert!(completed.rvc_voice_id.is_none());
+                let failure = completed.install_error.unwrap();
+                assert_eq!(failure.code, "voice_install_failed");
+                assert!(!failure.error.is_empty());
+
+                std::fs::write(&checkpoint, &voice).unwrap();
+                let (_, installed) = crate::rvc_voices::install_trained_burn(
+                    voices_root.clone(), checkpoint, completed.name,
+                ).await.unwrap();
+                training.record_rvc_burn_voice(&run.id, &installed.0.id).unwrap();
+                let retried = training.run(&run.id).unwrap();
+                assert_eq!(retried.rvc_voice_id.as_deref(), Some(installed.0.id.as_str()));
+                assert!(retried.install_error.is_none());
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn rvc_burn_training_refuses_empty_and_missing_datasets_with_codes() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Arc::new(Training::new(root.path(), "yue2"));
+        let dataset = training.create_dataset("Empty", "").unwrap();
+        for (dataset, code) in [(dataset.id.as_str(), "training_no_items"), ("missing", "training_failed")] {
+            let (status, error) = training.start_rvc_burn(
+                rvc_burn::Runtime::from_folder(root.path().join("burn")),
+                dataset,
+                "",
+                rvc_burn::Settings::default(),
+                root.path().join("rvc/voices"),
+                CardHooks {
+                    take: Box::new(|| Box::pin(async { panic!("refused training took the card") })),
+                    give_back: Box::new(|| Box::pin(async {})),
+                },
+            ).await.unwrap_err();
+            assert_eq!(status, crate::StatusCode::CONFLICT);
+            assert_eq!(error.0["code"], code);
             assert!(training.active_run().await.is_none());
         }
     }
@@ -2770,6 +2940,8 @@ mod tests {
             hotstep_heartmula_settings: None,
             rvc_burn_settings: None,
             rvc_voice_id: None,
+            install_error: None,
+            code: None,
         };
         training.save_run(&run).unwrap();
         training.append_step("r1", record(3)).unwrap();
