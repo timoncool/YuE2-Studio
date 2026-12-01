@@ -5,7 +5,7 @@ import { OptionalGroup, SetupGate, WHERE_IT_RUNS } from './SetupGate';
 import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
-import { useOpenRouterSettings, useSetupStatus, useStudioConnection } from '../services/studioQueries';
+import { queryClient, useOpenRouterSettings, useSetupStatus, useStudioConnection } from '../services/studioQueries';
 import { initializeCloudModels, saveOpenRouterKey } from '../services/openRouterKey';
 
 vi.mock('../services/openRouterKey', { spy: true });
@@ -947,12 +947,14 @@ describe('optional capability reads', () => {
   const assistantSettingsUrl = '/v1/assistant/status';
   const assistantRuntimeUrl = '/v1/assistant/runtime';
 
-  async function mountAssistantGroup() {
+  async function mountAssistantGroup(children?: React.ComponentProps<typeof OptionalGroup>['children']) {
     host = document.createElement('div');
     document.body.append(host);
     root = createRoot(host);
     await act(async () => root.render(<OptionalGroup title="Writing assistant" purpose="Write songs"
-      engines={assistantEngines} statusUrl={assistantRuntimeUrl} settingsUrl={assistantSettingsUrl} installUrl="/install" serverField />));
+      engines={assistantEngines} statusUrl={assistantRuntimeUrl} settingsUrl={assistantSettingsUrl} installUrl="/install" serverField>
+      {children}
+    </OptionalGroup>));
     await act(async () => host.querySelector('button')!.click());
   }
 
@@ -982,6 +984,83 @@ describe('optional capability reads', () => {
       configured ? [[assistantSettingsUrl, { provider: 'local' }]] : [],
     );
     expect(settings.provider).toBe(configured ? 'local' : 'open_router');
+  });
+
+  it('serializes provider saves and skips selections superseded before their write', async () => {
+    const localWrite = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'open_router';
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return response({ local_base_url: 'http://localhost:1234/v1' });
+        const { provider: selected } = JSON.parse(init.body as string);
+        writes.push(selected);
+        if (selected === 'local') await localWrite.promise;
+        provider = selected;
+      }
+      return response({
+        provider, set: { ready: provider === 'open_router' },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+
+    await chooseProvider('Local');
+    expect(writes).toEqual(['local']);
+    await chooseProvider('Managed');
+    await chooseProvider('OpenRouter');
+    expect(writes).toEqual(['local']);
+    await act(async () => localWrite.resolve(response({})));
+    expect(writes).toEqual(['local', 'open_router']);
+    expect(provider).toBe('open_router');
+    expect(host.querySelector('button')!.textContent).not.toContain('notInstalledSuffix');
+  });
+
+  it('refreshes the Models card after a discovered Local model is saved', async () => {
+    vi.useFakeTimers();
+    const { AssistantExtras } = await vi.importActual<typeof import('./AssistantSettings')>('./AssistantSettings');
+    const model = 'server-model';
+    const saveModel = deferred<Response>();
+    const settings = { provider: 'open_router', local_base_url: 'http://localhost:1234/v1', local_model: null as string | null };
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/v1/assistant/local-models?')) return response({ models: [model] });
+      if (url === assistantSettingsUrl) {
+        if (init?.method === 'PUT') {
+          const patch = JSON.parse(init.body as string);
+          if (patch.local_model) await saveModel.promise;
+          Object.assign(settings, patch);
+        }
+        return response({ ...settings });
+      }
+      if (url === assistantRuntimeUrl) return response({
+        provider: settings.provider, set: { ready: settings.provider === 'open_router' || Boolean(settings.local_model) },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    const badge = () => host.querySelector('button')!.textContent;
+    try {
+      await mountAssistantGroup(engine => <QueryClientProvider client={queryClient}>
+        <AssistantExtras engine={engine} />
+      </QueryClientProvider>);
+      await chooseProvider('Local');
+      expect(badge()).toContain('notInstalledSuffix');
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="assistantModel"]')!.click());
+      const option = document.querySelector<HTMLElement>('[role="option"]')!;
+      expect(option.textContent).toBe(model);
+      await act(async () => option.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(badge()).toContain('notInstalledSuffix');
+      await act(async () => saveModel.resolve(response({})));
+      expect(settings.local_model).toBe(model);
+      expect(badge()).not.toContain('notInstalledSuffix');
+      expect(badge()).toContain('installed');
+    } finally {
+      queryClient.clear();
+    }
   });
 
   it('ignores cloud readiness returned after switching providers', async () => {

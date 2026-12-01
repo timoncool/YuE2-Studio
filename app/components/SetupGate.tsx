@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatSize } from '../services/fileSize';
-import { SELF_READ, assistantStatusChanged, useStudioConnection } from '../services/studioQueries';
+import { SELF_READ, assistantStatusChanged, queryClient, useStudioConnection } from '../services/studioQueries';
 import { saveOpenRouterKey } from '../services/openRouterKey';
 import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -208,8 +208,10 @@ export const OptionalGroup: React.FC<{
   // taking its provider again undid a choice the user had just made.
   const choiceRead = useRef(false);
   const providerChoice = useRef(0);
+  const providerWrite = useRef<Promise<Response | undefined>>(Promise.resolve(undefined));
   const modelRead = useRef(false);
   const statusGeneration = useRef(0);
+  const assistant = settingsUrl?.endsWith('/assistant/status');
   // the engines by their ids: a list made anew by the page with the same engines does not start the reads again
   const cancelDownload = async () => {
     if (!cancelUrl) return;
@@ -260,15 +262,15 @@ export const OptionalGroup: React.FC<{
     }
     if (next.device !== undefined) setDevice(next.device);
     if (!settingsUrl) return;
-    const assistant = settingsUrl.endsWith('/assistant/status');
-    try {
+    const write = async () => {
+      if (choice !== providerChoice.current) return;
       if (engines?.find((option) => option.id === next.engine)?.byAddress) {
         const response = await fetch(settingsUrl, { headers: SELF_READ });
         if (!response.ok) throw new Error(await errorMessage(response));
         const { local_base_url }: { local_base_url?: string | null } = await response.json();
         if (choice !== providerChoice.current || !local_base_url?.trim()) return;
       }
-      const response = await fetch(settingsUrl, {
+      return fetch(settingsUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(
@@ -279,6 +281,12 @@ export const OptionalGroup: React.FC<{
               : { provider: next.engine ?? engine, runtime: next.device ?? device },
         ),
       });
+    };
+    try {
+      const pending = assistant ? providerWrite.current.then(write, write) : write();
+      if (assistant) providerWrite.current = pending;
+      const response = await pending;
+      if (!response) return;
       const failure = response.ok ? null : await errorMessage(response);
       if (choice !== providerChoice.current) return;
       if (failure !== null) setFailed(failure, 'componentSave');
@@ -296,7 +304,6 @@ export const OptionalGroup: React.FC<{
   }, [load, libraryRevision]);
 
   useEffect(() => {
-    if (engine !== 'open_router') return;
     const reload = () => {
       const generation = ++statusGeneration.current;
       void load().catch(reason => {
@@ -305,9 +312,23 @@ export const OptionalGroup: React.FC<{
         setFailedNote(current => current ?? { key: 'componentStatus', detail });
       });
     };
-    window.addEventListener('yue:settings-changed', reload);
-    return () => window.removeEventListener('yue:settings-changed', reload);
-  }, [engine, load]);
+    if (engine === 'open_router') {
+      window.addEventListener('yue:settings-changed', reload);
+      return () => window.removeEventListener('yue:settings-changed', reload);
+    }
+    if (!assistant || engine !== 'local') return;
+    const queryKey = ['assistant-status'] as const;
+    type LocalSettings = { provider?: string; local_base_url?: string | null; local_model?: string | null };
+    let saved = queryClient.getQueryData<LocalSettings>(queryKey);
+    return queryClient.getQueryCache().subscribe(event => {
+      if (event.type !== 'updated' || event.action.type !== 'success' || event.query.queryKey[0] !== queryKey[0]) return;
+      const next = queryClient.getQueryData<LocalSettings>(queryKey);
+      const changed = next?.provider === 'local'
+        && (next.local_base_url !== saved?.local_base_url || next.local_model !== saved?.local_model);
+      saved = next;
+      if (changed) reload();
+    });
+  }, [assistant, engine, load]);
 
   useEffect(() => {
     if (!open || !engines?.some((choice) => choice.device === false)) return;
