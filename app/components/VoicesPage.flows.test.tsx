@@ -310,7 +310,8 @@ it('clears the MIDI read error and discards a pending retry after deletion', asy
   const readMidi = vi.fn<() => Promise<Response>>()
     .mockResolvedValueOnce(Response.json(midi))
     .mockResolvedValueOnce(new Response(null, { status: 503 }))
-    .mockReturnValueOnce(retry);
+    .mockReturnValueOnce(retry)
+    .mockResolvedValueOnce(new Response(null, { status: 404 }));
   const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
     if (url === '/v1/tools/devices') return Response.json({ tools: {} });
@@ -352,6 +353,115 @@ it('clears the MIDI read error and discards a pending retry after deletion', asy
 
     await act(async () => finishRetry(Response.json(midi)));
     expect(buttons('Save .mid')).toHaveLength(0);
+  } finally {
+    act(() => root.unmount());
+    query.clear();
+    host.remove();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('clears the deleted preview without aborting the newly selected track’s read', async () => {
+  const note = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
+  const midi = { file: 'notes.mid', size: null, instruments: ['piano'], notes: [note] };
+  const firstUrl = '/v1/library/songs/first/midi';
+  const secondUrl = '/v1/library/songs/second/midi';
+  let finishDelete!: (response: Response) => void;
+  const deletion = new Promise<Response>(resolve => { finishDelete = resolve; });
+  let finishSecondRead!: (response: Response) => void;
+  const secondRead = new Promise<Response>(resolve => { finishSecondRead = resolve; });
+  const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
+    if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
+    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === firstUrl) return request?.method === 'DELETE' ? deletion : Response.json(midi);
+    if (url === secondUrl) return secondRead;
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStudio);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('language', 'en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const showTrack = (songId: string) => act(async () => {
+    root.render(<QueryClientProvider client={query}><I18nProvider>
+      <MidiTool songId={songId} songTitle={songId} />
+    </I18nProvider></QueryClientProvider>);
+  });
+  const buttons = (label: string) =>
+    [...host.querySelectorAll('button')].filter(entry => entry.textContent?.trim() === label);
+  try {
+    await showTrack('first');
+    expect(buttons('Save .mid')).toHaveLength(1);
+    act(() => buttons('Delete MIDI')[0]!.click());
+    await act(async () => buttons('Delete MIDI')[1]!.click());
+    expect(fetchStudio).toHaveBeenCalledWith(firstUrl, { method: 'DELETE' });
+
+    await showTrack('second');
+    const secondRequest = fetchStudio.mock.calls.find(([url]) => url === secondUrl)?.[1];
+    await act(async () => finishDelete(new Response(null, { status: 204 })));
+    expect(buttons('Save .mid')).toHaveLength(0);
+    expect(secondRequest?.signal?.aborted).toBe(false);
+
+    await act(async () => finishSecondRead(Response.json({ ...midi, notes: [note, { ...note, pitch: 64 }] })));
+    expect(host.textContent).toContain('2 notes');
+    expect(buttons('Save .mid')).toHaveLength(1);
+  } finally {
+    act(() => root.unmount());
+    query.clear();
+    host.remove();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+  }
+});
+
+it('loads a replacement saved while the MIDI delete response is pending', async () => {
+  const note = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
+  const midi = { file: 'notes.mid', size: null, instruments: ['piano'], notes: [note] };
+  const replacement = { ...midi, instruments: ['guitar'], notes: [{ ...note, instrument: 'guitar' }] };
+  const midiUrl = '/v1/library/songs/source-song/midi';
+  let finishDelete!: (response: Response) => void;
+  const deletion = new Promise<Response>(resolve => { finishDelete = resolve; });
+  let finishSaveRead!: (response: Response) => void;
+  const saveRead = new Promise<Response>(resolve => { finishSaveRead = resolve; });
+  const readMidi = vi.fn<() => Promise<Response>>()
+    .mockResolvedValueOnce(Response.json(midi))
+    .mockReturnValueOnce(saveRead)
+    .mockResolvedValueOnce(Response.json(replacement));
+  const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
+    if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
+    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === midiUrl) return request?.method === 'DELETE' ? deletion : readMidi();
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchStudio);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('language', 'en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const buttons = (label: string) =>
+    [...host.querySelectorAll('button')].filter(entry => entry.textContent?.trim() === label);
+  try {
+    await act(async () => root.render(<QueryClientProvider client={query}><I18nProvider>
+      <MidiTool songId="source-song" songTitle="Source track" />
+    </I18nProvider></QueryClientProvider>));
+    expect(buttons('S')[0]?.parentElement?.textContent).toContain('piano');
+    act(() => buttons('Delete MIDI')[0]!.click());
+    await act(async () => buttons('Delete MIDI')[1]!.click());
+    expect(fetchStudio).toHaveBeenCalledWith(midiUrl, { method: 'DELETE' });
+
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: 'source-song' } }));
+    });
+    expect(readMidi).toHaveBeenCalledTimes(2);
+    await act(async () => finishDelete(new Response(null, { status: 204 })));
+    await act(async () => finishSaveRead(Response.json(replacement)));
+    expect(buttons('S')[0]?.parentElement?.textContent).toContain('guitar');
+    expect(buttons('Save .mid')).toHaveLength(1);
   } finally {
     act(() => root.unmount());
     query.clear();

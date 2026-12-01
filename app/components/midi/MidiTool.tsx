@@ -194,10 +194,12 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
 
   const remove = async () => {
     const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
-    if (!response.ok || activeSongId.current !== songId) return;
-    songMidiRequest.current?.abort();
-    setMidiReadError(null);
-    setSongMidi(null);
+    if (!response.ok || activeSongId.current === null) return;
+    setSongMidi(previous => previous?.songId === songId ? null : previous);
+    if (activeSongId.current === songId) {
+      setMidiReadError(null);
+      void loadSongMidi();
+    }
   };
 
   const makeSongFromNotes = async () => {
