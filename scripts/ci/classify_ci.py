@@ -34,7 +34,7 @@ if __name__ == "__main__":
     site_pages = {f"docs/{lang}.html".encode() for lang in ("index", "ru", "ja", "ko", "pt", "zh")}
     generated_pages = site_pages | {b"docs/donate.html", b"docs/sitemap.xml"}
     matrix_files = generated_pages | {
-        matrix_file, b"README.md", b"scripts/build-pages.mjs", b"docs/site/music-benchmarks.mjs",
+        matrix_file, b"README.md", b"guides/en/benchmarks.md", b"scripts/build-pages.mjs", b"docs/site/music-benchmarks.mjs",
         b"docs/site/strings.mjs", matrix_check.as_posix().encode()
     }
     matrix_only = False
