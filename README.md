@@ -953,12 +953,11 @@ form with your draft filled in. You can preview the report before choosing
 I build open-source software and do AI research. Most of what I create is free and available to everyone. Your donations help me keep creating without worrying about where the next meal comes from =)
 
 <!-- donate:start -->
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/en-once-dark.svg"><img src=".github/donate/en-once-light.svg" alt="Donate: Card · PayPal · Apple Pay · SBP" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/en-month-dark.svg"><img src=".github/donate/en-month-light.svg" alt="Support monthly: Card · PayPal" height="60"></picture></a>
-</p>
-<p>
-From any country, including Russia and mainland China. In Russia, Belarus and CIS you can also go monthly on <a href="https://boosty.to/neuro_art">Boosty</a> (Russian cards, SBP).
-</p>
+<table>
+<tr><th></th><th>One-time</th><th>Monthly</th></tr>
+<tr><td><b>from any country, including mainland China</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava.svg" alt="Donate" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/en-lavasub.svg" alt="Subscribe" height="40"></a><br><sub>lava.top</sub></td></tr>
+<tr><td><b>Russia, Belarus, CIS</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/en-dalink.svg" alt="Donate" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty.svg" alt="Subscribe" height="40"></a><br><sub>Boosty</sub></td></tr>
+</table>
 <p>
 <a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>
 </p>

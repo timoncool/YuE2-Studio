@@ -8,12 +8,11 @@
 
 Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот. Какой из двух вариантов случится, зависит от вас.
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ru-once-dark.svg"><img src=".github/donate/ru-once-light.svg" alt="Задонатить: Карта · PayPal · Apple Pay · СБП" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ru-month-dark.svg"><img src=".github/donate/ru-month-light.svg" alt="Поддерживать ежемесячно: Карта · PayPal" height="60"></picture></a>
-</p>
-<p>
-Из любой страны, в том числе из России и материкового Китая. В России, Беларуси и СНГ ежемесячно можно и через <a href="https://boosty.to/neuro_art">Boosty</a> (карты РФ, СБП).
-</p>
+<table>
+<tr><th></th><th>Разово</th><th>Ежемесячно</th></tr>
+<tr><td><b>из любой страны, в том числе из материкового Китая</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ru-lava.svg" alt="Задонатить" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ru-lavasub.svg" alt="Подписаться" height="40"></a><br><sub>lava.top</sub></td></tr>
+<tr><td><b>Россия, Беларусь, СНГ</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ru-dalink.svg" alt="Задонатить" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty.svg" alt="Подписаться" height="40"></a><br><sub>Boosty</sub></td></tr>
+</table>
 
 ## Как поддержать
 

@@ -8,12 +8,11 @@
 
 支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。どちらになるかは、皆さん次第です。
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ja-once-dark.svg"><img src=".github/donate/ja-once-light.svg" alt="寄付する: カード · PayPal · Apple Pay · SBP" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ja-month-dark.svg"><img src=".github/donate/ja-month-light.svg" alt="毎月支援する: カード · PayPal" height="60"></picture></a>
-</p>
-<p>
-ロシアや中国本土を含むどの国からでも。ロシア・ベラルーシ・CIS では <a href="https://boosty.to/neuro_art">Boosty</a> で毎月の支援もできます（ロシアのカード、SBP）。
-</p>
+<table>
+<tr><th></th><th>一回</th><th>毎月</th></tr>
+<tr><td><b>中国本土を含むどの国からでも</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ja-lava.svg" alt="寄付する" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ja-lavasub.svg" alt="登録する" height="40"></a><br><sub>lava.top</sub></td></tr>
+<tr><td><b>ロシア・ベラルーシ・CIS</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ja-dalink.svg" alt="寄付する" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty.svg" alt="登録する" height="40"></a><br><sub>Boosty</sub></td></tr>
+</table>
 
 ## 支援の方法
 
