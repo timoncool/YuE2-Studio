@@ -37,6 +37,7 @@ use std::io::Write;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 use anyhow::{anyhow, bail, Context, Result};
 use futures_util::StreamExt;
@@ -160,16 +161,25 @@ struct Window {
 /// expensive than pausing for a minute.
 const KEEP_IN_RESERVE: u64 = 25;
 
-/// How long to wait when the window is spent, or when the server refused
-/// without saying why.
-fn asked_to_wait(response: &reqwest::Response) -> std::time::Duration {
-    let seconds = window(response).map(|window| window.resets_in).unwrap_or(30);
-    std::time::Duration::from_secs(seconds.clamp(1, 310))
-}
-
-/// Whether a status is the server asking for patience rather than refusing.
-fn is_busy(status: reqwest::StatusCode) -> bool {
-    status == reqwest::StatusCode::TOO_MANY_REQUESTS || status.is_server_error()
+/// Wait on a rate limit or on a server error that explicitly asks us to retry later.
+fn asked_to_wait(response: &reqwest::Response) -> Option<Duration> {
+    let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| {
+            let value = value.trim();
+            value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
+                let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
+                Some(date.signed_duration_since(chrono::Utc::now()).to_std().unwrap_or(Duration::ZERO))
+            })
+        });
+    match response.status() {
+        reqwest::StatusCode::TOO_MANY_REQUESTS => Some(retry_after.unwrap_or_else(|| {
+            let seconds = window(response).map(|window| window.resets_in).unwrap_or(30);
+            Duration::from_secs(seconds.clamp(1, 310))
+        })),
+        status if status.is_server_error() => retry_after,
+        _ => None,
+    }
 }
 
 /// What the server will let us do with this file.
@@ -222,51 +232,45 @@ impl std::error::Error for Expired {}
 /// there was none): `fetch` takes its pieces from there, so the Hub counts the
 /// file once.
 pub async fn probe(http: &reqwest::Client, url: &str) -> Result<(Plan, String)> {
-    let mut last = String::new();
+    let mirror = crate::net::mirror_url(url);
+    probe_with_mirror(http, url, Some(&mirror)).await
+}
+
+pub(crate) async fn probe_with_mirror(http: &reqwest::Client, url: &str, mirror: Option<&str>) -> Result<(Plan, String)> {
     let mut unreachable = 0;
     let mut attempts = 0;
-    for attempt in 0..RETRIES {
-        attempts = attempt + 1;
-        match probe_once(http, url).await {
+    let last = loop {
+        attempts += 1;
+        let error = match probe_once(http, url).await {
             Ok((plan, resolved)) => {
                 remember(&resolved, url);
                 return Ok((plan, resolved));
             }
-            Err(error) if error.is::<Refused>() => return Err(error),
-            Err(error) => {
-                last = format!("{error:#}");
-                if cannot_connect(&error) {
-                    unreachable += 1;
-                    if unreachable == CONNECT_RETRIES {
-                        break;
-                    }
-                }
-            }
+            Err(error) => error,
+        };
+        if cannot_connect(&error) {
+            unreachable += 1;
         }
-        // Hugging Face answers 429 when it has had enough for the moment, and
-        // a busy hour is not a broken download. Without this the whole install
-        // died on the first refusal, with nothing to retry it.
-        tokio::time::sleep(std::time::Duration::from_millis(500 << attempt.min(7))).await;
-    }
-    // Hugging Face could not be reached from this network at all - the top setup
-    // failure in telemetry, a network behind the Great Firewall among them. The
-    // HF-Mirror usually answers where it does not, so fall back to it once before
-    // giving up; a non-HF url mirrors to itself and drops straight through.
-    // Through a proxy whose address takes no connection the mirror is behind the same dead proxy: the proxy is named
-    // instead. A proxy that takes the connection and cannot reach the host is alive, and the mirror is tried through it.
-    let proxy = match crate::net::route_for(url).filter(|_| unreachable == CONNECT_RETRIES) {
+        if error.is::<Refused>() || attempts == RETRIES || unreachable == CONNECT_RETRIES {
+            break error;
+        }
+        tokio::time::sleep(Duration::from_millis(500 << (attempts - 1))).await;
+    };
+    let cannot_connect = unreachable == CONNECT_RETRIES;
+    let proxy = match crate::net::route_for(url).filter(|_| cannot_connect) {
         Some(route) if !route.takes_connections().await => Some(route),
         _ => None,
     };
-    if unreachable == CONNECT_RETRIES && proxy.is_none() {
-        let mirror = crate::net::mirror_url(url);
-        if mirror != url {
-            if let Ok(found) = Box::pin(probe(http, &mirror)).await {
-                return Ok(found);
-            }
-        }
+    let failure = if last.is::<Refused>() {
+        format!("{last} (download: {url}){}", mirror_hint(&host(url)))
+    } else {
+        start_failure(url, attempts, cannot_connect, &format!("{last:#}"), proxy.as_ref())
+    };
+    if let Some(mirror) = mirror.filter(|&mirror| mirror != url && proxy.is_none()) {
+        return Box::pin(probe_with_mirror(http, mirror, None)).await
+            .map_err(|error| anyhow!("{failure}; mirror failed: {error}"));
     }
-    Err(anyhow!("{}", start_failure(url, attempts, unreachable == CONNECT_RETRIES, &last, proxy.as_ref())))
+    Err(anyhow!("{failure}"))
 }
 
 /// Attempts at a host that cannot be connected to at all - no route, no DNS
@@ -280,19 +284,28 @@ fn cannot_connect(error: &anyhow::Error) -> bool {
     error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_connect()))
 }
 
+fn host(url: &str) -> String {
+    reqwest::Url::parse(url).ok().and_then(|url| url.host_str().map(str::to_owned))
+        .unwrap_or_else(|| "unknown host".to_owned())
+}
+
+fn mirror_hint(host: &str) -> &'static str {
+    if host == "huggingface.co" {
+        ". Settings - Network can take models from the HF-Mirror instead"
+    } else {
+        ""
+    }
+}
+
 /// Why a download could not start. The host is named on its own, so it
 /// survives the statistics' removal of addresses: which server a network
 /// cannot reach is the whole question.
 fn start_failure(url: &str, attempts: u32, unreachable: bool, last: &str, proxy: Option<&crate::net::ProxyRoute>) -> String {
-    let host = reqwest::Url::parse(url).ok().and_then(|parsed| parsed.host_str().map(str::to_owned)).unwrap_or_default();
+    let host = host(url);
     if let Some(proxy) = proxy.filter(|_| unreachable) {
         return format!("could not connect to {host} ({attempts} attempts) for {url} through a proxy: {last}. {}", proxy.did_not_connect());
     }
-    let mirror = if host == "huggingface.co" {
-        ". Hugging Face did not answer from this network: Settings - Network can take models from the HF-Mirror instead"
-    } else {
-        ""
-    };
+    let mirror = mirror_hint(&host);
     if unreachable {
         format!("could not connect to {host} ({attempts} attempts) for {url}: {last}{mirror}")
     } else {
@@ -313,8 +326,18 @@ async fn send(http: &reqwest::Client, url: &str, range: Option<String>) -> Resul
         if let Some(range) = &range {
             request = request.header(reqwest::header::RANGE, range);
         }
-        let response = request.send().await.with_context(|| format!("request {url}"))?;
-        if !is_busy(response.status()) {
+        let response = request.send().await.map_err(|error| {
+            let target = error.url().and_then(reqwest::Url::host_str).map(str::to_owned).unwrap_or_else(|| host(url));
+            let reason = if error.is_redirect() {
+                format!("could not follow the redirect from {target}")
+            } else if error.is_timeout() && !error.is_connect() {
+                format!("{target} took too long to send response headers")
+            } else {
+                format!("request to {target} failed")
+            };
+            anyhow::Error::new(error).context(reason)
+        })?;
+        let Some(pause) = asked_to_wait(&response) else {
             // Slow down before the wall, not after it. The window is five
             // minutes long and shared by every request from this machine, so a
             // download that spends the last of it earns a refusal for
@@ -329,14 +352,18 @@ async fn send(http: &reqwest::Client, url: &str, range: Option<String>) -> Resul
                 }
             }
             return Ok(response);
-        }
-        let pause = asked_to_wait(&response);
-        if waited + pause > RATE_LIMIT_BUDGET {
-            bail!("{url} answered {} for {} minutes", response.status(), waited.as_secs() / 60);
+        };
+        let pause = pause.max(Duration::from_secs(1));
+        if pause > RATE_LIMIT_BUDGET - waited {
+            return Err(Refused(format!(
+                "{} answered {}; retrying as requested would exceed the wait limit of {} minutes. Wait and retry the install",
+                response.url().host_str().unwrap_or("unknown host"), response.status(), RATE_LIMIT_BUDGET.as_secs() / 60,
+            )).into());
         }
         waited += pause;
         // The permit is dropped before sleeping, so a server that is turning
         // us away does not also hold the studio's connections shut.
+        drop(response);
         drop(_slot);
         WAITING.store(pause.as_secs().max(1), Ordering::Relaxed);
         tokio::time::sleep(pause).await;
@@ -359,25 +386,19 @@ async fn probe_once(http: &reqwest::Client, url: &str) -> Result<(Plan, String)>
             return Ok((Plan { total, ranged: true }, resolved));
         }
     }
-    if response.status().is_client_error() {
-        return Err(Refused { status: response.status(), url: url.to_owned() }.into());
-    }
-    if !response.status().is_success() {
-        bail!("{url} answered {}", response.status());
+    let status = response.status();
+    if !status.is_success() {
+        let host = response.url().host_str().unwrap_or("unknown host");
+        if status.is_redirection() {
+            return Err(Refused(format!("{host} answered {status}, but its redirect did not lead to a download")).into());
+        }
+        let failure = format!("{host} answered {status} to the byte-range request");
+        if status.is_client_error() {
+            return Err(Refused(failure).into());
+        }
+        bail!("{failure}");
     }
     Ok((Plan { total: response.content_length().unwrap_or(0), ranged: false }, resolved))
-}
-
-/// Retry a forbidden origin on an explicitly configured mirror.
-pub(crate) async fn probe_with_mirror(http: &reqwest::Client, url: &str, mirror: Option<&str>) -> Result<(Plan, String)> {
-    match (probe(http, url).await, mirror) {
-        (Err(error), Some(mirror))
-            if error.downcast_ref::<Refused>().is_some_and(|refused| refused.status == reqwest::StatusCode::FORBIDDEN) =>
-        {
-            probe(http, mirror).await.with_context(|| format!("primary download failed: {error:#}"))
-        }
-        (result, _) => result,
-    }
 }
 
 /// A signed address ran out under a piece: the first piece to meet it resolves
@@ -394,16 +415,13 @@ async fn refresh(http: &reqwest::Client, current: &tokio::sync::Mutex<String>, f
     Ok(())
 }
 
-/// A server that said no (a 4xx; "too many requests" is waited out in `send`): asking again gets the same answer.
+/// A probe failure that should not retry the same host.
 #[derive(Debug)]
-struct Refused {
-    status: reqwest::StatusCode,
-    url: String,
-}
+struct Refused(String);
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
-        write!(f, "{} answered {}", self.url, self.status)
+        f.write_str(&self.0)
     }
 }
 
@@ -937,27 +955,86 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn only_a_forbidden_origin_uses_the_configured_mirror() {
+    async fn chunked_download_falls_back_when_the_primary_refuses_every_start() {
+        let starts = Arc::new(AtomicU64::new(0));
+        let counted = starts.clone();
         let app = axum::Router::new()
-            .route("/forbidden", axum::routing::get(|| async { reqwest::StatusCode::FORBIDDEN }))
-            .route("/missing", axum::routing::get(|| async { reqwest::StatusCode::NOT_FOUND }));
+            .route("/model.gguf", axum::routing::get(move || {
+                counted.fetch_add(1, Ordering::SeqCst);
+                async { reqwest::StatusCode::FORBIDDEN }
+            }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let address = listener.local_addr().unwrap();
-        tokio::spawn(async move { axum::serve(listener, app).await.ok() });
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let body = body_of(12_345);
-        let (mirror, requests) = hub_with_cdn(body, None).await;
-        let forbidden = format!("http://{address}/forbidden");
-        let missing = format!("http://{address}/missing");
+        let (mirror, resolves) = hub_with_cdn(body.clone(), None).await;
+        let primary = format!("http://{address}/model.gguf");
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("model.gguf.part");
 
-        assert!(probe_with_mirror(&http, &forbidden, None).await.unwrap_err().is::<Refused>());
-        assert!(probe_with_mirror(&http, &missing, Some(&mirror)).await.unwrap_err().is::<Refused>());
-        assert_eq!(requests.load(Ordering::SeqCst), 0);
-
-        let (plan, resolved) = probe_with_mirror(&http, &forbidden, Some(&mirror)).await.unwrap();
-        assert!(plan.ranged && plan.total == 12_345);
+        let (plan, resolved) = probe_with_mirror(&http, &primary, Some(&mirror)).await.unwrap();
+        assert!(plan.ranged && plan.total == body.len() as u64);
         assert!(resolved.contains("/cdn/model.gguf?token=1"), "{resolved}");
-        assert_eq!(requests.load(Ordering::SeqCst), 1);
+        fetch(&http, &resolved, &part, plan, Arc::new(AtomicU64::new(0)), Arc::new(AtomicBool::new(false))).await.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), *body);
+        assert_eq!(starts.load(Ordering::SeqCst), 1);
+        assert_eq!(resolves.load(Ordering::SeqCst), 1);
+    }
+
+    #[tokio::test]
+    async fn chunked_probe_waits_for_retry_after_on_a_429() {
+        use axum::http::header;
+        use axum::response::IntoResponse;
+
+        let starts = Arc::new(AtomicU64::new(0));
+        let counted = starts.clone();
+        let app = axum::Router::new().route("/model.gguf", axum::routing::get(move || {
+            let first = counted.fetch_add(1, Ordering::SeqCst) == 0;
+            async move {
+                if first {
+                    return (reqwest::StatusCode::TOO_MANY_REQUESTS, [
+                        (header::RETRY_AFTER, "1"),
+                        (header::HeaderName::from_static("ratelimit"), "\"resolvers\";r=0;t=300"),
+                    ]).into_response();
+                }
+                (reqwest::StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, "bytes 0-0/3")], "a").into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let url = format!("http://{address}/model.gguf");
+
+        let started = tokio::time::Instant::now();
+        let (plan, _) = tokio::time::timeout(Duration::from_secs(5), probe(&http, &url)).await.unwrap().unwrap();
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert!(plan.ranged && plan.total == 3);
+        assert_eq!(starts.load(Ordering::SeqCst), 2);
+    }
+
+    #[tokio::test]
+    async fn chunked_final_error_names_the_hosts_and_why_neither_download_started() {
+        use axum::http::header;
+
+        let app = axum::Router::new()
+            .route("/primary/model.gguf", axum::routing::get(|| async {
+                (reqwest::StatusCode::TOO_MANY_REQUESTS, [(header::RETRY_AFTER, "3600")])
+            }))
+            .route("/mirror/model.gguf", axum::routing::get(|| async { reqwest::StatusCode::NOT_FOUND }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let primary = format!("http://{address}/primary/model.gguf");
+        let mirror = format!("http://{address}/mirror/model.gguf");
+
+        let error = tokio::time::timeout(Duration::from_secs(5), probe_with_mirror(&http, &primary, Some(&mirror)))
+            .await.unwrap().unwrap_err().to_string();
+        assert!(error.contains("127.0.0.1 answered 429 Too Many Requests; retrying as requested would exceed the wait limit of 20 minutes"), "{error}");
+        assert!(error.contains("Wait and retry the install") && error.contains(&primary), "{error}");
+        assert!(error.contains("mirror failed: 127.0.0.1 answered 404 Not Found to the byte-range request") && error.contains(&mirror), "{error}");
     }
 
     /// #249: a file is one request to `/resolve/`; its pieces come from the address the redirect led to.
