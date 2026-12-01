@@ -9,12 +9,10 @@
 Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот. Какой из двух вариантов случится, зависит от вас.
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-Из любой страны, в том числе из России и материкового Китая
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ru-once-dark.svg"><img src=".github/donate/ru-once-light.svg" alt="Задонатить: Карта · PayPal · Apple Pay · СБП" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ru-month-dark.svg"><img src=".github/donate/ru-month-light.svg" alt="Поддерживать ежемесячно: Карта · PayPal" height="60"></picture></a>
 </p>
 <p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-Россия, Беларусь, СНГ — ежемесячно
+Из любой страны, в том числе из России и материкового Китая. В России, Беларуси и СНГ ежемесячно можно и через <a href="https://boosty.to/neuro_art">Boosty</a> (карты РФ, СБП).
 </p>
 
 ## Как поддержать

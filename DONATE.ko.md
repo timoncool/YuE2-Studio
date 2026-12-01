@@ -9,12 +9,10 @@
 후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다. 어느 쪽이 될지는 여러분에게 달려 있습니다.
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-러시아와 중국 본토를 포함한 모든 국가
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ko-once-dark.svg"><img src=".github/donate/ko-once-light.svg" alt="후원하기: 카드 · PayPal · Apple Pay · SBP" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/ko-month-dark.svg"><img src=".github/donate/ko-month-light.svg" alt="매월 후원하기: 카드 · PayPal" height="60"></picture></a>
 </p>
 <p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-러시아, 벨라루스, CIS — 매월
+러시아와 중국 본토를 포함한 모든 국가에서 가능합니다. 러시아, 벨라루스, CIS에서는 <a href="https://boosty.to/neuro_art">Boosty</a>로 매월 후원할 수도 있습니다(러시아 카드, SBP).
 </p>
 
 ## 후원 방법

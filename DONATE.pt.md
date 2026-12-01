@@ -9,12 +9,10 @@ Eu crio aplicativos gratuitos que rodam no seu próprio computador: música, dub
 Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apagando aos poucos: menos atualizações, bugs que demoram a ser corrigidos, modelos novos chegando com atraso. Com apoio, acontece o contrário. Qual dos dois vai acontecer depende de você.
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-Qualquer país, inclusive a Rússia e a China continental
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/pt-once-dark.svg"><img src=".github/donate/pt-once-light.svg" alt="Doar: Cartão · PayPal · Apple Pay · SBP" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/pt-month-dark.svg"><img src=".github/donate/pt-month-light.svg" alt="Apoiar todo mês: Cartão · PayPal" height="60"></picture></a>
 </p>
 <p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-Rússia, Belarus, CEI — mensal
+De qualquer país, inclusive a Rússia e a China continental. Na Rússia, Belarus e CEI também dá para apoiar todo mês pelo <a href="https://boosty.to/neuro_art">Boosty</a> (cartões russos, SBP).
 </p>
 
 ## Como doar

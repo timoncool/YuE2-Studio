@@ -9,12 +9,10 @@
 没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。会是哪一种，取决于你。
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-任何国家，包括俄罗斯和中国大陆
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/zh-once-dark.svg"><img src=".github/donate/zh-once-light.svg" alt="捐助: 银行卡 · PayPal · Apple Pay · SBP" height="60"></picture></a>&nbsp;&nbsp;<a href="https://app.lava.top/timoncool?tabId=subscriptions"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/zh-month-dark.svg"><img src=".github/donate/zh-month-light.svg" alt="每月支持: 银行卡 · PayPal" height="60"></picture></a>
 </p>
 <p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-俄罗斯、白俄罗斯、独联体——每月
+任何国家都可以，包括俄罗斯和中国大陆。在俄罗斯、白俄罗斯和独联体，也可以通过 <a href="https://boosty.to/neuro_art">Boosty</a> 每月支持（俄罗斯银行卡、SBP）。
 </p>
 
 ## 如何捐助
