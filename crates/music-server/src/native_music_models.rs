@@ -1,15 +1,15 @@
 //! Downloading the weights of the native ACE-Step and MiniMax Music3 sets into
 //! `models/<engine>/`. The sets and their files come from the component catalogue.
 
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 
 use anyhow::Context;
-use axum::{Json, extract::Path, http::StatusCode};
+use axum::{Json, extract::Path, http::StatusCode, response::{IntoResponse, Response}};
 use serde::Deserialize;
 use serde_json::Value;
 
 use crate::downloads::{Asset, Downloader};
-use crate::{ApiError, api_error};
+use crate::{ApiError, api_error, coded_error};
 
 fn native(engine: &str) -> bool {
     engine == crate::ace::ENGINE_ID || engine == crate::native_minimax::ENGINE_ID
@@ -22,12 +22,12 @@ fn downloader() -> Option<&'static Arc<Downloader>> {
         .as_ref()
 }
 
-fn lock(engine: &str) -> Option<&'static tokio::sync::Mutex<()>> {
-    static ACE_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    static MINIMAX_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+fn active_set(engine: &str) -> Option<&'static tokio::sync::Mutex<Weak<String>>> {
+    static ACE: tokio::sync::Mutex<Weak<String>> = tokio::sync::Mutex::const_new(Weak::new());
+    static MINIMAX: tokio::sync::Mutex<Weak<String>> = tokio::sync::Mutex::const_new(Weak::new());
     match engine {
-        crate::ace::ENGINE_ID => Some(&ACE_LOCK),
-        crate::native_minimax::ENGINE_ID => Some(&MINIMAX_LOCK),
+        crate::ace::ENGINE_ID => Some(&ACE),
+        crate::native_minimax::ENGINE_ID => Some(&MINIMAX),
         _ => None,
     }
 }
@@ -79,7 +79,6 @@ fn recommended(sets: &[crate::components::ModelSet], vram_gb: f64) -> Option<Str
 /// `/v1/music/native/<engine>/profiles`.
 pub(crate) async fn describe(engine: &str, profiles: &mut Value) {
     let Some(rows) = profiles.as_array_mut().filter(|_| native(engine)) else { return };
-    let installing = lock(engine).is_some_and(|lock| lock.try_lock().is_err());
     let sets = crate::components::sets(engine);
     let recommended = recommended(&sets, set_budget_gb(&crate::hardware::hardware()));
     for row in rows {
@@ -96,7 +95,7 @@ pub(crate) async fn describe(engine: &str, profiles: &mut Value) {
             Some(downloader) => downloader.active_for(&scope(engine, &id)).await,
             None => None,
         };
-        let busy = installing && download.as_ref().is_some_and(|download| !download.done);
+        let busy = download.as_ref().is_some_and(|download| !download.done);
         match &assets {
             Ok(assets) => {
                 row["installable"] = Value::Bool(true);
@@ -120,22 +119,36 @@ pub(crate) struct InstallRequest {
 
 type Failure = (StatusCode, Json<ApiError>);
 
-pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<InstallRequest>) -> Result<Json<Value>, Failure> {
-    let (Some(downloader), Some(lock)) = (downloader(), lock(&engine)) else {
-        return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")));
+pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<InstallRequest>) -> Result<Json<Value>, Response> {
+    let Some(active) = active_set(&engine) else {
+        return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")).into_response());
+    };
+    let mut active = active.lock().await;
+    if let Some(model) = active.upgrade() {
+        if *model == request.model {
+            return Ok(Json(serde_json::json!({"installing": true})));
+        }
+        return Err(coded_error(
+            StatusCode::CONFLICT,
+            "native_set_install_busy",
+            format!("The native model set {model} is already installing for {engine}."),
+        ).into_response());
+    }
+    let Some(downloader) = downloader() else {
+        return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")).into_response());
     };
     let assets = missing_assets(&engine, &request.model).await
-        .map_err(|error| api_error(StatusCode::NOT_FOUND, format!("{error:#}")))?;
+        .map_err(|error| api_error(StatusCode::NOT_FOUND, format!("{error:#}")).into_response())?;
     if assets.is_empty() {
         return Ok(Json(serde_json::json!({"ready": true})));
     }
-    let Ok(guard) = lock.try_lock() else {
-        return Ok(Json(serde_json::json!({"installing": true})));
-    };
     let scope = scope(&engine, &request.model);
     downloader.clear_finished(&scope).await;
+    let model = Arc::new(request.model);
+    *active = Arc::downgrade(&model);
+    drop(active);
     tokio::spawn(async move {
-        let _guard = guard;
+        let _active_set = model;
         let request_id = downloader.reserve_attempt();
         if let Err(error) = downloader.install_all_for_attempt(&scope, request_id, &assets, None).await {
             downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
@@ -216,6 +229,24 @@ pub(crate) async fn cancel_dit(Json(request): Json<DitRequest>) -> Result<Json<V
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn a_native_music_request_for_a_different_set_conflicts_with_the_active_set() {
+        use super::*;
+
+        let engine = crate::ace::ENGINE_ID;
+        let model = Arc::new(String::from("balanced"));
+        *active_set(engine).unwrap().lock().await = Arc::downgrade(&model);
+
+        let request = |model: &str| install(Path(engine.into()), Json(InstallRequest { model: model.into() }));
+        let response = request("quality-q8").await.unwrap_err();
+        assert_eq!(response.status(), StatusCode::CONFLICT);
+        let body = axum::body::to_bytes(response.into_body(), 4096).await.unwrap();
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(body["code"], "native_set_install_busy");
+        assert!(body["error"].as_str().unwrap().contains(model.as_str()));
+        assert_eq!(request("balanced").await.unwrap().0, serde_json::json!({"installing": true}));
+    }
+
     #[test]
     fn the_recommended_set_is_the_largest_main_one_the_card_holds() {
         let ace = crate::components::sets(crate::ace::ENGINE_ID);

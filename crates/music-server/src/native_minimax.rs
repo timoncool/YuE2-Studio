@@ -28,8 +28,6 @@ pub(crate) struct Profile {
     files: [&'static str; 5],
     #[serde(skip)]
     sizes: [u64; 5],
-    #[serde(skip)]
-    sha256: [&'static str; 5],
 }
 
 #[derive(Debug, Serialize)]
@@ -51,22 +49,30 @@ pub(super) const PROFILE_FILE_FIELDS: [&str; 5] = [
     "vae_model",
 ];
 
-/// The files of every catalogue set by role, and whether a model folder of the installation holds each: what a song
-/// can load in place of its set's own.
-pub(crate) async fn components() -> std::result::Result<axum::Json<Value>, (axum::http::StatusCode, axum::Json<crate::ApiError>)> {
+#[derive(Deserialize)]
+pub(crate) struct ComponentQuery {
+    profile: Option<String>,
+}
+
+/// The files of every catalogue set by role, and whether the chosen set's launch root holds each.
+pub(crate) async fn components(
+    axum::extract::Query(query): axum::extract::Query<ComponentQuery>,
+) -> std::result::Result<axum::Json<Value>, (axum::http::StatusCode, axum::Json<crate::ApiError>)> {
     let root = crate::studio_data_root()
         .ok_or_else(|| crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
-    let installation = Runtime::installation(&root);
-    let mut roles = serde_json::Map::new();
-    for (index, role) in ROLES.into_iter().enumerate() {
-        let mut files: Vec<&'static str> = profiles().iter().map(|profile| profile.files[index]).collect();
-        files.sort_unstable();
-        files.dedup();
-        let rows: Vec<Value> = files.into_iter()
-            .map(|file| json!({ "file": file, "installed": installation.roots.iter().any(|root| root.join(file).is_file()) }))
-            .collect();
-        roles.insert(role.into(), Value::Array(rows));
-    }
+    let catalogue = profiles();
+    let launch_profiles = match query.profile {
+        Some(id) => {
+            let profile = catalogue.iter().find(|profile| profile.id == id).ok_or_else(|| {
+                crate::api_error(axum::http::StatusCode::NOT_FOUND, format!("Unknown MiniMax profile {id}."))
+            })?;
+            std::slice::from_ref(profile)
+        }
+        None => catalogue,
+    };
+    let roles = tokio::task::spawn_blocking(move || {
+        Runtime::installation(&root).component_options(catalogue, launch_profiles)
+    }).await.map_err(|error| crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(axum::Json(json!({ "roles": roles })))
 }
 
@@ -87,7 +93,6 @@ pub(crate) fn profiles() -> &'static [Profile] {
             let entries = ROLES.map(|role| crate::components::file(&set.roles[role]).expect("checked by the catalogue"));
             let files = entries.each_ref().map(|file| leak(file.path.rsplit('/').next().unwrap_or(&file.path)));
             let sizes = entries.each_ref().map(|file| file.bytes);
-            let sha256 = entries.each_ref().map(|file| leak(&file.sha256));
             Profile {
                 id: leak(&set.id),
                 label: leak(&set.label["en"]),
@@ -96,7 +101,6 @@ pub(crate) fn profiles() -> &'static [Profile] {
                 requires_cuda13: set.requires.iter().any(|need| need == "cuda13"),
                 files,
                 sizes,
-                sha256,
             }
         })
         .collect();
@@ -163,15 +167,19 @@ impl Profile {
     }
 
     fn missing_at(&self, root: &Path) -> Vec<&'static str> {
+        self.files_at(root).filter_map(|(file, exists)| (!exists).then_some(file)).collect()
+    }
+
+    fn files_at<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = (&'static str, bool)> + 'a {
+        // Downloads verify the digest before publishing; discovering or launching an existing
+        // model set must not reread several gigabytes of weights.
         self.files
             .into_iter()
             .zip(self.sizes)
-            .zip(self.sha256)
-            .filter_map(|((file, expected), sha256)| {
-                let exists = crate::downloads::model_file_matches(expected, Some(sha256), &root.join(file));
-                (!exists).then_some(file)
+            .map(move |(file, expected)| {
+                let exists = crate::downloads::model_file_matches(expected, None, &root.join(file));
+                (file, exists)
             })
-            .collect()
     }
 }
 
@@ -509,7 +517,7 @@ mod tests {
     }
 
     #[test]
-    fn native_music_minimax_readiness_requires_the_pin_at_an_adapter_root() {
+    fn native_music_minimax_readiness_requires_a_complete_set_in_one_root() {
         static PROFILE: Profile = Profile {
             id: "fixture",
             label: "Fixture",
@@ -518,12 +526,11 @@ mod tests {
             requires_cuda13: false,
             files: ["lm", "depth", "cond", "dit", "vae"],
             sizes: [3; 5],
-            sha256: ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; 5],
         };
         let directory = tempfile::tempdir().unwrap();
         let preferred = directory.path().join("preferred");
         let other = directory.path().join("other");
-        for (root, dit) in [(&preferred, &b"xyz"[..]), (&other, &b"abc"[..])] {
+        for (root, dit) in [(&preferred, &b"xy"[..]), (&other, &b"abc"[..])] {
             fs::create_dir(root).unwrap();
             for file in PROFILE.files {
                 fs::write(root.join(file), if file == "dit" { dit } else { b"abc" }).unwrap();
@@ -532,7 +539,56 @@ mod tests {
         let invalid = PROFILE.status_on_disk(std::slice::from_ref(&preferred));
         assert!(!invalid.ready);
         assert_eq!(invalid.missing, ["dit"]);
-        assert!(PROFILE.status_on_disk(&[preferred, other]).ready);
+        fs::remove_file(other.join("lm")).unwrap();
+        let roots = [preferred, other];
+        assert!(!PROFILE.status_on_disk(&roots).ready);
+        fs::write(roots[1].join("lm"), b"abc").unwrap();
+        assert!(PROFILE.status_on_disk(&roots).ready);
+    }
+
+    #[test]
+    fn native_minimax_component_overrides_are_listed_for_the_base_sets_launch_root() {
+        static PROFILES: [Profile; 2] = [
+            Profile {
+                id: "base",
+                label: "Base",
+                vram_gb: 0.0,
+                total_bytes: 15,
+                requires_cuda13: false,
+                files: ["base-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
+                sizes: [3; 5],
+            },
+            Profile {
+                id: "other",
+                label: "Other",
+                vram_gb: 0.0,
+                total_bytes: 15,
+                requires_cuda13: false,
+                files: ["other-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
+                sizes: [3; 5],
+            },
+        ];
+        let directory = tempfile::tempdir().unwrap();
+        let roots = vec![directory.path().join("first"), directory.path().join("second")];
+        for (root, profile) in roots.iter().zip(&PROFILES) {
+            fs::create_dir(root).unwrap();
+            for file in profile.files {
+                fs::write(root.join(file), b"abc").unwrap();
+            }
+        }
+        fs::write(roots[1].join("base-lm.gguf"), b"abc").unwrap();
+        let executable = directory.path().join("mm-server");
+        fs::write(&executable, []).unwrap();
+        let first_root = fs::canonicalize(&roots[0]).unwrap();
+        let installation = Installation { executable: Some(executable), roots, runtime_dirs: vec![], adapters_root: None };
+        assert_eq!(installation.for_profile(&PROFILES[0]).unwrap().models_root, first_root);
+        let base = installation.component_options(&PROFILES, &PROFILES[..1]);
+        assert_eq!(base["lm"][0], json!({"file": "base-lm.gguf", "installed": true}));
+        assert_eq!(base["lm"][1], json!({"file": "other-lm.gguf", "installed": false}));
+        let other = installation.component_options(&PROFILES, &PROFILES[1..]);
+        assert_eq!(other["lm"][1]["installed"], true);
+        let all = installation.component_options(&PROFILES, &PROFILES);
+        assert_eq!(all["lm"][1]["installed"], false);
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -986,13 +1042,31 @@ impl Installation {
         native_adapters_at(root)
     }
 
+    fn launch_root(&self, profile: &Profile) -> Option<&Path> {
+        self.roots.iter()
+            .find(|root| profile.files_at(root).all(|(_, exists)| exists))
+            .map(PathBuf::as_path)
+    }
+
+    fn component_options(&self, catalogue: &[Profile], launch_profiles: &[Profile]) -> serde_json::Map<String, Value> {
+        // A caller without a profile can only rely on files shared by every possible launch root.
+        let roots: std::collections::BTreeSet<_> = launch_profiles.iter()
+            .filter_map(|profile| self.launch_root(profile))
+            .collect();
+        ROLES.into_iter().enumerate().map(|(index, role)| {
+            let files: std::collections::BTreeSet<_> = catalogue.iter().map(|profile| profile.files[index]).collect();
+            let rows = files.into_iter().map(|file| {
+                let installed = !roots.is_empty() && roots.iter().all(|root| root.join(file).is_file());
+                json!({ "file": file, "installed": installed })
+            }).collect();
+            (role.into(), Value::Array(rows))
+        }).collect()
+    }
+
     fn for_profile(&self, profile: &'static Profile) -> Result<Launch> {
         let executable = self.executable.as_ref().filter(|file| file.is_file())
             .context("MiniMax mm-server is missing. Install the runtime in Create or set YUE_MINIMAX_MM_SERVER_BIN to its executable.")?;
-        let models_root = self
-            .roots
-            .iter()
-            .find(|root| profile.missing_at(root).is_empty())
+        let models_root = self.launch_root(profile)
             .with_context(|| {
                 format!(
                     "MiniMax profile {} is incomplete: {}",

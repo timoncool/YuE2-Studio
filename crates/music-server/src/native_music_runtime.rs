@@ -1,5 +1,7 @@
+use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
+use std::sync::Mutex;
 
 use anyhow::{Context, Result, ensure};
 use axum::{
@@ -38,6 +40,33 @@ struct Pin<'a> {
 struct Runtime {
     pin: Pin<'static>,
     asset: Asset,
+}
+
+// The downloader's verification callbacks resolve pins by URL, including from
+// its background and blocking workers. A live install takes priority over the catalogue.
+static INSTALL_PINS: Mutex<BTreeMap<&'static str, &'static Runtime>> = Mutex::new(BTreeMap::new());
+
+struct InstallPin(&'static str);
+
+impl InstallPin {
+    fn register(runtime: &'static Runtime) -> Result<Self> {
+        let url = runtime.asset.url;
+        let mut pins = INSTALL_PINS.lock().expect("native runtime install pins");
+        ensure!(!pins.contains_key(url), "A native music runtime installation is already using {url}.");
+        pins.insert(url, runtime);
+        Ok(Self(url))
+    }
+}
+
+impl Drop for InstallPin {
+    fn drop(&mut self) {
+        INSTALL_PINS.lock().expect("native runtime install pins").remove(self.0);
+    }
+}
+
+fn verification_runtime(url: &str) -> Option<&'static Runtime> {
+    let pinned = INSTALL_PINS.lock().expect("native runtime install pins").get(url).copied();
+    pinned.or_else(|| runtimes().iter().find(|runtime| runtime.asset.url == url))
 }
 
 /// The engine builds of the component catalogue in use (`distribution/components-src/engines.json`), read once per
@@ -98,10 +127,7 @@ fn selected(engine: &str) -> Option<&'static Runtime> {
 }
 
 pub(super) fn sha256(url: &str) -> Option<&'static str> {
-    runtimes()
-        .iter()
-        .find(|runtime| runtime.asset.url == url)
-        .map(|runtime| runtime.pin.sha256)
+    verification_runtime(url).map(|runtime| runtime.pin.sha256)
 }
 
 pub(super) fn downloader(data_root: &FsPath) -> Downloader {
@@ -203,7 +229,7 @@ pub(super) fn install_tree(
     record: &FsPath,
     root: &FsPath,
 ) -> Option<Result<()>> {
-    let runtime = runtimes().iter().find(|runtime| runtime.asset.url == url)?;
+    let runtime = verification_runtime(url)?;
     Some((|| {
         let pin = &runtime.pin;
         ensure!(
@@ -307,6 +333,10 @@ pub(super) async fn start(
         )
         .into_response();
     };
+    let pin = match InstallPin::register(runtime) {
+        Ok(pin) => pin,
+        Err(error) => return api_error(StatusCode::CONFLICT, error.to_string()).into_response(),
+    };
     state.native_music_downloads.clear_finished(&engine).await;
     state
         .engine_runtime
@@ -315,6 +345,7 @@ pub(super) async fn start(
         .await;
     tokio::spawn(async move {
         let _guard = guard;
+        let _pin = pin;
         let downloader = &state.native_music_downloads;
         let request_id = downloader.reserve_attempt();
         let result = install(&state, &engine, runtime, request_id).await;
@@ -363,6 +394,68 @@ pub(super) async fn cancel(
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::io::Write;
+
+    #[tokio::test]
+    async fn native_music_install_keeps_verifying_a_pin_removed_by_catalogue_refresh() {
+        let directory = tempfile::tempdir().unwrap();
+        let archive_path = directory.path().join("fixture.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive_path).unwrap());
+        zip.start_file("fixture-engine", zip::write::SimpleFileOptions::default()).unwrap();
+        zip.write_all(b"unapproved runtime member").unwrap();
+        zip.finish().unwrap();
+        let bytes = fs::metadata(&archive_path).unwrap().len();
+        let expected_archive = Box::leak(install_record::sha256_of(&archive_path).unwrap().into_boxed_str());
+        let url = "https://example.invalid/removed-runtime-pin-fixture.zip";
+        let runtime = Box::leak(Box::new(Runtime {
+            pin: Pin {
+                engine: "acestep-cpp",
+                platform: "fixture",
+                revision: "fixture",
+                directory: "fixture",
+                archive: "fixture.zip",
+                url,
+                bytes,
+                sha256: expected_archive,
+                executable: "fixture-engine",
+                broken_windows_adapter_paths: false,
+                required: BTreeMap::from([("fixture-engine", "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad")]),
+            },
+            asset: Asset {
+                id: "acestep-cpp",
+                label: "Fixture runtime",
+                kind: AssetKind::Runtime,
+                url,
+                relative_path: "fixture.zip",
+                bytes,
+                unzip_into: Some("fixture"),
+                marker: "fixture-engine",
+                pick: &[],
+                vram_gb: None,
+                note: "Fixture runtime",
+            },
+        }));
+        let live_install = InstallPin::register(runtime).unwrap();
+        // The synthetic release represents the selected snapshot; the current
+        // catalogue does not contain its URL.
+        assert!(!runtimes().iter().any(|current| current.asset.url == url));
+        assert_eq!(crate::pin_sha::sha256(url), Some(runtime.pin.sha256));
+        let corrupt = directory.path().join("corrupt.zip");
+        let mut changed = fs::read(&archive_path).unwrap();
+        changed[0] ^= 1;
+        fs::write(&corrupt, changed).unwrap();
+        assert!(crate::pin_sha::check(url, &corrupt).unwrap_err().to_string().contains("differs from the pinned"));
+
+        let downloads = downloader(directory.path());
+        let error = downloads.install_local_archive_for_attempt(
+            runtime.pin.engine, downloads.reserve_attempt(), &runtime.asset, &archive_path,
+        ).await.unwrap_err();
+        assert!(format!("{error:#}").contains("native runtime file fixture-engine does not match its pin"));
+        assert!(!downloads.record_of(&runtime.asset).exists());
+        assert!(!downloads.picked_into(&runtime.asset).exists());
+        drop(live_install);
+        assert_eq!(sha256(url), None);
+    }
 
     #[test]
     fn runtime_pins_include_two_windows_and_linux_backends() {

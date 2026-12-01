@@ -4994,8 +4994,8 @@ impl MicStart {
     }
 }
 
-fn mic_take_path(state: &AppState) -> PathBuf {
-    state.library.media_dir().join("recording.wav")
+fn mic_take_path(library: &library::Library) -> PathBuf {
+    library.media_dir().join(format!("recording-{}.wav", uuid::Uuid::now_v7()))
 }
 
 /// Starts recording from the microphone: the person's button only; a tool's request is refused.
@@ -5004,7 +5004,7 @@ async fn mic_start(State(state): State<AppState>, headers: axum::http::HeaderMap
         return Err(mic_refusal(StatusCode::FORBIDDEN, "person_only", "The microphone is the person's: only their button turns it on."));
     }
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    let path = mic_take_path(&state);
+    let path = mic_take_path(&state.library);
     tokio::task::spawn_blocking(move || body.record(&path))
         .await
         .map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))?
@@ -5052,8 +5052,12 @@ impl MicStop {
             refusal["min_seconds"] = Value::from(minimum);
             return Err((status, Json(refusal)));
         }
-        let audio = std::fs::read(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{}: {error}", path.display())))?;
-        let _ = std::fs::remove_file(&path);
+        let import_failed = |error: anyhow::Error| coded_error(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "recording_import_failed",
+            format!("Could not import the recording: {error:#}. The WAV was kept at {}.", path.display()),
+        );
+        let audio = std::fs::read(&path).context("read the finalized WAV").map_err(&import_failed)?;
         let title = self.title.map(|title| title.trim().to_string()).filter(|title| !title.is_empty()).unwrap_or_else(|| "Voice recording".into());
         let song = library.import_audio_song(library::AudioImportInput {
             title,
@@ -5066,7 +5070,10 @@ impl MicStop {
             source: "mic".into(),
             audio_extension: "wav".into(),
             audio,
-        }).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", format!("{error:#}")))?.song;
+        }).map_err(import_failed)?.song;
+        if let Err(error) = std::fs::remove_file(&path) {
+            studio_log!("[ERROR] could not remove imported recording {}: {error}", path.display());
+        }
         Ok(Json(serde_json::json!({ "song_id": song.id, "title": song.title, "seconds": seconds, "peak": peak })))
     }
 }
@@ -15948,7 +15955,7 @@ mod tests {
             let directory = PathBuf::from(directory);
             let library = library::Library::open_at(directory.join("library.sqlite"), directory.join("media")).unwrap();
             let take = library.media_dir().join("recording.wav");
-            MicStart { limit_seconds: Some(1.0), min_seconds: Some(5.0), ..MicStart::default() }.record(&take).unwrap();
+            let _ = MicStart { limit_seconds: Some(1.0), min_seconds: Some(5.0), ..MicStart::default() }.record(&take).unwrap();
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             while mic::level() < mic::SILENT_PEAK && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(10));
@@ -15960,6 +15967,47 @@ mod tests {
             return;
         }
 
+        run_mic_fixture("tests::mic_stop_uses_the_minimum_from_start", CHILD_DIR);
+    }
+
+    #[test]
+    fn mic_stop_keeps_the_finalized_wav_when_the_library_write_fails() {
+        const CHILD_DIR: &str = "YUE2_TEST_MIC_IMPORT_DIR";
+        if let Some(directory) = env::var_os(CHILD_DIR) {
+            let directory = PathBuf::from(directory);
+            let database = directory.join("library.sqlite");
+            let library = library::Library::open_at(database.clone(), directory.join("media")).unwrap();
+            rusqlite::Connection::open(database).unwrap().execute_batch(
+                "CREATE TRIGGER reject_song BEFORE INSERT ON songs BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;"
+            ).unwrap();
+            let take = mic_take_path(&library);
+            let Json(started) = MicStart::default().record(&take).unwrap();
+            assert_eq!(started["recording"], true);
+            let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
+            while mic::level() < mic::SILENT_PEAK && std::time::Instant::now() < deadline {
+                std::thread::sleep(std::time::Duration::from_millis(10));
+            }
+            let (status, Json(problem)) = MicStop::default().finish(&library).unwrap_err();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(problem["code"], "recording_import_failed");
+            let error = problem["error"].as_str().unwrap();
+            assert!(error.contains("fixture write failure"));
+            assert!(error.contains(&take.display().to_string()));
+            assert!(mic::measure(&take).unwrap().0 >= mic::SILENT_PEAK);
+            let next_take = mic_take_path(&library);
+            assert_ne!(take, next_take);
+            let Json(started) = MicStart::default().record(&next_take).unwrap();
+            assert_eq!(started["recording"], true);
+            let Json(discarded) = MicStop { discard: true, ..MicStop::default() }.finish(&library).unwrap();
+            assert_eq!(discarded["discarded"], true);
+            assert!(take.is_file());
+            return;
+        }
+
+        run_mic_fixture("tests::mic_stop_keeps_the_finalized_wav_when_the_library_write_fails", CHILD_DIR);
+    }
+
+    fn run_mic_fixture(test: &str, child_dir: &str) {
         let directory = tempfile::tempdir().unwrap();
         let fixture = directory.path().join("mic.wav");
         let spec = hound::WavSpec { channels: 1, sample_rate: 16000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
@@ -15969,8 +16017,8 @@ mod tests {
         }
         writer.finalize().unwrap();
         let output = std::process::Command::new(env::current_exe().unwrap())
-            .args(["--exact", "tests::mic_stop_uses_the_minimum_from_start"])
-            .env(CHILD_DIR, directory.path())
+            .args(["--exact", test])
+            .env(child_dir, directory.path())
             .env("YUE2_STUDIO_MIC_FILE", fixture)
             .output()
             .unwrap();
