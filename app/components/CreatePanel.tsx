@@ -57,6 +57,7 @@ import { formCardStrings } from '../i18n/formCards';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { createButtonStrings } from '../i18n/createButton';
 import { createFailureStrings } from '../i18n/createFailures';
+import { failureStrings } from '../i18n/failures';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { Notice } from './kit/Notice';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
@@ -1168,7 +1169,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const placeholder = (key: string) => asText(defaults[key]);
   const maxBatch = Math.max(1, catalog?.max_batch ?? setup?.effective_max_batch ?? 1);
   const transcriberReady = Boolean(catalog?.transcriber);
-  const [recogniserLookup, setRecogniserLookup] = useState(0);
+  const [modelCatalogueAttempt, setModelCatalogueAttempt] = useState(0);
+  const retryModelCatalogue = () => setModelCatalogueAttempt(attempt => attempt + 1);
   const recommendedId = setup?.hardware?.recommended;
   const needsModelCatalogue = Boolean(recommendedId || (melodySource && !transcriberReady));
   const { data: catalogueSequence } = useQuery({
@@ -1210,7 +1212,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         }
       });
     return () => controller.abort();
-  }, [catalogueSequence, melodySource, transcriberReady, modelCatalogue, needsModelCatalogue, recogniserLookup, recommendedId]);
+  }, [catalogueSequence, melodySource, transcriberReady, modelCatalogue, needsModelCatalogue, modelCatalogueAttempt, recommendedId]);
   const recogniserSet = useMemo(() => {
     if (!modelCatalogue || !setup) return null;
     const { components, profiles } = modelCatalogue;
@@ -3138,7 +3140,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <ErrorNote compact
                   text={modelCatalogueProblem?.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : tt('scoreRecogniserInstallFailed')}
                   detail={modelCatalogueProblem?.kind === 'request' ? modelCatalogueProblem.detail : modelCatalogueProblem ? undefined : unavailableHint}
-                  action={modelCatalogueProblem ? { label: createText.retry, run: () => setRecogniserLookup(value => value + 1) } : scoreEngineAction} />
+                  action={modelCatalogueProblem ? { label: createText.retry, run: retryModelCatalogue } : scoreEngineAction} />
               ) : <Notice tone="info" text={recogniserInstalled ? unavailableHint : t('modelLoading')} action={scoreEngineAction} />)}
               {!installingRecogniser && downloadJob?.status === 'failed' &&
                 <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={downloadJob.error || undefined} />}
@@ -4202,13 +4204,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </button>
             {catalog?.version && <span className="font-mono text-[10px] text-zinc-400">yue2.cpp {catalog.version.split(' ')[0]}</span>}
           </div>
-          {setup?.hardware?.recommended && (
+          {setup?.hardware?.recommended && <>
             <p className="px-1 text-[10px] text-zinc-400">
               {setup.hardware.gpuName}{setup.hardware.totalVramGb ? `, ${formatSize(setup.hardware.totalVramGb * 1024 ** 3, language)}` : ''} · {t('recommendedForMachine')}{' '}
               {recommendedLabel}
               {recommendedPrecision && recommendedPrecision !== recommendedBackbone.id && ` · ${recommendedPrecision}`}
             </p>
-          )}
+            {modelCatalogueProblem && <ErrorNote compact
+              text={modelCatalogueProblem.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : failureStrings[language].modelList}
+              detail={modelCatalogueProblem.kind === 'request' ? modelCatalogueProblem.detail : undefined}
+              action={{ label: createText.retry, run: retryModelCatalogue }} />}
+          </>}
           </>}
           {!instrumental && <Card title={rvcText.after} icon={<Mic size={13} />} fold="rvc-after" foldedByDefault={!rvcTake}
             actions={<button type="button" onClick={openVoices} className={ICON} title={voicesText.allVoices} aria-label={voicesText.allVoices}><ArrowUpRight size={14} aria-hidden /></button>}>
