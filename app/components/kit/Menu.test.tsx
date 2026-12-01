@@ -1,0 +1,168 @@
+import React, { act, useState } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Dialog } from './Dialog';
+import { Menu, MenuItem } from './Menu';
+
+function press(target: Element, key: string) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+  act(() => { target.dispatchEvent(event); });
+  return event;
+}
+
+describe('Menu', () => {
+  let host: HTMLDivElement;
+  let anchor: HTMLButtonElement;
+  let outside: HTMLButtonElement;
+  let root: Root;
+
+  beforeEach(() => {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    host = document.createElement('div');
+    anchor = document.createElement('button');
+    outside = document.createElement('button');
+    document.body.append(anchor, host, outside);
+    root = createRoot(host);
+    anchor.focus();
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    host.remove();
+    anchor.remove();
+    outside.remove();
+    vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+  });
+
+  it('focuses and activates enabled items, wraps navigation and keeps action keys out of the row', () => {
+    const select = vi.fn();
+    const ancestorKey = vi.fn();
+    const ancestorClick = vi.fn();
+    act(() => root.render(
+      <div onKeyDown={ancestorKey} onClick={ancestorClick}>
+        <Menu anchor={anchor} label="Actions" onClose={vi.fn()}>
+          <MenuItem disabled>Unavailable</MenuItem>
+          <MenuItem onClick={select}>First</MenuItem>
+          <div role="group">
+            <MenuItem aria-disabled="true">Also unavailable</MenuItem>
+            <MenuItem role="menuitemradio" aria-checked={true} onClick={select}>Last</MenuItem>
+          </div>
+        </Menu>
+      </div>,
+    ));
+
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    const [disabled, first, , last] = menu.querySelectorAll('button');
+    expect(menu.parentElement).toBe(document.body);
+    expect(menu.getAttribute('aria-label')).toBe('Actions');
+    expect(disabled.disabled).toBe(true);
+    expect(disabled.classList.contains('opacity-50')).toBe(true);
+    expect(last.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(first);
+    press(first, 'ArrowDown');
+    expect(document.activeElement).toBe(last);
+    press(last, 'ArrowDown');
+    expect(document.activeElement).toBe(first);
+    press(first, 'ArrowUp');
+    expect(document.activeElement).toBe(last);
+    press(last, 'Home');
+    expect(document.activeElement).toBe(first);
+    press(first, 'End');
+    expect(document.activeElement).toBe(last);
+    expect(press(last, 'Enter').defaultPrevented).toBe(true);
+    expect(press(last, ' ').defaultPrevented).toBe(true);
+    expect(select).toHaveBeenCalledTimes(2);
+    expect(ancestorKey).not.toHaveBeenCalled();
+    expect(ancestorClick).not.toHaveBeenCalled();
+  });
+
+  it('dismisses on Escape before the dialog and restores the trigger', () => {
+    const dialogClose = vi.fn();
+    function Example() {
+      const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+      return (
+        <Dialog title="Compare" closeLabel="Close dialog" onClose={dialogClose}>
+          <button type="button" onClick={event => setTrigger(event.currentTarget)}>Open menu</button>
+          {trigger && (
+            <Menu anchor={trigger} label="Actions" portal={false} onClose={() => setTrigger(null)}>
+              <MenuItem>Action</MenuItem>
+            </Menu>
+          )}
+        </Dialog>
+      );
+    }
+    act(() => root.render(<Example />));
+    const dialog = host.querySelector('[role="dialog"]')!;
+    const trigger = dialog.querySelectorAll('button')[1];
+    act(() => trigger.click());
+    const item = dialog.querySelector('[role="menuitem"]')!;
+    expect(document.activeElement).toBe(item);
+    expect(press(item, 'Escape').defaultPrevented).toBe(true);
+    expect(dialog.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(dialogClose).not.toHaveBeenCalled();
+  });
+
+  it('right-aligns, flips above the anchor and clamps a context point to the viewport', () => {
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return new DOMRect(280, window.innerHeight - 42, 40, 30);
+      return new DOMRect(0, 0, 200, 180);
+    });
+    act(() => root.render(
+      <Menu anchor={anchor} label="Actions" portal={host} onClose={vi.fn()}><MenuItem>Action</MenuItem></Menu>,
+    ));
+    const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.style.left).toBe('120px');
+    expect(menu.style.top).toBe(`${window.innerHeight - 230}px`);
+    expect(menu.dataset.side).toBe('above');
+
+    act(() => root.render(
+      <Menu anchor={null} position={{ x: window.innerWidth, y: -20 }} label="Actions" portal={host} onClose={vi.fn()}>
+        <MenuItem>Action</MenuItem>
+      </Menu>,
+    ));
+    expect(menu.style.left).toBe(`${window.innerWidth - 208}px`);
+    expect(menu.style.top).toBe('8px');
+    expect(menu.dataset.side).toBe('below');
+
+    act(() => root.render(
+      <Menu anchor={null} position={{ x: -20, y: window.innerHeight }} label="Actions" portal={host} onClose={vi.fn()}>
+        <MenuItem>Action</MenuItem>
+      </Menu>,
+    ));
+    expect(menu.style.left).toBe('8px');
+    expect(menu.style.top).toBe(`${window.innerHeight - 188}px`);
+  });
+
+  it.each(['pointer', 'scroll', 'focus', 'Tab'])('dismisses on outside %s but not on interaction inside', method => {
+    const close = vi.fn();
+    act(() => root.render(
+      <Menu anchor={anchor} label="Actions" onClose={close}>
+        <MenuItem>First</MenuItem>
+        <MenuItem>Last</MenuItem>
+      </Menu>,
+    ));
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    const last = menu.querySelectorAll('button')[1];
+    act(() => {
+      last.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, composed: true }));
+      menu.dispatchEvent(new Event('scroll'));
+      last.focus();
+    });
+    expect(close).not.toHaveBeenCalled();
+
+    if (method === 'Tab') {
+      expect(press(last, 'Tab').defaultPrevented).toBe(false);
+      expect(document.activeElement).toBe(anchor);
+    } else {
+      act(() => {
+        if (method === 'pointer') outside.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+        if (method === 'scroll') outside.dispatchEvent(new Event('scroll'));
+        if (method === 'focus') outside.focus();
+      });
+    }
+    expect(close).toHaveBeenCalledTimes(1);
+    if (method === 'focus') expect(document.activeElement).toBe(outside);
+  });
+});

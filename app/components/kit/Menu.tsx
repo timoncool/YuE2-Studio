@@ -1,0 +1,216 @@
+import React, { useCallback, useLayoutEffect, useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
+import { createPortal } from 'react-dom';
+
+interface MenuProps {
+  anchor: HTMLElement | null;
+  position?: { x: number; y: number };
+  label: string;
+  onClose: () => void;
+  portal?: HTMLElement | false;
+  children: ReactNode;
+}
+
+interface MenuItemProps extends Omit<ComponentProps<'button'>, 'role'> {
+  role?: 'menuitem' | 'menuitemradio';
+  icon?: ReactNode;
+  label?: ReactNode;
+  danger?: boolean;
+  hint?: string;
+}
+
+const MENU_GAP = 8;
+const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
+
+function enabledItems(menu: HTMLElement) {
+  return [...menu.querySelectorAll<HTMLElement>(ITEM_SELECTOR)].filter(item =>
+    !item.matches(':disabled, [aria-disabled="true"]') &&
+    !item.closest('[hidden], [inert]') &&
+    item.checkVisibility?.({ visibilityProperty: true }) !== false,
+  );
+}
+
+function focusItem(menu: HTMLElement, item: HTMLElement) {
+  item.focus({ preventScroll: true });
+  const panel = menu.getBoundingClientRect();
+  const row = item.getBoundingClientRect();
+  if (row.top < panel.top) menu.scrollTop += row.top - panel.top;
+  else if (row.bottom > panel.bottom) menu.scrollTop += row.bottom - panel.bottom;
+}
+
+export function Menu({ anchor, position, label, onClose, portal, children }: MenuProps) {
+  const menuRef = useRef<HTMLDivElement>(null);
+  const openerRef = useRef<HTMLElement | null>(null);
+  const closing = useRef(false);
+  const x = position?.x;
+  const y = position?.y;
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+
+    const place = () => {
+      const { width, height } = menu.getBoundingClientRect();
+      const around = anchor?.getBoundingClientRect();
+      const opensAbove = y === undefined && around !== undefined &&
+        around.bottom + MENU_GAP + height > window.innerHeight - MENU_GAP &&
+        around.top - MENU_GAP - height >= MENU_GAP;
+      const left = x ?? (around ? around.right - width : MENU_GAP);
+      const below = around ? around.bottom + MENU_GAP : MENU_GAP;
+      const top = y ?? (opensAbove ? around.top - MENU_GAP - height : below);
+      menu.style.left = `${Math.max(MENU_GAP, Math.min(left, window.innerWidth - width - MENU_GAP))}px`;
+      menu.style.top = `${Math.max(MENU_GAP, Math.min(top, window.innerHeight - height - MENU_GAP))}px`;
+      menu.dataset.side = opensAbove ? 'above' : 'below';
+    };
+
+    place();
+    const watch = new ResizeObserver(place);
+    watch.observe(menu);
+    if (anchor) watch.observe(anchor);
+    window.addEventListener('resize', place);
+    return () => {
+      watch.disconnect();
+      window.removeEventListener('resize', place);
+    };
+  }, [anchor, x, y, portal]);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+
+    const previous = document.activeElement;
+    openerRef.current = anchor && (anchor.tabIndex >= 0 || anchor.hasAttribute('tabindex'))
+      ? anchor
+      : previous instanceof HTMLElement ? previous : null;
+    closing.current = false;
+    const first = enabledItems(menu)[0];
+    if (first) focusItem(menu, first);
+    else menu.focus({ preventScroll: true });
+
+    return () => {
+      const opener = openerRef.current;
+      if (!closing.current && menu.contains(document.activeElement) && opener?.isConnected) {
+        closing.current = true;
+        opener.focus({ preventScroll: true });
+      }
+    };
+  }, [anchor, portal]);
+
+  const close = useCallback((restoreFocus: boolean) => {
+    if (closing.current) return;
+    closing.current = true;
+    const opener = openerRef.current;
+    if (restoreFocus && opener?.isConnected) opener.focus({ preventScroll: true });
+    onClose();
+  }, [onClose]);
+
+  useLayoutEffect(() => {
+    const menu = menuRef.current;
+    if (!menu) return;
+
+    const onPointerDown = (event: PointerEvent) => {
+      const path = event.composedPath();
+      if (!path.includes(menu) && !(anchor && path.includes(anchor))) close(false);
+    };
+    const onScroll = (event: Event) => {
+      if (!event.composedPath().includes(menu)) close(false);
+    };
+
+    document.addEventListener('pointerdown', onPointerDown, true);
+    window.addEventListener('scroll', onScroll, true);
+    return () => {
+      document.removeEventListener('pointerdown', onPointerDown, true);
+      window.removeEventListener('scroll', onScroll, true);
+    };
+  }, [anchor, close, portal]);
+
+  const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Tab') {
+      // Let the browser (or the dialog's focus trap) continue from the opener.
+      close(true);
+      return;
+    }
+    event.stopPropagation();
+
+    if (event.key === 'Escape') {
+      event.preventDefault();
+      close(true);
+      return;
+    }
+
+    const menu = event.currentTarget;
+    const items = enabledItems(menu);
+    const active = items.findIndex(item => item === document.activeElement);
+    switch (event.key) {
+      case 'ArrowDown':
+        event.preventDefault();
+        focusItem(menu, items[active + 1] ?? items[0] ?? menu);
+        break;
+      case 'ArrowUp':
+        event.preventDefault();
+        focusItem(menu, items[active - 1] ?? items[items.length - 1] ?? menu);
+        break;
+      case 'Home':
+        event.preventDefault();
+        focusItem(menu, items[0] ?? menu);
+        break;
+      case 'End':
+        event.preventDefault();
+        focusItem(menu, items[items.length - 1] ?? menu);
+        break;
+      case 'Enter':
+      case ' ':
+        event.preventDefault();
+        if (!event.repeat) items[active]?.click();
+        break;
+    }
+  };
+
+  const menu = (
+    <div
+      ref={menuRef}
+      role="menu"
+      aria-label={label}
+      tabIndex={-1}
+      className="fixed z-200 w-52 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto overscroll-contain
+        bg-zinc-900 rounded-xl shadow-2xl border border-white/10 py-1.5 animate-in fade-in duration-150
+        data-[side=above]:slide-in-from-bottom-2 data-[side=below]:slide-in-from-top-2"
+      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(false); }}
+      onClick={event => event.stopPropagation()}
+      onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
+      onKeyDown={onKeyDown}
+      onKeyUp={event => { if (event.key !== 'Tab') event.stopPropagation(); }}
+    >
+      {children}
+    </div>
+  );
+
+  return portal === false ? menu : createPortal(menu, portal ?? document.body);
+}
+
+export function MenuItem({
+  role = 'menuitem', icon, label, danger, disabled, hint, className = '', type = 'button',
+  tabIndex = -1, children, 'aria-disabled': ariaDisabled, ...props
+}: MenuItemProps) {
+  const unavailable = disabled || ariaDisabled === true || ariaDisabled === 'true';
+  return (
+    <button
+      {...props}
+      type={type}
+      role={role}
+      tabIndex={tabIndex}
+      disabled={unavailable}
+      aria-disabled={ariaDisabled}
+      className={`w-full px-3 py-2 text-left text-sm flex items-center gap-3 transition-colors
+        ${danger
+          ? 'text-red-400 hover:bg-red-500/10 hover:text-red-300'
+          : 'text-zinc-300 hover:bg-white/5 hover:text-white'}
+        ${unavailable ? 'opacity-50 cursor-not-allowed' : 'cursor-pointer'} ${className}`}
+    >
+      <span aria-hidden="true" className="w-4 h-4 shrink-0 flex items-center justify-center opacity-70">{icon}</span>
+      <span className="min-w-0">
+        <span className="block">{label ?? children}</span>
+        {hint && <span className="block text-xs text-zinc-500">{hint}</span>}
+      </span>
+    </button>
+  );
+}
