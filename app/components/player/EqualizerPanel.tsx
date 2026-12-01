@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Move, RotateCcw, Save, Upload, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
+import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
 import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
 import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
 import { saveFile } from '../../services/saveFile';
@@ -45,7 +46,8 @@ const Slider: React.FC<{ value: number; label: string; title: string; onChange: 
 );
 
 export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
+  const presetLabels = ruFixPlayerDj[language];
   const [eq, setEq] = useState<EqualizerState>(equalizer);
   const [own, setOwn] = useState(ownPresets);
   const [problem, setProblem] = useState<Failure | null>(null);
@@ -105,7 +107,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   };
 
   const exportEqf = () => {
-    const name = eq.preset ?? 'Studio';
+    const name = eq.preset ?? presetLabels.eqPresetUntitled;
     void saveFile(`${name}.eqf`, { blob: writeEqf([current(name)]) });
   };
 
@@ -159,8 +161,8 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               options={[
                 { value: '', label: t('eqCustom') },
                 ...own.map((preset) => ({ value: preset.name, label: preset.name, group: t('eqOwnPresets') })),
-                ...WINAMP_PRESETS.map((preset) => ({ value: preset.name, label: preset.name, group: 'Winamp' })),
-                ...SITUATION_PRESETS.map((preset) => ({ value: preset.name, label: preset.name, group: t('eqSituations') })),
+                ...WINAMP_PRESETS.map((preset) => ({ value: preset.name, label: presetLabels[preset.labelKey], group: 'Winamp' })),
+                ...SITUATION_PRESETS.map((preset) => ({ value: preset.name, label: presetLabels[preset.labelKey], group: t('eqSituations') })),
               ]}
             />
             <button type="button" onClick={() => setEqualizer({ preamp: 0, gains: EQ_BANDS.map(() => 0), preset: null })} title={t('eqReset')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
