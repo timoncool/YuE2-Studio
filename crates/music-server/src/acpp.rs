@@ -2,9 +2,11 @@
 //! scores, through Dub Studio's crate `acpp-server` as Speech Studio and Dub Studio run it: one process per build,
 //! the models read where they lie on disk, a model left out of the config until its files are there.
 
+use std::fs::{self, File, OpenOptions};
+use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, OnceLock, Weak};
 use std::time::Duration;
 
 use acpp_server::asset::Build;
@@ -22,6 +24,7 @@ pub fn muscriptor_id(size: &str) -> String {
 
 /// How long a start may take before the server answers `/health` (it loads no model at start).
 const READY_WITHIN: Duration = Duration::from_secs(60);
+const LAUNCH_HISTORY: usize = 4;
 
 /// The packaged audio.cpp CUDA modules target the same architectures as YuE2's native modules.
 /// Auto uses the processor on NVIDIA when no packaged CUDA image fits. An explicit GPU
@@ -225,7 +228,8 @@ pub struct Acpp {
     logs: PathBuf,
     /// cuBLAS 13 of the music engine, which the CUDA 13 build imports.
     cuda13_libraries: OnceLock<PathBuf>,
-    music: std::sync::Mutex<Option<Server>>,
+    music: std::sync::Mutex<Option<(Server, File)>>,
+    tool_launches: std::sync::Mutex<Vec<(Weak<Server>, File)>>,
     music_keep: std::sync::Mutex<Option<super::KeepDecision>>,
     music_evict: AtomicBool,
     /// Every model the server may carry, by id. One server per build serves them all: a config that names only the
@@ -245,6 +249,7 @@ impl Acpp {
             logs: data_root.join("logs").join("audiocpp"),
             cuda13_libraries: OnceLock::new(),
             music: std::sync::Mutex::new(None),
+            tool_launches: std::sync::Mutex::new(Vec::new()),
             music_keep: std::sync::Mutex::new(None),
             music_evict: AtomicBool::new(false),
             known: std::sync::Mutex::new(Vec::new()),
@@ -381,11 +386,15 @@ impl Acpp {
         if let Some(server) = running.filter(|server| matches_launch(&config, server.config()) && server.alive()) {
             return Ok(server);
         }
-        let config = new_launch(config);
         let prepare = self.prepare(build, &config)?;
-        acpp_server::SERVERS
+        let mut launches = self.tool_launches.lock().unwrap_or_else(|error| error.into_inner());
+        launches.retain(|(server, _)| server.strong_count() > 0);
+        let (config, log_lock) = new_launch(config)?;
+        let server = acpp_server::SERVERS
             .get(&config, READY_WITHIN, &prepare)
-            .map_err(|error| anyhow!("{}", describe(&error)))
+            .map_err(|error| anyhow!("{}", describe(&error)))?;
+        launches.push((Arc::downgrade(&server), log_lock));
+        Ok(server)
     }
 
     fn check_runtime(&self, build: Build, config: &ServerConfig) -> Result<()> {
@@ -401,7 +410,7 @@ impl Acpp {
         Ok(())
     }
 
-    fn prepare(&self, build: Build, config: &ServerConfig) -> Result<impl Fn(&mut std::process::Command)> {
+    fn prepare(&self, build: Build, config: &ServerConfig) -> Result<impl Fn(&mut std::process::Command) + use<>> {
         let path = if cfg!(windows) {
             // Keep the server's own DLLs ahead of any runtime directories inherited from the studio.
             let exe_dir = config.exe.parent().context("the audio.cpp server has no executable directory")?;
@@ -417,15 +426,25 @@ impl Acpp {
             None
         };
         let required = linux_cuda_libraries(build);
-        let ld_library_path = if cfg!(target_os = "linux") && !required.is_empty() {
-            let beside = self.folder(build);
-            let candidates = std::iter::once(beside.as_path()).chain(self.cuda13_libraries.get().map(PathBuf::as_path));
-            let (added, unrepresentable): (Vec<_>, Vec<_>) = candidates.partition(|dir| std::env::join_paths([dir]).is_ok());
+        let ld_library_path = if cfg!(target_os = "linux") {
+            let beside = std::path::absolute(self.folder(build)).context("resolve the packaged audio.cpp server directory")?;
+            let packaged = config.exe == beside.join(exe_name());
+            let mut candidates = Vec::new();
+            if !required.is_empty() {
+                candidates.push(beside.as_path());
+                candidates.extend(self.cuda13_libraries.get().map(PathBuf::as_path));
+            } else if !packaged {
+                candidates.extend(config.exe.parent());
+                candidates.push(beside.as_path());
+            }
+            let (added, unrepresentable): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|dir| std::env::join_paths([dir]).is_ok());
             let inherited = std::env::var_os("LD_LIBRARY_PATH");
             let inherited: Vec<_> = inherited.iter().flat_map(std::env::split_paths).collect();
             for dir in unrepresentable {
                 let needed = required.iter().find(|&&library| {
+                    // The packaged CUDA binary also searches its own directory through $ORIGIN.
                     dir.join(library).is_file()
+                        && !(packaged && beside.join(library).is_file())
                         && !added.iter().any(|dir| dir.join(library).is_file())
                         && !inherited.iter().any(|dir| dir.join(library).is_file())
                 });
@@ -461,13 +480,14 @@ impl Acpp {
         let mut config = self.config(build, vec![model])?;
         config.data_dir.push("music");
         self.check_runtime(build, &config)?;
-        if music.as_ref().is_none_or(|server| !matches_launch(&config, server.config()) || !server.alive()) {
+        if music.as_ref().is_none_or(|(server, _)| !matches_launch(&config, server.config()) || !server.alive()) {
             drop(music.take());
-            let config = new_launch(config);
             let prepare = self.prepare(build, &config)?;
-            *music = Some(Server::start(&config, READY_WITHIN, &prepare).map_err(|error| anyhow!("{}", describe(&error)))?);
+            let (config, log_lock) = new_launch(config)?;
+            let server = Server::start(&config, READY_WITHIN, &prepare).map_err(|error| anyhow!("{}", describe(&error)))?;
+            *music = Some((server, log_lock));
         }
-        let server = music.as_ref().expect("The music server has started.");
+        let (server, _) = music.as_ref().expect("The music server has started.");
         let reply = if stop.load(Ordering::SeqCst) { Err(AcppError::Cancelled) } else {
             on_synthesis();
             server.run_task(&id, body, stop)
@@ -507,7 +527,7 @@ impl Acpp {
     pub(super) fn evict_idle_card_music(&self) {
         self.music_evict.store(true, Ordering::SeqCst);
         if let Ok(mut music) = self.music.try_lock()
-            && music.as_ref().is_some_and(|server| server.config().backend != Build::Cpu.backend())
+            && music.as_ref().is_some_and(|(server, _)| server.config().backend != Build::Cpu.backend())
             && self.music_keep().is_some_and(|decision| decision.keep)
         {
             drop(music.take());
@@ -561,9 +581,52 @@ impl Acpp {
     }
 }
 
-fn new_launch(mut config: ServerConfig) -> ServerConfig {
-    config.data_dir.push(uuid::Uuid::now_v7().to_string());
-    config
+fn new_launch(mut config: ServerConfig) -> Result<(ServerConfig, File)> {
+    let parent = &config.data_dir;
+    let context = || format!("maintain audio.cpp launch history in {}", parent.display());
+    fs::create_dir_all(parent).with_context(context)?;
+    let history_lock = OpenOptions::new().write(true).create(true).truncate(false)
+        .open(parent.join(".launch-history.lock")).with_context(context)?;
+    fs2::FileExt::lock_exclusive(&history_lock).with_context(context)?;
+
+    let mut previous = Vec::new();
+    for entry in fs::read_dir(parent).with_context(context)? {
+        let entry = entry.with_context(context)?;
+        let name = entry.file_name();
+        let Some(name) = name.to_str() else { continue };
+        if let Ok(id) = uuid::Uuid::parse_str(name)
+            && id.get_version_num() == 7
+            && id.to_string() == name
+            && entry.file_type().with_context(context)?.is_dir()
+        {
+            previous.push((id, entry.path()));
+        }
+    }
+    previous.sort_unstable_by_key(|(id, _)| std::cmp::Reverse(*id));
+    let mut completed = 0;
+    for (_, directory) in previous {
+        match OpenOptions::new().write(true).open(directory.join(".active")) {
+            Ok(lock) => match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => {}
+                Err(error) if error.raw_os_error() == fs2::lock_contended_error().raw_os_error() => continue,
+                Err(error) => return Err(error).with_context(context),
+            },
+            Err(error) if error.kind() == ErrorKind::NotFound => {} // Launches from before activity locks.
+            Err(error) => return Err(error).with_context(context),
+        }
+        completed += 1;
+        if completed >= LAUNCH_HISTORY {
+            fs::remove_dir_all(&directory).with_context(|| format!("remove old audio.cpp launch {}", directory.display()))?;
+        }
+    }
+
+    // Publish the launch directory and acquire its activity lock before another pruner can see it.
+    let directory = parent.join(uuid::Uuid::now_v7().to_string());
+    fs::create_dir(&directory).with_context(context)?;
+    let log_lock = OpenOptions::new().write(true).create_new(true).open(directory.join(".active")).with_context(context)?;
+    fs2::FileExt::lock_exclusive(&log_lock).with_context(context)?;
+    config.data_dir = directory;
+    Ok((config, log_lock))
 }
 
 fn matches_launch(config: &ServerConfig, launch: &ServerConfig) -> bool {
@@ -815,11 +878,57 @@ mod tests {
         acpp.set_cuda13_libraries(root.path().join("CUDA"));
 
         for build in [Build::Cpu, Build::Cuda13] {
-            let config = acpp.config(build, Vec::new()).unwrap();
+            let mut config = acpp.config(build, Vec::new()).unwrap();
+            config.exe = acpp.folder(build).join(exe_name());
             let prepare = acpp.prepare(build, &config).unwrap();
             let mut command = std::process::Command::new(&config.exe);
             prepare(&mut command);
             assert!(command.get_envs().all(|(key, _)| key != "PATH" && key != "LD_LIBRARY_PATH"));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn acpp_packaged_cuda_finds_adjacent_cufft_via_runpath() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(&root.path().join("YuE: profile"));
+        let shared_cuda = root.path().join("CUDA");
+        std::fs::create_dir(&shared_cuda).unwrap();
+        acpp.set_cuda13_libraries(shared_cuda.clone());
+
+        for build in [Build::Cuda12, Build::Cuda13] {
+            let packaged = acpp.folder(build);
+            std::fs::create_dir_all(&packaged).unwrap();
+            for library in linux_cuda_libraries(build) {
+                let folder = if library.starts_with("libcufft") { &packaged } else { &shared_cuda };
+                std::fs::write(folder.join(library), b"").unwrap();
+            }
+            let mut config = acpp.config(build, Vec::new()).unwrap();
+            config.exe = packaged.join(exe_name());
+            let prepare = acpp.prepare(build, &config).unwrap();
+            let mut command = std::process::Command::new(&config.exe);
+            prepare(&mut command);
+            let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
+            assert_eq!(std::env::split_paths(path).next().as_deref(), Some(shared_cuda.as_path()));
+        }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn acpp_non_cuda_overrides_keep_the_packaged_library_directory() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        for build in [Build::Cpu, Build::Vulkan] {
+            let mut config = acpp.config(build, Vec::new()).unwrap();
+            config.exe = root.path().join("override").join(exe_name());
+            let prepare = acpp.prepare(build, &config).unwrap();
+            let mut command = std::process::Command::new(&config.exe);
+            prepare(&mut command);
+            let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
+            let inherited = std::env::var_os("LD_LIBRARY_PATH");
+            let mut expected = vec![config.exe.parent().unwrap().to_path_buf(), acpp.folder(build)];
+            expected.extend(inherited.iter().flat_map(std::env::split_paths));
+            assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
         }
     }
 
@@ -830,15 +939,49 @@ mod tests {
         let mut config = acpp.config(Build::Cpu, Vec::new()).unwrap();
         config.exe = root.path().join(exe_name());
 
-        let first = new_launch(config.clone());
+        let (first, _first_lock) = new_launch(config.clone()).unwrap();
         assert!(matches_launch(&config, &first));
         assert!(matches!(Server::start(&first, READY_WITHIN, &|_| {}), Err(AcppError::Spawn { .. })));
         std::fs::write(first.output_path(), "first server crashed").unwrap();
 
-        let replacement = new_launch(config);
+        let (replacement, _replacement_lock) = new_launch(config).unwrap();
         assert!(matches!(Server::start(&replacement, READY_WITHIN, &|_| {}), Err(AcppError::Spawn { .. })));
         assert_eq!(std::fs::read_to_string(first.output_path()).unwrap(), "first server crashed");
         assert_eq!(std::fs::read_to_string(replacement.output_path()).unwrap(), "");
+    }
+
+    #[test]
+    fn acpp_retains_only_recent_completed_launches() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        let mut config = acpp.config(Build::Cpu, Vec::new()).unwrap();
+        config.exe = root.path().join(exe_name());
+
+        let (active, active_lock) = new_launch(config.clone()).unwrap();
+        std::fs::write(active.output_path(), "server still running").unwrap();
+        let unrelated = config.data_dir.join("music");
+        std::fs::create_dir(&unrelated).unwrap();
+        let legacy = config.data_dir.join("01900000-0000-7000-8000-000000000000");
+        std::fs::create_dir(&legacy).unwrap();
+
+        let mut launches = Vec::new();
+        for _ in 0..LAUNCH_HISTORY + 2 {
+            let (launch, _lock) = new_launch(config.clone()).unwrap();
+            assert!(matches!(Server::start(&launch, READY_WITHIN, &|_| {}), Err(AcppError::Spawn { .. })));
+            std::fs::write(launch.output_path(), "server crashed").unwrap();
+            launches.push(launch);
+        }
+        assert!(launches[..2].iter().all(|launch| !launch.data_dir.exists()));
+        for launch in &launches[2..] {
+            assert_eq!(std::fs::read_to_string(launch.output_path()).unwrap(), "server crashed");
+        }
+        assert_eq!(std::fs::read_to_string(active.output_path()).unwrap(), "server still running");
+        assert!(unrelated.is_dir());
+        assert!(!legacy.exists());
+
+        drop(active_lock);
+        let (_next, _lock) = new_launch(config).unwrap();
+        assert!(!active.data_dir.exists());
     }
 
     #[test]
