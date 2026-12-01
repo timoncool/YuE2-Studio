@@ -220,6 +220,11 @@ fn asked_to_wait(response: &reqwest::Response, whole_file: bool) -> Option<Durat
             let seconds = window(response).map(|window| window.resets_in).unwrap_or(30);
             Duration::from_secs(seconds.clamp(1, 310))
         })),
+        _ if transient || (!whole_file && status == StatusCode::REQUEST_TIMEOUT) => retry_after.or_else(|| {
+            window(response)
+                .filter(|window| window.remaining < KEEP_IN_RESERVE)
+                .map(|window| Duration::from_secs(window.resets_in))
+        }),
         status if status.is_server_error() => retry_after,
         _ => None,
     }
@@ -284,7 +289,7 @@ pub(crate) async fn probe_with_mirror(http: &reqwest::Client, url: &str, mirror:
     let mut attempts = 0;
     let last = loop {
         attempts += 1;
-        let error = match probe_once(http, url).await {
+        let error = match probe_once(http, url, None).await {
             Ok((plan, resolved)) => {
                 remember(&resolved, url);
                 return Ok((plan, resolved));
@@ -361,13 +366,16 @@ fn start_failure(url: &str, attempts: u32, unreachable: bool, last: &str, proxy:
 /// The wait comes from the server's own `Retry-After` where it gives one. This
 /// is where "too many requests" stops being an error: the caller sees either a
 /// real answer or a real failure, never a queue.
-async fn send(http: &reqwest::Client, url: &str, range: Option<String>) -> Result<reqwest::Response> {
+async fn send(http: &reqwest::Client, url: &str, range: Option<String>, stop: Option<&AtomicBool>) -> Result<reqwest::Response> {
     let mut waited = std::time::Duration::ZERO;
     loop {
         let _slot = connections().acquire().await.context("wait for a connection")?;
         let mut request = http.get(url);
         if let Some(range) = &range {
             request = request.header(reqwest::header::RANGE, range);
+        }
+        if stop.is_some_and(|stop| stop.load(Ordering::Relaxed)) {
+            bail!("cancelled");
         }
         let response = request.send().await.map_err(|error| {
             let target = error.url().and_then(reqwest::Url::host_str).map(str::to_owned).unwrap_or_else(|| host(url));
@@ -408,8 +416,8 @@ async fn send(http: &reqwest::Client, url: &str, range: Option<String>) -> Resul
     }
 }
 
-async fn probe_once(http: &reqwest::Client, url: &str) -> Result<(Plan, String)> {
-    let response = send(http, url, Some("bytes=0-0".into())).await?;
+async fn probe_once(http: &reqwest::Client, url: &str, stop: Option<&AtomicBool>) -> Result<(Plan, String)> {
+    let response = send(http, url, Some("bytes=0-0".into()), stop).await?;
     let resolved = response.url().to_string();
     if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         let total = response
@@ -427,11 +435,11 @@ async fn probe_once(http: &reqwest::Client, url: &str) -> Result<(Plan, String)>
     if !status.is_success() {
         let host = response.url().host_str().unwrap_or("unknown host");
         if status.is_redirection() {
-            return Err(Refused::Probe(format!("{host} answered {status}, but its redirect did not lead to a download")).into());
+            return Err(Refused::Probe { status, message: format!("{host} answered {status}, but its redirect did not lead to a download") }.into());
         }
         let failure = format!("{host} answered {status} to the byte-range request");
         if status.is_client_error() {
-            return Err(Refused::Probe(failure).into());
+            return Err(Refused::Probe { status, message: failure }.into());
         }
         bail!("{failure}");
     }
@@ -440,29 +448,29 @@ async fn probe_once(http: &reqwest::Client, url: &str) -> Result<(Plan, String)>
 
 /// A signed address ran out under a piece: the first piece to meet it resolves
 /// the original again, and the rest find the new address already in place.
-async fn refresh(http: &reqwest::Client, current: &tokio::sync::Mutex<String>, failed: &str) -> Result<()> {
+async fn refresh(http: &reqwest::Client, current: &tokio::sync::Mutex<String>, failed: &str, stop: &AtomicBool) -> Result<()> {
     let mut url = current.lock().await;
     if *url != failed {
         return Ok(());
     }
     let origin = origin_of(failed).ok_or_else(|| anyhow!("{failed} ran out and has no address to resolve it again from"))?;
-    let (_, fresh) = probe_once(http, &origin).await?;
+    let (_, fresh) = probe_once(http, &origin, Some(stop)).await?;
     remember(&fresh, &origin);
     *url = fresh;
     Ok(())
 }
 
-/// A terminal refusal for a new probe; only the wait limit also stops signed-URL refresh retries.
+/// A terminal refusal for a new probe; a request timeout may still be retried during signed-URL refresh.
 #[derive(Debug)]
 enum Refused {
-    Probe(String),
+    Probe { status: reqwest::StatusCode, message: String },
     WaitLimit(String),
 }
 
 impl std::fmt::Display for Refused {
     fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
         match self {
-            Self::Probe(message) | Self::WaitLimit(message) => f.write_str(message),
+            Self::Probe { message, .. } | Self::WaitLimit(message) => f.write_str(message),
         }
     }
 }
@@ -721,10 +729,15 @@ async fn piece(
                 }
                 if error.is::<Expired>() && empty < RETRIES {
                     // resolved again at once: the wait below is for a bad line, not for a signature
-                    match refresh(http, current, &url).await {
+                    match refresh(http, current, &url, stop).await {
                         Ok(()) => continue,
-                        Err(again) if matches!(again.downcast_ref(), Some(Refused::WaitLimit(_))) => return Err(again),
-                        Err(again) => format!("{error}; resolving it again: {again:#}"),
+                        Err(_) if stop.load(Ordering::Relaxed) => bail!("cancelled"),
+                        Err(again) => match again.downcast_ref::<Refused>() {
+                            Some(Refused::Probe { status: reqwest::StatusCode::REQUEST_TIMEOUT, .. }) | None => {
+                                format!("{error}; resolving it again: {again:#}")
+                            }
+                            Some(_) => return Err(again),
+                        },
                     }
                 } else {
                     error.to_string()
@@ -757,7 +770,7 @@ async fn once(
     manifest: &Arc<Mutex<File>>,
 ) -> Result<()> {
     let from = start + have;
-    let response = send(http, url, Some(format!("bytes={from}-{end}"))).await?;
+    let response = send(http, url, Some(format!("bytes={from}-{end}")), Some(stop)).await?;
     if matches!(response.status().as_u16(), 401 | 403 | 410) && origin_of(url).is_some() {
         return Err(Expired(format!("range {from}-{end}: the redirected address answered {}", response.status())).into());
     }
@@ -800,7 +813,7 @@ async fn once(
 
 /// For a server that will not serve ranges: the body, in order, from the start.
 async fn whole(http: &reqwest::Client, url: &str, part: &Path, written: Arc<AtomicU64>, cancel: &AtomicBool) -> Result<()> {
-    let response = send(http, url, None).await?;
+    let response = send(http, url, None, Some(cancel)).await?;
     if !response.status().is_success() {
         bail!("{url} answered {}", response.status());
     }
@@ -971,7 +984,7 @@ mod tests {
 
     /// A file served behind a redirect, as the Hub serves one: `/resolve/` answers 302 to a signed address, which serves ranges. Counts the
     /// requests to `/resolve/`; the signed address stops being honoured after `honour` ranges when `honour` is set.
-    async fn hub_with_cdn(body: Arc<Vec<u8>>, honour: Option<usize>, timeout_refresh: bool) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
+    async fn hub_with_cdn(body: Arc<Vec<u8>>, honour: Option<usize>, refresh_failure: Option<reqwest::StatusCode>) -> (String, Arc<std::sync::atomic::AtomicUsize>) {
         use axum::http::{header, HeaderMap, StatusCode};
         use axum::response::IntoResponse;
         use std::sync::atomic::AtomicUsize;
@@ -984,8 +997,8 @@ mod tests {
                 axum::routing::get(move || {
                     let token = counted.fetch_add(1, Ordering::SeqCst) + 1;
                     async move {
-                        if timeout_refresh && token == 2 {
-                            return StatusCode::REQUEST_TIMEOUT.into_response();
+                        if let Some(status) = refresh_failure.filter(|_| token == 2) {
+                            return status.into_response();
                         }
                         (StatusCode::FOUND, [(header::LOCATION, format!("/cdn/model.gguf?token={token}"))]).into_response()
                     }
@@ -1038,7 +1051,7 @@ mod tests {
         tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let body = body_of(12_345);
-        let (mirror, resolves) = hub_with_cdn(body.clone(), None, false).await;
+        let (mirror, resolves) = hub_with_cdn(body.clone(), None, None).await;
         let primary = format!("http://{address}/model.gguf");
         let folder = tempfile::tempdir().unwrap();
         let part = folder.path().join("model.gguf.part");
@@ -1140,6 +1153,35 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn chunked_range_retries_after_the_advertised_rate_limit_reset() {
+        use axum::http::{header, StatusCode};
+        use axum::response::IntoResponse;
+
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let app = axum::Router::new().route("/model.gguf", axum::routing::get(move || {
+            let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
+            async move {
+                if first {
+                    return (StatusCode::SERVICE_UNAVAILABLE, [("ratelimit", "\"resolvers\";r=0;t=1")]).into_response();
+                }
+                (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, "bytes 0-0/1")], "a").into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let started = tokio::time::Instant::now();
+        let response = tokio::time::timeout(Duration::from_secs(5), send(&http, &url, Some("bytes=0-0".into()), None))
+            .await.unwrap().unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert!(started.elapsed() >= Duration::from_secs(1));
+        assert_eq!(attempts.load(Ordering::Relaxed), 2);
+    }
+
+    #[tokio::test]
     async fn chunked_whole_download_retries_transient_server_errors() {
         use axum::http::{HeaderMap, StatusCode};
         use axum::response::IntoResponse;
@@ -1189,7 +1231,7 @@ mod tests {
                     return "archive".into_response();
                 }
                 counted.fetch_add(1, Ordering::Relaxed);
-                StatusCode::NOT_IMPLEMENTED.into_response()
+                (StatusCode::NOT_IMPLEMENTED, [("ratelimit", "\"resolvers\";r=0;t=180")]).into_response()
             }
         }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1240,6 +1282,36 @@ mod tests {
         }
         let error = tokio::time::timeout(Duration::from_secs(2), download)
             .await.expect("cancellation should interrupt the retry wait").unwrap_err();
+        assert_eq!(error.to_string(), "cancelled");
+        assert_eq!(attempts.load(Ordering::Relaxed), 1);
+    }
+
+    #[tokio::test]
+    async fn chunked_http_retry_checks_cancellation_before_sending() {
+        use axum::http::{header, StatusCode};
+        use axum::response::IntoResponse;
+
+        let attempts = Arc::new(AtomicU64::new(0));
+        let stop = Arc::new(AtomicBool::new(false));
+        let (counted, cancelled) = (attempts.clone(), stop.clone());
+        let app = axum::Router::new().route("/model.gguf", axum::routing::get(move || {
+            let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
+            let cancelled = cancelled.clone();
+            async move {
+                if first {
+                    cancelled.store(true, Ordering::Relaxed);
+                    return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, "1")]).into_response();
+                }
+                "archive".into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+        let error = tokio::time::timeout(Duration::from_secs(5), send(&http, &url, None, Some(&stop)))
+            .await.unwrap().unwrap_err();
         assert_eq!(error.to_string(), "cancelled");
         assert_eq!(attempts.load(Ordering::Relaxed), 1);
     }
@@ -1308,7 +1380,7 @@ mod tests {
     #[tokio::test]
     async fn a_redirected_file_is_resolved_once_and_its_pieces_come_from_where_it_led() {
         let body = body_of(200_123);
-        let (url, resolves) = hub_with_cdn(body.clone(), None, false).await;
+        let (url, resolves) = hub_with_cdn(body.clone(), None, None).await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let (plan, resolved) = probe(&http, &url).await.unwrap();
         assert!(plan.ranged && plan.total == body.len() as u64);
@@ -1325,7 +1397,7 @@ mod tests {
     #[tokio::test]
     async fn a_signed_address_that_ran_out_is_resolved_again_once() {
         let body = body_of(300_009);
-        let (url, resolves) = hub_with_cdn(body.clone(), Some(1), false).await;
+        let (url, resolves) = hub_with_cdn(body.clone(), Some(1), None).await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let (plan, resolved) = probe(&http, &url).await.unwrap();
         let folder = std::env::temp_dir().join(format!("resolve-again-{}", uuid::Uuid::now_v7()));
@@ -1339,7 +1411,7 @@ mod tests {
     #[tokio::test]
     async fn chunked_signed_url_refresh_retries_after_a_request_timeout() {
         let body = body_of(300_009);
-        let (url, resolves) = hub_with_cdn(body.clone(), Some(1), true).await;
+        let (url, resolves) = hub_with_cdn(body.clone(), Some(1), Some(reqwest::StatusCode::REQUEST_TIMEOUT)).await;
         let http = reqwest::Client::builder().no_proxy().build().unwrap();
         let (plan, resolved) = probe(&http, &url).await.unwrap();
         let folder = tempfile::tempdir().unwrap();
@@ -1349,6 +1421,20 @@ mod tests {
             .await.unwrap().unwrap();
         assert_eq!(std::fs::read(&part).unwrap(), *body);
         assert_eq!(resolves.load(Ordering::SeqCst), 3);
+    }
+
+    #[tokio::test]
+    async fn chunked_signed_url_refresh_surfaces_a_permanent_refusal() {
+        let (url, resolves) = hub_with_cdn(body_of(3), Some(1), Some(reqwest::StatusCode::NOT_FOUND)).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (plan, resolved) = probe(&http, &url).await.unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("model.gguf.part");
+
+        let error = tokio::time::timeout(Duration::from_secs(5), fetch(&http, &resolved, &part, plan, Default::default(), Default::default()))
+            .await.unwrap().unwrap_err();
+        assert!(error.to_string().contains("404 Not Found"), "{error}");
+        assert_eq!(resolves.load(Ordering::SeqCst), 2);
     }
 
     /// A host nothing listens on is given up after three attempts, not eight,
