@@ -5,7 +5,7 @@
 Я делаю бесплатные приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт и лежит на GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-dbfce8ec.svg" alt="Из любой страны, в том числе из Китая. Разовый донат · Ежемесячная поддержка. Visa, Mastercard, Apple Pay, PayPal, СБП и другие" width="470"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-5187ccf4.svg" alt="Из России, Беларуси и СНГ. Ежемесячная подписка. Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay" width="340"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-0237d8fe.svg" alt="Из любой страны, в том числе из Китая. Разовый донат · Ежемесячная поддержка. Visa, Mastercard, Apple Pay, PayPal, СБП и другие" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-924cbab1.svg" alt="Из России, Беларуси и СНГ. Ежемесячная подписка. Visa / Mastercard (USD, EUR), «Мир», СБП, SberPay" width="370"></a>
 </p>
 
 ## Почему это важно

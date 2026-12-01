@@ -5,7 +5,7 @@
 Je crée des applications gratuites qui tournent sur votre propre ordinateur : musique, doublage, voix et plus encore. Tout le code source est ouvert et disponible sur GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/fr-lava-button-fd0a538b.svg" alt="Depuis tout pays, y compris la Chine. Don ponctuel · Soutien mensuel. Visa, Mastercard, Apple Pay, PayPal, SBP et plus" width="470"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-button-3c583e6b.svg" alt="Depuis la Russie, la Biélorussie ou la CEI. Abonnement mensuel. Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay" width="340"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/fr-lava-button-85e8fb6c.svg" alt="Depuis tout pays, y compris la Chine. Don ponctuel · Soutien mensuel. Visa, Mastercard, Apple Pay, PayPal, SBP et plus" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-button-0edb1433.svg" alt="Depuis la Russie, la Biélorussie ou la CEI. Abonnement mensuel. Visa / Mastercard (USD, EUR), Mir, SBP, SberPay" width="370"></a>
 </p>
 
 ## Pourquoi c'est important
