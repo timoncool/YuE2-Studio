@@ -9,7 +9,7 @@ use std::time::Duration;
 
 use acpp_server::asset::Build;
 use acpp_server::{AcppError, ModelEntry, Server, ServerConfig};
-use anyhow::{anyhow, bail, Result};
+use anyhow::{anyhow, bail, Context, Result};
 use serde_json::Value;
 
 use crate::downloads::{Asset, AssetKind, Downloader};
@@ -356,29 +356,30 @@ impl Acpp {
         acpp_server::asset::missing_libraries(build, &dirs)
     }
 
-    fn config(&self, build: Build, models: Vec<ModelEntry>) -> ServerConfig {
-        ServerConfig {
-            exe: self.exe(build),
+    fn config(&self, build: Build, models: Vec<ModelEntry>) -> Result<ServerConfig> {
+        Ok(ServerConfig {
+            exe: std::path::absolute(self.exe(build)).context("resolve the audio.cpp server executable")?,
             backend: build.backend(),
             device: 0,
             threads: std::thread::available_parallelism().map(|count| count.get() as u32).unwrap_or(8).min(16),
             models,
-            data_dir: self.logs.join(build.folder()),
+            data_dir: std::path::absolute(self.logs.join(build.folder())).context("resolve the audio.cpp server config directory")?,
             log: false,
-        }
+        })
     }
 
     /// The server of this build carrying every registered model on disk, `id` among them: the running one when its
     /// models are these, else a new one in its place. An error, before the program starts, when the program or its
     /// CUDA libraries are missing or `id` is not on disk.
     fn server(&self, build: Build, id: &str) -> Result<Arc<Server>> {
-        let config = self.config(build, self.models_on_disk());
+        let config = self.config(build, self.models_on_disk())?;
         if !config.models.iter().any(|entry| entry.id == id) {
             bail!("{id} is not on disk; download it in Settings - Models");
         }
         self.check_runtime(build, &config)?;
+        let prepare = self.prepare(build, &config)?;
         acpp_server::SERVERS
-            .get(&config, READY_WITHIN, &|command| self.prepare(build, command))
+            .get(&config, READY_WITHIN, &prepare)
             .map_err(|error| anyhow!("{}", describe(&error)))
     }
 
@@ -395,26 +396,33 @@ impl Acpp {
         Ok(())
     }
 
-    fn prepare(&self, build: Build, command: &mut std::process::Command) {
-        let cuda13 = self.cuda13_libraries.get().cloned();
-        let beside = self.folder(build);
-        // a Linux loader does not look beside the program: the CUDA libraries lie in its folder
-        if cfg!(target_os = "linux") {
-            let inherited = std::env::var_os("LD_LIBRARY_PATH").unwrap_or_default();
-            if let Ok(path) = std::env::join_paths(std::iter::once(beside.clone()).chain(std::env::split_paths(&inherited))) {
-                command.env("LD_LIBRARY_PATH", path);
-            }
+    fn prepare(&self, build: Build, config: &ServerConfig) -> Result<impl Fn(&mut std::process::Command)> {
+        let with_inherited = |variable, directories: Vec<PathBuf>| {
+            let inherited = std::env::var_os(variable);
+            std::env::join_paths(directories.into_iter().chain(inherited.iter().flat_map(std::env::split_paths)))
+                .with_context(|| format!("build {variable} for the audio.cpp server"))
+        };
+        let mut libraries = Vec::new();
+        if cfg!(windows) {
+            // Keep the server's own DLLs ahead of any runtime directories inherited from the studio.
+            libraries.push(config.exe.parent().context("the audio.cpp server has no executable directory")?.to_owned());
         }
-        // cuBLAS 13 lies beside the music engine, which the studio's PATH already names first
-        let mut libraries = cuda13.iter().cloned().collect::<Vec<_>>();
-        #[cfg(windows)]
-        libraries.push(self.downloader.runtime_dir("audiocpp-soxr"));
-        if !libraries.is_empty() {
-            let existing = std::env::var_os("PATH").unwrap_or_default();
-            if let Ok(path) = std::env::join_paths(libraries.into_iter().chain(std::env::split_paths(&existing))) {
+        libraries.extend(self.cuda13_libraries.get().cloned());
+        if cfg!(windows) {
+            libraries.push(self.downloader.runtime_dir("audiocpp-soxr"));
+        }
+        let path = (!libraries.is_empty()).then(|| with_inherited("PATH", libraries)).transpose()?;
+        let ld_library_path = cfg!(target_os = "linux")
+            .then(|| with_inherited("LD_LIBRARY_PATH", vec![self.folder(build)]))
+            .transpose()?;
+        Ok(move |command: &mut std::process::Command| {
+            if let Some(path) = &path {
                 command.env("PATH", path);
             }
-        }
+            if let Some(path) = &ld_library_path {
+                command.env("LD_LIBRARY_PATH", path);
+            }
+        })
     }
 
     /// Private to generation. Stopping one of these jobs can reap the process
@@ -427,12 +435,13 @@ impl Acpp {
         self.music_evict.store(false, Ordering::SeqCst);
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
         let id = model.id.clone();
-        let mut config = self.config(build, vec![model]);
+        let mut config = self.config(build, vec![model])?;
         config.data_dir.push("music");
         self.check_runtime(build, &config)?;
         if music.as_ref().is_none_or(|server| server.config() != &config || !server.alive()) {
             drop(music.take());
-            *music = Some(Server::start(&config, READY_WITHIN, &|command| self.prepare(build, command))?);
+            let prepare = self.prepare(build, &config)?;
+            *music = Some(Server::start(&config, READY_WITHIN, &prepare).map_err(|error| anyhow!("{}", describe(&error)))?);
         }
         let server = music.as_ref().expect("The music server has started.");
         let reply = if stop.load(Ordering::SeqCst) { Err(AcppError::Cancelled) } else {
@@ -558,6 +567,18 @@ mod packed_residency_tests {
 pub fn describe(error: &AcppError) -> String {
     match error {
         AcppError::Cancelled => "stopped".into(),
+        AcppError::Exited { code, log } => {
+            let message = match code {
+                Some(5) if cfg!(windows) => "Windows refused to start audiocpp_server (exit code 5: access denied; antivirus or a blocked file may be responsible)".into(),
+                Some(code) => format!("audiocpp_server stopped (exit code {code})"),
+                None => "audiocpp_server stopped (no exit code)".into(),
+            };
+            if log.trim().is_empty() {
+                format!("{message}; no stderr or stdout was captured")
+            } else {
+                format!("{message}; stderr/stdout tail: {log}")
+            }
+        }
         other => other.to_string(),
     }
 }
@@ -611,7 +632,13 @@ fn run_with(
         match answer {
             Ok(result) => Ok(result),
             Err(AcppError::Cancelled) => bail!("stopped"),
-            Err(error) => Err(anyhow!("audio.cpp's {id}: {}", describe(&error))),
+            Err(error) => {
+                let message = match server.check_alive() {
+                    Ok(()) => describe(&error),
+                    Err(process) => format!("{}; request failed: {}", describe(&process), describe(&error)),
+                };
+                Err(anyhow!("audio.cpp's {id}: {message}"))
+            }
         }
     })
 }
@@ -692,6 +719,69 @@ impl Drop for Work<'_> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acpp_launch_keeps_the_unicode_config_argument_and_runtime_environment() {
+        let root = tempfile::Builder::new().prefix("YuE Студия ").tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        let shared_cuda = root.path().join("Shared CUDA");
+        acpp.set_cuda13_libraries(shared_cuda.clone());
+        let build = Build::Cuda13;
+        let mut config = acpp.config(build, Vec::new()).unwrap();
+        let exe_dir = root.path().join("Server Build");
+        std::fs::create_dir(&exe_dir).unwrap();
+        config.exe = exe_dir.join(exe_name());
+        let prepare = acpp.prepare(build, &config).unwrap();
+        let config_path = config.config_path();
+
+        let inspect = |command: &mut std::process::Command| {
+            prepare(command);
+            assert_eq!(command.get_program(), config.exe.as_os_str());
+            assert_eq!(command.get_current_dir(), Some(exe_dir.as_path()));
+            assert_eq!(command.get_args().collect::<Vec<_>>(), [
+                std::ffi::OsStr::new("--config"),
+                config_path.as_os_str(),
+                std::ffi::OsStr::new("--no-ui"),
+            ]);
+
+            let path = command.get_envs().find(|(key, _)| *key == "PATH").unwrap().1.unwrap();
+            let inherited = std::env::var_os("PATH");
+            let mut expected = vec![shared_cuda.clone()];
+            if cfg!(windows) {
+                expected.insert(0, exe_dir.clone());
+                expected.push(acpp.downloader.runtime_dir("audiocpp-soxr"));
+            }
+            expected.extend(inherited.iter().flat_map(std::env::split_paths));
+            assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
+            #[cfg(target_os = "linux")]
+            {
+                let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
+                let inherited = std::env::var_os("LD_LIBRARY_PATH");
+                let mut expected = vec![acpp.folder(build)];
+                expected.extend(inherited.iter().flat_map(std::env::split_paths));
+                assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
+            }
+        };
+
+        // The shared launcher builds the real command but there is no executable to run.
+        assert!(matches!(Server::start(&config, READY_WITHIN, &inspect), Err(AcppError::Spawn { .. })));
+        assert!(config_path.is_file());
+    }
+
+    #[test]
+    fn acpp_exit_diagnostic_includes_the_code_and_last_server_output() {
+        let error = AcppError::Exited { code: Some(1), log: "first line | last stderr line".into() };
+        assert_eq!(describe(&error), "audiocpp_server stopped (exit code 1); stderr/stdout tail: first line | last stderr line");
+        let error = AcppError::Exited { code: Some(1), log: String::new() };
+        assert_eq!(describe(&error), "audiocpp_server stopped (exit code 1); no stderr or stdout was captured");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acpp_windows_access_denied_keeps_the_last_server_output() {
+        let error = AcppError::Exited { code: Some(5), log: "first line | last stderr line".into() };
+        assert_eq!(describe(&error), "Windows refused to start audiocpp_server (exit code 5: access denied; antivirus or a blocked file may be responsible); stderr/stdout tail: first line | last stderr line");
+    }
 
     #[test]
     fn every_build_this_platform_publishes_has_its_downloads() {
