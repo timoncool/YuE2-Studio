@@ -113,6 +113,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   windowRow?: { downloadedLabel: string; model: CatalogueModel; setPendingInstalls: Dispatch<SetStateAction<number>> };
 }) {
   const [starting, setStarting] = useState(false);
+  const [awaitingStatus, setAwaitingStatus] = useState<{ model: string; url: string; updates: number; cancelled?: true }>();
   const [error, setError] = useState<Failure | null>(null);
   const [dismissedDownload, setDismissedDownload] = useState<CatalogueModel['download']>();
   const [cancelling, setCancelling] = useState(false);
@@ -131,23 +132,34 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const name = target?.label ?? soulx ?? (model === 'ace_step' ? 'ACE-Step 1.5 Turbo (audio.cpp)' : model === 'yue2' ? 'YuE2 (audio.cpp)' : hotstepYue ? 'YuE2 (HOT-Step)' : hotstepAce ? 'ACE-Step 1.5 Turbo (HOT-Step)' : hotstepMinimax ? 'MiniMax Music3 (HOT-Step)' : hotstepHeart ? 'HeartMuLa 3B (HOT-Step)' : hotstep ? 'Stable Audio 3 Medium (HOT-Step)' : model === 'stable_audio' ? 'Stable Audio 3' : 'HeartMuLa');
   const [install, installing] = (installLabels[language] ?? installLabels.en).map(label => label.replace('HeartMuLa', name));
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
+  const queryKey = ['catalogue', url];
+  const pending = awaitingStatus?.model === model && awaitingStatus.url === url ? awaitingStatus : undefined;
+  const waiting = starting || pending !== undefined;
   const managedByWindow = windowRow !== undefined;
   const setPendingInstalls = windowRow?.setPendingInstalls;
   useEffect(() => {
-    if (!starting || !setPendingInstalls) return;
+    if (!waiting || !setPendingInstalls) return;
     setPendingInstalls(count => count + 1);
     return () => setPendingInstalls(count => count - 1);
-  }, [starting, setPendingInstalls]);
+  }, [waiting, setPendingInstalls]);
   const catalogue = useCatalogue(url, {
     // The sound-effects tool relies on its single-model status to notice installs started elsewhere.
-    idleMs: starting || url === '/v1/tools/sound-effects/model' ? 1_000 : idleMs,
+    idleMs: waiting || url === '/v1/tools/sound-effects/model' ? 1_000 : idleMs,
     enabled: !offline && !managedByWindow,
   });
-  const row = windowRow ? windowRow.model : catalogue.data?.models.find(item => item.id === model);
-  const ready = row && row.ready && !row.installing;
-  const busy = starting || row?.installing;
+  const statusRow = catalogue.data?.models.find(item => item.id === model);
+  const row = windowRow ? windowRow.model : statusRow;
+  const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+  useEffect(() => {
+    if (pending && updates > pending.updates && statusRow &&
+      (statusRow.installing || statusRow.ready || statusRow.download?.done || statusRow.download?.error || pending.cancelled)) {
+      setAwaitingStatus(undefined);
+    }
+  }, [catalogue.dataUpdatedAt, pending, statusRow, updates]);
+  const ready = row && row.ready && !row.installing && !waiting;
+  const busy = waiting || row?.installing;
   const download = row?.download;
-  const canCancel = row?.installing && download && !download.done;
+  const canCancel = (pending && !pending.cancelled) || (row?.installing && download && !download.done);
   const progress = row?.installing && download && download.total_bytes > 0 && !download.done ? download : null;
   const percent = progress ? Math.min(100, Math.floor(100 * progress.downloaded_bytes / progress.total_bytes)) : null;
   const downloadError = !busy && download?.error && download.error !== 'cancelled' && download !== dismissedDownload
@@ -177,9 +189,9 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       });
       const body = await result.json().catch(() => { throw new Error(`HTTP ${result.status}`); });
       if (!result.ok || (body?.installing !== true && body?.ready !== true)) throw new Error(body?.error || `HTTP ${result.status}`);
-      const queryKey = ['catalogue', url];
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
+      setAwaitingStatus({ model, url, updates: queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0 });
       await queryClient.invalidateQueries(filter);
       const state = queryClient.getQueryState<NonNullable<typeof catalogue.data>>(queryKey);
       const latest = state?.status === 'success' ? state.data?.models.find(item => item.id === model) : undefined;
@@ -205,7 +217,11 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
         const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
         throw new Error(body?.error || `HTTP ${response.status}`);
       }
-      await queryClient.invalidateQueries({ queryKey: ['catalogue', url], exact: true });
+      const filter = { queryKey, exact: true };
+      await queryClient.cancelQueries(filter);
+      const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+      setAwaitingStatus(current => current === pending && current ? { ...current, updates, cancelled: true } : current);
+      await queryClient.invalidateQueries(filter);
     } catch (cause) {
       if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('componentCancel', cause));
     } finally {

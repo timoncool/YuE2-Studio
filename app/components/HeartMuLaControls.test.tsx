@@ -189,3 +189,55 @@ it('reads HOT-Step progress a second after starting, before the install POST ans
     vi.unstubAllGlobals();
   }
 });
+
+it.each([true, false])('keeps an unconfirmed accepted install active (POST accepted: %s)', async accepted => {
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let status: 'idle' | 'unavailable' | 'installing' = 'idle';
+  let reads = 0;
+  vi.stubGlobal('fetch', async (_url: string, init?: RequestInit) => {
+    if (init?.method === 'POST') {
+      if (!accepted) return Response.json({ error: 'Install rejected' }, { status: 409 });
+      status = 'unavailable';
+      return Response.json({ installing: true });
+    }
+    reads++;
+    if (status === 'unavailable') return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
+    const installing = status === 'installing';
+    return Response.json({ models: [{ id: 'heartmula', ready: false, installing,
+      download: installing ? { downloaded_bytes: 40, total_bytes: 100, done: false } : null,
+    }] });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  try {
+    await act(async () => root.render(<AudioCppModelInstall model="heartmula" bytes={1_000_000_000} language="en" onInstalled={vi.fn()} />));
+    await advance(5);
+    expect(host.querySelector('button')?.textContent).toContain('Download');
+    await act(async () => host.querySelector('button')!.click());
+    await advance(5);
+    if (!accepted) {
+      expect(host.querySelector('[role="alert"]')).not.toBeNull();
+      expect(host.querySelector('button')?.textContent).toContain('Download');
+      return;
+    }
+    expect(reads).toBe(2);
+    expect(host.textContent).toContain('Installing HeartMuLa');
+    expect(host.querySelector('button')?.textContent).toBe('cancelDownload');
+    await advance(1_005);
+    expect(reads).toBe(3);
+    expect(host.querySelector('button')?.textContent).toBe('cancelDownload');
+    status = 'installing';
+    await advance(1_005);
+    expect(host.textContent).toContain('40%');
+    status = 'idle';
+    await advance(1_005);
+    expect(host.querySelector('button')?.textContent).toContain('Download');
+    expect(host.textContent).not.toContain('cancelDownload');
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
