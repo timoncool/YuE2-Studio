@@ -375,6 +375,22 @@ it('inserts a quick tag at the start of a lyrics drag selection released outside
   expect(box.value).toBe('A \n\n[Intro]\nsaved verse');
 });
 
+it('never splits a word with a quick tag: a caret inside a word puts the tag before it', async () => {
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'первая строка\nвторая строка' }));
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  act(() => {
+    box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+    box.focus();
+    box.setSelectionRange(17, 17);
+    host.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+  });
+
+  click(buttonNamed('[Intro]')!);
+  expect(box.value).toBe('первая строка\n\n[Intro]\nвторая строка');
+});
+
 it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags after %s placement', async placement => {
   const lyrics = 'A long song\n'.repeat(80);
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));

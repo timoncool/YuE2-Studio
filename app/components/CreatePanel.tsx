@@ -216,6 +216,8 @@ function SamplingSelector({ stage, value, onChange, strings }: {
 
 /** The select entry that opens the new-playlist dialog instead of choosing. */
 const NEW_PLAYLIST = '__new__';
+/** A letter, a digit, a combining mark (a stress mark) or an apostrophe: part of a word a quick tag must not split. */
+const WORD_CHARACTER = /^[\p{L}\p{M}\p{N}'’]$/u;
 
 /** The style as it is sent: a trigger's comma with nothing after it goes. */
 const finishedStyle = (text: string) => text.trim().replace(/,$/, '').trimEnd();
@@ -1969,7 +1971,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const box = lyricsBox.current;
     if (!box) return;
     const { scrollTop } = box;
-    const at = placedLyricsCaret.current === box ? box.selectionStart : lyrics.length;
+    let at = placedLyricsCaret.current === box ? box.selectionStart : lyrics.length;
+    // a tag never splits a word: inside one it goes before the word
+    while (at > 0 && WORD_CHARACTER.test(lyrics[at - 1]) && WORD_CHARACTER.test(lyrics[at] ?? '')) at -= 1;
     const before = lyrics.slice(0, at);
     const after = lyrics.slice(at);
     const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
