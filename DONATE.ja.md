@@ -5,7 +5,14 @@
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-1db944ec.svg" alt="中国を含むどの国からでも" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-111344d8.svg" alt="ロシア・ベラルーシ・CIS から" height="60"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-1db944ec.svg" alt="中国を含むどの国からでも" height="60"></a><br>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><b>一回限りの寄付</b></a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions"><b>毎月の支援</b></a><br>
+Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-111344d8.svg" alt="ロシア・ベラルーシ・CIS から" height="60"></a><br>
+<a href="https://boosty.to/neuro_art"><b>毎月のサブスク</b></a><br>
+Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay
 </p>
 
 ## なぜ大切か

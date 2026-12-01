@@ -5,7 +5,14 @@
 여러분의 컴퓨터에서 직접 실행되는 무료 앱을 만듭니다. 음악, 더빙, 음성 등 분야도 다양합니다. 모든 소스 코드는 공개되어 GitHub에 있습니다.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-a210140d.svg" alt="중국 포함 모든 국가에서" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-1c57789a.svg" alt="러시아, 벨라루스, CIS에서" height="60"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-a210140d.svg" alt="중국 포함 모든 국가에서" height="60"></a><br>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><b>일회성 후원</b></a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions"><b>월간 후원</b></a><br>
+Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-1c57789a.svg" alt="러시아, 벨라루스, CIS에서" height="60"></a><br>
+<a href="https://boosty.to/neuro_art"><b>월간 구독</b></a><br>
+Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay
 </p>
 
 ## 왜 중요한가

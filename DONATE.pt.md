@@ -5,7 +5,14 @@
 Eu crio aplicativos gratuitos que rodam no seu próprio computador: música, dublagem, voz e muito mais. Todo o código-fonte é aberto e está no GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/pt-lava-button-21c245e5.svg" alt="De qualquer país, inclusive da China" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/pt-boosty-button-ce14f790.svg" alt="Da Rússia, Belarus ou CEI" height="60"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/pt-lava-button-21c245e5.svg" alt="De qualquer país, inclusive da China" height="60"></a><br>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><b>Doação única</b></a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions"><b>Apoio mensal</b></a><br>
+Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/pt-boosty-button-ce14f790.svg" alt="Da Rússia, Belarus ou CEI" height="60"></a><br>
+<a href="https://boosty.to/neuro_art"><b>Assinatura mensal</b></a><br>
+Visa / Mastercard de qualquer país (USD, EUR) · cartões russos (Mir) · SBP · SberPay
 </p>
 
 ## Por que isso importa

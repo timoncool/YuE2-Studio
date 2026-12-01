@@ -5,7 +5,14 @@
 Creo aplicaciones gratuitas que funcionan en tu propia computadora: música, doblaje, voz y más. Todo el código fuente es abierto y está en GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/es-lava-button-f02897d5.svg" alt="Desde cualquier país, incluida China" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button-13b61ea9.svg" alt="Desde Rusia, Bielorrusia o la CEI" height="60"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/es-lava-button-f02897d5.svg" alt="Desde cualquier país, incluida China" height="60"></a><br>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><b>Donación única</b></a> · <a href="https://app.lava.top/timoncool?tabId=subscriptions"><b>Apoyo mensual</b></a><br>
+Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button-13b61ea9.svg" alt="Desde Rusia, Bielorrusia o la CEI" height="60"></a><br>
+<a href="https://boosty.to/neuro_art"><b>Suscripción mensual</b></a><br>
+Visa / Mastercard desde cualquier país (USD, EUR) · tarjetas rusas (Mir) · SBP · SberPay
 </p>
 
 ## Por qué importa
