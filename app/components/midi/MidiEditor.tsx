@@ -142,7 +142,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const apply = async (confirmed: ScoreMidiEdit | null) => {
     if (source.kind !== 'score') return;
     const answer = confirmed ?? await scoreFromMidi(base64Of((await editor().midi()).data));
-    if (!answer.ok) {
+    if (answer.ok === false) {
       setApplyError(answer);
       return;
     }
