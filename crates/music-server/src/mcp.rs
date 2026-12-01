@@ -35,7 +35,12 @@ pub fn install(api: Router) {
 /// The studio's name, as clients show it.
 pub(crate) const STUDIO: &str = "YuE2 Studio";
 /// The skill an agent reads, served as a resource and a prompt.
-const SKILL: &str = include_str!("../../../docs/mcp-skill.md");
+const SKILL: &str = concat!(
+    include_str!("../../../docs/mcp-skill.md"),
+    "\n## Check a score before Create\n\n",
+    "- `score_check` takes `abc` and says whether YuE2 will refuse it and whether the problem can be fixed.\n",
+    "- `score_fix` takes the same `abc` and the problem's `code` when it is fixable, and returns corrected ABC without changing the create form.\n",
+);
 const SKILL_URI: &str = "studio://skill";
 const GUIDE_URI: &str = "studio://guide/";
 /// Answers longer than this are cut: a library of hundreds of songs is more
@@ -456,7 +461,7 @@ fn annotations(name: &str) -> Value {
     // a verb that changes something outweighs a noun that reads
     const CHANGES: &[&str] = &["install", "import", "remove", "delete", "refresh", "create", "update", "start", "cancel", "select", "download", "apply", "restart"];
     // reads whose names the rules above miss: create_form names the create page
-    const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
+    const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "score_check", "score_fix", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
     // writes over what was stored, so the earlier content is gone: a client asks first
     const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
     let changes = CHANGES.iter().any(|verb| name.split('_').any(|word| word == *verb));
@@ -3630,6 +3635,18 @@ fn tools() -> &'static [Tool] {
                 call: |args| post("/v1/score/mark".into(), args.clone()),
             },
             Tool {
+                name: "score_check",
+                description: "Check whether YuE2 will refuse an ABC score before creating a song. Returns problem: null or a reason with its code and whether score_fix can repair it.",
+                schema: || object(json!({ "abc": { "type": "string" } }), &["abc"]),
+                call: |args| post("/v1/score/check".into(), args.clone()),
+            },
+            Tool {
+                name: "score_fix",
+                description: "Repair the ABC score's current problem from score_check when fixable. Returns clean ABC and what changed without saving it or changing the create form.",
+                schema: || object(json!({ "abc": { "type": "string" }, "code": { "type": "string", "enum": ["header_missing", "stray_colons"] } }), &["abc", "code"]),
+                call: |args| post("/v1/score/fix".into(), args.clone()),
+            },
+            Tool {
                 name: "library_song_note_set",
                 description: "Write a library song's note (empty clears it), as the note field of its details does; the note goes into its file as the comment.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "note": { "type": "string" } }), &["song_id", "note"]),
@@ -4654,6 +4671,9 @@ mod tests {
         let mut refused = Vec::new();
         let routes = router_routes();
         assert!(routes.len() > 100, "the router read: {routes:?}");
+        for path in ["/v1/score/check", "/v1/score/fix"] {
+            assert!(routes.iter().any(|(method, route)| method == "POST" && route == path), "missing score route POST {path}");
+        }
         let mut covered = vec![false; routes.len()];
         for tool in tools() {
             for (method, path) in reached_by(tool, &file, &image, &mut refused) {

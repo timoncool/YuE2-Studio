@@ -871,6 +871,8 @@ struct CapabilitiesResponse {
 #[derive(Debug, Serialize)]
 struct ApiError {
     error: String,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -2049,6 +2051,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/music/prompt-check", post(native_music_jobs::check_prompt))
         .route("/v1/minimax/components", get(native_minimax::components))
         .route("/v1/score/mark", post(score::api::mark))
+        .route("/v1/score/check", post(score::api::check))
+        .route("/v1/score/fix", post(score::api::fix))
         .route("/v1/training/prepare/train-after", post(prepare::set_train_after))
         .route("/v1/training/listen/install", post(install_listen_pack))
         .route("/v1/training/listen/cancel", post(cancel_listen_pack))
@@ -15697,7 +15701,7 @@ fn apply_remote_status(job: &mut MusicJob, remote_status: &str, failure: Option<
 }
 
 fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) {
-    (status, Json(ApiError { error }))
+    (status, Json(ApiError { error, code: None }))
 }
 
 

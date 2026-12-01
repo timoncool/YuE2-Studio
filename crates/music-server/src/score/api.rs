@@ -9,7 +9,7 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{chord_bed, edits, export, import, instrumental, notation, phrasing, smf, transpose};
+use super::{check as preflight, chord_bed, edits, export, import, instrumental, notation, phrasing, smf, transpose};
 
 type Answer = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -49,6 +49,64 @@ pub async fn mark(Json(request): Json<MarkRequest>) -> Answer {
     let score = edits::read(&request.abc).score;
     let words = edits::mark(&request.style, &request.lyrics, &request.cot);
     Ok(Json(json!({ "ok": true, "abc": edits::attach(&score, Some(&words), request.keep) })))
+}
+
+fn validate_preflight_input(abc: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    if abc.trim().is_empty() {
+        return Err(refused("Send the score as abc."));
+    }
+    too_long(abc)
+}
+
+fn fix_problem(abc: &str, problem: &preflight::Problem) -> Option<Value> {
+    match problem {
+        preflight::Problem::HeaderMissing { .. } => {
+            let (abc, added) = preflight::fill_header(abc);
+            preflight::problem(&abc).is_none().then(|| json!({ "abc": abc, "added": added }))
+        }
+        preflight::Problem::StrayColons { count, .. } => {
+            let abc = preflight::remove_stray_colons(abc);
+            preflight::problem(&abc).is_none().then(|| json!({ "abc": abc, "removed": count }))
+        }
+        preflight::Problem::NoVoiceBars => None,
+    }
+}
+
+pub async fn check(Json(request): Json<MidiRequest>) -> Answer {
+    validate_preflight_input(&request.abc)?;
+    let problem = preflight::problem(&request.abc).map(|problem| {
+        let mut response = json!({
+            "code": problem.code(),
+            "fixable": fix_problem(&request.abc, &problem).is_some(),
+        });
+        match problem {
+            preflight::Problem::HeaderMissing { fields } => response["fields"] = json!(fields),
+            preflight::Problem::StrayColons { count, .. } => response["count"] = json!(count),
+            preflight::Problem::NoVoiceBars => (),
+        }
+        response
+    });
+    Ok(Json(json!({ "problem": problem })))
+}
+
+#[derive(Deserialize)]
+pub struct FixRequest {
+    abc: String,
+    code: String,
+}
+
+pub async fn fix(Json(request): Json<FixRequest>) -> Answer {
+    validate_preflight_input(&request.abc)?;
+    let fixed = preflight::problem(&request.abc)
+        .filter(|problem| problem.code() == request.code.as_str())
+        .and_then(|problem| fix_problem(&request.abc, &problem));
+    fixed.map(Json).ok_or_else(|| {
+        let error = crate::ApiError {
+            error: "This score cannot be fixed with that code.".into(),
+            code: Some("score_not_fixable"),
+        };
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!(error)))
+    })
 }
 
 /// The largest MIDI file read: a long song is tens of kilobytes.
