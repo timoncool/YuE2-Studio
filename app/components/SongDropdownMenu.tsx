@@ -15,6 +15,8 @@ import { openMidi, openStems } from '../services/openStems';
 import { useAuth } from '../context/AuthContext';
 import { ownsSong, useSongActions } from '../context/SongActionsContext';
 import { stemOf } from '../services/songStems';
+import { queueDjLoad, setDjModeOn, type DjLoad } from '../services/djMode';
+import type { CompareRequest } from './CompareDialog';
 import {
     Clapperboard,
     Edit3,
@@ -32,6 +34,8 @@ import {
     Wand2,
     Piano,
     FileOutput,
+    AudioLines,
+    Disc3,
 } from 'lucide-react';
 import { openExport } from './ExportDialog';
 import { songMenuStrings } from '../i18n/songMenu';
@@ -44,6 +48,7 @@ interface SongDropdownMenuProps {
     onClose: () => void;
     position?: 'left' | 'right' | 'center';
     direction?: 'up' | 'down';
+    playlistId?: string;
     /** Opened by a right click: the menu stands at the pointer, kept inside the window. */
     at?: { x: number; y: number };
 }
@@ -129,6 +134,7 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
     onClose,
     position = 'right',
     direction = 'down',
+    playlistId,
     at,
 }) => {
     const { t, language } = useI18n();
@@ -219,6 +225,12 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
         onClose();
     };
 
+    const unavailable = song.audioUrl ? undefined : t('compareSongGenerating');
+    const loadDj = (deck: DjLoad['deck']) => handleAction(() => {
+        queueDjLoad(song.id, deck);
+        setDjModeOn(true);
+    });
+
     const handleEditAudio = () => {
         if (!song.audioUrl) return;
         const audioUrl = song.audioUrl.startsWith('http')
@@ -292,6 +304,21 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                     onClick={handleDownload}
                 />
             </div>
+
+            <MenuDivider />
+            <MenuItem
+                icon={<AudioLines size={14} />}
+                label={t('compareWith')}
+                disabled={Boolean(unavailable)}
+                hint={unavailable}
+                onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent<CompareRequest>('yue:compare', {
+                    detail: { a: song, playlistId },
+                })))}
+            />
+            <MenuItem icon={<Disc3 size={14} />} label={t('compareDjDeckA')}
+                disabled={Boolean(unavailable)} hint={unavailable} onClick={() => loadDj('A')} />
+            <MenuItem icon={<Disc3 size={14} />} label={t('compareDjDeckB')}
+                disabled={Boolean(unavailable)} hint={unavailable} onClick={() => loadDj('B')} />
 
             <MenuDivider />
             <div role="group" aria-label={t('exportMenu')}>

@@ -19,6 +19,8 @@ import { onPlayHistory } from '../services/playHistory';
 import { downloadSongAudio } from '../services/songDownload';
 import { saveTrackZip } from '../services/trackZip';
 import { nameMatches, searchWords, songMatches } from '../services/songSearch';
+import { SecondaryButton } from './kit/Buttons';
+import type { CompareRequest } from './CompareDialog';
 
 interface SongListProps {
     songs: Song[];
@@ -619,6 +621,17 @@ export const SongList: React.FC<SongListProps> = ({
                                 >
                                     {allSelected ? t('clearAll') : t('selectAll')}
                                 </button>
+                                {selectedSongs.length === 2 && (
+                                    <SecondaryButton
+                                        disabled={selectedSongs.some(song => !song.audioUrl)}
+                                        title={selectedSongs.some(song => !song.audioUrl) ? t('compareSongGenerating') : undefined}
+                                        onClick={() => window.dispatchEvent(new CustomEvent<CompareRequest>('yue:compare', {
+                                            detail: { a: selectedSongs[0], b: selectedSongs[1] },
+                                        }))}
+                                    >
+                                        {t('compareSongs')}
+                                    </SecondaryButton>
+                                )}
                                 {songActions.queue && (
                                     <>
                                         <button

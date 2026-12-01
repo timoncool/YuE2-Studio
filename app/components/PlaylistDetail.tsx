@@ -477,7 +477,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
             <PlaylistMenu kind={playlist.kind} at={menuAt} empty={!playable.length} actions={menuActions} onClose={() => setMenuAt(null)} />
             {songMenu && (
                 <SongActionsProvider value={{ ...actions, reusePrompt: onReuseHere }}>
-                    <SongDropdownMenu song={songMenu.song} isOpen at={songMenu.at} onClose={() => setSongMenu(null)} />
+                    <SongDropdownMenu song={songMenu.song} playlistId={playlist.id} isOpen at={songMenu.at} onClose={() => setSongMenu(null)} />
                 </SongActionsProvider>
             )}
             <PlaylistEditModal playlist={editing} onClose={() => setEditing(null)} onError={onError} />

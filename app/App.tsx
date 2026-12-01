@@ -3,6 +3,7 @@ import React, { Activity, useState, useEffect, useEffectEvent, useRef, useCallba
 import { Sidebar } from './components/Sidebar';
 import { CreatePanel, type CreateRequest } from './components/CreatePanel';
 import { SongList } from './components/SongList';
+import { CompareDialog, type CompareRequest } from './components/CompareDialog';
 import { RightSidebar } from './components/RightSidebar';
 import { Player } from './components/Player';
 import type { LegacySource } from './components/LegacyLibraryPreview';
@@ -457,6 +458,7 @@ function AppContent() {
   const [songForReplay, setSongForReplay] = useState<Song | null>(null);
   const [replayRequestRef, setReplayRequestRef] = useState('');
   const [songToProcess, setSongToProcess] = useState<Song | null>(null);
+  const [comparison, setComparison] = useState<{ request: CompareRequest; sequence: number } | null>(null);
   const [songForVideo, setSongForVideo] = useState<Song | null>(null);
 
   // Settings Modal
@@ -476,6 +478,20 @@ function AppContent() {
   const [reuseData, setReuseData] = useState<{ song: Song, timestamp: number } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pausePlayer = useCallback(() => {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+  useEffect(() => {
+    const openCompare = (event: Event) => {
+      const request = (event as CustomEvent<CompareRequest>).detail;
+      if (!request?.a || request.a.id === request.b?.id) return;
+      pausePlayer();
+      setComparison(previous => ({ request, sequence: (previous?.sequence ?? 0) + 1 }));
+    };
+    window.addEventListener('yue:compare', openCompare);
+    return () => window.removeEventListener('yue:compare', openCompare);
+  }, [pausePlayer]);
   const selectedSongRef = useRef<Song | null>(null);
   const loadedTrackRef = useRef<Pick<Song, 'id' | 'activeVersion'> | null>(null);
   const changePlaybackRate = useCallback((rate: number) => {
@@ -1328,24 +1344,68 @@ function AppContent() {
 
   /// The thumbs-up is shown at once and kept in the library; when the service
   /// refuses it, the mark goes back and the window says why.
-  const toggleLike = (songId: string) => {
-    const liked = !likedSongIds.has(songId);
-    const before = librarySongs.find(song => song.id === songId);
+  const setSongLiked = async (songId: string, liked: boolean) => {
+    const before = librarySongsNow()?.find(song => song.id === songId);
+    if (Boolean(before?.liked) === liked) return;
     const mark = (value: boolean, at: Date | undefined) => updateLibrarySongs(songs => songs.map(song => (
       song.id === songId ? { ...song, liked: value, likedAt: at } : song
     )));
     mark(liked, liked ? new Date() : undefined);
-    setNativeSongLiked(songId, liked)
-      .then(stored => updateLibrarySongs(songs => songs.map(song => (song.id === songId ? stored : song))))
-      .catch((error: unknown) => {
-        // the mark goes back to what it was, the moment of the like with it
-        mark(!liked, before?.likedAt);
-        showToast(error instanceof Error ? error.message : String(error), 'error');
-      });
+    try {
+      const stored = await setNativeSongLiked(songId, liked);
+      updateLibrarySongs(songs => songs.map(song => (song.id === songId ? stored : song)));
+    } catch (error) {
+      mark(!liked, before?.likedAt);
+      throw error;
+    }
+  };
+
+  const toggleLike = (songId: string) => {
+    void setSongLiked(songId, !likedSongIds.has(songId))
+      .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
   };
 
   const handleDeleteSong = (song: Song) => {
     handleDeleteSongs([song]);
+  };
+
+  const moveSongsToTrash = async (songsToDelete: Song[], fromComparison = false) => {
+    const { removed, restore, failed } = await trashNativeSongs(songsToDelete);
+
+    if (removed.size > 0) {
+      updateLibrarySongs(songs => songs.filter(song => !removed.has(song.id)));
+
+      if (selectedSong?.id && removed.has(selectedSong.id)) {
+        setSelectedSong(null);
+      }
+
+      if (currentSong?.id && removed.has(currentSong.id)) {
+        setCurrentSong(null);
+        pausePlayer();
+        if (audioRef.current) {
+          audioRef.current.src = '';
+          loadedTrackRef.current = null;
+        }
+      }
+
+      setPlayQueue(prev => prev.filter(song => !removed.has(song.id)));
+    }
+
+    // what went to the bin comes back from the message, with its stems
+    const undo = restore.length > 0 ? {
+      label: t('undo'),
+      onClick: () => {
+        void Promise.all(restore.map(id => restoreTrashedSong(id)))
+          .then(() => { libraryChanged(); showToast(t('songsRestored')); })
+          .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
+      },
+    } : undefined;
+    if (failed.length > 0) {
+      if (fromComparison) throw new Error(t('compareSaveError'));
+      showToast(t('songsDeletedPartial').replace('{succeeded}', String(songsToDelete.length - failed.length)).replace('{total}', String(songsToDelete.length)), 'error', undo);
+    } else {
+      showToast(t(songsToDelete.length === 1 ? 'songDeleted' : 'songsDeletedSuccess'), 'success', undo);
+    }
   };
 
   const handleDeleteSongs = (songsToDelete: Song[]) => {
@@ -1365,45 +1425,7 @@ function AppContent() {
       message,
       onConfirm: async () => {
         setConfirmDialog(null);
-
-        const { removed, restore, failed } = await trashNativeSongs(songsToDelete);
-
-        if (removed.size > 0) {
-          updateLibrarySongs(songs => songs.filter(song => !removed.has(song.id)));
-
-          if (selectedSong?.id && removed.has(selectedSong.id)) {
-            setSelectedSong(null);
-          }
-
-          if (currentSong?.id && removed.has(currentSong.id)) {
-            setCurrentSong(null);
-            setIsPlaying(false);
-            if (audioRef.current) {
-              audioRef.current.pause();
-              audioRef.current.src = '';
-              loadedTrackRef.current = null;
-            }
-          }
-
-          setPlayQueue(prev => prev.filter(song => !removed.has(song.id)));
-        }
-
-        // what went to the bin comes back from the message, with its stems
-        const undo = restore.length > 0 ? {
-          label: t('undo'),
-          onClick: () => {
-            void Promise.all(restore.map(id => restoreTrashedSong(id)))
-              .then(() => { libraryChanged(); showToast(t('songsRestored')); })
-              .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
-          },
-        } : undefined;
-        if (failed.length > 0) {
-          showToast(t('songsDeletedPartial').replace('{succeeded}', String(songsToDelete.length - failed.length)).replace('{total}', String(songsToDelete.length)), 'error', undo);
-        } else if (isSingle) {
-          showToast(t('songDeleted'), 'success', undo);
-        } else {
-          showToast(t('songsDeletedSuccess'), 'success', undo);
-        }
+        await moveSongsToTrash(songsToDelete);
       },
     });
   };
@@ -1974,7 +1996,7 @@ function AppContent() {
         library={librarySongs}
         playlists={playlists}
         sourcePlaylistId={queuePlaylistId}
-        onPause={() => setIsPlaying(false)}
+        onPause={pausePlayer}
         onLeaveWinamp={(exit) => {
           setVolume(exit.volume);
           setIsShuffle(exit.shuffle);
@@ -2046,6 +2068,12 @@ function AppContent() {
         song={songForVideo}
         onClose={() => setSongForVideo(null)}
       />
+      {comparison && (
+        <CompareDialog key={comparison.sequence} request={comparison.request} songs={librarySongs} playlists={playlists}
+          onLike={id => setSongLiked(id, true)} onTrash={song => moveSongsToTrash([song], true)}
+          onOpenLibrary={song => { handleOpenLibraryTake(song); setLibraryReveal({ songId: song.id }); }}
+          onClose={() => setComparison(current => current === comparison ? null : current)} />
+      )}
       {songToProcess && (
         <ProcessingModal
           song={songToProcess}
