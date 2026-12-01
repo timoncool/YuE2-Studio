@@ -195,20 +195,20 @@ impl Library {
  }
  /// Puts a song in the bin with the songs made from it (`with` names the song
  /// whose deletion took them), or takes it out; the bin keeps it from every list.
- pub fn set_song_trashed(&self,id:&str,trashed:bool,with:Option<&str>)->Result<Option<Song>>{
-  let Some(mut song)=self.get_song(id)? else{return Ok(None)};
-  let mut metadata=match song.metadata.take(){serde_json::Value::Object(map)=>map,_=>serde_json::Map::new()};
-  if trashed{
-   metadata.insert("deleted_at".into(),serde_json::Value::String(now()));
-   if let Some(with)=with{metadata.insert("deleted_with".into(),serde_json::Value::String(with.to_string()));}
-  }else{
-   metadata.remove("deleted_at");
-   metadata.remove("deleted_with");
-  }
-  song.metadata=serde_json::Value::Object(metadata);
-  self.save_song(&song)?;
-  crate::mcp::announce("library");
-  Ok(Some(song))
+ pub fn set_song_trashed(&self, id: &str, trashed: bool, with: Option<&str>) -> Result<Option<Song>> {
+    self.edit_song(id, |song| {
+        let metadata = song_metadata_object(song);
+        if trashed {
+            metadata.insert("deleted_at".into(), Value::String(now()));
+            if let Some(with) = with {
+                metadata.insert("deleted_with".into(), Value::String(with.to_owned()));
+            }
+        } else {
+            metadata.remove("deleted_at");
+            metadata.remove("deleted_with");
+        }
+        Ok(())
+    })
  }
  fn all_songs(&self)->Result<Vec<Song>>{Self::read_songs(&self.connection.lock().unwrap())}
  pub(crate) fn purge_trashed_group(&self, id: &str, recycle_files: impl FnOnce(&[Song], &[Song]) -> Result<()>) -> Result<()> {
@@ -311,24 +311,34 @@ impl Library {
  /// Every imported MP3 is measured from its own headers and frames; only a stored length that
  /// disagrees with that by half a second or more is rewritten.
  pub fn remeasure_imported_mp3s(&self)->Result<usize>{
-  let rows:Vec<(String,String,String)>={
+  let rows:Vec<(String,String)>={
    let connection=self.connection.lock().unwrap();
-   let mut statement=connection.prepare("SELECT id,audio_path,metadata_json FROM songs WHERE source='audio_import' AND lower(audio_path) LIKE '%.mp3'")?;
-   let rows=statement.query_map([],|row|Ok((row.get(0)?,row.get(1)?,row.get(2)?)))?.collect::<rusqlite::Result<_>>()?;
+   let mut statement=connection.prepare("SELECT id,audio_path FROM songs WHERE source='audio_import' AND lower(audio_path) LIKE '%.mp3'")?;
+   let rows=statement.query_map([],|row|Ok((row.get(0)?,row.get(1)?)))?.collect::<rusqlite::Result<_>>()?;
    rows
   };
   let mut fixed=0;
-  for (id,path,metadata) in rows{
+  for (id,path) in rows{
    use lofty::file::AudioFile;
    // a missing or unreadable file has no length to measure
    let Some(file)=lofty::probe::Probe::open(&path).ok().and_then(|probe|probe.guess_file_type().ok()).and_then(|probe|probe.read().ok()) else {continue};
    let seconds=file.properties().duration().as_secs_f64();
    if seconds<=0.0{continue}
-   let mut value:serde_json::Value=serde_json::from_str(&metadata).with_context(||format!("metadata of song {id}"))?;
-   if value.get("duration_seconds").and_then(serde_json::Value::as_f64).is_some_and(|stored|(stored-seconds).abs()<0.5){continue}
-   value["duration_seconds"]=serde_json::json!(seconds);
-   self.connection.lock().unwrap().execute("UPDATE songs SET metadata_json=?1 WHERE id=?2",params![value.to_string(),id])?;
-   fixed+=1;
+   let mut connection = self.connection.lock().unwrap();
+   let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+   let metadata: Option<String> = tx.query_row(
+       "SELECT metadata_json FROM songs WHERE id=? AND audio_path=? AND source='audio_import'",
+       params![id, path], |row| row.get(0),
+   ).optional()?;
+   let Some(metadata) = metadata else { continue };
+   let mut value: Value = serde_json::from_str(&metadata).with_context(|| format!("metadata of song {id}"))?;
+   if value.get("duration_seconds").and_then(Value::as_f64).is_some_and(|stored| (stored - seconds).abs() < 0.5) {
+       continue;
+   }
+   value["duration_seconds"] = Value::from(seconds);
+   tx.execute("UPDATE songs SET metadata_json=? WHERE id=?", params![value.to_string(), id])?;
+   tx.commit()?;
+   fixed += 1;
   }
   Ok(fixed)
  }
@@ -482,14 +492,17 @@ impl Library {
  /// Stores karaoke timings with the track. They live in the metadata rather
  /// than a column of their own so an existing library needs no migration, and
  /// a track without them is simply a track nobody has timed yet.
- pub fn set_song_lrc(&self,id:&str,lrc:&str)->Result<Option<Song>>{
-  let Some(mut song)=self.get_song(id)? else{return Ok(None)};
-  let mut metadata=match song.metadata.take(){serde_json::Value::Object(map)=>map,_=>serde_json::Map::new()};
-  if lrc.trim().is_empty(){metadata.remove("lrc");}else{metadata.insert("lrc".into(),serde_json::Value::String(lrc.to_owned()));}
-  song.metadata=serde_json::Value::Object(metadata);
-  song.updated_at=now();
-  self.save_song(&song)?;
-  Ok(Some(song))
+ pub fn set_song_lrc(&self, id: &str, lrc: &str) -> Result<Option<Song>> {
+    self.edit_song(id, |song| {
+        let metadata = song_metadata_object(song);
+        if lrc.trim().is_empty() {
+            metadata.remove("lrc");
+        } else {
+            metadata.insert("lrc".into(), Value::String(lrc.to_owned()));
+        }
+        song.updated_at = now();
+        Ok(())
+    })
  }
 
  pub fn set_song_liked(&self, id: &str, liked: bool) -> Result<Option<Song>> {
@@ -497,6 +510,9 @@ impl Library {
  }
 
  pub fn set_song_liked_at(&self, id: &str, liked: bool, liked_at: Option<&str>) -> Result<Option<Song>> {
+    if let Some(liked_at) = liked_at {
+        liked_at.parse::<u64>().context("liked_at must be Unix epoch seconds")?;
+    }
     self.edit_song_reaction(id, |metadata| {
         if liked {
             mark_song_liked(metadata, liked_at);
@@ -543,15 +559,17 @@ impl Library {
     Ok(Some(song))
  }
  /// The person's own note on a song, kept with it; an empty one is taken away.
- pub fn set_song_note(&self,id:&str,note:&str)->Result<Option<Song>>{
-  let Some(mut song)=self.get_song(id)? else{return Ok(None)};
-  let mut metadata=match song.metadata.take(){serde_json::Value::Object(map)=>map,_=>serde_json::Map::new()};
-  let note=note.trim();
-  if note.is_empty(){metadata.remove("note");}else{metadata.insert("note".into(),serde_json::Value::String(note.to_string()));}
-  song.metadata=serde_json::Value::Object(metadata);
-  // a note is not an edit of the track: updated_at, which its audio address follows, stays
-  self.save_song(&song)?;
-  Ok(Some(song))
+ pub fn set_song_note(&self, id: &str, note: &str) -> Result<Option<Song>> {
+    self.edit_song(id, |song| {
+        let metadata = song_metadata_object(song);
+        let note = note.trim();
+        if note.is_empty() {
+            metadata.remove("note");
+        } else {
+            metadata.insert("note".into(), Value::String(note.to_owned()));
+        }
+        Ok(())
+    })
  }
  /// The liked songs, the latest like first.
  pub fn liked_songs(&self)->Result<Vec<Song>>{
@@ -564,38 +582,41 @@ impl Library {
  /// it the one that plays. The original's file is remembered on the first
  /// version, so a track can always go back to what it was generated as. Kept in
  /// the metadata, like the karaoke timings, so no migration is needed.
- pub fn select_song_version(&self,id:&str,version:&str)->Result<Option<Song>>{
-  let Some(mut song)=self.get_song(id)? else{return Ok(None)};
-  let original=song.metadata.get("original_audio_path").and_then(|v|v.as_str()).map(str::to_owned);
-  let audio=if version=="original"{
-   let original=original.context("this track has no other version")?;
-   self.resolve_media(&original).context("the original's file is missing")?.to_string_lossy().into_owned()
-  }else{
-   let file = Self::audio_version_file(&song, version).context("no such version")?;
-   self.media_file(file).context("the version's file is missing")?.to_string_lossy().into_owned()
-  };
-  if let Some(fields)=song.metadata.as_object_mut(){fields.insert("active_version".into(),serde_json::Value::String(version.to_owned()));}
-  song.audio_path=Some(audio);
-  song.updated_at=now();
-  self.save_song(&song)?;
-  Ok(Some(song))
+ pub fn select_song_version(&self, id: &str, version: &str) -> Result<Option<Song>> {
+    self.edit_song(id, |song| self.apply_song_version(song, version))
+ }
+
+ fn apply_song_version(&self, song: &mut Song, version: &str) -> Result<()> {
+    let audio = if version == "original" {
+        let original = song.metadata.get("original_audio_path").and_then(Value::as_str)
+            .context("this track has no other version")?;
+        self.resolve_media(original).context("the original's file is missing")?
+    } else {
+        let file = Self::audio_version_file(song, version).context("no such version")?;
+        self.media_file(file).context("the version's file is missing")?
+    };
+    song_metadata_object(song).insert("active_version".into(), Value::String(version.to_owned()));
+    song.audio_path = Some(audio.to_string_lossy().into_owned());
+    song.updated_at = now();
+    Ok(())
  }
  /// Forgets a version; when it was playing, the original plays again.
  /// Returns the file to remove.
- pub fn remove_song_version(&self,id:&str,version:&str)->Result<Option<(Song,Option<PathBuf>)>>{
-  let Some(song)=self.get_song(id)? else{return Ok(None)};
-  let active=song.metadata.get("active_version").and_then(|v|v.as_str())==Some(version);
-  let mut song=if active{self.select_song_version(id,"original")?.context("the track went away")?}else{song};
-  let mut file=None;
-  if let Some(list)=song.metadata.get_mut("audio_versions").and_then(|v|v.as_array_mut()){
-   if let Some(index)=list.iter().position(|v|v.get("id").and_then(|x|x.as_str())==Some(version)){
-    file=list[index].get("file").and_then(|v|v.as_str()).and_then(|name|self.media_file(name));
-    list.remove(index);
-   }
-  }
-  song.updated_at=now();
-  self.save_song(&song)?;
-  Ok(Some((song,file)))
+ pub fn remove_song_version(&self, id: &str, version: &str) -> Result<Option<(Song, Option<PathBuf>)>> {
+    let mut file = None;
+    let song = self.edit_song(id, |song| {
+        if song.metadata.get("active_version").and_then(Value::as_str) == Some(version) {
+            self.apply_song_version(song, "original")?;
+        }
+        if let Some(list) = song.metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
+            if let Some(index) = list.iter().position(|entry| entry.get("id").and_then(Value::as_str) == Some(version)) {
+                file = list.remove(index).get("file").and_then(Value::as_str).and_then(|name| self.media_file(name));
+            }
+        }
+        song.updated_at = now();
+        Ok(())
+    })?;
+    Ok(song.map(|song| (song, file)))
  }
  pub fn rename_song(&self, id: &str, title: &str) -> Result<Option<Song>> {
      let connection = self.connection.lock().unwrap();
@@ -607,27 +628,34 @@ impl Library {
      ).optional()?)
  }
  pub fn update_song(&self, id: &str, input: SongInput) -> Result<Option<Song>> {
+    self.edit_song(id, |song| {
+        song.title = input.title;
+        if input.audio_path.is_some() {
+            song.audio_path = input.audio_path;
+        }
+        song.caption = input.caption;
+        song.lyrics = input.lyrics;
+        song.metadata = merged_metadata(&song.metadata, input.metadata);
+        song.generation_settings = input.generation_settings;
+        song.engine_id = input.engine_id;
+        song.profile_id = input.profile_id;
+        if input.replay_request.is_some() {
+            song.replay_request = input.replay_request;
+        }
+        if input.audio_codes.is_some() {
+            song.audio_codes = input.audio_codes;
+        }
+        song.source = input.source;
+        song.updated_at = now();
+        Ok(())
+    })
+ }
+
+ fn edit_song(&self, id: &str, edit: impl FnOnce(&mut Song) -> Result<()>) -> Result<Option<Song>> {
     let mut connection = self.connection.lock().unwrap();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(mut song) = Self::read_song(&tx, id)? else { return Ok(None) };
-    song.title = input.title;
-    if input.audio_path.is_some() {
-        song.audio_path = input.audio_path;
-    }
-    song.caption = input.caption;
-    song.lyrics = input.lyrics;
-    song.metadata = merged_metadata(&song.metadata, input.metadata);
-    song.generation_settings = input.generation_settings;
-    song.engine_id = input.engine_id;
-    song.profile_id = input.profile_id;
-    if input.replay_request.is_some() {
-        song.replay_request = input.replay_request;
-    }
-    if input.audio_codes.is_some() {
-        song.audio_codes = input.audio_codes;
-    }
-    song.source = input.source;
-    song.updated_at = now();
+    edit(&mut song)?;
     Self::write_song(&tx, &song)?;
     tx.commit()?;
     drop(connection);
@@ -782,6 +810,13 @@ impl Library {
   Ok(gone)
  }
 }
+fn song_metadata_object(song: &mut Song) -> &mut Map<String, Value> {
+    if !song.metadata.is_object() {
+        song.metadata = Value::Object(Map::new());
+    }
+    song.metadata.as_object_mut().unwrap()
+}
+
 fn mark_song_liked(metadata: &mut Map<String, Value>, liked_at: Option<&str>) {
     if metadata.get("liked").and_then(Value::as_bool) != Some(true) {
         metadata.insert("liked".into(), Value::Bool(true));
@@ -1029,6 +1064,50 @@ mod edit_tests {
     }
 
     #[test]
+    fn library_note_and_karaoke_keep_a_rating_committed_by_another_writer() {
+        thread_local! {
+            static PENDING_RATING: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("library.sqlite");
+        let db = Library::open_at(path.clone(), root.path().join("media")).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Track", "engine_id": "manual", "metadata": { "liked": true, "liked_at": "100" }
+        })).unwrap()).unwrap();
+        let mut connection = db.connection.lock().unwrap();
+        connection.pragma_update(None, "journal_mode", "WAL").unwrap();
+        // Commit the other writer exactly when the edit first needs the write lock.
+        connection.busy_handler(Some(|_| PENDING_RATING.with(|pending| {
+            pending.borrow_mut().take().is_some_and(|connection| connection.execute_batch("COMMIT").is_ok())
+        }))).unwrap();
+        drop(connection);
+
+        let commit_rating_on_write = |rating: u8| {
+            let connection = Connection::open(&path).unwrap();
+            connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+            connection.execute(
+                "UPDATE songs SET metadata_json=json_set(metadata_json,'$.rating',?) WHERE id=?",
+                params![rating, song.id],
+            ).unwrap();
+            PENDING_RATING.with(|pending| assert!(pending.replace(Some(connection)).is_none()));
+        };
+
+        commit_rating_on_write(4);
+        let edited = db.set_song_note(&song.id, "A note").unwrap().unwrap();
+        assert_eq!(edited.metadata["rating"], 4);
+        assert_eq!(edited.metadata["note"], "A note");
+
+        commit_rating_on_write(5);
+        db.set_song_lrc(&song.id, "[00:01.00] One").unwrap();
+        let stored = db.get_song(&song.id).unwrap().unwrap();
+        assert_eq!(stored.metadata["rating"], 5);
+        assert_eq!(stored.metadata["liked_at"], "100");
+        assert_eq!(stored.metadata["note"], "A note");
+        assert_eq!(stored.metadata["lrc"], "[00:01.00] One");
+    }
+
+    #[test]
     fn library_restores_a_missing_minimax_profile_only_for_matching_weights() {
         let root = tempfile::tempdir().unwrap();
         let db = Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
@@ -1155,6 +1234,11 @@ mod edit_tests {
         assert_eq!(unliked.metadata, song.metadata);
         assert_eq!(unliked.updated_at, song.updated_at);
 
+        for invalid in ["2026-12-01T00:00:00Z", "-1", "18446744073709551616"] {
+            let error = db.set_song_liked_at(id, true, Some(invalid)).unwrap_err();
+            assert_eq!(error.to_string(), "liked_at must be Unix epoch seconds");
+        }
+        assert_eq!(db.get_song(id).unwrap().unwrap().metadata, unliked.metadata);
         let restored = db.set_song_liked_at(id, true, Some("100")).unwrap().unwrap();
         assert_eq!(restored.metadata["liked"], true);
         assert_eq!(restored.metadata["liked_at"], "100");
