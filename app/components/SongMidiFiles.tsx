@@ -1,23 +1,24 @@
 import React, { useEffect, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Music2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
 import { saveFile } from '../services/saveFile';
 
-interface ScoreFile { part: string; notes: number; chords: number; file_name: string }
+interface ScoreFile { part: string; notes: number; chords: number }
 interface Listing {
   score: { bpm: number; meter: string; key: string; files: ScoreFile[] } | { error: string } | null;
-  own: { origin: 'transcribed' | 'edited'; file_name: string } | null;
+  own: { origin: 'transcribed' | 'edited' } | null;
 }
+
+const safeFileComponent = (text: string) => text.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim();
 
 /**
  * A song's MIDI, each file named for where its notes come from: the score the
  * song was generated with, or the track's own MIDI (heard in the audio, or
  * edited). A song made without a score has no score MIDI.
  */
-export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
+export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({ songId, songTitle }) => {
   const { t } = useI18n();
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<Failure | null>(null);
@@ -33,7 +34,12 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
     return () => { current = false; };
   }, [songId]);
 
-  const save = (part: string, name: string) => void saveFile(name, { url: `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}` });
+  const save = (part: string, label: string) => {
+    const title = safeFileComponent(songTitle) || safeFileComponent(t('untitled'));
+    const partName = safeFileComponent(label);
+    const name = t('exportMidiFileName').replace(/\{title\}|\{part\}/g, token => token === '{title}' ? title : partName);
+    void saveFile(name, { url: `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}` });
+  };
   const counted = (file: ScoreFile) => [
     file.notes ? t('exportMidiNotes').replace('{n}', String(file.notes)) : '',
     file.chords ? t('exportMidiChords').replace('{n}', String(file.chords)) : '',
@@ -48,7 +54,9 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   );
 
   const score = listing?.score && 'files' in listing.score ? listing.score : null;
-  const unread = listing?.score && 'error' in listing.score ? listing.score.error : null;
+  const badScore = listing?.score && 'error' in listing.score ? listing.score : null;
+  const ownEdited = listing?.own?.origin === 'edited';
+  const ownLabel = t(ownEdited ? 'exportMidiOwnEdited' : 'exportMidiOwnHeard');
   return (
     <section className="mt-5 border-t border-zinc-200 pt-4 text-xs dark:border-white/10" data-testid="song-midi">
       <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900 dark:text-white"><Music2 size={14} />MIDI</h3>
@@ -60,16 +68,23 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
               <p className="mt-1.5 leading-5 text-zinc-500">
                 {t('exportMidiFromScore').replace('{bpm}', String(score.bpm)).replace('{meter}', score.meter).replace('{key}', score.key)}
               </p>
-              <ul className="mt-1">{score.files.map(file => row(file.part, t(`exportMidiPart_${file.part}` as TranslationKey), counted(file), () => save(file.part, file.file_name)))}</ul>
+              <ul className="mt-1">
+                {score.files.map(file => {
+                  const { part } = file;
+                  const label = t(part === 'score' || part === 'lead' || part === 'voice' || part === 'chords'
+                    ? `exportMidiPart_${part}` : 'exportMidiPart_unknown');
+                  return row(part, label, counted(file), () => save(part, label));
+                })}
+              </ul>
             </>
+          ) : badScore ? (
+            <div className="mt-2"><ErrorNote compact text={t('exportMidiBadScore')} detail={badScore.error} /></div>
           ) : (
-            <p className="mt-1.5 leading-5 text-zinc-500">{unread ? t('exportMidiBadScore').replace('{error}', unread) : t('exportMidiNoScore')}</p>
+            <p className="mt-1.5 leading-5 text-zinc-500">{t('exportMidiNoScore')}</p>
           )}
           {listing.own ? (
             <ul className="mt-2 border-t border-zinc-100 pt-2 dark:border-white/5">
-              {row('own', t(listing.own.origin === 'edited' ? 'exportMidiOwnEdited' : 'exportMidiOwnHeard'),
-                listing.own.origin === 'edited' ? '' : t('exportMidiOwnHeardHint'),
-                () => save('own', listing.own!.file_name))}
+              {row('own', ownLabel, ownEdited ? '' : t('exportMidiOwnHeardHint'), () => save('own', ownLabel))}
             </ul>
           ) : (
             <p className="mt-2 leading-5 text-zinc-500">{t('exportMidiNoOwn')}</p>
