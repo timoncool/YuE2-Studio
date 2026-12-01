@@ -133,6 +133,9 @@ const errorMessage = async (response: Response) => {
 /** devicePicker false: downloaded and run here, on whatever the machine has - nothing to choose. */
 type EngineChoice = { id: string; label: string; device?: boolean; byAddress?: boolean; devicePicker?: boolean };
 
+const assistantProviderChoice = { current: 0 };
+let assistantProviderWrite = Promise.resolve<Response | undefined>(undefined);
+
 /**
  * One optional capability.
  *
@@ -207,11 +210,11 @@ export const OptionalGroup: React.FC<{
   // The saved choice is read once: every later status is about downloads, and
   // taking its provider again undid a choice the user had just made.
   const choiceRead = useRef(false);
-  const providerChoice = useRef(0);
-  const providerWrite = useRef<Promise<Response | undefined>>(Promise.resolve(undefined));
+  const groupProviderChoice = useRef(0);
   const modelRead = useRef(false);
   const statusGeneration = useRef(0);
   const assistant = settingsUrl?.endsWith('/assistant/status');
+  const providerChoice = assistant ? assistantProviderChoice : groupProviderChoice;
   // the engines by their ids: a list made anew by the page with the same engines does not start the reads again
   const cancelDownload = async () => {
     if (!cancelUrl) return;
@@ -264,12 +267,6 @@ export const OptionalGroup: React.FC<{
     if (!settingsUrl) return;
     const write = async () => {
       if (choice !== providerChoice.current) return;
-      if (engines?.find((option) => option.id === next.engine)?.byAddress) {
-        const response = await fetch(settingsUrl, { headers: SELF_READ });
-        if (!response.ok) throw new Error(await errorMessage(response));
-        const { local_base_url }: { local_base_url?: string | null } = await response.json();
-        if (choice !== providerChoice.current || !local_base_url?.trim()) return;
-      }
       return fetch(settingsUrl, {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
@@ -283,8 +280,14 @@ export const OptionalGroup: React.FC<{
       });
     };
     try {
-      const pending = assistant ? providerWrite.current.then(write, write) : write();
-      if (assistant) providerWrite.current = pending;
+      if (engines?.find((option) => option.id === next.engine)?.byAddress) {
+        const response = await fetch(settingsUrl, { headers: SELF_READ });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const { local_base_url }: { local_base_url?: string | null } = await response.json();
+        if (choice !== providerChoice.current || !local_base_url?.trim()) return;
+      }
+      const pending = assistant ? assistantProviderWrite.then(write, write) : write();
+      if (assistant) assistantProviderWrite = pending;
       const response = await pending;
       if (!response) return;
       const failure = response.ok ? null : await errorMessage(response);
@@ -304,13 +307,18 @@ export const OptionalGroup: React.FC<{
   }, [load, libraryRevision]);
 
   useEffect(() => {
-    const reload = () => {
+    const reload = async () => {
       const generation = ++statusGeneration.current;
-      void load().catch(reason => {
-        if (generation !== statusGeneration.current) return;
-        const detail = reason instanceof Error ? reason.message : String(reason);
-        setFailedNote(current => current ?? { key: 'componentStatus', detail });
-      });
+      try {
+        await load();
+        return generation === statusGeneration.current;
+      } catch (reason) {
+        if (generation === statusGeneration.current) {
+          const detail = reason instanceof Error ? reason.message : String(reason);
+          setFailedNote(current => current ?? { key: 'componentStatus', detail });
+        }
+        return false;
+      }
     };
     if (engine === 'open_router') {
       window.addEventListener('yue:settings-changed', reload);
@@ -320,13 +328,22 @@ export const OptionalGroup: React.FC<{
     const queryKey = ['assistant-status'] as const;
     type LocalSettings = { provider?: string; local_base_url?: string | null; local_model?: string | null };
     let saved = queryClient.getQueryData<LocalSettings>(queryKey);
+    let pending: { settings: LocalSettings } | undefined;
     return queryClient.getQueryCache().subscribe(event => {
       if (event.type !== 'updated' || event.action.type !== 'success' || event.query.queryKey[0] !== queryKey[0]) return;
       const next = queryClient.getQueryData<LocalSettings>(queryKey);
-      const changed = next?.provider === 'local'
-        && (next.local_base_url !== saved?.local_base_url || next.local_model !== saved?.local_model);
-      saved = next;
-      if (changed) reload();
+      const previous = pending?.settings ?? saved;
+      if (next?.provider !== 'local' ||
+        (next.local_base_url === previous?.local_base_url && next.local_model === previous?.local_model)) return;
+      const refresh = { settings: next };
+      pending = refresh;
+      void reload().then(loaded => {
+        if (pending !== refresh) return;
+        pending = undefined;
+        if (!loaded) return;
+        saved = next;
+        setFailedNote(current => current?.key === 'componentStatus' ? null : current);
+      });
     });
   }, [assistant, engine, load]);
 

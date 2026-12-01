@@ -1017,6 +1017,59 @@ describe('optional capability reads', () => {
     expect(host.querySelector('button')!.textContent).not.toContain('notInstalledSuffix');
   });
 
+  it('saves a newer provider without waiting for the superseded Local address lookup', async () => {
+    const addressLookup = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'managed';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return addressLookup.promise;
+        provider = JSON.parse(init.body as string).provider;
+        writes.push(provider);
+      }
+      return response({ provider, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    await mountAssistantGroup();
+
+    await chooseProvider('Local');
+    await chooseProvider('OpenRouter');
+    const writesBeforeLookup = [...writes];
+    await act(async () => addressLookup.resolve(response({ local_base_url: 'http://localhost:1234/v1' })));
+
+    expect(writesBeforeLookup).toEqual(['open_router']);
+    expect(writes).toEqual(['open_router']);
+  });
+
+  it('keeps provider saves ordered and skips superseded choices across remounts', async () => {
+    const localWrite = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'open_router';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return response({ local_base_url: 'http://localhost:1234/v1' });
+        const { provider: selected } = JSON.parse(init.body as string);
+        writes.push(selected);
+        if (selected === 'local') await localWrite.promise;
+        provider = selected;
+      }
+      return response({ provider, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    await mountAssistantGroup();
+    await chooseProvider('Local');
+    await chooseProvider('Managed');
+
+    await act(async () => root.unmount());
+    host.remove();
+    await mountAssistantGroup();
+    await chooseProvider('OpenRouter');
+    const writesBeforeRelease = [...writes];
+    await act(async () => localWrite.resolve(response({})));
+
+    expect(provider).toBe('open_router');
+    expect(writesBeforeRelease).toEqual(['local']);
+    expect(writes).toEqual(['local', 'open_router']);
+  });
+
   it('refreshes the Models card after a discovered Local model is saved', async () => {
     vi.useFakeTimers();
     const { AssistantExtras } = await vi.importActual<typeof import('./AssistantSettings')>('./AssistantSettings');
@@ -1058,6 +1111,39 @@ describe('optional capability reads', () => {
       expect(settings.local_model).toBe(model);
       expect(badge()).not.toContain('notInstalledSuffix');
       expect(badge()).toContain('installed');
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it('retries Local readiness on the next status poll after a runtime read fails', async () => {
+    const queryKey = ['assistant-status'];
+    const settings = { provider: 'local', local_base_url: 'http://localhost:1234/v1', local_model: null };
+    const savedSettings = { ...settings, local_model: 'server-model' };
+    let ready = false;
+    let runtimeUnavailable = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url !== assistantRuntimeUrl) return response({});
+      if (runtimeUnavailable) return response({ error: 'Runtime status unavailable' }, 503);
+      return response({ provider: 'local', set: { ready }, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    const badge = () => host.querySelector('button')!.textContent;
+    queryClient.setQueryData(queryKey, settings);
+    try {
+      await mountAssistantGroup();
+      expect(badge()).toContain('notInstalledSuffix');
+
+      ready = true;
+      runtimeUnavailable = true;
+      await act(async () => { queryClient.setQueryData(queryKey, savedSettings); });
+      expect(badge()).toContain('notInstalledSuffix');
+      expect(host.textContent).toContain('Could not check the component');
+
+      runtimeUnavailable = false;
+      await act(async () => { queryClient.setQueryData(queryKey, savedSettings); });
+      expect(badge()).toContain('installed');
+      expect(badge()).not.toContain('notInstalledSuffix');
+      expect(host.textContent).not.toContain('Could not check the component');
     } finally {
       queryClient.clear();
     }
