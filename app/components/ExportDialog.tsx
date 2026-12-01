@@ -299,7 +299,7 @@ export const ExportDialog: React.FC = () => {
           )}
         </div>
 
-        <SongMidiFiles key={song.id} songId={song.id} songTitle={song.title} />
+        <SongMidiFiles key={song.id} songId={song.id} />
         <AbletonProject songId={song.id} />
       </div>
     </div>,

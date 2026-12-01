@@ -14,14 +14,14 @@ interface Listing {
 
 const safeFileComponent = (text: string) => text.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim();
 const WINDOWS_FILENAME_LIMIT = 255;
-const BROWSER_FILENAME_BYTE_LIMIT = 255;
+const UTF8_FILENAME_LIMIT = 255;
 
 /**
  * A song's MIDI, each file named for where its notes come from: the score the
  * song was generated with, or the track's own MIDI (heard in the audio, or
  * edited). A song made without a score has no score MIDI.
  */
-export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({ songId, songTitle }) => {
+export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   const { t } = useI18n();
   const [listing, setListing] = useState<Listing | null>(null);
   const [error, setError] = useState<Failure | null>(null);
@@ -38,24 +38,30 @@ export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({
   }, [songId]);
 
   const save = async (part: string, label: string, source: 'score' | 'own') => {
-    const title = safeFileComponent(songTitle) || safeFileComponent(t('untitled'));
-    const partName = safeFileComponent(label);
-    const template = t(source === 'score' ? 'exportMidiScoreFileName' : 'exportMidiFileName');
-    const formatName = (fileTitle: string) => template.replace(/\{title\}|\{part\}/g, token => token === '{title}' ? fileTitle : partName);
-    const desktop = isDesktop();
-    const fixedName = formatName('');
-    let titleLimit = WINDOWS_FILENAME_LIMIT - fixedName.length;
-    if (!desktop) {
-      const encoder = new TextEncoder();
-      const availableBytes = BROWSER_FILENAME_BYTE_LIMIT - encoder.encode(fixedName).length;
-      titleLimit = encoder.encodeInto(title, new Uint8Array(availableBytes)).read;
-    }
-    const shortenedTitle = title.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
-    const name = formatName(shortenedTitle);
-    const url = `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}`;
-
     setError(null);
     try {
+      const songUrl = `/v1/library/songs/${encodeURIComponent(songId)}`;
+      const songResponse = await fetch(apiUrl(songUrl), { cache: 'no-store' });
+      if (!songResponse.ok) throw new Error(`HTTP ${songResponse.status}`);
+      const song = await songResponse.json();
+      if (typeof song?.title !== 'string') throw new Error('The library did not return a song title.');
+
+      const title = safeFileComponent(song.title) || safeFileComponent(t('untitled'));
+      const partName = safeFileComponent(label);
+      const template = t(source === 'score' ? 'exportMidiScoreFileName' : 'exportMidiFileName');
+      const formatName = (fileTitle: string) => template.replace(/\{title\}|\{part\}/g, token => token === '{title}' ? fileTitle : partName);
+      const desktop = isDesktop();
+      const fixedName = formatName('');
+      let titleLimit = WINDOWS_FILENAME_LIMIT - fixedName.length;
+      if (!desktop || !navigator.platform.startsWith('Win')) {
+        const encoder = new TextEncoder();
+        const availableBytes = UTF8_FILENAME_LIMIT - encoder.encode(fixedName).length;
+        titleLimit = encoder.encodeInto(title, new Uint8Array(availableBytes)).read;
+      }
+      const shortenedTitle = title.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
+      const name = formatName(shortenedTitle);
+      const url = `${songUrl}/midi/parts/${part}`;
+
       if (desktop) {
         await saveFile(name, { url });
         return;
