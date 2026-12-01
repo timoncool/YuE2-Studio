@@ -136,7 +136,7 @@ use anyhow::Context;
 use futures_util::StreamExt;
 
 use axum::{
-    extract::{DefaultBodyLimit, Multipart, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State},
     body::Body,
     http::{header, StatusCode},
     response::{
@@ -1967,7 +1967,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/separation/settings", get(read_separation_settings).put(write_separation_settings))
         .route("/v1/tools/devices", get(read_tool_devices))
         .route("/v1/mic", get(mic_state))
-        .route("/v1/mic/start", post(mic_start))
+        .route("/v1/mic/start", post(mic_start).layer(axum::middleware::from_fn(require_host_mic_start)))
         .route("/v1/mic/stop", post(mic_stop))
         .route("/v1/tools/devices/{tool}", axum::routing::put(write_tool_device))
         .route("/v1/separation/install", post(install_separation_model))
@@ -4949,15 +4949,24 @@ async fn restore_download(state: &AppState) -> Option<downloads::DownloadProgres
 }
 
 /// The microphones, the level the recording hears, how long it has run and whether it reached its limit.
-async fn mic_state() -> Json<Value> {
-    let devices = tokio::task::spawn_blocking(mic::input_devices).await.unwrap_or_default();
-    Json(serde_json::json!({
-        "devices": devices,
-        "recording": mic::in_use().is_some(),
-        "seconds": mic::in_use().map(|since| since.as_secs_f64()),
-        "level": mic::level(),
-        "full": mic::full(),
-    }))
+async fn mic_state() -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    tokio::task::spawn_blocking(|| {
+        let devices = mic::input_devices();
+        let status = mic::status().map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.detail))?;
+        let recording = status.elapsed.is_some();
+        let mut response = serde_json::json!({
+            "devices": devices,
+            "recording": recording,
+            "seconds": status.elapsed.map(|since| since.as_secs_f64()),
+            "level": if recording { mic::level() } else { 0.0 },
+            "full": status.full,
+        });
+        if let Some(error) = status.error {
+            response["code"] = Value::from(error.code);
+            response["error"] = Value::from(error.detail);
+        }
+        Ok(Json(response))
+    }).await.map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))?
 }
 
 /// A refusal of the microphone: a code the window words in the person's language, and the system's words.
@@ -4998,11 +5007,25 @@ fn mic_take_path(library: &library::Library) -> PathBuf {
     library.media_dir().join(format!("recording-{}.wav", uuid::Uuid::now_v7()))
 }
 
-/// Starts recording from the microphone: the person's button only; a tool's request is refused.
-async fn mic_start(State(state): State<AppState>, headers: axum::http::HeaderMap, body: Option<Json<MicStart>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn require_host_mic_start(
+    request: Request,
+    next: axum::middleware::Next,
+) -> axum::response::Response {
+    let headers = request.headers();
     if headers.contains_key(mcp::AGENT_HEADER) {
-        return Err(mic_refusal(StatusCode::FORBIDDEN, "person_only", "The microphone is the person's: only their button turns it on."));
+        return mic_refusal(StatusCode::FORBIDDEN, "person_only", "The microphone is the person's: only their button turns it on.").into_response();
     }
+    // The network guard also treats a loopback reverse proxy as remote when it forwards any of these headers.
+    let forwarded = ["forwarded", "x-forwarded-for", "x-forwarded-host", "x-real-ip", "cf-connecting-ip"];
+    let loopback = request.extensions().get::<ConnectInfo<SocketAddr>>().is_some_and(|ConnectInfo(peer)| peer.ip().is_loopback());
+    if !loopback || forwarded.iter().any(|name| headers.contains_key(*name)) {
+        return mic_refusal(StatusCode::FORBIDDEN, "mic_host_only", "The microphone can only be started on the studio's own computer.").into_response();
+    }
+    next.run(request).await
+}
+
+/// Starts recording from the microphone on the host computer.
+async fn mic_start(State(state): State<AppState>, body: Option<Json<MicStart>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let body = body.map(|Json(body)| body).unwrap_or_default();
     let path = mic_take_path(&state.library);
     tokio::task::spawn_blocking(move || body.record(&path))
@@ -5035,7 +5058,10 @@ async fn mic_stop(State(state): State<AppState>, headers: axum::http::HeaderMap,
 impl MicStop {
     fn finish(self, library: &library::Library) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
         let mut take_minimum = MicStart::lock_take_minimum()?;
-        let path = mic::stop().map_err(|error| mic_refusal(StatusCode::CONFLICT, "not_recording", error))?;
+        let path = mic::stop().map_err(|error| {
+            let status = if error.code == "not_recording" { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR };
+            mic_refusal(status, error.code, error.detail)
+        })?;
         let started_minimum = take_minimum.take();
         if self.discard {
             let _ = std::fs::remove_file(&path);
@@ -11552,14 +11578,7 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
     let mut events = midi::Events::default();
     let text = result.get("text").and_then(Value::as_str).unwrap_or_default();
     if sung { events.take_sung(text) } else { events.take_all(text) }.map_err(|error| anyhow::anyhow!(error))?;
-    let bpm = midi_tempo(state, song_id, audio).await;
-    let payload = match bpm {
-        Some(bpm) => midi::with_tempo(&midi.payload, bpm).with_context(|| format!("set {name}'s MIDI to {bpm} BPM"))?,
-        None => midi.payload.clone(),
-    };
-    let partial = PathBuf::from(format!("{}.part", output.display()));
-    std::fs::write(&partial, &payload).with_context(|| format!("write {}", partial.display()))?;
-    std::fs::rename(&partial, output).with_context(|| format!("keep {}", output.display()))?;
+    let bpm = publish_transcribed_midi(output, &midi.payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state)).await?;
     let sidecar = midi::Sidecar { size: size.id.to_string(), bpm, made_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default(), instruments: events.instruments(), notes: events.notes.clone() };
     std::fs::write(midi_sidecar(output), serde_json::to_vec(&sidecar)?).with_context(|| format!("write {}", midi_sidecar(output).display()))?;
     let heard = events.notes.len();
@@ -11568,6 +11587,32 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
     }
     *state.midi_notes.write().await = events.notes;
     Ok(heard)
+}
+
+async fn publish_transcribed_midi(
+    output: &std::path::Path,
+    payload: &[u8],
+    name: &str,
+    tempo: impl std::future::Future<Output = Option<u32>>,
+    stopped: impl Fn() -> bool,
+) -> anyhow::Result<Option<u32>> {
+    let bpm = tempo.await;
+    anyhow::ensure!(!stopped(), "cancelled");
+    let retimed;
+    let payload = if let Some(bpm) = bpm {
+        retimed = midi::with_tempo(payload, bpm).with_context(|| format!("set {name}'s MIDI to {bpm} BPM"))?;
+        retimed.as_slice()
+    } else {
+        payload
+    };
+    let partial = PathBuf::from(format!("{}.part", output.display()));
+    std::fs::write(&partial, payload).with_context(|| format!("write {}", partial.display()))?;
+    if stopped() {
+        std::fs::remove_file(&partial).with_context(|| format!("remove {}", partial.display()))?;
+        anyhow::bail!("cancelled");
+    }
+    std::fs::rename(&partial, output).with_context(|| format!("keep {}", output.display()))?;
+    Ok(bpm)
 }
 
 /// A library song's MIDI: where it is, the model, its instruments and notes.
@@ -15945,6 +15990,67 @@ mod tests {
         assert_eq!(samples.len(), frames as usize);
         assert!(chunks.recv().await.is_none());
         decoding.await.unwrap().unwrap();
+    }
+
+    #[tokio::test]
+    async fn mic_start_requires_a_direct_loopback_peer_and_refuses_agents() {
+        let app = Router::new().route("/v1/mic/start", post(|| async { StatusCode::NO_CONTENT })
+            .layer(axum::middleware::from_fn(require_host_mic_start)));
+        for (peer, forwarded, agent, code) in [
+            (Some("127.0.0.1:3210"), false, false, None),
+            (Some("[::1]:3210"), false, false, None),
+            (Some("192.0.2.1:3210"), false, false, Some("mic_host_only")),
+            (Some("192.0.2.1:3210"), true, false, Some("mic_host_only")),
+            (Some("127.0.0.1:3210"), true, false, Some("mic_host_only")),
+            (None, false, false, Some("mic_host_only")),
+            (None, false, true, Some("person_only")),
+        ] {
+            let mut request = axum::http::Request::post("/v1/mic/start").body(Body::empty()).unwrap();
+            if let Some(peer) = peer {
+                request.extensions_mut().insert(ConnectInfo(peer.parse::<SocketAddr>().unwrap()));
+            }
+            if forwarded {
+                request.headers_mut().insert("x-forwarded-for", header::HeaderValue::from_static("127.0.0.1"));
+            }
+            if agent {
+                request.headers_mut().insert(mcp::AGENT_HEADER, header::HeaderValue::from_static("test"));
+            }
+            let response = app.clone().oneshot(request).await.unwrap();
+            if let Some(code) = code {
+                assert_eq!(response.status(), StatusCode::FORBIDDEN);
+                let body = axum::body::to_bytes(response.into_body(), 512).await.unwrap();
+                assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["code"], code);
+            } else {
+                assert_eq!(response.status(), StatusCode::NO_CONTENT);
+            }
+        }
+    }
+
+    #[tokio::test]
+    async fn midi_stop_during_tempo_measurement_preserves_existing_transcription() {
+        use std::sync::atomic::{AtomicBool, Ordering};
+
+        let directory = tempfile::tempdir().unwrap();
+        let output = directory.path().join("take.mid");
+        let stopped = AtomicBool::new(false);
+        let (start_measurement, measuring) = tokio::sync::oneshot::channel();
+        let (end_measurement, measured) = tokio::sync::oneshot::channel();
+        let tempo = async {
+            start_measurement.send(()).unwrap();
+            measured.await.unwrap()
+        };
+        fs::write(&output, b"existing transcription").unwrap();
+        let (result, ()) = tokio::join!(
+            publish_transcribed_midi(&output, b"new transcription", "test engine", tempo, || stopped.load(Ordering::Relaxed)),
+            async {
+                measuring.await.unwrap();
+                stopped.store(true, Ordering::Relaxed);
+                end_measurement.send(None).unwrap();
+            },
+        );
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        assert_eq!(fs::read(&output).unwrap(), b"existing transcription");
+        assert!(!directory.path().join("take.mid.part").exists());
     }
 
     #[test]

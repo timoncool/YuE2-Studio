@@ -7,12 +7,39 @@ use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use std::time::Duration;
 
+type CaptureResult = Result<(), Refusal>;
+
 struct RecState {
-    stop_tx: Sender<()>,
-    finished_rx: Receiver<Result<(), String>>,
+    stop_tx: Sender<CaptureResult>,
+    finished_rx: Receiver<CaptureResult>,
+    finished: Option<CaptureResult>,
     path: std::path::PathBuf,
     since: std::time::Instant,
     room: Arc<AtomicU64>,
+}
+
+impl RecState {
+    fn wait_for_finish(&mut self, timeout: Duration) -> Option<&CaptureResult> {
+        if self.finished.is_none() {
+            self.finished = match self.finished_rx.recv_timeout(timeout) {
+                Ok(result) => Some(result),
+                Err(RecvTimeoutError::Disconnected) => Some(Err(Refusal::save_failed("The microphone recorder exited without finalizing the WAV."))),
+                Err(RecvTimeoutError::Timeout) => None,
+            };
+        }
+        self.finished.as_ref()
+    }
+
+    fn status(&mut self) -> Status {
+        if let Some(Err(error)) = self.wait_for_finish(Duration::ZERO) {
+            return Status { error: Some(error.clone()), ..Status::default() };
+        }
+        Status {
+            elapsed: Some(self.since.elapsed()),
+            full: self.room.load(Ordering::Relaxed) == 0,
+            error: None,
+        }
+    }
 }
 
 /// Why the microphone did not record: a code the window words in the person's language, and the system's own words.
@@ -26,12 +53,16 @@ impl Refusal {
     fn new(code: &'static str, detail: impl Into<String>) -> Self {
         Self { code, detail: detail.into() }
     }
+
+    fn save_failed(detail: impl Into<String>) -> Self {
+        Self::new("recording_save_failed", detail)
+    }
 }
 
 struct Capture {
     writer: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
     room: Arc<AtomicU64>,
-    limit_tx: Option<Sender<()>>,
+    limit_tx: Option<Sender<CaptureResult>>,
     write_error: Option<hound::Error>,
 }
 
@@ -41,7 +72,7 @@ impl Capture {
         sample_rate: u32,
         limit: Option<f64>,
         room: Arc<AtomicU64>,
-        limit_tx: Sender<()>,
+        limit_tx: Sender<CaptureResult>,
     ) -> Result<Self, Refusal> {
         let spec = hound::WavSpec {
             channels: 1,
@@ -54,7 +85,7 @@ impl Capture {
         let capacity = limit.map_or(u64::MAX, |seconds| (seconds.max(0.0) * f64::from(sample_rate)) as u64);
         room.store(capacity, Ordering::Relaxed);
         let limit_tx = if capacity == 0 {
-            let _ = limit_tx.send(());
+            let _ = limit_tx.send(Ok(()));
             None
         } else {
             Some(limit_tx)
@@ -80,16 +111,16 @@ impl Capture {
             self.room.store(left - fit, Ordering::Relaxed);
         }
         if left == fit || self.write_error.is_some() {
-            let _ = limit_tx.send(());
+            let _ = limit_tx.send(Ok(()));
             self.limit_tx = None;
         }
         peak
     }
 
-    fn finalize(self) -> Result<(), String> {
-        self.writer.finalize().map_err(|error| format!("Could not finalize the microphone WAV: {error}"))?;
+    fn finalize(self) -> CaptureResult {
+        self.writer.finalize().map_err(|error| Refusal::save_failed(format!("Could not finalize the microphone WAV: {error}")))?;
         if let Some(error) = self.write_error {
-            return Err(format!("Could not write the microphone WAV: {error}"));
+            return Err(Refusal::save_failed(format!("Could not write the microphone WAV: {error}")));
         }
         Ok(())
     }
@@ -99,25 +130,39 @@ fn wav_sample(sample: f32) -> i16 {
     (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
 }
 
-fn finish_stream(
-    stream: impl Sized,
-    stop_rx: Receiver<()>,
-    capture: &Mutex<Option<Capture>>,
-) -> Result<(), String> {
-    let stopped = stop_rx.recv();
-    drop(stream);
-    let capture = capture.lock().map_err(|_| "the microphone WAV writer is poisoned".to_string())?
-        .take().ok_or_else(|| "the microphone WAV writer is missing".to_string())?;
-    peak_cell().store(0, Ordering::Relaxed);
-    capture.finalize()?;
-    stopped.map_err(|_| "the microphone stop signal disconnected".to_string())
+fn report_stream_error(stop_tx: &Sender<CaptureResult>, error: cpal::Error) {
+    eprintln!("[ERROR] microphone stream: {error}");
+    if !matches!(error.kind(), cpal::ErrorKind::DeviceChanged | cpal::ErrorKind::RealtimeDenied | cpal::ErrorKind::Xrun) {
+        let _ = stop_tx.send(Err(Refusal::new("mic_device_lost", format!("The microphone input stopped: {error}"))));
+    }
 }
 
-/// The recording reached the length it was started with and takes no more sound.
-pub fn full() -> bool {
-    recorder().lock().ok().is_some_and(|state| {
-        state.as_ref().is_some_and(|take| take.room.load(Ordering::Relaxed) == 0)
-    })
+fn finish_stream(
+    stream: impl Sized,
+    stop_rx: Receiver<CaptureResult>,
+    capture: &Mutex<Option<Capture>>,
+) -> CaptureResult {
+    let stopped = stop_rx.recv()
+        .map_err(|_| Refusal::save_failed("the microphone stop signal disconnected"))
+        .and_then(|result| result);
+    drop(stream);
+    peak_cell().store(0, Ordering::Relaxed);
+    let saved = capture.lock().map_err(|_| Refusal::save_failed("the microphone WAV writer is poisoned"))
+        .and_then(|mut capture| capture.take().ok_or_else(|| Refusal::save_failed("the microphone WAV writer is missing")))
+        .and_then(Capture::finalize);
+    stopped.and(saved)
+}
+
+#[derive(Default)]
+pub struct Status {
+    pub elapsed: Option<Duration>,
+    pub full: bool,
+    pub error: Option<Refusal>,
+}
+
+pub fn status() -> Result<Status, Refusal> {
+    let mut guard = recorder().lock().map_err(|_| Refusal::new("unavailable", "the recorder is poisoned"))?;
+    Ok(guard.as_mut().map_or_else(Status::default, RecState::status))
 }
 
 fn recorder() -> &'static Mutex<Option<RecState>> {
@@ -161,16 +206,13 @@ pub fn input_devices() -> Vec<String> {
     names
 }
 
-/// Time since the current take started, while it is recording or waiting to be saved or discarded.
-pub fn in_use() -> Option<std::time::Duration> {
-    recorder().lock().ok()?.as_ref().map(|st| st.since.elapsed())
-}
-
 /// Starts recording into a WAV at `path`; `device` is a microphone's name, none for the system's; `limit` is the
 /// longest the take may run, in seconds.
 pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>) -> Result<(), Refusal> {
     let mut guard = recorder().lock().map_err(|_| Refusal::new("unavailable", "the recorder is poisoned"))?;
-    if guard.is_some() {
+    if let Some(take) = guard.as_mut()
+        && !matches!(take.wait_for_finish(Duration::ZERO), Some(Err(_)))
+    {
         return Err(Refusal::new("busy", "The microphone is already recording."));
     }
     if let Some(parent) = path.parent() {
@@ -178,7 +220,7 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
     }
     let path_buf = path.to_path_buf();
     let thread_path = path_buf.clone();
-    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let (stop_tx, stop_rx) = std::sync::mpsc::channel::<CaptureResult>();
     let (finished_tx, finished_rx) = std::sync::mpsc::channel();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), Refusal>>();
     let room = Arc::new(AtomicU64::new(u64::MAX));
@@ -200,19 +242,20 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
                 let peak = capture.write_frames(chunk.len(), chunk.iter().copied());
                 peak_cell().store(peak.min(1.0).to_bits(), Ordering::Relaxed);
                 match stop_rx.recv_timeout(Duration::from_millis(100)) {
-                    Ok(()) => break Ok(()),
+                    Ok(result) => break result,
                     Err(RecvTimeoutError::Timeout) => (),
-                    Err(RecvTimeoutError::Disconnected) => break Err("the microphone stop signal disconnected".to_string()),
+                    Err(RecvTimeoutError::Disconnected) => break Err(Refusal::save_failed("the microphone stop signal disconnected")),
                 }
             };
             peak_cell().store(0, Ordering::Relaxed);
             let _ = finished_tx.send(capture.finalize().and(stop_result));
         });
-        *guard = Some(RecState { stop_tx, finished_rx, path: path_buf, since: std::time::Instant::now(), room });
+        *guard = Some(RecState { stop_tx, finished_rx, finished: None, path: path_buf, since: std::time::Instant::now(), room });
         return Ok(());
     }
 
     let callback_stop = stop_tx.clone();
+    let error_stop = stop_tx.clone();
     std::thread::spawn(move || {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let host = cpal::default_host();
@@ -257,7 +300,7 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
                 let mut frames = 0usize;
                 move |data: &[$ty], _: &cpal::InputCallbackInfo| {
                     let Ok(mut state) = capture.lock() else {
-                        let _ = stop_tx.send(());
+                        let _ = stop_tx.send(Err(Refusal::save_failed("the microphone WAV writer is poisoned")));
                         return;
                     };
                     let Some(capture) = state.as_mut() else {
@@ -275,7 +318,7 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
                 }
             }};
         }
-        let err_fn = |e| eprintln!("[ERROR] microphone stream: {e}");
+        let err_fn = move |error| report_stream_error(&error_stop, error);
         let built = match fmt {
             cpal::SampleFormat::F32 => device.build_input_stream(config, cb!(f32), err_fn, None),
             cpal::SampleFormat::F64 => device.build_input_stream(config, cb!(f64), err_fn, None),
@@ -300,7 +343,7 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
 
     match ready_rx.recv().map_err(|e| Refusal::new("unavailable", e.to_string()))? {
         Ok(()) => {
-            *guard = Some(RecState { stop_tx, finished_rx, path: path_buf, since: std::time::Instant::now(), room });
+            *guard = Some(RecState { stop_tx, finished_rx, finished: None, path: path_buf, since: std::time::Instant::now(), room });
             Ok(())
         }
         Err(e) => Err(e),
@@ -308,16 +351,14 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
 }
 
 /// Stops recording: the finished WAV.
-pub fn stop() -> Result<std::path::PathBuf, String> {
-    let mut guard = recorder().lock().map_err(|_| "the recorder is poisoned".to_string())?;
-    let st = guard.as_ref().ok_or_else(|| "The microphone is not recording.".to_string())?;
+pub fn stop() -> Result<std::path::PathBuf, Refusal> {
+    let mut guard = recorder().lock().map_err(|_| Refusal::save_failed("the recorder is poisoned"))?;
+    let st = guard.as_mut().ok_or_else(|| Refusal::new("not_recording", "The microphone is not recording."))?;
     // The worker may already have closed this channel after reaching the limit.
-    let _ = st.stop_tx.send(());
-    let result = match st.finished_rx.recv_timeout(Duration::from_secs(10)) {
-        Ok(result) => result,
-        Err(RecvTimeoutError::Disconnected) => Err("The microphone recorder exited without finalizing the WAV.".to_string()),
-        Err(RecvTimeoutError::Timeout) => return Err("Timed out waiting for the microphone WAV to finalize.".to_string()),
-    };
+    let _ = st.stop_tx.send(Ok(()));
+    let result = st.wait_for_finish(Duration::from_secs(10))
+        .ok_or_else(|| Refusal::save_failed("Timed out waiting for the microphone WAV to finalize."))?
+        .clone();
     let path = result.map(|()| st.path.clone());
     *guard = None;
     path
@@ -346,6 +387,7 @@ mod tests {
     fn stop_waits_for_the_wav_header_and_reports_finalize_errors() {
         let directory = tempfile::tempdir().unwrap();
         let path = directory.path().join("take.wav");
+        assert_eq!(stop().unwrap_err().code, "not_recording");
         for channels in [1, 2] {
             let (stop_tx, stop_rx) = std::sync::mpsc::channel();
             let (finished_tx, finished_rx) = std::sync::mpsc::channel();
@@ -364,13 +406,14 @@ mod tests {
             *recorder().lock().unwrap() = Some(RecState {
                 stop_tx,
                 finished_rx,
+                finished: None,
                 path: path.clone(),
                 since: std::time::Instant::now(),
                 room,
             });
 
             let finalizer = std::thread::spawn(move || {
-                stop_rx.recv().unwrap();
+                stop_rx.recv().unwrap().unwrap();
                 finalizing_tx.send(()).unwrap();
                 resume_rx.recv().unwrap();
                 finished_tx.send(capture.finalize()).unwrap();
@@ -391,12 +434,50 @@ mod tests {
                 assert_eq!(reader.duration(), 1);
                 assert_eq!(reader.samples::<i16>().next().unwrap().unwrap(), 16_000);
             } else {
+                let error = result.unwrap_err();
+                assert_eq!(error.code, "recording_save_failed");
                 assert_eq!(
-                    result.unwrap_err(),
+                    error.detail,
                     format!("Could not finalize the microphone WAV: {}", hound::Error::UnfinishedSample),
                 );
             }
         }
+    }
+
+    #[test]
+    fn mic_device_loss_finishes_capture_and_surfaces_the_error_in_status() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("take.wav");
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+        let room = Arc::new(AtomicU64::new(u64::MAX));
+        let capture = Capture::create(&path, 8_000, None, Arc::clone(&room), stop_tx.clone()).unwrap();
+        let mut take = RecState {
+            stop_tx,
+            finished_rx,
+            finished: None,
+            path: path.clone(),
+            since: std::time::Instant::now(),
+            room,
+        };
+        assert!(take.status().elapsed.is_some());
+        report_stream_error(&take.stop_tx, cpal::ErrorKind::Xrun.into());
+        assert!(matches!(stop_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+
+        let worker = std::thread::spawn(move || {
+            finished_tx.send(finish_stream((), stop_rx, &Mutex::new(Some(capture)))).unwrap();
+        });
+        report_stream_error(&take.stop_tx, cpal::Error::with_message(cpal::ErrorKind::DeviceNotAvailable, "input disconnected"));
+        assert!(matches!(take.wait_for_finish(Duration::from_secs(2)), Some(Err(_))));
+        worker.join().unwrap();
+
+        let status = take.status();
+        assert!(status.elapsed.is_none());
+        assert!(!status.full);
+        let error = status.error.unwrap();
+        assert_eq!(error.code, "mic_device_lost");
+        assert!(error.detail.contains("input disconnected"));
+        assert!(hound::WavReader::open(path).is_ok());
     }
 
     #[test]
