@@ -4,18 +4,18 @@
 
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<b>中国本土を含むどの国からでも：</b>一回または<a href="https://app.lava.top/timoncool?tabId=subscriptions">毎月</a> — カード、PayPal、Apple Pay
-</p>
-<p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<b>ロシア・ベラルーシ・CIS：</b>毎月のサブスク — カード、SBP
-</p>
-
 ## なぜ大切か
 
 支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。どちらになるかは、皆さん次第です。
+
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
+ロシアや中国本土を含むどの国からでも
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
+ロシア・ベラルーシ・CIS — 毎月
+</p>
 
 ## 支援の方法
 
@@ -27,7 +27,7 @@ lava.top はクリエイターへの支払いのための国際プラットフ�
 
 寄付する通貨： [米ドル](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [ユーロ](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [ルーブル](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-**[寄付する](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)**
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ja-lava.svg" alt="寄付する" height="40"></a>
 
 <details>
 <summary>手順</summary>
@@ -55,7 +55,7 @@ lava.top はクリエイターへの支払いのための国際プラットフ�
 
 プラン： [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-**[登録する](https://app.lava.top/timoncool?tabId=subscriptions)**
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ja-lavasub.svg" alt="登録する" height="40"></a>
 
 <details>
 <summary>手順</summary>
@@ -77,7 +77,7 @@ DaLink（DonationAlerts）は配信者が使う寄付サービスです。シン
 
 *Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay*
 
-**[寄付する](https://dalink.to/nerual_dreming)**
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ja-dalink.svg" alt="寄付する" height="40"></a>
 
 <details>
 <summary>手順</summary>
@@ -100,7 +100,7 @@ Boosty は Patreon のようなクリエイター支援プラットフォーム�
 
 *Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay*
 
-**[登録する](https://boosty.to/neuro_art)**
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty.svg" alt="登録する" height="40"></a>
 
 <details>
 <summary>手順</summary>

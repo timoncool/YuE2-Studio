@@ -4,18 +4,18 @@
 
 Je crée des applications gratuites qui tournent sur votre propre ordinateur : musique, doublage, voix et plus encore. Tout le code source est ouvert et disponible sur GitHub.
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<b>Tout pays, y compris la Chine continentale :</b> ponctuel ou <a href="https://app.lava.top/timoncool?tabId=subscriptions">mensuel</a> — carte, PayPal, Apple Pay
-</p>
-<p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<b>Russie, Biélorussie, CEI :</b> abonnement mensuel — cartes, SBP
-</p>
-
 ## Pourquoi c'est important
 
 Sans soutien, les applications ne disparaîtront pas du jour au lendemain, mais elles vont s'éteindre peu à peu : moins de mises à jour, des bugs qui traînent, de nouveaux modèles qui arrivent en retard. Avec du soutien, c'est l'inverse. Ce qui arrivera dépend de vous.
+
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
+Tout pays, y compris la Russie et la Chine continentale
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
+Russie, Biélorussie, CEI — mensuel
+</p>
 
 ## Comment faire un don
 
@@ -27,7 +27,7 @@ lava.top est une plateforme internationale de paiement pour les créateurs, ouve
 
 Faire un don en : [dollars](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [euros](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [roubles](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-**[Faire un don](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)**
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/fr-lava.svg" alt="Faire un don" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -55,7 +55,7 @@ Le même lava.top. Un don récurrent prélevé automatiquement chaque mois ; ré
 
 Niveaux : [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-**[S'abonner](https://app.lava.top/timoncool?tabId=subscriptions)**
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/fr-lavasub.svg" alt="S'abonner" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -77,7 +77,7 @@ DaLink (de DonationAlerts) est un service de dons utilisé par les streamers. Un
 
 *Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay*
 
-**[Faire un don](https://dalink.to/nerual_dreming)**
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/fr-dalink.svg" alt="Faire un don" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -100,7 +100,7 @@ Boosty est une plateforme de soutien aux créateurs, comme Patreon. Vous vous ab
 
 *Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay*
 
-**[S'abonner](https://boosty.to/neuro_art)**
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty.svg" alt="S'abonner" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>

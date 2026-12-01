@@ -4,18 +4,18 @@
 
 I build free apps that run on your own computer: music, dubbing, voice and more. All the source code is open and lives on GitHub.
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay
-</p>
-<p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP
-</p>
-
 ## Why it matters
 
 Without support, the apps won't vanish overnight, but they'll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it's the other way round. Which of the two happens is up to you.
+
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
+Any country, including Russia and mainland China
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
+Russia, Belarus, CIS — monthly
+</p>
 
 ## How to donate
 
@@ -27,7 +27,7 @@ lava.top is an international platform for paying creators, open in 95+ countries
 
 Donate in: [Dollars](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [Euros](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [Rubles](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-**[Donate](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)**
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava.svg" alt="Donate" height="40"></a>
 
 <details>
 <summary>Instructions</summary>
@@ -55,7 +55,7 @@ The same lava.top. A regular donation charged automatically every month; cancel 
 
 Tiers: [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-**[Subscribe](https://app.lava.top/timoncool?tabId=subscriptions)**
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/en-lavasub.svg" alt="Subscribe" height="40"></a>
 
 <details>
 <summary>Instructions</summary>
@@ -77,7 +77,7 @@ DaLink (by DonationAlerts) is a donation service streamers use. A plain card pay
 
 *Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay*
 
-**[Donate](https://dalink.to/nerual_dreming)**
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/en-dalink.svg" alt="Donate" height="40"></a>
 
 <details>
 <summary>Instructions</summary>
@@ -100,7 +100,7 @@ Boosty is a platform for supporting creators, like Patreon. You subscribe once a
 
 *Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay*
 
-**[Subscribe](https://boosty.to/neuro_art)**
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty.svg" alt="Subscribe" height="40"></a>
 
 <details>
 <summary>Instructions</summary>

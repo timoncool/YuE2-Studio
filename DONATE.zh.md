@@ -4,18 +4,18 @@
 
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
-<p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<b>任何国家，包括中国大陆：</b>一次性或<a href="https://app.lava.top/timoncool?tabId=subscriptions">每月</a>——银行卡、PayPal、Apple Pay
-</p>
-<p>
-<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<b>俄罗斯、白俄罗斯、独联体：</b>每月订阅——银行卡、SBP
-</p>
-
 ## 为什么这很重要
 
 没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。会是哪一种，取决于你。
+
+<p>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
+任何国家，包括俄罗斯和中国大陆
+</p>
+<p>
+<a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
+俄罗斯、白俄罗斯、独联体——每月
+</p>
 
 ## 如何捐助
 
@@ -27,7 +27,7 @@ lava.top 是一个面向创作者的国际付款平台，覆盖 95 个以上国�
 
 捐助币种： [美元](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [欧元](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [卢布](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-**[捐助](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)**
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava.svg" alt="捐助" height="40"></a>
 
 <details>
 <summary>操作说明</summary>
@@ -55,7 +55,7 @@ lava.top 是一个面向创作者的国际付款平台，覆盖 95 个以上国�
 
 档位： [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-**[订阅](https://app.lava.top/timoncool?tabId=subscriptions)**
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/zh-lavasub.svg" alt="订阅" height="40"></a>
 
 <details>
 <summary>操作说明</summary>
@@ -77,7 +77,7 @@ DaLink（DonationAlerts 旗下）是主播常用的捐助服务。一个普通�
 
 *Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay*
 
-**[捐助](https://dalink.to/nerual_dreming)**
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/zh-dalink.svg" alt="捐助" height="40"></a>
 
 <details>
 <summary>操作说明</summary>
@@ -100,7 +100,7 @@ Boosty 是一个支持创作者的平台，类似 Patreon。订阅一次，之�
 
 *Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay*
 
-**[订阅](https://boosty.to/neuro_art)**
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty.svg" alt="订阅" height="40"></a>
 
 <details>
 <summary>操作说明</summary>
