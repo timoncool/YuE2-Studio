@@ -40,7 +40,7 @@ it('lists even one Vulkan card after a backend switch and drops a late CUDA resp
   }
 });
 
-it('displays a resolved Vulkan identity and preserves a pending selection', async () => {
+it.each(['vulkan', 'cuda'])('displays a resolved Vulkan identity from %s and preserves a pending selection', async backend => {
   const nvidia = 'GPU-00000000-0000-0000-0000-000000000001';
   const vulkan = 'vulkan:00000000-0000-0000-0000-000000000001';
   const put = vi.fn();
@@ -51,8 +51,9 @@ it('displays a resolved Vulkan identity and preserves a pending selection', asyn
       put(options);
       return Response.json({ options });
     }
-    if (url === '/engine/options') return Response.json({ options: { backend: 'vulkan', gpu: nvidia }, platform: 'windows' });
-    if (url === '/v1/system/gpus?backend=vulkan') return Response.json({ chosen_uuid: vulkan, cards: [
+    if (url === '/engine/options') return Response.json({ options: { backend, gpu: nvidia }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=cuda') return Response.json({ cards: [{ index: 0, uuid: nvidia, name: 'NVIDIA card', memory_gb: 16 }] });
+    if (url === '/v1/system/gpus?backend=vulkan') return Response.json({ chosen_uuid: backend === 'vulkan' ? vulkan : null, cards: [
       { index: 0, uuid: vulkan, name: 'NVIDIA card', memory_gb: 16 },
       { index: 1, uuid: 'vulkan:1002:Radeon', name: 'Radeon', memory_gb: 8 },
     ] });
@@ -63,6 +64,10 @@ it('displays a resolved Vulkan identity and preserves a pending selection', asyn
   const root = createRoot(host);
   try {
     await act(async () => root.render(<EngineSettings />));
+    if (backend === 'cuda') {
+      const preview = [...host.querySelectorAll('button')].find(button => button.textContent === 'computeBackend_vulkan')!;
+      await act(async () => preview.click());
+    }
     const picker = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!;
     expect(picker.value).toContain('NVIDIA card');
     expect(host.textContent).not.toContain('gpuChoiceGone');
@@ -80,7 +85,7 @@ it('displays a resolved Vulkan identity and preserves a pending selection', asyn
   }
 });
 
-it('switches a saved NVIDIA card from Vulkan to Auto without resubmitting its identity', async () => {
+it.each(['vulkan', 'cuda'])('preserves a saved NVIDIA card when switching from %s to Auto', async backend => {
   const nvidia = 'GPU-00000000-0000-0000-0000-000000000001';
   const put = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -90,7 +95,7 @@ it('switches a saved NVIDIA card from Vulkan to Auto without resubmitting its id
       put(options);
       return Response.json({ options: { ...options, gpu: nvidia } });
     }
-    if (url === '/engine/options') return Response.json({ options: { backend: 'vulkan', gpu: nvidia }, platform: 'windows' });
+    if (url === '/engine/options') return Response.json({ options: { backend, gpu: nvidia }, platform: 'windows' });
     return Response.json({ cards: [] });
   });
   const host = document.createElement('div');
@@ -102,7 +107,11 @@ it('switches a saved NVIDIA card from Vulkan to Auto without resubmitting its id
     const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
     await act(async () => save.click());
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'auto' }));
-    expect(put.mock.calls[0][0]).not.toHaveProperty('gpu');
+    if (backend === 'vulkan') {
+      expect(put.mock.calls[0][0]).not.toHaveProperty('gpu');
+    } else {
+      expect(put.mock.calls[0][0]).toHaveProperty('gpu', nvidia);
+    }
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

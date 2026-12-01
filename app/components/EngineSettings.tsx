@@ -333,9 +333,14 @@ export const EngineSettings: React.FC = () => {
   const runningCard = cards?.running_uuid ?? cards?.cards?.find(card => card.index === cards.running)?.uuid ?? null;
   const unchangedGpu = backend === saved.backend && options.gpu === saved.gpu;
   const resolvedGpu = unchangedGpu && inventory?.savedBackend === saved.backend && inventory.savedGpu === saved.gpu ? cards?.chosen_uuid : null;
-  const chosenCard = resolvedGpu ?? (options.gpu == null ? null : String(options.gpu));
+  const gpu = options.gpu == null ? null : String(options.gpu);
+  const vulkanUuid = backend === 'vulkan' && gpu?.startsWith('GPU-') ? `vulkan:${gpu.slice(4).toLowerCase()}` : null;
+  const previewGpu = cards?.cards?.find(card => card.uuid.toLowerCase() === vulkanUuid)?.uuid;
+  const chosenCard = resolvedGpu ?? previewGpu ?? gpu;
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
+  const gpuRestartNeeded = chosenCard !== null ? chosenCard !== runningCard
+    : runningCard !== null && runningCard !== cards?.cards?.[0]?.uuid;
 
   const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number) => (
     <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -371,7 +376,8 @@ export const EngineSettings: React.FC = () => {
               disabled={value === 'hip' && !hip?.installed}
               onClick={() => setOptions(current => {
                 if (current.backend === value) return current;
-                const compatibleBackend = value === 'cuda' || value === 'vulkan' || (value === 'auto' && current.backend === 'vulkan');
+                const compatibleBackend = value === 'cuda' || value === 'vulkan'
+                  || (value === 'auto' && (current.backend === 'cuda' || current.backend === 'vulkan'));
                 const keepGpu = compatibleBackend && typeof current.gpu === 'string' && current.gpu.startsWith('GPU-');
                 return { ...current, backend: value, gpu: keepGpu ? current.gpu : null };
               })}
@@ -430,7 +436,7 @@ export const EngineSettings: React.FC = () => {
             </div>
           ) : backend !== 'vulkan' && (
             <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              {chosenCard !== runningCard ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
+              {gpuRestartNeeded ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
             </span>
           )}
         </div>
