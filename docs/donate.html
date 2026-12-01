@@ -333,6 +333,17 @@ footer p { margin: 0 0 8px; }
 .donate .dfoot .links{display:flex;flex-wrap:wrap;gap:8px 18px;margin-top:16px;font-size:var(--fs-m)}
 .donate .lavaq{margin:10px 0 0;font-size:var(--fs-s);color:var(--body)}
 .donate .lavaq a{color:var(--accent-ink);text-decoration:underline;text-underline-offset:2px}
+:where(.donate) p{margin:1em 0}
+.donate #faq details{border-bottom:1px solid var(--line)}
+.donate #faq details:first-of-type{border-top:1px solid var(--line)}
+.donate #faq summary{list-style:none;cursor:pointer;padding:18px 36px 18px 0;font-weight:700;font-size:17px;position:relative;color:var(--ink)}
+.donate #faq summary::-webkit-details-marker{display:none}
+.donate #faq summary::after{content:'+';position:absolute;right:4px;top:14px;font-size:24px;color:var(--mut);font-weight:400}
+.donate #faq details[open] summary::after{content:'−'}
+.donate .answer{padding:0 0 20px;color:var(--mut);max-width:48em}
+.donate .answer p{margin:0 0 10px}
+.donate .answer b{color:var(--ink)}
+.donate .answer ul{margin:0;padding-left:18px;display:grid;gap:6px}
 .donate .hero .apps{text-align:left}
 </style>
 </head>
