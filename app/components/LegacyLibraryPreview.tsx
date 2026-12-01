@@ -61,7 +61,10 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(path ? { path } : { pick: true }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || response.statusText);
+      if (!response.ok) {
+        setError(failureOf('legacyRead', result.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       if (!result.cancelled) {
         const library = result as Preview;
         const folder = library.path.split(/[\\/]/).filter(Boolean);
@@ -90,7 +93,10 @@ export function LegacyLibraryPreview({ sources = [] }: { sources?: LegacySource[
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: preview.path, exclude }),
       });
       const result = await response.json();
-      if (!response.ok) throw new Error(result.error || response.statusText);
+      if (!response.ok) {
+        setError(failureOf('legacyImport', result.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       setSummary(t('legacyLibraryResult').replace('{songs}', String(result.added)).replace('{existing}', String(result.already_imported))
         .replace('{lists}', String(result.playlists_added)).replace('{knownLists}', String(result.playlists_already_imported))
         + (result.updated ? ' ' + t('legacyLibraryUpdated').replace('{songs}', String(result.updated)) : ''));

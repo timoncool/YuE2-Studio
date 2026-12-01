@@ -4,6 +4,7 @@ import { Notice } from './Notice';
 import { Circle, FileAudio, Loader2, Pause, Play, Square, Upload } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
+import { serviceErrorStrings } from '../../i18n/ruFixServiceErrors';
 import type { Language } from '../../i18n/translations';
 import { apiUrl } from '../../services/apiBase';
 import { AUDIO_ACCEPT, AUDIO_EXTENSIONS } from '../../services/audioFiles';
@@ -51,7 +52,7 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
 }
 
 export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
-type Problem = { code: string; detail: string; minSeconds?: number };
+type Problem = { code: string; detail?: string; filename?: string; minSeconds?: number };
 
 export function micRecordingTitle(language: Language) {
   const stamp = new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -60,16 +61,19 @@ export function micRecordingTitle(language: Language) {
 
 export function micProblemText(language: Language, problem: Problem, device: string, seconds: number, need?: SoundNeed) {
   const text = soundSourceStrings[language];
+  const errors = serviceErrorStrings[language];
   switch (problem.code) {
     case 'no_device': return text.noDevice;
     case 'device_gone': return text.deviceGone(device);
     case 'in_use': return text.inUse;
     case 'silent': return `${text.silent} ${text.silentWhere[os]}.`;
     case 'too_short': return text.tooShort(recordingTime(need?.min ?? 1), recordingTime(need?.good ?? 10));
-    case 'not_audio': return text.notAudio(problem.detail);
+    case 'not_audio': return problem.filename ? text.notAudio(problem.filename) : errors.soundUploadFailed;
     case 'busy': return text.busyElsewhere(recordingTime(seconds));
-    case 'upload': return problem.detail;
-    default: return text.failed(problem.detail);
+    case 'upload': return errors.soundUploadFailed;
+    case 'mic_status': return errors.microphoneStatusFailed;
+    case 'recording_song_missing': return errors.recordingSongMissing;
+    default: return errors.recordingFailed;
   }
 }
 
@@ -207,7 +211,10 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         return;
       }
       if (!discard) {
-        if (!body?.song_id) throw new Error('No song ID returned for the recording');
+        if (!body?.song_id) {
+          setProblem({ code: 'recording_song_missing' });
+          return;
+        }
         setProblem(current => current?.code === 'unavailable' ? null : current);
         onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
         try {
@@ -319,7 +326,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     const dot = file.name.lastIndexOf('.');
     const extension = file.name.slice(dot + 1).toLowerCase();
     if (dot === -1 || !AUDIO_EXTENSIONS.some(supported => supported === extension)) {
-      setProblem({ code: 'not_audio', detail: file.name });
+      setProblem({ code: 'not_audio', filename: file.name });
       return;
     }
     setUploading(file.name);
@@ -370,6 +377,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     max: need?.max ?? minSeconds,
   };
   const problemText = problem && micProblemText(language, problem, device, seconds, problemNeed);
+  const problemDetail = problem?.code === 'mic_status' && problem.detail ? text.failed(problem.detail) : problem?.detail;
 
   const elapsed = recordingTime(seconds);
   let lengthText = text.recording;
@@ -485,7 +493,13 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
       {problemText && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
-          <FieldError>{problemText}</FieldError>
+          <div role="alert" className="min-w-0 text-[13px] leading-[18px] text-[var(--color-bad)]">
+            <p className="font-medium">{problemText}</p>
+            {problemDetail && <details key={problemDetail} className="mt-1 text-[var(--color-muted)]">
+              <summary className="cursor-pointer">{serviceErrorStrings[language].failureReason_technical}</summary>
+              <p className="select-text whitespace-pre-wrap break-words">{problemDetail}</p>
+            </details>}
+          </div>
           {(problem?.code === 'silent' || problem?.code === 'too_short' || problem?.code === 'in_use') && source === 'mic' && (
             <SecondaryButton {...PERSON_ONLY} onClick={record}>{text.recordAgain}</SecondaryButton>
           )}

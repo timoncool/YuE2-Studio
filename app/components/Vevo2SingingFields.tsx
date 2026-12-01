@@ -36,10 +36,10 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
   const { language } = useI18n();
   const strings = modelStrings[language];
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ detail: string; status?: number } | null>(null);
   async function save(pick: boolean) {
     setBusy(true);
-    setError('');
+    setError(null);
     try {
       const response = await fetch(apiUrl('/v1/music/audio-cpp/vevo2/model-directory'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -47,11 +47,12 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
       });
       if (!response.ok) {
         const problem = await response.json().catch(() => null);
-        throw new Error(problem?.error || strings.failure);
+        setError({ detail: problem?.error || response.statusText, status: response.status });
+        return;
       }
       onChanged();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError({ detail: problem instanceof Error ? problem.message : String(problem) });
     } finally {
       setBusy(false);
     }
@@ -71,7 +72,8 @@ export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {
       <span>{strings.have}</span>
       <SecondaryButton disabled={busy} onClick={() => void save(true)}><FolderOpen size={14} aria-hidden />{strings.set}</SecondaryButton>
     </div>}
-    {error && <ErrorNote compact text={strings.failure} detail={error} onClose={() => setError('')} />}
+    {error && <ErrorNote compact text={strings.failure} detail={error.detail}
+      reason={error.status === undefined ? undefined : { code: 'httpStatus', status: error.status }} onClose={() => setError(null)} />}
     </>
   );
 }

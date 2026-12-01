@@ -58,7 +58,14 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
     try {
       const response = await fetch(apiUrl('/v1/ace/dits'));
       const body = await response.json().catch(() => null) as { dits?: Dit[]; error?: string } | null;
-      if (!response.ok || !body?.dits) throw new Error(body?.error || String(response.status));
+      if (!response.ok) {
+        setError(failureOf('modelList', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
+      if (!Array.isArray(body?.dits)) {
+        setError(failureOf('modelList', body?.error, { code: 'modelDownloadStateInvalid' }));
+        return;
+      }
       setDits(body.dits);
     } catch (reason) {
       setError(failureOf('modelList', reason));
@@ -108,12 +115,13 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
       const response = await fetch(apiUrl('/v1/ace/dits/install'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: dit.file }) });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: string } | null;
-        throw new Error(body?.error || String(response.status));
+        setError(failureOf('modelDownload', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
       }
       setWanted(dit.file);
       await load();
     } catch (reason) {
-      setError(failureOf('componentSave', reason));
+      setError(failureOf('modelDownload', reason));
     }
   };
 

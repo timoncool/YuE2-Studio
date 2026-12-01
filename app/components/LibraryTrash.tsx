@@ -1,9 +1,13 @@
-import React, { useCallback, useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useState } from 'react';
 import { Loader2, RotateCcw, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { deleteTrashedSong, emptyTrash, listTrash, restoreTrashedSong, type TrashedSong } from '../services/nativeLibrary';
 import { libraryChanged } from '../services/studioQueries';
 import { ConfirmDialog } from './ConfirmDialog';
+import { Toast } from './Toast';
+
+type TrashFailureKey = 'trashReadFailed' | 'trashRestoreFailed' | 'trashDeleteFailed' | 'trashEmptyFailed';
 
 /** The library's bin: songs deleted in the last days, to bring back or delete for good. */
 export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success' | 'error' | 'info') => void }> = ({ onToast }) => {
@@ -12,34 +16,31 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
   const [days, setDays] = useState(30);
   const [busy, setBusy] = useState<string | null>(null);
   const [asking, setAsking] = useState<{ kind: 'one'; song: TrashedSong } | { kind: 'all' } | null>(null);
-
-  // the latest onToast, outside the read's keys: the page passes a new function on every render, and a read keyed on
-  // it would ask for the bin again each time
-  const toast = useRef(onToast);
-  useEffect(() => {
-    toast.current = onToast;
-  }, [onToast]);
+  const [error, setError] = useState<{ key: TrashFailureKey; detail: string } | null>(null);
+  const [loading, setLoading] = useState(true);
   const load = useCallback(async () => {
     try {
       const bin = await listTrash();
       setSongs(bin.songs);
       setDays(bin.days);
     } catch (error) {
-      setSongs([]);
-      toast.current(error instanceof Error ? error.message : String(error), 'error');
+      setError({ key: 'trashReadFailed', detail: error instanceof Error ? error.message : String(error) });
+    } finally {
+      setLoading(false);
     }
   }, []);
 
   useEffect(() => { void load(); }, [load]);
 
-  const act = async (key: string, work: () => Promise<void>, done: string) => {
+  const act = async (key: string, work: () => Promise<void>, done: string, failureKey: TrashFailureKey) => {
     setBusy(key);
+    setError(null);
     try {
       await work();
       onToast(done, 'success');
       libraryChanged();
     } catch (error) {
-      onToast(error instanceof Error ? error.message : String(error), 'error');
+      setError({ key: failureKey, detail: error instanceof Error ? error.message : String(error) });
     } finally {
       setBusy(null);
       void load();
@@ -64,7 +65,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
         )}
       </div>
 
-      {songs === null && <Loader2 size={18} className="animate-spin text-zinc-400" />}
+      {loading && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {songs?.length === 0 && <div className="text-sm text-zinc-500 dark:text-zinc-400">{t('trashNothing')}</div>}
 
       <ul className="divide-y divide-zinc-200 dark:divide-white/5">
@@ -82,7 +83,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
             </div>
             <button
               type="button"
-              onClick={() => void act(entry.song.id, () => restoreTrashedSong(entry.song.id), t('trashRestored').replace('{title}', entry.song.title))}
+              onClick={() => void act(entry.song.id, () => restoreTrashedSong(entry.song.id), t('trashRestored').replace('{title}', entry.song.title), 'trashRestoreFailed')}
               disabled={busy !== null}
               className="inline-flex items-center gap-1.5 rounded-full bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-black"
             >
@@ -110,10 +111,11 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
         onConfirm={() => {
           const chosen = asking;
           setAsking(null);
-          if (chosen?.kind === 'one') void act(chosen.song.song.id, () => deleteTrashedSong(chosen.song.song.id), t('trashDeletedForGood'));
-          if (chosen?.kind === 'all') void act('all', emptyTrash, t('trashEmptied'));
+          if (chosen?.kind === 'one') void act(chosen.song.song.id, () => deleteTrashedSong(chosen.song.song.id), t('trashDeletedForGood'), 'trashDeleteFailed');
+          if (chosen?.kind === 'all') void act('all', emptyTrash, t('trashEmptied'), 'trashEmptyFailed');
         }}
       />
+      {error && <Toast message={serviceErrorStrings[language][error.key]} detail={error.detail} type="error" isVisible onClose={() => setError(null)} />}
     </div>
   );
 };

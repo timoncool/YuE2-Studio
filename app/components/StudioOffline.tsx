@@ -4,6 +4,7 @@ import { PlugZap, RefreshCw } from 'lucide-react';
 import { isDesktop } from '../services/externalLinks';
 import { restartOrRecheck } from '../services/studioRestart';
 import { useI18n } from '../context/I18nContext';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 
 /**
  * The studio service is not answering.
@@ -18,7 +19,7 @@ import { useI18n } from '../context/I18nContext';
  * the page returns to itself without a reload.
  */
 export const StudioOffline: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [seconds, setSeconds] = useState(0);
   const [checking, setChecking] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
@@ -49,7 +50,7 @@ export const StudioOffline: React.FC = () => {
         </div>
         <h2 className="mt-4 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-white">{t('studioOfflineTitle')}</h2>
         <p className="mt-3 text-sm leading-6 text-zinc-500 dark:text-zinc-400">{t('studioOfflineBody')}</p>
-        <p className="mt-2 text-xs tabular-nums text-zinc-400">{t('studioOfflineRetrying')} · {seconds} s</p>
+        <p className="mt-2 text-xs tabular-nums text-zinc-400">{t('studioOfflineRetrying')} · {serviceErrorStrings[language].studioOfflineElapsed.replace('{seconds}', String(seconds))}</p>
         <button
           type="button"
           disabled={checking}

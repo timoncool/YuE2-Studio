@@ -1,5 +1,6 @@
 import type { Language } from './translations';
 import { ptExitMeanings } from './ptExtra';
+import { serviceErrorStrings } from './ruFixServiceErrors';
 
 // Why a song failed, in the window's language. The service sends a code and fields beside
 // its English text (crates/music-server/src/song_errors.rs); here is a template for each
@@ -209,6 +210,14 @@ const PT: ErrorTexts = {
 
 const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT };
 
+const SUMMARY_KEYS = {
+  lost_device: 'generationLostDevice',
+  engine_unreachable: 'generationEngineUnreachable',
+  import_failed: 'generationImportFailed',
+  separator_unavailable: 'generationSeparatorUnavailable',
+  engine_refused: 'generationEngineRefused',
+} as const;
+
 // What an exit status of the engine means, by the service's key (song_errors.rs `EXIT_MEANINGS`), written before
 // "exit code" in the templates; `none` is a status without a meaning.
 const EXIT_MEANINGS: Record<Language, Record<string, string>> = {
@@ -272,11 +281,21 @@ export interface SongFailure {
   params?: Record<string, unknown> | null;
 }
 
-/** Why a song failed, in the window's language. Without a code, the service's text as it is: it shows there is no translation. */
-export function songErrorText(failure: SongFailure | null | undefined, language: Language): string {
-  const raw = failure?.message ?? '';
-  const template = failure?.code ? BY_LANGUAGE[language][failure.code] : undefined;
-  if (!template) return raw;
+/** A localized reason. A supplied summary keeps free-form service text out of the main message. */
+export function songErrorText(failure: SongFailure | null | undefined, language: Language, summary?: string): string {
+  const code = failure?.code;
+  if (code && Object.hasOwn(SUMMARY_KEYS, code)) return serviceErrorStrings[language][SUMMARY_KEYS[code as keyof typeof SUMMARY_KEYS]];
+  const templates = BY_LANGUAGE[language];
+  const template = code && Object.hasOwn(templates, code) ? templates[code] : undefined;
+  if (!template) return summary ?? failure?.message ?? '';
+  if (summary !== undefined && /\{(?:line|problem)\}/.test(template)) {
+    if (code === 'lost_exited_at_line') return songErrorText({ ...failure, code: 'lost_exited' }, language, summary);
+    if (code === 'lost_at_line') return templates.lost;
+    if (code === 'engine_fatal') return templates.engine_failed;
+    if (code === 'not_audio') return serviceErrorStrings[language].generationNotAudio;
+    if (code === 'score_unsingable' || code === 'score_unsingable_adapters') return serviceErrorStrings[language].generationUnsingable;
+    return summary;
+  }
   const params = failure?.params ?? {};
   return template.replace(/\{(\w+)\}/g, (match, key: string) => {
     const value = params[key];

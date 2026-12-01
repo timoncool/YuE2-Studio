@@ -4,6 +4,7 @@ import { Notice } from './kit/Notice';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useI18n } from '../context/I18nContext';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { issueReportUrl, STUDIO_REPO_URL, type IssueKind, type ReportFacts } from '../services/issueReport';
 
 /** The service's refusal, by kind: each has its own words in the window. */
@@ -38,7 +39,7 @@ export function refusalText(refusal: ProblemRefusal, t: (key: string) => string)
     case 'busy':
       return t('problemErrBusy');
     default:
-      return t('problemErrUnreachable').replace('{detail}', refusal.detail ?? '');
+      return t('problemErrUnreachable');
   }
 }
 
@@ -60,7 +61,9 @@ interface Props {
  */
 export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
   const { t, language } = useI18n();
-  const tt = t as (key: string) => string;
+  const errors = serviceErrorStrings[language];
+  const translate = t as (key: string) => string;
+  const tt = (key: string) => key === 'problemErrUnreachable' ? errors.problemReportReason_unreachable : translate(key);
   const dialogRef = useRef<HTMLDialogElement>(null);
   const [kind, setKind] = useState<IssueKind>('bug');
   const [what, setWhat] = useState('');
@@ -93,7 +96,7 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
       fetch('/v1/problem/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: previewBody, signal: controller.signal })
         .then(async response => {
           const body = await response.json().catch(() => null);
-          if (!response.ok) throw new Error(body ? refusalText(body as ProblemRefusal, tt) : `HTTP ${response.status}`);
+          if (!response.ok) throw new Error(body?.detail || body?.error || `HTTP ${response.status}`);
           setPreview(body as Record<string, unknown>);
         })
         .catch((error: unknown) => {
@@ -201,10 +204,12 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
             {preview ? (
               <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-zinc-600 dark:text-zinc-300">{sentText(preview)}</pre>
             ) : (
-              <span className="mt-2 block text-zinc-500">{previewError ?? <Loader2 size={12} className="inline animate-spin" />}</span>
+              <div className="mt-2 text-zinc-500">{previewError
+                ? <ErrorNote compact text={errors.problemPreviewFailed} detail={previewError} />
+                : <Loader2 size={12} className="inline animate-spin" />}</div>
             )}
           </details>
-          {refusal && <ErrorNote compact text={refusalText(refusal, tt)} />}
+          {refusal && <ErrorNote compact text={refusalText(refusal, tt)} detail={refusal.detail} />}
         </div>
       )}
       {!sent && (

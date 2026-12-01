@@ -34,7 +34,7 @@ interface CatalogVoice {
 }
 
 type Filters = { vocal_style?: string; sample?: boolean };
-type CatalogFailure = { text: string; detail: string; action?: NoteAction };
+type CatalogFailure = { text: string; detail: string; offline?: boolean; action?: NoteAction };
 
 async function catalogJson<T>(response: Response): Promise<T> {
   if (response.ok || !response.headers.get('content-type')?.includes('application/json')) {
@@ -178,8 +178,9 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
       const code = failure instanceof Error && 'code' in failure ? failure.code : undefined;
       const detail = failure instanceof Error ? failure.message : String(failure);
       setError({
-        text: code === 'download_cancelled' ? t('toolCancelled') : labels.installFailed.replace('{reason}', () => detail),
+        text: code === 'download_cancelled' ? t('toolCancelled') : labels.installFailed,
         detail,
+        offline: code === 'offline',
         action: { label: code === 'offline' || code === 'download_cancelled' ? t('download') : labels.retry, run: () => void install(id) },
       });
       return false;
@@ -241,6 +242,7 @@ export function RvcCuratedVoices({ onInstalled, onChoose, disabled, installedIds
       {!catalog && !error && <div role="status" className="mt-2">{labels.loading}</div>}
       {catalog?.length === 0 && <div className="mt-2">{labels.empty}</div>}
       {error && <div className="mt-2"><ErrorNote compact text={error.text} detail={error.detail} action={error.action}
+        reason={error.offline ? { code: 'rvcVoiceReason_offline' } : undefined}
         onClose={catalog ? () => setError(undefined) : undefined} /></div>}
       {!installing && installedName && <div role="status" className="mt-2">{labels.installDone.replace('{voice}', installedName)}</div>}
       {catalog && catalog.length > 0 && (

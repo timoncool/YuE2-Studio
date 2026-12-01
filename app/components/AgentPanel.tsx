@@ -60,18 +60,23 @@ export const AgentPanel: React.FC = () => {
 
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      fetch(apiUrl('/mcp/status'), { headers: SELF_READ })
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return response.json() as Promise<McpStatus>;
-        })
-        .then((body) => {
-          if (!alive) return;
+    const load = async () => {
+      try {
+        const response = await fetch(apiUrl('/mcp/status'), { headers: SELF_READ });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          if (alive) setFailed(failureOf('agentStatus', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+          return;
+        }
+        const body = await response.json() as McpStatus;
+        if (alive) {
           setStatus(body);
           setFailed(null);
-        })
-        .catch((error: Error) => alive && setFailed(failureOf('agentStatus', error)));
+        }
+      } catch (error) {
+        if (alive) setFailed(failureOf('agentStatus', error));
+      }
+    };
     const stop = poll(load, 3000);
     return () => {
       alive = false;

@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { ErrorNote } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
+import { failureStrings } from '../i18n/failures';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { DevicePicker, type Device } from './DevicePicker';
 import { FieldLabel } from './kit/FieldLabel';
@@ -28,36 +30,43 @@ export const ToolDevice: React.FC<{
   const { t, language } = useI18n();
   const page = toolsPageStrings[language];
   const [state, setState] = useState<ToolDeviceState | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<{ detail: string; saving: boolean; status?: number } | null>(null);
 
   const load = useCallback(async () => {
     try {
       setState((await readToolDevices())[tool]);
       setError(null);
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError({ detail: problem instanceof Error ? problem.message : String(problem), saving: false });
     }
   }, [tool]);
 
   useEffect(() => { void load(); }, [load]);
 
   const choose = async (device: Device) => {
-    const response = await fetch(`/v1/tools/devices/${tool}`, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ device }),
-    });
-    if (!response.ok) {
-      const body = await response.json().catch(() => null);
-      setError(body?.error || `${response.status}`);
+    try {
+      const response = await fetch(`/v1/tools/devices/${tool}`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ device }),
+      });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError({ detail: body?.error || `${response.status} ${response.statusText}`.trim(), saving: true, status: response.status });
+        return;
+      }
+      setState((await response.json()).tools[tool]);
+      setError(null);
+    } catch (problem) {
+      setError({ detail: problem instanceof Error ? problem.message : String(problem), saving: true });
       return;
     }
-    setState((await response.json()).tools[tool]);
-    setError(null);
     onChange?.();
   };
 
-  const problem = error ?? state?.error;
+  const problem = error?.detail ?? state?.error;
+  const problemText = error?.saving ? serviceErrorStrings[language].toolDeviceSaveFailed
+    : error ? failureStrings[language].componentStatus : page.unavailable;
   const hasCard = Boolean(state?.card && state.card !== 'cpu');
   return (
     <div className="grid text-xs">
@@ -67,7 +76,8 @@ export const ToolDevice: React.FC<{
           cardAvailable={cardAvailable ?? hasCard}
           detail={{ auto: buildName(state?.auto), cuda: hasCard ? buildName(state?.card) : undefined }} />
       </fieldset>
-      {problem && <div className="mt-1.5"><ErrorNote compact text={page.unavailable} detail={problem} /></div>}
+      {problem && <div className="mt-1.5"><ErrorNote compact text={problemText} detail={problem}
+        reason={error?.status === undefined ? undefined : { code: 'httpStatus', status: error.status }} /></div>}
     </div>
   );
 };

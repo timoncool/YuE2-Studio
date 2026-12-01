@@ -201,7 +201,10 @@ const CommonsSearch: React.FC<{
     try {
       const response = await fetch(`/v1/media/${kind === 'photo' ? 'photos' : 'videos'}?q=${encodeURIComponent(q)}&from=${from}`);
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || `the search answered ${response.status}`);
+      if (!response.ok) {
+        setProblem(failureOf('mediaSearch', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       setFound(shown => (from > 0 && shown?.query === q
         ? { query: q, total: body.total ?? 0, photos: [...shown.photos, ...(body.photos ?? [])], videos: [...shown.videos, ...(body.videos ?? [])] }
         : { query: q, total: body.total ?? 0, photos: body.photos ?? [], videos: body.videos ?? [] }));
@@ -430,7 +433,10 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
       })
         .then(async response => {
           const body = await response.json().catch(() => null);
-          if (!response.ok) throw new Error(body?.error || `the template answered ${response.status}`);
+          if (!response.ok) {
+            setProblem(failureOf('coverTemplate', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+            return;
+          }
           if (typeof body?.prompt === 'string') setPrompt(body.prompt);
         })
         .catch(reason => setProblem(failureOf('coverTemplate', reason)));
@@ -448,7 +454,7 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `saving the templates answered ${response.status}`);
+        setProblem(failureOf('coverTemplatesSave', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
       }
     } catch (reason) {
       setProblem(failureOf('coverTemplatesSave', reason));
@@ -468,9 +474,15 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
         body: JSON.stringify({ model_id: modelId, prompt: prompt.trim() }),
       });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || `Cover generation failed (${response.status})`);
+      if (!response.ok) {
+        setProblem(failureOf('coverGenerate', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       const image = body?.body?.data?.[0];
-      if (!image?.b64_json) throw new Error('OpenRouter returned no image data.');
+      if (!image?.b64_json) {
+        setProblem(failureOf('coverGenerate', null, { code: 'coverNoImageData' }));
+        return;
+      }
       const mediaType = typeof image.media_type === 'string' ? image.media_type : 'image/png';
       onChoice({ kind: 'image', base64: image.b64_json, mediaType, url: `data:${mediaType};base64,${image.b64_json}` });
     } catch (reason) {

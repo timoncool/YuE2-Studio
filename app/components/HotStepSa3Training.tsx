@@ -1,5 +1,7 @@
 import { useEffect, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf } from './kit/ErrorNote';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
+import type { Language } from '../i18n/translations';
 import { formatSize } from '../services/fileSize';
 import { fetchSa3Training, installSa3Training, startSa3Training, type Dataset, type HotStepTrainingTarget, type Sa3TrainingSettings, type Sa3TrainingStatus } from '../services/training';
 
@@ -30,11 +32,11 @@ const fields = [
   ['seed', 42, 0, 4294967295, 1],
 ] as const;
 
-export function HotStepSa3Training({ target, dataset, busy, language, labels, card, control, primary, onStarted, onError }: {
+export function HotStepSa3Training({ target, dataset, busy, language, labels, card, control, primary, onStarted }: {
   target: HotStepTrainingTarget;
   dataset: Dataset;
   busy: boolean;
-  language: string;
+  language: Language;
   labels: { start: string; steps: string; rank: string; alpha: string; learning_rate: string; seed: string };
   card: string;
   control: string;
@@ -47,6 +49,7 @@ export function HotStepSa3Training({ target, dataset, busy, language, labels, ca
   const [status, setStatus] = useState<Sa3TrainingStatus>();
   const [working, setWorking] = useState(false);
   const [statusFailed, setStatusFailed] = useState(false);
+  const [failure, setFailure] = useState<{ action: 'start' | 'install'; detail: string } | null>(null);
   useEffect(() => {
     let active = true;
     const refresh = async () => {
@@ -71,6 +74,7 @@ export function HotStepSa3Training({ target, dataset, busy, language, labels, ca
 
   const perform = async (action: 'start' | 'install') => {
     setWorking(true);
+    setFailure(null);
     try {
       if (action === 'start') {
         await startSa3Training(target, dataset.id, dataset.name, current);
@@ -79,7 +83,7 @@ export function HotStepSa3Training({ target, dataset, busy, language, labels, ca
         await installSa3Training(target);
         setStatus(await fetchSa3Training(target));
       }
-    } catch (error) { onError(error instanceof Error ? error.message : String(error)); }
+    } catch (error) { setFailure({ action, detail: error instanceof Error ? error.message : String(error) }); }
     finally { setWorking(false); }
   };
 
@@ -92,6 +96,9 @@ export function HotStepSa3Training({ target, dataset, busy, language, labels, ca
       {status.installing ? [installing, percent === undefined ? '' : percent + '%'].filter(Boolean).join(' ') : [install, size].filter(Boolean).join(' · ')}
     </button>}
     {progress?.error && <div className="mt-2"><FailureNote failure={failureOf('trainingStopped', progress.error)} /></div>}
+    {failure && <div className="mt-2"><ErrorNote compact
+      text={serviceErrorStrings[language][failure.action === 'start' ? 'trainingActionFailed' : 'trainingInstallFailed']}
+      detail={failure.detail} onClose={() => setFailure(null)} /></div>}
     <div className="mt-3 grid gap-3 sm:grid-cols-3">
       {fields.map(([key, fallback, min, max, step]) => <label className="grid gap-1 text-xs" key={key}>
         <span>{key === 'duration_seconds' ? duration_seconds : labels[key]}</span>

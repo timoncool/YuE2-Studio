@@ -24,7 +24,7 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   const { t, language } = useI18n();
   const [status, setStatus] = useState<Status>();
   const [waiting, setWaiting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const notifyInstalled = useRef(onInstalled);
   useEffect(() => { notifyInstalled.current = onInstalled; }, [onInstalled]);
   useEffect(() => {
@@ -52,14 +52,36 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
 
   async function install() {
     setWaiting(true);
-    setError('');
+    setError(null);
     try {
       const response = await fetch(url, { method: 'POST' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError(failureOf('component', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        setWaiting(false);
+        return;
+      }
       const result = await response.json();
-      if (!response.ok || result.started !== true) throw new Error(result.error || `HTTP ${response.status}`);
+      if (result?.started !== true) {
+        setError(failureOf('component', result?.error, { code: 'nativeRuntimeReason_invalidStart' }));
+        setWaiting(false);
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(failureOf('component', problem));
       setWaiting(false);
+    }
+  }
+
+  async function cancel() {
+    setError(null);
+    try {
+      const response = await fetch(url, { method: 'DELETE' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError(failureOf('componentCancel', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+      }
+    } catch (problem) {
+      setError(failureOf('componentCancel', problem));
     }
   }
 
@@ -72,12 +94,11 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   return <div className="space-y-2 text-xs">
     {busy ? <>
       <WorkProgress label={t('downloading')} percent={download?.total_bytes ? Math.min(100, percent) : null} />
-      {download && !download.done && <SecondaryButton onClick={() => {
-        void fetch(url, { method: 'DELETE' }).catch(problem => setError(String(problem)));
-      }}>{t('cancelDownload')}</SecondaryButton>}
+      {download && !download.done && <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}
     </> : <SecondaryButton onClick={() => void install()}>
       {update ? <RefreshCw size={13} aria-hidden /> : <Download size={13} aria-hidden />}{size ? `${action} · ${size}` : action}
     </SecondaryButton>}
-    {!busy && (error || download?.error) && <FailureNote failure={failureOf('component', error || download?.error)} />}
+    {error ? <FailureNote failure={error} onClose={() => setError(null)} />
+      : !busy && download?.error && <FailureNote failure={failureOf('component', download.error)} />}
   </div>;
 }

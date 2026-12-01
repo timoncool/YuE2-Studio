@@ -6,7 +6,8 @@ import { changeCoverLook, type CoverLook, readJson, useCoverLook, useOpenRouterS
 import { COVER_PATTERNS, patternArt } from '../services/coverArt';
 import type { CommonsPhoto } from './CoverPicker';
 import { CoverModelChoice } from './ProviderSettings';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { Notice } from './kit/Notice';
 
 /**
@@ -115,7 +116,10 @@ const TemplateEditor: React.FC<{
       })
         .then(async response => {
           const body = await response.json().catch(() => null);
-          if (!response.ok) throw new Error(body?.error || `the template answered ${response.status}`);
+          if (!response.ok) {
+            setProblem(failureOf('coverTemplate', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+            return;
+          }
           setPreview(typeof body?.prompt === 'string' ? body.prompt : '');
           setProblem(null);
         })
@@ -229,7 +233,7 @@ const TemplateEditor: React.FC<{
 };
 
 export const CoverTemplateSettings: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const { data: look, error: lookError } = useCoverLook(true);
   const { data: openRouter, error: openRouterError } = useOpenRouterSettings<{ configured: boolean }>();
   const [templates, setTemplates] = useState<CoverTemplate[]>([]);
@@ -260,7 +264,7 @@ export const CoverTemplateSettings: React.FC = () => {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `saving the cover settings answered ${response.status}`);
+        setProblem(failureOf('coverTemplatesSave', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
       }
     } catch (reason) {
       setProblem(failureOf('coverTemplatesSave', reason));
@@ -371,7 +375,7 @@ export const CoverTemplateSettings: React.FC = () => {
           </label>
 
           {look.photo && look.problem && (
-            <Notice variant="plain" text={t('coverLookProblem').replace('{reason}', () => look.problem ?? '')} />
+            <ErrorNote compact text={serviceErrorStrings[language].coverLookProblemSummary} detail={look.problem} />
           )}
         </>
       )}

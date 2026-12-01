@@ -59,8 +59,16 @@ export function HotStepCoverFields({ draft, onChange, ready, refresh, controlCla
     setInstalling(true);
     try {
       const reply = await fetch('/v1/music/native/hotstep/install', { method: 'POST' });
+      if (!reply.ok) {
+        const problem = await reply.json().catch(() => null);
+        setError(failureOf('component', problem?.error || reply.statusText, { code: 'httpStatus', status: reply.status }));
+        return;
+      }
       const state = await reply.json();
-      if (!reply.ok || !state.ready) throw new Error(state.error || text.error);
+      if (!state?.ready) {
+        setError(failureOf('component', state?.error, { code: 'nativeRuntimeReason_invalidStart' }));
+        return;
+      }
       refresh();
     } catch (error) {
       setError(failureOf('component', error));

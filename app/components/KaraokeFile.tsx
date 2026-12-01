@@ -41,6 +41,7 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
 
   if (!song.audioUrl) return null;
   const hasKaraoke = Boolean(song.lrcContent?.trim());
+  const reasonText = karaokeReason(t, error);
 
   const send = async (body: object) => {
     setBusy(true);
@@ -131,7 +132,8 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
         </div>
       )}
       {badTime && <Notice variant="plain" text={t('karaokeEditBadTime')} />}
-      {error && <ErrorNote compact text={karaokeReason(t, error) ?? failureStrings[language].karaokeFile} detail={error} onClose={() => setError(null)} />}
+      {error && <ErrorNote compact text={reasonText && reasonText !== error ? reasonText : failureStrings[language].karaokeFile}
+        detail={error} onClose={() => setError(null)} />}
       <ConfirmDialog
         isOpen={replacing !== null}
         title={t('karaokeLoadFile')}

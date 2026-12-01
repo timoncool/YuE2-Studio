@@ -22,7 +22,7 @@ export const ModelPreset: React.FC<{ inUse: boolean; disabled: boolean; onDone: 
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null) as { error?: string } | null;
-        setError(failureOf('modelPreset', body?.error || `${response.status} ${response.statusText}`));
+        setError(failureOf('modelPreset', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
         return;
       }
       onDone();

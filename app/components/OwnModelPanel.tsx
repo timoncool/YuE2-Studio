@@ -117,7 +117,10 @@ export const OwnModelPanel: React.FC = () => {
   const reveal = async () => {
     try {
       const response = await fetch('/setup/own-model/reveal', { method: 'POST' });
-      if (!response.ok) setError(failureOf('folderOpen', (await response.json().catch(() => null) as { error?: string } | null)?.error || `${response.status} ${response.statusText}`));
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        setError(failureOf('folderOpen', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+      }
     } catch (reason) {
       setError(failureOf('folderOpen', reason));
     }

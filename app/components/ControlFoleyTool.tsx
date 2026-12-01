@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { ErrorNote } from './kit/ErrorNote';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { useQuery } from '@tanstack/react-query';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
@@ -52,7 +53,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const [description, setDescription] = useState('');
   const [duration, setDuration] = useState('');
   const [uploading, setUploading] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ detail: string; generating: boolean } | null>(null);
   const status = model.data;
   const page = toolsPageStrings[language];
   const limits = status?.duration_seconds;
@@ -69,7 +70,8 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   async function generate(): Promise<boolean> {
     if (!source || !canCreate) return false;
     setUploading(true);
-    setError('');
+    setError(null);
+    let generating = false;
     try {
       const ext = source.name.split('.').at(-1)?.toLowerCase();
       if (!ext || !['mp4', 'mov', 'webm', 'mkv'].includes(ext)) throw new Error(text.error);
@@ -83,11 +85,12 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       }
       const imported = await response.json() as { name?: string };
       if (!imported.name) throw new Error(text.error);
+      generating = true;
       onGenerate({ music_source: { kind: 'audio_cpp', model: 'controlfoley' }, controlfoley_video: imported.name,
         style: description.trim(), lyrics: '', duration_seconds: seconds, output_format: 'wav32' });
       return true;
     } catch (problem) {
-      setError(problem instanceof Error && problem.message ? problem.message : text.error);
+      setError({ detail: problem instanceof Error ? problem.message : String(problem), generating });
       return false;
     } finally {
       setUploading(false);
@@ -114,7 +117,8 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         <PrimaryButton disabled={!canCreate} onClick={() => void generate().then(ok => setQueued(ok))}>{text.create}</PrimaryButton>
         <ActionReason>{reason ?? (queued ? page.inLibrary : '')}</ActionReason>
       </>}
-    error={error && <ErrorNote text={text.error} detail={error} onClose={() => setError('')} />}
+    error={error && <ErrorNote text={error.generating ? serviceErrorStrings[language].foleyGenerateFailed : text.error}
+      detail={error.detail} onClose={() => setError(null)} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
     {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void model.refetch()}
       models={[{ id: 'controlfoley', name: status.name, hint: page.navFoley, bytes: status.ready ? undefined : status.missing_bytes, installed: status.ready }]} />}

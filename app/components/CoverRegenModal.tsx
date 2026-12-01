@@ -73,7 +73,10 @@ export const CoverRegenModal: React.FC<CoverRegenModalProps> = ({ song, onClose,
       const [path, method, body] = request;
       const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const answer = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(answer?.error || `Storing the cover failed (${response.status})`);
+      if (!response.ok) {
+        setError(failureOf('coverSave', answer?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       onCoverSaved?.(song.id, apiUrl(cover));
       onClose();
     } catch (reason) {

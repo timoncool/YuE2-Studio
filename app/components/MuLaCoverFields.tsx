@@ -27,20 +27,21 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
   const { language } = useI18n();
   const text = strings[language];
   const [installing, setInstalling] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<{ detail: string; status?: number } | null>(null);
 
   const install = async () => {
-    setError('');
+    setError(null);
     setInstalling(true);
     try {
       const response = await fetch('/v1/music/audio-cpp/mulacover/runtime', { method: 'POST' });
       if (!response.ok) {
-        const body = await response.json();
-        throw new Error(typeof body.error === 'string' ? body.error : text.error);
+        const body = await response.json().catch(() => null);
+        setError({ detail: typeof body?.error === 'string' ? body.error : response.statusText, status: response.status });
+        return;
       }
       onInstall();
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError({ detail: error instanceof Error ? error.message : String(error) });
     } finally {
       setInstalling(false);
     }
@@ -59,7 +60,8 @@ export function MuLaCoverFields({ value, onChange, onInstall, missingSoxr, contr
       {missingSoxr && <div>
         <button type="button" className="text-xs underline disabled:opacity-50" disabled={installing}
           onClick={() => void install()}>{installing ? text.installing : text.install}</button>
-        {error && <ErrorNote text={text.error} detail={error} onClose={() => setError('')} />}
+        {error && <ErrorNote text={text.error} detail={error.detail}
+          reason={error.status === undefined ? undefined : { code: 'httpStatus', status: error.status }} onClose={() => setError(null)} />}
       </div>}
     </div>
   );
