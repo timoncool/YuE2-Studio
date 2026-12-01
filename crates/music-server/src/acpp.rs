@@ -308,7 +308,7 @@ impl Acpp {
     /// music engine's cuBLAS 13, which the engine runtime downloads.
     pub fn installed(&self, build: Build) -> bool {
         self.missing(build).iter().all(|asset| asset.url == SOXR_URL)
-            && (std::env::var_os("YUE_AUDIOCPP_SERVER").is_some() || self.missing_libraries(build).is_empty())
+            && (std::env::var_os("YUE_AUDIOCPP_SERVER").is_some() || self.missing_libraries(build).is_ok_and(|missing| missing.is_empty()))
     }
 
     #[cfg(windows)]
@@ -344,9 +344,21 @@ impl Acpp {
 
     /// The CUDA libraries a CUDA build loads that are in none of the places the loader finds them for the server: beside
     /// the program, the music engine's CUDA libraries (`cuda13_libraries`, on Linux those of both CUDA builds), and
-    /// PATH or LD_LIBRARY_PATH, which the server inherits (an installed CUDA Toolkit's own).
-    fn missing_libraries(&self, build: Build) -> Vec<&'static str> {
+    /// PATH or the filtered LD_LIBRARY_PATH (which can include an installed CUDA Toolkit).
+    fn missing_libraries(&self, build: Build) -> Result<Vec<&'static str>> {
         let beside = self.folder(build);
+        if cfg!(target_os = "linux") {
+            let required = linux_cuda_libraries(build);
+            if required.is_empty() {
+                return Ok(Vec::new());
+            }
+            let beside = std::path::absolute(beside).context("resolve the packaged audio.cpp server directory")?;
+            let (_, path) = self.linux_library_path(build, &beside.join(exe_name()))?;
+            let dirs: Vec<_> = path.iter().flat_map(std::env::split_paths).collect();
+            return Ok(required.iter().copied().filter(|library| {
+                !beside.join(library).is_file() && !dirs.iter().any(|dir| dir.join(library).is_file())
+            }).collect());
+        }
         let variable = if cfg!(windows) { "PATH" } else { "LD_LIBRARY_PATH" };
         let path: Vec<PathBuf> = std::env::var_os(variable).map(|path| std::env::split_paths(&path).collect()).unwrap_or_default();
         let mut dirs: Vec<&Path> = vec![&beside];
@@ -354,10 +366,7 @@ impl Acpp {
             dirs.push(cuda13);
         }
         dirs.extend(path.iter().map(PathBuf::as_path));
-        if cfg!(target_os = "linux") {
-            return linux_cuda_libraries(build).iter().copied().filter(|library| !dirs.iter().any(|dir| dir.join(library).is_file())).collect();
-        }
-        acpp_server::asset::missing_libraries(build, &dirs)
+        Ok(acpp_server::asset::missing_libraries(build, &dirs))
     }
 
     fn config(&self, build: Build, models: Vec<ModelEntry>) -> Result<ServerConfig> {
@@ -402,7 +411,7 @@ impl Acpp {
             bail!("audio.cpp's server is not installed: {} is missing; download it in Settings - Models", config.exe.display());
         }
         if std::env::var_os("YUE_AUDIOCPP_SERVER").is_none() {
-            let missing = self.missing_libraries(build);
+            let missing = self.missing_libraries(build)?;
             if !missing.is_empty() {
                 bail!("audio.cpp's server is missing {} beside it; download it again in Settings - Models", missing.join(", "));
             }
@@ -425,37 +434,10 @@ impl Acpp {
         } else {
             None
         };
-        let required = linux_cuda_libraries(build);
-        let ld_library_path = if cfg!(target_os = "linux") {
-            let beside = std::path::absolute(self.folder(build)).context("resolve the packaged audio.cpp server directory")?;
-            let packaged = config.exe == beside.join(exe_name());
-            let mut candidates = Vec::new();
-            if !required.is_empty() {
-                candidates.push(beside.as_path());
-                candidates.extend(self.cuda13_libraries.get().map(PathBuf::as_path));
-            } else if !packaged {
-                candidates.extend(config.exe.parent());
-                candidates.push(beside.as_path());
-            }
-            let (added, unrepresentable): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|dir| std::env::join_paths([dir]).is_ok());
-            let inherited = std::env::var_os("LD_LIBRARY_PATH");
-            let inherited: Vec<_> = inherited.iter().flat_map(std::env::split_paths).collect();
-            for dir in unrepresentable {
-                let needed = required.iter().find(|&&library| {
-                    // The packaged CUDA binary also searches its own directory through $ORIGIN.
-                    dir.join(library).is_file()
-                        && !(packaged && beside.join(library).is_file())
-                        && !added.iter().any(|dir| dir.join(library).is_file())
-                        && !inherited.iter().any(|dir| dir.join(library).is_file())
-                });
-                if let Some(library) = needed {
-                    bail!("cannot add {} to LD_LIBRARY_PATH for the audio.cpp server: it contains ':' and is needed for {library}", dir.display());
-                }
-            }
-            (!added.is_empty()).then(|| std::env::join_paths(added.into_iter().chain(inherited.iter().map(PathBuf::as_path)))
-                .context("build LD_LIBRARY_PATH for the audio.cpp server")).transpose()?
+        let (override_ld_path, ld_library_path) = if cfg!(target_os = "linux") {
+            self.linux_library_path(build, &config.exe)?
         } else {
-            None
+            (false, None)
         };
         Ok(move |command: &mut std::process::Command| {
             if let Some(uuid) = &cuda_uuid {
@@ -465,11 +447,52 @@ impl Acpp {
             if let Some(path) = &path {
                 command.env("PATH", path);
             }
-            if let Some(path) = &ld_library_path {
-                command.env("LD_LIBRARY_PATH", path);
-                dub_core::proc::outside_appimage(command);
+            if override_ld_path {
+                match &ld_library_path {
+                    Some(path) => command.env("LD_LIBRARY_PATH", path),
+                    None => command.env_remove("LD_LIBRARY_PATH"),
+                };
             }
         })
+    }
+
+    /// The filtered Linux loader path, and whether it replaces the shared launcher's default.
+    fn linux_library_path(&self, build: Build, exe: &Path) -> Result<(bool, Option<std::ffi::OsString>)> {
+        let required = linux_cuda_libraries(build);
+        let beside = std::path::absolute(self.folder(build)).context("resolve the packaged audio.cpp server directory")?;
+        let packaged = exe == beside.join(exe_name());
+        let mut candidates = Vec::new();
+        if !required.is_empty() {
+            candidates.push(beside.as_path());
+            candidates.extend(self.cuda13_libraries.get().map(PathBuf::as_path));
+        } else if !packaged {
+            candidates.extend(exe.parent());
+            candidates.push(beside.as_path());
+        }
+        let (added, unrepresentable): (Vec<_>, Vec<_>) = candidates.into_iter().partition(|dir| std::env::join_paths([dir]).is_ok());
+        let inherited = std::env::var_os("LD_LIBRARY_PATH");
+        let mut command = std::process::Command::new(exe);
+        let override_path = !added.is_empty();
+        if override_path {
+            let path = std::env::join_paths(added.into_iter().map(Path::to_path_buf).chain(inherited.iter().flat_map(std::env::split_paths)))
+                .context("build LD_LIBRARY_PATH for the audio.cpp server")?;
+            command.env("LD_LIBRARY_PATH", path);
+        }
+        dub_core::proc::outside_appimage(&mut command);
+        let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH")
+            .map_or_else(|| inherited, |(_, value)| value.map(std::ffi::OsStr::to_os_string));
+        for dir in unrepresentable {
+            let needed = required.iter().find(|&&library| {
+                // The packaged CUDA binary also searches its own directory through $ORIGIN.
+                dir.join(library).is_file()
+                    && !(packaged && beside.join(library).is_file())
+                    && !path.iter().flat_map(std::env::split_paths).any(|dir| dir.join(library).is_file())
+            });
+            if let Some(library) = needed {
+                bail!("cannot add {} to LD_LIBRARY_PATH for the audio.cpp server: it contains ':' and is needed for {library}", dir.display());
+            }
+        }
+        Ok((override_path, path))
     }
 
     /// Private to generation. Stopping one of these jobs can reap the process
@@ -852,8 +875,34 @@ impl Drop for Work<'_> {
 mod tests {
     use super::*;
 
+    #[cfg(target_os = "linux")]
+    const SYSTEM_LIBRARIES: &str = "/opt/yue-acpp-test/lib";
+
+    #[cfg(target_os = "linux")]
+    fn run_in_appimage(test: &str, appdir: &Path) {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", test])
+            .env("YUE_ACPP_TEST_APPIMAGE", test)
+            .env("APPDIR", appdir)
+            .env("LD_LIBRARY_PATH", std::env::join_paths([appdir.join("usr/lib"), PathBuf::from(SYSTEM_LIBRARIES)]).unwrap())
+            .env_remove("YUE_AUDIOCPP_SERVER")
+            .output().unwrap();
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        assert!(output.status.success() && stdout.contains("1 passed"),
+            "AppImage regression check failed: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+    }
+
     #[test]
     fn acpp_gpu_launch_keeps_the_unicode_config_argument_and_selects_the_card() {
+        #[cfg(target_os = "linux")]
+        {
+            const TEST: &str = "acpp::tests::acpp_gpu_launch_keeps_the_unicode_config_argument_and_selects_the_card";
+            if std::env::var("YUE_ACPP_TEST_APPIMAGE").as_deref() != Ok(TEST) {
+                let root = tempfile::tempdir().unwrap();
+                run_in_appimage(TEST, root.path());
+                return;
+            }
+        }
         let root = tempfile::Builder::new().prefix("YuE Студия ").tempdir().unwrap();
         let acpp = Acpp::new(root.path());
         let shared_cuda = root.path().join("Shared CUDA");
@@ -898,16 +947,47 @@ mod tests {
             #[cfg(target_os = "linux")]
             {
                 let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
-                let inherited = std::env::var_os("LD_LIBRARY_PATH");
-                let mut expected = vec![acpp.folder(build), shared_cuda.clone()];
-                expected.extend(inherited.iter().flat_map(std::env::split_paths));
-                assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
+                assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), [
+                    acpp.folder(build), shared_cuda.clone(), PathBuf::from(SYSTEM_LIBRARIES),
+                ]);
             }
         };
 
         // The shared launcher builds the real command but there is no executable to run.
         assert!(matches!(Server::start(&config, READY_WITHIN, &inspect), Err(AcppError::Spawn { .. })));
         assert!(config_path.is_file());
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn acpp_cuda_readiness_ignores_appimage_libraries_removed_at_launch() {
+        const TEST: &str = "acpp::tests::acpp_cuda_readiness_ignores_appimage_libraries_removed_at_launch";
+        if std::env::var("YUE_ACPP_TEST_APPIMAGE").as_deref() != Ok(TEST) {
+            let appdir = tempfile::tempdir().unwrap();
+            run_in_appimage(TEST, appdir.path());
+            return;
+        }
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        let build = Build::Cuda13;
+        let image_libs = PathBuf::from(std::env::var_os("APPDIR").unwrap()).join("usr/lib");
+        fs::create_dir_all(&image_libs).unwrap();
+        let packaged = acpp.folder(build);
+        fs::create_dir_all(&packaged).unwrap();
+        let (&missing, other_libraries) = linux_cuda_libraries(build).split_first().unwrap();
+        fs::write(image_libs.join(missing), b"").unwrap();
+        for library in other_libraries {
+            fs::write(packaged.join(library), b"").unwrap();
+        }
+        let config = acpp.config(build, Vec::new()).unwrap();
+        fs::write(&config.exe, b"").unwrap();
+
+        let mut command = std::process::Command::new(&config.exe);
+        acpp.prepare(build, &config, None).unwrap()(&mut command);
+        let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
+        assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), [packaged, PathBuf::from(SYSTEM_LIBRARIES)]);
+        assert_eq!(acpp.missing_libraries(build).unwrap(), [missing]);
+        assert!(acpp.check_runtime(build, &config).unwrap_err().to_string().contains(missing));
     }
 
     #[cfg(target_os = "linux")]

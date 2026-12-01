@@ -125,6 +125,7 @@ pub fn cors() -> tower_http::cors::CorsLayer {
         }))
         .allow_methods(Any)
         .allow_headers(Any)
+        .expose_headers([header::ETAG])
 }
 
 /// The setting for the page. The key is shown only to this computer.
@@ -273,6 +274,27 @@ pub async fn interface(request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn cross_origin_loopback_response_exposes_etag() {
+        use axum::{Router, body::Body, routing::get};
+        use tower::ServiceExt;
+
+        let origin = "http://tauri.localhost";
+        let response = Router::new()
+            .route("/stem.wav", get(|| async { ([(header::ETAG, "\"stem\"")], "audio") }))
+            .layer(cors())
+            .oneshot(Request::builder()
+                .uri("http://127.0.0.1:8085/stem.wav")
+                .header(header::ORIGIN, origin)
+                .body(Body::empty()).unwrap())
+            .await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+        assert!(response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap()
+            .split(',').any(|name| name.trim().eq_ignore_ascii_case("etag")));
+    }
 
     #[test]
     fn a_forwarded_request_is_not_this_computer() {
