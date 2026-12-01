@@ -1183,7 +1183,7 @@ impl EngineOptions {
         use music_engine::yue_server::ComputeBackend;
         match self.backend {
             ComputeBackend::Vulkan => true,
-            ComputeBackend::Auto => self.cuda_build().is_none() && self.resolved_vulkan_gpu.is_some(),
+            ComputeBackend::Auto => !cfg!(target_os = "macos") && self.cuda_build().is_none() && self.resolved_vulkan_gpu.is_some(),
             ComputeBackend::Cuda | ComputeBackend::Hip | ComputeBackend::Cpu => false,
         }
     }
@@ -1193,22 +1193,24 @@ impl EngineOptions {
     }
 
     /// The devices a start tries, in order. A device chosen in Settings is
-    /// the only one, whatever happens to it. Auto goes CUDA, Vulkan, the
-    /// processor: CUDA when one of its builds runs this card and driver,
-    /// Vulkan when there is a card, and the processor always, last.
+    /// the only one, whatever happens to it. On Windows, Auto uses the planned
+    /// CUDA or Vulkan device. Elsewhere the single native build picks its own
+    /// device. The processor is always last under Auto.
     fn device_chain(&self, failed: &[music_engine::yue_server::ComputeBackend]) -> Vec<music_engine::yue_server::ComputeBackend> {
         use music_engine::yue_server::ComputeBackend;
         if self.backend != ComputeBackend::Auto {
             return vec![self.backend];
         }
-        let mut chain = Vec::new();
-        if cfg!(target_os = "macos") {
-            chain.push(ComputeBackend::Auto);
-        } else if self.cuda_build().is_some() {
-            chain.push(ComputeBackend::Cuda);
+        #[cfg(not(windows))]
+        let mut chain = vec![ComputeBackend::Auto];
+        #[cfg(windows)]
+        let mut chain = if self.cuda_build().is_some() {
+            vec![ComputeBackend::Cuda]
         } else if self.uses_vulkan() {
-            chain.push(ComputeBackend::Vulkan);
-        }
+            vec![ComputeBackend::Vulkan]
+        } else {
+            Vec::new()
+        };
         chain.retain(|device| !failed.contains(device));
         chain.push(ComputeBackend::Cpu);
         chain
@@ -16071,6 +16073,28 @@ mod tests {
         assert_eq!(auto.device_chain(&[]).last(), Some(&ComputeBackend::Cpu));
     }
 
+    #[cfg(not(windows))]
+    #[test]
+    fn auto_device_chain_leaves_device_selection_to_the_native_build_with_a_resolved_cuda_card() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu};
+        let card = test_startup_gpu_card(0, 1);
+        let options = EngineOptions {
+            backend: Auto,
+            resolved_cuda_gpu: Some(CudaLaunchGpu {
+                uuid: card.uuid,
+                name: card.name,
+                compute: (8, 9),
+                driver: 590,
+                build: Some(hardware::CudaBuild::Cuda13),
+                memory_mib: 24576,
+                free_mib: None,
+            }),
+            ..EngineOptions::default()
+        };
+        assert_eq!(options.device_chain(&[]), vec![Auto, Cpu]);
+        assert_eq!(options.device_chain(&[Auto]), vec![Cpu]);
+    }
+
     #[test]
     fn auto_keeps_flash_attention_on_any_cuda_card() {
         use music_engine::yue_server::ComputeBackend;
@@ -16751,7 +16775,9 @@ mod tests {
         let error = resolve_engine_device(Auto, Some(hardware::GpuChoice::Uuid(first.uuid)), &visible, &vulkan, no_probe).unwrap_err();
         assert!(error.contains("outside CUDA_VISIBLE_DEVICES"));
         let unreadable = visible_cuda_cards(Some(cards), Some(std::ffi::OsStr::new("invalid")), || panic!("invalid token"));
-        assert_eq!(resolve_engine_device(Auto, None, &unreadable, &vulkan, no_probe).unwrap().device_chain(&[])[0], Vulkan);
+        let auto = resolve_engine_device(Auto, None, &unreadable, &vulkan, no_probe).unwrap();
+        assert!(auto.uses_vulkan());
+        assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
         assert!(resolve_engine_device(Cuda, None, &unreadable, &vulkan, no_probe).unwrap_err().contains("CUDA_VISIBLE_DEVICES"));
     }
 
@@ -16763,7 +16789,9 @@ mod tests {
         let cards = Ok(vec![card.clone()]);
         let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
         let probe = |_: Option<&str>, _: &str| Ok(format!("{}, [N/A], 581.29, 8192, 6144", card.uuid));
-        assert_eq!(resolve_engine_device(Auto, None, &cards, &vulkan, probe).unwrap().device_chain(&[])[0], Vulkan);
+        let auto = resolve_engine_device(Auto, None, &cards, &vulkan, probe).unwrap();
+        assert!(auto.uses_vulkan());
+        assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
         let error = resolve_engine_device(Cuda, None, &cards, &vulkan, probe).unwrap_err();
         assert!(error.contains("compute_cap") && error.contains("Update the NVIDIA driver or choose Vulkan"));
     }
