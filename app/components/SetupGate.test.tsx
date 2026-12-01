@@ -939,6 +939,83 @@ describe('optional capability installation', () => {
 });
 
 describe('optional capability reads', () => {
+  const assistantEngines = [
+    { id: 'managed', label: 'Managed' },
+    { id: 'open_router', label: 'OpenRouter', device: false },
+    { id: 'local', label: 'Local', device: false, byAddress: true },
+  ];
+  const assistantSettingsUrl = '/v1/assistant/status';
+  const assistantRuntimeUrl = '/v1/assistant/runtime';
+
+  async function mountAssistantGroup() {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<OptionalGroup title="Writing assistant" purpose="Write songs"
+      engines={assistantEngines} statusUrl={assistantRuntimeUrl} settingsUrl={assistantSettingsUrl} installUrl="/install" serverField />));
+    await act(async () => host.querySelector('button')!.click());
+  }
+
+  async function chooseProvider(label: string) {
+    const tab = [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
+    await act(async () => tab.click());
+  }
+
+  it.each([true, false])('persists an explicit Local switch only if a URL is saved (%s)', async configured => {
+    const settings = { provider: 'open_router', local_base_url: configured ? 'http://localhost:1234/v1' : null, local_model: configured ? 'saved-model' : null };
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method === 'PUT') Object.assign(settings, JSON.parse(init.body as string));
+        return response(settings);
+      }
+      return response({
+        provider: settings.provider, set: { ready: true },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+    await chooseProvider('Local');
+
+    const writes = fetchAssistant.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes.map(([url, init]) => [url, JSON.parse(init!.body as string)])).toEqual(
+      configured ? [[assistantSettingsUrl, { provider: 'local' }]] : [],
+    );
+    expect(settings.provider).toBe(configured ? 'local' : 'open_router');
+  });
+
+  it('ignores cloud readiness returned after switching providers', async () => {
+    let provider = 'open_router';
+    let nextStatus: Promise<Response> | undefined;
+    const runtimeStatus = () => ({
+      provider, set: { ready: provider === 'open_router' },
+      assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+    });
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantRuntimeUrl) {
+        const pending = nextStatus;
+        nextStatus = undefined;
+        return pending ?? response(runtimeStatus());
+      }
+      if (url === assistantSettingsUrl && init?.method === 'PUT') provider = JSON.parse(init.body as string).provider;
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+
+    const badge = () => host.querySelector('button')!.textContent;
+    expect(badge()).toContain('installed');
+    const stale = deferred<Response>();
+    const oldStatus = runtimeStatus();
+    nextStatus = stale.promise;
+    await act(async () => window.dispatchEvent(new Event('yue:settings-changed')));
+    expect(nextStatus).toBeUndefined();
+    await chooseProvider('Managed');
+    expect(badge()).toContain('notInstalledSuffix');
+    await act(async () => stale.resolve(response(oldStatus)));
+    expect(badge()).toContain('notInstalledSuffix');
+  });
+
   it('a page drawn again with the same engines does not ask the group again', async () => {
     let asked = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {

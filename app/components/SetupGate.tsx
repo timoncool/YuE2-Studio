@@ -1,6 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, useState } from 'react';
 import { formatSize } from '../services/fileSize';
-import { SELF_READ, useStudioConnection } from '../services/studioQueries';
+import { SELF_READ, assistantStatusChanged, useStudioConnection } from '../services/studioQueries';
 import { saveOpenRouterKey } from '../services/openRouterKey';
 import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -129,7 +129,7 @@ const errorMessage = async (response: Response) => {
 };
 
 /** A recogniser or backend: which one, what it runs on, and one button. */
-/** byAddress: a server chosen by its address, whose fields save the switch once one is typed. */
+/** byAddress: requires an existing URL before switching; otherwise the address field saves the switch. */
 /** devicePicker false: downloaded and run here, on whatever the machine has - nothing to choose. */
 type EngineChoice = { id: string; label: string; device?: boolean; byAddress?: boolean; devicePicker?: boolean };
 
@@ -207,6 +207,7 @@ export const OptionalGroup: React.FC<{
   // The saved choice is read once: every later status is about downloads, and
   // taking its provider again undid a choice the user had just made.
   const choiceRead = useRef(false);
+  const providerChoice = useRef(0);
   const modelRead = useRef(false);
   const statusGeneration = useRef(0);
   // the engines by their ids: a list made anew by the page with the same engines does not start the reads again
@@ -251,26 +252,42 @@ export const OptionalGroup: React.FC<{
   /// The engine and the device are a setting before they are a download: they
   /// decide which files the one button fetches.
   const remember = async (next: { engine?: string; device?: Device }) => {
-    if (next.engine !== undefined) setEngine(next.engine);
+    const choice = next.engine === undefined ? providerChoice.current : ++providerChoice.current;
+    if (next.engine !== undefined) {
+      choiceRead.current = true;
+      if (next.engine !== engine) statusGeneration.current++;
+      setEngine(next.engine);
+    }
     if (next.device !== undefined) setDevice(next.device);
     if (!settingsUrl) return;
-    if (engines?.find((choice) => choice.id === next.engine)?.byAddress) return;
-    await fetch(settingsUrl, {
-      method: 'PUT',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify(
-        settingsUrl.endsWith('/separation/settings')
-          ? { ...(status as unknown as { settings?: object })?.settings, runtime: next.device ?? device, engine: next.engine ?? engine }
-          : settingsUrl.endsWith('/assistant/status')
-            ? { provider: next.engine ?? engine }
-            : { provider: next.engine ?? engine, runtime: next.device ?? device },
-      ),
-    })
-      .then(async (response) => {
-        if (!response.ok) setFailed(await errorMessage(response), 'componentSave');
-        return load();
-      })
-      .catch((error: Error) => setFailed(error.message, 'componentSave'));
+    const assistant = settingsUrl.endsWith('/assistant/status');
+    try {
+      if (engines?.find((option) => option.id === next.engine)?.byAddress) {
+        const response = await fetch(settingsUrl, { headers: SELF_READ });
+        if (!response.ok) throw new Error(await errorMessage(response));
+        const { local_base_url }: { local_base_url?: string | null } = await response.json();
+        if (choice !== providerChoice.current || !local_base_url?.trim()) return;
+      }
+      const response = await fetch(settingsUrl, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(
+          settingsUrl.endsWith('/separation/settings')
+            ? { ...(status as unknown as { settings?: object })?.settings, runtime: next.device ?? device, engine: next.engine ?? engine }
+            : assistant
+              ? { provider: next.engine ?? engine }
+              : { provider: next.engine ?? engine, runtime: next.device ?? device },
+        ),
+      });
+      const failure = response.ok ? null : await errorMessage(response);
+      if (choice !== providerChoice.current) return;
+      if (failure !== null) setFailed(failure, 'componentSave');
+      else if (assistant) assistantStatusChanged();
+      if (next.engine !== undefined) statusGeneration.current++;
+      await load();
+    } catch (error) {
+      if (choice === providerChoice.current) setFailed(error instanceof Error ? error.message : String(error), 'componentSave');
+    }
   };
 
   useEffect(() => {
