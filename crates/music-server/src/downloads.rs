@@ -108,12 +108,16 @@ pub struct DownloadProgress {
 pub struct ManualArchive {
     url: &'static str,
     path: PathBuf,
+    #[serde(skip)]
+    transfer_error: String,
 }
 
 #[derive(Default)]
 struct DownloadQueue {
     running: bool,
     waiting: VecDeque<Arc<QueuedDownload>>,
+    finished: HashMap<String, DownloadProgress>,
+    latest_result: Option<String>,
 }
 
 impl DownloadQueue {
@@ -121,6 +125,21 @@ impl DownloadQueue {
         if !self.running && let Some(next) = self.waiting.front() {
             next.ready.notify_one();
         }
+    }
+
+    fn publish_result(&mut self, result: DownloadProgress) {
+        let scope = result.scope.clone().expect("download result has no scope");
+        self.latest_result = Some(scope.clone());
+        self.finished.insert(scope, result);
+    }
+
+    fn cancel_queued(&mut self, request: Arc<QueuedDownload>) {
+        let mut result = request.progress.clone();
+        result.done = true;
+        result.error = Some("cancelled".into());
+        self.publish_result(result);
+        request.cancelled.store(true, Ordering::Relaxed);
+        request.ready.notify_one();
     }
 }
 
@@ -176,7 +195,6 @@ pub struct Downloader {
     runtime_root: PathBuf,
     http: reqwest::Client,
     progress: Arc<Mutex<Option<DownloadProgress>>>,
-    finished: Arc<Mutex<HashMap<String, DownloadProgress>>>,
     queue: Arc<QueueMutex<DownloadQueue>>,
     /// Raised to stop whatever is downloading. What has already arrived stays
     /// on disk with its manifest, so pressing this is a pause as much as a
@@ -198,7 +216,6 @@ impl Downloader {
             runtime_root,
             http: crate::net::download_client(),
             progress: Arc::new(Mutex::new(None)),
-            finished: Default::default(),
             queue: Default::default(),
             cancel: Arc::new(AtomicBool::new(false)),
         }
@@ -534,87 +551,75 @@ impl Downloader {
 
     pub async fn active(&self) -> Option<DownloadProgress> {
         let active = self.progress.lock().await;
-        if active.as_ref().is_some_and(|progress| !progress.done) {
+        if active.is_some() {
             return active.clone();
         }
         let queue = self.queue.lock().expect("download queue poisoned");
-        queue.waiting.front().map(|request| request.progress.clone()).or_else(|| active.clone())
+        queue.waiting.front().map(|request| request.progress.clone())
+            .or_else(|| queue.latest_result.as_ref().and_then(|scope| queue.finished.get(scope)).cloned())
     }
+
     /// Stops the running download and cancels all requests waiting on this downloader.
     pub fn cancel(&self) {
         let mut queue = self.queue.lock().expect("download queue poisoned");
         self.cancel.store(true, Ordering::Relaxed);
-        for request in queue.waiting.drain(..) {
-            request.cancelled.store(true, Ordering::Relaxed);
-            request.ready.notify_one();
+        while let Some(request) = queue.waiting.pop_front() {
+            queue.cancel_queued(request);
         }
     }
 
     /// The running or next queued download for this panel, or its last result.
     pub async fn active_for(&self, scope: &str) -> Option<DownloadProgress> {
         let active = self.progress.lock().await;
-        let ours = active.as_ref().filter(|progress| progress.scope.as_deref() == Some(scope));
-        if let Some(ours) = ours.filter(|progress| !progress.done) {
+        if let Some(ours) = active.as_ref().filter(|progress| progress.scope.as_deref() == Some(scope)) {
             return Some(ours.clone());
         }
-        if let Some(request) = self.queue.lock().expect("download queue poisoned").waiting.iter()
-            .find(|request| request.progress.scope.as_deref() == Some(scope))
-        {
-            return Some(request.progress.clone());
-        }
-        if let Some(ours) = ours {
-            return Some(ours.clone());
-        }
-        self.finished.lock().await.get(scope).cloned()
+        let queue = self.queue.lock().expect("download queue poisoned");
+        queue.waiting.iter().find(|request| request.progress.scope.as_deref() == Some(scope))
+            .map(|request| request.progress.clone()).or_else(|| queue.finished.get(scope).cloned())
     }
 
     /// Clear an earlier result before accepting a new background transfer.
     pub(crate) async fn clear_finished(&self, scope: &str) {
-        let mut active = self.progress.lock().await;
-        if active.as_ref().is_some_and(|progress| progress.done && progress.scope.as_deref() == Some(scope)) {
-            *active = None;
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        if queue.latest_result.as_deref() == Some(scope) {
+            queue.latest_result = None;
         }
-        self.finished.lock().await.remove(scope);
+        queue.finished.remove(scope);
     }
 
     /// Stops the panel's active download or, if it is waiting, removes its next queued download.
     pub async fn cancel_for(&self, scope: &str) -> bool {
-        let mut active = self.progress.lock().await;
-        let ours = active.as_ref().is_some_and(|progress| !progress.done && progress.scope.as_deref() == Some(scope));
-        if ours {
+        let active = self.progress.lock().await;
+        if active.as_ref().is_some_and(|progress| progress.scope.as_deref() == Some(scope)) {
             self.cancel.store(true, Ordering::Relaxed);
             return true;
         }
-        let request = {
-            let mut queue = self.queue.lock().expect("download queue poisoned");
-            let Some(index) = queue.waiting.iter().position(|request| request.progress.scope.as_deref() == Some(scope)) else {
-                return false;
-            };
-            let request = queue.waiting.remove(index).expect("queued download disappeared");
-            request.cancelled.store(true, Ordering::Relaxed);
-            request.ready.notify_one();
-            queue.wake_next();
-            request
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        let Some(index) = queue.waiting.iter().position(|request| request.progress.scope.as_deref() == Some(scope)) else {
+            return false;
         };
-        let mut cancelled = request.progress.clone();
-        cancelled.done = true;
-        cancelled.error = Some("cancelled".into());
-        if active.as_ref().is_some_and(|progress| progress.done && progress.scope.as_deref() == Some(scope)) {
-            *active = None;
-        }
-        self.finished.lock().await.insert(scope.to_owned(), cancelled);
+        let request = queue.waiting.remove(index).expect("queued download disappeared");
+        queue.cancel_queued(request);
+        queue.wake_next();
         true
     }
 
     /// The panel's set failed after its files arrived: the step that completes it did not, and the panel shows the
     /// reason as it shows a failed download.
     pub async fn fail(&self, scope: &str, error: String) {
-        let mut progress = self.progress.lock().await;
-        let previous = match progress.as_ref().filter(|active| active.scope.as_deref() == Some(scope)) {
-            Some(active) => Some(active.clone()),
-            None => self.finished.lock().await.get(scope).cloned(),
-        };
-        let mut failed = previous.unwrap_or_else(|| DownloadProgress {
+        let progress = self.progress.lock().await;
+        if progress.as_ref().is_some_and(|active| active.scope.as_deref() == Some(scope)) {
+            return;
+        }
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        let previous = queue.finished.get(scope).filter(|previous| {
+            previous.manual_archive.as_ref().is_none_or(|archive| {
+                error == archive.transfer_error || error.strip_suffix(archive.transfer_error.as_str())
+                    .is_some_and(|context| context.ends_with(": "))
+            })
+        });
+        let mut failed = previous.cloned().unwrap_or_else(|| DownloadProgress {
             asset_id: SET.to_string(),
             scope: Some(scope.to_string()),
             downloaded_bytes: 0,
@@ -623,25 +628,8 @@ impl Downloader {
             error: None,
             manual_archive: None,
         });
-        failed.done = true;
         failed.error = Some(error);
-        if let Some(running) = progress.as_ref().filter(|active| !active.done) {
-            if running.scope.as_deref() != Some(scope) {
-                self.finished.lock().await.insert(scope.to_owned(), failed);
-            }
-        } else {
-            self.replace_progress(scope, &mut progress, failed).await;
-        }
-    }
-
-    async fn replace_progress(&self, scope: &str, progress: &mut Option<DownloadProgress>, next: DownloadProgress) {
-        let mut finished = self.finished.lock().await;
-        if let Some(previous) = progress.replace(next).filter(|previous| previous.done) {
-            if let Some(previous_scope) = &previous.scope {
-                finished.insert(previous_scope.clone(), previous);
-            }
-        }
-        finished.remove(scope);
+        queue.publish_result(failed);
     }
 
     fn enqueue(&self, scope: &str, assets: Vec<&'static Asset>) -> DownloadTurn {
@@ -724,7 +712,7 @@ impl Downloader {
     async fn start_background(&self, scope: &str, assets: Vec<&'static Asset>, verified: bool) -> Result<bool> {
         let mut progress = self.progress.lock().await;
         if verified && (
-            progress.as_ref().is_some_and(|active| !active.done && active.scope.as_deref() == Some(scope))
+            progress.as_ref().is_some_and(|active| active.scope.as_deref() == Some(scope))
                 || self.queue.lock().expect("download queue poisoned").waiting.iter()
                     .any(|request| request.progress.scope.as_deref() == Some(scope))
         ) {
@@ -736,7 +724,7 @@ impl Downloader {
         }
         let mut turn = self.enqueue(scope, pending.clone());
         let total = if turn.try_start(&self.cancel)? {
-            Some(self.register_set(scope, &turn.request, &pending, &mut progress).await?)
+            Some(self.register_set(&turn.request, &pending, &mut progress)?)
         } else {
             None
         };
@@ -753,7 +741,7 @@ impl Downloader {
                         if verified {
                             pending.retain(|asset| !downloader.is_verified_install(asset));
                         }
-                        downloader.register_set(&scope, &turn.request, &pending, &mut progress).await?
+                        downloader.register_set(&turn.request, &pending, &mut progress)?
                     }
                 };
                 if verified {
@@ -781,7 +769,7 @@ impl Downloader {
         let mut turn = self.enqueue(scope, pending.clone());
         let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
         pending.retain(|asset| !self.is_installed(asset));
-        let total = self.register_set(scope, &turn.request, &pending, &mut progress).await?;
+        let total = self.register_set(&turn.request, &pending, &mut progress)?;
         drop(progress);
 
         // Once active, the worker owns the turn and progress even if the caller stops waiting.
@@ -799,8 +787,8 @@ impl Downloader {
         outcome
     }
 
-    async fn register_set(
-        &self, scope: &str, request: &QueuedDownload, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
+    fn register_set(
+        &self, request: &QueuedDownload, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
     ) -> Result<u64> {
         let total = pending.iter().map(|asset| asset.bytes).sum();
         let validation = pending.iter().try_for_each(|asset| refuse_foreign_runtime(asset));
@@ -809,10 +797,11 @@ impl Downloader {
         if let Err(error) = &validation {
             active.done = true;
             active.error = Some(error.to_string());
+            self.queue.lock().expect("download queue poisoned").publish_result(active);
         } else {
             active.downloaded_bytes = pending.iter().map(|asset| self.partial_bytes(asset)).sum();
+            *progress = Some(active);
         }
-        self.replace_progress(scope, progress, active).await;
         validation.map(|()| total)
     }
 
@@ -875,13 +864,16 @@ impl Downloader {
             },
         };
         *hint = manual_archive.filter(|_| !self.cancel.load(std::sync::atomic::Ordering::Relaxed));
-        if let Some(active) = self.progress.lock().await.as_mut() {
+        let mut progress = self.progress.lock().await;
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        if let Some(mut active) = progress.take() {
             active.done = true;
             active.error = outcome.as_ref().err().map(|error| error.to_string());
             active.manual_archive = hint.clone();
             if outcome.is_ok() {
                 active.downloaded_bytes = total;
             }
+            queue.publish_result(active);
         }
         outcome
     }
@@ -942,7 +934,9 @@ impl Downloader {
         // setup request must also work offline after moving the data folder.
         let already_installed = asset.id == "onnxruntime" && self.is_installed(asset);
         let outcome = if already_installed { Ok(()) } else { self.fetch_now(asset, &self.progress).await };
-        if let Some(active) = self.progress.lock().await.as_mut() {
+        let mut progress = self.progress.lock().await;
+        let mut queue = self.queue.lock().expect("download queue poisoned");
+        if let Some(mut active) = progress.take() {
             active.done = true;
             active.error = outcome.as_ref().err().map(|error| error.to_string());
             active.manual_archive = outcome.as_ref().err().and_then(|error| manual_archive_hint(asset, &self.path_of(asset), error));
@@ -950,6 +944,7 @@ impl Downloader {
                 active.downloaded_bytes = 0;
                 active.total_bytes = 0;
             }
+            queue.publish_result(active);
         }
         outcome
     }
@@ -1021,7 +1016,11 @@ fn manual_archive_hint(asset: &Asset, target: &Path, error: &anyhow::Error) -> O
     {
         return None;
     }
-    Some(ManualArchive { url: asset.url, path: target.with_file_name(release_archive_name(asset)?) })
+    Some(ManualArchive {
+        url: asset.url,
+        path: target.with_file_name(release_archive_name(asset)?),
+        transfer_error: format!("{error:#}"),
+    })
 }
 
 fn check_staged_archive(url: &str, archive: &Path) -> Result<String> {
@@ -2155,23 +2154,22 @@ mod tests {
         let archive = ManualArchive {
             url: "https://example.invalid/onnxruntime.zip",
             path: temp.path().join("onnxruntime.zip"),
+            transfer_error: "network error: invalid certificate".into(),
         };
-        let mut progress = downloader.progress.lock().await;
-        *progress = Some(DownloadProgress {
+        downloader.queue.lock().expect("download queue poisoned").publish_result(DownloadProgress {
             asset_id: "onnxruntime".into(), scope: Some("listen".into()), downloaded_bytes: 17,
             total_bytes: 100, done: true, error: Some("network error".into()), manual_archive: Some(archive.clone()),
         });
-        downloader.replace_progress("karaoke", &mut progress, DownloadProgress {
+        *downloader.progress.lock().await = Some(DownloadProgress {
             asset_id: "recogniser".into(), scope: Some("karaoke".into()), downloaded_bytes: 8,
             total_bytes: 200, done: false, error: None, manual_archive: None,
-        }).await;
-        drop(progress);
+        });
 
-        downloader.fail("listen", "ONNX Runtime: network error".into()).await;
+        downloader.fail("listen", "ONNX Runtime: network error: invalid certificate".into()).await;
 
         let failed = downloader.active_for("listen").await.unwrap();
         assert!(failed.done);
-        assert_eq!(failed.error.as_deref(), Some("ONNX Runtime: network error"));
+        assert_eq!(failed.error.as_deref(), Some("ONNX Runtime: network error: invalid certificate"));
         let hint = failed.manual_archive.expect("the cached failure should retain its manual archive");
         assert_eq!(hint.url, archive.url);
         assert_eq!(hint.path, archive.path);
@@ -2182,6 +2180,61 @@ mod tests {
     }
 
     #[tokio::test]
+    async fn a_new_setup_failure_does_not_reuse_a_handed_off_archive_hint() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        downloader.queue.lock().expect("download queue poisoned").publish_result(DownloadProgress {
+            asset_id: "roformer-cpu".into(), scope: Some("separation".into()), downloaded_bytes: 17,
+            total_bytes: 100, done: true, error: Some("network error".into()),
+            manual_archive: Some(ManualArchive {
+                url: "https://example.invalid/roformer-cpu.zip",
+                path: temp.path().join("roformer-cpu.zip"),
+                transfer_error: "network error: invalid certificate".into(),
+            }),
+        });
+        *downloader.progress.lock().await = Some(DownloadProgress {
+            asset_id: "recogniser".into(), scope: Some("karaoke".into()), downloaded_bytes: 8,
+            total_bytes: 200, done: false, error: None, manual_archive: None,
+        });
+
+        let cuda = Box::leak(Box::new(Asset { relative_path: "roformer-cuda.bin", ..asset() }));
+        fs::write(downloader.path_of(cuda), b"installed").unwrap();
+        downloader.install_all("separation", &[cuda]).await.unwrap();
+        downloader.fail("separation", "BSRoformer.cpp has no cuBLAS beside it: missing library".into()).await;
+
+        let failed = downloader.active_for("separation").await.unwrap();
+        assert!(failed.done);
+        assert_eq!(failed.error.as_deref(), Some("BSRoformer.cpp has no cuBLAS beside it: missing library"));
+        assert!(failed.manual_archive.is_none());
+        assert_eq!(failed.asset_id, SET);
+        assert!(!downloader.active_for("karaoke").await.unwrap().done);
+    }
+
+    #[tokio::test]
+    async fn stopping_a_queued_midi_download_replaces_the_previous_result() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        downloader.fail("midi", "previous failure".into()).await;
+        let mut finishing = downloader.enqueue("midi", Vec::new());
+        assert!(finishing.try_start(&downloader.cancel).unwrap());
+
+        let model = Box::leak(Box::new(asset()));
+        let assets: [&'static Asset; 1] = [model];
+        let mut queued = std::pin::pin!(downloader.install_all("midi", &assets));
+        assert!(futures_util::poll!(&mut queued).is_pending());
+        drop(finishing);
+        downloader.cancel();
+
+        for result in [downloader.active().await, downloader.active_for("midi").await] {
+            let cancelled = result.unwrap();
+            assert!(cancelled.done);
+            assert_eq!(cancelled.error.as_deref(), Some("cancelled"));
+            assert_eq!(cancelled.asset_id, model.id);
+        }
+        assert_eq!(queued.await.unwrap_err().to_string(), "cancelled");
+    }
+
+    #[tokio::test]
     async fn stopping_midi_cancels_the_active_install_and_queued_model_downloads() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
@@ -2189,7 +2242,7 @@ mod tests {
         let assets: [&'static Asset; 1] = [model];
         let mut manual_install = downloader.enqueue("midi", assets.to_vec());
         let mut progress = downloader.wait_for_turn(&mut manual_install, None).await.unwrap();
-        downloader.register_set("midi", &manual_install.request, &assets, &mut progress).await.unwrap();
+        downloader.register_set(&manual_install.request, &assets, &mut progress).unwrap();
         drop(progress);
 
         let mut transcription_download = std::pin::pin!(downloader.install_all("midi", &assets));
@@ -2210,7 +2263,7 @@ mod tests {
 
         let mut retry = downloader.enqueue("midi", assets.to_vec());
         let mut progress = downloader.wait_for_turn(&mut retry, None).await.unwrap();
-        downloader.register_set("midi", &retry.request, &assets, &mut progress).await.unwrap();
+        downloader.register_set(&retry.request, &assets, &mut progress).unwrap();
         assert!(!downloader.cancel.load(Ordering::Relaxed));
     }
 
