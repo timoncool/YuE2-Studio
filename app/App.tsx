@@ -766,7 +766,7 @@ function AppContent() {
       } else if (path === '/tools' || path.startsWith('/tools/')) {
         const [, , routeTool] = path.split('/');
         const tool = TOOL_IDS.find(id => id === routeTool);
-        if (tool) setRecogniseReturn(null);
+        if (tool && tool !== 'recognise') setRecogniseReturn(null);
         setToolsTool(tool ?? null);
         setCurrentView('tools');
       } else if (path === '/adapters' || path === '/voices') {

@@ -1359,10 +1359,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const appliedRequest = useRef<number | null>(null);
   const [pendingLyrics, setPendingLyrics] = useState<string | null>(null);
   const lyricsProfileMissing = (audioCpp || nativeEngine === 'hotstep') && !native.profile;
-  const lyricsProfileLoading = lyricsProfileMissing && native.loading;
+  const lyricsProfilePending = lyricsProfileMissing && (native.loading || native.error);
   useEffect(() => {
     if (!request || appliedRequest.current === request.id) return;
-    if (request.kind === 'lyrics' && lyricsProfileLoading) return;
+    if (request.kind === 'lyrics' && lyricsProfilePending) return;
     appliedRequest.current = request.id;
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
@@ -1425,7 +1425,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
     // The request uses the form state and actions from the render that received it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request, lyricsProfileLoading, lyricsProfileMissing]);
+  }, [request, lyricsProfilePending, lyricsProfileMissing]);
 
   const clearDraft = () => {
     cancelCoverRead();
