@@ -25,17 +25,31 @@ class MockSource {
   stop = vi.fn();
 }
 
+class MockAudio {
+  static elements: MockAudio[] = [];
+  src = '';
+  currentTime = 0;
+  paused = true;
+  play = vi.fn(async () => { this.paused = false; });
+  pause = vi.fn(() => { this.paused = true; });
+  removeAttribute = vi.fn();
+  load = vi.fn();
+
+  constructor() { MockAudio.elements.push(this); }
+}
+
 const makeParam = () => ({ value: 0, setTargetAtTime: vi.fn() });
 
 class MockContext {
   currentTime = 10;
+  sampleRate = 48_000;
   destination = {};
   gains: ReturnType<typeof makeParam>[] = [];
   sources: MockSource[] = [];
   resume = vi.fn(async () => {});
   close = vi.fn(async () => {});
   decodeAudioData = vi.fn(async (data: ArrayBuffer) => ({
-    duration: 7 + new Uint8Array(data)[0],
+    duration: new DataView(data).getUint32(40, true) / 176_400,
   }));
 
   createGain() {
@@ -53,24 +67,64 @@ class MockContext {
     this.sources.push(source);
     return source;
   }
+
+  createMediaElementSource() {
+    return { connect: vi.fn(), disconnect: vi.fn() };
+  }
 }
 
 let host: HTMLDivElement;
 let root: Root;
 let context: MockContext;
+let extraSeconds: number;
+let revision: number;
+
+const wavHeader = (duration: number) => {
+  const bytes = new Uint8Array(44);
+  const view = new DataView(bytes.buffer);
+  for (const [offset, tag] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const) {
+    bytes.set(new TextEncoder().encode(tag), offset);
+  }
+  const dataBytes = duration * 44_100 * 4;
+  view.setUint32(4, 36 + dataBytes, true);
+  view.setUint32(16, 16, true);
+  view.setUint16(20, 1, true);
+  view.setUint16(22, 2, true);
+  view.setUint32(24, 44_100, true);
+  view.setUint32(28, 176_400, true);
+  view.setUint16(32, 4, true);
+  view.setUint16(34, 16, true);
+  view.setUint32(40, dataBytes, true);
+  return bytes;
+};
+
+const mixer = (names = stems, mixUrl = '/mix.wav') => (
+  <StemMixer stems={names} urlFor={stem => `/${stem}.wav`} mixUrl={mixUrl} label={stem => stem} onDownload={vi.fn()} />
+);
 
 beforeEach(async () => {
+  extraSeconds = 0;
+  revision = 0;
+  MockAudio.elements = [];
   context = new MockContext();
   vi.stubGlobal('AudioContext', vi.fn(function () { return context; }));
-  vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
-    ok: true,
-    arrayBuffer: async () => Uint8Array.of(stems.findIndex(stem => url === `/${stem}.wav`)).buffer,
-  })));
+  vi.stubGlobal('Audio', MockAudio);
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/separation/status') {
+      return Response.json({ run: { song_id: 'song', started_ms: revision, done: true, error: null } });
+    }
+    const index = stems.findIndex(stem => url === `/${stem}.wav`);
+    const header = wavHeader(7 + index + extraSeconds + revision);
+    if (new Headers(options?.headers).has('range')) {
+      return new Response(header, { status: 206 });
+    }
+    return new Response(header);
+  }));
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () => {
-    root.render(<StemMixer stems={stems} urlFor={stem => `/${stem}.wav`} mixUrl="/mix.wav" label={stem => stem} onDownload={vi.fn()} />);
+    root.render(mixer());
   });
 });
 
@@ -131,4 +185,75 @@ it('names the stem that failed decoding and still starts the other stems', async
   expect(alert?.textContent).toContain('vocals: invalid WAV');
   expect(context.sources).toHaveLength(stems.length - 1);
   for (const source of context.sources) expect(source.start.mock.calls).toEqual([[10.05, 0]]);
+});
+
+it('keeps a waveform seek made before playback', async () => {
+  await click('[aria-label="Seek halfway"]');
+  await play();
+  expect(context.sources.at(-1)?.start.mock.calls).toEqual([[10.05, 6]]);
+});
+
+it('uses the eight-second default when the loop is enabled before playback', async () => {
+  await click('button[aria-pressed="false"]');
+  await play();
+  expect(host.querySelector<HTMLInputElement>('[aria-label="stemMixLoopEnd"]')?.value).toBe('8');
+});
+
+it('schedules both sides of the loop boundary at the same audio-clock time', async () => {
+  await click('button[aria-pressed="false"]');
+  await play();
+  const outgoing = context.sources.at(-1)!;
+  const boundary = 10.05 + 8;
+  await act(async () => {
+    context.currentTime = boundary - 0.3;
+    await new Promise(resolve => setTimeout(resolve, 50));
+  });
+  expect(outgoing.stop).toHaveBeenCalledWith(boundary);
+  const incoming = context.sources.slice(stems.length);
+  expect(incoming).toHaveLength(stems.length);
+  for (const source of incoming) expect(source.start).toHaveBeenCalledWith(boundary, 0);
+});
+
+it('fetches and decodes replacements on the next play even at the same URLs', async () => {
+  await play();
+  await click('[aria-label="stemMixPause"]');
+  revision = 1;
+  await act(async () => { root.render(mixer([...stems])); });
+  await play();
+  expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length * 2);
+  expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
+});
+
+it('releases the old graph and loads only the new set when stems change during playback', async () => {
+  await play();
+  await act(async () => { root.render(mixer(['vocals'])); });
+  expect(context.close).toHaveBeenCalledOnce();
+  for (const source of context.sources) expect(source.stop).toHaveBeenCalledOnce();
+  await play();
+  expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length + 1);
+  expect(context.sources).toHaveLength(stems.length + 1);
+});
+
+it('drops active sources when Studio reports a completed replacement at identical stem URLs', async () => {
+  const mixUrl = '/v1/library/media/song';
+  await act(async () => { root.render(mixer(stems, mixUrl)); });
+  await play();
+  await act(async () => { root.render(mixer([...stems], mixUrl)); });
+  for (const source of context.sources) expect(source.stop).not.toHaveBeenCalled();
+  revision = 1;
+  await act(async () => { root.render(mixer([...stems], mixUrl)); });
+  for (const source of context.sources) expect(source.stop).toHaveBeenCalledOnce();
+  await play();
+  expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
+});
+
+it('streams instead of reading complete WAVs when the combined decoded stems exceed 1.5 GB', async () => {
+  extraSeconds = 690;
+  await play();
+  expect(vi.mocked(fetch).mock.calls).toHaveLength(stems.length);
+  expect(context.decodeAudioData).not.toHaveBeenCalled();
+  expect(MockAudio.elements).toHaveLength(stems.length);
+  for (const audio of MockAudio.elements) expect(audio.play).toHaveBeenCalledOnce();
+  expect(host.querySelector('[role="status"]')?.textContent)
+    .toBe('The track is too long for exact mixing - stems play separately.');
 });
