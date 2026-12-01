@@ -148,15 +148,49 @@ export async function addMidiTrack(title: string, wav: ArrayBuffer, midi: ArrayB
   return mapNativeLibrarySong(song);
 }
 
-/** A MIDI file read back into a score: the voice and instrument parts by their names, the sections by their markers, the chords from the chords track when the score has chords. */
-export async function scoreFromMidi(data: string, chords: boolean): Promise<{ ok: true; abc: string; lyrics: string | null } | { ok: false; error: string }> {
+export type ScoreMidiEdit = { ok: true; abc: string; lyrics: string | null; unusedTracks: string[] };
+
+export type ScoreMidiError = { ok: false } & (
+  | { code: 'chord_unreadable'; bar: number; beat: number; notes: string[] }
+  | { code: 'chords_overlap'; bar: number; beat: number }
+  | { code: 'sections_overlap'; bar: number }
+  | { code: 'invalid_data' | 'midi_too_large' | 'midi_unreadable' | 'timing_unreadable' | 'score_unwritable' | 'apply_failed' }
+);
+
+/** The editor's named parts, chords and section markers read back into a score. */
+export async function scoreFromMidi(data: string): Promise<ScoreMidiEdit | ScoreMidiError> {
   const response = await fetch('/v1/score/from-midi', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ data, mode: chords ? 'full' : 'melody', vocal: 'auto', instrument: 'auto', sections: true }),
+    body: JSON.stringify({ data, editor: true }),
   });
   const body = await response.json().catch(() => null);
-  if (!body || typeof body !== 'object' || !('ok' in body)) return { ok: false, error: `HTTP ${response.status}` };
-  if (!body.ok) return { ok: false, error: String(body.error) };
-  return { ok: true, abc: String(body.abc), lyrics: body.facts?.karaoke && body.lyrics ? String(body.lyrics) : null };
+  if (body?.ok === false) {
+    const { code, bar, beat, notes } = body;
+    switch (code) {
+      case 'chord_unreadable':
+        if (Number.isInteger(bar) && Number.isInteger(beat) && Array.isArray(notes) && notes.every(note => typeof note === 'string')) {
+          return { ok: false, code, bar, beat, notes };
+        }
+        break;
+      case 'chords_overlap':
+        if (Number.isInteger(bar) && Number.isInteger(beat)) return { ok: false, code, bar, beat };
+        break;
+      case 'sections_overlap':
+        if (Number.isInteger(bar)) return { ok: false, code, bar };
+        break;
+      case 'invalid_data':
+      case 'midi_too_large':
+      case 'midi_unreadable':
+      case 'timing_unreadable':
+      case 'score_unwritable':
+        return { ok: false, code };
+    }
+  }
+  const unusedTracks: unknown = body?.unused_tracks;
+  if (response.ok && body?.ok === true && typeof body.abc === 'string'
+    && Array.isArray(unusedTracks) && unusedTracks.every(name => typeof name === 'string')) {
+    return { ok: true, abc: body.abc, lyrics: body.facts?.karaoke && body.lyrics ? String(body.lyrics) : null, unusedTracks };
+  }
+  return { ok: false, code: 'apply_failed' };
 }

@@ -70,6 +70,20 @@ pub fn marker_sections(song: &smf::Song) -> Vec<(u64, &'static str)> {
     song.markers.iter().filter_map(|(tick, payload)| section_label(&parts::decode(payload)).map(|label| (*tick, label))).collect()
 }
 
+pub(super) fn editor_sections(song: &smf::Song) -> Vec<(u64, String)> {
+    song.markers.iter().map(|(tick, payload)| {
+        let text = match std::str::from_utf8(payload) {
+            Ok(text) => text.to_string(),
+            Err(_) => parts::decode(payload),
+        };
+        let label = match section_label(&text) {
+            Some(label) => label.to_string(),
+            None => text,
+        };
+        (*tick, label)
+    }).collect()
+}
+
 fn syllables(song: &smf::Song) -> Vec<(u64, Vec<u8>)> {
     let mut lyric: Vec<(u64, Vec<u8>)> = song
         .tracks

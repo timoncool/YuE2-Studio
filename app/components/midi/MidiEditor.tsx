@@ -3,11 +3,12 @@ import { createPortal } from 'react-dom';
 import { AudioLines, Check, Library, Loader2, Piano, Save, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import type { TranslationKey } from '../../i18n/translations';
-import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent } from '../../services/midiEditor';
+import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
 import { mapNativeLibrarySong } from '../../services/nativeLibrary';
 import { failed, markScore, scoreMidi } from '../../services/scoreApi';
 import type { Song } from '../../types';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { Notice } from '../kit/Notice';
 
 /**
  * What the editor opens and where it goes back to: a new song, kept as a
@@ -26,6 +27,18 @@ const BUTTON = 'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs fon
 const PLAIN = `${BUTTON} border border-zinc-300 text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200`;
 const MAIN = `${BUTTON} bg-linear-to-r from-orange-500 to-pink-600 font-bold text-white hover:brightness-110`;
 
+const APPLY_ERRORS: Record<ScoreMidiError['code'], TranslationKey> = {
+  chord_unreadable: 'midiEdChordUnreadable',
+  chords_overlap: 'midiEdChordsOverlap',
+  sections_overlap: 'midiEdSectionsOverlap',
+  invalid_data: 'midiEdMidiUnreadable',
+  midi_too_large: 'midiEdMidiTooLarge',
+  midi_unreadable: 'midiEdMidiUnreadable',
+  timing_unreadable: 'midiEdTimingUnreadable',
+  score_unwritable: 'midiEdScoreUnwritable',
+  apply_failed: 'midiEdApplyFailed',
+};
+
 /**
  * The one piano-roll editor of the studio (signal, in a frame) in a window
  * over the page, whichever place opened it.
@@ -42,6 +55,8 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const [made, setMade] = useState<Song | null>(null);
   const [busy, setBusy] = useState<'save' | 'cover' | 'apply' | null>(null);
   const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
+  const [pendingApply, setPendingApply] = useState<ScoreMidiEdit | null>(null);
+  const [applyError, setApplyError] = useState<ScoreMidiError | null>(null);
   const [asking, setAsking] = useState(false);
   const [page] = useState(() => `${MIDI_EDITOR_PAGE}?studio=1&lang=${language}&theme=${theme()}`);
   // what the window was opened on: the link to the frame lives as long as the
@@ -124,11 +139,17 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   };
 
   /** The song read back into a score and put into the form. */
-  const apply = async () => {
+  const apply = async (confirmed: ScoreMidiEdit | null) => {
     if (source.kind !== 'score') return;
-    const { data } = await editor().midi();
-    const answer = await scoreFromMidi(base64Of(data), source.chords);
-    if ('error' in answer) throw new Error(answer.error);
+    const answer = confirmed ?? await scoreFromMidi(base64Of((await editor().midi()).data));
+    if (!answer.ok) {
+      setApplyError(answer);
+      return;
+    }
+    if (!confirmed && answer.unusedTracks.length > 0) {
+      setPendingApply(answer);
+      return;
+    }
     let abc = answer.abc;
     if (source.style !== undefined) {
       const marked = await markScore(abc, source.style, source.lyrics?.trim() || answer.lyrics || '', source.cot || (source.chords ? 'full' : 'melody'), /%yue2-words [a-f0-9]{16} keep/.test(source.abc));
@@ -140,12 +161,13 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     onClose();
   };
 
-  const run = async (what: 'save' | 'cover' | 'apply') => {
+  const run = async (what: 'save' | 'cover' | 'apply', confirmed: ScoreMidiEdit | null = null) => {
     setBusy(what);
     setStatus(null);
+    setApplyError(null);
     try {
       if (what === 'apply') {
-        await apply();
+        await apply(confirmed);
         return;
       }
       const song = what === 'cover' && source.kind === 'new' && made && !dirty ? made : await keep();
@@ -154,7 +176,8 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
         onClose();
       }
     } catch (problem) {
-      setStatus({ text: problem instanceof Error ? problem.message : String(problem), bad: true });
+      if (what === 'apply') setApplyError({ ok: false, code: 'apply_failed' });
+      else setStatus({ text: problem instanceof Error ? problem.message : String(problem), bad: true });
     } finally {
       setBusy(null);
     }
@@ -165,8 +188,17 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     else onClose();
   };
 
+  const backToEditing = () => {
+    setPendingApply(null);
+    setApplyError(null);
+  };
+
   const scoreWindow = source.kind === 'score';
   const title = scoreWindow ? 'midiEdScoreTitle' : 'midiEdTitle';
+  const errorValues: Record<string, string | number> = {};
+  if (applyError && 'bar' in applyError) errorValues.bar = applyError.bar;
+  if (applyError && 'beat' in applyError) errorValues.beat = applyError.beat;
+  if (applyError && 'notes' in applyError) errorValues.notes = applyError.notes.join(', ');
 
   return createPortal(
     <>
@@ -179,7 +211,9 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
             if (event.key !== 'Escape' || asking) return;
             event.preventDefault();
             event.stopPropagation();
-            close();
+            if (busy === 'apply') return;
+            if (pendingApply) backToEditing();
+            else close();
           }}
           className="flex h-[calc(var(--vh)*94)] w-full max-w-[1600px] flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900"
         >
@@ -196,7 +230,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
                 </span>
               )}
               {scoreWindow ? (
-                <button type="button" onClick={() => void run('apply')} disabled={!ready || busy !== null} title={say('midiEdApplyHint')} className={MAIN}>
+                <button type="button" onClick={() => void run('apply')} disabled={!ready || busy !== null || pendingApply !== null} title={say('midiEdApplyHint')} className={MAIN}>
                   {busy === 'apply' ? <Loader2 size={13} className="animate-spin" /> : <Check size={13} />}
                   {say('midiEdApply')}
                 </button>
@@ -218,12 +252,29 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
                   </button>
                 </>
               )}
-              <button type="button" onClick={close} className="ml-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200" aria-label={say('midiEdClose')} title={say('midiEdClose')}>
+              <button type="button" onClick={close} disabled={busy === 'apply'} className="ml-1 text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200" aria-label={say('midiEdClose')} title={say('midiEdClose')}>
                 <X size={18} />
               </button>
             </div>
           </div>
-          <div className="relative min-h-0 flex-1">
+          {applyError && (
+            <div className="px-4 py-2 sm:px-5">
+              <Notice role="alert" text={say(APPLY_ERRORS[applyError.code], errorValues)} />
+            </div>
+          )}
+          {pendingApply && (
+            <div className="px-4 py-2 sm:px-5">
+              <Notice
+                role="alert"
+                text={say('midiEdUnusedTracks', {
+                  names: pendingApply.unusedTracks.map(name => say('midiEdQuotedTrack', { name })).join(', '),
+                })}
+                action={{ label: say('midiEdApplyWithoutTracks'), primary: true, disabled: busy !== null, run: () => void run('apply', pendingApply) }}
+                second={{ label: say('midiEdBackToEditing'), disabled: busy !== null, run: backToEditing }}
+              />
+            </div>
+          )}
+          <div className="relative min-h-0 flex-1" inert={busy === 'apply' || pendingApply !== null}>
             <iframe ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
             {!ready && (
               <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white text-sm text-zinc-500 dark:bg-zinc-900">

@@ -349,6 +349,39 @@ pub struct Chosen {
     pub instrument_why: &'static str,
 }
 
+pub(super) fn editor_parts(song: &smf::Song) -> (Vec<Part>, Chosen, Option<usize>, Vec<String>) {
+    let mut found = Vec::new();
+    let mut chosen = Chosen { voice: None, instrument: None, voice_why: "", instrument_why: "" };
+    let mut chords = None;
+    let mut unused = Vec::new();
+    for (index, track) in song.tracks.iter().enumerate() {
+        let notes: Vec<smf::Note> = track.notes.iter().filter(|note| note.channel != smf::DRUM_CHANNEL).copied().collect();
+        let Some(first) = notes.first() else { continue };
+        let channel = first.channel;
+        let name = match std::str::from_utf8(&track.name) {
+            Ok(name) => name.to_string(),
+            Err(_) => decode(&track.name),
+        };
+        let number = index + 1;
+        let name = if name.trim().is_empty() { format!("Track {number}") } else { name };
+        match track.name.as_slice() {
+            b"Vocal" if chosen.voice.is_none() => {
+                chosen.voice = Some(found.len());
+                chosen.voice_why = "name";
+            }
+            b"Ins" if chosen.instrument.is_none() => {
+                chosen.instrument = Some(found.len());
+                chosen.instrument_why = "name";
+            }
+            b"Chords" if chords.is_none() => chords = Some(found.len()),
+            _ => unused.push(name.clone()),
+        }
+        let program = track.programs.get(&channel).copied().unwrap_or(0);
+        found.push(Part::new(number, channel, notes, program, name));
+    }
+    (found, chosen, chords, unused)
+}
+
 /// The parts the two lines take, or why they cannot: a number the file does not have, drums, one part
 /// asked to be both, or a file with nothing but drums.
 pub fn choose(found: &[Part], vocal: Pick, instrument: Pick, syllables: &[u64], division: u32) -> Result<Chosen, String> {

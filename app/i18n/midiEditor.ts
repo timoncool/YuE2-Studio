@@ -33,6 +33,18 @@ const en = {
   midiEdScoreTitleOf: 'Score editor — {title}',
   midiEdApply: 'Apply',
   midiEdApplyHint: 'Put the score into the form; the song is sung from it when you create it.',
+  midiEdUnusedTracks: 'Tracks {names} will not go into the score: the model sings one voice and one instrument.',
+  midiEdQuotedTrack: '“{name}”',
+  midiEdApplyWithoutTracks: 'Apply without them',
+  midiEdBackToEditing: 'Back to editing',
+  midiEdChordUnreadable: 'Bar {bar}, beat {beat}: the notes {notes} on the Chords track do not make a score chord. Fix or delete them.',
+  midiEdChordsOverlap: 'Two chords snap to the same position in bar {bar}, beat {beat}. Move or delete one.',
+  midiEdSectionsOverlap: 'Two sections snap to bar {bar}. Move or delete one of the markers.',
+  midiEdMidiUnreadable: 'The MIDI sent by the editor could not be read. Try applying again.',
+  midiEdMidiTooLarge: 'The edited MIDI is too large to apply.',
+  midiEdTimingUnreadable: 'The score cannot use this timing. Check the length and time signatures in the editor.',
+  midiEdScoreUnwritable: 'The edits could not be written to the score. Check for overlapping notes in Vocal or Ins and for invalid section names.',
+  midiEdApplyFailed: 'The edited score could not be applied. Try again.',
 };
 
 type MidiEditorStrings = Record<keyof typeof en, string>;
@@ -65,6 +77,18 @@ const ru: MidiEditorStrings = {
   midiEdScoreTitleOf: 'Редактор нот — {title}',
   midiEdApply: 'Применить',
   midiEdApplyHint: 'Положить партитуру в форму; песня споётся по ней при создании.',
+  midiEdUnusedTracks: 'Дорожки {names} не войдут в партитуру: модель поёт голос и один инструмент.',
+  midiEdQuotedTrack: '«{name}»',
+  midiEdApplyWithoutTracks: 'Применить без них',
+  midiEdBackToEditing: 'Вернуться к правке',
+  midiEdChordUnreadable: 'Такт {bar}, доля {beat}: ноты {notes} на дорожке «Chords» не складываются в аккорд партитуры. Поправьте их или удалите.',
+  midiEdChordsOverlap: 'Два аккорда попадают на одну позицию: такт {bar}, доля {beat}. Переместите или удалите один из них.',
+  midiEdSectionsOverlap: 'Две секции попадают в такт {bar}. Переместите или удалите один из маркеров.',
+  midiEdMidiUnreadable: 'Не удалось прочитать MIDI из редактора. Попробуйте применить правки ещё раз.',
+  midiEdMidiTooLarge: 'Отредактированный MIDI слишком велик, чтобы применить его к партитуре.',
+  midiEdTimingUnreadable: 'Такая длительность или музыкальный размер не подходят для партитуры. Проверьте их в редакторе.',
+  midiEdScoreUnwritable: 'Не удалось записать правки в партитуру. Проверьте, нет ли пересекающихся нот в Vocal или Ins и недопустимых названий секций.',
+  midiEdApplyFailed: 'Не удалось применить правки к партитуре. Попробуйте ещё раз.',
 };
 
 const zh: MidiEditorStrings = {
@@ -95,6 +119,18 @@ const zh: MidiEditorStrings = {
   midiEdScoreTitleOf: '乐谱编辑器 — {title}',
   midiEdApply: '应用',
   midiEdApplyHint: '将乐谱放入表单；创建歌曲时将按此乐谱演唱。',
+  midiEdUnusedTracks: '音轨 {names} 不会写入乐谱：模型只支持一个人声声部和一件乐器。',
+  midiEdQuotedTrack: '“{name}”',
+  midiEdApplyWithoutTracks: '忽略这些音轨并应用',
+  midiEdBackToEditing: '返回编辑',
+  midiEdChordUnreadable: '第 {bar} 小节第 {beat} 拍：Chords 音轨上的音符 {notes} 无法组成乐谱支持的和弦。请修改或删除这些音符。',
+  midiEdChordsOverlap: '两个和弦对齐到了第 {bar} 小节第 {beat} 拍的同一位置。请移动或删除其中一个。',
+  midiEdSectionsOverlap: '两个段落对齐到了第 {bar} 小节。请移动或删除其中一个标记。',
+  midiEdMidiUnreadable: '无法读取编辑器发送的 MIDI。请重新应用。',
+  midiEdMidiTooLarge: '编辑后的 MIDI 文件太大，无法应用。',
+  midiEdTimingUnreadable: '乐谱不支持当前的节拍设置。请检查编辑器中的时长和拍号。',
+  midiEdScoreUnwritable: '无法将编辑内容写入乐谱。请检查 Vocal 或 Ins 中是否有重叠音符，以及段落名称是否有效。',
+  midiEdApplyFailed: '无法应用编辑后的乐谱。请重试。',
 };
 
 const ja: MidiEditorStrings = {
@@ -125,6 +161,18 @@ const ja: MidiEditorStrings = {
   midiEdScoreTitleOf: '楽譜エディター — {title}',
   midiEdApply: '適用',
   midiEdApplyHint: '楽譜をフォームに反映します。曲は作成時にこの楽譜に沿って歌われます。',
+  midiEdUnusedTracks: 'トラック {names} は楽譜に入りません。モデルが扱えるのは1つの歌声と1つの楽器だけです。',
+  midiEdQuotedTrack: '「{name}」',
+  midiEdApplyWithoutTracks: 'これらを除いて適用',
+  midiEdBackToEditing: '編集に戻る',
+  midiEdChordUnreadable: '第{bar}小節の第{beat}拍：Chordsトラックの音 {notes} は楽譜で使えるコードになりません。修正するか削除してください。',
+  midiEdChordsOverlap: '第{bar}小節の第{beat}拍で2つのコードが同じ位置に揃います。片方を移動するか削除してください。',
+  midiEdSectionsOverlap: '2つのセクションが第{bar}小節に揃います。片方のマーカーを移動するか削除してください。',
+  midiEdMidiUnreadable: 'エディターから送られたMIDIを読み込めませんでした。もう一度適用してください。',
+  midiEdMidiTooLarge: '編集したMIDIが大きすぎるため適用できません。',
+  midiEdTimingUnreadable: 'このタイミングは楽譜に反映できません。エディターで曲の長さと拍子を確認してください。',
+  midiEdScoreUnwritable: '編集内容を楽譜に反映できませんでした。VocalやInsの音符の重なりとセクション名を確認してください。',
+  midiEdApplyFailed: '編集した楽譜を適用できませんでした。もう一度お試しください。',
 };
 
 const ko: MidiEditorStrings = {
@@ -155,6 +203,18 @@ const ko: MidiEditorStrings = {
   midiEdScoreTitleOf: '악보 편집기 — {title}',
   midiEdApply: '적용',
   midiEdApplyHint: '악보를 폼에 넣습니다. 곡을 만들 때 이 악보대로 노래합니다.',
+  midiEdUnusedTracks: '트랙 {names}은 악보에 포함되지 않습니다. 모델은 보컬 한 파트와 악기 하나만 지원합니다.',
+  midiEdQuotedTrack: '“{name}”',
+  midiEdApplyWithoutTracks: '이 트랙을 제외하고 적용',
+  midiEdBackToEditing: '편집으로 돌아가기',
+  midiEdChordUnreadable: '{bar}마디 {beat}박: Chords 트랙의 음 {notes}은 악보에서 지원하는 코드가 아닙니다. 수정하거나 삭제하세요.',
+  midiEdChordsOverlap: '두 코드가 {bar}마디 {beat}박의 같은 위치에 맞춰집니다. 하나를 옮기거나 삭제하세요.',
+  midiEdSectionsOverlap: '두 섹션이 {bar}마디에 맞춰집니다. 마커 하나를 옮기거나 삭제하세요.',
+  midiEdMidiUnreadable: '편집기에서 보낸 MIDI를 읽을 수 없습니다. 다시 적용해 보세요.',
+  midiEdMidiTooLarge: '편집한 MIDI가 너무 커서 적용할 수 없습니다.',
+  midiEdTimingUnreadable: '이 타이밍은 악보에 반영할 수 없습니다. 편집기에서 길이와 박자표를 확인하세요.',
+  midiEdScoreUnwritable: '편집 내용을 악보에 기록할 수 없습니다. Vocal이나 Ins에 겹치는 음표가 있는지, 섹션 이름이 올바른지 확인하세요.',
+  midiEdApplyFailed: '편집한 악보를 적용할 수 없습니다. 다시 시도하세요.',
 };
 
 export const midiEditorStrings = { en, ru, zh, ja, ko };
