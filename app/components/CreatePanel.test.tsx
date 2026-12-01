@@ -2241,6 +2241,36 @@ describe('tool result navigation', () => {
     expect(play).toHaveBeenCalledOnce();
   });
 
+  it.each(['all', 'one'])('handles rejected queued restarts in repeat %s mode', async repeat => {
+    localStorage.setItem('player.repeat', repeat);
+    const track = song('restart-track');
+    const audio = new Audio();
+    const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined);
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    await openStudio(url => url === '/v1/library/songs' ? Response.json([track]) : undefined);
+    act(() => { bridgeCommands.get('player_play')!({ song_ids: [track.id] }); });
+    expect(play).toHaveBeenCalledOnce();
+
+    const reportError = vi.spyOn(console, 'error').mockImplementation(() => {});
+    try {
+      play.mockRejectedValueOnce(new DOMException('Interrupted start', 'AbortError'));
+      act(() => audio.dispatchEvent(new Event('ended')));
+      await flush();
+      expect(play).toHaveBeenCalledTimes(2);
+      expect(bridgeCommands.get('player_state')!({})).toMatchObject({ playing: true });
+      expect(reportError).not.toHaveBeenCalled();
+
+      const failure = new DOMException('Unsupported audio', 'NotSupportedError');
+      play.mockRejectedValueOnce(failure);
+      act(() => audio.dispatchEvent(new Event('ended')));
+      await flush();
+      expect(bridgeCommands.get('player_state')!({})).toMatchObject({ playing: false });
+      expect(reportError).toHaveBeenCalledWith('Playback failed:', failure);
+    } finally {
+      reportError.mockRestore();
+    }
+  });
+
   it('keeps the newer recognition when an older run finishes after its Tools screen unmounts', async () => {
     const source = song('recognition-race-track');
     let finishOlder!: (response: Response) => void;

@@ -493,10 +493,10 @@ function AppContent() {
 
 
   // a message shown for a moment stays readable in the journal
-  const showToast = (message: string, type: ToastType = 'success', action?: { label: string; onClick: () => void }) => {
+  const showToast = useCallback((message: string, type: ToastType = 'success', action?: { label: string; onClick: () => void }) => {
     setToast({ message, type, isVisible: true, action });
     noteStudioMessage(message, type);
-  };
+  }, []);
 
 
   const [journalOpen, setJournalOpen] = useState(false);
@@ -792,6 +792,21 @@ function AppContent() {
   const libraryQueue = useMemo(() => foldStems(librarySongs, librarySongs).songs, [librarySongs]);
   const getActiveQueue = () => (playQueue.length > 0 ? playQueue : libraryQueue);
 
+  const unavailableAudioMessage = t('songNotAvailable');
+  const playAudio = useCallback(async (audio: HTMLAudioElement) => {
+    try {
+      await audio.play();
+    } catch (err) {
+      if (err instanceof Error && err.name === 'AbortError') return;
+      console.error('Playback failed:', err);
+      if (err instanceof Error && err.name === 'NotSupportedError') {
+        showToast(unavailableAudioMessage, 'error');
+      }
+      setIsPlaying(false);
+    }
+  }, [showToast, unavailableAudioMessage]);
+  const playAudioFromEffect = useEffectEvent(playAudio);
+
   const playNext = useCallback(() => {
     if (!currentSong) return;
     const queue = getActiveQueue();
@@ -802,10 +817,11 @@ function AppContent() {
       : queue.findIndex(s => s.id === currentSong.id);
     if (currentIndex === -1) return;
 
+    const audio = audioRef.current;
     if (repeatMode === 'one') {
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
-        audioRef.current.play();
+      if (audio) {
+        audio.currentTime = 0;
+        void playAudio(audio);
       }
       return;
     }
@@ -830,9 +846,9 @@ function AppContent() {
       const candidate = queue[nextIndex];
       if (candidate.audioUrl && !candidate.isGenerating) {
         setQueueIndex(nextIndex);
-        if (candidate === currentSong && isPlaying && audioRef.current) {
-          audioRef.current.currentTime = 0;
-          void audioRef.current.play();
+        if (candidate === currentSong && isPlaying && audio) {
+          audio.currentTime = 0;
+          void playAudio(audio);
           return;
         }
         setCurrentSong(candidate);
@@ -843,7 +859,7 @@ function AppContent() {
 
     // No playable songs found
     setIsPlaying(false);
-  }, [currentSong, queueIndex, isPlaying, isShuffle, repeatMode, playQueue, librarySongs]);
+  }, [currentSong, queueIndex, isPlaying, isShuffle, repeatMode, playQueue, librarySongs, playAudio]);
 
   const playPrevious = useCallback(() => {
     if (!currentSong) return;
@@ -977,20 +993,6 @@ function AppContent() {
     const audio = audioRef.current;
     if (!audio || !currentSong?.audioUrl) return;
 
-    const playAudio = async () => {
-      try {
-        await audio.play();
-      } catch (err) {
-        if (err instanceof Error && err.name !== 'AbortError') {
-          console.error("Playback failed:", err);
-          if (err.name === 'NotSupportedError') {
-            showToast(t('songNotAvailable'), 'error');
-          }
-          setIsPlaying(false);
-        }
-      }
-    };
-
     const loadedTrack = loadedTrackRef.current;
     const loaded = loadLibraryTrack(audio, loadedTrack?.id ?? null, {
       id: currentSong.id, audioUrl: currentSong.audioUrl, activeVersion: currentSong.activeVersion,
@@ -999,7 +1001,7 @@ function AppContent() {
       loadedTrackRef.current = currentSong;
       setPlaybackRate(1);
     }
-    if (isPlaying) playAudio();
+    if (isPlaying) void playAudioFromEffect(audio);
     else if (!loaded) audio.pause();
   }, [currentSong, isPlaying]);
 
