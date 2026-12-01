@@ -4,6 +4,7 @@ import React, { useEffect, useRef } from 'react';
 import { CheckCircle, AlertCircle, X } from 'lucide-react';
 
 export type ToastType = 'success' | 'error' | 'info';
+export type ToastAction = { label: string; onClick: () => void } | { label: string; detail: string };
 
 interface ToastProps {
     message: string;
@@ -14,7 +15,7 @@ interface ToastProps {
     onClose: () => void;
     duration?: number;
     /** One step the message offers, such as undoing what it reports. */
-    action?: { label: string; onClick: () => void };
+    action?: ToastAction;
 }
 
 export const Toast: React.FC<ToastProps> = ({
@@ -43,6 +44,9 @@ export const Toast: React.FC<ToastProps> = ({
 
     if (!isVisible) return null;
 
+    const disclosure = action && 'detail' in action ? action : undefined;
+    const diagnostic = detail ?? disclosure?.detail;
+
     const bgColors = {
         success: 'bg-zinc-900 border-green-500/50 text-white',
         error: 'bg-zinc-900 border-red-500/50 text-white',
@@ -61,12 +65,12 @@ export const Toast: React.FC<ToastProps> = ({
                 {icons[type]}
                 <div className="min-w-0 max-h-48 overflow-y-auto wrap-break-word select-text text-sm font-medium">
                     {message}
-                    {detail && detail !== message && <details key={detail} open={showDetails} className="mt-1 text-xs text-zinc-300">
-                        <summary className="cursor-pointer">{serviceErrorStrings[language].failureReason_technical}</summary>
-                        <p className="whitespace-pre-wrap">{detail}</p>
+                    {diagnostic && diagnostic !== message && <details key={diagnostic} open={showDetails} className="mt-1 text-xs text-zinc-300">
+                        <summary className="cursor-pointer">{disclosure?.label ?? serviceErrorStrings[language].failureReason_technical}</summary>
+                        <p className="whitespace-pre-wrap">{diagnostic}</p>
                     </details>}
                 </div>
-                {action && (
+                {action && 'onClick' in action && (
                     <button type="button" onClick={() => { action.onClick(); onClose(); }} className="shrink-0 rounded-full px-2 py-0.5 text-sm font-bold text-pink-400 hover:bg-white/10">
                         {action.label}
                     </button>

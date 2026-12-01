@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { useI18n } from '../context/I18nContext';
+import type { ToastAction } from '../components/Toast';
 import { failureStrings } from '../i18n/failures';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { songErrorText } from '../i18n/songErrors';
@@ -31,6 +32,7 @@ const STAGE_LABEL: Record<YueProgress['stage'], string> = {
 };
 
 type Notify = (message: string, type: 'success' | 'error' | 'info') => void;
+type JobResponse = YueJob & { error?: string };
 
 
 interface GenerationOptions {
@@ -289,7 +291,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
   // Jobs that ended without a song stay as cards, across restarts, until removed.
   const ended = useQuery({
     queryKey: endedJobsKey,
-    queryFn: () => readJson<YueJob[]>('/v1/music/jobs/ended'),
+    queryFn: () => readJson<JobResponse[]>('/v1/music/jobs/ended'),
     enabled,
     staleTime: Infinity,
   });
@@ -306,7 +308,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       isGenerating: false,
       stage: job.status === 'failed' ? 'failed' : 'cancelled',
       failure: job.status === 'failed' ? songErrorText(job, language, t('generationFailed')) : t('generationStopped'),
-      failureDetail: job.message,
+      failureDetail: job.status === 'failed' ? job.error || job.message : undefined,
       failureCode: job.code,
     }));
   }, [ended.data, cards, t, language]);
@@ -481,6 +483,19 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     });
   }, [queueError]);
 
+  const reportRejection = useCallback((status: number, job: JobResponse | null) => {
+    const words = serviceErrorStrings[language];
+    const summary = words.engineRejectedRequest.replace('{status}', String(status));
+    const message = songErrorText(job, language, summary);
+    const detail = job?.error || job?.message;
+    if (!detail || detail === message) {
+      notify(message, 'error');
+      return;
+    }
+    const action: ToastAction = { label: words.failureReason_technical, detail };
+    window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
+  }, [language, notify]);
+
   const generate = useCallback(async (request: YueRequest) => {
     const id = `temp_${Date.now()}_${Math.random().toString(36).slice(2, 11)}`;
     const source = request.music_source;
@@ -494,13 +509,11 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ ...request, client_ref: id }),
       });
-      const job = (await response.json().catch(() => null)) as (YueJob & { error?: string }) | null;
+      const job = (await response.json().catch(() => null)) as JobResponse | null;
       if (!response.ok || !job || job.status === 'failed') {
         remove(id);
         generationFailed();
-        console.error('[ERROR] The engine rejected the generation request:', response.status, job?.error ?? job?.message);
-        const summary = serviceErrorStrings[language].engineRejectedRequest.replace('{status}', String(response.status));
-        notify(songErrorText(job, language, summary), 'error');
+        reportRejection(response.status, job);
         return;
       }
       follow(id, job);
@@ -521,7 +534,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       notify(request.controlfoley_video ? serviceErrorStrings[language].foleyGenerateFailed : t('generationFailed'), 'error');
     }
     finally { stopOnAcceptance.current.delete(id); }
-  }, [follow, remove, notify, t, language, cancel]);
+  }, [follow, remove, notify, t, language, cancel, reportRejection]);
 
   /** A job sent from elsewhere in this window (a re-render) gets its card. */
   const track = useCallback((jobId: string, fields: CardFields) => {
@@ -558,11 +571,9 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     const jobId = key.startsWith(ENDED_PREFIX) ? key.slice(ENDED_PREFIX.length) : key;
     try {
       const response = await fetch(`/v1/music/jobs/${encodeURIComponent(jobId)}/${how}`, { method: 'POST' });
-      const body = (await response.json().catch(() => null)) as (YueJob & { error?: string }) | null;
+      const body = (await response.json().catch(() => null)) as JobResponse | null;
       if (!response.ok || body?.status === 'failed') {
-        console.error('[ERROR] The engine rejected the request to generate again:', response.status, body?.error ?? body?.message);
-        const summary = serviceErrorStrings[language].engineRejectedRequest.replace('{status}', String(response.status));
-        notify(songErrorText(body, language, summary), 'error');
+        reportRejection(response.status, body);
         return;
       }
       await removeEnded(jobId);
@@ -571,7 +582,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       console.error('[ERROR] Could not generate the song again:', error);
       notify(failureStrings[language].replay, 'error');
     }
-  }, [notify, language]);
+  }, [notify, language, reportRejection]);
 
   /**
    * Stops the songs this window is making. With `everything` it stops every
