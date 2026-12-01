@@ -1,5 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
+import videoGeneratorSource from '../components/VideoGeneratorModal.tsx?raw';
 import { createHardwareEncoder } from './videoEncoder';
+
+describe('WASM video export', () => {
+  it('keeps buffered JPEGs at the previous quality and improves the final H.264 encode', () => {
+    expect(videoGeneratorSource).toContain("output.toDataURL('image/jpeg', 0.85)");
+    expect(videoGeneratorSource).toContain("'-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18'");
+  });
+});
 
 describe('createHardwareEncoder', () => {
   it.each([

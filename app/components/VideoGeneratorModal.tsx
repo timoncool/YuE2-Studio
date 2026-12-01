@@ -1215,7 +1215,7 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
           continue;
         }
       } else {
-        const frameData = output.toDataURL('image/jpeg', 0.95);
+        const frameData = output.toDataURL('image/jpeg', 0.85);
         capturedFrames.push(frameData.split(',')[1]);
       }
 
