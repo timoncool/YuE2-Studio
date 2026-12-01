@@ -3175,7 +3175,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 setLyrics(event.currentTarget.value);
               }}
               onPointerDown={event => {
-                if (event.isPrimary && event.button === 0) placedLyricsCaret.current = event.currentTarget;
+                if (event.isPrimary && event.button === 0 && event.pointerType !== 'touch') placedLyricsCaret.current = event.currentTarget;
+              }}
+              onPointerUp={event => {
+                if (event.isPrimary && event.pointerType === 'touch') placedLyricsCaret.current = event.currentTarget;
               }}
               inputRef={lyricsBox}
               {...lyricsAltCodeHandlers}

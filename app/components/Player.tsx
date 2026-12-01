@@ -13,6 +13,7 @@ import { captionSummary } from '../services/examples';
 import { getCurrentLrcIndex, parseLrc } from '../services/lrc-parser';
 import { named } from '../services/accessibleName';
 import { pageZoom, UI_SCALE_EVENT } from '../services/uiScale';
+import { libraryTrackSource } from '../services/playerTempo';
 
 interface PlayerProps {
     currentSong: Song | null;
@@ -137,7 +138,6 @@ export const Player: React.FC<PlayerProps> = ({
     const fullscreenContentRef = useRef<HTMLDivElement>(null);
     const lyricsTriggerRef = useRef<HTMLButtonElement>(null);
     const lyricsListRef = useRef<HTMLUListElement>(null);
-    const loadedAudioVersion = useRef<{ audio: HTMLAudioElement; source: string; version: string } | null>(null);
     const [isHoveringVolume, setIsHoveringVolume] = useState(false);
     const volumeHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [showDropdown, setShowDropdown] = useState(false);
@@ -160,24 +160,13 @@ export const Player: React.FC<PlayerProps> = ({
     const canSeekLyrics = useCallback(() => {
         const audio = audioRef.current;
         const source = audio?.src;
-        const loadedVersion = loadedAudioVersion.current;
-        if (loadedVersion && (loadedVersion.audio !== audio || loadedVersion.source !== source)) {
-            loadedAudioVersion.current = null;
-        }
-        if (!audio || !source || !songUrl) return false;
-
-        const expected = new URL(songUrl, audio.ownerDocument.baseURI);
-        const isLibraryMedia = songId && expected.pathname === `/v1/library/media/${encodeURIComponent(songId)}`;
-        // Bind the version when its source is selected, before a metadata edit can change the cache key.
-        if (isLibraryMedia && source === expected.href && !loadedAudioVersion.current) {
-            loadedAudioVersion.current = { audio, source, version: songVersion };
-        }
-
+        if (!audio || !source || !songId || !songUrl) return false;
         if (audio.currentSrc !== source || audio.readyState < 1
             || Number.isNaN(audio.duration) || audio.seekable.length === 0) return false;
-        if (!isLibraryMedia) return source === expected.href;
-        if (loadedAudioVersion.current?.version !== songVersion) return false;
+
+        const expected = libraryTrackSource({ id: songId, audioUrl: songUrl, activeVersion: songVersion }, audio.ownerDocument.baseURI);
         if (source === expected.href) return true;
+        if (expected.pathname !== `/v1/library/media/${encodeURIComponent(songId)}`) return false;
 
         const loaded = new URL(source);
         loaded.searchParams.delete('v');

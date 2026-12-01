@@ -9,6 +9,7 @@ import { afterGenerationPause } from '../services/generationPause';
 import { AuthProvider } from '../context/AuthContext';
 import { ResponsiveProvider } from '../context/ResponsiveContext';
 import { librarySongsNow, queryClient, useLibrarySongs } from '../services/studioQueries';
+import { yue2 } from '../i18n/yue2';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
@@ -24,7 +25,8 @@ let assistantAvailable = false;
 let librarySongs: Song[] = [];
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => `${count} songs` }),
+  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' ? yue2.en[key] : key,
+    songCount: (count: number) => `${count} songs` }),
 }));
 vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
@@ -285,6 +287,24 @@ it('keeps appending quick tags after keyboard focus alone', async () => {
   expect(box.value).toBe('A saved verse\n\n[Intro]\n\n[Verse 1]\n');
 });
 
+it.each(['pointercancel', 'pointerup'])('counts a touch as caret placement only without cancellation (%s)', async end => {
+  const lyrics = 'A long song\n'.repeat(80);
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  const touch = { bubbles: true, pointerType: 'touch', isPrimary: true, pointerId: 1 };
+  act(() => {
+    box.focus();
+    box.setSelectionRange(0, 0);
+    box.dispatchEvent(new PointerEvent('pointerdown', touch));
+    box.dispatchEvent(new PointerEvent(end, touch));
+  });
+
+  click(buttonNamed('[Intro]')!);
+  expect(box.value).toBe(end === 'pointercancel' ? `${lyrics}\n[Intro]\n` : `[Intro]\n${lyrics}`);
+});
+
 it('inserts a quick tag at the start of a lyrics drag selection released outside the field', async () => {
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'A saved verse' }));
   act(() => root.render(panel({})));
@@ -387,7 +407,9 @@ it('applies a measured backing tempo only when confirmed', async () => {
   librarySongs = [{ id: 'backing', title: 'Instrumental recording', audioUrl: '/test.wav' } as Song];
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: 'X:1\nK:C\nC|', lyrics: 'one line' } })));
   await flush();
-  click(buttonNamed('chordBed')!);
+  const bed = buttonNamed('chordBed')!;
+  expect(bed.title).toBe('Set tempo, key and meter; optionally analyse a backing track and apply its tempo and key estimates.');
+  click(bed);
   pickSong('Sing over a library backing track', 'Instrumental recording');
   const bpm = field('input[inputmode="numeric"]')!;
   const previous = bpm.value;
@@ -643,6 +665,7 @@ it('reads a captured window WAV through the existing cover transcription and sco
   await flush();
   click(buttonNamed('coverMode')!);
   await flush();
+  expect(host.textContent).toContain('The studio transcribes a score and copies saved lyrics if the field is empty; use “Lyrics from the source” to recognise sung words.');
   const record = buttonNamed('Finish fixture recording')!;
   expect(record.disabled).toBe(false);
   click(record);
@@ -1951,10 +1974,10 @@ describe('tool result navigation', () => {
     queryClient.clear();
   });
 
-  const openStudio = async (reply: (url: string) => Response | Promise<Response> | undefined) => {
-    vi.mocked(fetch).mockImplementation(async url => {
+  const openStudio = async (reply: (url: string, options?: RequestInit) => Response | Promise<Response> | undefined) => {
+    vi.mocked(fetch).mockImplementation(async (url, options) => {
       if (typeof url === 'string') {
-        const response = reply(url);
+        const response = reply(url, options);
         if (response) return response;
         if (url === '/v1/library/playlists') return Response.json([]);
         if (url === '/v1/music/jobs' || url === '/v1/music/jobs/ended') return Response.json([]);
@@ -2130,6 +2153,92 @@ describe('tool result navigation', () => {
     expect(listField('Track')?.value).toBe(source.title);
     expect(field('textarea[readonly]')?.value).toBe(transcript);
     expect(recognise).toHaveBeenCalledTimes(1);
+  });
+
+  it('restores each Recognise entry on Back and Forward after using lyrics from a newer visit', async () => {
+    const first = song('first-recognise-visit');
+    const second = song('second-recognise-visit');
+    await openStudio((url, options) => {
+      if (url === '/v1/library/songs') return Response.json([first, second]);
+      if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
+      if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
+      if (url === '/v1/lyrics/recognise') {
+        return Response.json({ text: `Lyrics of ${JSON.parse(options!.body as string).song_id}` });
+      }
+    });
+    const openRecognise = () => click([...host.querySelectorAll('nav button')].find(button => button.textContent?.includes('Recognise text'))!);
+    const recognise = async (source: typeof first) => {
+      await act(async () => vi.waitFor(() => expect(buttonNamed('Recognise text')?.disabled).toBe(false)));
+      click(buttonNamed('Recognise text')!);
+      await flush();
+      expect(field('textarea[readonly]')?.value).toBe(`Lyrics of ${source.id}`);
+    };
+    const traverse = (direction: 'back' | 'forward') => act(async () => {
+      const popped = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
+      window.history[direction]();
+      await popped;
+    });
+
+    act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: first.id })));
+    await flush();
+    openRecognise();
+    await recognise(first);
+    click(host.querySelector('button[title="library"]')!);
+    click(host.querySelector('button[title="studioTools"]')!);
+    await flush();
+    openRecognise();
+    pickSong('Track', second.title);
+    await recognise(second);
+    click(buttonNamed('Use as lyrics')!);
+
+    await traverse('back');
+    expect(window.location.pathname).toBe('/library');
+    await traverse('back');
+    expect(listField('Track')?.value).toBe(first.title);
+    expect(field('textarea[readonly]')?.value).toBe(`Lyrics of ${first.id}`);
+    await traverse('forward');
+    await traverse('forward');
+    expect(listField('Track')?.value).toBe(second.title);
+    expect(field('textarea[readonly]')?.value).toBe(`Lyrics of ${second.id}`);
+  });
+
+  it('retains the active version and chosen speed when Repeat All loops a single queued track', async () => {
+    localStorage.setItem('player.repeat', 'all');
+    const original = {
+      ...song('versioned-queue-track'), updated_at: '2026-01-01T12:00:00Z',
+      metadata: { audio_versions: [{ id: 'processed', label: 'Processed take' }], active_version: 'original' },
+    };
+    const processed = { ...original, metadata: { ...original.metadata, active_version: 'processed' } };
+    let active = original;
+    const audio = new Audio();
+    const load = vi.spyOn(audio, 'load').mockImplementation(() => undefined);
+    const play = vi.spyOn(audio, 'play').mockResolvedValue(undefined);
+    vi.stubGlobal('Audio', class { constructor() { return audio; } });
+    await openStudio(url => {
+      if (url === '/v1/library/songs') return Response.json([active]);
+      if (url.endsWith(`/${original.id}/version`)) {
+        active = processed;
+        return Response.json(processed);
+      }
+      if (url.endsWith(`/${original.id}`)) return Response.json(active);
+    });
+    act(() => { bridgeCommands.get('player_play')!({ song_ids: [original.id] }); });
+    showSong(original.id);
+    await flush();
+    click(buttonNamed('Processed take')!);
+    await flush();
+    expect(load).toHaveBeenCalledTimes(2);
+    click(host.querySelector('button[aria-label="speedPitchTitle"]')!);
+    click(buttonNamed('1.5x')!);
+    expect(audio.playbackRate).toBe(1.5);
+
+    play.mockClear();
+    audio.currentTime = 10;
+    act(() => audio.dispatchEvent(new Event('ended')));
+    expect(load).toHaveBeenCalledTimes(2);
+    expect(audio.playbackRate).toBe(1.5);
+    expect(audio.currentTime).toBe(0);
+    expect(play).toHaveBeenCalledOnce();
   });
 
   it('keeps the newer recognition when an older run finishes after its Tools screen unmounts', async () => {

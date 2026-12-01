@@ -9,17 +9,26 @@ export function setLibraryPlaybackRate(
   audio.preservesPitch = false;
 }
 
+type LibraryTrack = { id: string; audioUrl: string; activeVersion?: string };
+
+export function libraryTrackSource(track: LibraryTrack, baseURI: string): URL {
+  const source = new URL(track.audioUrl, baseURI);
+  if (source.pathname === `/v1/library/media/${encodeURIComponent(track.id)}`) {
+    source.searchParams.set('audioVersion', track.activeVersion ?? 'original');
+  }
+  return source;
+}
 
 /** A pause or a metadata refresh keeps the loaded track's chosen rate. */
 export function loadLibraryTrack(
   audio: HTMLAudioElement,
   previousId: string | null,
-  track: { id: string; audioUrl: string; activeVersion?: string },
+  track: LibraryTrack,
   previousVersion = 'original',
 ): boolean {
   if (previousId === track.id && previousVersion === (track.activeVersion ?? 'original')) return false;
   setLibraryPlaybackRate(audio, 1);
-  audio.src = track.audioUrl;
+  audio.src = libraryTrackSource(track, audio.ownerDocument.baseURI).href;
   audio.load();
   return true;
 }

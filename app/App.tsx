@@ -265,18 +265,19 @@ function AppContent() {
   }, [setupQuery.data, setupQuery.isError]);
   useEffect(() => {
     const open = (event: Event) => {
-      const songId = (event as CustomEvent<string>).detail;
       if (event.type === 'yue:open-rvc') {
+        const songId = (event as CustomEvent<string>).detail;
         setRvcSongId(songId ?? null);
         setCurrentView('voices');
         return;
       }
       const ask = (event as CustomEvent<string | { songId: string; tool: ToolId }>).detail;
+      const songId = typeof ask === 'string' ? ask : ask.songId;
       setRecogniseReturn(null);
-      setStemsSongId(typeof ask === 'string' ? ask : ask.songId);
+      setStemsSongId(songId);
       const tool = typeof ask === 'string' ? 'stems' : ask.tool;
       setToolsTool(tool);
-      window.history.pushState({}, '', `/tools/${tool}`);
+      window.history.pushState({ toolsSongId: songId }, '', `/tools/${tool}`);
       setCurrentView('tools');
     };
     const openSettings = (event: Event) => {
@@ -685,12 +686,12 @@ function AppContent() {
   // Song Update Handler
   const handleSongUpdate = (updatedSong: Song) => {
     updateLibrarySongs(songs => songs.map(s => s.id === updatedSong.id ? updatedSong : s));
-    if (currentSong?.id === updatedSong.id) {
-      setCurrentSong(updatedSong);
-    }
-    if (selectedSong?.id === updatedSong.id) {
-      setSelectedSong(updatedSong);
-    }
+    setCurrentSong(song => song?.id === updatedSong.id ? updatedSong : song);
+    setSelectedSong(song => song?.id === updatedSong.id ? updatedSong : song);
+    const version = updatedSong.activeVersion ?? 'original';
+    setPlayQueue(queue => queue.some(song => song.id === updatedSong.id && (song.activeVersion ?? 'original') !== version)
+      ? queue.map(song => song.id === updatedSong.id ? updatedSong : song)
+      : queue);
   };
 
   // The interface scale kept from the last session, and Ctrl with plus, minus, nought or the wheel to change it.
@@ -766,7 +767,12 @@ function AppContent() {
       } else if (path === '/tools' || path.startsWith('/tools/')) {
         const [, , routeTool] = path.split('/');
         const tool = TOOL_IDS.find(id => id === routeTool);
-        if (tool && tool !== 'recognise') setRecogniseReturn(null);
+        const state = window.history.state as { toolsSongId?: string; recogniseSongId?: string } | null;
+        const recogniseSongId = state?.recogniseSongId;
+        setRecogniseReturn(tool === 'recognise' && typeof recogniseSongId === 'string'
+          ? { songId: recogniseSongId, used: true }
+          : null);
+        setStemsSongId(typeof state?.toolsSongId === 'string' ? state.toolsSongId : null);
         setToolsTool(tool ?? null);
         setCurrentView('tools');
       } else if (path === '/adapters' || path === '/voices') {
@@ -824,6 +830,11 @@ function AppContent() {
       const candidate = queue[nextIndex];
       if (candidate.audioUrl && !candidate.isGenerating) {
         setQueueIndex(nextIndex);
+        if (candidate === currentSong && isPlaying && audioRef.current) {
+          audioRef.current.currentTime = 0;
+          void audioRef.current.play();
+          return;
+        }
         setCurrentSong(candidate);
         setIsPlaying(true);
         return;
@@ -832,7 +843,7 @@ function AppContent() {
 
     // No playable songs found
     setIsPlaying(false);
-  }, [currentSong, queueIndex, isShuffle, repeatMode, playQueue, librarySongs]);
+  }, [currentSong, queueIndex, isPlaying, isShuffle, repeatMode, playQueue, librarySongs]);
 
   const playPrevious = useCallback(() => {
     if (!currentSong) return;
@@ -1527,6 +1538,10 @@ function AppContent() {
         if (typeof detail?.text !== 'string') return;
         if (typeof detail.songId === 'string') {
           setRecogniseReturn({ songId: detail.songId, used: false });
+          const path = window.location.pathname;
+          if (path === '/tools' || path.startsWith('/tools/')) {
+            window.history.replaceState({ ...window.history.state, recogniseSongId: detail.songId }, '', '/tools/recognise');
+          }
         }
         setCreateRequest({ id: Date.now(), kind: 'lyrics', text: detail.text });
       }
@@ -1872,7 +1887,9 @@ function AppContent() {
               window.history.pushState({}, '', '/search');
             } else if (v === 'news') {
               window.history.pushState({}, '', '/news');
-            } else if (v === 'tools' || v === 'adapters' || v === 'voices') {
+            } else if (v === 'tools') {
+              window.history.pushState({ toolsSongId: stemsSongId }, '', '/tools');
+            } else if (v === 'adapters' || v === 'voices') {
               window.history.pushState({}, '', `/${v}`);
             }
             if (isMobile) setShowLeftSidebar(false);
