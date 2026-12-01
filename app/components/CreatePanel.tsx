@@ -1051,7 +1051,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const scoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
   const lyricsBox = useRef<HTMLTextAreaElement | null>(null);
-  const focusedLyricsBox = useRef<HTMLTextAreaElement | null>(null);
+  const placedLyricsCaret = useRef<HTMLTextAreaElement | null>(null);
   const lyricsAltDigits = useRef<string | null>(null);
 
   const ready = !serviceDown && setup?.ready === true && setup.engine_ready === true && setup.selection_matches_engine !== false;
@@ -1595,6 +1595,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const lyricsAltCodeHandlers = {
     onKeyDown(event) {
+      if (lyricsBox.current === event.currentTarget && !event.nativeEvent.isComposing && (
+        /^(Arrow(Left|Right|Up|Down)|Home|End|PageUp|PageDown)$/.test(event.key)
+        || ((event.ctrlKey || event.metaKey) && event.key.toLowerCase() === 'a')
+      )) {
+        placedLyricsCaret.current = event.currentTarget;
+      }
       if (!event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || event.nativeEvent.isComposing) {
         lyricsAltDigits.current = null;
         return;
@@ -1632,7 +1638,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const box = lyricsBox.current;
     if (!box) return;
     const { scrollTop } = box;
-    const at = focusedLyricsBox.current === box ? box.selectionStart : lyrics.length;
+    const at = placedLyricsCaret.current === box ? box.selectionStart : lyrics.length;
     const before = lyrics.slice(0, at);
     const after = lyrics.slice(at);
     const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
@@ -3161,8 +3167,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               value={lyrics}
               minRows={10}
               maxRows={22}
-              onChange={event => setLyrics(event.target.value)}
-              onFocus={event => { focusedLyricsBox.current = event.currentTarget; }}
+              onChange={event => {
+                placedLyricsCaret.current = event.currentTarget;
+                setLyrics(event.currentTarget.value);
+              }}
+              onClick={event => { placedLyricsCaret.current = event.currentTarget; }}
               inputRef={lyricsBox}
               {...lyricsAltCodeHandlers}
               placeholder={'[Verse 1]\n…\n\n[Chorus]\n…'}

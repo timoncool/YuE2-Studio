@@ -262,30 +262,41 @@ it('inserts the keypad stress mark through native editing and syncs the undo inp
   }
 });
 
-it('appends a quick tag to an untouched saved draft even if the default caret is at zero', async () => {
+it('keeps appending quick tags to a saved draft until the user places the caret', async () => {
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'A saved verse' }));
   act(() => root.render(panel({})));
   await flush();
   const box = field('textarea[aria-label="lyrics"]')!;
-  box.setSelectionRange(0, 0);
-  expect(document.activeElement).not.toBe(box);
+  const intro = buttonNamed('[Intro]')!;
+  act(() => {
+    box.setSelectionRange(0, 0);
+    box.focus();
+    intro.focus();
+  });
 
-  click(buttonNamed('[Intro]')!);
+  click(intro);
   expect(box.value).toBe('A saved verse\n\n[Intro]\n');
   expect(document.activeElement).toBe(box);
   expect([box.selectionStart, box.selectionEnd]).toEqual([box.value.length, box.value.length]);
+
+  act(() => { box.setSelectionRange(0, 0); });
+  click(buttonNamed('[Verse 1]')!);
+  expect(box.value).toBe('A saved verse\n\n[Intro]\n\n[Verse 1]\n');
 });
 
-it('keeps the caret and scroll near quick tags inserted at the start of long lyrics', async () => {
+it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags after %s placement', async placement => {
+  const lyrics = 'A long song\n'.repeat(80);
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));
   act(() => root.render(panel({})));
   await flush();
   const box = field('textarea[aria-label="lyrics"]')!;
-  const lyrics = 'A long song\n'.repeat(80);
-  type(box, lyrics);
   const intro = buttonNamed('[Intro]')!;
   act(() => {
     box.focus();
     box.setSelectionRange(0, 0);
+    box.dispatchEvent(placement === 'pointer'
+      ? new MouseEvent('click', { bubbles: true })
+      : new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true, bubbles: true }));
     box.scrollTop = 0;
     intro.focus();
   });
