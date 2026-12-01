@@ -4521,6 +4521,7 @@ mod tests {
 
     /// Routes an agent is not given, and why.
     const NOT_TOOLS: &[(&str, &str, &str)] = &[
+        ("POST", "/v1/openrouter/defaults", "openrouter_set_key applies these defaults right after storing the key"),
         ("GET", "/v1/mic", "the person's microphone: an agent never turns it on; a recording reaches it as a library song"),
         ("POST", "/v1/mic/start", "the person's microphone: an agent never turns it on, and the route refuses one"),
         ("POST", "/v1/mic/stop", "the person's microphone: an agent never turns it on, and the route refuses one"),
