@@ -1178,7 +1178,13 @@ async fn fetch_from(
     source: &str,
     verify_before_publish: bool,
 ) -> Result<()> {
-    let probe = crate::chunked::probe(http, source);
+    let probe = async {
+        if verify_before_publish {
+            crate::chunked::probe_with_mirror(http, source, None).await
+        } else {
+            crate::chunked::probe(http, source).await
+        }
+    };
     let (plan, url) = unless_cancelled(&cancel, probe).await?;
     if plan.total > 0 {
         if !verify_before_publish {
@@ -1718,6 +1724,33 @@ mod tests {
         let base = format!("http://{}", listener.local_addr().unwrap());
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
         (base, server)
+    }
+
+    #[tokio::test]
+    async fn chunked_pinned_download_probes_each_source_in_order_once() {
+        use axum::http::{StatusCode, Uri};
+
+        const PRIMARY: &str = "https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/preprocessor_config.json";
+        let entry = Asset { url: PRIMARY, ..asset() };
+        let requests = Arc::new(std::sync::Mutex::new(Vec::new()));
+        let recorded = requests.clone();
+        let app = axum::Router::new().fallback(move |uri: Uri| {
+            recorded.lock().unwrap().push(uri.host().unwrap().to_owned());
+            async { StatusCode::FORBIDDEN }
+        });
+        let (proxy, server) = onnx_fixture(app).await;
+        let http = reqwest::Client::builder().proxy(reqwest::Proxy::all(proxy.as_str()).unwrap()).build().unwrap();
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("test.json");
+        let mirror = crate::net::mirror_url(PRIMARY);
+
+        let error = tokio::time::timeout(std::time::Duration::from_secs(12), fetch_mirrors(
+            &http, &entry, &target, &Arc::new(Mutex::new(None)), Default::default(), [PRIMARY.to_owned(), mirror],
+        )).await.unwrap().unwrap_err().to_string();
+        assert!(!target.exists());
+        assert!(!error.contains("mirror failed:"), "{error}");
+        assert_eq!(*requests.lock().unwrap(), ["huggingface.co"; 3].into_iter().chain(["hf-mirror.com"; 3]).collect::<Vec<_>>());
+        server.abort();
     }
 
     #[tokio::test]

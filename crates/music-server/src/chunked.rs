@@ -161,19 +161,45 @@ struct Window {
 /// expensive than pausing for a minute.
 const KEEP_IN_RESERVE: u64 = 25;
 
-/// Wait on a rate limit or on a server error that explicitly asks us to retry later.
-fn asked_to_wait(response: &reqwest::Response) -> Option<Duration> {
+fn http_date(value: &str, now: chrono::NaiveDateTime) -> Option<chrono::NaiveDateTime> {
+    use chrono::format::{parse, Parsed, StrftimeItems};
+    use chrono::Datelike;
+
+    match value.split_once(',') {
+        None => chrono::NaiveDateTime::parse_from_str(value, "%a %b %e %T %Y").ok(),
+        Some((weekday, _)) if weekday.len() == 3 => {
+            chrono::NaiveDateTime::parse_from_str(value, "%a, %d %b %Y %T GMT").ok()
+        }
+        Some(_) => {
+            let mut date = Parsed::new();
+            parse(&mut date, value, StrftimeItems::new("%A, %d-%b-%y %T GMT")).ok()?;
+            // RFC 9110 interprets the two-digit year using a rolling 50-year limit.
+            let limit = now.checked_add_months(chrono::Months::new(600))?;
+            let mut year = limit.year() - (limit.year() - date.year_mod_100()?).rem_euclid(100);
+            if year == limit.year()
+                && (date.month()?, date.day()?, date.to_naive_time().ok()?) > (limit.month(), limit.day(), limit.time())
+            {
+                year -= 100;
+            }
+            date.set_year(i64::from(year)).ok()?;
+            date.to_naive_datetime_with_offset(0).ok()
+        }
+    }
+}
+
+fn asked_to_wait(response: &reqwest::Response, retry_server_errors: bool) -> Option<Duration> {
     let retry_after = response.headers().get(reqwest::header::RETRY_AFTER)
         .and_then(|value| value.to_str().ok())
         .and_then(|value| {
             let value = value.trim();
             value.parse::<u64>().ok().map(Duration::from_secs).or_else(|| {
-                let date = chrono::DateTime::parse_from_rfc2822(value).ok()?;
-                Some(date.signed_duration_since(chrono::Utc::now()).to_std().unwrap_or(Duration::ZERO))
+                let now = chrono::Utc::now().naive_utc();
+                let date = http_date(value, now)?;
+                Some(date.signed_duration_since(now).to_std().unwrap_or(Duration::ZERO))
             })
         });
     match response.status() {
-        reqwest::StatusCode::TOO_MANY_REQUESTS => Some(retry_after.unwrap_or_else(|| {
+        status if status == reqwest::StatusCode::TOO_MANY_REQUESTS || (retry_server_errors && status.is_server_error()) => Some(retry_after.unwrap_or_else(|| {
             let seconds = window(response).map(|window| window.resets_in).unwrap_or(30);
             Duration::from_secs(seconds.clamp(1, 310))
         })),
@@ -337,7 +363,7 @@ async fn send(http: &reqwest::Client, url: &str, range: Option<String>) -> Resul
             };
             anyhow::Error::new(error).context(reason)
         })?;
-        let Some(pause) = asked_to_wait(&response) else {
+        let Some(pause) = asked_to_wait(&response, range.is_none()) else {
             // Slow down before the wall, not after it. The window is five
             // minutes long and shared by every request from this machine, so a
             // download that spends the last of it earns a refusal for
@@ -415,7 +441,7 @@ async fn refresh(http: &reqwest::Client, current: &tokio::sync::Mutex<String>, f
     Ok(())
 }
 
-/// A probe failure that should not retry the same host.
+/// A refusal that should not retry the same source.
 #[derive(Debug)]
 struct Refused(String);
 
@@ -655,10 +681,14 @@ async fn piece(
                 if stop.load(Ordering::Relaxed) {
                     bail!("cancelled");
                 }
+                if error.is::<Refused>() {
+                    return Err(error);
+                }
                 if error.is::<Expired>() && empty < RETRIES {
                     // resolved again at once: the wait below is for a bad line, not for a signature
                     match refresh(http, current, &url).await {
                         Ok(()) => continue,
+                        Err(again) if again.is::<Refused>() => return Err(again),
                         Err(again) => format!("{error}; resolving it again: {again:#}"),
                     }
                 } else {
@@ -1035,6 +1065,105 @@ mod tests {
         assert!(error.contains("127.0.0.1 answered 429 Too Many Requests; retrying as requested would exceed the wait limit of 20 minutes"), "{error}");
         assert!(error.contains("Wait and retry the install") && error.contains(&primary), "{error}");
         assert!(error.contains("mirror failed: 127.0.0.1 answered 404 Not Found to the byte-range request") && error.contains(&mirror), "{error}");
+    }
+
+    #[tokio::test]
+    async fn chunked_range_does_not_retry_after_a_wait_budget_refusal() {
+        use axum::http::{header, StatusCode};
+        use axum::response::IntoResponse;
+
+        for status in [StatusCode::TOO_MANY_REQUESTS, StatusCode::SERVICE_UNAVAILABLE] {
+            let attempts = Arc::new(AtomicU64::new(0));
+            let counted = attempts.clone();
+            let app = axum::Router::new().route("/model.gguf", axum::routing::get(move || {
+                let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
+                async move {
+                    if first {
+                        return (status, [(header::RETRY_AFTER, "3600")]).into_response();
+                    }
+                    (StatusCode::PARTIAL_CONTENT, [(header::CONTENT_RANGE, "bytes 0-0/1")], "a").into_response()
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+            let folder = tempfile::tempdir().unwrap();
+            let part = folder.path().join("model.gguf.part");
+            let plan = Plan { total: 1, ranged: true };
+
+            let error = tokio::time::timeout(Duration::from_secs(5), fetch(&http, &url, &part, plan, Default::default(), Default::default()))
+                .await.unwrap().unwrap_err().to_string();
+            assert!(error.contains(&status.to_string()) && error.contains("exceed the wait limit"), "{error}");
+            assert_eq!(attempts.load(Ordering::Relaxed), 1);
+        }
+    }
+
+    #[tokio::test]
+    async fn chunked_whole_download_retries_transient_server_errors() {
+        use axum::http::{HeaderMap, StatusCode};
+        use axum::response::IntoResponse;
+
+        let attempts = Arc::new(AtomicU64::new(0));
+        let counted = attempts.clone();
+        let app = axum::Router::new().route("/model.gguf", axum::routing::get(move |headers: HeaderMap| {
+            let counted = counted.clone();
+            async move {
+                if headers.contains_key(reqwest::header::RANGE) {
+                    return "archive".into_response();
+                }
+                let status = match counted.fetch_add(1, Ordering::Relaxed) {
+                    0 => StatusCode::BAD_GATEWAY,
+                    1 => StatusCode::SERVICE_UNAVAILABLE,
+                    _ => return "archive".into_response(),
+                };
+                (status, [("ratelimit", "\"resolvers\";r=0;t=1")]).into_response()
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+        tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("model.gguf.part");
+
+        let (plan, resolved) = probe(&http, &url).await.unwrap();
+        assert!(!plan.ranged);
+        tokio::time::timeout(Duration::from_secs(8), fetch(&http, &resolved, &part, plan, Default::default(), Default::default()))
+            .await.unwrap().unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), b"archive");
+        assert_eq!(attempts.load(Ordering::Relaxed), 3);
+    }
+
+    #[tokio::test]
+    async fn chunked_retry_after_accepts_all_http_date_formats() {
+        use axum::http::{header, StatusCode};
+        use axum::response::IntoResponse;
+
+        let date = chrono::Utc::now() + chrono::TimeDelta::hours(1);
+        for format in ["%a, %d %b %Y %T GMT", "%A, %d-%b-%y %T GMT", "%a %b %e %T %Y"] {
+            let retry_after = date.format(format).to_string();
+            let attempts = Arc::new(AtomicU64::new(0));
+            let counted = attempts.clone();
+            let app = axum::Router::new().route("/model.gguf", axum::routing::get(move || {
+                let first = counted.fetch_add(1, Ordering::Relaxed) == 0;
+                let retry_after = retry_after.clone();
+                async move {
+                    if first {
+                        return (StatusCode::SERVICE_UNAVAILABLE, [(header::RETRY_AFTER, retry_after)]).into_response();
+                    }
+                    "archive".into_response()
+                }
+            }));
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}/model.gguf", listener.local_addr().unwrap());
+            tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            let http = reqwest::Client::builder().no_proxy().build().unwrap();
+
+            let error = probe(&http, &url).await.expect_err(format).to_string();
+            assert!(error.contains("503 Service Unavailable") && error.contains("exceed the wait limit"), "{format}: {error}");
+            assert_eq!(attempts.load(Ordering::Relaxed), 1, "{format}");
+        }
     }
 
     /// #249: a file is one request to `/resolve/`; its pieces come from the address the redirect led to.
