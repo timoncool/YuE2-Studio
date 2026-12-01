@@ -1,4 +1,5 @@
 import samplingPresets from '../data/yue-sampling.json';
+import { useQuery } from '@tanstack/react-query';
 import { flushSync } from 'react-dom';
 import { formatSize } from '../services/fileSize';
 import { yueSamplingStrings } from '../i18n/yueSampling';
@@ -9,7 +10,7 @@ import { rvcApplyStrings } from '../i18n/rvcApply';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
-import { libraryChanged, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
+import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
 import { hasSungLines, karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
 import { enginePauseStrings } from '../i18n/enginePause';
@@ -177,6 +178,10 @@ type ModelDownload = {
   error: string | null;
 };
 type ModelCatalogue = { components: ModelComponent[]; profiles: { id: string; label: string; labels?: Record<string, string>; components: string[] }[] };
+type ModelCatalogueProblem = { kind: 'invalid' } | { kind: 'request'; detail: string };
+type ModelCatalogueRead = { sequence: number | undefined } & (
+  { data: ModelCatalogue } | { problem: ModelCatalogueProblem }
+);
 
 type EngineCatalog = {
   defaults?: EngineDefaults;
@@ -1089,8 +1094,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [cancelQueuedComposition, invalidateMelodyPick]);
   const [melodyReading, setMelodyReading] = useState(false);
   const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean } | null>(null);
-  const [modelCatalogue, setModelCatalogue] = useState<ModelCatalogue | null>(null);
-  const [modelCatalogueProblem, setModelCatalogueProblem] = useState<{ kind: 'invalid' } | { kind: 'request'; detail: string } | null>(null);
+  const [modelCatalogueRead, setModelCatalogueRead] = useState<ModelCatalogueRead | null>(null);
   const [recogniserDownload, setRecogniserDownload] = useState<ModelDownload | 'starting' | null>(null);
   const [cancellingRecogniser, setCancellingRecogniser] = useState(false);
   const composeRun = useRef<AbortController | null>(null);
@@ -1166,6 +1170,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const transcriberReady = Boolean(catalog?.transcriber);
   const [recogniserLookup, setRecogniserLookup] = useState(0);
   const recommendedId = setup?.hardware?.recommended;
+  const needsModelCatalogue = Boolean(recommendedId || (melodySource && !transcriberReady));
+  const { data: catalogueSequence } = useQuery({
+    queryKey: ['component-catalogue-sequence'],
+    queryFn: async ({ signal }) => {
+      const response = await fetch(apiUrl('/v1/components'), { signal, headers: SELF_READ, cache: 'no-store' });
+      const status = await responseJson<{ sequence: number }>(response);
+      if (!Number.isSafeInteger(status?.sequence)) throw new Error('Invalid component catalogue sequence');
+      return status.sequence;
+    },
+    enabled: needsModelCatalogue,
+    refetchInterval: 2_000,
+  }, queryClient);
+  const currentCatalogueRead = modelCatalogueRead?.sequence === catalogueSequence ? modelCatalogueRead : null;
+  const modelCatalogue = currentCatalogueRead && 'data' in currentCatalogueRead ? currentCatalogueRead.data : null;
+  const modelCatalogueProblem = currentCatalogueRead && 'problem' in currentCatalogueRead ? currentCatalogueRead.problem : null;
   const recommendedProfile = modelCatalogue?.profiles.find(profile => profile.id === recommendedId);
   const recommendedBackbone = recommendedProfile && modelCatalogue?.components.find(component =>
     component.kind === 'backbone' && recommendedProfile.components.includes(component.id));
@@ -1173,23 +1192,25 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const recommendedLabel = recommendedProfile?.labels?.[language] ?? recommendedProfile?.labels?.en ?? recommendedProfile?.label
     ?? (recommendedId && setLabel(t, { id: recommendedId, label: recommendedId }));
   useEffect(() => {
-    if (modelCatalogue || (!recommendedId && (!melodySource || transcriberReady))) return;
+    if (modelCatalogue || !needsModelCatalogue) return;
     const controller = new AbortController();
-    setModelCatalogueProblem(null);
-    void fetch('/setup/catalog', { signal: controller.signal }).then(responseJson<ModelCatalogue>)
+    setModelCatalogueRead(null);
+    void fetch('/setup/catalog', { signal: controller.signal, cache: 'no-store' }).then(responseJson<ModelCatalogue>)
       .then(result => {
         if (controller.signal.aborted) return;
         if (!Array.isArray(result?.components) || !Array.isArray(result?.profiles)) {
-          setModelCatalogueProblem({ kind: 'invalid' });
+          setModelCatalogueRead({ sequence: catalogueSequence, problem: { kind: 'invalid' } });
           return;
         }
-        setModelCatalogue(result);
+        setModelCatalogueRead({ sequence: catalogueSequence, data: result });
       })
       .catch(reason => {
-        if (!controller.signal.aborted) setModelCatalogueProblem({ kind: 'request', detail: String(reason) });
+        if (!controller.signal.aborted) {
+          setModelCatalogueRead({ sequence: catalogueSequence, problem: { kind: 'request', detail: String(reason) } });
+        }
       });
     return () => controller.abort();
-  }, [melodySource, transcriberReady, modelCatalogue, recogniserLookup, recommendedId]);
+  }, [catalogueSequence, melodySource, transcriberReady, modelCatalogue, needsModelCatalogue, recogniserLookup, recommendedId]);
   const recogniserSet = useMemo(() => {
     if (!modelCatalogue || !setup) return null;
     const { components, profiles } = modelCatalogue;
