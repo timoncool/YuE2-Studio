@@ -2,12 +2,14 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { AudioLines, Check, Library, Loader2, Piano, Save, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
+import { ruFixEditorStrings } from '../../i18n/ruFixEditors';
 import type { TranslationKey } from '../../i18n/translations';
 import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
 import { mapNativeLibrarySong } from '../../services/nativeLibrary';
 import { failed, markScore, scoreMidi } from '../../services/scoreApi';
 import type { Song } from '../../types';
 import { ConfirmDialog } from '../ConfirmDialog';
+import { ErrorNote } from '../kit/ErrorNote';
 import { Notice } from '../kit/Notice';
 
 /**
@@ -20,6 +22,8 @@ export type MidiEditorSource =
   | { kind: 'new' }
   | { kind: 'track'; songId: string; title: string }
   | { kind: 'score'; abc: string; title: string; chords: boolean; style?: string; lyrics?: string; cot?: string; onApply: (abc: string, lyrics: string | null) => void };
+
+type EditorStatus = { text: string } | { error: keyof typeof ruFixEditorStrings.en; detail: string };
 
 const theme = (): 'dark' | 'light' => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
 
@@ -54,7 +58,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const [name, setName] = useState(source.kind === 'new' ? '' : source.title);
   const [made, setMade] = useState<Song | null>(null);
   const [busy, setBusy] = useState<'save' | 'cover' | 'apply' | null>(null);
-  const [status, setStatus] = useState<{ text: string; bad: boolean } | null>(null);
+  const [status, setStatus] = useState<EditorStatus | null>(null);
   const [pendingApply, setPendingApply] = useState<ScoreMidiEdit | null>(null);
   const [applyError, setApplyError] = useState<ScoreMidiError | null>(null);
   const [asking, setAsking] = useState(false);
@@ -70,8 +74,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     const element = frame.current;
     if (!element) return;
     const { source: opening, untitled } = start.current;
-    const fail = (problem: unknown) => setStatus({ text: problem instanceof Error ? problem.message : String(problem), bad: true });
-    const editor = new MidiEditorLink(element, (event: EditorEvent) => {
+    const editor = new MidiEditorLink(element, async (event: EditorEvent) => {
       if (event.type === 'dirty') {
         setDirty(event.dirty);
         if (event.name) setName(event.name);
@@ -80,17 +83,20 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       setReady(true);
       if (opened.current) return;
       opened.current = true;
-      if (opening.kind === 'track') {
-        trackMidi(opening.songId).then(data => editor.open(data, opening.title)).catch(fail);
-      } else if (opening.kind === 'score' && opening.abc.trim()) {
-        scoreMidi(opening.abc)
-          .then(answer => {
-            if (failed(answer)) throw new Error(answer.error);
-            editor.open(answer.bytes.slice().buffer, opening.title);
-          })
-          .catch(fail);
-      } else {
-        editor.newSong(opening.kind === 'score' ? opening.title.trim() : untitled);
+      try {
+        if (opening.kind === 'track') {
+          const data = await trackMidi(opening.songId);
+          editor.open(data, opening.title);
+        } else if (opening.kind === 'score' && opening.abc.trim()) {
+          const answer = await scoreMidi(opening.abc);
+          if (failed(answer)) throw new Error(answer.error);
+          editor.open(answer.bytes.slice().buffer, opening.title);
+        } else {
+          editor.newSong(opening.kind === 'score' ? opening.title.trim() : untitled);
+        }
+      } catch (problem) {
+        const detail = problem instanceof Error ? problem.message : String(problem);
+        setStatus({ error: 'midiEdOpenFailed', detail });
       }
     });
     link.current = editor;
@@ -123,18 +129,18 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       await keepTrackMidi(source.songId, data);
       editor().saved();
       window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: source.songId } }));
-      setStatus({ text: say('midiEdSavedTrack', { title: source.title }), bad: false });
+      setStatus({ text: say('midiEdSavedTrack', { title: source.title }) });
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(source.songId)}`);
       if (!response.ok) throw new Error(`HTTP ${response.status}`);
       return mapNativeLibrarySong(await response.json());
     }
     const { data, name: songName } = await editor().midi();
-    setStatus({ text: say('midiEdRendering'), bad: false });
+    setStatus({ text: say('midiEdRendering') });
     const wav = await editor().wav();
     const song = await addMidiTrack(songName || say('midiEdUntitled'), wav, data);
     editor().saved();
     setMade(song);
-    setStatus({ text: say('midiEdSavedNew', { title: song.title }), bad: false });
+    setStatus({ text: say('midiEdSavedNew', { title: song.title }) });
     return song;
   };
 
@@ -176,8 +182,9 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
         onClose();
       }
     } catch (problem) {
-      if (what === 'apply') setApplyError({ ok: false, code: 'apply_failed' });
-      else setStatus({ text: problem instanceof Error ? problem.message : String(problem), bad: true });
+      const detail = problem instanceof Error ? problem.message : String(problem);
+      if (what === 'apply') setApplyError({ ok: false, code: 'apply_failed', detail });
+      else setStatus({ error: 'midiEdSaveFailed', detail });
     } finally {
       setBusy(null);
     }
@@ -224,8 +231,8 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
               {dirty && <span className="shrink-0 rounded-full bg-amber-500/15 px-2 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300">{say('midiEdUnsaved')}</span>}
             </h3>
             <div className="ml-auto flex flex-wrap items-center gap-2">
-              {status && (
-                <span role={status.bad ? 'alert' : 'status'} className={`max-w-[28rem] truncate text-xs ${status.bad ? 'text-rose-600 dark:text-rose-400' : 'text-zinc-500'}`} title={status.text}>
+              {status && 'text' in status && (
+                <span role="status" className="max-w-[28rem] truncate text-xs text-zinc-500" title={status.text}>
                   {status.text}
                 </span>
               )}
@@ -257,9 +264,16 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
               </button>
             </div>
           </div>
+          {status && 'error' in status && (
+            <div className="px-4 py-2 sm:px-5">
+              <ErrorNote compact text={ruFixEditorStrings[language][status.error]} detail={status.detail} onClose={() => setStatus(null)} />
+            </div>
+          )}
           {applyError && (
             <div className="px-4 py-2 sm:px-5">
-              <Notice role="alert" text={say(APPLY_ERRORS[applyError.code], errorValues)} />
+              {applyError.code === 'apply_failed'
+                ? <ErrorNote compact text={say(APPLY_ERRORS[applyError.code])} detail={applyError.detail} onClose={() => setApplyError(null)} />
+                : <Notice role="alert" text={say(APPLY_ERRORS[applyError.code], errorValues)} />}
             </div>
           )}
           {pendingApply && (

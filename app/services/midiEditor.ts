@@ -17,8 +17,7 @@ export type EditorEvent = { type: 'ready' } | { type: 'dirty'; dirty: boolean; n
 
 type Reply =
   | { type: 'midi'; id: number; data: ArrayBuffer; name: string }
-  | { type: 'wav'; id: number; data: ArrayBuffer }
-  | { type: 'failed'; id: number; error: string };
+  | { type: 'wav'; id: number; data: ArrayBuffer };
 
 export class MidiEditorLink {
   private nextId = 1;
@@ -43,8 +42,13 @@ export class MidiEditorLink {
       const waiting = this.waiting.get(data.id);
       if (!waiting) return;
       this.waiting.delete(data.id);
-      if (data.type === 'failed') waiting.reject(new Error(data.error));
-      else waiting.resolve(data as Reply);
+      if (data.type === 'failed' && typeof data.error === 'string') {
+        waiting.reject(new Error(data.error));
+      } else if (data.data instanceof ArrayBuffer && (data.type === 'wav' || (data.type === 'midi' && typeof data.name === 'string'))) {
+        waiting.resolve(data as Reply);
+      } else {
+        waiting.reject(new Error('Invalid reply from the MIDI editor'));
+      }
     };
     window.addEventListener('message', onMessage);
     return () => {
@@ -86,6 +90,8 @@ export class MidiEditorLink {
   }
 
   look(language: string, theme: 'dark' | 'light'): void {
+    const document = this.frame.contentDocument;
+    if (document) document.documentElement.lang = language;
     this.send({ type: 'look', language, theme });
   }
 
@@ -154,7 +160,8 @@ export type ScoreMidiError = { ok: false } & (
   | { code: 'chord_unreadable'; bar: number; beat: number; notes: string[] }
   | { code: 'chords_overlap'; bar: number; beat: number }
   | { code: 'sections_overlap'; bar: number }
-  | { code: 'invalid_data' | 'midi_too_large' | 'midi_unreadable' | 'timing_unreadable' | 'score_unwritable' | 'apply_failed' }
+  | { code: 'invalid_data' | 'midi_too_large' | 'midi_unreadable' | 'timing_unreadable' | 'score_unwritable' }
+  | { code: 'apply_failed'; detail: string }
 );
 
 /** The editor's named parts, chords and section markers read back into a score. */
@@ -192,5 +199,6 @@ export async function scoreFromMidi(data: string): Promise<ScoreMidiEdit | Score
     && Array.isArray(unusedTracks) && unusedTracks.every(name => typeof name === 'string')) {
     return { ok: true, abc: body.abc, lyrics: body.facts?.karaoke && body.lyrics ? String(body.lyrics) : null, unusedTracks };
   }
-  return { ok: false, code: 'apply_failed' };
+  const detail = typeof body?.error === 'string' ? body.error : `Unexpected score MIDI response (HTTP ${response.status})`;
+  return { ok: false, code: 'apply_failed', detail };
 }
