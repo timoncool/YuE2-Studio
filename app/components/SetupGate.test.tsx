@@ -6,7 +6,7 @@ import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
 import { useOpenRouterSettings, useSetupStatus, useStudioConnection } from '../services/studioQueries';
-import { saveOpenRouterKey } from '../services/openRouterKey';
+import { initializeCloudModels, saveOpenRouterKey } from '../services/openRouterKey';
 
 vi.mock('../services/openRouterKey', { spy: true });
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
@@ -126,10 +126,23 @@ const response = (body: unknown, code = 200): Response => ({
   ok: code >= 200 && code < 300, status: code, json: async () => body,
 }) as Response;
 
+const suggested = {
+  cover_art: 'catalog/image',
+  prompt_enhancement: 'catalog/assistant',
+  speech_to_text: 'catalog/recogniser',
+};
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
+}
+
+async function enterInput(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 
 async function mount(ready = false, modelInstalled = true, withSet = true, pack?: Record<string, unknown>) {
@@ -269,6 +282,166 @@ describe('first-run memory recommendation', () => {
   });
 });
 
+describe('initializing cloud defaults', () => {
+  const karaokeUrl = '/v1/karaoke/status';
+  const assistantUrl = '/v1/assistant/status';
+  const coverUrl = '/v1/configuration';
+  const emptyStatus = { provider: 'open_router', openrouter_model: null };
+  const cover = { capability: 'cover_art', mode: 'open_router', local_engine: null, cloud_model: null };
+
+  it('rechecks each candidate before writing, preserving choices made since the first read', async () => {
+    const snapshots = new Map<string, unknown[]>([
+      [karaokeUrl, [emptyStatus, { ...emptyStatus, openrouter_model: 'chosen/recogniser' }]],
+      [assistantUrl, [emptyStatus, { ...emptyStatus, openrouter_model: 'chosen/assistant' }]],
+      [coverUrl, [{ selections: [cover] }, { selections: [{ ...cover, mode: 'local', local_engine: 'chosen-cover-engine' }] }]],
+    ]);
+    const read = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/v1/openrouter/catalog') return response({ models: [], suggested });
+      if (init?.method === 'PUT') return response({});
+      return response(snapshots.get(url)!.shift());
+    });
+    vi.stubGlobal('fetch', read);
+    const report = vi.fn();
+    await initializeCloudModels(false, report);
+    expect(read.mock.calls.filter(([, init]) => init?.method === 'PUT')).toEqual([]);
+    expect([...snapshots.values()].map(remaining => remaining.length)).toEqual([0, 0, 0]);
+    expect(report).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    [karaokeUrl, 'GET', 'settingsRead', [assistantUrl, coverUrl]],
+    [karaokeUrl, 'PUT', 'settingsSave', [karaokeUrl, assistantUrl, coverUrl]],
+    [assistantUrl, 'PUT', 'settingsSave', [karaokeUrl, assistantUrl, coverUrl]],
+  ] as const)('reports %s %s failure but still initializes later capabilities', async (failedUrl, method, operation, writes) => {
+    const read = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === failedUrl && (init?.method ?? 'GET') === method) return response({}, 503);
+      if (url === '/v1/openrouter/catalog') return response({ models: [], suggested });
+      if (init?.method === 'PUT') return response({});
+      return response(url === coverUrl ? { selections: [cover] } : emptyStatus);
+    });
+    vi.stubGlobal('fetch', read);
+    const report = vi.fn();
+    const changed = vi.fn();
+    window.addEventListener('yue:settings-changed', changed);
+    try {
+      await initializeCloudModels(false, report);
+      expect(report).toHaveBeenCalledExactlyOnceWith(operation, expect.objectContaining({ message: expect.stringContaining('503') }));
+      expect(read.mock.calls.filter(([, init]) => init?.method === 'PUT').map(([url]) => url)).toEqual(writes);
+      expect(changed).toHaveBeenCalledOnce();
+    } finally {
+      window.removeEventListener('yue:settings-changed', changed);
+    }
+  });
+});
+
+describe('assistant and karaoke model settings', () => {
+  const models = [
+    { id: 'catalog/old', name: 'Old catalog model', capabilities: ['prompt_enhancement', 'speech_to_text'] },
+    { id: 'catalog/new', name: 'New catalog model', capabilities: ['prompt_enhancement', 'speech_to_text'] },
+  ];
+  const picker = () => host.querySelector<HTMLInputElement>('input[aria-label="assistantModel"]')!;
+  const option = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(element => element.textContent === label);
+  const select = async (label: string) => {
+    await act(async () => picker().click());
+    await act(async () => option(label)!.click());
+  };
+
+  async function mountExtras(capability: 'assistant' | 'karaoke', engine: string, client: QueryClient) {
+    const [extras, karaoke] = await Promise.all([
+      vi.importActual<typeof import('./AssistantSettings')>('./AssistantSettings'),
+      vi.importActual<typeof import('./KaraokeSettings')>('./KaraokeSettings'),
+    ]);
+    const Extras = capability === 'assistant' ? extras.AssistantExtras : karaoke.KaraokeExtras;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<QueryClientProvider client={client}><Extras engine={engine} /></QueryClientProvider>));
+  }
+
+  it('does not autosave the cached local assistant settings and still saves user edits', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['assistant-status'], { local_base_url: 'http://cached', local_model: 'cached-model' });
+    const fresh = deferred<Response>();
+    const fetchSettings = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/v1/assistant/status' && init?.method !== 'PUT') return fresh.promise;
+      if (url.startsWith('/v1/assistant/local-models?')) return response({ models: [] });
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchSettings);
+    await mountExtras('assistant', 'local', client);
+    const base = host.querySelector<HTMLInputElement>('input[placeholder="http://127.0.0.1:1234/v1"]')!;
+    const writes = () => fetchSettings.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(base.value).toBe('http://cached');
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(writes()).toEqual([]);
+
+    await act(async () => {
+      fresh.resolve(response({ local_base_url: 'http://fresh', local_model: 'fresh-model' }));
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(base.value).toBe('http://fresh');
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(writes()).toEqual([]);
+    await enterInput(base, 'http://edited');
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(writes().map(([, init]) => JSON.parse(init!.body as string))).toEqual([
+      { provider: 'local', local_base_url: 'http://edited', local_model: 'fresh-model' },
+    ]);
+  });
+
+  it.each(['assistant', 'karaoke'] as const)('syncs the %s picker when it has no draft and retains a real draft', async capability => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url === '/v1/openrouter/catalog'
+      ? { models }
+      : { openrouter_model: null })));
+    await mountExtras(capability, 'open_router', client);
+    const updateSavedModel = async (openrouter_model: string) => {
+      await act(async () => {
+        client.setQueryData([`${capability}-status`], { openrouter_model });
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+    };
+
+    await select('Old catalog model');
+    await select('assistantPickModel');
+    await updateSavedModel('catalog/new');
+    expect(picker().value).toBe('New catalog model');
+
+    await select('New catalog model');
+    await updateSavedModel('catalog/old');
+    expect(picker().value).toBe('Old catalog model');
+
+    await select('New catalog model');
+    await updateSavedModel('catalog/unlisted');
+    expect(picker().value).toBe('New catalog model');
+    await updateSavedModel('catalog/new');
+    await updateSavedModel('catalog/old');
+    expect(picker().value).toBe('Old catalog model');
+  });
+
+  it.each(['assistant', 'karaoke'] as const)('keeps the successful manual %s refresh when settings change mid-request', async capability => {
+    const refresh = deferred<Response>();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/v1/openrouter/catalog/refresh') return refresh.promise;
+      if (url === '/v1/openrouter/catalog') return response({ models: [models[0]] });
+      return response({});
+    }));
+    await mountExtras(capability, 'open_router', client);
+    const refreshButton = [...host.querySelectorAll('button')].find(element => element.textContent === 'refresh')!;
+    await act(async () => refreshButton.click());
+    expect(refreshButton.disabled).toBe(true);
+    await act(async () => window.dispatchEvent(new Event('yue:settings-changed')));
+    await act(async () => refresh.resolve(response({ models: [models[1]] })));
+    expect(refreshButton.disabled).toBe(false);
+    await act(async () => picker().click());
+    expect(option('New catalog model')).toBeDefined();
+    expect(option('Old catalog model')).toBeUndefined();
+  });
+});
+
 describe('saving a model set from Settings', () => {
   const previous = ['backbone-q8', 'vae-f32'];
   const next = ['backbone-q6', 'vae-f32'];
@@ -327,7 +500,11 @@ describe('saving a model set from Settings', () => {
       if (url === '/v1/karaoke/status' || url === '/v1/assistant/status' || url === '/v1/assistant/runtime') {
         const status = url === '/v1/karaoke/status' ? karaoke : assistant;
         if (init?.method === 'PUT') Object.assign(status, JSON.parse(init.body as string));
-        return response({ ...status, assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }] });
+        return response({
+          ...status,
+          set: { ready: status.provider === 'open_router' && Boolean(status.openrouter_model) },
+          assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+        });
       }
       if (url === '/v1/openrouter/settings') {
         if (init?.method === 'PUT') return response({ configured: true, source: 'local_store' });
@@ -407,18 +584,9 @@ describe('saving a model set from Settings', () => {
     expect(calls.filter(({ url }) => url === '/v1/configuration')).toHaveLength(1);
   });
 
-  const suggested = {
-    cover_art: 'catalog/image',
-    prompt_enhancement: 'catalog/assistant',
-    speech_to_text: 'catalog/recogniser',
-  };
   const cloudCatalog = async () => response({ models: [], suggested });
   async function enterKey(container: ParentNode) {
-    const key = container.querySelector<HTMLInputElement>('input[type="password"]')!;
-    await act(async () => {
-      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(key, 'sk-or-test');
-      key.dispatchEvent(new Event('input', { bubbles: true }));
-    });
+    await enterInput(container.querySelector<HTMLInputElement>('input[type="password"]')!, 'sk-or-test');
   }
 
   it.each([
@@ -476,7 +644,10 @@ describe('saving a model set from Settings', () => {
     const assistant = { provider: 'open_router', openrouter_model: null as string | null };
     await mountSettings({ karaoke, assistant, readCloudCatalog: cloudCatalog });
     await press(section);
-    const card = [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith(section))!.parentElement!;
+    const headers = ['assistantSection', 'karaokeSection'].map(label =>
+      [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith(label))!);
+    const card = headers[section === 'assistantSection' ? 0 : 1].parentElement!;
+    for (const header of headers) expect(header.textContent).toContain('notInstalledSuffix');
     await enterKey(card);
     const saveButton = [...card.querySelectorAll('button')].find(button => button.textContent === 'save')!;
     await act(async () => saveButton.click());
@@ -484,6 +655,10 @@ describe('saving a model set from Settings', () => {
     expect(calls.filter(({ url }) => url === '/v1/openrouter/catalog/refresh')).toHaveLength(1);
     expect(karaoke.openrouter_model).toBe(suggested.speech_to_text);
     expect(assistant.openrouter_model).toBe(suggested.prompt_enhancement);
+    for (const header of headers) {
+      expect(header.textContent).not.toContain('notInstalledSuffix');
+      expect(header.textContent).toContain('installed');
+    }
   });
 
   it('shows the key requirement and links to Cloud when Covers uses OpenRouter without a key', async () => {

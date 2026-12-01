@@ -51,18 +51,21 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const [localBusy, setLocalBusy] = useState(false);
   const [localKey, setLocalKey] = useState('');
   const [localKeySet, setLocalKeySet] = useState(false);
-  const [openRouterModel, setOpenRouterModel] = useState('');
+  const [localSavePending, setLocalSavePending] = useState(false);
+  const localSettingsEdited = useRef(false);
+  const [openRouterModelDraft, setOpenRouterModelDraft] = useState<string | null>(null);
   const [managedPath, setManagedPath] = useState('');
   const { data: runtime, refetch: loadRuntime } = useAssistantRuntime<RuntimeStatus>(engine === 'managed');
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const catalogRequest = useRef(0);
-  const openRouterModelEdited = useRef(false);
+  const catalogRefresh = useRef<number | null>(null);
 
   useEffect(() => {
     if (engine !== 'open_router') return;
     const readCatalog = async () => {
+      if (catalogRefresh.current === catalogRequest.current) return;
       const request = ++catalogRequest.current;
       try {
         const models = await loadNativeOpenRouterCatalog();
@@ -84,17 +87,35 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   }, [engine]);
 
   const { data: status } = useAssistantStatus<AssistantStatus>();
+  const savedOpenRouterModel = status?.openrouter_model ?? '';
+  const openRouterModel = openRouterModelDraft ?? savedOpenRouterModel;
+  useEffect(() => {
+    setOpenRouterModelDraft(draft => draft === savedOpenRouterModel ? null : draft);
+  }, [savedOpenRouterModel]);
+
   const seeded = useRef(false);
   useEffect(() => {
     if (!status) return;
-    if (!openRouterModelEdited.current) setOpenRouterModel(status.openrouter_model ?? '');
+    if (!localSettingsEdited.current) {
+      setLocalBaseUrl(status.local_base_url ?? '');
+      setLocalModel(status.local_model ?? '');
+    }
     if (seeded.current) return;
     seeded.current = true;
     setLocalKeySet(Boolean(status.local_api_key_set));
-    setLocalBaseUrl(status.local_base_url ?? '');
-    setLocalModel(status.local_model ?? '');
     setManagedPath(status.managed_path ?? '');
   }, [status]);
+
+  const editLocalSettings = () => {
+    localSettingsEdited.current = true;
+    setLocalSavePending(true);
+  };
+
+  const changeLocalModel = (model: string) => {
+    if (model === localModel) return;
+    setLocalModel(model);
+    editLocalSettings();
+  };
 
   // The local server's settings save themselves as they change - no button to
   // press, and none to forget. Debounced so a URL is stored once it is typed,
@@ -108,10 +129,13 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
     }).then(assistantStatusChanged, () => undefined);
   }, []);
   useEffect(() => {
-    if (engine !== 'local') return;
-    const timer = window.setTimeout(() => saveLocal(localBaseUrl, localModel), 500);
+    if (engine !== 'local' || !localSavePending) return;
+    const timer = window.setTimeout(() => {
+      saveLocal(localBaseUrl, localModel);
+      setLocalSavePending(false);
+    }, 500);
     return () => window.clearTimeout(timer);
-  }, [engine, localBaseUrl, localModel, saveLocal]);
+  }, [engine, localBaseUrl, localModel, localSavePending, saveLocal]);
 
   // The models the server offers, asked of it through the studio so the browser
   // never has to reach another origin. Typing the name by hand was a typo away
@@ -124,7 +148,10 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       const body = await response.json().catch(() => null);
       if (!response.ok || !Array.isArray(body?.models)) throw new Error(body?.error || `HTTP ${response.status}`);
       setLocalModels(body.models);
-      if (!localModel && body.models.length) setLocalModel(body.models[0]);
+      if (!localModel && body.models.length) {
+        setLocalModel(body.models[0]);
+        if (localSettingsEdited.current) setLocalSavePending(true);
+      }
     } catch (reason) {
       // a newer address took over; anything else is said where the models are listed
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
@@ -176,6 +203,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
 
   const loadCatalog = async () => {
     const request = ++catalogRequest.current;
+    catalogRefresh.current = request;
     setBusy('catalog');
     setMessage(null);
     try {
@@ -188,6 +216,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
         setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
       }
     } finally {
+      catalogRefresh.current = null;
       setBusy(null);
     }
   };
@@ -264,17 +293,20 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
           <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('assistantBaseUrl')}</label>
           <input
             value={localBaseUrl}
-            onChange={(event) => setLocalBaseUrl(event.target.value)}
+            onChange={(event) => {
+              setLocalBaseUrl(event.target.value);
+              editLocalSettings();
+            }}
             placeholder="http://127.0.0.1:1234/v1"
             className={INPUT}
           />
           <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('assistantModel')}</label>
           <div className="flex items-center gap-2">
             {localModels.length > 0 ? (
-              <Combobox label={t('assistantModel')} value={localModel} onChange={setLocalModel} className="min-w-0 flex-1" inputClassName={INPUT}
+              <Combobox label={t('assistantModel')} value={localModel} onChange={changeLocalModel} className="min-w-0 flex-1" inputClassName={INPUT}
                 options={[...(localModel && !localModels.includes(localModel) ? [{ value: localModel, label: localModel }] : []), ...localModels.map((id) => ({ value: id, label: id }))]} />
             ) : (
-              <input value={localModel} onChange={(event) => setLocalModel(event.target.value)} placeholder="gemma-3-4b-it" className={INPUT} />
+              <input value={localModel} onChange={(event) => changeLocalModel(event.target.value)} placeholder="gemma-3-4b-it" className={INPUT} />
             )}
             <button
               type="button"
@@ -314,7 +346,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Combobox label={t('assistantModel')} value={openRouterModel}
-              onChange={model => { openRouterModelEdited.current = true; setOpenRouterModel(model); }}
+              onChange={model => setOpenRouterModelDraft(model === savedOpenRouterModel ? null : model)}
               className="min-w-0 flex-1" inputClassName={INPUT}
               options={[
                 { value: '', label: t('assistantPickModel') },

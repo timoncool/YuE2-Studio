@@ -1,5 +1,5 @@
 import type { FailureKey } from '../i18n/failures';
-import { readJson } from './studioQueries';
+import { readJson, SELF_READ } from './studioQueries';
 
 export type CapabilityId = 'music_generation' | 'speech_to_text' | 'prompt_enhancement' | 'cover_art';
 
@@ -43,7 +43,7 @@ export async function loadOpenRouterCatalog(refresh: boolean) {
 }
 
 export async function readCoverSelection() {
-  const { selections } = await readJson<{ selections: ProviderSelection[] }>('/v1/configuration');
+  const { selections } = await readProviderState<{ selections: ProviderSelection[] }>('/v1/configuration');
   if (!Array.isArray(selections)) throw new Error('Invalid provider configuration');
   const cover = selections.find(selection => selection.capability === 'cover_art');
   if (!cover) throw new Error('Missing cover model configuration');
@@ -61,11 +61,28 @@ export async function saveProviderSelection(selection: ProviderSelection) {
 
 type ReportFailure = (operation: FailureKey, reason: unknown) => void;
 
+async function readProviderState<T>(url: string): Promise<T> {
+  const response = await fetch(url, { headers: SELF_READ, cache: 'no-store' });
+  if (!response.ok) throw new Error(`${url} answered ${response.status}`);
+  return await response.json() as T;
+}
+
+async function needsStatusModel(url: string) {
+  const status = await readProviderState<{ provider: string; openrouter_model?: string | null }>(url);
+  if (typeof status.provider !== 'string') throw new Error(`Invalid provider status from ${url}`);
+  return status.provider === 'open_router' && !status.openrouter_model?.trim();
+}
+
 export async function initializeCloudModels(refresh: boolean, onError: ReportFailure) {
-  let operation: FailureKey = 'openRouterCatalog';
   let changed = false;
   try {
-    const { suggested } = await loadOpenRouterCatalog(refresh);
+    let suggested: OpenRouterCatalog['suggested'];
+    try {
+      ({ suggested } = await loadOpenRouterCatalog(refresh));
+    } catch (reason) {
+      onError('openRouterCatalog', reason);
+      return;
+    }
     // Only the status routes own the live provider for karaoke and the assistant.
     const statusRoutes = [
       { url: '/v1/karaoke/status', model: suggested.speech_to_text },
@@ -73,32 +90,40 @@ export async function initializeCloudModels(refresh: boolean, onError: ReportFai
     ];
     for (const { url, model } of statusRoutes) {
       if (!model) continue;
-      operation = 'settingsRead';
-      const status = await readJson<{ provider: string; openrouter_model?: string | null }>(url);
-      if (typeof status.provider !== 'string') throw new Error(`Invalid provider status from ${url}`);
-      if (status.provider !== 'open_router' || status.openrouter_model?.trim()) continue;
+      let operation: FailureKey = 'settingsRead';
+      try {
+        if (!await needsStatusModel(url)) continue;
+        // Recheck the candidate: a user can change the provider or pick a model while the first read is in flight.
+        if (!await needsStatusModel(url)) continue;
 
-      operation = 'settingsSave';
-      const response = await fetch(url, {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ openrouter_model: model }),
-      });
-      if (!response.ok) throw new Error(`Saving the model at ${url} failed (${response.status})`);
-      changed = true;
+        operation = 'settingsSave';
+        const response = await fetch(url, {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ openrouter_model: model }),
+        });
+        if (!response.ok) throw new Error(`Saving the model at ${url} failed (${response.status})`);
+        changed = true;
+      } catch (reason) {
+        onError(operation, reason);
+      }
     }
 
     if (suggested.cover_art) {
-      operation = 'settingsRead';
-      const cover = await readCoverSelection();
-      if (cover.mode === 'open_router' && !cover.cloud_model?.trim()) {
+      let operation: FailureKey = 'settingsRead';
+      try {
+        const candidate = await readCoverSelection();
+        if (candidate.mode !== 'open_router' || candidate.cloud_model?.trim()) return;
+        const cover = await readCoverSelection();
+        if (cover.mode !== 'open_router' || cover.cloud_model?.trim()) return;
+
         operation = 'settingsSave';
         await saveProviderSelection({ ...cover, cloud_model: suggested.cover_art });
         changed = true;
+      } catch (reason) {
+        onError(operation, reason);
       }
     }
-  } catch (reason) {
-    onError(operation, reason);
   } finally {
     if (refresh || changed) window.dispatchEvent(new Event('yue:settings-changed'));
   }

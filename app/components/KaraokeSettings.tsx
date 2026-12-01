@@ -25,16 +25,17 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const { t } = useI18n();
 
   const [enabled, setEnabled] = useState(false);
-  const [openRouterModel, setOpenRouterModel] = useState('');
+  const [openRouterModelDraft, setOpenRouterModelDraft] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
   const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
   const catalogRequest = useRef(0);
-  const openRouterModelEdited = useRef(false);
+  const catalogRefresh = useRef<number | null>(null);
 
   useEffect(() => {
     if (engine !== 'open_router') return;
     const readCatalog = async () => {
+      if (catalogRefresh.current === catalogRequest.current) return;
       const request = ++catalogRequest.current;
       try {
         const models = await loadNativeOpenRouterCatalog();
@@ -56,10 +57,15 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   }, [engine]);
 
   const { data: status } = useKaraokeStatus();
+  const savedOpenRouterModel = status?.openrouter_model ?? '';
+  const openRouterModel = openRouterModelDraft ?? savedOpenRouterModel;
+  useEffect(() => {
+    setOpenRouterModelDraft(draft => draft === savedOpenRouterModel ? null : draft);
+  }, [savedOpenRouterModel]);
+
   const enabledSeeded = useRef(false);
   useEffect(() => {
     if (!status) return;
-    if (!openRouterModelEdited.current) setOpenRouterModel(status.openrouter_model ?? '');
     if (enabledSeeded.current) return;
     enabledSeeded.current = true;
     setEnabled(Boolean(status.enabled));
@@ -102,6 +108,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
 
   const loadCatalog = async () => {
     const request = ++catalogRequest.current;
+    catalogRefresh.current = request;
     setBusy('catalog');
     setMessage(null);
     try {
@@ -114,6 +121,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
         setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
       }
     } finally {
+      catalogRefresh.current = null;
       setBusy(null);
     }
   };
@@ -129,7 +137,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
         <div className="space-y-1">
           <div className="flex items-center gap-2">
             <Combobox label={t('assistantModel')} value={openRouterModel}
-              onChange={model => { openRouterModelEdited.current = true; setOpenRouterModel(model); }}
+              onChange={model => setOpenRouterModelDraft(model === savedOpenRouterModel ? null : model)}
               className="min-w-0 flex-1" inputClassName={INPUT}
               options={[
                 { value: '', label: t('assistantPickModel') },

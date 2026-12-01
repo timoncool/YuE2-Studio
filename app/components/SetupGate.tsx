@@ -279,6 +279,20 @@ export const OptionalGroup: React.FC<{
   }, [load, libraryRevision]);
 
   useEffect(() => {
+    if (engine !== 'open_router') return;
+    const reload = () => {
+      const generation = ++statusGeneration.current;
+      void load().catch(reason => {
+        if (generation !== statusGeneration.current) return;
+        const detail = reason instanceof Error ? reason.message : String(reason);
+        setFailedNote(current => current ?? { key: 'componentStatus', detail });
+      });
+    };
+    window.addEventListener('yue:settings-changed', reload);
+    return () => window.removeEventListener('yue:settings-changed', reload);
+  }, [engine, load]);
+
+  useEffect(() => {
     if (!open || !engines?.some((choice) => choice.device === false)) return;
     void fetch('/v1/openrouter/settings')
       .then((response) => (response.ok ? response.json() : null))
