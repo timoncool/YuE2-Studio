@@ -488,7 +488,8 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     const summary = words.engineRejectedRequest.replace('{status}', String(status));
     const message = songErrorText(job, language, summary);
     const detail = job?.error || job?.message;
-    console.error('[ERROR] Generation request rejected:', { operation, status, detail });
+    const code = typeof job?.code === 'string' && /^[a-z][a-z0-9_]*$/.test(job.code) ? job.code : undefined;
+    console.error('[ERROR] Generation request rejected:', { operation, status, code });
     if (!detail || detail === message) {
       notify(message, 'error');
       return;
