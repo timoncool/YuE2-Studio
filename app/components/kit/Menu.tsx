@@ -112,7 +112,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       if (!path.includes(menu) && !(anchor && path.includes(anchor))) close(false);
     };
     const onScroll = (event: Event) => {
-      if (!event.composedPath().includes(menu)) close(false);
+      if (!event.composedPath().includes(menu)) close(menu.contains(document.activeElement));
     };
 
     document.addEventListener('pointerdown', onPointerDown, true);

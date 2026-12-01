@@ -1,4 +1,4 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useLayoutEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { Check, Heart } from 'lucide-react';
 import { Menu, MenuItem } from './Menu';
 
@@ -16,6 +16,10 @@ export interface HeartRatingProps {
 }
 
 const LEVELS = [1, 2, 3, 4, 5];
+
+function stopActivationPropagation(event: KeyboardEvent<HTMLButtonElement>) {
+  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+}
 
 export function HeartRating({
   liked, rating, onLike, onUnlike, onRate, onOpenChange, labels, portal, iconSize = 16, className = '',
@@ -59,8 +63,8 @@ export function HeartRating({
           if (!liked) onLike();
           else setAnchor(open ? null : event.currentTarget);
         }}
-        onKeyDown={event => { if (event.key !== 'Tab') event.stopPropagation(); }}
-        onKeyUp={event => { if (event.key !== 'Tab') event.stopPropagation(); }}
+        onKeyDown={stopActivationPropagation}
+        onKeyUp={stopActivationPropagation}
       >
         <Heart size={iconSize} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" className="shrink-0" />
         <span aria-hidden="true" className="w-[1ch] shrink-0 text-xs text-zinc-500 dark:text-zinc-400">{level}</span>

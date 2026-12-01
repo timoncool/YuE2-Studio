@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { Dialog } from './Dialog';
 import { HeartRating, type HeartRatingProps } from './HeartRating';
 
 const labels = { like: 'Like', unlike: 'Remove from liked', level: (value: number) => `${value} out of 5` };
@@ -143,6 +144,30 @@ describe('HeartRating', () => {
     click(trigger);
     act(() => root.render(null));
     expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual([true, false, true, false, true, false, true, false]);
+    expect(props.onLike).not.toHaveBeenCalled();
+    expect(props.onRate).not.toHaveBeenCalled();
+    expect(props.onUnlike).not.toHaveBeenCalled();
+  });
+
+  it('closes the open menu on Escape, then lets Escape reach the dialog from the trigger', () => {
+    const dialogClose = vi.fn();
+    act(() => root.render(
+      <Dialog title="Compare" closeLabel="Close dialog" onClose={dialogClose}>
+        <HeartRating {...props} liked portal={false} />
+      </Dialog>,
+    ));
+    const trigger = host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"]')!;
+    click(trigger);
+    const menu = host.querySelector('[role="menu"]')!;
+    expect(menu.contains(document.activeElement)).toBe(true);
+
+    key(document.activeElement!, 'Escape');
+    expect(host.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+    expect(dialogClose).not.toHaveBeenCalled();
+
+    key(trigger, 'Escape');
+    expect(dialogClose).toHaveBeenCalledTimes(1);
     expect(props.onLike).not.toHaveBeenCalled();
     expect(props.onRate).not.toHaveBeenCalled();
     expect(props.onUnlike).not.toHaveBeenCalled();

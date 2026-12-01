@@ -163,6 +163,7 @@ describe('Menu', () => {
       });
     }
     expect(close).toHaveBeenCalledTimes(1);
+    if (method === 'scroll') expect(document.activeElement).toBe(anchor);
     if (method === 'focus') expect(document.activeElement).toBe(outside);
   });
 });
