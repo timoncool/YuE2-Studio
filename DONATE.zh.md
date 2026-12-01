@@ -4,26 +4,14 @@
 
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
-| 服务 | 适合谁 | 支付方式 |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | 一次性捐助——任何国家都可以，包括中国大陆 | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | 每月支持——任何国家都可以，包括中国大陆 | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | 银行卡每月支持——俄罗斯、白俄罗斯、独联体 | Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | 银行卡一次性捐助——俄罗斯、白俄罗斯、独联体 | Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>任何国家，包括中国大陆：</b>一次性或<a href="https://app.lava.top/timoncool?tabId=subscriptions">每月</a>——银行卡、PayPal、Apple Pay</sub>
+<b>任何国家，包括中国大陆：</b>一次性或<a href="https://app.lava.top/timoncool?tabId=subscriptions">每月</a>——银行卡、PayPal、Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>俄罗斯、白俄罗斯、独联体：</b>每月订阅——银行卡、SBP</sub>
+<b>俄罗斯、白俄罗斯、独联体：</b>每月订阅——银行卡、SBP
 </p>
-<p>
-<a href="DONATE.zh.md"><b>全部支持方式及说明</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">网站版</a>
-</p>
-<!-- donate:end -->
 
 ## 为什么这很重要
 

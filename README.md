@@ -955,11 +955,11 @@ I build open-source software and do AI research. Most of what I create is free a
 <!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay</sub>
+<b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP</sub>
+<b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP
 </p>
 <p>
 <a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>

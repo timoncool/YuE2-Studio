@@ -4,26 +4,14 @@
 
 Я делаю бесплатные приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт и лежит на GitHub.
 
-| Сервис | Для кого | Чем платить |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | Разовый донат — из любой страны, в том числе из материкового Китая | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · «Мир» · СБП |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | Ежемесячная поддержка — из любой страны, в том числе из материкового Китая | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | Ежемесячная поддержка картой — Россия, Беларусь, СНГ | Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | Разовый донат картой — Россия, Беларусь, СНГ | Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>Из любой страны, в том числе из материкового Китая:</b> разово или <a href="https://app.lava.top/timoncool?tabId=subscriptions">ежемесячно</a> — карта, PayPal, Apple Pay</sub>
+<b>Из любой страны, в том числе из материкового Китая:</b> разово или <a href="https://app.lava.top/timoncool?tabId=subscriptions">ежемесячно</a> — карта, PayPal, Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>Россия, Беларусь, СНГ:</b> ежемесячная подписка — карты, СБП</sub>
+<b>Россия, Беларусь, СНГ:</b> ежемесячная подписка — карты, СБП
 </p>
-<p>
-<a href="DONATE.ru.md"><b>Все способы поддержки с инструкциями</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">на сайте</a>
-</p>
-<!-- donate:end -->
 
 ## Почему это важно
 

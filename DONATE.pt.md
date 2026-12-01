@@ -4,26 +4,14 @@
 
 Eu crio aplicativos gratuitos que rodam no seu próprio computador: música, dublagem, voz e muito mais. Todo o código-fonte é aberto e está no GitHub.
 
-| Serviço | Para quem | Como pagar |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | Doação única — de qualquer país, inclusive da China continental | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | Apoio mensal — de qualquer país, inclusive da China continental | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | Apoio mensal com cartão — Rússia, Belarus, CEI | Visa / Mastercard de qualquer país (USD, EUR) · cartões russos (Mir) · SBP · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | Doação única com cartão — Rússia, Belarus, CEI | Visa / Mastercard de qualquer país (USD, EUR) · cartões russos (Mir) · SBP · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>Qualquer país, inclusive a China continental:</b> única ou <a href="https://app.lava.top/timoncool?tabId=subscriptions">mensal</a> — cartão, PayPal, Apple Pay</sub>
+<b>Qualquer país, inclusive a China continental:</b> única ou <a href="https://app.lava.top/timoncool?tabId=subscriptions">mensal</a> — cartão, PayPal, Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>Rússia, Belarus, CEI:</b> assinatura mensal — cartões, SBP</sub>
+<b>Rússia, Belarus, CEI:</b> assinatura mensal — cartões, SBP
 </p>
-<p>
-<a href="DONATE.pt.md"><b>Todas as formas de apoiar, com instruções</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">no site</a>
-</p>
-<!-- donate:end -->
 
 ## Por que isso importa
 

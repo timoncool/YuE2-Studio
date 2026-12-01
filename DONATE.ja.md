@@ -4,26 +4,14 @@
 
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
-| サービス | 対象 | 支払い方法 |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | 一回限りの寄付 — 中国本土を含むどの国からでも | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | 毎月の支援 — 中国本土を含むどの国からでも | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | カードで毎月の支援 — ロシア・ベラルーシ・CIS | Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | カードで一回限りの寄付 — ロシア・ベラルーシ・CIS | Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>中国本土を含むどの国からでも：</b>一回または<a href="https://app.lava.top/timoncool?tabId=subscriptions">毎月</a> — カード、PayPal、Apple Pay</sub>
+<b>中国本土を含むどの国からでも：</b>一回または<a href="https://app.lava.top/timoncool?tabId=subscriptions">毎月</a> — カード、PayPal、Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>ロシア・ベラルーシ・CIS：</b>毎月のサブスク — カード、SBP</sub>
+<b>ロシア・ベラルーシ・CIS：</b>毎月のサブスク — カード、SBP
 </p>
-<p>
-<a href="DONATE.ja.md"><b>すべての支援方法と手順</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">サイト版</a>
-</p>
-<!-- donate:end -->
 
 ## なぜ大切か
 

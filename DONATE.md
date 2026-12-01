@@ -4,26 +4,14 @@
 
 I build free apps that run on your own computer: music, dubbing, voice and more. All the source code is open and lives on GitHub.
 
-| Service | Who it is for | How to pay |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | One-time donation — from any country, including mainland China | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | Monthly support — from any country, including mainland China | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | Monthly support by card — Russia, Belarus, CIS | Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | One-time donation by card — Russia, Belarus, CIS | Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay</sub>
+<b>Any country, including mainland China:</b> one-time or <a href="https://app.lava.top/timoncool?tabId=subscriptions">monthly</a> — card, PayPal, Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP</sub>
+<b>Russia, Belarus, CIS:</b> monthly subscription — cards, SBP
 </p>
-<p>
-<a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>
-</p>
-<!-- donate:end -->
 
 ## Why it matters
 

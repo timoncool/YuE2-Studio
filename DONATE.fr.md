@@ -4,26 +4,14 @@
 
 Je crée des applications gratuites qui tournent sur votre propre ordinateur : musique, doublage, voix et plus encore. Tout le code source est ouvert et disponible sur GitHub.
 
-| Service | Pour qui | Comment payer |
-|---|---|---|
-| **[lava.top](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD)** | Don ponctuel — depuis n'importe quel pays, y compris la Chine continentale | Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP |
-| **[lava.top](https://app.lava.top/timoncool?tabId=subscriptions)** | Soutien mensuel — depuis n'importe quel pays, y compris la Chine continentale | Visa · Mastercard · PayPal · JCB · Diners Club · Discover |
-| **[Boosty](https://boosty.to/neuro_art)** | Soutien mensuel par carte — Russie, Biélorussie, CEI | Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay |
-| **[DaLink](https://dalink.to/nerual_dreming)** | Don ponctuel par carte — Russie, Biélorussie, CEI | Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay |
-
-<!-- donate:start -->
 <p>
 <a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/lava-dark.svg"><img src=".github/donate/lava-light.svg" alt="lava.top" width="220" height="52"></picture></a><br>
-<sub><b>Tout pays, y compris la Chine continentale :</b> ponctuel ou <a href="https://app.lava.top/timoncool?tabId=subscriptions">mensuel</a> — carte, PayPal, Apple Pay</sub>
+<b>Tout pays, y compris la Chine continentale :</b> ponctuel ou <a href="https://app.lava.top/timoncool?tabId=subscriptions">mensuel</a> — carte, PayPal, Apple Pay
 </p>
 <p>
 <a href="https://boosty.to/neuro_art"><picture><source media="(prefers-color-scheme: dark)" srcset=".github/donate/boosty-dark.svg"><img src=".github/donate/boosty-light.svg" alt="Boosty" width="220" height="52"></picture></a><br>
-<sub><b>Russie, Biélorussie, CEI :</b> abonnement mensuel — cartes, SBP</sub>
+<b>Russie, Biélorussie, CEI :</b> abonnement mensuel — cartes, SBP
 </p>
-<p>
-<a href="DONATE.fr.md"><b>Toutes les façons de soutenir, avec les instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">sur le site</a>
-</p>
-<!-- donate:end -->
 
 ## Pourquoi c'est important
 
