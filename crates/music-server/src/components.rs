@@ -29,6 +29,9 @@ const FORMAT: &str = "1";
 const FILE: &str = "components.json";
 const SIGNATURE: &str = "components.json.sig";
 const SNAPSHOT: &str = "components.snapshot";
+const PREVIOUS_SNAPSHOT: &str = "components.previous.snapshot";
+const CHANNEL_OFFLINE: &str = "component_channel_offline";
+const CHANNEL_REPAIRED: &str = "component_channel_repaired";
 const LIMIT: usize = 4 * 1024 * 1024;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const BUILT_IN: &[u8] = include_bytes!("../../../docs/components/1/components.json");
@@ -120,6 +123,8 @@ pub(crate) struct State {
     pub refresh_error: Option<String>,
     /// The kind of that failure, for the window's words.
     pub refresh_problem: Option<RefreshProblem>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub code: Option<&'static str>,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
@@ -169,7 +174,17 @@ impl Loaded {
 static CHECKED: Mutex<Option<(i64, &'static str)>> = Mutex::new(None);
 
 static CATALOGUES: CatalogueStore = CatalogueStore::new();
-static REFRESH_ERROR: Mutex<Option<(RefreshProblem, String)>> = Mutex::new(None);
+
+#[derive(Debug)]
+struct ChannelOffline;
+
+impl std::fmt::Display for ChannelOffline {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str("The component channel is offline; a fresh catalogue could not be downloaded.")
+    }
+}
+
+impl std::error::Error for ChannelOffline {}
 
 fn leak(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
@@ -277,6 +292,13 @@ fn built_in() -> Arc<Loaded> {
 struct CatalogueStore {
     current: RwLock<Option<Arc<Loaded>>>,
     publication: tokio::sync::Mutex<()>,
+    refresh_status: Mutex<RefreshStatus>,
+}
+
+struct RefreshStatus {
+    repair_pending: bool,
+    problem: Option<(RefreshProblem, String)>,
+    code: Option<&'static str>,
 }
 
 impl CatalogueStore {
@@ -284,6 +306,7 @@ impl CatalogueStore {
         Self {
             current: RwLock::new(None),
             publication: tokio::sync::Mutex::const_new(()),
+            refresh_status: Mutex::new(RefreshStatus { repair_pending: false, problem: None, code: None }),
         }
     }
 
@@ -298,25 +321,80 @@ impl CatalogueStore {
         *self.current.write().expect("component catalogue lock") = Some(Loaded::new(catalogue, "downloaded"));
     }
 
+    fn load_cached(&self, dir: &Path, retired_channel: &Path) -> Result<()> {
+        let catalogue = match read_snapshot(&dir.join(SNAPSHOT))? {
+            Some((catalogue, _)) => Some(catalogue),
+            None => {
+                // The retired TUF layout is not a trust source for the current catalogue.
+                self.refresh_status.lock().expect("component refresh status").repair_pending =
+                    dir.try_exists()? || retired_channel.try_exists()?;
+                match read_snapshot(&dir.join(PREVIOUS_SNAPSHOT))? {
+                    Some((catalogue, _)) => Some(catalogue),
+                    None => read_legacy_pair(dir)?,
+                }
+            }
+        };
+        if let Some(catalogue) = catalogue.filter(|catalogue| catalogue.sequence >= self.current().catalogue.sequence) {
+            self.install(catalogue);
+        }
+        Ok(())
+    }
+
+    fn refresh_failed(&self, problem: RefreshProblem, error: anyhow::Error) -> Result<()> {
+        let mut status = self.refresh_status.lock().expect("component refresh status");
+        if problem == RefreshProblem::Unreachable {
+            status.problem = Some((problem, ChannelOffline.to_string()));
+            status.code = Some(CHANNEL_OFFLINE);
+            if status.repair_pending && self.current().source == "downloaded" {
+                crate::studio_log!("[components] {CHANNEL_OFFLINE}: using the last verified catalogue");
+                return Ok(());
+            }
+            return Err(ChannelOffline.into());
+        }
+        status.problem = Some((problem, format!("{error:#}")));
+        status.code = None;
+        Err(error)
+    }
+
     async fn publish(
         &self,
         json: &[u8],
         signature: &[u8],
         catalogue: Catalogue,
         directory: impl FnOnce() -> Result<PathBuf>,
-    ) -> Result<Option<String>> {
+    ) -> Result<()> {
         let _publication = self.publication.lock().await;
         let accepted = self.current().catalogue.sequence;
         if catalogue.sequence < accepted {
-            return Ok(Some(format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence)));
+            let message = format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence);
+            let mut status = self.refresh_status.lock().expect("component refresh status");
+            status.problem = Some((RefreshProblem::NotFound, message));
+            status.code = None;
+            return Ok(());
         }
-        if catalogue.sequence > accepted {
+        let repair_pending = self.refresh_status.lock().expect("component refresh status").repair_pending;
+        if catalogue.sequence > accepted || repair_pending {
             let dir = directory()?;
             std::fs::create_dir_all(&dir)?;
-            stage_snapshot(&dir, json, signature)?.persist(dir.join(SNAPSHOT))?;
+            let next = stage_snapshot(&dir, json, signature)?;
+            let path = dir.join(SNAPSHOT);
+            if let Some((_, bytes)) = read_snapshot(&path)? {
+                let (previous_json, previous_signature) = snapshot_parts(&bytes)?;
+                stage_snapshot(&dir, previous_json, previous_signature)?.persist(dir.join(PREVIOUS_SNAPSHOT))?;
+            }
+            next.persist(path)?;
             self.install(catalogue);
         }
-        Ok(None)
+        let mut status = self.refresh_status.lock().expect("component refresh status");
+        status.repair_pending = false;
+        status.problem = None;
+        if repair_pending {
+            status.code = Some(CHANNEL_REPAIRED);
+            crate::studio_log!("[components] {CHANNEL_REPAIRED}: rebuilt the verified catalogue cache");
+        } else if status.code == Some(CHANNEL_OFFLINE) {
+            status.code = None;
+        }
+        Ok(())
     }
 }
 
@@ -480,7 +558,7 @@ pub(crate) fn sequence() -> u64 {
 pub(crate) fn state() -> State {
     let loaded = current();
     let checked = *CHECKED.lock().expect("component check");
-    let refresh = REFRESH_ERROR.lock().expect("component refresh error").clone();
+    let refresh = CATALOGUES.refresh_status.lock().expect("component refresh status");
     State {
         sequence: loaded.catalogue.sequence,
         published: loaded.catalogue.published.clone(),
@@ -491,13 +569,14 @@ pub(crate) fn state() -> State {
         skipped: loaded.catalogue.skipped.clone(),
         checked_at: checked.map(|(at, _)| at),
         checked_url: checked.map(|(_, url)| url),
-        refresh_error: refresh.as_ref().map(|(_, text)| text.clone()),
-        refresh_problem: refresh.map(|(problem, _)| problem),
+        refresh_error: refresh.problem.as_ref().map(|(_, text)| text.clone()),
+        refresh_problem: refresh.problem.as_ref().map(|(problem, _)| *problem),
+        code: refresh.code,
     }
 }
 
-fn cache_dir() -> Result<PathBuf> {
-    Ok(crate::studio_data_root().context("missing studio data folder")?.join("components").join(FORMAT))
+fn cache_dir(root: &Path) -> PathBuf {
+    root.join("components").join(FORMAT)
 }
 
 fn stage_snapshot(dir: &Path, json: &[u8], signature: &[u8]) -> Result<tempfile::NamedTempFile> {
@@ -517,35 +596,55 @@ fn snapshot_parts(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
     Ok((json, signature))
 }
 
-fn read_downloaded(dir: &Path) -> Result<Option<Catalogue>> {
-    match std::fs::read(dir.join(SNAPSHOT)) {
-        Ok(bytes) => {
-            let (json, signature) = snapshot_parts(&bytes)?;
-            return verify(json, signature).map(Some);
-        }
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+fn read_snapshot(path: &Path) -> Result<Option<(Catalogue, Vec<u8>)>> {
+    let bytes = match std::fs::read(path) {
+        Ok(bytes) => bytes,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
+    };
+    match snapshot_parts(&bytes).and_then(|(json, signature)| verify(json, signature)) {
+        Ok(catalogue) => Ok(Some((catalogue, bytes))),
+        Err(error) => {
+            crate::studio_log!("[components] rejected cached snapshot {}: {error:#}", path.display());
+            Ok(None)
+        }
     }
+}
+
+fn read_legacy_pair(dir: &Path) -> Result<Option<Catalogue>> {
     // An existing installation may only have the old cache pair. Refreshes never write it.
     let json = match std::fs::read(dir.join(FILE)) {
         Ok(json) => json,
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
         Err(error) => return Err(error.into()),
     };
-    let signature = std::fs::read(dir.join(SIGNATURE))?;
-    verify(&json, &signature).map(Some)
+    let signature = match std::fs::read(dir.join(SIGNATURE)) {
+        Ok(signature) => signature,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            crate::studio_log!("[components] rejected the cached catalogue pair: signature is missing");
+            return Ok(None);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    match verify(&json, &signature) {
+        Ok(catalogue) => Ok(Some(catalogue)),
+        Err(error) => {
+            crate::studio_log!("[components] rejected the cached catalogue pair: {error:#}");
+            Ok(None)
+        }
+    }
 }
 
 /// Use the newest verified catalogue on this computer: the one downloaded last, when it is
 /// newer than the one built in. A downloaded copy that does not verify is reported and skipped.
 pub(crate) fn load_downloaded() {
-    match cache_dir().and_then(|dir| read_downloaded(&dir)) {
-        Ok(Some(catalogue)) if catalogue.sequence > sequence() => CATALOGUES.install(catalogue),
-        Ok(_) => {}
-        Err(error) => {
-            crate::studio_log!("The downloaded component catalogue was rejected: {error:#}");
-            *REFRESH_ERROR.lock().expect("component refresh error") = Some((RefreshProblem::Rejected, format!("{error:#}")));
-        }
+    let result = crate::studio_data_root().context("missing studio data folder").and_then(|root| {
+        CATALOGUES.load_cached(&cache_dir(&root), &root.join("component-channel"))
+    });
+    if let Err(error) = result {
+        crate::studio_log!("The downloaded component catalogue was rejected: {error:#}");
+        CATALOGUES.refresh_status.lock().expect("component refresh status").problem =
+            Some((RefreshProblem::Rejected, format!("{error:#}")));
     }
 }
 
@@ -584,19 +683,20 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
             }
         }
     }
-    let problem = if found.is_none() { worst(&problems) } else { RefreshProblem::Rejected };
-    let mut nothing_newer = None;
-    let result = match found {
-        None => Err(anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; "))),
+    match found {
+        None => CATALOGUES.refresh_failed(
+            worst(&problems),
+            anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; ")),
+        )?,
         Some((url, (json, signature, catalogue))) => {
             *CHECKED.lock().expect("component check") = Some((chrono::Utc::now().timestamp(), url));
-            CATALOGUES.publish(&json, &signature, catalogue, cache_dir).await
-                .map(|older| nothing_newer = older)
+            let directory = || crate::studio_data_root().map(|root| cache_dir(&root)).context("missing studio data folder");
+            if let Err(error) = CATALOGUES.publish(&json, &signature, catalogue, directory).await {
+                CATALOGUES.refresh_failed(RefreshProblem::Rejected, error)?;
+            }
         }
-    };
-    *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| (problem, format!("{error:#}")))
-        .or(nothing_newer.map(|text| (RefreshProblem::NotFound, text)));
-    result.map(|()| state())
+    }
+    Ok(state())
 }
 
 
@@ -612,18 +712,9 @@ pub(crate) async fn watch() {
 }
 
 
-/// What 5.0.0's signed channel kept in the data folder: its metadata and the engine generations it installed. The
-/// catalogue's engines live elsewhere, so these only take space.
-pub(crate) fn sweep_retired(data_root: &std::path::Path) {
-    for folder in ["component-channel", "music-engines", "music-models", "music-model-objects"] {
-        let path = data_root.join(folder);
-        if !path.is_dir() {
-            continue;
-        }
-        match std::fs::remove_dir_all(&path) {
-            Ok(()) => crate::studio_log!("[components] removed {} of the 5.0.0 engine packages", path.display()),
-            Err(error) => crate::studio_log!("[ERROR] {} of the 5.0.0 engine packages was not removed: {error}", path.display()),
-        }
+pub(crate) fn sweep_retired(data_root: &Path) {
+    if data_root.join("component-channel").is_dir() {
+        crate::studio_log!("[components] the retired channel is not used; its files and installed packages were left in place");
     }
 }
 
@@ -635,7 +726,11 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
     refresh(&crate::net::download_client())
         .await
         .map(axum::Json)
-        .map_err(|error| crate::api_error(axum::http::StatusCode::BAD_GATEWAY, format!("{error:#}")))
+        .map_err(|error| {
+            let code = error.is::<ChannelOffline>().then_some(CHANNEL_OFFLINE);
+            let error = format!("{error:#}");
+            (axum::http::StatusCode::BAD_GATEWAY, axum::Json(crate::ApiError { error, code }))
+        })
 }
 
 #[cfg(test)]
@@ -663,8 +758,10 @@ mod tests {
             let (first_result, second_result, ()) = tokio::join!(biased;
                 publish(first), publish(second), async { drop(hold) },
             );
-            assert!(first_result?.is_none());
-            assert_eq!(second_result?.is_some(), second < first);
+            first_result?;
+            second_result?;
+            let status = store.refresh_status.lock().expect("component refresh status");
+            assert_eq!(status.problem.is_some(), second < first);
             assert_eq!(store.current().catalogue.sequence, baseline + 2);
             let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
             let (json, signature) = snapshot_parts(&bytes)?;
@@ -684,12 +781,82 @@ mod tests {
         let read = || -> Result<()> {
             let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
             assert_eq!(snapshot_parts(&bytes)?, (BUILT_IN, BUILT_IN_SIGNATURE.trim_ascii()));
-            assert_eq!(read_downloaded(dir.path())?.unwrap().sequence, built_in().catalogue.sequence);
+            assert_eq!(read_snapshot(&dir.path().join(SNAPSHOT))?.unwrap().0.sequence, built_in().catalogue.sequence);
             Ok(())
         };
         read()?;
         drop(interrupted);
         read()
+    }
+
+    #[tokio::test]
+    async fn startup_replaces_a_retired_channel_with_missing_snapshot_metadata() -> Result<()> {
+        for snapshot_exists in [false, true] {
+            let data = tempfile::tempdir()?;
+            let retired = data.path().join("component-channel");
+            let channel = retired.join("music-engines");
+            let metadata = channel.join("snapshot-fixture").join("metadata");
+            std::fs::create_dir_all(&channel)?;
+            if snapshot_exists {
+                std::fs::create_dir_all(&metadata)?;
+            }
+            let installed = ["music-engines", "music-models", "music-model-objects"].map(|folder| {
+                data.path().join(folder).join("installed")
+            });
+            for path in &installed {
+                std::fs::create_dir_all(path)?;
+            }
+            sweep_retired(data.path());
+
+            let dir = cache_dir(data.path());
+            let store = CatalogueStore::new();
+            store.load_cached(&dir, &retired)?;
+            let remote = verify(BUILT_IN, BUILT_IN_SIGNATURE)?;
+            let sequence = remote.sequence;
+            store.publish(BUILT_IN, BUILT_IN_SIGNATURE, remote, || Ok(dir.clone())).await?;
+
+            assert_eq!(store.refresh_status.lock().unwrap().code, Some(CHANNEL_REPAIRED));
+            assert_eq!(read_snapshot(&dir.join(SNAPSHOT))?.unwrap().0.sequence, sequence);
+            assert_eq!(metadata.is_dir(), snapshot_exists);
+            assert!(installed.iter().all(|path| path.is_dir()));
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn offline_repair_keeps_the_previous_verified_snapshot_in_use() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let dir = cache_dir(data.path());
+        std::fs::create_dir_all(&dir)?;
+        stage_snapshot(&dir, BUILT_IN, BUILT_IN_SIGNATURE)?.persist(dir.join(PREVIOUS_SNAPSHOT))?;
+        std::fs::write(dir.join(SNAPSHOT), b"incomplete signature and no catalogue")?;
+
+        let store = CatalogueStore::new();
+        store.load_cached(&dir, &data.path().join("component-channel"))?;
+        store.refresh_failed(RefreshProblem::Unreachable, anyhow::anyhow!("transport failure"))?;
+
+        assert_eq!(store.current().source, "downloaded");
+        assert_eq!(store.current().catalogue.sequence, built_in().catalogue.sequence);
+        let status = store.refresh_status.lock().unwrap();
+        assert_eq!(status.code, Some(CHANNEL_OFFLINE));
+        assert!(status.repair_pending);
+        Ok(())
+    }
+
+    #[test]
+    fn offline_repair_without_a_verified_snapshot_returns_a_coded_failure() -> Result<()> {
+        let data = tempfile::tempdir()?;
+        let retired = data.path().join("component-channel").join("music-engines");
+        std::fs::create_dir_all(&retired)?;
+        let store = CatalogueStore::new();
+        store.load_cached(&cache_dir(data.path()), retired.parent().unwrap())?;
+
+        let error = store.refresh_failed(RefreshProblem::Unreachable, anyhow::anyhow!("os error 3")).unwrap_err();
+        assert!(error.is::<ChannelOffline>());
+        assert!(!error.to_string().contains("os error 3"));
+        assert_eq!(store.refresh_status.lock().unwrap().code, Some(CHANNEL_OFFLINE));
+        assert_eq!(store.current().source, "built-in");
+        Ok(())
     }
 
     #[test]
