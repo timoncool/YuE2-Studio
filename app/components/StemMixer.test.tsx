@@ -115,11 +115,13 @@ let context: MockContext;
 let extraSeconds: number;
 let revision: number;
 let revisionError: string | null;
+let statusSong: string;
+let replacedStem: string | null;
 let writtenStems: string[];
 let frame: FrameRequestCallback;
 
 const wavHeader = (duration: number) => {
-  const bytes = new Uint8Array(44);
+  const bytes = new Uint8Array(45);
   const view = new DataView(bytes.buffer);
   for (const [offset, tag] of [[0, 'RIFF'], [8, 'WAVEfmt '], [36, 'data']] as const) {
     bytes.set(new TextEncoder().encode(tag), offset);
@@ -145,6 +147,8 @@ beforeEach(async () => {
   extraSeconds = 0;
   revision = 0;
   revisionError = null;
+  statusSong = 'song';
+  replacedStem = null;
   writtenStems = stems;
   MockAudio.elements = [];
   MockAudio.beforePlay = undefined;
@@ -155,14 +159,15 @@ beforeEach(async () => {
   vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/v1/separation/status') {
-      return Response.json({ run: { song_id: 'song', started_ms: revision, done: true, error: revisionError, stems: writtenStems } });
+      return Response.json({ run: { song_id: statusSong, started_ms: revision, done: true, error: revisionError, stems: writtenStems } });
     }
     const index = stems.findIndex(stem => url === `/${stem}.wav`);
     const header = wavHeader(7 + index + extraSeconds + revision);
-    if (new Headers(options?.headers).has('range')) {
-      return new Response(header, { status: 206 });
-    }
-    return new Response(header);
+    const replaced = replacedStem !== null && stems[index] === replacedStem;
+    header[44] = Number(replaced);
+    const headers = { 'Last-Modified': new Date(Date.UTC(2026, 0, 1, 0, 0, revision + Number(replaced))).toUTCString() };
+    const status = new Headers(options?.headers).has('range') ? 206 : 200;
+    return new Response(header, { headers, status });
   }));
   host = document.createElement('div');
   document.body.append(host);
@@ -186,15 +191,16 @@ const click = async (selector: string) => {
 };
 
 const play = () => click('[aria-label="stemMixPlay"]');
-const seekHalfway = async () => {
+const seekTo = async (fraction: number) => {
   const bar = host.querySelector<HTMLInputElement>('input[aria-label="position"]');
   expect(bar).not.toBeNull();
   const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
   await act(async () => {
-    setValue.call(bar, '0.5');
+    setValue.call(bar, String(fraction));
     bar!.dispatchEvent(new Event('input', { bubbles: true }));
   });
 };
+const seekHalfway = () => seekTo(0.5);
 
 it('decodes and starts all six stems at the same audio clock time and offset', async () => {
   expect(fetch).not.toHaveBeenCalled();
@@ -272,13 +278,15 @@ it('schedules both sides of the loop boundary at the same audio-clock time', asy
   for (const source of incoming) expect(source.start).toHaveBeenCalledWith(boundary, 0);
 });
 
-it('resumes unchanged decoded stems without probing or decoding them again', async () => {
+it('validates unchanged decoded stems without downloading or decoding them again', async () => {
   await play();
   context.currentTime = 12.05;
   await click('[aria-label="stemMixPause"]');
   const reads = vi.mocked(fetch).mock.calls.length;
   await play();
-  expect(fetch).toHaveBeenCalledTimes(reads);
+  const resumedReads = vi.mocked(fetch).mock.calls.slice(reads);
+  expect(resumedReads).toHaveLength(stems.length);
+  for (const [, options] of resumedReads) expect(new Headers(options?.headers).has('range')).toBe(true);
   expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length);
   expect(context.sources.at(-1)?.start).toHaveBeenCalledWith(context.currentTime + 0.05, 2);
 });
@@ -292,6 +300,21 @@ it('fetches and decodes replacements on the next play even at the same URLs', as
   await play();
   expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length * 2);
   expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
+});
+
+it('redecodes a same-length replacement even when separation status is for another song', async () => {
+  await act(async () => { root.render(mixer(stems, '/v1/library/media/song')); });
+  await play();
+  await click('[aria-label="stemMixPause"]');
+  statusSong = 'another-song';
+  replacedStem = 'vocals';
+
+  await play();
+
+  expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length + 1);
+  const replacement = context.decodeAudioData.mock.lastCall![0];
+  expect(new Uint8Array(replacement)[44]).toBe(1);
+  expect(context.sources[stems.length].buffer?.duration).toBe(7);
 });
 
 it('releases the old graph and loads only the new set when stems change during playback', async () => {
@@ -339,6 +362,69 @@ it('streams long stems and offers a seek bar without mounting the mix waveform',
   expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent)
     .toBe('The track is too long for exact mixing - stems play separately.');
+});
+
+it('starts past a stalled short stem and plays it on a later seek', async () => {
+  extraSeconds = 690;
+  const stalled = new Promise<void>(() => {});
+  MockAudio.beforePlay = audio => audio.src.includes('/vocals.wav') ? stalled : undefined;
+  await seekTo(0.994);
+  await play();
+
+  const [short, ...rest] = MockAudio.elements;
+  expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
+  expect(short.play).not.toHaveBeenCalled();
+  for (const audio of rest) expect(audio.paused).toBe(false);
+
+  MockAudio.beforePlay = undefined;
+  await seekHalfway();
+  expect(short.play).toHaveBeenCalledOnce();
+  expect(short.currentTime).toBe(351);
+  expect(short.paused).toBe(false);
+});
+
+it('retains a short stem when a seek interrupts its pending play', async () => {
+  extraSeconds = 690;
+  await seekTo(0.994);
+  await play();
+  const [short] = MockAudio.elements;
+  let interrupted!: (error: DOMException) => void;
+  const pending = new Promise<void>((_, reject) => { interrupted = reject; });
+  MockAudio.beforePlay = audio => audio === short ? pending : undefined;
+  await seekHalfway();
+  expect(short.currentTime).toBe(351);
+
+  await seekTo(0.994);
+  await act(async () => { interrupted(new DOMException('Interrupted by pause', 'AbortError')); });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(context.mediaSources[0].disconnect).not.toHaveBeenCalled();
+
+  MockAudio.beforePlay = undefined;
+  await seekTo(0.25);
+  expect(short.currentTime).toBe(175.5);
+  expect(short.paused).toBe(false);
+});
+
+it('shows each queued seek on the bar during streamed resume', async () => {
+  extraSeconds = 690;
+  await play();
+  await click('[aria-label="stemMixPause"]');
+  let ready!: () => void;
+  const delayed = new Promise<void>(resolve => { ready = resolve; });
+  MockAudio.beforePlay = audio => audio.src.includes('/other.wav') ? delayed : undefined;
+  await play();
+  const bar = host.querySelector<HTMLInputElement>('input[aria-label="position"]');
+  expect(host.querySelector('[aria-label="cancel"]')).not.toBeNull();
+
+  await seekHalfway();
+  expect(bar?.value).toBe('0.5');
+  await seekTo(0.25);
+  expect(bar?.value).toBe('0.25');
+  await act(async () => { ready(); });
+
+  expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
+  expect(bar?.value).toBe('0.25');
+  expect(MockAudio.elements.at(-1)?.currentTime).toBe(175.5);
 });
 
 it('keeps streams inaudible until the last stream is ready and the starts are aligned', async () => {

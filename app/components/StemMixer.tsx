@@ -33,7 +33,7 @@ interface Graph {
   nodes: Map<string, {
     gain: GainNode;
     pan: StereoPannerNode;
-    decoded?: { buffer: AudioBuffer; metadata: ReturnType<typeof wavMetadata> };
+    decoded?: { buffer: AudioBuffer; metadata: ReturnType<typeof wavMetadata>; lastModified: string | null };
   }>;
   /** Ends the watch that keeps the context running. */
   release: () => void;
@@ -52,6 +52,7 @@ interface StreamStem {
   source: MediaElementAudioSourceNode;
   duration: number;
   lastSeekAt: number;
+  playAttempt?: Promise<void>;
 }
 
 const disposeStream = ({ audio, source }: StreamStem) => {
@@ -175,7 +176,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
   const [stemErrors, setStemErrors] = useState<{ stem: string; failure: Failure }[]>([]);
   const [streaming, setStreaming] = useState(false);
   const [waveformSource, setWaveformSource] = useState<string | null>(null);
-  const [queuedFraction, setQueuedFraction] = useState(0);
+  const [queuedFraction, setQueuedFraction] = useState<number | null>(null);
   const playing = transport === 'playing';
   const [position, setPosition] = useState(0);
   const [length, setLength] = useState(0);
@@ -249,7 +250,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
   const resetPosition = useCallback(() => {
     pausedAt.current = 0;
     pendingSeek.current = null;
-    setQueuedFraction(0);
+    setQueuedFraction(null);
     setPosition(0);
     setLength(0);
     setStreaming(false);
@@ -333,7 +334,16 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
   }, [pauseAt]);
 
   const playStream = useCallback((stem: string, stream: StreamStem) => {
-    void stream.audio.play().catch(error => failStream(stem, stream, error));
+    if (stream.playAttempt) return;
+    const attempt = stream.audio.play();
+    stream.playAttempt = attempt;
+    void attempt.then(() => {
+      if (stream.playAttempt === attempt) delete stream.playAttempt;
+    }, error => {
+      if (stream.playAttempt !== attempt) return;
+      delete stream.playAttempt;
+      failStream(stem, stream, error);
+    });
   }, [failStream]);
 
   const updateStreams = useCallback((time: number, jump: boolean) => {
@@ -341,7 +351,10 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
     for (const [stem, stream] of streams.current) {
       const { audio, duration, lastSeekAt } = stream;
       if (time >= duration) {
-        if (jump) audio.pause();
+        if (jump) {
+          delete stream.playAttempt;
+          audio.pause();
+        }
         continue;
       }
       if (!jump && (audio.seeking || now - lastSeekAt < STREAM_SEEK_INTERVAL_MS || !drifted(audio.currentTime, time))) continue;
@@ -477,16 +490,27 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       const metadata = await Promise.all(stemUrls.map(async ([stem, url]) => {
         const node = built.nodes.get(stem);
         if (!node) throw new Error(`Missing audio channel for ${stem}`);
-        if (node.decoded) return { stem, url, ...node.decoded.metadata };
         try {
           const response = await fetch(url, { signal, cache: 'no-store', headers: { Range: 'bytes=0-65535' } });
           if (response.status !== 206) {
             await response.body?.cancel();
             throw new Error(`WAV header range returned HTTP ${response.status}`);
           }
-          return { stem, url, ...wavMetadata(await response.arrayBuffer()) };
+          const metadata = wavMetadata(await response.arrayBuffer());
+          if (signal.aborted) return null;
+          const lastModified = response.headers.get('Last-Modified');
+          const decoded = node.decoded;
+          if (decoded && (!lastModified || decoded.lastModified !== lastModified ||
+            decoded.metadata.frames !== metadata.frames || decoded.metadata.channels !== metadata.channels ||
+            decoded.metadata.sampleRate !== metadata.sampleRate)) {
+            delete node.decoded;
+          }
+          return { stem, url, ...metadata };
         } catch (error) {
-          recordFailure(stem, error);
+          if (!signal.aborted) {
+            delete node.decoded;
+            recordFailure(stem, error);
+          }
           return null;
         }
       }));
@@ -505,8 +529,6 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       let duration = 0;
       if (useStreams) {
         discardDecoded(built);
-        const estimatedDuration = Math.max(...available.map(item => item.duration));
-        const offset = startOffset(estimatedDuration);
         const session = `${Date.now()}-${++streamSession}`;
         const rejectStream = (stem: string, stream: StreamStem, error: unknown) => {
           if (signal.aborted) return;
@@ -514,7 +536,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
           disposeStream(stream);
           recordFailure(stem, error);
         };
-        await Promise.all(available.map(async ({ stem, url, duration }) => {
+        for (const { stem, url, duration } of available) {
           const audio = new Audio();
           audio.crossOrigin = 'anonymous';
           audio.preload = 'metadata';
@@ -524,19 +546,28 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
           const stream = { audio, source, duration, lastSeekAt: -Infinity };
           streams.current.set(stem, stream);
           audio.src = mediaUrl.href;
-          try {
-            if (offset < duration) audio.currentTime = offset;
-            await audio.play();
-            if (!signal.aborted) audio.pause();
-          } catch (error) {
-            rejectStream(stem, stream, error);
-          }
-        }));
-        if (signal.aborted) return;
+        }
+        const primed = new Set<StreamStem>();
         let leader = longestStream(streams.current.values());
         // Keep the primed elements paused and disconnected while any seek can still move the start.
         while (leader) {
           const time = startOffset(leader.duration);
+          await Promise.all([...streams.current].map(async ([stem, stream]) => {
+            if (time >= stream.duration || primed.has(stream)) return;
+            const { audio } = stream;
+            try {
+              audio.currentTime = time;
+              await audio.play();
+              if (signal.aborted) return;
+              audio.pause();
+              primed.add(stream);
+            } catch (error) {
+              rejectStream(stem, stream, error);
+            }
+          }));
+          if (signal.aborted) return;
+          leader = longestStream(streams.current.values());
+          if (!leader || time !== startOffset(leader.duration)) continue;
           await Promise.all([...streams.current].map(async ([stem, stream]) => {
             if (time >= stream.duration) return;
             try {
@@ -567,7 +598,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
           break;
         }
       } else {
-        for (const { stem, url, duration: estimate, channels } of available) {
+        for (const { stem, url, frames, channels, sampleRate } of available) {
           const node = built.nodes.get(stem);
           if (!node) throw new Error(`Missing audio channel for ${stem}`);
           if (node.decoded) {
@@ -580,10 +611,12 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
             const data = await response.arrayBuffer();
             if (signal.aborted) return;
             const actual = wavMetadata(data);
-            if (actual.duration !== estimate || actual.channels !== channels) throw new Error('WAV changed while loading');
+            if (actual.frames !== frames || actual.channels !== channels || actual.sampleRate !== sampleRate) {
+              throw new Error('WAV changed while loading');
+            }
             const buffer = await built.context.decodeAudioData(data);
             if (signal.aborted) return;
-            node.decoded = { buffer, metadata: actual };
+            node.decoded = { buffer, metadata: actual, lastModified: response.headers.get('Last-Modified') };
             duration = Math.max(duration, buffer.duration);
           } catch (error) {
             if (signal.aborted) return;
@@ -594,8 +627,10 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       }
       setStemErrors(failures);
       setLength(duration);
-      if (duration > 0) pendingSeek.current = null;
-      else pauseAt(0);
+      if (duration > 0) {
+        pendingSeek.current = null;
+        setQueuedFraction(null);
+      } else pauseAt(0);
     } catch (error) {
       if (signal.aborted) return;
       pauseAt(pausedAt.current);
@@ -622,6 +657,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
       else pauseAt(length);
     } else {
       pendingSeek.current = fraction;
+      setQueuedFraction(fraction);
       pausedAt.current = time;
       setPosition(time);
     }
@@ -658,7 +694,7 @@ export const StemMixer: React.FC<Props> = ({ stems, urlFor, mixUrl, label, onDow
             <AudioWaveform url={mixUrl} currentTime={position} duration={length} height={36} onSeek={seek} />
           ) : (
             <input type="range" min={0} max={1} step="any" aria-label={t('position')}
-              value={length > 0 ? position / length : queuedFraction}
+              value={queuedFraction ?? (length > 0 ? position / length : 0)}
               onChange={event => seek(Number(event.target.value))} className="h-9 w-full accent-pink-500" />
           )}
           {shownLoop?.on && length > 0 && (
