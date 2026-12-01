@@ -83,6 +83,14 @@ impl Family {
         matches!(self, Self::Yue | Self::Ace)
     }
 
+    fn tool(self) -> Option<&'static str> {
+        match self {
+            Self::ControlFoley => Some("foley"),
+            Self::Moss => Some("effects"),
+            _ => None,
+        }
+    }
+
     fn id(self) -> &'static str {
         match self {
             Self::Yue => audio_cpp_yue2::FAMILY,
@@ -403,20 +411,19 @@ fn entry(path: PathBuf) -> ModelEntry {
 /// The audio.cpp build a family computes on: sound for video and sound effects on their tools' devices, music on the
 /// music engine's.
 async fn build(state: &AppState, family: Family) -> anyhow::Result<Build> {
-    match family {
-        Family::ControlFoley => tool_build(state, "foley").await,
-        Family::Moss => tool_build(state, "effects").await,
-        _ => engine_build(state).await,
+    match family.tool() {
+        Some(tool) => tool_build(state, tool).await,
+        None => engine_build(state).await,
     }
 }
 
 async fn engine_build(state: &AppState) -> anyhow::Result<Build> {
     use music_engine::yue_server::ComputeBackend;
     match state.engine_options.read().await.backend {
-        ComputeBackend::Auto | ComputeBackend::Hip => acpp::build_for("auto"),
+        ComputeBackend::Auto | ComputeBackend::Hip => acpp::build_for_with_plan("auto", cached_engine_gpu),
         ComputeBackend::Cpu => Ok(Build::Cpu),
         ComputeBackend::Vulkan => Ok(Build::Vulkan),
-        ComputeBackend::Cuda => match acpp::build_for("cuda")? {
+        ComputeBackend::Cuda => match acpp::build_for_with_plan("cuda", cached_engine_gpu)? {
             build @ (Build::Cuda12 | Build::Cuda13) => Ok(build),
             _ => anyhow::bail!("The CUDA audio.cpp runtime is unavailable."),
         },
@@ -640,6 +647,22 @@ fn minimax_catalog(root: Option<&FsPath>, runtime_ready: bool) -> Value {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn acpp_generated_tool_audio_uses_a_tool_plan() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = acpp::Acpp::new(root.path());
+        for (family, tool) in [(Family::ControlFoley, "foley"), (Family::Moss, "effects")] {
+            assert_eq!(family.tool(), Some(tool));
+            let error = acpp.run_music(
+                Build::Vulkan, family.entry(root.path().into()), Value::Null, &AtomicBool::new(false),
+                || Err(format!("{tool} GPU plan unavailable")), false,
+                || panic!("a job without its GPU plan must not start"),
+            ).unwrap_err();
+            assert_eq!(error.to_string(), format!("{tool} GPU plan unavailable"));
+        }
+        assert_eq!(Family::Yue.tool(), None);
+    }
 
     #[test]
     fn manual_magenta_and_midasheng_catalogues_reject_truncated_packages() {
@@ -1071,8 +1094,11 @@ async fn submit_with_source(
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
             let (body, _references) = task.into_request(&stop)?;
             // Cancelling the HTTP request alone would leave inference running.
-            // Only music uses this process, so it can be reaped without stopping tools.
-            let reply = acpp.run_music(build, family.entry(path), body, &stop, keep_weights, || {
+            let gpu_plan: fn() -> Result<EngineOptions, String> = match family.tool() {
+                Some(_) => cached_tool_gpu,
+                None => cached_engine_gpu,
+            };
+            let reply = acpp.run_music(build, family.entry(path), body, &stop, gpu_plan, keep_weights, || {
                 let _ = phases.send(MusicJobPhase::Synthesizing);
             })?;
             let _ = phases.send(MusicJobPhase::Encoding);

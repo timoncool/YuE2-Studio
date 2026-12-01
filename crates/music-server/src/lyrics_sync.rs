@@ -369,28 +369,31 @@ pub fn parakeet_model_asset(variant: Option<&str>) -> &'static str {
 /// CUDA 13 or CUDA 12 (on Linux only when the loader finds that CUDA's cuBLAS) - Vulkan on any other card, the
 /// processor without one. A Mac has one build, in the processor's place: Metal and the processor on Apple silicon,
 /// the processor on Intel.
-pub fn parakeet_build(runtime: OnnxFlavour) -> Option<dub_tcpp::Build> {
+pub fn parakeet_build(runtime: OnnxFlavour) -> Result<dub_tcpp::Build> {
     if cfg!(target_os = "macos") {
-        return Some(dub_tcpp::Build::Cpu);
+        return Ok(dub_tcpp::Build::Cpu);
     }
     if !cfg!(any(windows, target_os = "linux")) {
-        return None;
+        bail!("transcribe.cpp has no build for this system: choose Whisper");
     }
-    let hardware = crate::hardware::hardware();
-    Some(parakeet_build_for(runtime, hardware.gpu_name.is_some(), hardware.card_cuda, |name| !cfg!(target_os = "linux") || system_library(name)))
+    parakeet_build_for(runtime, crate::cached_tool_gpu, |name| !cfg!(target_os = "linux") || system_library(name))
 }
 
-/// [`parakeet_build`] of a machine: a card or none, the CUDA build its card and driver run, and whether the loader
-/// finds a library.
-fn parakeet_build_for(runtime: OnnxFlavour, card: bool, cuda: Option<crate::hardware::CudaBuild>, finds: impl Fn(&str) -> bool) -> dub_tcpp::Build {
-    if matches!(runtime, OnnxFlavour::Cpu) || !card {
-        return dub_tcpp::Build::Cpu;
+fn parakeet_build_for(
+    runtime: OnnxFlavour,
+    plan: impl FnOnce() -> Result<crate::EngineOptions, String>,
+    finds: impl Fn(&str) -> bool,
+) -> Result<dub_tcpp::Build> {
+    if matches!(runtime, OnnxFlavour::Cpu) {
+        return Ok(dub_tcpp::Build::Cpu);
     }
-    match cuda {
+    let plan = plan().map_err(anyhow::Error::msg)?;
+    Ok(match plan.cuda_build() {
         Some(crate::hardware::CudaBuild::Cuda13) if finds("libcublas.so.13") => dub_tcpp::Build::Cuda,
         Some(crate::hardware::CudaBuild::Cuda12) if finds("libcublas.so.12") => dub_tcpp::Build::Cuda12,
-        _ => dub_tcpp::Build::Vulkan,
-    }
+        _ if plan.resolved_vulkan_gpu.is_some() => dub_tcpp::Build::Vulkan,
+        _ => dub_tcpp::Build::Cpu,
+    })
 }
 
 /// Whether Linux's loader finds `name` without help: the CUDA build of transcribe.cpp looks for cuBLAS beside itself,
@@ -417,8 +420,9 @@ fn loader_finds(name: &str, library_path: Option<&std::ffi::OsStr>, cache: &Path
 }
 
 /// The files Parakeet runs from on this machine: its engine build and the model the dropdown names.
-pub fn parakeet_assets(runtime: OnnxFlavour, variant: Option<&str>) -> Vec<&'static str> {
-    parakeet_build(runtime).map(|build| vec![build.dir(), parakeet_model_asset(variant)]).unwrap_or_default()
+pub fn parakeet_assets(runtime: OnnxFlavour, variant: Option<&str>) -> Result<[&'static str; 2]> {
+    let build = parakeet_build(runtime)?;
+    Ok([build.dir(), parakeet_model_asset(variant)])
 }
 
 pub fn asset(id: &str) -> Option<&'static Asset> {
@@ -584,8 +588,9 @@ impl LyricsSync {
 
     /// Parakeet runs here: this machine's engine build and the model the dropdown names are on disk.
     pub fn parakeet_ready(&self, runtime: OnnxFlavour, model: Option<&str>) -> bool {
-        let wanted = parakeet_assets(runtime, model);
-        !wanted.is_empty() && wanted.iter().all(|id| asset(id).is_some_and(|asset| self.downloader.is_installed(asset)))
+        parakeet_assets(runtime, model).is_ok_and(|wanted| {
+            wanted.iter().all(|id| asset(id).is_some_and(|asset| self.downloader.is_installed(asset)))
+        })
     }
 
     /// Any Parakeet whole on disk, whichever build and variant.
@@ -603,7 +608,7 @@ impl LyricsSync {
     /// The loaded Parakeet of this machine's build and the dropdown's model: one load serves every track of a run;
     /// the run unloads it after, so the card is the music engine's again.
     fn load_parakeet(&self, runtime: OnnxFlavour, variant: Option<&str>) -> Result<(std::sync::Arc<std::sync::Mutex<dub_tcpp::TcppAsr>>, &'static dub_tcpp::Model)> {
-        let build = parakeet_build(runtime).ok_or_else(|| anyhow!("transcribe.cpp has no build for this system: choose Whisper"))?;
+        let build = parakeet_build(runtime)?;
         let root = self.downloader.root().join("models");
         let model = parakeet_model(variant);
         let engine = self.downloader.runtime_dir(build.dir());
@@ -1685,20 +1690,37 @@ Third");
     }
 
 
-    /// Parakeet takes the CUDA build of the card and driver - 13 or 12 - Vulkan on a card without one, or on Linux
-    /// without that CUDA's cuBLAS, and the processor without a card or when it is chosen.
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
-    fn parakeet_takes_the_cuda_build_of_the_card() {
-        use crate::hardware::CudaBuild;
+    fn parakeet_uses_the_tool_gpu_plan_when_music_runs_on_the_processor() {
+        use crate::hardware::{GpuChoice, NvidiaCard};
+        use music_engine::yue_server::ComputeBackend::Cpu;
+
+        let uuid = "GPU-00000000-0000-0000-0000-000000000002";
+        let card = NvidiaCard { index: 1, uuid: uuid.into(), name: "NVIDIA".into(), memory_gb: 8.0 };
+        let vulkan = crate::VulkanGpu {
+            index: 1, identity: uuid.into(), vendor: 0x10de, name: "NVIDIA".into(),
+            memory_bytes: 8 << 30, free_memory_bytes: None,
+        };
         let all = |_: &str| true;
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, true, Some(CudaBuild::Cuda13), all), dub_tcpp::Build::Cuda);
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, true, Some(CudaBuild::Cuda12), all), dub_tcpp::Build::Cuda12);
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, true, None, all), dub_tcpp::Build::Vulkan, "an AMD or Intel card");
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, false, None, all), dub_tcpp::Build::Cpu, "no card");
-        assert_eq!(parakeet_build_for(OnnxFlavour::Cpu, true, Some(CudaBuild::Cuda12), all), dub_tcpp::Build::Cpu);
-        let no_cublas12 = |name: &str| name != "libcublas.so.12";
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, true, Some(CudaBuild::Cuda12), no_cublas12), dub_tcpp::Build::Vulkan, "Linux without cuBLAS 12");
-        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, true, Some(CudaBuild::Cuda13), no_cublas12), dub_tcpp::Build::Cuda);
+        for (compute, expected) in [("6.1", dub_tcpp::Build::Cuda12), ("8.9", dub_tcpp::Build::Cuda)] {
+            let cache = crate::EngineGpuCache::resolve(
+                Cpu, Some(GpuChoice::Uuid(uuid.into())), Ok(vec![card.clone()]), Ok(vec![vulkan.clone()]),
+                |identity, _| {
+                    assert_eq!(identity, Some(uuid));
+                    Ok(format!("{uuid}, {compute}, 590.29, 8192, 6144"))
+                },
+            );
+            assert!(cache.resolved.unwrap().resolved_cuda_gpu.is_none());
+            let tool_plan = || cache.tools.clone();
+            for runtime in [OnnxFlavour::Auto, OnnxFlavour::Cuda] {
+                assert_eq!(parakeet_build_for(runtime, tool_plan, all).unwrap(), expected);
+            }
+            assert_eq!(parakeet_build_for(OnnxFlavour::Auto, tool_plan, |_| false).unwrap(), dub_tcpp::Build::Vulkan);
+        }
+        assert_eq!(parakeet_build_for(OnnxFlavour::Cpu, || panic!("CPU does not need a GPU plan"), all).unwrap(), dub_tcpp::Build::Cpu);
+        assert_eq!(parakeet_build_for(OnnxFlavour::Auto, || Ok(crate::EngineOptions::default()), all).unwrap(), dub_tcpp::Build::Cpu);
+        assert!(parakeet_build_for(OnnxFlavour::Auto, || Err("GPU plan unavailable".into()), all).is_err());
     }
 
     #[test]
@@ -1772,7 +1794,7 @@ mod live_recognition {
         }
         #[cfg(target_os = "macos")]
         {
-            assert_eq!(parakeet_build(OnnxFlavour::Auto), Some(dub_tcpp::Build::Cpu));
+            assert_eq!(parakeet_build(OnnxFlavour::Auto).unwrap(), dub_tcpp::Build::Cpu);
             let asset = asset("transcribe-engine-cpu").unwrap();
             // the Mac fetches the single dylib straight into the build's folder under runtime/, where the loader opens it
             assert_eq!(

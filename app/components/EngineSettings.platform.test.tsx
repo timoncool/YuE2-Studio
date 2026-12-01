@@ -113,7 +113,11 @@ it.each(['vulkan', 'cuda'])('preserves a saved NVIDIA card when switching from %
   }
 });
 
-it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan discovery', async action => {
+it.each([
+  { description: 'clears the card on request', action: 'clear', backend: 'vulkan', keepsCard: false },
+  { description: 'keeps the card when switching music to CPU', action: 'cpu', backend: 'cpu', keepsCard: true },
+  { description: 'clears the Vulkan card when switching music to Auto', action: 'auto', backend: 'auto', keepsCard: false },
+])('$description with failed Vulkan discovery', async ({ action, backend, keepsCard }) => {
   const gpu = 'vulkan:1002:Radeon';
   const put = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
@@ -135,9 +139,12 @@ it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan disc
     const actionLabel = action === 'clear' ? 'clear' : `computeBackend_${action}`;
     const clear = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === actionLabel)!;
     act(() => clear.click());
+    if (keepsCard) {
+      expect(host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')?.value).toContain(gpu);
+    }
     const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
     await act(async () => save.click());
-    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: action === 'clear' ? 'vulkan' : action, gpu: null }));
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend, gpu: keepsCard ? gpu : null }));
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

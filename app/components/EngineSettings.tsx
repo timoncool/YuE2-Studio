@@ -328,9 +328,12 @@ export const EngineSettings: React.FC = () => {
     }
   };
 
-  const [inventory, setInventory] = useState<{ backend: ComputeBackend; savedBackend: ComputeBackend; savedGpu: EngineOptions['gpu']; data: GpuInventory } | null>(null);
+  const [inventory, setInventory] = useState<{ backend: ComputeBackend; gpuBackend: ComputeBackend; savedBackend: ComputeBackend; savedGpu: EngineOptions['gpu']; data: GpuInventory } | null>(null);
   const backend = options.backend;
-  const gpuBackend = backend === 'vulkan' ? 'vulkan' : backend === 'cuda' || backend === 'auto' ? 'cuda' : null;
+  const gpu = options.gpu == null ? null : String(options.gpu);
+  const gpuBackend = backend === 'cpu'
+    ? (gpu?.startsWith('vulkan:') ? 'vulkan' : gpu ? 'cuda' : 'cpu')
+    : backend === 'auto' ? 'cuda' : backend === 'hip' ? null : backend;
   useEffect(() => {
     setInventory(null);
     if (macHost || !gpuBackend) return;
@@ -338,17 +341,16 @@ export const EngineSettings: React.FC = () => {
     void fetch(`/v1/system/gpus?backend=${gpuBackend}`, { headers: SELF_READ })
       .then(response => (response.ok ? response.json() : null))
       .then((data: GpuInventory | null) => {
-        if (current && data) setInventory({ backend, savedBackend: saved.backend, savedGpu: saved.gpu, data });
+        if (current && data) setInventory({ backend, gpuBackend, savedBackend: saved.backend, savedGpu: saved.gpu, data });
       })
       .catch(() => {
         if (current) setInventory(null);
       });
     return () => { current = false; };
   }, [backend, gpuBackend, macHost, runtime, saved.backend, saved.gpu]);
-  const cards = inventory?.backend === backend ? inventory.data : null;
+  const cards = inventory?.backend === backend && inventory.gpuBackend === gpuBackend ? inventory.data : null;
   const unchangedGpu = backend === saved.backend && options.gpu === saved.gpu;
   const resolvedGpu = unchangedGpu && inventory?.savedBackend === saved.backend && inventory.savedGpu === saved.gpu ? cards?.chosen_uuid : null;
-  const gpu = options.gpu == null ? null : String(options.gpu);
   const vulkanUuid = backend === 'vulkan' && gpu?.startsWith('GPU-') ? `vulkan:${gpu.slice(4).toLowerCase()}` : null;
   const previewGpu = cards?.cards?.find(card => card.uuid.toLowerCase() === vulkanUuid)?.uuid;
   const chosenCard = resolvedGpu ?? previewGpu ?? gpu;
@@ -389,9 +391,11 @@ export const EngineSettings: React.FC = () => {
               disabled={value === 'hip' && !hip?.installed}
               onClick={() => setOptions(current => {
                 if (current.backend === value) return current;
+                if (value === 'cpu') return { ...current, backend: value };
                 const compatibleBackend = value === 'cuda' || value === 'vulkan'
-                  || (value === 'auto' && (current.backend === 'cuda' || current.backend === 'vulkan'));
-                const keepGpu = compatibleBackend && typeof current.gpu === 'string' && current.gpu.startsWith('GPU-');
+                  || (value === 'auto' && current.backend !== 'hip');
+                const keepGpu = compatibleBackend && typeof current.gpu === 'string'
+                  && (current.gpu.startsWith('GPU-') || (value === 'vulkan' && current.backend === 'cpu' && current.gpu.startsWith('vulkan:')));
                 return { ...current, backend: value, gpu: keepGpu ? current.gpu : null };
               })}
               className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${options.backend === value ? 'bg-white text-black shadow-xs dark:bg-zinc-700 dark:text-white' : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'}`}

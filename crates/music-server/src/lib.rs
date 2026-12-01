@@ -1204,7 +1204,11 @@ impl EngineOptions {
             return vec![self.backend];
         }
         #[cfg(not(windows))]
-        let mut chain = vec![ComputeBackend::Auto];
+        let mut chain = if cfg!(target_os = "macos") || self.gpu.is_none() || self.cuda_build().is_some() || self.uses_vulkan() {
+            vec![ComputeBackend::Auto]
+        } else {
+            Vec::new()
+        };
         #[cfg(windows)]
         let mut chain = if self.cuda_build().is_some() {
             vec![ComputeBackend::Cuda]
@@ -2860,13 +2864,12 @@ async fn tool_build(state: &AppState, tool: &str) -> anyhow::Result<acpp_server:
 /// hears, audio.cpp's while Whisper does.
 fn tool_build_name(tool: &str, device: tool_device::Device, whisper: bool) -> anyhow::Result<&'static str> {
     if tool == "recognise" && !whisper {
-        return match lyrics_sync::parakeet_build(device.runtime()) {
-            Some(dub_tcpp::Build::Cuda) => Ok("CUDA 13"),
-            Some(dub_tcpp::Build::Cuda12) => Ok("CUDA 12"),
-            Some(dub_tcpp::Build::Vulkan) => Ok("Vulkan"),
-            Some(dub_tcpp::Build::Cpu) => Ok("cpu"),
-            None => anyhow::bail!("transcribe.cpp has no build for this system"),
-        };
+        return Ok(match lyrics_sync::parakeet_build(device.runtime())? {
+            dub_tcpp::Build::Cuda => "CUDA 13",
+            dub_tcpp::Build::Cuda12 => "CUDA 12",
+            dub_tcpp::Build::Vulkan => "Vulkan",
+            dub_tcpp::Build::Cpu => "cpu",
+        });
     }
     tool_device::build(tool, device).map(tool_device::build_name)
 }
@@ -5429,8 +5432,8 @@ async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::L
             }
         }
         let assets = match config.provider {
-            lyrics_sync::AsrProvider::Parakeet => karaoke_set("parakeet", config.runtime, config.whisper_model.as_deref()),
-            lyrics_sync::AsrProvider::Whisper => karaoke_set("whisper", config.runtime, config.whisper_model.as_deref()),
+            lyrics_sync::AsrProvider::Parakeet => karaoke_set("parakeet", config.runtime, config.whisper_model.as_deref())?,
+            lyrics_sync::AsrProvider::Whisper => karaoke_set("whisper", config.runtime, config.whisper_model.as_deref())?,
             _ => Vec::new(),
         };
         let downloader = state.lyrics_sync.downloader();
@@ -7478,7 +7481,7 @@ fn resolve_engine_device(
         plan.resolved_vulkan_gpu = vulkan_inventory.as_ref().ok().and_then(|cards| find_vulkan_gpu(cards, &cuda.uuid).ok()).cloned();
     } else if backend == Auto && !cfg!(target_os = "macos") {
         plan.resolved_vulkan_gpu = match chosen {
-            Some(identity) => Some(find_vulkan_gpu(vulkan_inventory.as_ref().map_err(Clone::clone)?, identity)?.clone()),
+            Some(identity) => vulkan_inventory.as_ref().ok().and_then(|cards| find_vulkan_gpu(cards, identity).ok()).cloned(),
             None => vulkan_inventory.as_ref().ok().and_then(|cards| cards.iter().find(|card| card.index == 0)).cloned(),
         };
     }
@@ -8827,10 +8830,11 @@ struct SystemGpuQuery {
 }
 
 impl SystemGpuQuery {
-    fn inventory_backend(&self, saved_backend: music_engine::yue_server::ComputeBackend) -> music_engine::yue_server::ComputeBackend {
+    fn inventory_backend(&self, saved_backend: music_engine::yue_server::ComputeBackend, cpu_uses_vulkan: bool) -> music_engine::yue_server::ComputeBackend {
         use music_engine::yue_server::ComputeBackend;
         match self.backend.unwrap_or(saved_backend) {
             ComputeBackend::Vulkan => ComputeBackend::Vulkan,
+            ComputeBackend::Cpu if cpu_uses_vulkan => ComputeBackend::Vulkan,
             _ => ComputeBackend::Cuda,
         }
     }
@@ -8843,9 +8847,17 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
         let options = state.engine_options.read().await;
         (options.backend, options.gpu.clone())
     };
-    let backend = query.inventory_backend(saved_backend);
+    let vulkan_choice = matches!(&chosen, Some(hardware::GpuChoice::Uuid(identity)) if identity.starts_with("vulkan:"));
+    let cpu_uses_vulkan = if saved_backend == ComputeBackend::Cpu && chosen.is_some() {
+        vulkan_choice
+    } else {
+        let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
+        cache.as_ref().is_some_and(|cache| !cache.cuda_inventory.as_ref().is_ok_and(|cards| !cards.is_empty()))
+    };
+    let backend = query.inventory_backend(saved_backend, cpu_uses_vulkan);
+    let tool_choice = saved_backend == ComputeBackend::Cpu;
     if backend == ComputeBackend::Vulkan {
-        let chosen = chosen.as_ref().filter(|_| saved_backend == backend);
+        let chosen = chosen.as_ref().filter(|_| saved_backend == backend || (tool_choice && vulkan_choice));
         let (running, process_alive) = match state.engine.try_lock() {
             Ok(mut supervisor) => {
                 let alive = supervisor.as_mut().is_some_and(|engine| engine.process_alive());
@@ -8855,9 +8867,10 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
         };
         let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
         let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
-        return Json(system_vulkan_gpu_status(cache, chosen, running.as_ref(), process_alive));
+        let plan = if tool_choice { &cache.tools } else { &cache.resolved };
+        return Json(system_vulkan_gpu_status(cache, plan, chosen, running.as_ref(), process_alive));
     }
-    let chosen = chosen.as_ref().filter(|_| saved_backend != ComputeBackend::Vulkan);
+    let chosen = chosen.as_ref().filter(|_| saved_backend != ComputeBackend::Vulkan && !vulkan_choice);
     let running = state.engine.try_lock().ok().and_then(|mut supervisor| {
         let engine = supervisor.as_mut()?;
         engine.process_alive().then(|| engine.config().options.clone())
@@ -8869,6 +8882,7 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
 
 fn system_vulkan_gpu_status(
     cache: &EngineGpuCache,
+    plan: &Result<EngineOptions, String>,
     chosen: Option<&hardware::GpuChoice>,
     running: Option<&VulkanGpu>,
     process_alive: bool,
@@ -8885,7 +8899,7 @@ fn system_vulkan_gpu_status(
             "name": card.name,
             "memory_gb": card.memory_gib(),
         })).collect();
-    let chosen_card = chosen.and_then(|_| cache.resolved.as_ref().ok()?.resolved_vulkan_gpu.as_ref());
+    let chosen_card = chosen.and_then(|_| plan.as_ref().ok()?.resolved_vulkan_gpu.as_ref());
     let chosen_uuid = chosen_card.map(|card| card.identity.as_str()).or_else(|| match chosen {
         Some(hardware::GpuChoice::Uuid(identity)) => Some(identity),
         _ => None,
@@ -8897,7 +8911,7 @@ fn system_vulkan_gpu_status(
         "chosen_uuid": chosen_uuid,
         "running_uuid": running.map(|card| &card.identity),
         "running_name": running.map(|card| &card.name),
-        "chosen_missing": chosen.and_then(|_| cache.resolved.as_ref().err()),
+        "chosen_missing": chosen.and_then(|_| plan.as_ref().err()),
         "discovery_error": discovery_error,
     })
 }
@@ -8912,6 +8926,11 @@ fn system_gpu_status(
         Some(hardware::GpuChoice::Uuid(uuid)) => Some(uuid.as_str()),
         _ => None,
     };
+    let plan = if cache.resolved.as_ref().is_ok_and(|options| options.backend == music_engine::yue_server::ComputeBackend::Cpu) {
+        &cache.tools
+    } else {
+        &cache.resolved
+    };
     let running = launched.and_then(|options| options.cuda_visible_device.as_deref());
     let lookup = |uuid: &str| cards?.iter().find(|card| uuid.eq_ignore_ascii_case(&card.uuid));
 
@@ -8922,7 +8941,7 @@ fn system_gpu_status(
         "chosen_uuid": chosen,
         "running_uuid": running,
         "running_name": running.and_then(lookup).map(|card| &card.name),
-        "chosen_missing": chosen.and_then(|_| cache.resolved.as_ref().err()),
+        "chosen_missing": chosen.and_then(|_| plan.as_ref().err()),
         "discovery_error": cache.cuda_inventory.as_ref().err(),
     })
 }
@@ -9718,7 +9737,10 @@ async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
         }
     }
     if let Value::Object(ref mut fields) = value {
-        let mut progress = set_progress(state.lyrics_sync.downloader(), &set);
+        let mut progress = match set {
+            Ok(set) => set_progress(state.lyrics_sync.downloader(), &set),
+            Err(error) => serde_json::json!({"ready": false, "error": error.to_string()}),
+        };
         // the chosen model's files are part of this set, so the window adds nothing to it
         progress["with_model"] = Value::Bool(true);
         if config.provider == lyrics_sync::AsrProvider::Whisper {
@@ -9793,7 +9815,8 @@ async fn karaoke_remove(
     Json(request): Json<AssistantAssetRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
     let config = state.lyrics_sync_config.read().await.clone();
-    let set = karaoke_set(&request.asset_id, config.runtime, config.whisper_model.as_deref());
+    let set = karaoke_set(&request.asset_id, config.runtime, config.whisper_model.as_deref())
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     if !set.is_empty() {
         for asset in set {
             let _ = state.lyrics_sync.downloader().remove(asset);
@@ -9831,18 +9854,14 @@ async fn remove_separation_model(State(state): State<AppState>, request: Option<
 /// card. Asking a person to work that out from a list of file names - and to
 /// notice that one of them is a runtime - is not a setup screen, it is a quiz.
 /// The whole set is named here, in the order it is used.
-fn karaoke_set(name: &str, device: lyrics_sync::OnnxFlavour, whisper_model: Option<&str>) -> Vec<&'static lyrics_sync::Asset> {
-    let mut wanted: Vec<String> = Vec::new();
-    match name {
-        "parakeet" => {
-            // the transcribe.cpp build this machine runs and the model the dropdown names
-            wanted.extend(lyrics_sync::parakeet_assets(device, whisper_model).into_iter().map(String::from));
-        }
+fn karaoke_set(name: &str, device: lyrics_sync::OnnxFlavour, whisper_model: Option<&str>) -> anyhow::Result<Vec<&'static lyrics_sync::Asset>> {
+    let wanted = match name {
+        "parakeet" => Vec::from(lyrics_sync::parakeet_assets(device, whisper_model)?),
         // CrisperWhisper is a folder of files, useless one file short, so they go together; its server is the tools'
-        "whisper" => wanted.extend(lyrics_sync::crisper_assets().into_iter().map(String::from)),
-        _ => {}
-    }
-    wanted.iter().filter_map(|id| lyrics_sync::asset(id)).collect()
+        "whisper" => lyrics_sync::crisper_assets(),
+        _ => Vec::new(),
+    };
+    wanted.into_iter().map(|id| lyrics_sync::asset(id).with_context(|| format!("unknown karaoke asset: {id}"))).collect()
 }
 
 async fn karaoke_install(
@@ -9854,7 +9873,7 @@ async fn karaoke_install(
         &request.asset_id,
         config.runtime,
         request.model_id.as_deref().or(config.whisper_model.as_deref()),
-    );
+    ).map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     if !set.is_empty() {
         // In the background, so the panel keeps answering while half a
         // gigabyte arrives; the whole set is one button, not eight.
@@ -17010,7 +17029,7 @@ mod tests {
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn gpu_missing_compute_skips_auto_cuda_but_gives_explicit_driver_advice() {
-        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Cuda, Vulkan};
         let card = test_startup_gpu_card(0, 1);
         let cards = Ok(vec![card.clone()]);
         let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
@@ -17019,7 +17038,14 @@ mod tests {
         assert_eq!(auto.uses_vulkan(), !cfg!(target_os = "macos"));
         assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
         let chosen = Some(hardware::GpuChoice::Uuid(card.uuid.clone()));
-        assert!(resolve_engine_device(Auto, chosen.clone(), &cards, &vulkan, probe).is_err());
+        for compute in ["[N/A]", "5.0"] {
+            let auto = resolve_engine_device(Auto, chosen.clone(), &cards, &vulkan, |_, _| {
+                Ok(format!("{}, {compute}, 581.29, 8192, 6144", card.uuid))
+            }).unwrap();
+            assert!(auto.resolved_cuda_gpu.is_none());
+            assert!(auto.resolved_vulkan_gpu.is_none());
+            assert_eq!(auto.device_chain(&[]), vec![Cpu]);
+        }
         let same_card = test_vulkan_gpu(1, &card.uuid, 0x10de, "NVIDIA", 8);
         let vulkan_with_choice = Ok(vec![vulkan.as_ref().unwrap()[0].clone(), same_card]);
         let auto = resolve_engine_device(Auto, chosen, &cards, &vulkan_with_choice, probe).unwrap();
@@ -17921,10 +17947,13 @@ mod tests {
 
     #[test]
     fn engine_options_gpu_inventory_uses_requested_backend_instead_of_saved_backend() {
-        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
-        assert_eq!(SystemGpuQuery { backend: Some(Vulkan) }.inventory_backend(Auto), Vulkan);
-        assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Vulkan), Cuda);
-        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Vulkan), Vulkan);
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Cuda, Vulkan};
+        assert_eq!(SystemGpuQuery { backend: Some(Vulkan) }.inventory_backend(Auto, false), Vulkan);
+        assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Vulkan, false), Cuda);
+        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Vulkan, false), Vulkan);
+        let cpu = SystemGpuQuery { backend: Some(Cpu) };
+        assert_eq!(cpu.inventory_backend(Auto, false), Cuda);
+        assert_eq!(cpu.inventory_backend(Auto, true), Vulkan);
     }
 
     #[test]

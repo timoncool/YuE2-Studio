@@ -30,12 +30,12 @@ pub fn build_for(choice: &str) -> Result<Build> {
     build_for_with_plan(choice, crate::cached_tool_gpu)
 }
 
-fn build_for_with_plan(choice: &str, plan: impl FnOnce() -> Result<crate::EngineOptions, String>) -> Result<Build> {
-    if let Some(mac) = Build::for_this_mac() {
-        return Ok(mac);
-    }
+pub(super) fn build_for_with_plan(choice: &str, plan: impl FnOnce() -> Result<crate::EngineOptions, String>) -> Result<Build> {
     if choice == "cpu" {
         return Ok(Build::Cpu);
+    }
+    if let Some(mac) = Build::for_this_mac() {
+        return Ok(mac);
     }
     let plan = plan().map_err(anyhow::Error::msg)?;
     let card = match plan.cuda_build() {
@@ -503,17 +503,19 @@ impl Acpp {
     /// without touching the process that serves separation, MIDI and audio tools.
     pub(super) fn run_music(
         &self, build: Build, model: ModelEntry, body: Value, stop: &AtomicBool,
-        keep_weights: bool, on_synthesis: impl FnOnce(),
+        gpu_plan: impl FnOnce() -> Result<crate::EngineOptions, String>, keep_weights: bool, on_synthesis: impl FnOnce(),
     ) -> Result<Value> {
         let mut music = self.music.lock().unwrap_or_else(|error| error.into_inner());
         self.music_evict.store(false, Ordering::SeqCst);
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
         let id = model.id.clone();
         let mut config = self.config(build, vec![model])?;
-        let cuda_uuid = configure_acpp_gpu(build, &mut config, crate::cached_engine_gpu)?;
+        let cuda_uuid = configure_acpp_gpu(build, &mut config, gpu_plan)?;
         config.data_dir.push("music");
         self.check_runtime(build, &config)?;
-        if music.as_ref().is_none_or(|(server, _, _)| !matches_launch(&config, server.config()) || !server.alive()) {
+        if music.as_ref().is_none_or(|(server, _, running_uuid)| {
+            running_uuid != &cuda_uuid || !matches_launch(&config, server.config()) || !server.alive()
+        }) {
             drop(music.take());
             let prepare = self.prepare(build, &config, cuda_uuid.clone())?;
             let (config, log_lock) = new_launch(config)?;
@@ -1214,10 +1216,8 @@ mod tests {
 
     #[test]
     fn a_processor_choice_runs_the_processor_build() {
-        if Build::for_this_mac().is_none() {
-            assert_eq!(build_for("cpu").unwrap(), Build::Cpu);
-            assert!(!on_card(Build::Cpu));
-        }
+        assert_eq!(build_for_with_plan("cpu", || panic!("CPU does not need a GPU plan")).unwrap(), Build::Cpu);
+        assert!(!on_card(Build::Cpu));
     }
 
     #[cfg(any(windows, target_os = "linux"))]
