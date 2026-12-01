@@ -166,6 +166,46 @@ it.each([
   }
 });
 
+it('replaces a manual rejection when a later catalogue status read reports recovery', async () => {
+  let rejected = false;
+  let recovered = false;
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/v1/components/refresh') {
+      rejected = true;
+      return Response.json({ error: 'signature rejected' }, { status: 502 });
+    }
+    if (url === '/v1/components') return Response.json({
+      sequence: recovered ? 13 : 12, published: '2026-11-23', source: recovered ? 'downloaded' : 'built-in',
+      refresh_problem: rejected && !recovered ? 'rejected' : null,
+      refresh_error: rejected && !recovered ? 'signature rejected' : null,
+    });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.textContent).toContain(engineCardText.en.catalogueRejected);
+    expect(host.textContent).toContain('signature rejected');
+
+    recovered = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['engine-page'] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(host.textContent).toContain('Download list no. 13');
+    expect(host.textContent).not.toContain(engineCardText.en.catalogueRejected);
+    expect(host.textContent).not.toContain('signature rejected');
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('puts a failed components read on the catalogue line without dropping the engine cards', async () => {
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/v1/components') return Response.json({ error: 'Catalogue refused' }, { status: 500 });

@@ -164,6 +164,42 @@ it.each([
   }
 });
 
+it.each([false, true])('initializes the engine file after a failed load unless the user toggled it (%s)', async toggled => {
+  let optionsAvailable = false;
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/engine/options') {
+      if (!optionsAvailable) return new Response(null, { status: 503 });
+      return Response.json({ options: { backend: 'auto', engine_bin: 'custom-engine.exe' } });
+    }
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const summary = [...host.querySelectorAll('summary')].find(node => node.textContent?.startsWith('engineBinLabel'))!;
+    const details = summary.closest('details')!;
+    expect(details.hidden).toBe(false);
+    expect(details.open).toBe(false);
+    if (toggled) {
+      act(() => summary.click());
+      expect(details.open).toBe(true);
+      act(() => summary.click());
+      expect(details.open).toBe(false);
+    }
+
+    optionsAvailable = true;
+    const restart = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'restartEngine')!;
+    await act(async () => restart.click());
+    expect(summary.textContent).toContain('custom-engine.exe');
+    expect(details.open).toBe(!toggled);
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('opens a configured engine file initially and keeps the user’s collapse across option reloads', async () => {
   let engineBin: string | null = 'custom-engine.exe';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

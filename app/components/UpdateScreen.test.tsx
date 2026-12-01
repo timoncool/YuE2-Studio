@@ -78,6 +78,42 @@ describe('UpdatePlanView', () => {
     expect(host.textContent).not.toContain('Old engine');
   });
 
+  it('loads the catalogue plan after Apply settles even when Apply reports done', async () => {
+    const appliedPlan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
+    const initialPlan = { ...appliedPlan, freed: 1,
+      retired: [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] };
+    const decoder = { id: 'decoder', part: 'engine', ids: ['decoder'], name: 'Decoder', from: null, to: '1', bytes: 1, download: 1, reason_code: '', reason: '' };
+    const job = { status: 'done', error: null, updated: [], added: [] };
+    let finishApply!: (response: Response) => void;
+    const pendingApply = new Promise<Response>(resolve => { finishApply = resolve; });
+    let catalogueRefreshed = false;
+    const request = vi.fn(async (url: string) => {
+      if (url === '/setup/update/apply') return pendingApply;
+      return Response.json(catalogueRefreshed
+        ? { plan: { ...appliedPlan, added: [decoder], download: 1 }, job }
+        : { plan: initialPlan, job: null });
+    });
+    vi.stubGlobal('fetch', request);
+    const ref = createRef<UpdatePlanHandle>();
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView ref={ref} connection="window" />));
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'updateApply')!.click());
+
+    catalogueRefreshed = true;
+    let reload!: Promise<void>;
+    await act(async () => { reload = ref.current!.reload(); });
+    const planReads = () => request.mock.calls.filter(([url]) => url === '/setup/update');
+    expect(planReads()).toHaveLength(1);
+    await act(async () => {
+      finishApply(Response.json({ plan: appliedPlan, job }));
+      await reload;
+    });
+    expect(planReads()).toHaveLength(2);
+    expect(host.textContent).toContain('Decoder');
+    expect(host.textContent).not.toContain('Old engine');
+  });
+
   it('marks finished rows done and waiting rows queued while the update runs', async () => {
     const row = (id: string, download: number) => ({ id, part: 'engine', ids: [id], name: id, from: null, to: '1', bytes: 100 * 2 ** 20, download, reason_code: '', reason: '' });
     const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };

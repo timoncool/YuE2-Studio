@@ -70,6 +70,7 @@ export const UpdatePlanView: React.FC<{
   const plan = state?.plan ?? null;
   const readGeneration = useRef(0);
   const pendingRead = useRef<{ generation: number; request: Promise<UpdateAnswer> } | null>(null);
+  const pendingApply = useRef<Promise<void> | null>(null);
   const read = useCallback((accept: (next: UpdateAnswer) => void, fresh = false) => {
     if (fresh) readGeneration.current += 1;
     const generation = readGeneration.current;
@@ -91,7 +92,12 @@ export const UpdatePlanView: React.FC<{
     setState(next);
     setError(null);
   }, fresh), [read]);
-  useImperativeHandle(ref, () => ({ reload: () => load(true) }), [load]);
+  useImperativeHandle(ref, () => ({
+    reload: async () => {
+      if (pendingApply.current) await pendingApply.current;
+      await load(true);
+    },
+  }), [load]);
   useEffect(() => { if (!windowConnection) void load(); }, [load, windowConnection]);
   useEffect(() => {
     if (windowConnection && !plan && !error) return poll(load, 5_000);
@@ -109,19 +115,24 @@ export const UpdatePlanView: React.FC<{
     }), 1000);
   }, [read, running]);
 
-  const apply = async () => {
+  const apply = () => {
+    if (pendingApply.current) return;
     setError(null);
     setStarting(true);
-    try {
-      const next = await fetch('/setup/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' }).then(answer);
-      readGeneration.current += 1;
-      setState(next);
-      if (next.job?.status === 'done') onDone?.();
-    } catch (problem) {
-      if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('appUpdate', problem));
-    } finally {
-      setStarting(false);
-    }
+    pendingApply.current = fetch('/setup/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
+      .then(answer)
+      .then(next => {
+        readGeneration.current += 1;
+        setState(next);
+        if (next.job?.status === 'done') onDone?.();
+      })
+      .catch(problem => {
+        if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('appUpdate', problem));
+      })
+      .finally(() => {
+        pendingApply.current = null;
+        setStarting(false);
+      });
   };
   const later = () => {
     void fetch('/setup/update/seen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
@@ -200,7 +211,7 @@ export const UpdatePlanView: React.FC<{
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <button
             type="button"
-            onClick={() => void apply()}
+            onClick={apply}
             disabled={busy}
             className="inline-flex items-center gap-2 rounded-lg bg-pink-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-40"
           >

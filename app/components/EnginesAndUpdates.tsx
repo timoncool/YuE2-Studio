@@ -201,7 +201,8 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
       if (local.status === 'rejected' && reads.every(result => result.status === 'rejected' && result.reason instanceof TypeError)) {
         throw local.reason;
       }
-      return { pair, local, rvc, profiles: [aceProfile, minimaxProfile], ace, minimax, components };
+      // Even an unchanged catalogue response can supersede a manual outcome.
+      return { pair, local, rvc, profiles: [aceProfile, minimaxProfile], ace, minimax, components: { ...components, readId: Symbol() } };
     },
     staleTime: 0,
   });
@@ -227,7 +228,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const [restarting, setRestarting] = useState(false);
   const [restartFailure, setRestartFailure] = useState<Failure | null>(null);
   const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
-  const [refreshOutcome, setRefreshOutcome] = useState<CatalogueRefresh>();
+  const [refreshOutcome, setRefreshOutcome] = useState<{ readId: symbol | undefined; outcome: CatalogueRefresh }>();
   const updatePlan = useRef<UpdatePlanHandle>(null);
   async function recheck() {
     setRestarting(true);
@@ -253,14 +254,16 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
     if (reloadPlan) void updatePlan.current?.reload();
     const result = await refetch();
     const next = result.isSuccess ? value(result.data.components) : undefined;
+    let outcome: CatalogueRefresh;
     if (attempt?.ok && attempt.body) {
-      setRefreshOutcome({ problem: attempt.body.refresh_problem, detail: attempt.body.refresh_error });
+      outcome = { problem: attempt.body.refresh_problem, detail: attempt.body.refresh_error };
     } else if (attempt?.status === 502 && typeof attempt.body?.error === 'string' && next?.refresh_problem && attempt.body.error === next.refresh_error) {
       // The 502 body and catalogue status contain the same error for this attempt.
-      setRefreshOutcome({ problem: next.refresh_problem, detail: next.refresh_error });
+      outcome = { problem: next.refresh_problem, detail: next.refresh_error };
     } else {
-      setRefreshOutcome('unreachable');
+      outcome = 'unreachable';
     }
+    setRefreshOutcome({ readId: result.data?.components.readId, outcome });
     setRefreshingCatalogue(false);
   }
   const hasUnsupported = rvc?.supported === false
@@ -278,11 +281,12 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const inUse = <CatalogBadge>{text.inUse}</CatalogBadge>;
   const activePair = value(data?.pair)?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
-  const refreshUnreachable = refreshOutcome === 'unreachable';
-  const catalogueProblem = refreshUnreachable ? 'unreachable' : refreshOutcome ? refreshOutcome.problem : components?.refresh_problem;
+  const manualOutcome = refreshOutcome?.readId === data?.components.readId ? refreshOutcome?.outcome : undefined;
+  const refreshUnreachable = manualOutcome === 'unreachable';
+  const catalogueProblem = refreshUnreachable ? 'unreachable' : manualOutcome ? manualOutcome.problem : components?.refresh_problem;
   const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
     : catalogueProblem === 'rejected' ? text.catalogueRejected : null;
-  const catalogueDetail = refreshUnreachable ? undefined : refreshOutcome ? refreshOutcome.detail : components?.refresh_error;
+  const catalogueDetail = refreshUnreachable ? undefined : manualOutcome ? manualOutcome.detail : components?.refresh_error;
   return (
     <section aria-label={title} className="space-y-4">
       {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}

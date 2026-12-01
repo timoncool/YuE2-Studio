@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { formatSize } from '../services/fileSize';
 import { SELF_READ, useSetupStatus } from '../services/studioQueries';
@@ -139,10 +139,9 @@ export const EngineSettings: React.FC = () => {
   const { data: setup } = useSetupStatus<{ hardware?: { onProcessor?: boolean; shortOfSmallestSet?: number | null; totalVramGb?: number }; engine_on_processor?: boolean }>();
   const [options, setOptions] = useState<EngineOptions>(DEFAULTS);
   const [saved, setSaved] = useState<EngineOptions>(DEFAULTS);
-  const [openEngineFileInitially, setOpenEngineFileInitially] = useState<boolean | null>(null);
-  const engineFileDetails = useCallback((details: HTMLDetailsElement | null) => {
-    if (details && openEngineFileInitially) details.open = true;
-  }, [openEngineFileInitially]);
+  const [engineOptionsSettled, setEngineOptionsSettled] = useState(false);
+  const engineFileDetails = useRef<HTMLDetailsElement>(null);
+  const engineFileInitialized = useRef(false);
   const [hostPlatform, setHostPlatform] = useState<string>();
   const macHost = hostPlatform === 'macos';
   // Which engine executable a start takes and which one is running, so the
@@ -197,7 +196,10 @@ export const EngineSettings: React.FC = () => {
       // the default keeps the comparison below honest.
       setOptions({ ...DEFAULTS, ...body.options });
       setSaved({ ...DEFAULTS, ...body.options });
-      setOpenEngineFileInitially(initial => initial ?? Boolean(body.options.engine_bin));
+      if (!engineFileInitialized.current && engineFileDetails.current) {
+        engineFileDetails.current.open = Boolean(body.options.engine_bin);
+        engineFileInitialized.current = true;
+      }
       setRuntime({
         executable: body.executable ?? null,
         executable_source: body.executable_source ?? 'bundled',
@@ -205,8 +207,9 @@ export const EngineSettings: React.FC = () => {
         engine_starting: body.engine_starting === true,
       });
     } catch (reason) {
-      setOpenEngineFileInitially(initial => initial ?? false);
       setError(failureOf('engineOptions', reason));
+    } finally {
+      setEngineOptionsSettled(true);
     }
   }, []);
 
@@ -433,8 +436,8 @@ export const EngineSettings: React.FC = () => {
         </div>
       )}
 
-      <details ref={engineFileDetails} hidden={openEngineFileInitially === null} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-        <summary className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
+      <details ref={engineFileDetails} hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+        <summary onClick={() => { engineFileInitialized.current = true; }} className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
           {options.engine_bin && <span className="ml-1.5 font-mono text-xs font-normal text-pink-600 dark:text-pink-300">· {options.engine_bin.split(/[\\/]/).pop()}</span>}</summary>
         <input
           type="text"
