@@ -79,9 +79,11 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
-  const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string }) | null>(null);
+  const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
   const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
+  const activeSongId = useRef<string | null>(null);
   const songMidiRequest = useRef<AbortController | null>(null);
+  const songMidiRevision = useRef(0);
   const [liveNotes, setLiveNotes] = useState<HeardNote[]>([]);
   const [error, setError] = useState<string | null>(null);
   const [coverError, setCoverError] = useState<Failure | null>(null);
@@ -110,7 +112,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
       if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
       const midi: SongMidi | null = response.status === 404 ? null : await response.json();
       if (request.signal.aborted) return;
-      setSongMidi(midi && { ...midi, songId });
+      setSongMidi(midi && { ...midi, songId, revision: ++songMidiRevision.current });
       setMidiReadError(null);
     } catch (reason) {
       if (request.signal.aborted) return;
@@ -122,10 +124,14 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   }, [songId]);
 
   useEffect(() => {
+    activeSongId.current = songId;
     setMidiReadError(null);
     void loadSongMidi();
-    return () => songMidiRequest.current?.abort();
-  }, [loadSongMidi]);
+    return () => {
+      activeSongId.current = null;
+      songMidiRequest.current?.abort();
+    };
+  }, [songId, loadSongMidi]);
 
   useEffect(() => {
     setCoverError(null);
@@ -188,7 +194,10 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
 
   const remove = async () => {
     const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
-    if (response.ok) setSongMidi(null);
+    if (!response.ok || activeSongId.current !== songId) return;
+    songMidiRequest.current?.abort();
+    setMidiReadError(null);
+    setSongMidi(null);
   };
 
   const makeSongFromNotes = async () => {
@@ -286,7 +295,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               <p className="text-xs text-zinc-500 dark:text-zinc-400">
                 {songMidi.size ? `${tt(`midiSize_${songMidi.size}`)} · ` : ''}{songMidi.instruments.length} {t('midiInstruments')}
               </p>
-              <MidiPlayer key={`done-${songId}-${songMidi.notes.length}`} notes={songMidi.notes} sourceAudioUrl={audioUrl} live={false} />
+              <MidiPlayer key={`done-${songId}-${songMidi.revision}`} notes={songMidi.notes} sourceAudioUrl={audioUrl} live={false} />
               <div className="flex flex-wrap gap-2">
                 <SecondaryButton disabled={readingCover || songMidi.songId !== songId} onClick={() => void makeSongFromNotes()}>
                   <Music size={13} aria-hidden /> {toolResultStrings[language].songFromNotes}
