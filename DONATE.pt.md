@@ -10,7 +10,7 @@ Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apaga
 
 <table>
 <tr><th></th><th>Única</th><th>Mensal</th></tr>
-<tr><td><b>de qualquer país, inclusive da China continental</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/pt-lava.svg" alt="Doar" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/pt-lavasub.svg" alt="Assinar" height="40"></a><br><sub>lava.top</sub></td></tr>
+<tr><td><b>De qualquer país, inclusive da China continental</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/pt-lava.svg" alt="Doar" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/pt-lavasub.svg" alt="Assinar" height="40"></a><br><sub>lava.top</sub></td></tr>
 <tr><td><b>Rússia, Belarus, CEI</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/pt-dalink.svg" alt="Doar" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/pt-boosty.svg" alt="Assinar" height="40"></a><br><sub>Boosty</sub></td></tr>
 </table>
 
