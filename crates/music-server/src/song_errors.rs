@@ -404,7 +404,7 @@ mod tests {
         let (_, registry) = dictionary
             .split_once("\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {")
             .expect("missing BY_LANGUAGE translation registry");
-        let (entries, _) = registry.split_once("};").expect("missing BY_LANGUAGE closing delimiter");
+        let (entries, _) = registry.split_once('}').expect("missing BY_LANGUAGE closing delimiter");
         entries
             .trim()
             .trim_end_matches(',')
@@ -423,9 +423,15 @@ mod tests {
         let (_, table) = dictionary
             .split_once(header.as_str())
             .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
-        let (body, _) = table
-            .split_once("\n};")
+        let tokens = regex::Regex::new(
+            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<close>(?:\n[ \t]*)?\})"#,
+        )
+        .expect("valid table token pattern");
+        let close = tokens
+            .captures_iter(table)
+            .find_map(|captures| captures.name("close"))
             .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
+        let body = &table[..close.start()];
         let body = body.trim_start_matches(|character| character != '\n');
         assert!(
             !body.contains("\nconst "),
@@ -437,7 +443,8 @@ mod tests {
     #[test]
     fn translation_table_bodies_ignore_declaration_line_suffixes() {
         for suffix in ["", " \t", " // {not_a_parameter}", " /* {not_a_parameter} */"] {
-            let dictionary = format!("\nconst EN: ErrorTexts = {{{suffix}\n  lost: 'Lost',\n}};");
+            let source = format!("\nconst EN: ErrorTexts = {{{suffix}\n  lost: 'Lost',\n}};");
+            let dictionary = dictionary_without_comments(&source);
             assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
         }
     }
@@ -447,6 +454,17 @@ mod tests {
         let body = "\n// Translation note\n\t\n  lost: 'Lost',";
         let dictionary = format!("\nconst EN: ErrorTexts = {{{body}\n}};");
         assert_eq!(translation_table_body(&dictionary, "EN"), body);
+    }
+
+    #[test]
+    fn translation_table_closing_brace_needs_no_semicolon_or_fixed_indentation() {
+        for closing in ["\n}", "\n  }  ;", " }"] {
+            let dictionary = format!(
+                "\nconst EN: ErrorTexts = {{\n  lost: 'Lost at {{line}}',{closing}\nconst RU: ErrorTexts = {{\n}};"
+            );
+            let body = translation_table_body(&dictionary, "EN");
+            assert_eq!(body.trim_end(), "\n  lost: 'Lost at {line}',");
+        }
     }
 
     #[test]
@@ -467,7 +485,7 @@ mod tests {
 
     #[test]
     fn translation_table_list_includes_a_newly_registered_locale() {
-        let dictionary = "\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {\n  en: EN,\n  de: DE,\n};";
+        let dictionary = "\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {\n  en: EN,\n  de: DE,\n}";
         assert_eq!(registered_translation_tables(dictionary), vec!["EN", "DE"]);
     }
 
