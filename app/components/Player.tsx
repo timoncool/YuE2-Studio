@@ -1,4 +1,4 @@
-import React, { useMemo, useRef, useState, useEffect } from 'react';
+import React, { useMemo, useRef, useState, useEffect, useLayoutEffect } from 'react';
 import { useKaraokeStatus } from '../services/studioQueries';
 import { TRACK_ARTIST } from '../services/studio';
 import { Song } from '../types';
@@ -12,6 +12,7 @@ import { downloadSongAudio } from '../services/songDownload';
 import { captionSummary } from '../services/examples';
 import { getCurrentLrcIndex, parseLrc } from '../services/lrc-parser';
 import { named } from '../services/accessibleName';
+import { pageZoom, UI_SCALE_EVENT } from '../services/uiScale';
 
 interface PlayerProps {
     currentSong: Song | null;
@@ -37,6 +38,12 @@ interface PlayerProps {
 }
 
 const RATE_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
+
+function canSeekLyrics(audio: HTMLAudioElement | null, songUrl: string | undefined): boolean {
+    if (!songUrl || !audio?.currentSrc || audio.currentSrc !== audio.src) return false;
+    return audio.currentSrc === new URL(songUrl, audio.ownerDocument.baseURI).href
+        && audio.readyState >= 1 && !Number.isNaN(audio.duration) && audio.seekable.length > 0;
+}
 
 /** Unlike the browser's time-stretch playback, this control couples rate and pitch.
  * The library transport applies the same rate with pitch preservation disabled.
@@ -133,11 +140,15 @@ export const Player: React.FC<PlayerProps> = ({
     const { t } = useI18n();
     const progressBarRef = useRef<HTMLDivElement>(null);
     const fullscreenProgressRef = useRef<HTMLDivElement>(null);
+    const fullscreenContentRef = useRef<HTMLDivElement>(null);
+    const lyricsTriggerRef = useRef<HTMLButtonElement>(null);
+    const lyricsListRef = useRef<HTMLUListElement>(null);
     const [isHoveringVolume, setIsHoveringVolume] = useState(false);
     const volumeHideTimer = useRef<ReturnType<typeof setTimeout> | null>(null);
     const [showDropdown, setShowDropdown] = useState(false);
     const [isFullscreen, setIsFullscreen] = useState(false);
     const [lyricsOpen, setLyricsOpen] = useState(false);
+    const [lyricsSeekable, setLyricsSeekable] = useState(false);
 
     const karaokeOn = useKaraokeStatus().data?.enabled === true;
     const lrcContent = currentSong?.lrcContent;
@@ -146,6 +157,38 @@ export const Player: React.FC<PlayerProps> = ({
         [karaokeOn, lrcContent],
     );
     const currentLineIndex = getCurrentLrcIndex(karaokeLines, currentTime);
+    const hasLyrics = karaokeLines.length > 0;
+    const songUrl = currentSong?.audioUrl;
+
+    useLayoutEffect(() => {
+        const audio = audioRef.current;
+        if (!lyricsOpen || !hasLyrics || !audio) return;
+
+        const updateSeekable = () => setLyricsSeekable(canSeekLyrics(audio, songUrl));
+        const events = ['emptied', 'loadedmetadata', 'durationchange', 'progress', 'canplay', 'error'];
+        updateSeekable();
+        events.forEach(event => audio.addEventListener(event, updateSeekable));
+        return () => events.forEach(event => audio.removeEventListener(event, updateSeekable));
+    }, [audioRef, hasLyrics, lyricsOpen, songUrl]);
+
+    useLayoutEffect(() => {
+        const content = fullscreenContentRef.current;
+        const trigger = lyricsTriggerRef.current;
+        const list = lyricsListRef.current;
+        if (!content || !trigger || !list) return;
+
+        const fitLyrics = () => {
+            const spaceAbove = (trigger.getBoundingClientRect().top - content.getBoundingClientRect().top) / pageZoom();
+            list.style.maxHeight = `clamp(0px, calc(${spaceAbove}px - 0.5rem), 35vh)`;
+        };
+        fitLyrics();
+        window.addEventListener('resize', fitLyrics);
+        window.addEventListener(UI_SCALE_EVENT, fitLyrics);
+        return () => {
+            window.removeEventListener('resize', fitLyrics);
+            window.removeEventListener(UI_SCALE_EVENT, fitLyrics);
+        };
+    }, [hasLyrics, isFullscreen, isMobile, lyricsOpen]);
 
     // Close fullscreen on Escape key
     useEffect(() => {
@@ -182,11 +225,25 @@ export const Player: React.FC<PlayerProps> = ({
 
     const progressPercent = duration ? (currentTime / duration) * 100 : 0;
 
-    const lyricsControl = karaokeLines.length > 0 && (
-        <div className="relative">
+    const seekToLyric = (time: number) => {
+        // Recheck the media at activation so App never queues an unscoped lyric seek during a track change.
+        if (canSeekLyrics(audioRef.current, songUrl)) onSeek(time);
+    };
+    const lyricsLabel = t('lyricsSection');
+    const currentLyric = karaokeLines[currentLineIndex]?.text;
+    const lyricsControl = hasLyrics && (
+        <div className="relative" onKeyDown={(event) => {
+            if (event.code === 'Space' || event.key === ' ') event.stopPropagation();
+            if (event.key === 'Escape' && lyricsOpen) {
+                event.stopPropagation();
+                setLyricsOpen(false);
+                lyricsTriggerRef.current?.focus();
+            }
+        }}>
             <button
+                ref={lyricsTriggerRef}
                 type="button"
-                aria-label={t('lyricsSection')}
+                aria-label={currentLyric ? `${currentLyric} — ${lyricsLabel}` : lyricsLabel}
                 aria-expanded={lyricsOpen}
                 onClick={(event) => {
                     event.stopPropagation();
@@ -195,11 +252,12 @@ export const Player: React.FC<PlayerProps> = ({
                 className="flex max-w-full items-center gap-1 rounded-sm text-left text-xs font-medium text-zinc-800 hover:text-pink-600 dark:text-zinc-100 dark:hover:text-pink-400"
             >
                 <Mic2 size={13} className="shrink-0" aria-hidden="true" />
-                <span className="truncate">{karaokeLines[currentLineIndex]?.text || t('lyricsSection')}</span>
+                <span className="truncate">{currentLyric || lyricsLabel}</span>
             </button>
             {lyricsOpen && (
                 <ul
-                    aria-label={t('lyricsSection')}
+                    ref={lyricsListRef}
+                    aria-label={lyricsLabel}
                     className="absolute bottom-full left-0 z-10 mb-2 max-h-[35vh] w-72 max-w-[calc(100vw-6rem)] overflow-y-auto rounded-lg border border-zinc-200 bg-white p-1 text-left text-sm text-zinc-800 shadow-xl dark:border-white/10 dark:bg-zinc-900 dark:text-zinc-100"
                     onClick={(event) => event.stopPropagation()}
                 >
@@ -211,11 +269,11 @@ export const Player: React.FC<PlayerProps> = ({
                                     type="button"
                                     aria-label={line.words ? line.text : undefined}
                                     aria-current={isCurrent ? 'true' : undefined}
-                                    aria-disabled={isCurrent ? true : undefined}
+                                    aria-disabled={isCurrent || !lyricsSeekable || undefined}
                                     onClick={() => {
-                                        if (!isCurrent) onSeek(line.time);
+                                        if (!isCurrent) seekToLyric(line.time);
                                     }}
-                                    className={`w-full rounded-md px-3 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-500 ${line.words ? 'absolute inset-0' : ''} ${isCurrent ? '' : 'cursor-pointer hover:bg-zinc-500/10'}`}
+                                    className={`w-full rounded-md px-3 py-1.5 text-left focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-500 ${line.words ? 'absolute inset-0' : ''} ${!isCurrent && lyricsSeekable ? 'cursor-pointer hover:bg-zinc-500/10' : ''}`}
                                 >
                                     {!line.words && line.text}
                                 </button>
@@ -227,8 +285,9 @@ export const Player: React.FC<PlayerProps> = ({
                                                 {wordIndex > 0 && ' '}
                                                 <button
                                                     type="button"
-                                                    onClick={() => onSeek(word.time)}
-                                                    className="pointer-events-auto cursor-pointer rounded-sm hover:underline focus-visible:outline-pink-500"
+                                                    aria-disabled={!lyricsSeekable || undefined}
+                                                    onClick={() => seekToLyric(word.time)}
+                                                    className={`pointer-events-auto rounded-sm focus-visible:outline-pink-500 ${lyricsSeekable ? 'cursor-pointer hover:underline' : ''}`}
                                                 >
                                                     {word.text}
                                                 </button>
@@ -518,7 +577,7 @@ export const Player: React.FC<PlayerProps> = ({
                 </div>
 
                 {/* Main content area */}
-                <div className="flex-1 flex items-center justify-center px-8 py-4 overflow-hidden" onClick={(e) => e.stopPropagation()}>
+                <div ref={fullscreenContentRef} className="flex-1 flex items-center justify-center px-8 py-4 overflow-hidden" onClick={(e) => e.stopPropagation()}>
                     <div className="flex flex-col lg:flex-row items-center gap-8 lg:gap-16 max-w-5xl w-full">
                         {/* Album Art */}
                         <div className="w-full max-w-[320px] lg:max-w-[400px] aspect-square rounded-lg overflow-hidden shadow-2xl shrink-0">
