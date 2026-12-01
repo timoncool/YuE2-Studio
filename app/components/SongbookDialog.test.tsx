@@ -20,9 +20,10 @@ it('shows transposed jianpu key changes independently of capo and ukulele shapes
     const keyLabels = () => [...sheet.querySelectorAll('.songbook-cell > span')]
       .map(label => label.textContent).filter(value => value?.startsWith('Key'));
     const numbered = sheet.querySelector<HTMLButtonElement>('button[role="switch"][aria-label="Numbered notation (jianpu)"]')!;
+    const caption = [...sheet.querySelectorAll('span')].find(span => span.textContent === 'Numbered notation (jianpu)')!;
     expect(numbered.getAttribute('aria-checked')).toBe('false');
     expect(keyLabels()).toEqual([]);
-    act(() => numbered.click());
+    act(() => caption.click());
     expect(numbered.getAttribute('aria-checked')).toBe('true');
     expect(keyLabels()).toEqual(['Key D']);
     step('Transpose (semitones)', 2);

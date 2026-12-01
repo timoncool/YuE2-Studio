@@ -71,6 +71,23 @@ it('shows audio.cpp on a Music3 card while the song is being generated', () => {
   expect(host.textContent).not.toContain('YuE2');
 });
 
+it.each([false, true])('labels the first song menu group Library (queue offered: %s)', queueOffered => {
+  const queue = queueOffered ? vi.fn() : undefined;
+  act(() => root.render(
+    <SongActionsProvider value={{ queue, addToAlbum: vi.fn() }}>
+      {item(false, false, vi.fn(), { ...song, audioUrl: undefined })}
+    </SongActionsProvider>,
+  ));
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-haspopup="menu"][aria-label="moreActions"]')!.click());
+
+  const firstGroup = host.querySelector('[role="menu"] > [role="group"]')!;
+  expect(firstGroup.getAttribute('aria-label')).toBe('library');
+  const buttons = [...firstGroup.querySelectorAll('button')];
+  expect(buttons.map(button => button.textContent)).toEqual(queueOffered
+    ? ['playNextMenu', 'addToQueueMenu', 'addToPlaylist', 'addToAlbum', 'download']
+    : ['addToPlaylist', 'addToAlbum', 'download']);
+});
+
 it('groups video with Export and karaoke and its failure with Notes', async () => {
   const exportVideo = vi.fn();
   queries.setQueryData(['karaoke-status'], { ready: true });

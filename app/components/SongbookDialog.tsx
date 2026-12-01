@@ -121,7 +121,11 @@ export function SongbookDialog({ abc, title, lyrics, onClose }: {
           {lyrics?.trim() && <div className="grid gap-1"><span className="font-semibold text-zinc-600 dark:text-zinc-300">{text.lyricLanguage}</span>
             <CatalogSegments<Language> label={text.lyricLanguage} value={lyricLanguage} onChange={setLyricLanguage}
               options={[{ value: 'en', label: 'EN' }, { value: 'pt', label: 'PT' }, { value: 'ru', label: 'RU' }, { value: 'zh', label: 'ZH' }, { value: 'ja', label: 'JA' }, { value: 'ko', label: 'KO' }]} /></div>}
-          <div className="flex min-h-9 items-center">
+          <div className="flex min-h-9 cursor-pointer items-center" onClick={event => {
+            if (event.target instanceof Element && !event.target.closest('button')) {
+              setNumbered(value => !value);
+            }
+          }}>
             <Switch checked={numbered} onChange={setNumbered} label={text.numbered} />
           </div>
         </div>

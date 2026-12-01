@@ -259,7 +259,7 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
             onClick={(e) => e.stopPropagation()}
             onContextMenu={(e) => { e.preventDefault(); e.stopPropagation(); }}
         >
-            <div role="group" aria-label={t(actions.queue ? 'playNextMenu' : 'addToPlaylist')}>
+            <div role="group" aria-label={t('library')}>
                 {actions.queue && (
                     <>
                         <MenuItem
