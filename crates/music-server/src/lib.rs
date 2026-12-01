@@ -4955,7 +4955,7 @@ async fn mic_state() -> Json<Value> {
 
 /// A refusal of the microphone: a code the window words in the person's language, and the system's words.
 fn mic_refusal(status: StatusCode, code: &str, detail: impl Into<String>) -> (StatusCode, Json<Value>) {
-    (status, Json(serde_json::json!({ "error": detail.into(), "code": code })))
+    coded_error(status, code, detail)
 }
 
 /// The longest take the microphone records when the window names none, and the most it may name.
@@ -15698,6 +15698,12 @@ fn apply_remote_status(job: &mut MusicJob, remote_status: &str, failure: Option<
 
 fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) {
     (status, Json(ApiError { error }))
+}
+
+
+/// A refusal the window words in the person's language: a stable `code`, and the system's words in `error`.
+pub(crate) fn coded_error(status: StatusCode, code: &str, error: impl Into<String>) -> (StatusCode, Json<Value>) {
+    (status, Json(serde_json::json!({ "error": error.into(), "code": code })))
 }
 
 #[cfg(test)]
