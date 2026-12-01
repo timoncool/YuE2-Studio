@@ -5,6 +5,76 @@ import { describe, expect, it, vi } from 'vitest';
 import { I18nProvider } from '../context/I18nContext';
 import type { Song, YueJob, YueRequest } from '../types';
 import { useGenerations, followsLocalProgress, keepingDeleted, rowsFor, rowTaken, stillWaiting } from './generations';
+import { librarySongsNow, queryClient } from './studioQueries';
+
+it.each([
+  { name: 'a single track handed over early', count: 1, earlyCounts: [1], notices: ['Трек готов'] },
+  { name: 'a single track handed over at completion', count: 1, earlyCounts: [], notices: ['Трек готов'] },
+  { name: 'several tracks handed over across polls', count: 3, earlyCounts: [1, 2], notices: ['Трек готов', '3 треков готовы'] },
+])('announces readiness for $name', async ({ count, earlyCounts, notices }) => {
+  const root = createRoot(document.createElement('div'));
+  const notify = vi.fn();
+  const onFinished = vi.fn();
+  const job: YueJob = {
+    id: 'ready-job', engine_id: 'openrouter', submitted_at: 1, status: 'running', phase: 'running',
+    message: '', style: '', lyrics: '', duration_seconds: 12, generation_settings: { lm_batch_size: count },
+  };
+  const tracks = Array.from({ length: count }, (_, index) => {
+    const id = `track-${index + 1}`;
+    return {
+      id, audio_url: '', song: {
+        id, title: id, caption: '', lyrics: '', created_at: '2026-01-01T00:00:00Z', metadata: { job_id: job.id },
+      },
+    };
+  });
+  let listed = [job];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/v1/music/jobs') return Response.json(listed);
+    if (path === `/v1/music/jobs/${job.id}`) return Response.json({ ...job, status: 'completed', songs: tracks });
+    return Response.json([]);
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const previousLanguage = localStorage.getItem('language');
+  localStorage.setItem('language', 'ru');
+
+  function Editor() {
+    useGenerations({ enabled: true, notify, onFinished });
+    return null;
+  }
+
+  const refetchJobs = () => act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['music', 'jobs'], exact: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+
+  try {
+    await act(async () => root.render(createElement(QueryClientProvider, { client: queryClient },
+      createElement(I18nProvider, { children: createElement(Editor) }))));
+    await refetchJobs();
+    expect(notify).not.toHaveBeenCalled();
+
+    for (const earlyCount of earlyCounts) {
+      const made = tracks.slice(0, earlyCount);
+      listed = [{ ...job, songs: made }];
+      await refetchJobs();
+      expect(librarySongsNow()?.map(song => song.id)).toEqual(made.map(track => track.id).reverse());
+      expect(notify.mock.calls).toEqual([['Трек готов', 'success']]);
+      expect(onFinished).not.toHaveBeenCalled();
+    }
+
+    listed = [];
+    await refetchJobs();
+    await refetchJobs();
+    expect(onFinished).toHaveBeenCalledOnce();
+    expect(notify.mock.calls).toEqual(notices.map(message => [message, 'success']));
+  } finally {
+    act(() => root.unmount());
+    queryClient.clear();
+    if (previousLanguage === null) localStorage.removeItem('language');
+    else localStorage.setItem('language', previousLanguage);
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([
   { accepted: true, engine: 'openrouter', source: { kind: 'openrouter', model: 'test/music' } },

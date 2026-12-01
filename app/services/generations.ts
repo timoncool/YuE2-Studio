@@ -253,9 +253,10 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
   // A job of several songs hands each one over as it is finished: it joins the library, and its playlist, while the
   // rest are still made.
   const takenEarly = useRef(new Set<string>());
+  const announcedEarly = useRef(new Set<string>());
   const takeEarly = useEffectEvent((running: YueJob[]) => {
     for (const job of running) {
-      if (job.status !== 'running') continue;
+      if (job.status !== 'running' || finishedJobs.current.has(job.id)) continue;
       const made = (job.songs ?? []).filter(entry => !takenEarly.current.has(entry.song.id)).map(entry => mapNativeLibrarySong(entry.song));
       if (made.length === 0) continue;
       made.forEach(song => takenEarly.current.add(song.id));
@@ -267,7 +268,10 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
           : list)));
         playlistsChanged();
       }
-      notify(t('trackReady'), 'success');
+      if (!announcedEarly.current.has(job.id)) {
+        announcedEarly.current.add(job.id);
+        notify(t('trackReady'), 'success');
+      }
     }
   });
   useEffect(() => {
@@ -300,6 +304,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
 
   const finish = useEffectEvent((finished: Song, job: YueJob) => {
     finishedJobs.current.add(job.id);
+    const wasAnnounced = announcedEarly.current.delete(job.id);
     // newest first, as the library lists them, so the first takes the row
     let made = (job.songs?.length ? job.songs : job.song ? [job.song] : [])
       .map(entry => mapNativeLibrarySong(entry.song))
@@ -324,7 +329,11 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       playlistsChanged();
     }
     onFinished(finished.id, made);
-    notify(made.length > 1 ? `${made.length} ${t('tracksReady')}` : t('trackReady'), 'success');
+    if (made.length > 1) {
+      notify(`${made.length} ${language === 'ru' ? 'треков готовы' : t('tracksReady')}`, 'success');
+    } else if (!wasAnnounced) {
+      notify(t('trackReady'), 'success');
+    }
   });
 
   const settle = useEffectEvent(async (running: Song) => {
