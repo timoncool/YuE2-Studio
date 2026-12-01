@@ -4067,6 +4067,17 @@ pub async fn handle(headers: HeaderMap, body: axum::body::Bytes) -> Response {
                         Ok((status, text)) if status.is_success() => {
                             announce_change(name);
                             journal_change(name, &args, &before, &text).await;
+                            if name == "openrouter_set_key" && args["api_key"].as_str().is_some_and(|key| !key.trim().is_empty()) {
+                                let defaults = Call { method: Method::POST, path: "/v1/openrouter/defaults".into(), payload: Payload::None };
+                                let problem = match call_route(defaults).await {
+                                    Ok((status, _)) if status.is_success() => None,
+                                    Ok((status, body)) => Some(format!("{status}: {body}")),
+                                    Err(problem) => Some(problem),
+                                };
+                                if let Some(problem) = problem {
+                                    return answer(format!("The OpenRouter key was stored, but model defaults could not be filled: {problem}"), true);
+                                }
+                            }
                             match serde_json::from_str::<Value>(&text) {
                                 Ok(value) => tool_json(id, shape(name, &args, value)),
                                 Err(_) => answer(text, false),

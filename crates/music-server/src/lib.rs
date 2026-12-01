@@ -1948,6 +1948,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/library/songs/{id}/karaoke", post(create_song_karaoke).put(set_song_karaoke).delete(delete_song_karaoke))
         .route("/v1/openrouter/catalog", get(openrouter_catalog))
         .route("/v1/openrouter/catalog/refresh", post(refresh_openrouter_catalog))
+        .route("/v1/openrouter/defaults", post(openrouter_defaults))
         .route("/v1/openrouter/transcriptions", post(create_openrouter_transcription))
         .route("/v1/lyrics/recognise", post(recognise_lyrics).layer(DefaultBodyLimit::max(LYRICS_RECOGNITION_BODY_LIMIT)))
         .route("/v1/openrouter/covers", post(create_openrouter_cover))
@@ -2459,11 +2460,31 @@ fn trashed_song_message(song: &library::Song) -> String {
     format!("\"{}\" is in the library's bin; restore it in Library - Bin to work with it", song.title)
 }
 
-async fn library_media(State(state): State<AppState>, Path(song_id): Path<String>, request: Request) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
-    let song = state.library.get_song(&song_id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
+impl axum::extract::FromRef<AppState> for library::Library {
+    fn from_ref(state: &AppState) -> Self {
+        state.library.clone()
+    }
+}
+
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct LibraryMediaQuery {
+    audio_version: Option<String>,
+}
+
+async fn library_media(
+    State(library): State<library::Library>,
+    Path(song_id): Path<String>,
+    Query(query): Query<LibraryMediaQuery>,
+    request: Request,
+) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
+    let song = library.get_song(&song_id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     // ServeFile opens the handle while preparing the response. Its body is read after this guard drops.
     let _open = tagging::audio_open_guard().await;
-    let path = state.library.media_path_for_song(&song).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song audio is not available in the studio media library".into()))?;
+    let path = match query.audio_version.as_deref() {
+        Some(version) => library.media_path_for_version(&song, version),
+        None => library.media_path_for_song(&song),
+    }.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song audio is not available in the studio media library".into()))?;
     Ok(serve_audio_file(&path, request).await)
 }
 
@@ -6629,30 +6650,27 @@ async fn update_configuration(
     // with a downloaded engine started answering "the local music engine is not
     // configured" after the assistant was pointed at a local model.
     let mut changed = Vec::new();
-    let configuration = {
-        let mut stored = state.configuration.write().await;
-        for selection in update.selections {
-            match stored.selections.iter_mut().find(|existing| existing.capability == selection.capability) {
-                Some(existing) => {
-                    if existing.mode != selection.mode || existing.local_engine != selection.local_engine || existing.cloud_model != selection.cloud_model {
-                        changed.push(selection.capability);
-                    }
-                    *existing = selection;
-                }
-                None => {
+    let mut stored = state.configuration.write().await;
+    for selection in update.selections {
+        match stored.selections.iter_mut().find(|existing| existing.capability == selection.capability) {
+            Some(existing) => {
+                if existing.mode != selection.mode || existing.local_engine != selection.local_engine || existing.cloud_model != selection.cloud_model {
                     changed.push(selection.capability);
-                    stored.selections.push(selection);
                 }
+                *existing = selection;
+            }
+            None => {
+                changed.push(selection.capability);
+                stored.selections.push(selection);
             }
         }
-        stored.clone()
-    };
+    }
 
     // The choice has to reach the code that does the work, or the button is
     // decoration. Speech-to-text is done by the karaoke stack, and the writing
     // assistant has its own provider; both follow this page now.
     // A page saves every role at once, each as it last read it: replaying an unchanged one would undo a choice made elsewhere since.
-    for selection in configuration.selections.iter().filter(|selection| changed.contains(&selection.capability)) {
+    for selection in stored.selections.iter().filter(|selection| changed.contains(&selection.capability)) {
         match selection.capability {
             Capability::SpeechToText => {
                 let mut sync = state.lyrics_sync_config.write().await;
@@ -6700,6 +6718,8 @@ async fn update_configuration(
         }
     }
 
+    let configuration = stored.clone();
+    drop(stored);
     let _ = persist_studio_settings(&state).await;
     Json(configuration)
 }
@@ -7925,7 +7945,69 @@ async fn openrouter_catalog(State(state): State<AppState>) -> Result<Json<Value>
     })))
 }
 
+async fn openrouter_defaults(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    let cached = state.openrouter_catalog.read().await.catalog.clone();
+    let catalog = cached.or_else(load_cached_catalog).ok_or_else(|| {
+        (StatusCode::CONFLICT, Json(serde_json::json!({
+            "code": "openrouter_catalog_missing",
+            "error": "Refresh the OpenRouter catalog before filling model defaults",
+        })))
+    })?;
+    let changed = {
+        // Configuration writes acquire this guard before updating their live provider settings.
+        let mut configuration = state.configuration.write().await;
+        let mut karaoke = state.lyrics_sync_config.write().await;
+        let mut assistant = state.assistant.write().await;
+        fill_openrouter_defaults(&catalog, &mut configuration, &mut karaoke, &mut assistant)
+    };
+    if !changed.is_empty() {
+        persist_studio_settings(&state).await.map_err(|error| {
+            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": error.to_string() })))
+        })?;
+    }
+    Ok(Json(serde_json::json!({ "changed": changed })))
+}
 
+fn fill_openrouter_defaults(
+    catalog: &providers::openrouter::CapabilityCatalog,
+    configuration: &mut StudioConfiguration,
+    karaoke: &mut lyrics_sync::LyricsSyncConfig,
+    assistant: &mut AssistantConfig,
+) -> Vec<Capability> {
+    let mut changed = Vec::new();
+    let empty = |model: &Option<String>| model.as_deref().is_none_or(|value| value.trim().is_empty());
+    let suggested = |capability| providers::openrouter::suggested_model(catalog, capability);
+
+    if karaoke.provider == lyrics_sync::AsrProvider::OpenRouter && empty(&karaoke.openrouter_model) {
+        if let Some(model) = suggested(Capability::SpeechToText) {
+            karaoke.openrouter_model = Some(model);
+            changed.push(Capability::SpeechToText);
+        }
+    }
+    if assistant.provider == AssistantProvider::OpenRouter && empty(&assistant.openrouter_model) {
+        let selection = configuration.selections.iter_mut()
+            .find(|selection| selection.capability == Capability::PromptEnhancement);
+        if selection.as_ref().is_none_or(|selection| empty(&selection.cloud_model)) {
+            if let Some(model) = suggested(Capability::PromptEnhancement) {
+                if let Some(selection) = selection.filter(|selection| selection.mode == ExecutionMode::OpenRouter) {
+                    selection.cloud_model = Some(model.clone());
+                }
+                assistant.openrouter_model = Some(model);
+                changed.push(Capability::PromptEnhancement);
+            }
+        }
+    }
+    if let Some(cover) = configuration.selections.iter_mut()
+        .find(|selection| selection.capability == Capability::CoverArt)
+        .filter(|selection| selection.mode == ExecutionMode::OpenRouter && empty(&selection.cloud_model))
+    {
+        if let Some(model) = suggested(Capability::CoverArt) {
+            cover.cloud_model = Some(model);
+            changed.push(Capability::CoverArt);
+        }
+    }
+    changed
+}
 
 /// Where the provider catalog is kept between runs.
 fn openrouter_catalog_path() -> Option<PathBuf> {
@@ -9416,8 +9498,10 @@ async fn update_assistant_settings(
     State(state): State<AppState>,
     Json(incoming): Json<AssistantSettingsRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let mut configuration = state.configuration.write().await;
+    let mut assistant = state.assistant.write().await;
     let request = {
-        let current = state.assistant.read().await.clone();
+        let current = assistant.clone();
         AssistantConfig {
             provider: incoming.provider.unwrap_or(current.provider),
             local_base_url: incoming.local_base_url.unwrap_or(current.local_base_url),
@@ -9446,19 +9530,18 @@ async fn update_assistant_settings(
             return Err(api_error(StatusCode::BAD_REQUEST, "the assistant URL must be http or https".into()));
         }
     }
-    *state.assistant.write().await = request.clone();
+    *assistant = request.clone();
     // The providers page stores its own copy of this choice and replays it on every save of any role.
-    {
-        let mut configuration = state.configuration.write().await;
-        if let Some(selection) = configuration.selections.iter_mut().find(|selection| selection.capability == Capability::PromptEnhancement) {
-            if request.provider == AssistantProvider::OpenRouter {
-                selection.mode = ExecutionMode::OpenRouter;
-                selection.cloud_model = request.openrouter_model.clone();
-            } else if request.provider != AssistantProvider::None {
-                selection.mode = ExecutionMode::Local;
-            }
+    if let Some(selection) = configuration.selections.iter_mut().find(|selection| selection.capability == Capability::PromptEnhancement) {
+        if request.provider == AssistantProvider::OpenRouter {
+            selection.mode = ExecutionMode::OpenRouter;
+            selection.cloud_model = request.openrouter_model.clone();
+        } else if request.provider != AssistantProvider::None {
+            selection.mode = ExecutionMode::Local;
         }
     }
+    drop(assistant);
+    drop(configuration);
     let _ = persist_studio_settings(&state).await;
     Ok(Json(serde_json::json!({ "available": request.available(), "provider": request.provider })))
 }
@@ -15620,6 +15703,95 @@ fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn library_media_keeps_serving_the_requested_take_after_switching() {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let original = media.join("original.wav");
+        fs::write(&original, b"original").unwrap();
+        fs::write(media.join("a.wav"), b"take A").unwrap();
+        fs::write(media.join("b.wav"), b"take B").unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media).unwrap();
+        let song = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Take", "engine_id": "test", "audio_path": original,
+            "metadata": {
+                "original_audio_path": original,
+                "audio_versions": [{ "id": "a", "file": "a.wav" }, { "id": "b", "file": "b.wav" }],
+            },
+        })).unwrap()).unwrap();
+        library.select_song_version(&song.id, "a").unwrap().unwrap();
+        let app = Router::new().route("/v1/library/media/{song_id}", get(library_media)).with_state(library.clone());
+        let url = format!("/v1/library/media/{}", song.id);
+        let take_a = format!("{url}?audioVersion=a");
+        let request = |uri: &str, range: Option<&str>| {
+            let mut builder = axum::http::Request::builder().uri(uri);
+            if let Some(range) = range {
+                builder = builder.header(header::RANGE, range);
+            }
+            app.clone().oneshot(builder.body(Body::empty()).unwrap())
+        };
+        assert_eq!(request(&take_a, None).await.unwrap().status(), StatusCode::OK);
+        library.select_song_version(&song.id, "b").unwrap().unwrap();
+
+        for (uri, range, status, bytes) in [
+            (take_a, None, StatusCode::OK, &b"take A"[..]),
+            (format!("{url}?audioVersion=a"), Some("bytes=2-5"), StatusCode::PARTIAL_CONTENT, &b"ke A"[..]),
+            (format!("{url}?audioVersion=original"), None, StatusCode::OK, &b"original"[..]),
+            (url.clone(), None, StatusCode::OK, &b"take B"[..]),
+        ] {
+            let response = request(&uri, range).await.unwrap();
+            assert_eq!(response.status(), status);
+            if range.is_some() {
+                assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 2-5/6");
+            }
+            assert_eq!(axum::body::to_bytes(response.into_body(), 512).await.unwrap().as_ref(), bytes);
+        }
+        let missing = request(&format!("{url}?audioVersion=unknown"), None).await.unwrap();
+        assert_eq!(missing.status(), StatusCode::NOT_FOUND);
+        let body = axum::body::to_bytes(missing.into_body(), 512).await.unwrap();
+        assert!(serde_json::from_slice::<Value>(&body).unwrap()["error"].is_string());
+    }
+
+    #[test]
+    fn openrouter_defaults_only_fill_empty_models_for_active_cloud_providers() {
+        use serde_json::json;
+        let catalog = serde_json::from_value(json!({ "models": [
+            { "id": "catalog/asr", "name": "ASR", "capabilities": ["speech_to_text"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+            { "id": "catalog/assistant", "name": "Assistant", "capabilities": ["prompt_enhancement"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+            { "id": "catalog/cover", "name": "Cover", "capabilities": ["cover_art"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+        ] })).unwrap();
+        let mut configuration = StudioConfiguration::default();
+        let mut karaoke = lyrics_sync::LyricsSyncConfig {
+            provider: lyrics_sync::AsrProvider::OpenRouter,
+            openrouter_model: Some("user/asr".into()),
+            ..Default::default()
+        };
+        let mut assistant = AssistantConfig { provider: AssistantProvider::Agent, ..Default::default() };
+
+        let changed = fill_openrouter_defaults(&catalog, &mut configuration, &mut karaoke, &mut assistant);
+        assert_eq!(changed, [Capability::CoverArt]);
+        assert_eq!(karaoke.openrouter_model.as_deref(), Some("user/asr"));
+        assert_eq!(assistant.provider, AssistantProvider::Agent);
+        assert_eq!(assistant.openrouter_model, None);
+        let cover = configuration.selections.iter_mut().find(|selection| selection.capability == Capability::CoverArt).unwrap();
+        assert_eq!(cover.cloud_model.as_deref(), Some("catalog/cover"));
+        cover.mode = ExecutionMode::Local;
+        cover.cloud_model = None;
+        assistant.provider = AssistantProvider::OpenRouter;
+        karaoke.openrouter_model = Some("  ".into());
+
+        let changed = fill_openrouter_defaults(&catalog, &mut configuration, &mut karaoke, &mut assistant);
+        assert_eq!(changed, [Capability::SpeechToText, Capability::PromptEnhancement]);
+        assert_eq!(karaoke.openrouter_model.as_deref(), Some("catalog/asr"));
+        assert_eq!(assistant.openrouter_model.as_deref(), Some("catalog/assistant"));
+        assert!(configuration.selections.iter().find(|selection| selection.capability == Capability::CoverArt).unwrap().cloud_model.is_none());
+        assert!(fill_openrouter_defaults(&catalog, &mut configuration, &mut karaoke, &mut assistant).is_empty());
+    }
 
     #[test]
     fn cover_lyrics_use_the_library_vocal_stem_when_it_exists() {

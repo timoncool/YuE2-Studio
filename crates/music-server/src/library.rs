@@ -443,6 +443,26 @@ impl Library {
   by_name.starts_with(&root).then_some(by_name)
  }
  pub fn media_path_for_song(&self,song:&Song)->Option<PathBuf>{self.resolve_media(song.audio_path.as_ref()?)}
+
+ pub fn media_path_for_version(&self, song: &Song, version: &str) -> Option<PathBuf> {
+  if version != "original" {
+   let file = self.media_file(Self::audio_version_file(song, version)?)?;
+   return self.resolve_media(file.to_str()?);
+  }
+  match song.metadata.get("original_audio_path").and_then(serde_json::Value::as_str) {
+   Some(original) => self.resolve_media(original),
+   // An unprocessed song stores its original only in audio_path.
+   None if song.metadata.get("active_version").and_then(serde_json::Value::as_str)
+    .is_none_or(|active| active == "original") => self.media_path_for_song(song),
+   None => None,
+  }
+ }
+
+ fn audio_version_file<'a>(song: &'a Song, version: &str) -> Option<&'a str> {
+  song.metadata.get("audio_versions")?.as_array()?.iter()
+   .find(|take| take.get("id").and_then(serde_json::Value::as_str) == Some(version))?
+   .get("file")?.as_str()
+ }
  /// Another library row, including one in the bin, may play this same file.
  /// Portable libraries also resolve obsolete stored paths by their filename.
  pub fn audio_has_other_owner(&self, song_id: &str, path: &Path) -> Result<bool> {
@@ -521,8 +541,8 @@ impl Library {
    let original=original.context("this track has no other version")?;
    self.resolve_media(&original).context("the original's file is missing")?.to_string_lossy().into_owned()
   }else{
-   let file=song.metadata.get("audio_versions").and_then(|v|v.as_array()).and_then(|list|list.iter().find(|v|v.get("id").and_then(|x|x.as_str())==Some(version))).and_then(|v|v.get("file")).and_then(|v|v.as_str()).map(str::to_owned).context("no such version")?;
-   self.media_file(&file).context("the version's file is missing")?.to_string_lossy().into_owned()
+   let file = Self::audio_version_file(&song, version).context("no such version")?;
+   self.media_file(file).context("the version's file is missing")?.to_string_lossy().into_owned()
   };
   if let Some(fields)=song.metadata.as_object_mut(){fields.insert("active_version".into(),serde_json::Value::String(version.to_owned()));}
   song.audio_path=Some(audio);

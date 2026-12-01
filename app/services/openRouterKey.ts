@@ -27,14 +27,16 @@ export interface OpenRouterSettings {
   environment_variable: string;
 }
 
-export async function loadOpenRouterCatalog(refresh: boolean) {
-  if (refresh) {
-    const response = await fetch('/v1/openrouter/catalog/refresh', { method: 'POST' });
-    if (!response.ok) {
-      const body = await response.json();
-      throw new Error(body?.error || `OpenRouter catalog request failed (${response.status})`);
-    }
+async function refreshOpenRouterCatalog() {
+  const response = await fetch('/v1/openrouter/catalog/refresh', { method: 'POST' });
+  if (!response.ok) {
+    const body = await response.json();
+    throw new Error(body?.error || `OpenRouter catalog request failed (${response.status})`);
   }
+}
+
+export async function loadOpenRouterCatalog(refresh: boolean) {
+  if (refresh) await refreshOpenRouterCatalog();
   const catalog = await readJson<OpenRouterCatalog>('/v1/openrouter/catalog');
   if (!Array.isArray(catalog.models) || !catalog.suggested || !('cover_art' in catalog.suggested)) {
     throw new Error('Invalid OpenRouter catalog');
@@ -67,63 +69,22 @@ async function readProviderState<T>(url: string): Promise<T> {
   return await response.json() as T;
 }
 
-async function needsStatusModel(url: string) {
-  const status = await readProviderState<{ provider: string; openrouter_model?: string | null }>(url);
-  if (typeof status.provider !== 'string') throw new Error(`Invalid provider status from ${url}`);
-  return status.provider === 'open_router' && !status.openrouter_model?.trim();
-}
-
 export async function initializeCloudModels(refresh: boolean, onError: ReportFailure) {
   let changed = false;
+  let operation: FailureKey = 'openRouterCatalog';
   try {
-    let suggested: OpenRouterCatalog['suggested'];
-    try {
-      ({ suggested } = await loadOpenRouterCatalog(refresh));
-    } catch (reason) {
-      onError('openRouterCatalog', reason);
-      return;
+    if (refresh) await refreshOpenRouterCatalog();
+    operation = 'settingsSave';
+    const response = await fetch('/v1/openrouter/defaults', { method: 'POST' });
+    const body = await response.json();
+    if (!response.ok) {
+      if (body?.code === 'openrouter_catalog_missing') operation = 'openRouterCatalog';
+      throw new Error(body?.error || `Saving model defaults failed (${response.status})`);
     }
-    // Only the status routes own the live provider for karaoke and the assistant.
-    const statusRoutes = [
-      { url: '/v1/karaoke/status', model: suggested.speech_to_text },
-      { url: '/v1/assistant/status', model: suggested.prompt_enhancement },
-    ];
-    for (const { url, model } of statusRoutes) {
-      if (!model) continue;
-      let operation: FailureKey = 'settingsRead';
-      try {
-        if (!await needsStatusModel(url)) continue;
-        // Recheck the candidate: a user can change the provider or pick a model while the first read is in flight.
-        if (!await needsStatusModel(url)) continue;
-
-        operation = 'settingsSave';
-        const response = await fetch(url, {
-          method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ openrouter_model: model }),
-        });
-        if (!response.ok) throw new Error(`Saving the model at ${url} failed (${response.status})`);
-        changed = true;
-      } catch (reason) {
-        onError(operation, reason);
-      }
-    }
-
-    if (suggested.cover_art) {
-      let operation: FailureKey = 'settingsRead';
-      try {
-        const candidate = await readCoverSelection();
-        if (candidate.mode !== 'open_router' || candidate.cloud_model?.trim()) return;
-        const cover = await readCoverSelection();
-        if (cover.mode !== 'open_router' || cover.cloud_model?.trim()) return;
-
-        operation = 'settingsSave';
-        await saveProviderSelection({ ...cover, cloud_model: suggested.cover_art });
-        changed = true;
-      } catch (reason) {
-        onError(operation, reason);
-      }
-    }
+    if (!Array.isArray(body?.changed)) throw new Error('Invalid model defaults response');
+    changed = body.changed.length > 0;
+  } catch (reason) {
+    onError(operation, reason);
   } finally {
     if (refresh || changed) window.dispatchEvent(new Event('yue:settings-changed'));
   }
