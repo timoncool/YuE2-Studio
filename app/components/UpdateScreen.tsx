@@ -63,7 +63,8 @@ export const UpdatePlanView: React.FC<{
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
-  const [error, setError] = useState<Failure | null>(null);
+  const [planError, setPlanError] = useState<Failure | null>(null);
+  const [actionError, setActionError] = useState<Failure | null>(null);
   const [starting, setStarting] = useState(false);
   const [reloading, setReloading] = useState(false);
   const windowConnection = connection === 'window';
@@ -84,13 +85,13 @@ export const UpdatePlanView: React.FC<{
       if (generation === readGeneration.current) accept(next);
     }, problem => {
       if (generation === readGeneration.current && (!windowConnection || !(problem instanceof TypeError))) {
-        setError(failureOf('updatePlan', problem));
+        setPlanError(failureOf('updatePlan', problem));
       }
     });
   }, [windowConnection]);
   const load = useCallback((fresh = false) => read(next => {
     setState(next);
-    setError(null);
+    setPlanError(null);
   }, fresh), [read]);
   useImperativeHandle(ref, () => ({
     reload: async () => {
@@ -100,8 +101,8 @@ export const UpdatePlanView: React.FC<{
   }), [load]);
   useEffect(() => { if (!windowConnection) void load(); }, [load, windowConnection]);
   useEffect(() => {
-    if (windowConnection && !plan && !error) return poll(load, 5_000);
-  }, [load, windowConnection, plan, error]);
+    if (windowConnection && !plan && !planError) return poll(load, 5_000);
+  }, [load, windowConnection, plan, planError]);
 
   const running = state?.job?.status === 'running';
   // a parent that renders every second hands a new onDone each time; the poll must not restart with it
@@ -117,7 +118,8 @@ export const UpdatePlanView: React.FC<{
 
   const apply = () => {
     if (pendingApply.current) return;
-    setError(null);
+    setPlanError(null);
+    setActionError(null);
     setStarting(true);
     pendingApply.current = fetch('/setup/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
       .then(answer)
@@ -127,7 +129,7 @@ export const UpdatePlanView: React.FC<{
         if (next.job?.status === 'done') onDone?.();
       })
       .catch(problem => {
-        if (!windowConnection || !(problem instanceof TypeError)) setError(failureOf('appUpdate', problem));
+        if (!windowConnection || !(problem instanceof TypeError)) setActionError(failureOf('appUpdate', problem));
       })
       .finally(() => {
         pendingApply.current = null;
@@ -136,8 +138,8 @@ export const UpdatePlanView: React.FC<{
   };
   const later = () => {
     void fetch('/setup/update/seen', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setError(failureOf('updateLater', body?.error ?? `HTTP ${response.status}`)))))
-      .catch((problem: unknown) => setError(failureOf('updateLater', problem)));
+      .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setActionError(failureOf('updateLater', body?.error ?? `HTTP ${response.status}`)))))
+      .catch((problem: unknown) => setActionError(failureOf('updateLater', problem)));
   };
 
   const job = state?.job ?? null;
@@ -180,11 +182,12 @@ export const UpdatePlanView: React.FC<{
 
   return (
     <div className="space-y-3">
-      {error && (
+      {actionError && <FailureNote compact={windowConnection} failure={actionError} onClose={() => setActionError(null)} />}
+      {planError && (
         <FailureNote
           compact={windowConnection}
-          failure={error}
-          onClose={plan ? () => setError(null) : undefined}
+          failure={planError}
+          onClose={plan ? () => setPlanError(null) : undefined}
           action={!plan ? { label: errorNoteStrings[language].retry, disabled: reloading, run: () => { setReloading(true); void load().finally(() => setReloading(false)); } } : undefined}
         />
       )}
@@ -202,7 +205,7 @@ export const UpdatePlanView: React.FC<{
       {state?.restart_to_apply && (
         <Notice text={t('updateRestartToApply')} />
       )}
-      {!plan && !error && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
+      {!plan && !planError && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
       {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, row.name, version(row.from, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}
       {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}

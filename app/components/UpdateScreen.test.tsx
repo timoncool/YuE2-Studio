@@ -78,12 +78,12 @@ describe('UpdatePlanView', () => {
     expect(host.textContent).not.toContain('Old engine');
   });
 
-  it('loads the catalogue plan after Apply settles even when Apply reports done', async () => {
+  it.each([false, true])('loads the catalogue plan after Apply settles and preserves its error (Apply failed: %s)', async (applyFailed) => {
     const appliedPlan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
     const initialPlan = { ...appliedPlan, freed: 1,
       retired: [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] };
     const decoder = { id: 'decoder', part: 'engine', ids: ['decoder'], name: 'Decoder', from: null, to: '1', bytes: 1, download: 1, reason_code: '', reason: '' };
-    const job = { status: 'done', error: null, updated: [], added: [] };
+    const job = applyFailed ? null : { status: 'done', error: null, updated: [], added: [] };
     let finishApply!: (response: Response) => void;
     const pendingApply = new Promise<Response>(resolve => { finishApply = resolve; });
     let catalogueRefreshed = false;
@@ -106,12 +106,23 @@ describe('UpdatePlanView', () => {
     const planReads = () => request.mock.calls.filter(([url]) => url === '/setup/update');
     expect(planReads()).toHaveLength(1);
     await act(async () => {
-      finishApply(Response.json({ plan: appliedPlan, job }));
+      finishApply(applyFailed
+        ? Response.json({ error: 'Apply refused' }, { status: 500 })
+        : Response.json({ plan: appliedPlan, job }));
       await reload;
     });
     expect(planReads()).toHaveLength(2);
     expect(host.textContent).toContain('Decoder');
     expect(host.textContent).not.toContain('Old engine');
+    const note = host.querySelector('[role="alert"]');
+    if (applyFailed) {
+      expect(note).not.toBeNull();
+      expect(note?.textContent).toContain('Could not install the update');
+      await act(async () => [...note!.querySelectorAll('button')].find(button => button.textContent === 'Details')!.click());
+      expect(note?.textContent).toContain('Apply refused');
+    } else {
+      expect(note).toBeNull();
+    }
   });
 
   it('marks finished rows done and waiting rows queued while the update runs', async () => {

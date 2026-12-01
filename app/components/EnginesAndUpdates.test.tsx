@@ -166,19 +166,23 @@ it.each([
   }
 });
 
-it('replaces a manual rejection when a later catalogue status read reports recovery', async () => {
+it('keeps a manual rejection through a failed catalogue status read and clears it on recovery', async () => {
   let rejected = false;
   let recovered = false;
+  let statusUnavailable = false;
   vi.stubGlobal('fetch', async (url: string) => {
     if (url === '/v1/components/refresh') {
       rejected = true;
       return Response.json({ error: 'signature rejected' }, { status: 502 });
     }
-    if (url === '/v1/components') return Response.json({
-      sequence: recovered ? 13 : 12, published: '2026-11-23', source: recovered ? 'downloaded' : 'built-in',
-      refresh_problem: rejected && !recovered ? 'rejected' : null,
-      refresh_error: rejected && !recovered ? 'signature rejected' : null,
-    });
+    if (url === '/v1/components') {
+      if (statusUnavailable) throw new TypeError('Failed to fetch');
+      return Response.json({
+        sequence: recovered ? 13 : 12, published: '2026-11-23', source: recovered ? 'downloaded' : 'built-in',
+        refresh_problem: rejected && !recovered ? 'rejected' : null,
+        refresh_error: rejected && !recovered ? 'signature rejected' : null,
+      });
+    }
     return Response.json({});
   });
   const host = document.createElement('div');
@@ -192,6 +196,18 @@ it('replaces a manual rejection when a later catalogue status read reports recov
     expect(host.textContent).toContain(engineCardText.en.catalogueRejected);
     expect(host.textContent).toContain('signature rejected');
 
+    statusUnavailable = true;
+    await act(async () => {
+      await client.refetchQueries({ queryKey: ['engine-page'] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    const warning = host.querySelector('[role="status"]');
+    expect(warning).not.toBeNull();
+    expect(warning?.textContent).toContain(engineCardText.en.catalogueRejected);
+    expect(warning?.textContent).toContain('signature rejected');
+    expect(warning?.querySelector('button')?.textContent).toBe('Try again');
+
+    statusUnavailable = false;
     recovered = true;
     await act(async () => {
       await client.refetchQueries({ queryKey: ['engine-page'] });

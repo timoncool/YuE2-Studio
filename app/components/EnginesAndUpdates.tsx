@@ -186,7 +186,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const catalogue = useQuery({
     queryKey: ['engine-page'],
     enabled: !offline,
-    queryFn: async ({ signal }) => {
+    queryFn: async ({ client, queryKey, signal }) => {
       const reads = await Promise.allSettled([
         read<PairStatus>('/v1/music/pair', signal),
         read<{ executable?: string | null; executable_source?: string; in_effect?: { backend?: string } }>('/engine/options', signal),
@@ -201,8 +201,10 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
       if (local.status === 'rejected' && reads.every(result => result.status === 'rejected' && result.reason instanceof TypeError)) {
         throw local.reason;
       }
-      // Even an unchanged catalogue response can supersede a manual outcome.
-      return { pair, local, rvc, profiles: [aceProfile, minimaxProfile], ace, minimax, components: { ...components, readId: Symbol() } };
+      const componentsReadId = components.status === 'fulfilled'
+        ? Symbol()
+        : client.getQueryData<{ componentsReadId: symbol | undefined }>(queryKey)?.componentsReadId;
+      return { pair, local, rvc, profiles: [aceProfile, minimaxProfile], ace, minimax, components, componentsReadId };
     },
     staleTime: 0,
   });
@@ -263,7 +265,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
     } else {
       outcome = 'unreachable';
     }
-    setRefreshOutcome({ readId: result.data?.components.readId, outcome });
+    setRefreshOutcome({ readId: result.data?.componentsReadId, outcome });
     setRefreshingCatalogue(false);
   }
   const hasUnsupported = rvc?.supported === false
@@ -281,7 +283,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
   const inUse = <CatalogBadge>{text.inUse}</CatalogBadge>;
   const activePair = value(data?.pair)?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
-  const manualOutcome = refreshOutcome?.readId === data?.components.readId ? refreshOutcome?.outcome : undefined;
+  const manualOutcome = refreshOutcome?.readId === data?.componentsReadId ? refreshOutcome?.outcome : undefined;
   const refreshUnreachable = manualOutcome === 'unreachable';
   const catalogueProblem = refreshUnreachable ? 'unreachable' : manualOutcome ? manualOutcome.problem : components?.refresh_problem;
   const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
