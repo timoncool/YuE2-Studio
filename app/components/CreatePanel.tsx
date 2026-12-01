@@ -420,12 +420,21 @@ const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode 
 );
 
 /** A block of the form; with `fold` its title folds and opens it, and the choice is kept across restarts. */
-const Card: React.FC<{ title: string; icon?: React.ReactNode; actions?: React.ReactNode; fold?: string; foldedByDefault?: boolean; children: React.ReactNode }> = ({ title, icon, actions, fold, foldedByDefault, children }) => {
+const Card: React.FC<{
+  title: string;
+  icon?: React.ReactNode;
+  actions?: React.ReactNode;
+  fold?: string;
+  foldedByDefault?: boolean;
+  foldState?: [boolean, React.Dispatch<React.SetStateAction<boolean>>];
+  children: React.ReactNode;
+}> = ({ title, icon, actions, fold, foldedByDefault, foldState, children }) => {
   // a card folded by default is kept open by an "!id" entry in the same list, any other card is kept folded by its id
   const keptState = () => (fold ? (foldedByDefault ? !keptFolded().includes(`!${fold}`) : keptFolded().includes(fold)) : false);
-  const [folded, setFolded] = useState(keptState);
+  const localFoldState = useState(keptState);
+  const [folded, setFolded] = foldState ?? localFoldState;
   // React keeps a block's state when the simple mode's block in the same place turns into a studio one
-  useEffect(() => setFolded(keptState()), [fold, foldedByDefault]);
+  useEffect(() => setFolded(keptState()), [fold, foldedByDefault, setFolded]);
   useEffect(() => {
     if (!fold) return;
     const open = (event: Event) => { if ((event as CustomEvent<string>).detail === fold) setFolded(false); };
@@ -2930,10 +2939,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const scoreEngineAction = enginePaused
     ? { label: engineControl.resume, run: () => void changeEnginePause(), disabled: engineAction }
     : onOpenEngines ? { label: enginePageStrings[language][0], run: () => onOpenEngines(musicEngine) } : undefined;
+  const scoreFoldState = useState(() => keptFolded().includes('score'));
+  const melodySourceVisible = !scoreFoldState[0] && !scoreDisabled && !compositionLocked && Boolean(melodySource);
+  const scoreShowsCatalogueAlert = melodySourceVisible && !transcriberReady && !installingRecogniser;
+  const catalogueAlert = modelCatalogueProblem && <ErrorNote compact
+    text={modelCatalogueProblem.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : failureStrings[language].modelList}
+    detail={modelCatalogueProblem.kind === 'request' ? modelCatalogueProblem.detail : undefined}
+    action={{ label: createText.retry, run: retryModelCatalogue }} />;
   const scoreCard = (
     <Card
       title={tt('scoreCardTitle')}
       fold="score"
+      foldState={scoreFoldState}
       icon={<FileMusic size={13} />}
       actions={<>
         <input ref={scoreFile} type="file" accept=".abc,text/plain" className="hidden"
@@ -3118,7 +3135,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             {hasScore && continueUnavailable && <div className="mt-2">
               <Notice text={tt('scoreContinueLocalOnly')} action={{ label: tt('scoreChooseYue'), run: () => chooseRoute('local') }} />
             </div>}
-            {melodySource && !compositionLocked && <div className="mt-2 space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
+            {melodySourceVisible && <div className="mt-2 space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
               <div className="flex items-center justify-between gap-2">
                 <p className="text-xs font-semibold">{scoreAudioLabel}</p>
                 <SecondaryButton aria-label={tt('scoreClose')} onClick={closeMelodySource} disabled={melodyReading}>
@@ -3136,12 +3153,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               ) : recogniserSet && !recogniserInstalled ? (
                 <Notice text={tt('scoreRecogniserNeeded').replace('{size}', formatSize(recogniserSet.bytes, language))}
                   action={{ label: t('download'), run: () => void downloadRecogniser(), disabled: setup?.active?.status === 'downloading' }} />
-              ) : modelCatalogueProblem || (modelCatalogue && setup && !recogniserSet) ? (
-                <ErrorNote compact
-                  text={modelCatalogueProblem?.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : tt('scoreRecogniserInstallFailed')}
-                  detail={modelCatalogueProblem?.kind === 'request' ? modelCatalogueProblem.detail : modelCatalogueProblem ? undefined : unavailableHint}
-                  action={modelCatalogueProblem ? { label: createText.retry, run: retryModelCatalogue } : scoreEngineAction} />
-              ) : <Notice tone="info" text={recogniserInstalled ? unavailableHint : t('modelLoading')} action={scoreEngineAction} />)}
+              ) : catalogueAlert ?? (modelCatalogue && setup && !recogniserSet ? (
+                <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={unavailableHint} action={scoreEngineAction} />
+              ) : <Notice tone="info" text={recogniserInstalled ? unavailableHint : t('modelLoading')} action={scoreEngineAction} />))}
               {!installingRecogniser && downloadJob?.status === 'failed' &&
                 <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={downloadJob.error || undefined} />}
               {downloadJob?.status === 'cancelled' && <Notice tone="info" text={tt('scoreRecogniserCancelled')} />}
@@ -4210,10 +4224,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {recommendedLabel}
               {recommendedPrecision && recommendedPrecision !== recommendedBackbone.id && ` · ${recommendedPrecision}`}
             </p>
-            {modelCatalogueProblem && <ErrorNote compact
-              text={modelCatalogueProblem.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : failureStrings[language].modelList}
-              detail={modelCatalogueProblem.kind === 'request' ? modelCatalogueProblem.detail : undefined}
-              action={{ label: createText.retry, run: retryModelCatalogue }} />}
+            {!scoreShowsCatalogueAlert && catalogueAlert}
           </>}
           </>}
           {!instrumental && <Card title={rvcText.after} icon={<Mic size={13} />} fold="rvc-after" foldedByDefault={!rvcTake}
