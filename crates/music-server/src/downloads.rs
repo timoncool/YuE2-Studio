@@ -632,11 +632,15 @@ impl Downloader {
             return;
         }
         let mut queue = self.queue.lock().expect("download queue poisoned");
+        let matches_error = |previous: &str| {
+            error == previous || error.strip_suffix(previous).is_some_and(|context| context.ends_with(": "))
+        };
         let previous = queue.finished.get(scope).filter(|finished| {
-            finished.progress.manual_archive.as_ref().is_none_or(|archive| {
-                error == archive.transfer_error || error.strip_suffix(archive.transfer_error.as_str())
-                    .is_some_and(|context| context.ends_with(": "))
-            })
+            let Some(previous_error) = finished.progress.error.as_deref() else {
+                return false;
+            };
+            matches_error(previous_error) || finished.progress.manual_archive.as_ref()
+                .is_some_and(|archive| matches_error(&archive.transfer_error))
         });
         let (request_id, mut failed) = match previous {
             Some(previous) => (previous.request_id, previous.progress.clone()),
@@ -2267,7 +2271,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn a_contextualized_listen_cancellation_does_not_hide_a_queued_retry() {
+    async fn downloads_fail_annotating_a_cancelled_request_lets_a_newer_retry_replace_it() {
         let temp = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(temp.path().to_owned());
         let runtime = Box::leak(Box::new(Asset {
@@ -2298,6 +2302,39 @@ mod tests {
         assert!(finished.done);
         assert_eq!(finished.asset_id, runtime.id);
         assert_eq!(finished.error, None);
+    }
+
+    #[tokio::test]
+    async fn downloads_fail_after_a_successful_install_is_not_erased_by_an_older_queued_request() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let older_model = Box::leak(Box::new(Asset {
+            id: "roformer-cpu", relative_path: "roformer-cpu.bin", ..asset()
+        }));
+        let assets: [&'static Asset; 1] = [older_model];
+        {
+            let mut queue = downloader.queue.lock().expect("download queue poisoned");
+            let request_id = queue.next_request_id();
+            queue.publish_result(request_id, DownloadProgress {
+                asset_id: "roformer-gpu".into(), scope: Some("separation".into()), downloaded_bytes: 64,
+                total_bytes: 64, done: true, error: None, manual_archive: None,
+            });
+        }
+        let mut training = downloader.enqueue("training", Vec::new());
+        assert!(training.try_start(&downloader.cancel).unwrap());
+        let mut older = std::pin::pin!(downloader.install_all("separation", &assets));
+        assert!(futures_util::poll!(&mut older).is_pending());
+
+        let error = "BSRoformer.cpp has no cuBLAS beside it: x";
+        downloader.fail("separation", error.into()).await;
+
+        fs::write(downloader.path_of(older_model), b"installed").unwrap();
+        drop(training);
+        older.await.unwrap();
+
+        let finished = downloader.active_for("separation").await.unwrap();
+        assert!(finished.done);
+        assert_eq!(finished.error.as_deref(), Some(error));
     }
 
     #[tokio::test]
