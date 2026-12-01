@@ -16,6 +16,7 @@ const composeScore = vi.fn();
 const composePlans = vi.fn();
 const transcribe = vi.fn();
 const instrumentalScore = vi.fn();
+const chordBed = vi.fn();
 const backingTempo = vi.fn();
 const backingHarmony = vi.fn();
 let scoreSeconds = 0;
@@ -24,6 +25,7 @@ let enginePaused = false;
 let configured = false;
 let assistantAvailable = false;
 let librarySongs: Song[] = [];
+let setupExtras: Record<string, unknown> = {};
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
   useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' || key === 'scoreVariant' ? yue2.en[key] : key,
@@ -37,7 +39,7 @@ vi.mock('../services/studioQueries', async original => ({
   useActivity: () => ({ data: [] }),
   useAssistantStatus: () => ({ data: { available: assistantAvailable } }),
   setupStatusChanged: vi.fn(),
-  useSetupStatus: () => ({ isError: false, data: { ready, engine_ready: ready && !enginePaused, engine_paused: enginePaused } }),
+  useSetupStatus: () => ({ isError: false, data: { ready, engine_ready: ready && !enginePaused, engine_paused: enginePaused, ...setupExtras } }),
   useOpenRouterSettings: () => ({ data: { configured } }),
 }));
 vi.mock('../services/mcpBridge', () => ({
@@ -51,7 +53,8 @@ vi.mock('../services/transcription', () => ({
 vi.mock('../services/scoreApi', () => ({
   instrumentalScore: (abc: string) => instrumentalScore(abc),
   failed: (answer: { error?: string }) => typeof answer?.error === 'string',
-  chordBed: vi.fn(),
+  chordBed: (...args: unknown[]) => chordBed(...args),
+  bedLine: () => 'Verse',
   backingTempo: (...args: unknown[]) => backingTempo(...args),
   backingHarmony: (...args: unknown[]) => backingHarmony(...args),
   matchSections: vi.fn(),
@@ -88,8 +91,25 @@ vi.mock('./midi/MidiEditor', () => ({
   MidiEditor: ({ source }: { source: { abc: string } }) => <div role="dialog" aria-label="MIDI editor">{source.abc}</div>,
 }));
 vi.mock('./MidiImportDialog', () => ({
-  MidiImportDialog: ({ initial }: { initial: { name: string } }) => <div role="dialog" aria-label="MIDI import">{initial.name}</div>,
+  MidiImportDialog: ({ initial, initialFile, onOpen }: React.ComponentProps<typeof import('./MidiImportDialog')['MidiImportDialog']>) =>
+    <div role="dialog" aria-label="MIDI import">{initial?.name ?? initialFile?.name}
+      {initialFile && <button onClick={() => onOpen({ abc: 'X:1\nK:D\nDEFG|', lyrics: null, summary: '', mode: 'full' })}>Apply fixture MIDI</button>}
+    </div>,
 }));
+vi.mock('./kit/SoundSource', async original => {
+  const { SoundSource } = await original<typeof import('./kit/SoundSource')>();
+  return {
+    SoundSource: (props: React.ComponentProps<typeof SoundSource>) => {
+      if (props.place !== 'score-mic' && props.place !== 'score-track') return <SoundSource {...props} />;
+      return <div data-sound-sources={props.sources?.join(',')}>
+        {props.sources?.map(origin => <button key={origin} disabled={props.disabled} onClick={() => {
+          const song = origin === 'library' ? librarySongs[0] : undefined;
+          props.onChange({ songId: song?.id ?? origin, title: song?.title ?? origin, origin, song });
+        }}>Pick fixture {origin}</button>)}
+      </div>;
+    },
+  };
+});
 vi.mock('./PlaylistModals', () => ({ CreatePlaylistModal: () => null, AddToPlaylistModal: () => null }));
 vi.mock('./NewsPage', () => ({ NewsPage: () => null }));
 vi.mock('./SlideToEnable', () => ({
@@ -112,6 +132,7 @@ beforeEach(() => {
   configured = false;
   assistantAvailable = false;
   librarySongs = [];
+  setupExtras = {};
   localStorage.clear();
   // the logic below works in cards a person would have opened; folding itself has its own test
   localStorage.setItem('studio.createFolded', JSON.stringify(['!native-settings', '!quality', '!ace-source', '!ace-Song parameters', '!ace-Quality']));
@@ -121,6 +142,7 @@ beforeEach(() => {
   instrumentalScore.mockReset();
   backingTempo.mockReset();
   backingHarmony.mockReset();
+  chordBed.mockReset();
   vi.stubGlobal('fetch', vi.fn(async () => new Response(JSON.stringify({}), { status: 200 })));
   host = document.createElement('div');
   document.body.append(host);
@@ -194,6 +216,13 @@ const buttonNamed = (text: string) => {
   const buttons = [...document.querySelectorAll('button')];
   return buttons.find(button => button.textContent?.trim() === text) ?? buttons.find(button => !button.hasAttribute('aria-haspopup') && button.textContent?.includes(text));
 };
+const openScoreSource = (source: string, existing = true) => {
+  if (existing) {
+    click(host.querySelector('button[aria-label="scoreMore"]')!);
+    click(buttonNamed('scoreOwnMelody')!);
+  } else click(buttonNamed('scoreOwnMelodyMenu')!);
+  click(document.querySelector(`[data-score-card-menu] [data-value="${source}"]`)!);
+};
 /** Create cannot start a song now; a field still to fill is said under the button after the first try. */
 const createHeld = () => Boolean(host.querySelector('button[data-create-block]'));
 /** Create is held by the studio itself (a missing model, a busy engine), not by a field the person still has to fill. */
@@ -217,7 +246,7 @@ it('sends the chosen library backing with the same score and words', async () =>
   librarySongs = [{ id: 'backing', title: 'Instrumental recording', audioUrl: '/test.wav' } as Song];
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc, lyrics: 'one line' } })));
   await flush();
-  click(buttonNamed('chordBed')!);
+  openScoreSource('bed');
   pickSong('Sing over a library backing track', 'Instrumental recording');
   click(buttonNamed('create')!);
   expect(sent[0]).toMatchObject({ backing_song_id: 'backing', abc, lyrics: 'one line' });
@@ -437,9 +466,8 @@ it('applies a measured backing tempo only when confirmed', async () => {
   librarySongs = [{ id: 'backing', title: 'Instrumental recording', audioUrl: '/test.wav' } as Song];
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: 'X:1\nK:C\nC|', lyrics: 'one line' } })));
   await flush();
-  const bed = buttonNamed('chordBed')!;
-  expect(bed.title).toBe('Not sure of the tempo or key? “Measure backing tempo” and “Analyze backing harmony” will suggest them.');
-  click(bed);
+  openScoreSource('bed');
+  expect(host.textContent).toContain('Not sure of the tempo or key? “Measure backing tempo” and “Analyze backing harmony” will suggest them.');
   pickSong('Sing over a library backing track', 'Instrumental recording');
   const bpm = field('input[inputmode="numeric"]')!;
   const previous = bpm.value;
@@ -458,7 +486,7 @@ it('offers backing harmony without changing the current score or key', async () 
   const abc = 'X:1\nK:C\nC|';
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc, lyrics: 'one line' } })));
   await flush();
-  click(buttonNamed('chordBed')!);
+  openScoreSource('bed');
   pickSong('Sing over a library backing track', 'Instrumental recording');
   const key = listField('chordBedKey')!;
   expect(key.value).toBe('C');
@@ -706,7 +734,7 @@ it('reads a captured window WAV through the existing cover transcription and sco
 });
 
 it('keeps an edited score across a cloud session and reopening the native form', async () => {
-  localStorage.setItem('studio.createDraft', JSON.stringify({ style: 'folk', lyrics: 'verse' }));
+  localStorage.setItem('studio.createDraft', JSON.stringify({ style: 'folk', lyrics: 'verse', abc: 'X:1\nK:C\nC|' }));
   act(() => root.render(panel({ musicEngine: 'local' })));
   await flush();
   const score = 'X:1\nK:C\nC D E F|';
@@ -733,6 +761,156 @@ describe('Create score card', () => {
   const draft = (fields = {}) => localStorage.setItem('studio.createDraft', JSON.stringify({ abc: opening, style: 'folk', ...fields }));
   const abcField = () => field('textarea[aria-label="scoreCardTitle"]');
   const notation = () => host.querySelector<HTMLElement>('[data-notation]')?.dataset.notation;
+  const uploadScore = async (file: File) => {
+    const extension = file.name.endsWith('.mid') ? '.mid' : '.abc';
+    const input = host.querySelector<HTMLInputElement>(`input[type="file"][accept^="${extension}"]:not([accept=".mid,.midi"])`)!;
+    Object.defineProperty(input, 'files', { value: [file], configurable: true });
+    await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
+  };
+
+  it('shows the empty state and all five sources without an ABC field', async () => {
+    act(() => root.render(panel({})));
+    await flush();
+    expect(host.textContent).toContain('scoreEmptyTitle');
+    expect(host.textContent).toContain('scoreEmptyHint');
+    expect(abcField()).toBeNull();
+    expect(buttonNamed('composeScore')).toBeDefined();
+    click(buttonNamed('scoreOwnMelodyMenu')!);
+    expect([...document.querySelectorAll<HTMLElement>('[data-score-card-menu] [role="menuitem"]')].map(item => item.dataset.value))
+      .toEqual(['mic', 'track', 'midi', 'abc', 'bed']);
+  });
+
+  it.each(['mic', 'library', 'file', 'midi', 'abc', 'bed'] as const)('applies %s in place without changing either mode, and offers undo', async source => {
+    draft({ cot: 'melody' });
+    transcribe.mockResolvedValueOnce(another);
+    chordBed.mockResolvedValueOnce({ abc: another, sections: [] });
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource(source === 'library' || source === 'file' ? 'track' : source);
+    if (source === 'mic') {
+      expect(host.querySelector('[data-sound-sources="mic"]')).not.toBeNull();
+      click(buttonNamed('Pick fixture mic')!);
+      expect(transcribe).not.toHaveBeenCalled();
+      click(buttonNamed('scoreExtractNotes')!);
+    } else if (source === 'library' || source === 'file') {
+      expect(host.querySelector('[data-sound-sources="library,file"]')).not.toBeNull();
+      click(buttonNamed(`Pick fixture ${source}`)!);
+    } else if (source === 'midi' || source === 'abc') {
+      await uploadScore(new File([another], source === 'midi' ? 'tune.mid' : 'tune.abc'));
+      if (source === 'midi') click(buttonNamed('Apply fixture MIDI')!);
+    } else click(buttonNamed('chordBedWrite')!);
+    await flush();
+    if (source === 'mic' || source === 'library' || source === 'file') {
+      expect(transcribe).toHaveBeenCalledExactlyOnceWith({ songId: source }, true, expect.any(AbortSignal));
+    }
+    if (source !== 'bed') expect(host.textContent).toContain('scoreSourceOpening');
+    expect(notation()).toBe(another);
+    expect(buttonNamed('cotMelody')?.getAttribute('aria-checked')).toBe('true');
+    expect(buttonNamed('studioMode')?.getAttribute('aria-selected')).toBe('true');
+    click(buttonNamed('scoreUndo')!);
+    expect(notation()).toBe(opening);
+    expect(buttonNamed('scoreUndo')).toBeUndefined();
+  });
+
+  it('offers library lyrics only after transcription and applies them only on request', async () => {
+    librarySongs = [{ id: 'track-id', title: 'Track', lyrics: 'words from the track' } as Song];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track', false);
+    click(buttonNamed('Pick fixture library')!);
+    await flush();
+    expect(host.textContent).toContain('scoreTrackHasWords');
+    expect(field('textarea[aria-label="lyrics"]')?.value).toBe('');
+    click(buttonNamed('scoreTakeWords')!);
+    expect(field('textarea[aria-label="lyrics"]')?.value).toBe('words from the track');
+  });
+
+  it('downloads the recogniser through model setup, shows progress, then opens the selected source', async () => {
+    const component = (kind: string) => ({ id: kind, kind, filename: `${kind}-Q8_0.gguf`, bytes: 1024 });
+    const components = ['backbone', 'vae', 'transcriber', 'transcriber-base'].map(component);
+    const models = { components, profiles: [{ id: 'light', components: ['backbone', 'vae'] }] };
+    const job = { id: 'install', status: 'downloading', downloaded_bytes: 0, total_bytes: 2048, error: null };
+    setupExtras = { selected_profile_id: 'light', installed_components: ['backbone', 'vae'] };
+    let transcriber: string | null = null;
+    const fetcher = vi.fn(async (url: string, _options?: RequestInit) => Response.json(
+      url === '/setup/catalog' ? models : url === '/setup/download' ? job : { catalog: { transcriber } },
+    ));
+    vi.stubGlobal('fetch', fetcher);
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('mic', false);
+    await flush();
+    expect(host.textContent).toContain('scoreRecogniserNeeded');
+    expect(host.querySelector('[data-sound-sources]')).toBeNull();
+    click(buttonNamed('download')!);
+    await flush();
+    expect(JSON.parse(fetcher.mock.calls.find(([url]) => url === '/setup/download')![1]!.body as string))
+      .toEqual({ component_ids: ['backbone', 'vae', 'transcriber', 'transcriber-base'] });
+    setupExtras = { ...setupExtras, active: { ...job, downloaded_bytes: 1024 } };
+    act(() => root.render(panel({})));
+    expect(host.querySelector('progress')?.value).toBe(50);
+    transcriber = 'present';
+    setupExtras = { ...setupExtras, selected_component_ids: models.components.map(entry => entry.id) };
+    act(() => root.render(panel({})));
+    await flush();
+    expect(host.querySelector('progress')).toBeNull();
+    expect(host.querySelector('[data-sound-sources="mic"]')).not.toBeNull();
+    expect(transcribe).not.toHaveBeenCalled();
+  });
+
+  it('shows a transcription failure with its raw detail and lets the user choose another track', async () => {
+    draft();
+    const message = 'Could not decode audio stream: unsupported audio codec';
+    transcribe.mockRejectedValueOnce(new Error(message));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    click(buttonNamed('Pick fixture file')!);
+    await flush();
+    const problem = host.querySelector('[role="alert"]');
+    expect(problem?.textContent).toContain('Could not write the score from the recording');
+    expect(problem?.textContent).not.toContain('scoreBadAudio');
+    click(buttonNamed('Details')!);
+    expect(problem?.textContent).toContain(message);
+    click(buttonNamed('scoreChooseAnother')!);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(notation()).toBe(opening);
+  });
+
+  it('rejects a track known to exceed ten minutes before transcription', async () => {
+    draft();
+    librarySongs = [{ id: 'long-track', title: 'Long track', durationSeconds: 601 } as Song];
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    click(buttonNamed('Pick fixture library')!);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('scoreBadAudio');
+    expect(buttonNamed('scoreChooseAnother')).toBeDefined();
+    expect(transcribe).not.toHaveBeenCalled();
+    expect(notation()).toBe(opening);
+  });
+
+  it('keeps the previous score if recognition finishes after Stop', async () => {
+    draft();
+    let complete!: (score: string) => void;
+    transcribe.mockImplementationOnce(() => new Promise<string>(resolve => { complete = resolve; }));
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: 'present' } })));
+    act(() => root.render(panel({})));
+    await flush();
+    openScoreSource('track');
+    click(buttonNamed('Pick fixture file')!);
+    expect(host.textContent).toContain('scoreListeningTrack');
+    click(buttonNamed('scoreStopRecognition')!);
+    expect(transcribe.mock.calls[0][2].aborted).toBe(true);
+    expect(host.textContent).toContain('scoreRecognitionStopped');
+    await act(async () => complete(another));
+    expect(notation()).toBe(opening);
+    expect(buttonNamed('scoreUndo')).toBeUndefined();
+  });
 
   it('opens the notes and editor, and keeps the score when No score collapses the card', async () => {
     draft();
@@ -980,7 +1158,7 @@ it('keeps settings by native engine and profile and submits the selected pair', 
   await setup('acestep-cpp');
   expect(number('Steps').value).toBe('8');
   await setup('local');
-  expect(field('textarea[aria-label="scoreCardTitle"]')!.value).toBe('');
+  expect(field('textarea[aria-label="scoreCardTitle"]')).toBeNull();
 });
 
 it('offers the ACE runtime update while the installed fallback remains usable', async () => {
@@ -3032,8 +3210,8 @@ describe('Create file import problems', () => {
     const clear = buttonNamed('clearScore')!;
     expect(clear.disabled).toBe(false);
     click(clear);
-    click(menu);
-    expect(buttonNamed('clearScore')!.disabled).toBe(true);
+    expect(buttonNamed('scoreOwnMelodyMenu')).toBeDefined();
+    expect(host.querySelector('button[aria-label="scoreMore"]')).toBeNull();
     expect(host.textContent).toContain('promptFileInvalid');
   });
 

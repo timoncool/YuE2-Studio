@@ -17,7 +17,7 @@ import { AUTO_DURATION, durationAfterLoad, isAutoDuration, keptDurationText, sco
 import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
 import {
-  AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Ellipsis, FileMusic, FolderOpen, Loader2,
+  AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Ellipsis, FileAudio, FileMusic, FolderOpen, Loader2,
   Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
 } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
@@ -31,7 +31,7 @@ import { EXAMPLES, randomExample } from '../services/examples';
 import { ScoreView } from './ScoreView';
 import { MidiEditor } from './midi/MidiEditor';
 import { MidiImportDialog } from './MidiImportDialog';
-import { isMidiFile } from '../services/midiFiles';
+import { isMidiFile, MIDI_EXTENSIONS } from '../services/midiFiles';
 import { trackMidiBase64 } from '../services/midiEditor';
 import { composePlans, composeScore, transcribe, type ScorePlan } from '../services/transcription';
 import { bedLine, chordBed, failed, instrumentalScore, matchSections, type BedSection, type SectionProposal } from '../services/scoreApi';
@@ -39,20 +39,19 @@ import { BackingTempo } from './BackingTempo';
 import { BackingHarmony } from './BackingHarmony';
 import { hasOnlySectionTags, sectionTagsOnly } from '../services/instrumental';
 import { lyricSyllables, syllableChangesOf, type SyllableChange } from '../services/syllables';
-import { profileLabel as setLabel, setupLabel, type SetupChoice } from '../services/modelCatalog';
+import { completeCustomComponentIds, componentPrecision, profileLabel as setLabel, selectedComponentBytes, setupLabel, type ModelComponent, type SetupChoice } from '../services/modelCatalog';
 import { REQUEST_FILE_ACCEPT, parseRequestFile, requestFileTitle, serializeRequest, type RequestFileFormat } from '../services/requestFile';
 import { AdapterPicker } from './AdapterPicker';
 import { CreatePlaylistModal } from './PlaylistModals';
 import { fetchAdapters, installCatalogAdapters, startingScales, usesFromSettings, type AdapterUse } from '../services/adapters';
 import { engineParityLabels } from '../i18n/engineParity';
-import { midiImportOptions } from '../i18n/midiImportOptions';
 import { SongTextParts } from './SongTextParts';
 import { styleLint, writerInstruction } from '../services/songWriting';
 import { styleAdvice } from '../i18n/styleAdvice';
 import { songWritingStrings } from '../i18n/songWriting';
 import { MagentaFields, magentaModel, magentaTitle, restoreMagentaOptions } from './MagentaFields';
 import { formCardStrings } from '../i18n/formCards';
-import { SoundSource } from './kit/SoundSource';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { createButtonStrings } from '../i18n/createButton';
 import { createFailureStrings } from '../i18n/createFailures';
 import { Notice } from './kit/Notice';
@@ -161,7 +160,19 @@ type SetupStatus = SetupChoice & {
   engine_error_code?: string | null;
   effective_max_batch?: number;
   hardware?: { gpuName?: string; totalVramGb?: number; recommended?: string };
+  active?: ModelDownload | null;
+  installed_components?: string[];
+  recommended_profile_id?: string;
 };
+
+type ModelDownload = {
+  id: string;
+  status: 'downloading' | 'completed' | 'cancelled' | 'failed';
+  downloaded_bytes: number;
+  total_bytes: number;
+  error: string | null;
+};
+type ModelCatalogue = { components: ModelComponent[]; profiles: { id: string; components: string[] }[] };
 
 type EngineCatalog = {
   defaults?: EngineDefaults;
@@ -231,7 +242,40 @@ function keptManualDuration(): string {
 
 /** The file format last chosen by hand, kept between sessions like the duration. */
 type ScoreCover = { title: string } | { songId: string };
-type ScoreVariant = ScorePlan & { edited?: boolean; opening?: boolean; cover?: ScoreCover | null };
+type ScoreOrigin = { words?: string };
+type ScoreVariant = ScorePlan & { edited?: boolean; opening?: boolean; cover?: ScoreCover | null; origin?: ScoreOrigin | null };
+type MelodySource = 'mic' | 'track' | 'midi' | 'abc' | 'bed';
+const MELODY_SOURCES = [
+  { value: 'mic', label: 'scoreSourceMic', hint: 'scoreSourceMicHint', icon: Mic },
+  { value: 'track', label: 'scoreSourceTrack', hint: 'scoreSourceTrackHint', icon: FileAudio },
+  { value: 'midi', label: 'scoreSourceMidi', hint: 'scoreSourceMidiHint', icon: FileMusic },
+  { value: 'abc', label: 'scoreSourceAbc', icon: FolderOpen },
+  { value: 'bed', label: 'scoreSourceBed', hint: 'scoreSourceBedHint', icon: Grid2x2 },
+] as const;
+const SCORE_AUDIO_MINUTES = 10;
+
+function ScoreSourceMenu({ existing, t, close, onPick, onClear }: {
+  existing: boolean; t: (key: string) => string; close: () => void;
+  onPick: (source: MelodySource) => void; onClear: () => void;
+}) {
+  const [showSources, setShowSources] = useState(!existing);
+  const content = useRef<HTMLDivElement>(null);
+  useLayoutEffect(() => {
+    if (existing && showSources) content.current?.querySelector<HTMLButtonElement>('button')?.focus();
+  }, [existing, showSources]);
+  return <div ref={content} data-score-card-menu>
+    {showSources ? MELODY_SOURCES.map(item => (
+      <PickerOption key={item.value} value={item.value} action selected={false}
+        name={<span className="inline-flex items-center gap-2"><item.icon size={14} aria-hidden />{t(item.label)}</span>}
+        hint={'hint' in item ? t(item.hint) : undefined}
+        onPick={() => { close(); onPick(item.value); }} />
+    )) : <>
+      <PickerOption action selected={false} name={t('scoreOwnMelody')} onPick={() => setShowSources(true)} />
+      <PickerOption action selected={false} name={t('clearScore')} onPick={() => { close(); onClear(); }} />
+    </>}
+  </div>;
+}
+
 type ScoreUndo = {
   abc: string;
   opening: boolean;
@@ -240,6 +284,7 @@ type ScoreUndo = {
   compositionTitle: string;
   plans: ScoreVariant[];
   selectedPlan: number;
+  origin: ScoreOrigin | null;
 };
 
 /** The words of the form (name, style, lyrics), kept across restarts until Reset clears them. */
@@ -1043,10 +1088,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [transcribing, setTranscribing] = useState<string | null>(null);
   const [composing, setComposing] = useState(false);
+  const [waitingToCompose, setWaitingToCompose] = useState<'compose' | 'extend' | null>(null);
+  const [compositionStopped, setCompositionStopped] = useState(false);
   const [planCount, setPlanCount] = useState(1);
   const [plans, setPlans] = useState<ScoreVariant[]>([]);
   const [selectedPlan, setSelectedPlan] = useState(0);
   const [scoreUndo, setScoreUndo] = useState<ScoreUndo | null>(null);
+  const [scoreOrigin, setScoreOrigin] = useState<ScoreOrigin | null>(null);
+  const [melodySource, setMelodySource] = useState<'mic' | 'track' | null>(null);
+  const melodyPanel = useRef(0);
+  const [melodyPick, setMelodyPick] = useState<SoundPick | null>(null);
+  const [melodyReading, setMelodyReading] = useState(false);
+  const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean } | null>(null);
+  const [modelCatalogue, setModelCatalogue] = useState<ModelCatalogue | null>(null);
+  const [modelCatalogueProblem, setModelCatalogueProblem] = useState<string | null>(null);
+  const [recogniserDownload, setRecogniserDownload] = useState<ModelDownload | 'starting' | null>(null);
   const composeRun = useRef<AbortController | null>(null);
   const [continueCommand, setContinueCommand] = useState(false);
   const [editorOpen, setEditorOpen] = useState(false);
@@ -1061,6 +1117,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [bedKey, setBedKey] = useState('C');
   const [bedMeter, setBedMeter] = useState('4/4');
   const [bedBusy, setBedBusy] = useState(false);
+  const [bedProblem, setBedProblem] = useState<string | null>(null);
   const [bedWritten, setBedWritten] = useState<BedSection[] | null>(null);
   const [coverSource, setCoverSource] = useState<string>('');
   // the library song a cover's melody was taken from, which the new song names
@@ -1080,9 +1137,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [coverMelodyOnly, setCoverMelodyOnly] = useState(true);
   // a track's MIDI sent to a cover, waiting in the MIDI import for its parts to be chosen
   const [midiCover, setMidiCover] = useState<{ name: string; data: string } | null>(null);
+  const [midiScore, setMidiScore] = useState<File | null>(null);
   const promptFile = useRef<HTMLInputElement | null>(null);
   const promptRead = useRef(0);
   const scoreFile = useRef<HTMLInputElement | null>(null);
+  const midiScoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
   const lyricsBox = useRef<HTMLTextAreaElement | null>(null);
   const placedLyricsCaret = useRef<HTMLTextAreaElement | null>(null);
@@ -1115,10 +1174,69 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const placeholder = (key: string) => asText(defaults[key]);
   const maxBatch = Math.max(1, catalog?.max_batch ?? setup?.effective_max_batch ?? 1);
   const transcriberReady = Boolean(catalog?.transcriber);
+  const needsRecogniser = !transcriberReady && !setup?.profile_files?.transcriber;
+  const [recogniserLookup, setRecogniserLookup] = useState(0);
+  useEffect(() => {
+    if (!melodySource || !needsRecogniser || modelCatalogue) return;
+    const controller = new AbortController();
+    setModelCatalogueProblem(null);
+    void fetch('/setup/catalog', { signal: controller.signal }).then(responseJson<ModelCatalogue>)
+      .then(result => {
+        if (!Array.isArray(result.components) || !Array.isArray(result.profiles)) throw new Error('Invalid model catalogue');
+        if (!controller.signal.aborted) setModelCatalogue(result);
+      })
+      .catch(reason => {
+        if (!controller.signal.aborted) setModelCatalogueProblem(String(reason));
+      });
+    return () => controller.abort();
+  }, [melodySource, needsRecogniser, modelCatalogue, recogniserLookup]);
+  const recogniserSet = useMemo(() => {
+    if (!modelCatalogue || !setup) return null;
+    const { components, profiles } = modelCatalogue;
+    const selected = setup.selected_component_ids?.length ? setup.selected_component_ids
+      : profiles.find(profile => profile.id === (setup.selected_profile_id || setup.recommended_profile_id))?.components;
+    if (!selected || !setup.installed_components) return null;
+    const installed = setup.installed_components;
+    const byKind = Object.fromEntries(components.filter(component => selected.includes(component.id)).map(component => [component.kind, component.id]));
+    const options = components.filter(component => component.kind === 'transcriber'
+      && (!byKind.transcriber || component.id === byKind.transcriber));
+    const sets = options.flatMap(head => {
+      const base = components.find(component => component.kind === 'transcriber-base' && componentPrecision(head) === componentPrecision(component));
+      const ids = base && completeCustomComponentIds(components, { ...byKind, transcriber: head.id });
+      return ids ? [{ ids, bytes: selectedComponentBytes(components, ids.filter(id => !installed.includes(id))) }] : [];
+    });
+    return sets.sort((left, right) => left.bytes - right.bytes)[0] ?? null;
+  }, [modelCatalogue, setup]);
+  const downloadJob = recogniserDownload && recogniserDownload !== 'starting'
+    ? setup?.active?.id === recogniserDownload.id ? setup.active : recogniserDownload : null;
+  const installingRecogniser = recogniserDownload === 'starting' || downloadJob?.status === 'downloading' || downloadJob?.status === 'completed';
+  useEffect(() => {
+    if (transcriberReady) setRecogniserDownload(null);
+  }, [transcriberReady]);
+
+  const downloadRecogniser = async () => {
+    if (!recogniserSet || installingRecogniser) return;
+    setMelodyProblem(null);
+    setRecogniserDownload('starting');
+    try {
+      const response = await fetch('/setup/download', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ component_ids: recogniserSet.ids }),
+      });
+      const job = await responseJson<ModelDownload>(response);
+      if (!job.id) throw new Error('No download job returned');
+      setRecogniserDownload(job);
+      setupStatusChanged();
+    } catch (reason) {
+      setRecogniserDownload(null);
+      setMelodyProblem({ text: tt('scoreRecogniserInstallFailed'), detail: String(reason) });
+    }
+  };
   const effectiveCot: YueCot = cot || (defaults.cot as YueCot) || 'full';
   const hasScore = Boolean(abc.trim());
   const scoreDisabled = effectiveCot === 'off';
-  const scoreBusy = composing || bedBusy || assisting === 'score';
+  const scoreBusy = composing || waitingToCompose !== null || bedBusy || melodyReading || assisting === 'score';
   const scoreEditsDisabled = compositionLocked || scoreBusy;
   const continueUnavailable = !yue;
   const continueDisabled = scoreEditsDisabled || continueUnavailable || !ready || !hasScore || scoreDisabled;
@@ -1251,6 +1369,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     coverRead.current = null;
     setTranscribing(null);
     setMidiCover(null);
+    setMidiScore(null);
+    setMelodyReading(false);
   }, []);
   const beginCoverRead = () => {
     cancelCoverRead();
@@ -1267,6 +1387,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setPlans([]);
     setSelectedPlan(0);
     setScoreUndo(null);
+    setScoreOrigin(null);
+    setWaitingToCompose(null);
+    setCompositionStopped(false);
     setEditingEmptyAbc(false);
   }, []);
 
@@ -1278,10 +1401,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const replaceScore = (value: string, keepOrigin = false) => {
-    setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan });
+    setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin });
     setAbc(value);
     if (!keepOrigin) setScoreCover(null);
     setScoreOpening(keepOrigin && scoreOpening);
+    setScoreOrigin(null);
     setSemanticTokens('');
     setCompositionTitle('');
     setPlans([]);
@@ -1299,6 +1423,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setCompositionTitle(scoreUndo.compositionTitle);
     setPlans(scoreUndo.plans);
     setSelectedPlan(scoreUndo.selectedPlan);
+    setScoreOrigin(scoreUndo.origin);
     setEditingEmptyAbc(false);
     setScoreUndo(null);
   };
@@ -1306,6 +1431,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const clearScore = () => {
     cancelCoverRead();
     replaceScore('');
+    melodyPanel.current += 1;
+    setMelodySource(null);
+    setMelodyProblem(null);
+    setBedOpen(false);
     setFileProblem(problem => (problem?.field === 'score' ? null : problem));
   };
 
@@ -1679,15 +1808,59 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const openScore = async (file: File) => {
     if (scoreEditsDisabled || scoreDisabled) return;
     const signal = beginCoverRead();
-    const text = await file.text();
-    if (signal.aborted) return;
-    if (!/K:/.test(text)) {
-      setFileProblem({ field: 'score', text: tt('scoreFileInvalid') });
-      return;
+    try {
+      const text = await file.text();
+      if (signal.aborted) return;
+      if (!/^[ \t]*K:[ \t]*\S/m.test(text)) throw new Error(tt('scoreFileInvalid'));
+      setFileProblem(current => current?.field === 'score' ? null : current);
+      replaceScore(text.trimEnd());
+      setScoreOrigin({});
+    } catch (reason) {
+      if (!signal.aborted) setFileProblem({ field: 'score', text: reason instanceof Error ? reason.message : String(reason) });
     }
-    setFileProblem(null);
-    replaceScore(text.trimEnd());
-    setError(null);
+  };
+
+  const openMelodySource = (source: MelodySource) => {
+    if (scoreDisabled || scoreEditsDisabled) return;
+    cancelCoverRead();
+    melodyPanel.current += 1;
+    setMelodySource(source === 'mic' || source === 'track' ? source : null);
+    setMelodyPick(null);
+    setMelodyProblem(null);
+    setCompositionStopped(false);
+    setBedOpen(source === 'bed');
+    setBedProblem(null);
+    setBedWritten(null);
+    if (source !== 'abc') setFileProblem(current => current?.field === 'score' ? null : current);
+    if (source === 'abc') scoreFile.current?.click();
+    if (source === 'midi') midiScoreFile.current?.click();
+  };
+
+  const readMelody = async (pick: SoundPick) => {
+    if (!transcriberReady || scoreEditsDisabled || scoreDisabled) return;
+    const signal = beginCoverRead();
+    setMelodyProblem(null);
+    setMelodyReading(true);
+    try {
+      const duration = pick.seconds ?? pick.song?.durationSeconds;
+      if (duration !== undefined && duration > SCORE_AUDIO_MINUTES * 60) {
+        setMelodyProblem({ text: tt('scoreBadAudio').replace('{minutes}', String(SCORE_AUDIO_MINUTES)) });
+        return;
+      }
+      const score = await transcribe({ songId: pick.songId }, effectiveCot === 'melody', signal);
+      if (signal.aborted) return;
+      replaceScore(score.trimEnd());
+      setScoreOrigin({ words: pick.origin === 'library' ? pick.song?.lyrics?.trim() || undefined : undefined });
+      melodyPanel.current += 1;
+      setMelodySource(null);
+      setMelodyPick(null);
+    } catch (reason) {
+      if (signal.aborted) return;
+      const detail = reason instanceof Error ? reason.message : String(reason);
+      setMelodyProblem({ text: failText.transcribe, detail });
+    } finally {
+      if (!signal.aborted) setMelodyReading(false);
+    }
   };
 
   // Create lives in a React Activity: a failure read while it was hidden unfolds its card when it is shown again
@@ -1812,10 +1985,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   /** Writes the score alone, so it can be read and edited before a song is sung from it. */
-  const runComposition = async (extend = false) => {
-    if (composeRun.current || scoreEditsDisabled || scoreDisabled || (extend && continueDisabled)) return;
+  const runComposition = async (extend = false, fromQueue = false) => {
+    if (composeRun.current || compositionLocked || bedBusy || melodyReading || assisting === 'score'
+      || scoreDisabled || (!fromQueue && waitingToCompose) || (extend && (continueUnavailable || !hasScore))) return;
     if (!ready) { setError(unavailableHint); return; }
     if (!style.trim() && !lyrics.trim()) { setFieldIssue('style'); goToField('style'); return; }
+    setCompositionStopped(false);
+    if (queueBusy) { setWaitingToCompose(extend ? 'extend' : 'compose'); return; }
     cancelCoverRead();
     setError(null);
     setComposing(true);
@@ -1836,13 +2012,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         if (controller.signal.aborted) return;
         if (!choices.length) throw new Error('The composition returned no score variants.');
         const earlier = hasScore || plans.length
-          ? [{ ...plans[selectedPlan], abc, opening: scoreOpening, cover: scoreCover }, ...plans.filter((_, index) => index !== selectedPlan)]
+          ? [{ ...plans[selectedPlan], abc, opening: scoreOpening, cover: scoreCover, origin: scoreOrigin }, ...plans.filter((_, index) => index !== selectedPlan)]
           : [];
         setPlans([...earlier, ...choices]);
         setSelectedPlan(earlier.length);
         setAbc(choices[0].abc);
         setScoreOpening(false);
         setScoreCover(null);
+        setScoreOrigin(null);
         setEditingEmptyAbc(false);
       }
     } catch (reason) {
@@ -1853,6 +2030,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       composeRun.current = null;
       setComposing(false);
     }
+  };
+  const composeAfterSong = useEffectEvent((extend: boolean) => void runComposition(extend, true));
+  useEffect(() => {
+    if (!waitingToCompose || queueBusy) return;
+    setWaitingToCompose(null);
+    composeAfterSong(waitingToCompose === 'extend');
+  }, [waitingToCompose, queueBusy]);
+
+  const stopComposition = () => {
+    if (!composing && !waitingToCompose) return;
+    composeRun.current?.abort();
+    setWaitingToCompose(null);
+    setCompositionStopped(true);
   };
 
   // Without an assistant the wands open its settings: hidden, they left no
@@ -2611,16 +2801,47 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const scoreContinueAction = { label: tt('composeContinue'), run: () => void runComposition(true), disabled: continueDisabled };
+  const selectScoreMode = (value: YueCot) => {
+    if (value !== effectiveCot) {
+      if (melodyReading) cancelCoverRead();
+      if (value === 'off') setWaitingToCompose(null);
+    }
+    setCot(value);
+  };
+  const closeMelodySource = () => {
+    cancelCoverRead();
+    melodyPanel.current += 1;
+    setMelodySource(null);
+    setMelodyPick(null);
+    setMelodyProblem(null);
+  };
+  const panelId = melodyPanel.current;
+  const scoreAudioLabel = melodySource === 'mic' ? tt('scoreSourceMic') : tt('scoreSourceTrack');
+  const scoreAudioBusy = melodySource === 'mic' ? tt('scoreListeningMic')
+    : tt('scoreListeningTrack').replace('{name}', () => melodyPick?.title || t('untitled'));
+  const scoreDownloadProgress = downloadJob && downloadJob.total_bytes > 0
+    ? Math.min(100, Math.round(downloadJob.downloaded_bytes / downloadJob.total_bytes * 100)) : 0;
+  const scoreEngineAction = enginePaused
+    ? { label: engineControl.resume, run: () => void changeEnginePause(), disabled: engineAction }
+    : onOpenEngines ? { label: enginePageStrings[language][0], run: () => onOpenEngines(musicEngine) } : undefined;
   const scoreCard = (
     <Card
       title={tt('scoreCardTitle')}
       fold="score"
       icon={<FileMusic size={13} />}
-      actions={<input ref={scoreFile} type="file" accept=".abc,text/plain" className="hidden"
-        onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }} />}
+      actions={<>
+        <input ref={scoreFile} type="file" accept=".abc,text/plain" className="hidden"
+          onChange={event => { const file = event.target.files?.[0]; if (file) void openScore(file); event.target.value = ''; }} />
+        <input ref={midiScoreFile} type="file" accept={MIDI_EXTENSIONS.join(',') + ',audio/midi,audio/x-midi'} className="hidden"
+          onChange={event => {
+            const file = event.target.files?.[0];
+            if (file && !scoreEditsDisabled && !scoreDisabled) setMidiScore(file);
+            event.target.value = '';
+          }} />
+      </>}
     >
       <div className="@container">
-        <Segments<YueCot> value={effectiveCot} onChange={setCot} label={tt('cotMode')} options={[
+        <Segments<YueCot> value={effectiveCot} onChange={selectScoreMode} label={tt('cotMode')} options={[
           { value: 'full', label: tt('cotFull'), marked: scoreDisabled && hasScore },
           { value: 'melody', label: tt('cotMelody'), marked: scoreDisabled && hasScore },
           { value: 'off', label: tt('cotOff') },
@@ -2631,7 +2852,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
           <>
             <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('coverScoreDifference')}</p>
-            {fileProblem?.field === 'score' && <FieldError>{fileProblem.text}</FieldError>}
+            {fileProblem?.field === 'score' && <div className="mt-2">
+              <ErrorNote compact text={fileProblem.text} action={{ label: tt('scoreChooseAnother'), run: () => openMelodySource('abc'), disabled: scoreEditsDisabled }} />
+            </div>}
             {scoreUndo && <div className="mt-3">
               <Notice tone="info" text={tt('scoreReplaced')} action={{ label: tt('scoreUndo'), run: undoScore, disabled: scoreBusy }} />
             </div>}
@@ -2641,6 +2864,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </div>}
             {hasScore && scoreOpening && <div className="mt-3">
               <Notice tone="info" text={tt('scoreOpening')} action={scoreContinueAction} />
+            </div>}
+            {hasScore && scoreOrigin && <div className="mt-3 space-y-2">
+              <Notice tone="info" text={tt('scoreSourceOpening')} action={scoreContinueAction} />
+              {scoreOrigin.words && <Notice tone="info" text={tt('scoreTrackHasWords')} action={{ label: tt('scoreTakeWords'), run: () => {
+                if (!scoreOrigin.words) return;
+                if (lyrics.trim() && lyrics !== scoreOrigin.words) setPendingLyrics(scoreOrigin.words);
+                else applyIncomingLyrics(scoreOrigin.words);
+                setScoreOrigin({});
+              } }} />}
             </div>}
             {hasScore && scoreCoverTitle && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">
               {tt('scoreFromCover').replace('{name}', () => scoreCoverTitle)}
@@ -2654,6 +2886,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   setAbc(plan.abc);
                   setScoreOpening(plan.opening === true);
                   setScoreCover(plan.cover || null);
+                  setScoreOrigin(plan.origin ?? null);
                   setEditingEmptyAbc(false);
                 }}>
                 {tt('scoreVariant').replace('{count}', String(index + 1))}{plan.edited && ` · ${tt('scoreVariantEdited')}`}
@@ -2686,7 +2919,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   <Notice variant="plain" text={t('assistantNeedsModel')} action={{ label: t('setUpAssistant'), run: openAssistantSetup }} />
                 </div>}
               </div>} />}
-            <Disclosure title={tt('scoreAbcText')} open={!hasScore || editingEmptyAbc ? true : undefined}
+            {(hasScore || editingEmptyAbc) && <Disclosure title={tt('scoreAbcText')} open={editingEmptyAbc ? true : undefined}
               className={hasScore ? 'mt-3' : '[&>summary]:hidden'}>
               <AutoTextarea
                 value={abc}
@@ -2695,31 +2928,26 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 disabled={scoreEditsDisabled}
                 onChange={event => {
                   cancelCoverRead();
-                  if (!hasScore) setEditingEmptyAbc(true);
+                  if (!event.target.value.trim()) setEditingEmptyAbc(true);
                   editScore(event.target.value);
                 }}
-                placeholder={tt('scorePlaceholder')}
                 aria-label={tt('scoreCardTitle')}
                 spellCheck={false}
                 className={`${CONTROL} resize-none overflow-y-auto font-mono text-[11px] leading-4 custom-scrollbar`}
               />
-            </Disclosure>
-            {/%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
-              <input type="checkbox" className="mt-0.5 accent-pink-500" disabled={scoreEditsDisabled}
-                checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)}
-                onChange={event => {
-                  cancelCoverRead();
-                  editScore(abc.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`));
-                }} />
-              {midiImportOptions[language].keep}
-            </label>}
+            </Disclosure>}
+            {!hasScore && !editingEmptyAbc && <div className="mt-3">
+              <p className="text-sm font-semibold">{tt('scoreEmptyTitle')}</p>
+              <p className="mt-1 text-xs text-zinc-500">{tt('scoreEmptyHint')}</p>
+            </div>}
             <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
               <SecondaryButton
-                onClick={() => (composing ? composeRun.current?.abort() : void runComposition())}
-                disabled={!composing && (scoreEditsDisabled || !ready)}
+                onClick={() => void runComposition()}
+                disabled={scoreEditsDisabled || !ready}
+                className={!hasScore ? 'min-h-9 border-pink-300! text-pink-700! dark:border-pink-400/50! dark:text-pink-300! max-md:min-h-11' : ''}
               >
-                {composing ? <Loader2 size={13} className="animate-spin" /> : <FileMusic size={13} />}
-                {composing ? tt('composingScore') : hasScore ? tt('composeScoreAgain') : tt('composeScore')}
+                <FileMusic size={13} aria-hidden />
+                {hasScore ? tt('composeScoreAgain') : tt('composeScore')}
               </SecondaryButton>
               <div inert={scoreEditsDisabled} className="flex [&>div]:w-full [&_[role=spinbutton]]:flex-1 @[480px]:[&>div]:w-auto">
                 <Stepper value={variantCount} min={1} max={variantLimit} onChange={setPlanCount} label={tt('scoreVariantCountLabel')}
@@ -2729,25 +2957,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 {scoreContinueAction.label}
               </SecondaryButton>}
               {scoreEditsDisabled
-                ? <SecondaryButton disabled aria-label={tt('scoreMore')}><Ellipsis size={16} aria-hidden /></SecondaryButton>
-                : <PickerPill label={tt('scoreMore')} align="right" icon={<Ellipsis size={16} aria-hidden />}
-                  className="[&>button]:w-full @[480px]:[&>button]:w-9">
-                  {close => <div data-score-card-menu>
-                    <PickerOption action selected={false} name={tt('clearScore')} disabled={!abc}
-                      onPick={() => { close(); clearScore(); }} />
-                    <PickerOption action selected={false} name={tt('openScore')}
-                      onPick={() => { close(); scoreFile.current?.click(); }} />
-                  </div>}
+                ? <SecondaryButton disabled aria-label={hasScore ? tt('scoreMore') : undefined}>
+                  {hasScore ? <Ellipsis size={16} aria-hidden /> : tt('scoreOwnMelodyMenu')}
+                </SecondaryButton>
+                : <PickerPill key={hasScore ? 'existing' : 'empty'} label={hasScore ? tt('scoreMore') : tt('scoreOwnMelodyMenu')}
+                  align={hasScore ? 'right' : 'left'} showLabel={false}
+                  icon={hasScore ? <Ellipsis size={16} aria-hidden /> : undefined} value={hasScore ? undefined : tt('scoreOwnMelodyMenu')}
+                  className={hasScore ? '[&>button]:w-full @[480px]:[&>button]:w-9'
+                    : '[&>button]:border-pink-300! [&>button]:bg-transparent! [&>button]:py-1.5 [&>button>span]:text-xs! [&>button>span]:text-pink-700! dark:[&>button]:border-pink-400/50! dark:[&>button>span]:text-pink-300!'}>
+                  {close => <ScoreSourceMenu existing={hasScore} t={tt} close={close} onPick={openMelodySource} onClear={clearScore} />}
                 </PickerPill>}
-              {yue && <SecondaryButton
-                onClick={() => setBedOpen(open => !open)}
-                disabled={scoreEditsDisabled}
-                aria-expanded={bedOpen}
-                title={tt('chordBedHint')}
-              >
-                <Grid2x2 size={13} />
-                {tt('chordBed')}
-              </SecondaryButton>}
             </div>
             <style>{`@media (width < 480px) {
               [role="menu"]:has(> [data-score-card-menu]) {
@@ -2757,13 +2976,76 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 border-radius: 0.75rem 0.75rem 0 0;
               }
             }`}</style>
-            <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{composing ? tt('composeScoreCancel') : tt('composeScoreHint')}</p>
+            {waitingToCompose && <div className="mt-2">
+              <Notice tone="info" text={tt('scoreComposeWaiting')} action={{ label: tt('scoreDontWait'), run: stopComposition }} />
+            </div>}
+            {composing && !compositionStopped && <div className="mt-2">
+              <Notice tone="info" text={tt('composingScore')} action={{ label: tt('scoreStopRecognition'), run: stopComposition }} />
+            </div>}
+            {compositionStopped && <div className="mt-2"><Notice tone="info" text={tt('scoreComposeStopped')} /></div>}
+            {!ready && <div className="mt-2"><Notice text={unavailableHint} action={scoreEngineAction} /></div>}
+            {hasScore && ready && !composing && !waitingToCompose && !compositionStopped &&
+              <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{tt('composeScoreHint')}</p>}
             {hasScore && continueUnavailable && <div className="mt-2">
               <Notice text={tt('scoreContinueLocalOnly')} action={{ label: tt('scoreChooseYue'), run: () => chooseRoute('local') }} />
             </div>}
-            {yue && bedOpen && !compositionLocked && (
+            {melodySource && !compositionLocked && <div className="mt-2 space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
+              <div className="flex items-center justify-between gap-2">
+                <p className="text-xs font-semibold">{scoreAudioLabel}</p>
+                <SecondaryButton aria-label={tt('scoreClose')} onClick={closeMelodySource} disabled={melodyReading}>
+                  <X size={14} aria-hidden />
+                </SecondaryButton>
+              </div>
+              {!transcriberReady && (installingRecogniser ? (
+                <Notice tone="info" text={downloadJob?.status === 'completed' ? unavailableHint : t('downloading')}
+                  action={downloadJob?.status === 'completed' && (enginePaused || Boolean(setup?.engine_error)) ? scoreEngineAction : undefined}>
+                  <progress className="w-full accent-pink-600" aria-label={t('downloading')}
+                    max={100} value={downloadJob?.status === 'completed' ? 100 : scoreDownloadProgress} />
+                </Notice>
+              ) : needsRecogniser && recogniserSet ? (
+                <Notice text={tt('scoreRecogniserNeeded').replace('{size}', formatSize(recogniserSet.bytes, language))}
+                  action={{ label: t('download'), run: () => void downloadRecogniser(), disabled: setup?.active?.status === 'downloading' }} />
+              ) : modelCatalogueProblem || (modelCatalogue && setup && needsRecogniser) ? (
+                <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={modelCatalogueProblem || unavailableHint}
+                  action={modelCatalogueProblem ? { label: createText.retry, run: () => setRecogniserLookup(value => value + 1) } : scoreEngineAction} />
+              ) : <Notice tone="info" text={needsRecogniser ? t('modelLoading') : unavailableHint} action={scoreEngineAction} />)}
+              {!installingRecogniser && downloadJob?.status === 'failed' &&
+                <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={downloadJob.error || undefined} />}
+              {downloadJob?.status === 'cancelled' && <Notice tone="info" text={tt('scoreComposeStopped')} />}
+              {transcriberReady && <div inert={melodyReading}>
+                <SoundSource key={panelId} place={melodySource === 'mic' ? 'score-mic' : 'score-track'} label={scoreAudioLabel} showLabel={false}
+                  sources={melodySource === 'mic' ? ['mic'] : ['library', 'file']}
+                  need={melodySource === 'mic' ? { min: 2, good: 10, max: SCORE_AUDIO_MINUTES * 60 } : undefined}
+                  disabled={scoreEditsDisabled} value={melodyPick} onChange={pick => {
+                    if (panelId !== melodyPanel.current || melodyReading) return;
+                    setMelodyPick(pick);
+                    setMelodyProblem(null);
+                    if (pick && melodySource === 'track') void readMelody(pick);
+                  }} />
+              </div>}
+              {transcriberReady && melodyPick && !melodyReading && (melodySource === 'mic' || melodyProblem?.stopped) &&
+                <SecondaryButton disabled={scoreEditsDisabled} onClick={() => void readMelody(melodyPick)}>
+                  {tt('scoreExtractNotes')}
+                </SecondaryButton>}
+              {melodyReading && <Notice tone="info" text={scoreAudioBusy} action={{ label: tt('scoreStopRecognition'), run: () => {
+                cancelCoverRead();
+                setMelodyProblem({ text: tt('scoreRecognitionStopped'), stopped: true });
+              } }} />}
+              {melodyProblem && (melodyProblem.stopped ? <Notice tone="info" text={melodyProblem.text} /> :
+                <ErrorNote compact text={melodyProblem.text} detail={melodyProblem.detail}
+                  action={melodySource === 'track' && melodyPick ? { label: tt('scoreChooseAnother'), run: () => {
+                    setMelodyPick(null);
+                    setMelodyProblem(null);
+                  } } : undefined} />)}
+            </div>}
+            {bedOpen && !compositionLocked && (
               <div className="mt-2 rounded-lg border border-zinc-100 p-2 dark:border-white/5">
-                <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('chordBedHint')}</p>
+                <div className="mb-2 flex items-start justify-between gap-2">
+                  <p className="text-[11px] leading-4 text-zinc-500">{tt('chordBedHint')}</p>
+                  <SecondaryButton aria-label={tt('scoreClose')} disabled={bedBusy} onClick={() => setBedOpen(false)}>
+                    <X size={14} aria-hidden />
+                  </SecondaryButton>
+                </div>
                 {musicEngine === 'local' && mode !== 'cover' && (
                   <SoundSource place="backing" label={backingLabel} sources={['library', 'file']} none={formCardStrings[language].noBacking}
                     value={backingSongId ? { songId: backingSongId, title: '', origin: 'library' } : null}
@@ -2788,28 +3070,32 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       options={BED_METERS.map(meter => ({ value: meter, label: meter }))} />
                   </Field>
                 </div>
-                <button
-                  type="button"
+                <SecondaryButton
                   disabled={scoreEditsDisabled}
                   onClick={() => {
-                    setError(null);
+                    const signal = beginCoverRead();
+                    setBedProblem(null);
+                    setBedWritten(null);
                     setBedBusy(true);
                     void chordBed({ bpm: Math.max(0, Math.round(Number(bedBpm))) || 0, key: bedKey, meter: bedMeter, lyrics: lyrics.replace(/\r\n?/g, '\n') })
                       .then(answer => {
-                        if (failed(answer)) { setError(failText.chordBed, answer.error); return; }
-                        setAbc(answer.abc.trimEnd());
-                        resetScoreVariants();
-                        setScoreCover(null);
-                        setScoreOpening(false);
+                        if (signal.aborted) return;
+                        if (failed(answer)) throw new Error(answer.error);
+                        replaceScore(answer.abc.trimEnd());
                         setBedWritten(answer.sections);
+                      })
+                      .catch(reason => {
+                        if (!signal.aborted) setBedProblem(reason instanceof Error ? reason.message : String(reason));
                       })
                       .finally(() => setBedBusy(false));
                   }}
-                  className="mt-2 inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-3 py-1.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
+                  className="mt-2"
+                  aria-busy={bedBusy}
                 >
-                  {bedBusy ? <Loader2 size={13} className="animate-spin" /> : <Grid2x2 size={13} />}
-                  {abc.trim() ? tt('chordBedWriteAgain') : tt('chordBedWrite')}
-                </button>
+                  {bedBusy ? <Loader2 size={13} className="animate-spin" /> : <Grid2x2 size={13} aria-hidden />}
+                  {tt(bedBusy ? 'scoreWritingBed' : 'chordBedWrite')}
+                </SecondaryButton>
+                {bedProblem && <div className="mt-2"><ErrorNote compact text={failText.chordBed} detail={bedProblem} /></div>}
                 {bedWritten && (
                   <p className="mt-2 text-[11px] leading-4 text-zinc-500">
                     {tt('chordBedWritten').replace('{sections}', () => bedLine(bedWritten))}
@@ -3940,6 +4226,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         <MidiImportDialog
           chordsWanted={!coverMelodyOnly}
           initial={midiCover}
+          keepLyricsByDefault
           onCancel={() => setMidiCover(null)}
           onOpen={imported => {
             setMidiCover(null);
@@ -3951,6 +4238,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             setCot(imported.mode);
             if (imported.lyrics) setLyrics(current => (current.trim() ? current : imported.lyrics ?? ''));
             setSemanticTokens('');
+          }}
+        />
+      )}
+      {(yue || packedYue) && midiScore && !scoreDisabled && (
+        <MidiImportDialog
+          chordsWanted={effectiveCot === 'full'}
+          initialFile={midiScore}
+          onCancel={() => setMidiScore(null)}
+          onOpen={imported => {
+            if (scoreEditsDisabled) return;
+            cancelCoverRead();
+            replaceScore(imported.abc.trimEnd());
+            setScoreOrigin({});
+            if (imported.lyrics) {
+              if (lyrics.trim() && lyrics !== imported.lyrics) setPendingLyrics(imported.lyrics);
+              else applyIncomingLyrics(imported.lyrics);
+            }
           }}
         />
       )}
