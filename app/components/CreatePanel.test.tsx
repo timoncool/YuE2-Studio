@@ -1761,6 +1761,45 @@ describe('incoming lyrics requests', () => {
     expect(buttonNamed('Replace')).toBeUndefined();
   });
 
+  it.each([200, 503])('imports ACE-Step lyrics without a profile (HTTP %i)', async status => {
+    vi.mocked(fetch).mockImplementation(async url => url === '/v1/music/native/acestep-cpp/profiles'
+      ? Response.json({ engine: 'acestep-cpp', engine_installed: true, profiles: [] }, { status })
+      : Response.json({}));
+    const send = (id: number) => act(() => root.render(panel({ musicEngine: 'acestep-cpp', request: { id, kind: 'lyrics', text } })));
+
+    send(1);
+    await flush();
+    expect(lyricsField().value).toBe(text);
+    expect(buttonNamed('Replace')).toBeUndefined();
+
+    type(lyricsField(), 'existing words');
+    send(2);
+    expect(lyricsField().value).toBe('existing words');
+    click(buttonNamed('Replace')!);
+    expect(lyricsField().value).toBe(text);
+  });
+
+  it.each([200, 503])('asks for a model when HOT-Step lyrics depend on a missing profile (HTTP %i)', async status => {
+    vi.mocked(fetch).mockImplementation(async url => url === '/v1/music/native/hotstep/profiles'
+      ? Response.json({ engine: 'hotstep', engine_installed: true, profiles: [] }, { status })
+      : Response.json({}));
+    localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'existing words' }));
+    const toast = vi.fn();
+    window.addEventListener('yue:toast', toast);
+    try {
+      act(() => root.render(panel({ musicEngine: 'hotstep', request: { id: 1, kind: 'lyrics', text } })));
+      await flush();
+
+      expect(toast).toHaveBeenCalledWith(expect.objectContaining({ detail: {
+        type: 'info', message: 'Select a model profile that supports lyrics, then use the text again.',
+      } }));
+      expect(lyricsField().value).toBe('existing words');
+      expect(buttonNamed('Replace')).toBeUndefined();
+    } finally {
+      window.removeEventListener('yue:toast', toast);
+    }
+  });
+
   it('preserves the draft and asks for a singing model when the lyrics card is absent', async () => {
     const model = 'magenta_realtime_2';
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ engine: 'audio.cpp', models: [
@@ -1845,6 +1884,7 @@ describe('tool result navigation', () => {
   });
 
   beforeEach(async () => {
+    window.history.replaceState({}, '', '/');
     const queries = await vi.importActual<typeof import('../services/studioQueries')>('../services/studioQueries');
     vi.mocked(useLibrarySongs).mockImplementation(queries.useLibrarySongs);
   });
@@ -1975,6 +2015,26 @@ describe('tool result navigation', () => {
     await flush();
     expect(host.querySelector('main[aria-label="stemsTitle"]')).not.toBeNull();
     expect(field('textarea[readonly]')).toBeNull();
+  });
+
+  it.each(['stems', 'midi'])('opens explicit %s for the chosen track instead of returning to the transcript', async tool => {
+    const source = song('recognised-track');
+    const other = song('other-track');
+    await openStudio(url => {
+      if (url === '/v1/library/songs') return Response.json([source, other]);
+      if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
+      if (url === '/v1/midi') return Response.json({ sizes: [] });
+      if (url === `/v1/library/songs/${other.id}/midi`) return Response.json(null);
+    });
+
+    act(() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', {
+      detail: { songId: source.id, text: 'Words from the recognised track' },
+    })));
+    act(() => window.dispatchEvent(new CustomEvent('yue:open-stems', { detail: { songId: other.id, tool } })));
+    await flush();
+
+    expect(host.querySelector(`main[aria-label="${tool}Title"]`)).not.toBeNull();
+    expect(listField('Track')?.value).toBe(other.title);
   });
 
   it('keeps the newer recognition when an older run finishes after its Tools screen unmounts', async () => {

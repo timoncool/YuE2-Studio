@@ -272,7 +272,7 @@ function AppContent() {
         return;
       }
       const ask = (event as CustomEvent<string | { songId: string; tool: ToolId }>).detail;
-      setRecogniseReturn(target => target?.used ? null : target);
+      setRecogniseReturn(null);
       setStemsSongId(typeof ask === 'string' ? ask : ask.songId);
       const tool = typeof ask === 'string' ? 'stems' : ask.tool;
       setToolsTool(tool);
@@ -764,9 +764,10 @@ function AppContent() {
       } else if (path === '/news') {
         setCurrentView('news');
       } else if (path === '/tools' || path.startsWith('/tools/')) {
-        const tool = path.split('/')[2];
-        if (tool) setRecogniseReturn(target => target?.used ? null : target);
-        setToolsTool((TOOL_IDS as readonly string[]).includes(tool) ? tool as ToolId : null);
+        const [, , routeTool] = path.split('/');
+        const tool = TOOL_IDS.find(id => id === routeTool);
+        if (tool) setRecogniseReturn(null);
+        setToolsTool(tool ?? null);
         setCurrentView('tools');
       } else if (path === '/adapters' || path === '/voices') {
         setCurrentView(path.slice(1) as View);

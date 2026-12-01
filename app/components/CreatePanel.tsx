@@ -1358,14 +1358,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // run again each time it is shown, and must not repeat what they already did.
   const appliedRequest = useRef<number | null>(null);
   const [pendingLyrics, setPendingLyrics] = useState<string | null>(null);
-  const lyricsCapabilityKnown = !nativeEngine || Boolean(native.profile);
+  const lyricsProfileMissing = (audioCpp || nativeEngine === 'hotstep') && !native.profile;
+  const lyricsProfileLoading = lyricsProfileMissing && native.loading;
   useEffect(() => {
     if (!request || appliedRequest.current === request.id) return;
-    if (request.kind === 'lyrics' && !lyricsCapabilityKnown) return;
+    if (request.kind === 'lyrics' && lyricsProfileLoading) return;
     appliedRequest.current = request.id;
     if (request.kind === 'lyrics') {
       const onlyTagsOrBlank = /^\s*(?:\[[^\[\]\r\n]+\]\s*)*$/.test(lyrics);
-      if (!hasLyricsField || onlyTagsOrBlank) applyIncomingLyrics(request.text);
+      if (lyricsProfileMissing || !hasLyricsField || onlyTagsOrBlank) applyIncomingLyrics(request.text);
       else setPendingLyrics(request.text);
       return;
     }
@@ -1424,7 +1425,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
     // The request uses the form state and actions from the render that received it.
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [request, lyricsCapabilityKnown]);
+  }, [request, lyricsProfileLoading, lyricsProfileMissing]);
 
   const clearDraft = () => {
     cancelCoverRead();
@@ -2443,7 +2444,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const toolResultText = toolResultStrings[language];
   const applyIncomingLyrics = (text: string) => {
     setPendingLyrics(null);
-    if (!hasLyricsField) {
+    if (lyricsProfileMissing || !hasLyricsField) {
+      const selectLyricsProfile = {
+        ru: 'Выберите профиль модели с поддержкой текста и вставьте слова снова.',
+        en: 'Select a model profile that supports lyrics, then use the text again.',
+        zh: '请选择支持歌词的模型配置，然后再次使用这段文字。',
+        ja: '歌詞に対応するモデルのプロファイルを選んでから、もう一度テキストを挿入してください。',
+        ko: '가사를 지원하는 모델 프로필을 선택한 뒤 텍스트를 다시 삽입하세요.',
+        pt: 'Escolha um perfil de modelo compatível com letras e insira o texto de novo.',
+      };
       const needsLyricsModel = {
         ru: 'Выбранная модель не поёт слова — выберите модель с текстом и вставьте снова.',
         en: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
@@ -2452,7 +2461,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         ko: '선택한 모델은 가사를 노래하지 않습니다. 가사를 지원하는 모델을 선택한 뒤 다시 삽입하세요.',
         pt: 'O modelo escolhido não canta palavras. Escolha um modelo com suporte a letras e insira o texto de novo.',
       };
-      window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: needsLyricsModel[language], type: 'info' } }));
+      const message = (lyricsProfileMissing ? selectLyricsProfile : needsLyricsModel)[language];
+      window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'info' } }));
       return;
     }
     if (assistRun.current) stopAssistant();
@@ -2847,15 +2857,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
           {mode === 'cover' && (
             <Card title={tt('coverTitle')} icon={<AudioLines size={13} />}>
-              <p className="text-xs leading-5 text-zinc-600 dark:text-zinc-300">{tt('coverIntro')}</p>
-              <ol className="mt-3 space-y-1.5 text-[11px] leading-4 text-zinc-500">
-                <li><b className="text-zinc-700 dark:text-zinc-200">1.</b> {tt('coverStep1')}</li>
-                <li><b className="text-zinc-700 dark:text-zinc-200">2.</b> {tt('coverStep2')}</li>
-                <li><b className="text-zinc-700 dark:text-zinc-200">3.</b> {tt('coverStep3')}</li>
-              </ol>
-              <div className="mt-3 border-t border-zinc-100 pt-3 dark:border-white/5">
-                <Switch checked={coverMelodyOnly} onChange={setCoverMelodyOnly} label={tt('coverMelodyOnly')} hint={tt('coverMelodyOnlyHint')} />
-              </div>
+              <Switch checked={coverMelodyOnly} onChange={setCoverMelodyOnly} label={tt('coverMelodyOnly')} hint={tt('coverMelodyOnlyHint')} />
               {!transcriberReady && (
                 <div className="mt-3"><Notice text={tt('transcriberMissing')}
                   action={onOpenEngines ? { label: `${enginePageStrings[language][0]} ↗`, run: () => onOpenEngines(musicEngine) } : undefined} /></div>
@@ -2884,9 +2886,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 }}
               />
               <div className="mt-3">
-                <SoundSource place="cover" label={tt('coverPickRecording')} hint={tt('coverFromLibraryHint')} disabled={!transcriberReady || transcribing !== null}
+                <SoundSource place="cover" label={tt('coverPickRecording')} disabled={!transcriberReady || transcribing !== null}
                   value={coverSongId ? { songId: coverSongId, title: coverSource, origin: 'library' } : null}
                   onChange={pick => { if (pick) coverFromSong(pick.songId, pick.title || pick.song?.title || '', pick.song?.lyrics); }} />
+                <p className="mt-1 text-[11px] leading-4 text-zinc-500">{tt('coverFromLibraryHint')}</p>
               </div>
               {transcribing !== null && <p role="status" className="mt-2 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300"><Loader2 size={13} className="animate-spin" />{`${tt('transcribing')} · ${transcribing}`}</p>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
@@ -3313,7 +3316,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                         <BackingHarmony songId={backingSongId} onApplyKey={setBedKey} />
                       </div>
                     )}
-                    <div className="grid grid-cols-3 gap-2">
+                    <div className="grid grid-cols-[repeat(auto-fit,minmax(min(100%,7rem),1fr))] gap-2">
                       <Field label={tt('chordBedTempo')}>
                         <input value={bedBpm} onChange={event => setBedBpm(event.target.value)} inputMode="numeric" className={CONTROL} />
                       </Field>
