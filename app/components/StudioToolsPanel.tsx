@@ -436,7 +436,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
               ] as const).map(model => {
                 if (!status || model.id !== status.engine) {
-                  return { ...model, installed: status?.engines?.[model.id]?.ready };
+                  // The inactive engine's readiness also depends on the runtime for the chosen device.
+                  return { ...model, installed: status?.engines?.[model.id]?.ready ? true : undefined };
                 }
                 if (status.ready) return { ...model, installed: true };
                 if (download || serverMissing) return model;
