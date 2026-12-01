@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
 import {
   Play, Pause, SkipBack, Repeat, RotateCcw, Headphones, Search, X,
   AudioLines, FolderOpen, Circle, Waves, ListMusic,
@@ -8,6 +8,7 @@ import { trackCoverUrl } from '../../services/playerPanels';
 import { stemOf } from '../../services/songStems';
 import { saveFile } from '../../services/saveFile';
 import { DjMixer, type DjDeck, type DjDeckSnapshot } from '../../services/djMixer';
+import { onDjLoad, takeDjLoad, type DjLoad } from '../../services/djMode';
 import { semitonesFromPlaybackRate } from '../../services/playbackTempo';
 import { DjStemControls, type DjStemError } from './DjStemControls';
 import { DjPitchFader } from './DjPitchFader';
@@ -344,9 +345,12 @@ export const DjMode: React.FC<{
   const startedHere = useRef<{ songId: string; engine: DjSeparationEngine } | null>(null);
   const statusRequest = useRef(0);
   const stemLoadRequests = useRef([0, 0]);
+  const entryLoad = useRef<DjLoad | null | undefined>(undefined);
   const tick = useRef<() => void>(() => {});
   const leaveFromKeyboard = useRef<() => void>(() => {});
   tick.current = () => setRevision(value => value + 1);
+
+  const libraryPlayable = useMemo(() => library.filter(song => song.audioUrl && !song.isGenerating && song.stage !== 'failed' && song.stage !== 'cancelled'), [library]);
 
   const attachStems = useCallback(async (deck: DjDeck, index: DeckIndex, songId: string) => {
     const request = ++stemLoadRequests.current[index];
@@ -362,19 +366,39 @@ export const DjMode: React.FC<{
     }
   }, []);
 
+  const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[]) => {
+    const deck = target.decks[index];
+    deck.load(song, tracks);
+    setSelected(song);
+    if (stemOf(song) === null) void attachStems(deck, index, song.id);
+  };
+
+  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
+    if (request) {
+      const song = libraryPlayable.find(candidate => candidate.id === request.songId);
+      if (song) loadDeck(target, request.deck === 'A' ? 0 : 1, song, libraryPlayable);
+    } else if (initialSong?.audioUrl) {
+      loadDeck(target, 0, initialSong, library);
+    }
+  });
+
   useEffect(() => {
     const created = new DjMixer(() => tick.current());
     setMixer(created);
-    if (initialSong?.audioUrl) {
-      created.decks[0].load(initialSong, library);
-      if (stemOf(initialSong) === null) void attachStems(created.decks[0], 0, initialSong.id);
-    }
+    // StrictMode replays setup, so remember the first take, including an empty queue.
+    if (entryLoad.current === undefined) entryLoad.current = takeDjLoad() ?? null;
+    applyDjLoad(created, entryLoad.current);
+    const unsubscribe = onDjLoad(() => {
+      const request = takeDjLoad();
+      if (request) applyDjLoad(created, request);
+    });
     return () => {
+      unsubscribe();
       ++stemLoadRequests.current[0];
       ++stemLoadRequests.current[1];
       created.dispose();
     };
-  }, []); // eslint-disable-line react-hooks/exhaustive-deps
+  }, []);
 
   useEffect(() => {
     const key = (event: KeyboardEvent) => {
@@ -447,7 +471,6 @@ export const DjMode: React.FC<{
     };
   }, [mixer, refreshSeparation]);
 
-  const libraryPlayable = useMemo(() => library.filter(song => song.audioUrl && !song.isGenerating && song.stage !== 'failed' && song.stage !== 'cancelled'), [library]);
   const idsInCollections = useMemo(() => new Set(playlists.flatMap(list => list.songIds || [])), [playlists]);
   const visibleSongs = useMemo(() => {
     const collection = source.startsWith('collection:') ? playlists.find(list => list.id === source.slice('collection:'.length)) : null;
@@ -475,11 +498,7 @@ export const DjMode: React.FC<{
   }, [libraryPlayable]);
 
   const load = (index: DeckIndex, song: Song) => {
-    if (!mixer) return;
-    const deck = mixer.decks[index];
-    deck.load(song, libraryPlayable);
-    setSelected(song);
-    if (stemOf(song) === null) void attachStems(deck, index, song.id);
+    if (mixer) loadDeck(mixer, index, song, libraryPlayable);
   };
 
   const loadFromRow = (event: React.KeyboardEvent<HTMLDivElement>, song: Song) => {

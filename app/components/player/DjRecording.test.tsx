@@ -1,15 +1,19 @@
 import React, { act } from 'react';
-import { createRoot } from 'react-dom/client';
-import { expect, it, vi } from 'vitest';
+import { createRoot, type Root } from 'react-dom/client';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DjMode } from './DjMode';
 import { I18nProvider } from '../../context/I18nContext';
+import { queueDjLoad, takeDjLoad } from '../../services/djMode';
+import type { Song } from '../../types';
 
 const recorder = vi.hoisted(() => ({ stop: vi.fn() }));
+const deckSpies = vi.hoisted(() => [0, 1].map(() => ({ load: vi.fn(), attachNativeStems: vi.fn() })));
 vi.mock('../../services/externalLinks', () => ({ isDesktop: () => true }));
 vi.mock('../../services/djMixer', () => ({
   DjMixer: class {
     recording = false;
-    decks = [0, 1].map(() => ({
+    decks = deckSpies.map(spies => ({
+      ...spies,
       meter: { frequencyBinCount: 0 },
       state: {
         song: null, time: 0, duration: 0, rate: 1, level: 1,
@@ -25,6 +29,84 @@ vi.mock('../../services/djMixer', () => ({
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+describe('DJ deck requests', () => {
+  const [deckA, deckB] = deckSpies;
+  const currentSong: Song = {
+    id: 'current', title: 'Current song', audioUrl: '/current.wav',
+    lyrics: '', style: '', tags: [], coverUrl: '', duration: '1:00', createdAt: new Date(0),
+  };
+  const requestedSong: Song = { ...currentSong, id: 'requested', title: 'Requested song', audioUrl: '/requested.wav' };
+  const view = (library: Song[]) => (
+    <I18nProvider><DjMode library={library} playlists={[]} initialSong={currentSong} onClose={() => {}} /></I18nProvider>
+  );
+  let root: Root;
+
+  beforeEach(() => {
+    for (const deck of deckSpies) {
+      deck.load.mockClear();
+      deck.attachNativeStems.mockClear();
+    }
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stems: ['vocals'] })));
+    root = createRoot(document.createElement('div'));
+  });
+
+  afterEach(() => {
+    act(() => root.unmount());
+    takeDjLoad();
+    vi.unstubAllGlobals();
+  });
+
+  it('loads the queued stem into B on both StrictMode setups without loading A', async () => {
+    const stem: Song = {
+      ...requestedSong,
+      derived: { from: currentSong.id, fromTitle: currentSong.title, tool: 'stems', settings: { stem: 'vocals' } },
+    };
+    const library = [currentSong, stem];
+    queueDjLoad(stem.id, 'B');
+    await act(async () => root.render(<React.StrictMode>{view(library)}</React.StrictMode>));
+
+    expect(deckA.load).not.toHaveBeenCalled();
+    expect(deckB.load.mock.calls).toEqual([[stem, library], [stem, library]]);
+    expect(deckB.attachNativeStems).not.toHaveBeenCalled();
+    expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it('loads a request into A while open using the latest library', async () => {
+    await act(async () => root.render(view([currentSong])));
+    const library = [currentSong, requestedSong];
+    await act(async () => root.render(view(library)));
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+
+    await act(async () => queueDjLoad(requestedSong.id, 'A'));
+
+    expect(deckA.load).toHaveBeenCalledTimes(2);
+    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, library);
+    expect(deckA.attachNativeStems).toHaveBeenLastCalledWith(requestedSong.id, ['vocals']);
+    expect(deckB.load).not.toHaveBeenCalled();
+    expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it('loads the current song into A on ordinary entry', async () => {
+    const library = [currentSong];
+    await act(async () => root.render(view(library)));
+
+    expect(deckA.load.mock.calls).toEqual([[currentSong, library]]);
+    expect(deckB.load).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    { state: 'disappeared', library: [currentSong] },
+    { state: 'no longer playable', library: [currentSong, { ...requestedSong, stage: 'failed' }] },
+  ])('leaves both decks alone when the queued song is $state', async ({ library }) => {
+    queueDjLoad(requestedSong.id, 'B');
+    await act(async () => root.render(view(library)));
+
+    expect(deckA.load).not.toHaveBeenCalled();
+    expect(deckB.load).not.toHaveBeenCalled();
+    expect(takeDjLoad()).toBeUndefined();
+  });
+});
 
 it('holds the original recording through cancellation and a failed write, then saves it on retry', async () => {
   const blob = new Blob(['recorded mix'], { type: 'audio/webm;codecs=opus' });
