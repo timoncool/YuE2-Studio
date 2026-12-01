@@ -6,9 +6,10 @@ import { soundSourceStrings } from '../i18n/soundSource';
 import { Ear, ListChecks, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
-import { CHOICE, CONTROL, Field, LABEL, SliderRow, ditKind } from './AceStudioFields';
+import { CHOICE, CONTROL, Field, LABEL, ditKind } from './AceStudioFields';
 import { splitDit } from './AceDitSwitcher';
 import { Select } from './kit/Select';
+import { SliderField } from './kit/SliderField';
 
 /**
  * ACE-Step Studio 4.0.1's source card, carried over: the song a task works on, with a listen and a file upload, the
@@ -157,8 +158,8 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         )}
         {(task === 'cover' || task === 'cover-nofsq') && (
           <div className="space-y-3">
-            <SliderRow label={tt('aceCoverStrength')} value={value.audio_cover_strength ?? ''} fallback={1} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, audio_cover_strength: next })} />
-            <SliderRow label={tt('aceCoverNoise')} value={value.cover_noise_strength ?? ''} fallback={0} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, cover_noise_strength: next })} />
+            <SliderField label={tt('aceCoverStrength')} value={value.audio_cover_strength ?? ''} fallback={1} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, audio_cover_strength: next })} />
+            <SliderField label={tt('aceCoverNoise')} value={value.cover_noise_strength ?? ''} fallback={0} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, cover_noise_strength: next })} />
             <p className="text-[11px] leading-4 text-zinc-500">{tt('aceCoverHint')}</p>
           </div>
         )}

@@ -9,6 +9,9 @@ import { afterGenerationPause } from '../services/generationPause';
 import { AuthProvider } from '../context/AuthContext';
 import { ResponsiveProvider } from '../context/ResponsiveContext';
 import { librarySongsNow, queryClient, useLibrarySongs } from '../services/studioQueries';
+import { rvcApplyStrings } from '../i18n/rvcApply';
+import { rvcQuickStrings } from '../i18n/rvcQuick';
+import { voicesPageStrings } from '../i18n/voicesPage';
 import { yue2 } from '../i18n/yue2';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
@@ -548,28 +551,45 @@ it('uses explicit controls for the YuE2 engine and follows the shared paused sta
   expect(buttonNamed('Resume YuE2 engine')).toBeUndefined();
 });
 
-it('snapshots the last voice only when an automatic RVC take is enabled', async () => {
+it.each([null, 'singer.index'])('snapshots the automatic voice replacement with index %s', async indexName => {
+  const labels = voicesPageStrings.en;
   localStorage.setItem('studio.rvc.voiceId', 'installed-voice');
   localStorage.setItem('studio.rvc.backend', 'audio.cpp');
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/rvc/voices'
-    ? [{ id: 'installed-voice', model_name: 'singer.pth', index_name: null, version: 2, origin: { name: 'Warm singer' } }] : {})));
+    ? [{ id: 'installed-voice', model_name: 'singer.pth', index_name: indexName, version: 2, origin: { name: 'Warm singer' } }] : {})));
   act(() => root.render(panel({})));
   await flush();
   type(field('textarea')!, 'calm folk');
   click(buttonNamed('create')!);
   expect(sent[0].rvc_after).toBeUndefined();
 
-  click(buttonNamed('Voice replacement')!);
-  click(buttonNamed('Add a voice')!);
+  click(buttonNamed(rvcQuickStrings.en.after)!);
+  click(buttonNamed(labels.addVoice)!);
   click([...document.querySelectorAll<HTMLButtonElement>('[role="menuitem"]')].find(item => item.textContent?.includes('Warm singer'))!);
   expect(host.textContent).toContain('Warm singer');
-  const pitch = host.querySelector<HTMLInputElement>('input[type="range"][aria-label="Pitch, semitones"]')!;
-  act(() => {
-    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(pitch, '-3');
-    pitch.dispatchEvent(new Event('input', { bubbles: true }));
-  });
+  const pitch = host.querySelector(`[role="spinbutton"][aria-label="${labels.pitch}"]`)!;
+  expect(pitch.getAttribute('aria-valuemin')).toBe('-24');
+  expect(pitch.getAttribute('aria-valuemax')).toBe('24');
+  for (let step = 0; step < 3; step++) {
+    act(() => pitch.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowDown', bubbles: true })));
+  }
+  const blend = host.querySelector<HTMLInputElement>(`input[type="range"][aria-label="${labels.blend}"]`);
+  if (indexName) {
+    const amount = host.querySelector<HTMLInputElement>(`input[role="spinbutton"][aria-label="${labels.blend}"]`)!;
+    expect(blend).toMatchObject({ min: '0', max: '100', step: '5' });
+    expect(amount.value).toBe('0%');
+    type(blend!, '65');
+    expect(amount.value).toBe('65%');
+    act(() => amount.focus());
+    type(amount, '70');
+    act(() => amount.blur());
+    expect(blend!.value).toBe('70');
+  } else {
+    expect(blend).toBeNull();
+    expect(host.textContent).toContain(rvcApplyStrings.en.noIndex);
+  }
   click(buttonNamed('create')!);
-  expect(sent[1].rvc_after).toEqual({ voice_id: 'installed-voice', backend: 'audio.cpp', semitone_shift: -3, retrieval_blend: 0 });
+  expect(sent[1].rvc_after).toEqual({ voice_id: 'installed-voice', backend: 'audio.cpp', semitone_shift: -3, retrieval_blend: indexName ? 0.7 : 0 });
 });
 
 describe('pauses between repeated generations (#261)', () => {
@@ -1587,7 +1607,10 @@ it('creates native ACE covers and restores a migrated repaint with its source, r
   expect(buttonNamed('aceTask_cover')).toBeUndefined();
   select('aceSource', 'origin');
   expect(buttonNamed('aceTask_cover')!.getAttribute('aria-pressed')).toBe('true');
+  const strength = host.querySelector<HTMLInputElement>('input[role="spinbutton"][aria-label="aceCoverStrength"]')!;
+  expect(strength.value).toBe('1.00');
   type(field('input[type="range"][aria-label="aceCoverStrength"]') as HTMLInputElement, '0.65');
+  expect(strength.value).toBe('0.65');
   click(create());
   expect(sent[0]).toMatchObject({
     music_source: { kind: 'native', engine: 'acestep-cpp', model: 'balanced' },

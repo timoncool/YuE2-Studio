@@ -2,11 +2,11 @@ import React, { useState } from 'react';
 import { ChevronDown, ListChecks, Loader2, Sparkles, Undo2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { readAudioCodes, SCHEDULERS, SOLVERS } from '../services/aceEngine';
-import { NumberField } from './NumberField';
 import { SecondaryButton } from './kit/Buttons';
 import { Switch } from './kit/Switch';
 import { FIELD_CONTROL, FieldError } from './kit/FieldLabel';
 import { Select } from './kit/Select';
+import { SliderField } from './kit/SliderField';
 import Combobox from './kit/Combobox';
 
 /**
@@ -172,30 +172,6 @@ export const Field: React.FC<{ label: string; hint?: string; children: React.Rea
   </label>
 );
 
-
-export const SliderRow: React.FC<{
-  label: string; value: string; fallback: number; min: number; max: number; step: number; suffix?: string;
-  onChange: (value: string) => void; disabled?: boolean;
-}> = ({ label, value, fallback, min, max, step, suffix, onChange, disabled }) => {
-  const current = value.trim() === '' ? fallback : Number(value);
-  const shown = Number.isFinite(current) ? current : fallback;
-  const decimals = step < 1 ? String(step).split('.')[1]?.length ?? 1 : 0;
-  return (
-    <div className={disabled ? 'opacity-50' : undefined}>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
-        <span className="flex items-center text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
-          <NumberField value={shown} min={min} max={max} step={step} label={label} disabled={disabled}
-            format={number => `${number.toFixed(decimals)}${suffix ?? ''}`} onChange={number => onChange(String(number))} />
-          {value.trim() === '' && <span className="ml-1 text-zinc-400">·</span>}
-        </span>
-      </div>
-      <input type="range" min={min} max={max} step={step} value={shown} disabled={disabled} aria-label={label}
-        onChange={event => onChange(event.target.value)} className="mt-1.5 h-1 w-full cursor-pointer accent-pink-500" />
-    </div>
-  );
-};
-
 const Stage: React.FC<{ title: string; hint: string; children: React.ReactNode }> = ({ title, hint, children }) => (
   <section>
     <h4 className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{title}</h4>
@@ -315,7 +291,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
       <Switch checked={think} onChange={set('think')} label={tt('aceThink')} hint={tt('aceThinkHint')} />
       {think && task === 'text2music' && (
         <div>
-          <SliderRow label={tt('acePlanStrength')} value={get('audio_cover_strength')} fallback={1} min={0} max={1} step={0.05} onChange={set('audio_cover_strength')} />
+          <SliderField label={tt('acePlanStrength')} value={get('audio_cover_strength')} fallback={1} min={0} max={1} step={0.05} onChange={set('audio_cover_strength')} />
           <p className="mt-1 text-[11px] leading-4 text-zinc-500">{tt('acePlanStrengthHint')}</p>
         </div>
       )}
@@ -346,11 +322,11 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
           <Stage title={t('stageLm')} hint={tt('aceStageLmHint')}>
             <div className="space-y-3">
               <Switch checked={value.use_cot_caption === true} onChange={set('use_cot_caption')} label={tt('aceCotCaption')} hint={tt('aceCotCaptionHint')} />
-              <SliderRow label={tt('aceTemperature')} value={get('lm_temperature')} fallback={0.85} min={0} max={2} step={0.05} onChange={set('lm_temperature')} />
-              <SliderRow label={t('cfgScale')} value={get('lm_cfg_scale')} fallback={2} min={1} max={4} step={0.1} onChange={set('lm_cfg_scale')} />
-              <SliderRow label="Top-P" value={get('lm_top_p')} fallback={0.9} min={0} max={1} step={0.01} onChange={set('lm_top_p')} />
-              <SliderRow label={t('topK')} value={get('lm_top_k')} fallback={0} min={0} max={200} step={1} onChange={set('lm_top_k')} />
-              <SliderRow label={tt('aceRepPenalty')} value={get('lm_rep_penalty')} fallback={1} min={1} max={1.5} step={0.01} onChange={set('lm_rep_penalty')} />
+              <SliderField label={tt('aceTemperature')} value={get('lm_temperature')} fallback={0.85} min={0} max={2} step={0.05} onChange={set('lm_temperature')} />
+              <SliderField label={t('cfgScale')} value={get('lm_cfg_scale')} fallback={2} min={1} max={4} step={0.1} onChange={set('lm_cfg_scale')} />
+              <SliderField label="Top-P" value={get('lm_top_p')} fallback={0.9} min={0} max={1} step={0.01} onChange={set('lm_top_p')} />
+              <SliderField label={t('topK')} value={get('lm_top_k')} fallback={0} min={0} max={200} step={1} onChange={set('lm_top_k')} />
+              <SliderField label={tt('aceRepPenalty')} value={get('lm_rep_penalty')} fallback={1} min={1} max={1.5} step={0.01} onChange={set('lm_rep_penalty')} />
               <p className="-mt-1 text-[11px] leading-4 text-zinc-500">{tt('aceRepPenaltyHint')}</p>
               {(numberOrUndefined(value.lm_rep_penalty) ?? 1) > 1 && (
                 <>
@@ -359,12 +335,12 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
                       options={REP_MODES.map(mode => ({ value: mode, label: tt(`aceRepMode_${mode}`) }))} />
                   </Field>
                   <p className="-mt-1 text-[11px] leading-4 text-zinc-500">{tt(`aceRepModeHint_${repMode || 'presence'}`)}</p>
-                  <SliderRow label={tt('aceRepWindow')} value={get('lm_rep_window')} fallback={64} min={8} max={256} step={8}
+                  <SliderField label={tt('aceRepWindow')} value={get('lm_rep_window')} fallback={64} min={8} max={256} step={8}
                     suffix={` · ${((numberOrUndefined(value.lm_rep_window) ?? 64) / 5).toFixed(1)} ${tt('aceSecondsShort')}`} onChange={set('lm_rep_window')} />
                   {repMode === 'dry' && (
                     <div className="grid grid-cols-2 gap-2">
-                      <SliderRow label={tt('aceDryBase')} value={get('lm_dry_base')} fallback={1.75} min={1.05} max={4} step={0.05} onChange={set('lm_dry_base')} />
-                      <SliderRow label={tt('aceDryMinLen')} value={get('lm_dry_min_len')} fallback={3} min={2} max={32} step={1} onChange={set('lm_dry_min_len')} />
+                      <SliderField label={tt('aceDryBase')} value={get('lm_dry_base')} fallback={1.75} min={1.05} max={4} step={0.05} onChange={set('lm_dry_base')} />
+                      <SliderField label={tt('aceDryMinLen')} value={get('lm_dry_min_len')} fallback={3} min={2} max={32} step={1} onChange={set('lm_dry_min_len')} />
                     </div>
                   )}
                 </>
@@ -380,7 +356,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
           <div className="border-t border-zinc-100 pt-4 dark:border-white/5">
             <Stage title={tt('aceStageDit')} hint={tt('aceStageDitHint')}>
               <div className="space-y-3">
-                <SliderRow label={tt('aceShift')} value={get('shift')} fallback={dit.shift} min={1} max={5} step={0.1} onChange={set('shift')} />
+                <SliderField label={tt('aceShift')} value={get('shift')} fallback={dit.shift} min={1} max={5} step={0.1} onChange={set('shift')} />
                 <div className="grid grid-cols-2 gap-2">
                   <Field label={tt('aceSolver')}>
                     <Select<string> label={tt('aceSolver')} value={get('solver') || dit.solver} onChange={set('solver')} inputClassName={CONTROL}
@@ -399,12 +375,12 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
                         options={GUIDANCE.map(mode => ({ value: mode, label: tt(`aceGuidance_${mode}`) }))} />
                     </Field>
                     <div className="grid grid-cols-2 gap-2">
-                      <SliderRow label={tt('aceApgMomentum')} value={get('apg_momentum')} fallback={0.75} min={0} max={0.99} step={0.01} onChange={set('apg_momentum')} />
-                      <SliderRow label={tt('aceApgNorm')} value={get('apg_norm_threshold')} fallback={2.5} min={0} max={10} step={0.1} onChange={set('apg_norm_threshold')} />
+                      <SliderField label={tt('aceApgMomentum')} value={get('apg_momentum')} fallback={0.75} min={0} max={0.99} step={0.01} onChange={set('apg_momentum')} />
+                      <SliderField label={tt('aceApgNorm')} value={get('apg_norm_threshold')} fallback={2.5} min={0} max={10} step={0.1} onChange={set('apg_norm_threshold')} />
                     </div>
                     <div className="grid grid-cols-2 gap-2">
-                      <SliderRow label={tt('aceCfgStart')} value={get('cfg_interval_start')} fallback={0} min={0} max={1} step={0.05} onChange={set('cfg_interval_start')} />
-                      <SliderRow label={tt('aceCfgEnd')} value={get('cfg_interval_end')} fallback={1} min={0} max={1} step={0.05} onChange={set('cfg_interval_end')} />
+                      <SliderField label={tt('aceCfgStart')} value={get('cfg_interval_start')} fallback={0} min={0} max={1} step={0.05} onChange={set('cfg_interval_start')} />
+                      <SliderField label={tt('aceCfgEnd')} value={get('cfg_interval_end')} fallback={1} min={0} max={1} step={0.05} onChange={set('cfg_interval_end')} />
                     </div>
                     <p className="text-[11px] leading-4 text-zinc-500">{tt('aceCfgIntervalHint')}</p>
                   </>
@@ -421,7 +397,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
                 <Field label={tt('aceTimesteps')} hint={tt('aceTimestepsHint')}>
                   <input value={get('custom_timesteps')} onChange={event => set('custom_timesteps')(event.target.value)} placeholder="0.97,0.76,0.615,0.5,0.395,0.28,0.18,0.085,0" className={`${CONTROL} font-mono text-[11px]`} />
                 </Field>
-                <SliderRow label={tt('aceRetake')} value={get('retake_variance')} fallback={0} min={0} max={1} step={0.01} onChange={set('retake_variance')} />
+                <SliderField label={tt('aceRetake')} value={get('retake_variance')} fallback={0} min={0} max={1} step={0.01} onChange={set('retake_variance')} />
                 {numberOrUndefined(value.retake_variance) ? (
                   <Field label={tt('aceRetakeSeed')}><input value={get('retake_seed')} onChange={event => set('retake_seed')(event.target.value)} placeholder={tt('aceRandom')} inputMode="numeric" className={CONTROL} /></Field>
                 ) : null}
@@ -439,7 +415,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
               <Stage title={tt('aceGroupScales')} hint={tt('aceGroupScalesHint')}>
                 <div className="grid grid-cols-2 gap-3">
                   {GROUPS.map(group => (
-                    <SliderRow key={group} label={tt(`aceGroup_${group}`)} value={get(`group_${group}`)} fallback={1} min={0} max={2} step={0.05} onChange={set(`group_${group}`)} />
+                    <SliderField key={group} label={tt(`aceGroup_${group}`)} value={get(`group_${group}`)} fallback={1} min={0} max={2} step={0.05} onChange={set(`group_${group}`)} />
                   ))}
                 </div>
               </Stage>

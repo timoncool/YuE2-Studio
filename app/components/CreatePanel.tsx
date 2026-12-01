@@ -5,6 +5,7 @@ import { yueSamplingStrings } from '../i18n/yueSampling';
 
 import { chooseLastRvcVoice, readRvcBackend, useLastRvcVoice } from '../services/rvcQuick';
 import { responseJson, type Voice, voiceName } from '../services/rvcVoices';
+import { rvcApplyStrings } from '../i18n/rvcApply';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
@@ -72,7 +73,6 @@ import { MuLaCoverFields, mulaCoverTitle } from './MuLaCoverFields';
 import { HotStepCoverFields, type HotStepCoverDraft } from './HotStepCoverFields';
 import { SoulXSingerFields, soulxRequired, type SoulXInputs } from './SoulXSingerFields';
 import { Vevo2ModelDirectory, Vevo2SingingFields, vevo2SingingStrings, type Vevo2References } from './Vevo2SingingFields';
-import { NumberField } from './NumberField';
 import { CreateSpeedReference, type CreateSpeedProfile } from './CreateSpeedReference';
 import { AceTaskControls, aceTaskOptions, newAceTask, restoreAceTask } from './AceTaskControls';
 import { apiUrl } from '../services/apiBase';
@@ -96,6 +96,7 @@ import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
 import { Segments } from './kit/Segments';
+import { SliderField } from './kit/SliderField';
 import { Stepper } from './kit/Stepper';
 import { Disclosure } from './kit/Disclosure';
 import Combobox from './kit/Combobox';
@@ -416,47 +417,6 @@ const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode 
   </label>
 );
 
-
-/** A number you drag. Empty means "engine default", shown until touched. */
-const SliderRow: React.FC<{
-  label: string;
-  value: string;
-  fallback: number;
-  min: number;
-  max: number;
-  step: number;
-  suffix?: string;
-  onChange: (value: string) => void;
-  disabled?: boolean;
-  format?: (value: number) => string;
-}> = ({ label, value, fallback, min, max, step, suffix, onChange, disabled, format }) => {
-  const current = value.trim() === '' ? fallback : Number(value);
-  const shown = Number.isFinite(current) ? current : fallback;
-  const decimals = step < 1 ? String(step).split('.')[1]?.length ?? 1 : 0;
-  return (
-    <div className={disabled ? 'opacity-50' : undefined}>
-      <div className="flex items-baseline justify-between gap-2">
-        <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
-        <span className="flex items-center text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
-          <NumberField value={shown} min={min} max={max} step={step} label={label} disabled={disabled} format={format ?? (number => `${number.toFixed(decimals)}${suffix ?? ''}`)} onChange={number => onChange(String(number))} />
-          {value.trim() === '' && <span className="ml-1 text-zinc-400" title="engine default">·</span>}
-        </span>
-      </div>
-      <input
-        type="range"
-        min={min}
-        max={max}
-        step={step}
-        value={shown}
-        disabled={disabled}
-        aria-label={label}
-        onChange={event => onChange(event.target.value)}
-        className="mt-1.5 h-1 w-full cursor-pointer accent-pink-500"
-      />
-    </div>
-  );
-};
-
 /** A block of the form; with `fold` its title folds and opens it, and the choice is kept across restarts. */
 const Card: React.FC<{ title: string; icon?: React.ReactNode; actions?: React.ReactNode; fold?: string; foldedByDefault?: boolean; children: React.ReactNode }> = ({ title, icon, actions, fold, foldedByDefault, children }) => {
   // a card folded by default is kept open by an "!id" entry in the same list, any other card is kept folded by its id
@@ -642,7 +602,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const chosenRvcVoice = rvcVoices?.find(voice => voice.id === rvcVoice);
   const rvcTake = rvcAfter && Boolean(chosenRvcVoice);
   const [rvcShift, setRvcShift] = useState(0);
-  const [rvcBlend, setRvcBlend] = useState(0);
+  const [rvcBlendPercent, setRvcBlendPercent] = useState('0');
   const voicesText = voicesPageStrings[language];
   const openVoices = () => window.dispatchEvent(new CustomEvent('yue:navigate', { detail: 'voices' }));
   const writingText = songWritingStrings[language];
@@ -2489,7 +2449,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const generate = (request: YueRequest) => {
     cancelPause.current?.();
     const snapshot = rvcAfter && chosenRvcVoice && !instrumental
-      ? { ...request, rvc_after: { voice_id: rvcVoice, backend: readRvcBackend(), semitone_shift: rvcShift, retrieval_blend: chosenRvcVoice.index_name ? rvcBlend : 0 } }
+      ? { ...request, rvc_after: { voice_id: rvcVoice, backend: readRvcBackend(), semitone_shift: rvcShift, retrieval_blend: chosenRvcVoice.index_name ? Number(rvcBlendPercent) / 100 : 0 } }
       : request;
     if (forever) {
       foreverRequest.current = { ...snapshot };
@@ -3981,7 +3941,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             }
           >
             <div className="space-y-3">
-              <SliderRow
+              <SliderField
                 label={t('maxDuration')}
                 value={autoDuration ? '' : duration}
                 fallback={durationFallback}
@@ -4006,7 +3966,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {durationOfScore !== undefined && durationOfScore > effectiveDuration + 0.5 && (
                 <Notice variant="plain" text={tt('maxDurationScoreWarning').replace('{score}', formatDuration(Math.ceil(durationOfScore)))} />
               )}
-              <SliderRow
+              <SliderField
                 label={tt('flowSteps')}
                 value={steps}
                 fallback={Number(defaults.steps ?? 32)}
@@ -4021,7 +3981,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </Field>
             </div>
             <div className="mt-4 space-y-3 border-t border-zinc-100 pt-4 dark:border-white/5">
-              <SliderRow
+              <SliderField
                 label={tt('songsPerRequest')}
                 value={lmBatch}
                 fallback={1}
@@ -4032,7 +3992,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 disabled={maxBatch <= 1}
               />
               <p className="text-[11px] leading-4 text-zinc-500">{tt('songsPerRequestExplain')}{maxBatch <= 1 && ` ${tt('songsPerRequestHint')}`}</p>
-              <SliderRow
+              <SliderField
                 label={t('variationsBatch')}
                 value={synthBatch}
                 fallback={1}
@@ -4084,7 +4044,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <div className="space-y-4 border-t border-zinc-100 p-3 dark:border-white/5">
                 <Stage title={tt('stageScoreSampling')} hint={tt('stageScoreSamplingHint')}>
                   <div className="mb-3">
-                    <SliderRow label={engineParityLabels[language].transpose} value={transpose} fallback={0} min={-24} max={24} step={1}
+                    <SliderField label={engineParityLabels[language].transpose} value={transpose} fallback={0} min={-24} max={24} step={1}
                       disabled={!abc.trim() || effectiveCot === 'off' || Boolean(semanticTokens.trim())} onChange={setTranspose} />
                     <p className="mt-1 text-[11px] leading-4 text-zinc-500">{engineParityLabels[language].transposeHint}</p>
                   </div>
@@ -4095,7 +4055,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{tt('harmonyTitle')}</span>
                       <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{tt('harmonyHint')}</p>
                     </div>
-                    <SliderRow label={tt('chordVariety')} value={harmony.strength} fallback={0} min={0} max={16} step={0.5} disabled={effectiveCot === 'off'} onChange={harmonyField('strength')} />
+                    <SliderField label={tt('chordVariety')} value={harmony.strength} fallback={0} min={0} max={16} step={0.5} disabled={effectiveCot === 'off'} onChange={harmonyField('strength')} />
                     {(numberOrUndefined(harmony.strength) ?? 0) > 0 && (
                       <>
                         <Field label={tt('chordIdentity')} hint={tt(harmony.identity === 'spelling' ? 'chordIdentitySpellingHint' : 'chordIdentityRootHint')}>
@@ -4103,17 +4063,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                             options={[{ value: 'root', label: tt('chordIdentityRoot') }, { value: 'spelling', label: tt('chordIdentitySpelling') }]} />
                         </Field>
                         <div className="grid grid-cols-2 gap-2">
-                          <SliderRow label={tt('chordWindow')} value={harmony.window} fallback={16} min={4} max={64} step={1} onChange={harmonyField('window')} />
-                          <SliderRow label={tt('chordHold')} value={harmony.hold_limit} fallback={8} min={0} max={16} step={1} format={value => (value === 0 ? '∞' : String(value))} onChange={harmonyField('hold_limit')} />
+                          <SliderField label={tt('chordWindow')} value={harmony.window} fallback={16} min={4} max={64} step={1} onChange={harmonyField('window')} />
+                          <SliderField label={tt('chordHold')} value={harmony.hold_limit} fallback={8} min={0} max={16} step={1} format={value => (value === 0 ? '∞' : String(value))} onChange={harmonyField('hold_limit')} />
                         </div>
                       </>
                     )}
                     <div>
-                      <SliderRow label={tt('outsideKey')} value={harmony.outside_bonus} fallback={0} min={0} max={8} step={0.5} disabled={effectiveCot === 'off' || harmony.identity === 'spelling'} onChange={harmonyField('outside_bonus')} />
+                      <SliderField label={tt('outsideKey')} value={harmony.outside_bonus} fallback={0} min={0} max={8} step={0.5} disabled={effectiveCot === 'off' || harmony.identity === 'spelling'} onChange={harmonyField('outside_bonus')} />
                       <p className="mt-1 text-[11px] leading-4 text-zinc-500">{tt('outsideKeyHint')}</p>
                     </div>
                     <div>
-                      <SliderRow label={tt('sectionVariety')} value={harmony.section_strength} fallback={0} min={0} max={16} step={0.5} disabled={effectiveCot === 'off'} onChange={harmonyField('section_strength')} />
+                      <SliderField label={tt('sectionVariety')} value={harmony.section_strength} fallback={0} min={0} max={16} step={0.5} disabled={effectiveCot === 'off'} onChange={harmonyField('section_strength')} />
                       <p className="mt-1 text-[11px] leading-4 text-zinc-500">{tt('sectionVarietyHint')}</p>
                     </div>
                     <Switch checked={harmony.follow_lyrics} disabled={effectiveCot === 'off'} onChange={value => harmonyField('follow_lyrics')(String(value))} label={tt('followSections')} hint={tt('followSectionsHint')} />
@@ -4202,35 +4162,24 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </p>
           )}
           </>}
-          {!instrumental && <Card title={rvcText.title} icon={<Mic size={13} />} fold="rvc-after" foldedByDefault={!rvcTake}
+          {!instrumental && <Card title={rvcText.after} icon={<Mic size={13} />} fold="rvc-after" foldedByDefault={!rvcTake}
             actions={<button type="button" onClick={openVoices} className={ICON} title={voicesText.allVoices} aria-label={voicesText.allVoices}><ArrowUpRight size={14} aria-hidden /></button>}>
             <div className="space-y-3">
-              <p className="text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{rvcText.afterHint}</p>
               {rvcVoicesError && <ErrorNote compact text={failText.voices} detail={rvcVoicesError} />}
               {rvcTake && chosenRvcVoice ? <div className="rounded-lg border border-zinc-200 p-2.5 dark:border-white/10">
                 <div className="flex items-center justify-between gap-2">
-                  <span className="min-w-0">
-                    <span className="block truncate text-sm font-semibold text-zinc-900 dark:text-white">{voiceName(chosenRvcVoice)}</span>
-                    <span className="block truncate text-[11px] text-zinc-500 dark:text-zinc-400">{chosenRvcVoice.index_name ? voicesText.withIndex : voicesText.withoutIndex}</span>
-                  </span>
+                  <span className="min-w-0 truncate text-sm font-semibold text-zinc-900 dark:text-white">{voiceName(chosenRvcVoice)}</span>
                   <button type="button" onClick={() => setRvcAfter(false)} className={ICON} title={t('adaptersRemoveFromSong')} aria-label={t('adaptersRemoveFromSong')}><X size={13} /></button>
                 </div>
-                <div className="mt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{voicesText.pitch}</span>
-                    <NumberField value={rvcShift} min={-24} max={24} step={1} label={voicesText.pitch} onChange={value => setRvcShift(Math.round(value))} />
-                  </div>
-                  <input type="range" min={-24} max={24} step={1} value={rvcShift} aria-label={voicesText.pitch}
-                    onChange={event => setRvcShift(Number(event.target.value))} className="mt-1.5 h-5 w-full cursor-pointer accent-pink-500" />
+                <div className="mt-2 flex items-baseline justify-between gap-2">
+                  <FieldLabel>{voicesText.pitch}</FieldLabel>
+                  <Stepper value={rvcShift} min={-24} max={24} label={voicesText.pitch} onChange={setRvcShift} />
                 </div>
-                {chosenRvcVoice.index_name && <div className="mt-2">
-                  <div className="flex items-baseline justify-between gap-2">
-                    <span className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{voicesText.blend}</span>
-                    <NumberField value={rvcBlend} min={0} max={1} step={0.05} label={voicesText.blend} onChange={setRvcBlend} />
-                  </div>
-                  <input type="range" min={0} max={1} step={0.05} value={rvcBlend} aria-label={voicesText.blend}
-                    onChange={event => setRvcBlend(Number(event.target.value))} className="mt-1.5 h-5 w-full cursor-pointer accent-pink-500" />
-                </div>}
+                <div className="mt-2">
+                  {chosenRvcVoice.index_name
+                    ? <SliderField label={voicesText.blend} value={rvcBlendPercent} fallback={0} min={0} max={100} step={5} suffix="%" onChange={setRvcBlendPercent} />
+                    : <span className={FIELD_HINT_TEXT}>{rvcApplyStrings[language].noIndex}</span>}
+                </div>
               </div>
               : rvcVoices && rvcVoices.length === 0 ? <div className="flex flex-wrap items-center justify-between gap-2">
                 <span className="text-[11px] text-zinc-500">{rvcText.noVoices}</span>
@@ -4239,7 +4188,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               : rvcVoices && <PickerPill look="add" label={voicesText.addVoice} showLabel={false} status={<Plus size={13} aria-hidden />} value={voicesText.addVoice}>
                 {close => <>
                   {rvcVoices.map(voice => <PickerOption action key={voice.id} value={voice.id} selected={false} name={voiceName(voice)}
-                    hint={`${voice.model_name} · ${voice.index_name ? voicesText.withIndex : voicesText.withoutIndex}`}
                     onPick={() => { close(); chooseLastRvcVoice(voice.id); setRvcAfter(true); }} />)}
                   <div role="separator" className="my-1 border-t border-zinc-200 dark:border-white/10" />
                   <PickerOption action selected={false} name={voicesText.allVoices} side="↗" onPick={() => { close(); openVoices(); }} />
