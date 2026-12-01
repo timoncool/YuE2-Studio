@@ -1890,7 +1890,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/rvc/preview", post(rvc_audition::preview))
         .route("/v1/rvc/preview/{id}/{side}", get(rvc_audition::audio))
         .route("/v1/rvc/selection", get(rvc_quick::selected).put(rvc_quick::select))
-        .route("/v1/rvc/quick", get(rvc_quick::list).post(rvc_quick::start))
+        .route("/v1/rvc/quick", get(list_quick_rvc).post(rvc_quick::start))
         .route("/v1/rvc/quick/{id}", get(rvc_quick::status).delete(rvc_quick::cancel))
         .route("/v1/rvc/apply/setup", get(rvc_apply::setup).post(rvc_apply::install))
         .route("/v1/rvc/voices/{id}", axum::routing::delete(rvc_voices::remove))
@@ -2331,6 +2331,20 @@ async fn library_songs(State(state): State<AppState>) -> Result<Json<Vec<Value>>
 
 /// A song as the library's list carries it: without the replay request and
 /// the semantic stream, which only a re-render reads, from the song itself.
+async fn list_quick_rvc(state: State<rvc_quick::QueueRead>) -> Result<Json<Vec<Value>>, rvc_quick::Failure> {
+    let Json(jobs) = rvc_quick::list(state).await?;
+    let mut rows = Vec::with_capacity(jobs.len());
+    for job in jobs {
+        let mut row = serde_json::to_value(job).map_err(rvc_quick::internal)?;
+        if row["status"] == "failed" {
+            let detail = row.get("detail").ok_or_else(|| rvc_quick::internal("Missing RVC job detail field"))?;
+            row["error"] = detail.clone();
+        }
+        rows.push(row);
+    }
+    Ok(Json(rows))
+}
+
 fn listed_song(song: &library::Song) -> serde_json::Result<Value> {
     let mut value = serde_json::to_value(song)?;
     if let Some(fields) = value.as_object_mut() {
