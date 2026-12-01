@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DjMode } from './DjMode';
 import { I18nProvider } from '../../context/I18nContext';
+import { apiUrl } from '../../services/apiBase';
 import { queueDjLoad, takeDjLoad } from '../../services/djMode';
 import type { Song } from '../../types';
 
@@ -37,8 +38,14 @@ describe('DJ deck requests', () => {
     lyrics: '', style: '', tags: [], coverUrl: '', duration: '1:00', createdAt: new Date(0),
   };
   const requestedSong: Song = { ...currentSong, id: 'requested', title: 'Requested song', audioUrl: '/requested.wav' };
-  const view = (library: Song[]) => (
-    <I18nProvider><DjMode library={library} playlists={[]} initialSong={currentSong} onClose={() => {}} /></I18nProvider>
+  const nativeStem: Song = {
+    ...currentSong,
+    id: `${currentSong.id}#vocals`,
+    title: `${currentSong.title} · vocals`,
+    audioUrl: apiUrl(`/v1/library/songs/${currentSong.id}/stems/vocals`),
+  };
+  const view = (library: Song[], initialSong = currentSong) => (
+    <I18nProvider><DjMode library={library} playlists={[]} initialSong={initialSong} onClose={() => {}} /></I18nProvider>
   );
   let root: Root;
 
@@ -70,6 +77,30 @@ describe('DJ deck requests', () => {
     expect(deckB.load.mock.calls).toEqual([[stem, library], [stem, library]]);
     expect(deckB.attachNativeStems).not.toHaveBeenCalled();
     expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it.each(['A', 'B'] as const)('loads the temporary native stem into %s on entry', async side => {
+    const library = [currentSong];
+    const [requestedDeck, otherDeck] = side === 'A' ? [deckA, deckB] : [deckB, deckA];
+    queueDjLoad(nativeStem.id, side);
+    await act(async () => root.render(view(library, nativeStem)));
+
+    expect(requestedDeck.load.mock.calls).toEqual([[{
+      ...nativeStem,
+      derived: { from: currentSong.id, fromTitle: currentSong.title, tool: 'stems', settings: { stem: 'vocals' } },
+    }, library]]);
+    expect(requestedDeck.attachNativeStems).not.toHaveBeenCalled();
+    expect(otherDeck.load).not.toHaveBeenCalled();
+  });
+
+  it('loads the latest temporary native stem while open', async () => {
+    const library = [currentSong];
+    await act(async () => root.render(view(library)));
+    await act(async () => root.render(view(library, nativeStem)));
+    await act(async () => queueDjLoad(nativeStem.id, 'B'));
+
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeStem.id, audioUrl: nativeStem.audioUrl }), library);
   });
 
   it('loads a request into A while open using the latest library', async () => {
@@ -105,6 +136,17 @@ describe('DJ deck requests', () => {
     expect(deckA.load).not.toHaveBeenCalled();
     expect(deckB.load).not.toHaveBeenCalled();
     expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it.each([
+    { kind: 'ordinary song', track: currentSong },
+    { kind: 'native stem', track: nativeStem },
+  ])('leaves both decks alone when the current $kind has lost its library source', async ({ track }) => {
+    queueDjLoad(track.id, 'B');
+    await act(async () => root.render(view([requestedSong], track)));
+
+    expect(deckA.load).not.toHaveBeenCalled();
+    expect(deckB.load).not.toHaveBeenCalled();
   });
 });
 

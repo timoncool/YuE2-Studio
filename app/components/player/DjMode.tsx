@@ -4,6 +4,7 @@ import {
   AudioLines, FolderOpen, Circle, Waves, ListMusic,
 } from 'lucide-react';
 import type { Playlist, Song } from '../../types';
+import { apiUrl } from '../../services/apiBase';
 import { trackCoverUrl } from '../../services/playerPanels';
 import { stemOf } from '../../services/songStems';
 import { saveFile } from '../../services/saveFile';
@@ -374,12 +375,33 @@ export const DjMode: React.FC<{
   };
 
   const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
-    if (request) {
-      const song = libraryPlayable.find(candidate => candidate.id === request.songId);
-      if (song) loadDeck(target, request.deck === 'A' ? 0 : 1, song, libraryPlayable);
-    } else if (initialSong?.audioUrl) {
-      loadDeck(target, 0, initialSong, library);
+    if (!request) {
+      if (initialSong?.audioUrl) loadDeck(target, 0, initialSong, library);
+      return;
     }
+
+    const index = request.deck === 'A' ? 0 : 1;
+    const song = libraryPlayable.find(candidate => candidate.id === request.songId);
+    if (song) {
+      loadDeck(target, index, song, libraryPlayable);
+      return;
+    }
+
+    // Native stems played directly are temporary player tracks, not library rows.
+    if (initialSong?.id !== request.songId) return;
+    const separator = initialSong.id.lastIndexOf('#');
+    if (separator < 1) return;
+    const sourceId = initialSong.id.slice(0, separator);
+    const stem = initialSong.id.slice(separator + 1);
+    const stemUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
+    if (!stem || initialSong.audioUrl !== stemUrl) return;
+    const source = library.find(candidate => candidate.id === sourceId);
+    if (!source) return;
+
+    loadDeck(target, index, {
+      ...initialSong,
+      derived: { from: source.id, fromTitle: source.title, tool: 'stems', settings: { stem } },
+    }, libraryPlayable);
   });
 
   useEffect(() => {
