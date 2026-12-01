@@ -14,27 +14,44 @@ export interface DjSeparationStatus {
   run: {
     song_id: string;
     started_ms: number;
+    stage: 'queued' | 'separating';
     done: boolean;
-    progress: number;
+    progress?: number;
     error: string | null;
+    code?: string | null;
     stems: string[];
   } | null;
 }
 
+async function requireDjSeparationResponse(response: Response, operation: string): Promise<void> {
+  if (response.ok) return;
+  const body: { error?: string; code?: string } = response.headers.get('content-type')?.includes('application/json')
+    ? await response.json()
+    : {};
+  const detail = body.error || `${operation} (HTTP ${response.status}).`;
+  throw new Error(body.code ? `[${body.code}] ${detail}` : detail);
+}
+
 export async function readDjSeparationStatus(): Promise<DjSeparationStatus> {
   const response = await fetch('/v1/separation/status');
-  if (!response.ok) throw new Error('Cannot contact YuE2 native separator.');
-  return response.json() as Promise<DjSeparationStatus>;
+  await requireDjSeparationResponse(response, 'Could not read separation status');
+  const status: DjSeparationStatus = await response.json();
+  const run = status.run;
+  if (run && !run.done && run.stage !== 'queued' && run.stage !== 'separating') {
+    throw new Error('The separator did not report a valid stage.');
+  }
+  return status;
 }
 
 export async function readDjNativeStems(songId: string): Promise<string[]> {
   const response = await fetch('/v1/library/songs/' + encodeURIComponent(songId) + '/stems');
-  if (!response.ok) throw new Error('Could not load native stem information.');
+  await requireDjSeparationResponse(response, 'Could not load native stem information');
   const body: { stems?: string[]; run?: DjSeparationStatus['run'] } = await response.json();
   // A re-separation can replace a previous six-stem job with a two-stem job.
   // Prefer the latest completed job's files to avoid summing stale channels.
-  if (body.run?.done && !body.run.error && body.run.song_id === songId && body.run.stems?.length) return body.run.stems;
-  const stems = Array.isArray(body.stems) ? body.stems : [];
+  if (body.run?.done && !body.run.error && !body.run.code && body.run.song_id === songId && body.run.stems?.length) return body.run.stems;
+  if (!Array.isArray(body.stems)) throw new Error('The separator did not return a stem list.');
+  const stems = body.stems;
   // If both engines left files, prefer the deck's grouped library takes over an ambiguous blend.
   return stems.includes('instrumental') && stems.some(name => name !== 'instrumental' && name !== 'vocals') ? [] : stems;
 }
@@ -51,10 +68,7 @@ export async function installDjSeparationEngine(engine: DjSeparationEngine): Pro
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ asset_id: engine }),
   });
-  if (!response.ok) {
-    const body: { error?: string } | null = await response.json().catch(() => null);
-    throw new Error(body?.error || 'Could not start the ' + engine + ' download (' + response.status + ')');
-  }
+  await requireDjSeparationResponse(response, 'Could not start the ' + engine + ' download');
 }
 
 export async function startDjSeparation(songId: string, engine: DjSeparationEngine): Promise<void> {
@@ -63,8 +77,10 @@ export async function startDjSeparation(songId: string, engine: DjSeparationEngi
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ engine }),
   });
-  if (!response.ok) {
-    const body: { error?: string } | null = await response.json().catch(() => null);
-    throw new Error(body?.error || 'Separation could not start (' + response.status + ')');
-  }
+  await requireDjSeparationResponse(response, 'Separation could not start');
+}
+
+export async function cancelDjSeparation(songId: string): Promise<void> {
+  const response = await fetch('/v1/library/songs/' + encodeURIComponent(songId) + '/stems', { method: 'DELETE' });
+  await requireDjSeparationResponse(response, 'Could not cancel separation');
 }

@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Play, Pause, SkipBack, Repeat, RotateCcw, Headphones, Search, X,
   AudioLines, FolderOpen, Circle, Waves, ListMusic,
@@ -9,16 +9,22 @@ import { stemOf } from '../../services/songStems';
 import { saveFile } from '../../services/saveFile';
 import { DjMixer, type DjDeck, type DjDeckSnapshot } from '../../services/djMixer';
 import { semitonesFromPlaybackRate } from '../../services/playbackTempo';
-import { DjStemControls } from './DjStemControls';
+import { DjStemControls, type DjStemError } from './DjStemControls';
 import { DjPitchFader } from './DjPitchFader';
-import { readDjNativeStems, readDjSeparationStatus, startDjSeparation, installDjSeparationEngine, djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
+import { cancelDjSeparation, readDjNativeStems, readDjSeparationStatus, startDjSeparation, installDjSeparationEngine, djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
 import { useI18n } from '../../context/I18nContext';
-import { djStrings } from '../../i18n/dj';
+import { djStemName, djStrings } from '../../i18n/dj';
+import { SecondaryButton } from '../kit/Buttons';
+import { ErrorNote } from '../kit/ErrorNote';
 
 const useDj = () => djStrings[useI18n().language];
 
 type DeckIndex = 0 | 1;
 type BrowserSource = 'all' | 'unassigned' | 'liked' | 'stems' | `collection:${string}`;
+type SeparationAction =
+  | { kind: 'install'; engine: DjSeparationEngine }
+  | { kind: 'separate'; index: DeckIndex; songId: string; engine: DjSeparationEngine }
+  | { kind: 'cancel'; songId: string };
 
 const TIME = (seconds: number): string => {
   if (!Number.isFinite(seconds)) return '0:00';
@@ -186,9 +192,11 @@ const DjDeckPanel: React.FC<{
   separation: DjSeparationStatus | null;
   installingEngine: DjSeparationEngine | null;
   actionBusy: boolean;
+  stemError: DjStemError | null;
   onInstall: (engine: DjSeparationEngine) => void;
   onSeparate: (index: DeckIndex, engine: DjSeparationEngine) => void;
-}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, onInstall, onSeparate }) => {
+  onCancel: (songId: string) => void;
+}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, stemError, onInstall, onSeparate, onCancel }) => {
   const s = useDj();
   const deck = mixer.decks[index];
   const state: DjDeckSnapshot = deck.state;
@@ -295,7 +303,7 @@ const DjDeckPanel: React.FC<{
           disabled={!state.song} onClick={() => deck.toggleLoop()}><Repeat size={13} className="inline" /> {state.looping ? s.on : s.off}</button>
       </div>
       <DjStemControls deck={deck} side={side} separation={separation} installing={installingEngine}
-        actionBusy={actionBusy} onInstall={onInstall} onSeparate={engine => onSeparate(index, engine)} />
+        actionBusy={actionBusy} error={stemError} onInstall={onInstall} onSeparate={engine => onSeparate(index, engine)} onCancel={onCancel} />
       {state.error && <p role="alert" className="mt-2 rounded-md bg-rose-500/10 p-2 text-xs text-rose-300">{state.error}</p>}
       {state.song && <button className="mt-2 text-xs text-zinc-400 underline hover:text-white" type="button" onClick={() => onSelect(state.song!)}>{s.trackDetails}</button>}
     </section>
@@ -325,25 +333,47 @@ export const DjMode: React.FC<{
   const [separation, setSeparation] = useState<DjSeparationStatus | null>(null);
   const [separationBusy, setSeparationBusy] = useState(false);
   const [installingEngine, setInstallingEngine] = useState<DjSeparationEngine | null>(null);
+  const [statusError, setStatusError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<{ action: SeparationAction; detail: string } | null>(null);
+  const [stemLoadErrors, setStemLoadErrors] = useState<Partial<Record<DeckIndex, { songId: string; detail: string } | null>>>({});
   const pendingMix = useRef<Blob | null>(null);
   const finishing = useRef(false);
+  const separationBusyRef = useRef(false);
   const installingRef = useRef<DjSeparationEngine | null>(null);
   const completedRun = useRef('');
-  const startedHere = useRef<string | null>(null);
+  const startedHere = useRef<{ songId: string; engine: DjSeparationEngine } | null>(null);
+  const statusRequest = useRef(0);
+  const stemLoadRequests = useRef([0, 0]);
   const tick = useRef<() => void>(() => {});
   const leaveFromKeyboard = useRef<() => void>(() => {});
   tick.current = () => setRevision(value => value + 1);
+
+  const attachStems = useCallback(async (deck: DjDeck, index: DeckIndex, songId: string) => {
+    const request = ++stemLoadRequests.current[index];
+    setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
+    try {
+      const names = await readDjNativeStems(songId);
+      if (stemLoadRequests.current[index] === request) deck.attachNativeStems(songId, names);
+    } catch (problem) {
+      if (stemLoadRequests.current[index] === request && deck.state.song?.id === songId) {
+        const detail = problem instanceof Error ? problem.message : String(problem);
+        setStemLoadErrors(errors => ({ ...errors, [index]: { songId, detail } }));
+      }
+    }
+  }, []);
 
   useEffect(() => {
     const created = new DjMixer(() => tick.current());
     setMixer(created);
     if (initialSong?.audioUrl) {
       created.decks[0].load(initialSong, library);
-      if (stemOf(initialSong) === null) void readDjNativeStems(initialSong.id)
-        .then(names => created.decks[0].attachNativeStems(initialSong.id, names))
-        .catch(() => undefined);
+      if (stemOf(initialSong) === null) void attachStems(created.decks[0], 0, initialSong.id);
     }
-    return () => created.dispose();
+    return () => {
+      ++stemLoadRequests.current[0];
+      ++stemLoadRequests.current[1];
+      created.dispose();
+    };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
   useEffect(() => {
@@ -360,47 +390,62 @@ export const DjMode: React.FC<{
     return () => window.removeEventListener('keydown', key);
   }, [mixer, onClose]);
 
-  // Refresh native separator progress without interrupting either playing deck.
+  const refreshSeparation = useCallback(async () => {
+    if (!mixer) return;
+    const request = ++statusRequest.current;
+    try {
+      const status = await readDjSeparationStatus();
+      if (statusRequest.current !== request) return;
+      setSeparation(status);
+      const installing = installingRef.current;
+      if (installing && djEngineReady(status, installing)) {
+        installingRef.current = null;
+        setInstallingEngine(null);
+      } else if (installing && status.download?.scope === 'separation' && status.download.done && status.download.error) {
+        installingRef.current = null;
+        setInstallingEngine(null);
+        setActionError({ action: { kind: 'install', engine: installing }, detail: s.engineDownloadFailed(status.download.error) });
+      }
+      const run = status.run;
+      if (run?.done && !run.error && !run.code && run.stems?.length) {
+        const signature = run.song_id + ':' + run.started_ms;
+        if (completedRun.current !== signature) {
+          for (const index of [0, 1] as const) {
+            const deck = mixer.decks[index];
+            if (deck.state.song?.id !== run.song_id) continue;
+            deck.attachNativeStems(run.song_id, run.stems, true);
+            ++stemLoadRequests.current[index];
+            setStemLoadErrors(errors => errors[index] ? { ...errors, [index]: null } : errors);
+            if (startedHere.current?.songId === run.song_id) deck.stemPreset('all');
+          }
+          completedRun.current = signature;
+          startedHere.current = null;
+          window.dispatchEvent(new Event('yue:library-changed'));
+        }
+      }
+      setStatusError(null);
+    } catch (problem) {
+      if (statusRequest.current === request) {
+        setStatusError(problem instanceof Error ? problem.message : String(problem));
+      }
+    }
+  }, [mixer, s.engineDownloadFailed]);
+
   useEffect(() => {
     if (!mixer) return;
     let active = true;
-    const refresh = async () => {
-      try {
-        const status = await readDjSeparationStatus();
-        if (!active) return;
-        setSeparation(status);
-        const installing = installingRef.current;
-        if (installing) {
-          if (djEngineReady(status, installing)) {
-            installingRef.current = null;
-            setInstallingEngine(null);
-          } else if (status.download?.scope === 'separation' && status.download.done && status.download.error) {
-            installingRef.current = null;
-            setInstallingEngine(null);
-            setError(s.engineDownloadFailed(status.download.error));
-          }
-        }
-        const run = status.run;
-        if (run?.done && !run.error && run.stems?.length) {
-          const signature = run.song_id + ':' + run.started_ms;
-          if (completedRun.current !== signature) {
-            completedRun.current = signature;
-            for (const deck of mixer.decks) {
-              if (deck.state.song?.id === run.song_id) {
-                deck.attachNativeStems(run.song_id, run.stems, true);
-                if (startedHere.current === run.song_id) deck.stemPreset('all');
-              }
-            }
-            startedHere.current = null;
-            window.dispatchEvent(new Event('yue:library-changed'));
-          }
-        }
-      } catch { /* Separation can be unavailable while DJ playback continues. */ }
+    let timer: number;
+    const poll = async () => {
+      await refreshSeparation();
+      if (active) timer = window.setTimeout(() => { void poll(); }, 1500);
     };
-    void refresh();
-    const timer = window.setInterval(() => { void refresh(); }, 1500);
-    return () => { active = false; window.clearInterval(timer); };
-  }, [mixer]);
+    void poll();
+    return () => {
+      active = false;
+      ++statusRequest.current;
+      window.clearTimeout(timer);
+    };
+  }, [mixer, refreshSeparation]);
 
   const libraryPlayable = useMemo(() => library.filter(song => song.audioUrl && !song.isGenerating && song.stage !== 'failed' && song.stage !== 'cancelled'), [library]);
   const idsInCollections = useMemo(() => new Set(playlists.flatMap(list => list.songIds || [])), [playlists]);
@@ -430,54 +475,93 @@ export const DjMode: React.FC<{
   }, [libraryPlayable]);
 
   const load = (index: DeckIndex, song: Song) => {
-    mixer?.decks[index].load(song, libraryPlayable);
+    if (!mixer) return;
+    const deck = mixer.decks[index];
+    deck.load(song, libraryPlayable);
     setSelected(song);
-    if (stemOf(song) === null) void readDjNativeStems(song.id)
-      .then(names => mixer?.decks[index].attachNativeStems(song.id, names))
-      .catch(() => undefined);
+    if (stemOf(song) === null) void attachStems(deck, index, song.id);
   };
 
-  /** Install the missing model AND native runtime with the same endpoint as Settings > Models. */
-  const install = async (engine: DjSeparationEngine) => {
-    if (separationBusy || installingRef.current) return;
+  const loadFromRow = (event: React.KeyboardEvent<HTMLDivElement>, song: Song) => {
+    if (event.target !== event.currentTarget || event.key !== 'Enter' || event.shiftKey || event.ctrlKey || event.metaKey) return;
+    event.preventDefault();
+    if (!event.repeat) load(event.altKey ? 1 : 0, song);
+  };
+
+  const runSeparationAction = async (action: SeparationAction) => {
+    if (!mixer || separationBusyRef.current || installingRef.current) return;
+    separationBusyRef.current = true;
     setSeparationBusy(true);
-    setError(null);
-    installingRef.current = engine;
-    setInstallingEngine(engine);
+    setActionError(null);
     try {
-      await installDjSeparationEngine(engine);
-      setSeparation(await readDjSeparationStatus());
+      if (action.kind === 'install') {
+        installingRef.current = action.engine;
+        setInstallingEngine(action.engine);
+        await installDjSeparationEngine(action.engine);
+      } else if (action.kind === 'separate') {
+        const { index, songId, engine } = action;
+        const deck = mixer.decks[index];
+        if (deck.state.song?.id !== songId) return;
+        if (!djEngineReady(separation, engine)) throw new Error(s.engineNotInstalled);
+        const existing = await readDjNativeStems(songId);
+        if (deck.state.song?.id !== songId) return;
+        if ((existing.length || deck.state.stems.length) && !window.confirm(s.replaceStems)) return;
+        await startDjSeparation(songId, engine);
+        startedHere.current = { songId, engine };
+      } else {
+        await cancelDjSeparation(action.songId);
+        if (startedHere.current?.songId === action.songId) startedHere.current = null;
+      }
+      await refreshSeparation();
     } catch (problem) {
-      installingRef.current = null;
-      setInstallingEngine(null);
-      setError(problem instanceof Error ? problem.message : String(problem));
+      if (action.kind === 'install') {
+        installingRef.current = null;
+        setInstallingEngine(null);
+      }
+      setActionError({ action, detail: problem instanceof Error ? problem.message : String(problem) });
     } finally {
+      separationBusyRef.current = false;
       setSeparationBusy(false);
     }
   };
 
-  const separate = async (index: DeckIndex, engine: DjSeparationEngine) => {
-    if (!mixer || separationBusy || installingRef.current) return;
-    if (!djEngineReady(separation, engine)) {
-      setError(s.engineNotInstalled);
-      return;
-    }
-    const song = mixer.decks[index].state.song;
+  const separate = (index: DeckIndex, engine: DjSeparationEngine) => {
+    const song = mixer?.decks[index].state.song;
     if (!song || stemOf(song) !== null) return;
-    setSeparationBusy(true);
-    setError(null);
-    try {
-      const existing = await readDjNativeStems(song.id);
-      if ((existing.length || mixer.decks[index].state.stems.length) &&
-        !window.confirm(s.replaceStems)) return;
-      await startDjSeparation(song.id, engine);
-      startedHere.current = song.id;
-      setSeparation(await readDjSeparationStatus());
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
-      setSeparationBusy(false);
+    void runSeparationAction({ kind: 'separate', index, songId: song.id, engine });
+  };
+  const install = (engine: DjSeparationEngine) => { void runSeparationAction({ kind: 'install', engine }); };
+  const cancel = (songId: string) => { void runSeparationAction({ kind: 'cancel', songId }); };
+
+  const firstLoaded = mixer?.decks[0].state.song ? 0 : 1;
+  const stemErrorFor = (index: DeckIndex): DjStemError | null => {
+    const deck = mixer?.decks[index];
+    const songId = deck?.state.song?.id;
+    if (!deck || !songId) return null;
+    if (actionError) {
+      const { action, detail } = actionError;
+      if (action.kind === 'install' ? index === firstLoaded : action.songId === songId) {
+        return {
+          detail,
+          retry: () => { void runSeparationAction(action.kind === 'separate' ? { ...action, index } : action); },
+          disabled: separationBusy || installingEngine !== null,
+        };
+      }
     }
+    const loadError = stemLoadErrors[index];
+    if (loadError?.songId === songId) {
+      return { detail: loadError.detail, retry: () => { void attachStems(deck, index, songId); } };
+    }
+    if (statusError && index === firstLoaded) {
+      return { detail: statusError, retry: () => { void refreshSeparation(); } };
+    }
+    const run = separation?.run;
+    if (separation && run?.done && run.song_id === songId && run.code !== 'cancelled' && (run.error || run.code)) {
+      const engine = startedHere.current?.songId === songId ? startedHere.current.engine : separation.engine;
+      const detail = run.code && run.error ? `[${run.code}] ${run.error}` : String(run.error || run.code);
+      return { detail, retry: () => separate(index, engine), disabled: separationBusy || installingEngine !== null };
+    }
+    return null;
   };
   const tap = (index: DeckIndex) => {
     if (!mixer) return;
@@ -555,7 +639,7 @@ export const DjMode: React.FC<{
   // revision drives React re-renders from Web Audio and HTMLMediaElement events.
   void revision;
   return (
-    <div className="fixed inset-0 z-80 flex flex-col overflow-hidden bg-[#0b0c10] text-zinc-200" data-testid="dj-mode">
+    <div className="dark fixed inset-0 z-80 flex flex-col overflow-hidden bg-[#0b0c10] text-zinc-200" data-testid="dj-mode">
       <div className="contents" inert={exitPrompt}>
       <header className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-b border-white/10 bg-[#17181d] px-4 py-2">
         <div className="flex items-center gap-3"><div className="rounded bg-red-600 px-2 py-1 text-base font-black italic text-white">YuE2 DJ</div>
@@ -568,21 +652,27 @@ export const DjMode: React.FC<{
         </div>
       </header>
       {error && <p role="alert" className="bg-rose-900/30 px-4 py-1.5 text-xs text-rose-200">{error}</p>}
+      {statusError && !mixer?.decks.some(deck => deck.state.song) && <div className="px-4 py-1.5">
+        <ErrorNote compact text={s.separationFailed} detail={statusError}
+          action={{ label: s.retry, run: () => { void refreshSeparation(); } }} />
+      </div>}
       <div className="min-h-0 flex-1 overflow-y-auto lg:overflow-hidden">
         {mixer ? (
           <div className="mx-auto flex max-w-[1850px] flex-col gap-3 px-3 py-3 lg:h-full">
             <div className="flex min-h-0 flex-col gap-3 lg:flex-1 lg:overflow-y-auto [&>*]:shrink-0">
             <div className="flex items-stretch gap-3 overflow-x-auto">
               <DjDeckPanel mixer={mixer} index={0} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
-                separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} onInstall={install} onSeparate={separate} />
+                separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(0)}
+                onInstall={install} onSeparate={separate} onCancel={cancel} />
               <div className="flex w-24 shrink-0 flex-col items-center justify-center gap-5 rounded-xl border border-white/10 bg-zinc-900 px-2">
-                <Headphones className="text-zinc-400" size={24} />
+                <Headphones className="text-zinc-400" size={24} aria-hidden />
                 <span className="text-[11px] font-bold uppercase tracking-wider text-zinc-400">{s.mix}</span>
                 <div className="h-32 w-1 rounded-full bg-linear-to-b from-blue-500 via-fuchsia-500 to-rose-500" aria-hidden />
                 <button type="button" className={button} onClick={() => mixer.setCrossfade(0.5)}>{s.center}</button>
               </div>
               <DjDeckPanel mixer={mixer} index={1} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
-                separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} onInstall={install} onSeparate={separate} />
+                separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(1)}
+                onInstall={install} onSeparate={separate} onCancel={cancel} />
             </div>
             </div>
             <div className="flex shrink-0 flex-wrap items-center justify-center gap-3 rounded-lg border border-white/10 bg-[#202126] p-3">
@@ -625,7 +715,7 @@ export const DjMode: React.FC<{
                     const active = selected?.id === song.id;
                     return (
                       <React.Fragment key={song.id}>
-                        <div draggable
+                        <div draggable tabIndex={0} role="group" aria-label={song.title} aria-keyshortcuts="Enter Alt+Enter"
                           onDragStart={event => {
                             event.dataTransfer.setData(DJ_MIME, song.id);
                             event.dataTransfer.setData('text/plain', song.id);
@@ -633,7 +723,8 @@ export const DjMode: React.FC<{
                           }}
                           onClick={() => setSelected(song)}
                           onDoubleClick={() => load(0, song)}
-                          className={`group flex cursor-grab items-center gap-2 border-b border-white/5 px-2 py-1.5 transition hover:bg-white/10 ${active ? 'bg-fuchsia-500/10' : ''}`}>
+                          onKeyDown={event => loadFromRow(event, song)}
+                          className={`group flex cursor-grab items-center gap-2 border-b border-white/5 px-2 py-1.5 transition hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-400 ${active ? 'bg-fuchsia-500/10' : ''}`}>
                           <img className="h-10 w-10 shrink-0 rounded object-cover" src={trackCoverUrl(song)} alt="" loading="lazy" />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-bold text-white">{song.title}</div>
@@ -641,21 +732,26 @@ export const DjMode: React.FC<{
                           </div>
                           <span className="hidden w-14 shrink-0 text-right font-mono text-[11px] text-zinc-400 sm:block">{song.bpm ? `${song.bpm} BPM` : ''}</span>
                           <span className="hidden w-12 shrink-0 text-right font-mono text-[11px] text-zinc-400 sm:block">{song.duration}</span>
-                          {stems.length > 0 && <button type="button" onClick={event => { event.stopPropagation(); toggleStems(song.id); }}
-                            className={button} title={s.showStems} aria-label={s.showStems}><AudioLines size={14} /></button>}
-                          <button type="button" className={`${button} shrink-0`} onClick={event => { event.stopPropagation(); load(0, song); }}>A</button>
-                          <button type="button" className={`${button} shrink-0`} onClick={event => { event.stopPropagation(); load(1, song); }}>B</button>
+                          {stems.length > 0 && <SecondaryButton onClick={event => { event.stopPropagation(); toggleStems(song.id); }}
+                            title={s.showStems} aria-label={s.showStems} aria-expanded={expandedStems.has(song.id)}>
+                            <AudioLines size={14} aria-hidden />
+                          </SecondaryButton>}
+                          <SecondaryButton tabIndex={-1} className="shrink-0" aria-label={s.loadA} onClick={event => { event.stopPropagation(); load(0, song); }}>A</SecondaryButton>
+                          <SecondaryButton tabIndex={-1} className="shrink-0" aria-label={s.loadB} onClick={event => { event.stopPropagation(); load(1, song); }}>B</SecondaryButton>
                         </div>
                         {expandedStems.has(song.id) && stems.map(stem => (
-                          <div key={stem.id} draggable onDragStart={event => {
-                            event.dataTransfer.setData(DJ_MIME, stem.id);
-                            event.dataTransfer.setData('text/plain', stem.id);
-                            event.dataTransfer.effectAllowed = 'copy';
-                          }} className="flex items-center gap-2 border-b border-white/5 bg-black/30 py-1 pl-12 pr-2 text-xs">
+                          <div key={stem.id} draggable tabIndex={0} role="group" aria-label={stem.title} aria-keyshortcuts="Enter Alt+Enter"
+                            onKeyDown={event => loadFromRow(event, stem)}
+                            onDragStart={event => {
+                              event.dataTransfer.setData(DJ_MIME, stem.id);
+                              event.dataTransfer.setData('text/plain', stem.id);
+                              event.dataTransfer.effectAllowed = 'copy';
+                            }}
+                            className="flex items-center gap-2 border-b border-white/5 bg-black/30 py-1 pl-12 pr-2 text-xs focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-400">
                             <Waves size={13} className="text-fuchsia-400" />
-                            <span className="min-w-0 flex-1 truncate">{stemOf(stem)} · {stem.title}</span>
-                            <button className={button} onClick={() => load(0, stem)}>A</button>
-                            <button className={button} onClick={() => load(1, stem)}>B</button>
+                            <span className="min-w-0 flex-1 truncate">{djStemName(s, stemOf(stem)!)} · {stem.title}</span>
+                            <SecondaryButton tabIndex={-1} aria-label={s.loadA} onClick={() => load(0, stem)}>A</SecondaryButton>
+                            <SecondaryButton tabIndex={-1} aria-label={s.loadB} onClick={() => load(1, stem)}>B</SecondaryButton>
                           </div>
                         ))}
                       </React.Fragment>

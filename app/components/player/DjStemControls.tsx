@@ -4,10 +4,13 @@ import type { DjDeck } from '../../services/djMixer';
 import { djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
 import { stemOf } from '../../services/songStems';
 import { useI18n } from '../../context/I18nContext';
-import { djStrings } from '../../i18n/dj';
+import { djStemName, djStrings } from '../../i18n/dj';
+import { SecondaryButton } from '../kit/Buttons';
+import { ErrorNote } from '../kit/ErrorNote';
+import { SliderField } from '../kit/SliderField';
+import { Switch } from '../kit/Switch';
 
-const button = 'rounded border border-white/10 bg-white/5 px-2 py-1 text-[10px] font-semibold text-zinc-200 hover:border-white/25 hover:bg-white/10 disabled:cursor-not-allowed disabled:opacity-30';
-const slider = 'h-1.5 w-full cursor-pointer accent-sky-400';
+export type DjStemError = { detail: string; retry: () => void; disabled?: boolean };
 
 export const DjStemControls: React.FC<{
   deck: DjDeck;
@@ -15,9 +18,11 @@ export const DjStemControls: React.FC<{
   separation: DjSeparationStatus | null;
   installing: DjSeparationEngine | null;
   actionBusy: boolean;
+  error: DjStemError | null;
   onInstall: (engine: DjSeparationEngine) => void;
   onSeparate: (engine: DjSeparationEngine) => void;
-}> = ({ deck, side, separation, installing, actionBusy, onInstall, onSeparate }) => {
+  onCancel: (songId: string) => void;
+}> = ({ deck, side, separation, installing, actionBusy, error, onInstall, onSeparate, onCancel }) => {
   const s = djStrings[useI18n().language];
   const state = deck.state;
   if (!state.song) return null;
@@ -44,34 +49,30 @@ export const DjStemControls: React.FC<{
                   : state.stems.some(stem => stem.label === preset));
               const label = s.presets[preset];
               return (
-                <button key={preset} type="button" disabled={!available} onClick={() => deck.stemPreset(preset)}
-                  className={button + (preset === 'original' && !state.stemMode ? ' border-sky-400 bg-sky-500/20' : '')}
+                <SecondaryButton key={preset} disabled={!available} onClick={() => deck.stemPreset(preset)}
+                  className={preset === 'original' && !state.stemMode ? 'bg-sky-500/20' : undefined}
                   title={available ? s.mixPreset(label) : s.presetMissing}>
                   {label}
-                </button>
+                </SecondaryButton>
               );
             })}
           </div>
-          <label className="flex cursor-pointer items-center gap-2 text-xs font-semibold text-zinc-200">
-            <input type="checkbox" className="accent-sky-400" checked={state.stemMode}
-              onChange={event => deck.setStemMode(event.target.checked)} />
-            <AudioLines size={13} /> {s.playStems}
-          </label>
+          <Switch checked={state.stemMode} label={s.playStems} onChange={checked => deck.setStemMode(checked)} />
           {state.stemMode && <div className="mt-2 space-y-1.5">
             {state.stems.map(stem => (
-              <div key={stem.id} className="flex items-center gap-2 text-[11px]">
-                <span className="w-20 truncate uppercase text-zinc-400">{stem.label}</span>
-                <button type="button" className={button + (stem.mute ? ' bg-rose-500/30 text-rose-200' : '')}
-                  onClick={() => deck.updateStem(stem.id, { mute: !stem.mute })} title={s.mute} aria-label={s.mute}>M</button>
-                <button type="button" className={button + (stem.solo ? ' bg-sky-500/30 text-sky-200' : '')}
-                  onClick={() => deck.updateStem(stem.id, { solo: !stem.solo })} title={s.solo} aria-label={s.solo}>S</button>
-                <input className={slider} type="range" min="0" max="1.5" step="0.01" value={stem.level}
-                  aria-label={s.stemVolume(side, stem.label)}
-                  onChange={event => deck.updateStem(stem.id, { level: Number(event.target.value) })} />
-                <button type="button" className="w-11 shrink-0 text-right tabular-nums text-zinc-400 hover:text-white"
-                  title={s.resetStem} onClick={() => deck.updateStem(stem.id, { level: 1 })}>
-                  {Math.round(stem.level * 100)}%
-                </button>
+              <div key={stem.id} role="group" aria-label={djStemName(s, stem.label)} className="flex items-center gap-2">
+                <div className="min-w-0 flex-1">
+                  <SliderField label={djStemName(s, stem.label)} value={String(Math.round(stem.level * 100))}
+                    fallback={100} min={0} max={150} step={1} suffix="%"
+                    onChange={value => deck.updateStem(stem.id, { level: Number(value) / 100 })} />
+                </div>
+                <SecondaryButton className={stem.mute ? 'bg-rose-500/30' : undefined} aria-pressed={stem.mute}
+                  onClick={() => deck.updateStem(stem.id, { mute: !stem.mute })} title={s.mute} aria-label={s.mute}>M</SecondaryButton>
+                <SecondaryButton className={stem.solo ? 'bg-sky-500/30' : undefined} aria-pressed={stem.solo}
+                  onClick={() => deck.updateStem(stem.id, { solo: !stem.solo })} title={s.solo} aria-label={s.solo}>S</SecondaryButton>
+                <SecondaryButton title={s.resetStem} aria-label={s.resetStem} onClick={() => deck.updateStem(stem.id, { level: 1 })}>
+                  {s.reset}
+                </SecondaryButton>
               </div>
             ))}
           </div>}
@@ -84,38 +85,30 @@ export const DjStemControls: React.FC<{
             const name = engine === 'htdemucs' ? s.sixStems : s.vocalsInstrumental;
             const label = ready ? s.separate(name) : s.installEngine(name);
             return (
-              <button key={engine} type="button"
-                className={button + ' flex items-center gap-1.5 px-3 py-1.5'}
-                disabled={busy || !separation}
-                onClick={() => ready ? onSeparate(engine) : onInstall(engine)}
-                title={ready ? s.separateHint : s.installHint}
-              >
-                {installing === engine ? <Loader2 size={14} className="animate-spin" /> : ready ? <Scissors size={14} /> : <Download size={14} />}
+              <SecondaryButton key={engine} disabled={busy || !separation} onClick={() => ready ? onSeparate(engine) : onInstall(engine)}>
+                {installing === engine ? <Loader2 size={14} className="animate-spin" aria-hidden /> : ready ? <Scissors size={14} aria-hidden /> : <Download size={14} aria-hidden />}
                 {installing === engine ? s.installing(name) : label}
-              </button>
+              </SecondaryButton>
             );
           })}
-          {!separation && <span className="text-[11px] text-zinc-400">{s.checkingEngines}</span>}
-          {run && !run.done && <span className="flex items-center gap-1 text-[11px] text-sky-300">
-            <Loader2 size={13} className="animate-spin" /> {s.separating(Math.round(Math.min(1, Math.max(0, run.progress)) * 100))}
-          </span>}
-          {run?.done && run.error && <span className="text-[11px] text-rose-300">{run.error}</span>}
+          {!separation && !error && <span role="status" className="text-[11px] text-zinc-400">{s.checkingEngines}</span>}
+          {run && !run.done && <>
+            <span role="status" className="flex items-center gap-1 text-[11px] text-sky-300">
+              <Loader2 size={13} className="animate-spin" aria-hidden /> {s[run.stage]}
+            </span>
+            <SecondaryButton disabled={actionBusy} onClick={() => onCancel(run.song_id)}>{s.cancel}</SecondaryButton>
+          </>}
         </div>
       )}
-      {installing && (
+      {installing && progress !== null && (
         <div className="mt-2 rounded border border-sky-500/20 bg-sky-500/5 p-2 text-[11px] text-sky-200" role="status">
-          <div className="flex items-center gap-2">
-            <Loader2 size={13} className="animate-spin" />
-            <span>{installing === 'htdemucs' ? s.downloadingSix : s.downloadingTwo}</span>
-            {progress !== null && <span className="ml-auto font-mono tabular-nums">{progress}%</span>}
-          </div>
-          <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-700">
-            <div className="h-full rounded-full bg-sky-400 transition-[width]" style={{ width: (progress ?? 3) + '%' }} />
-          </div>
-          <p className="mt-1 text-[10px] text-zinc-400">{s.progressNote}</p>
+          <span className="font-mono tabular-nums">{progress}%</span>
         </div>
       )}
-      <p className="mt-2 text-[10px] leading-4 text-zinc-500">{s.stemsNote}</p>
+      {error && <div className="mt-2">
+        <ErrorNote compact text={s.separationFailed} detail={error.detail}
+          action={{ label: s.retry, run: error.retry, disabled: error.disabled }} />
+      </div>}
     </div>
   );
-};;
+};
