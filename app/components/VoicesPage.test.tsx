@@ -270,7 +270,7 @@ it('shows installation progress at the catalogue voice being installed', async (
   click(host.querySelector<HTMLButtonElement>('button[aria-label="Install Example Voice"]')!);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 400)); });
   const progress = host.querySelector('li [role="progressbar"]')!;
-  expect(progress.getAttribute('aria-label')).toBe('Downloading the retrieval index…');
+  expect(progress.getAttribute('aria-label')).toBe('Installing…');
   expect(progress.getAttribute('aria-valuenow')).toBe('50');
   finish(Response.json(voice));
   await flush();
