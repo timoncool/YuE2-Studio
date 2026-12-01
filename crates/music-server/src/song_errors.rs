@@ -400,44 +400,54 @@ mod tests {
             .into_owned()
     }
 
-    fn registered_translation_tables(dictionary: &str) -> Vec<&str> {
-        let (_, registry) = dictionary
-            .split_once("\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {")
+    fn registered_translation_tables(dictionary: &str) -> Vec<(&str, &str)> {
+        let header = regex::Regex::new(
+            r"(?m)^const\s+BY_LANGUAGE\s*:\s*Record\s*<\s*Language\s*,\s*ErrorTexts\s*>\s*=\s*\{",
+        )
+        .expect("valid BY_LANGUAGE declaration pattern");
+        let declaration = header.find(dictionary)
             .expect("missing BY_LANGUAGE translation registry");
+        let registry = &dictionary[declaration.end()..];
         let (entries, _) = registry.split_once('}').expect("missing BY_LANGUAGE closing delimiter");
+        let mut owners = std::collections::HashMap::new();
         entries
             .trim()
             .trim_end_matches(',')
             .split(',')
             .map(|entry| {
-                let (_, table) = entry.split_once(':').expect("expected a locale-to-table entry in BY_LANGUAGE");
+                let (locale, table) = entry.split_once(':').expect("expected a locale-to-table entry in BY_LANGUAGE");
+                let locale = locale.trim();
                 let table = table.trim();
+                assert!(!locale.is_empty(), "missing locale in BY_LANGUAGE entry: {entry}");
                 assert!(!table.is_empty(), "missing table name in BY_LANGUAGE entry: {entry}");
-                table
+                if let Some(owner) = owners.insert(table, locale) {
+                    panic!("translation table {table} is shared by locales {owner} and {locale}");
+                }
+                (locale, table)
             })
             .collect()
     }
 
     fn translation_table_body<'a>(dictionary: &'a str, locale: &str) -> &'a str {
-        let header = format!("\nconst {locale}: ErrorTexts = {{");
-        let (_, table) = dictionary
-            .split_once(header.as_str())
+        let header = regex::Regex::new(&format!(
+            r"(?m)^const\s+{}\s*:\s*ErrorTexts\s*=\s*\{{",
+            regex::escape(locale)
+        ))
+        .expect("valid translation table declaration pattern");
+        let declaration = header.find(dictionary)
             .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
+        let table = &dictionary[declaration.end()..];
         let tokens = regex::Regex::new(
-            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<close>(?:\n[ \t]*)?\})"#,
+            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<declaration>(?m:^const\s+))|(?P<close>(?:\n[ \t]*)?\})"#,
         )
         .expect("valid table token pattern");
         let close = tokens
             .captures_iter(table)
-            .find_map(|captures| captures.name("close"))
+            .find(|captures| captures.name("close").is_some() || captures.name("declaration").is_some())
+            .and_then(|captures| captures.name("close"))
             .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
         let body = &table[..close.start()];
-        let body = body.trim_start_matches(|character| character != '\n');
-        assert!(
-            !body.contains("\nconst "),
-            "missing closing delimiter for {locale} translation table"
-        );
-        body
+        body.trim_start_matches(|character| character != '\n')
     }
 
     #[test]
@@ -485,8 +495,20 @@ mod tests {
 
     #[test]
     fn translation_table_list_includes_a_newly_registered_locale() {
-        let dictionary = "\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {\n  en: EN,\n  de: DE,\n}";
-        assert_eq!(registered_translation_tables(dictionary), vec!["EN", "DE"]);
+        let dictionary = "const BY_LANGUAGE : Record < Language ,\n ErrorTexts > =\n{ en: EN, de: DE }";
+        assert_eq!(registered_translation_tables(dictionary), vec![("en", "EN"), ("de", "DE")]);
+    }
+
+    #[test]
+    #[should_panic(expected = "translation table EN is shared by locales en and ru")]
+    fn translation_table_registry_rejects_shared_tables() {
+        registered_translation_tables("const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: EN }");
+    }
+
+    #[test]
+    fn translation_table_allows_whitespace_between_declaration_tokens() {
+        let dictionary = "const\tEN :\n ErrorTexts =\n{\n  lost: 'Lost',\n};";
+        assert_eq!(translation_table_body(dictionary, "EN"), "\n  lost: 'Lost',");
     }
 
     /// Each code is translated into every language of the window: a code without a translation fails here.
@@ -495,7 +517,7 @@ mod tests {
         let dictionary = dictionary_without_comments(include_str!("../../../app/i18n/songErrors.ts"));
         let tables: Vec<_> = registered_translation_tables(&dictionary)
             .into_iter()
-            .map(|locale| (locale, translation_table_body(&dictionary, locale)))
+            .map(|(locale, table)| (locale, translation_table_body(&dictionary, table)))
             .collect();
         let mut missing = Vec::new();
         for error in one_of_each() {
