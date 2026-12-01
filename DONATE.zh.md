@@ -9,9 +9,9 @@
 没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。会是哪一种，取决于你。
 
 <table>
-<tr><th></th><th>一次性</th><th>每月</th></tr>
-<tr><td><b>任何国家都可以，包括中国大陆</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava.svg" alt="捐助" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/zh-lavasub.svg" alt="订阅" height="40"></a><br><sub>lava.top</sub></td></tr>
-<tr><td><b>俄罗斯、白俄罗斯、独联体</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/zh-dalink.svg" alt="捐助" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty.svg" alt="订阅" height="40"></a><br><sub>Boosty</sub></td></tr>
+<tr><th>一次性</th><th>每月</th></tr>
+<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava.svg" alt="捐助" height="40"></a><br><sub><b>lava.top</b> · 银行卡、PayPal、Apple Pay、SBP · 任何国家，包括中国</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/zh-lavasub.svg" alt="订阅" height="40"></a><br><sub><b>lava.top</b> · 银行卡、PayPal · 任何国家，包括中国</sub></td></tr>
+<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/zh-dalink.svg" alt="捐助" height="40"></a><br><sub><b>DaLink</b> · 银行卡、SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty.svg" alt="订阅" height="40"></a><br><sub><b>Boosty</b> · 银行卡、SBP</sub></td></tr>
 </table>
 
 ## 如何捐助

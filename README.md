@@ -954,9 +954,9 @@ I build open-source software and do AI research. Most of what I create is free a
 
 <!-- donate:start -->
 <table>
-<tr><th></th><th>One-time</th><th>Monthly</th></tr>
-<tr><td><b>From any country, including mainland China</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava.svg" alt="Donate" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/en-lavasub.svg" alt="Subscribe" height="40"></a><br><sub>lava.top</sub></td></tr>
-<tr><td><b>Russia, Belarus, CIS</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/en-dalink.svg" alt="Donate" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty.svg" alt="Subscribe" height="40"></a><br><sub>Boosty</sub></td></tr>
+<tr><th>One-time</th><th>Monthly</th></tr>
+<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/en-lava.svg" alt="Donate" height="40"></a><br><sub><b>lava.top</b> · card, PayPal, Apple Pay, SBP · any country, including China</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/en-lavasub.svg" alt="Subscribe" height="40"></a><br><sub><b>lava.top</b> · card, PayPal · any country, including China</sub></td></tr>
+<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/en-dalink.svg" alt="Donate" height="40"></a><br><sub><b>DaLink</b> · card, SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty.svg" alt="Subscribe" height="40"></a><br><sub><b>Boosty</b> · card, SBP</sub></td></tr>
 </table>
 <p>
 <a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>

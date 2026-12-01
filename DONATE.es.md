@@ -9,9 +9,9 @@ Creo aplicaciones gratuitas que funcionan en tu propia computadora: música, dob
 Sin apoyo, las aplicaciones no van a desaparecer de un día para otro, pero se irán apagando poco a poco: menos actualizaciones, errores que tardan en corregirse, modelos nuevos que llegan tarde. Con apoyo, pasa lo contrario. Que pase una cosa u otra depende de ti.
 
 <table>
-<tr><th></th><th>Única</th><th>Mensual</th></tr>
-<tr><td><b>Desde cualquier país, incluida China continental</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/es-lava.svg" alt="Donar" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/es-lavasub.svg" alt="Suscribirse" height="40"></a><br><sub>lava.top</sub></td></tr>
-<tr><td><b>Rusia, Bielorrusia, CEI</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/es-dalink.svg" alt="Donar" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty.svg" alt="Suscribirse" height="40"></a><br><sub>Boosty</sub></td></tr>
+<tr><th>Única</th><th>Mensual</th></tr>
+<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/es-lava.svg" alt="Donar" height="40"></a><br><sub><b>lava.top</b> · tarjeta, PayPal, Apple Pay, SBP · cualquier país, incluida China</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/es-lavasub.svg" alt="Suscribirse" height="40"></a><br><sub><b>lava.top</b> · tarjeta, PayPal · cualquier país, incluida China</sub></td></tr>
+<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/es-dalink.svg" alt="Donar" height="40"></a><br><sub><b>DaLink</b> · tarjeta, SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty.svg" alt="Suscribirse" height="40"></a><br><sub><b>Boosty</b> · tarjeta, SBP</sub></td></tr>
 </table>
 
 ## Cómo donar

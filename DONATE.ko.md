@@ -9,9 +9,9 @@
 후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다. 어느 쪽이 될지는 여러분에게 달려 있습니다.
 
 <table>
-<tr><th></th><th>일회성</th><th>매월</th></tr>
-<tr><td><b>중국 본토를 포함한 어느 나라에서나</b></td><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava.svg" alt="후원하기" height="40"></a><br><sub>lava.top</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ko-lavasub.svg" alt="구독하기" height="40"></a><br><sub>lava.top</sub></td></tr>
-<tr><td><b>러시아, 벨라루스, CIS</b></td><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ko-dalink.svg" alt="후원하기" height="40"></a><br><sub>DaLink</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty.svg" alt="구독하기" height="40"></a><br><sub>Boosty</sub></td></tr>
+<tr><th>일회성</th><th>매월</th></tr>
+<tr><td><a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava.svg" alt="후원하기" height="40"></a><br><sub><b>lava.top</b> · 카드, PayPal, Apple Pay, SBP · 중국 포함 모든 국가</sub></td><td><a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ko-lavasub.svg" alt="구독하기" height="40"></a><br><sub><b>lava.top</b> · 카드, PayPal · 중국 포함 모든 국가</sub></td></tr>
+<tr><td><a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ko-dalink.svg" alt="후원하기" height="40"></a><br><sub><b>DaLink</b> · 카드, SBP</sub></td><td><a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty.svg" alt="구독하기" height="40"></a><br><sub><b>Boosty</b> · 카드, SBP</sub></td></tr>
 </table>
 
 ## 후원 방법
