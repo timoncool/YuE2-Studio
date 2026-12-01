@@ -16,6 +16,7 @@ import { PrimaryButton, SecondaryButton } from '../kit/Buttons';
 import { ActionReason, ToolCard, ToolState } from '../kit/ToolCard';
 import { FieldLabel } from '../kit/FieldLabel';
 import { ToolModelPicker } from '../ToolModelPicker';
+import { errorNoteStrings } from '../../i18n/errorNote';
 import { toolsPageStrings } from '../../i18n/toolsPage';
 import { toolResultStrings } from '../../i18n/toolResult';
 import { formatSize } from '../../services/fileSize';
@@ -79,6 +80,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
   const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string }) | null>(null);
+  const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
   const songMidiRequest = useRef<AbortController | null>(null);
   const [liveNotes, setLiveNotes] = useState<HeardNote[]>([]);
   const [error, setError] = useState<string | null>(null);
@@ -105,16 +107,22 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
     songMidiRequest.current = request;
     try {
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { signal: request.signal });
-      const midi: SongMidi | null = response.ok ? await response.json() : null;
-      if (!request.signal.aborted) setSongMidi(midi && { ...midi, songId });
-    } catch {
-      if (!request.signal.aborted) setSongMidi(null);
+      if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
+      const midi: SongMidi | null = response.status === 404 ? null : await response.json();
+      if (request.signal.aborted) return;
+      setSongMidi(midi && { ...midi, songId });
+      setMidiReadError(null);
+    } catch (reason) {
+      if (request.signal.aborted) return;
+      setSongMidi(previous => previous?.songId === songId ? previous : null);
+      setMidiReadError(failureOf('midiFiles', reason));
     } finally {
       if (songMidiRequest.current === request) songMidiRequest.current = null;
     }
   }, [songId]);
 
   useEffect(() => {
+    setMidiReadError(null);
     void loadSongMidi();
     return () => songMidiRequest.current?.abort();
   }, [loadSongMidi]);
@@ -294,8 +302,10 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           )}
           {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('midiStopped')}</p>}
         </>}
-        error={failure && <>
-          <FailureNote failure={failureOf(!run?.error && !error ? 'component' : 'midiNotes', failure)} />
+        error={(failure || midiReadError) && <>
+          {failure && <FailureNote failure={failureOf(!run?.error && !error ? 'component' : 'midiNotes', failure)} />}
+          {midiReadError && <FailureNote compact failure={midiReadError}
+            action={{ label: errorNoteStrings[language].retry, run: () => void loadSongMidi() }} />}
           {missing > 0 && status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={page.download(modelName, bytesText(missing))} />}
         </>}
         footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>

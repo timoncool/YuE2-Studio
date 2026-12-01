@@ -226,6 +226,74 @@ it('makes a song only from MIDI loaded for the selected track', async () => {
   }
 });
 
+it.each([
+  { failure: 'a network error', read: async () => { throw new Error('MIDI request failed'); } },
+  { failure: 'an HTTP error', read: async () => new Response(null, { status: 503 }) },
+  { failure: 'invalid JSON', read: async () => new Response('invalid JSON') },
+])('keeps saved MIDI and offers a retry after transcription hits $failure on refresh', async ({ read }) => {
+  const midi = { file: 'notes.mid', size: null, instruments: ['piano'] };
+  const note = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
+  let run: { song_id: string; stage: 'reading' | 'done'; done: boolean } | null = null;
+  let readMidi = async () => Response.json({ ...midi, notes: [note, { ...note, pitch: 64 }] });
+  const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
+    if (url === '/v1/midi') return Response.json({ run, sizes: [] });
+    if (url === '/v1/midi/transcribe' && request?.method === 'POST') {
+      run = { song_id: 'source-song', stage: 'reading', done: false };
+      return Response.json({});
+    }
+    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/library/songs/source-song/midi') return readMidi();
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', fetchStudio);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  localStorage.setItem('language', 'en');
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const button = (label: string, within: ParentNode = host) =>
+    [...within.querySelectorAll('button')].find(entry => entry.textContent?.trim() === label);
+  const poll = () => act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={query}><I18nProvider>
+      <MidiTool songId="source-song" songTitle="Source track" />
+    </I18nProvider></QueryClientProvider>));
+    await act(async () => button('Make MIDI again')!.click());
+    await poll();
+    expect(button('Make MIDI again')?.disabled).toBe(true);
+
+    readMidi = read;
+    run = { song_id: 'source-song', stage: 'done', done: true };
+    await poll();
+    const alert = host.querySelector('[role="alert"]');
+    expect(alert).toHaveProperty('textContent', expect.stringContaining('Could not read the MIDI files'));
+    expect(host.textContent).toContain('2 notes');
+    expect(button('Save .mid')?.disabled).toBe(false);
+
+    readMidi = async () => Response.json({ ...midi, notes: [note] });
+    await act(async () => button('Retry', alert!)!.click());
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).not.toContain('2 notes');
+    expect(button('Save .mid')?.disabled).toBe(false);
+
+    readMidi = async () => new Response(null, { status: 404 });
+    await act(async () => {
+      window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: 'source-song' } }));
+    });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button('Save .mid')).toBeUndefined();
+  } finally {
+    act(() => root.unmount());
+    query.clear();
+    host.remove();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it('keeps the selected track’s MIDI when a previous track responds late', async () => {
   const midi = { file: 'notes.mid', size: null, instruments: ['piano'] };
   const firstNote = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
