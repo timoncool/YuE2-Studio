@@ -1215,7 +1215,7 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
           continue;
         }
       } else {
-        const frameData = output.toDataURL('image/jpeg', 0.85);
+        const frameData = output.toDataURL('image/jpeg', 0.95);
         capturedFrames.push(frameData.split(',')[1]);
       }
 
@@ -1321,7 +1321,7 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
       '-framerate', String(fps),
       '-i', 'frame%06d.jpg',
       ...(audioSource ? ['-i', `audio.${audioExtension}`] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
       ...(audioSource ? ['-c:a', 'aac', '-b:a', audioBitrate, '-shortest'] : []),
       '-movflags', '+faststart',
       'out.mp4',

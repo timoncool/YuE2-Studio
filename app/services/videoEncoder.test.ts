@@ -2,6 +2,35 @@ import { describe, expect, it, vi } from 'vitest';
 import { createHardwareEncoder } from './videoEncoder';
 
 describe('createHardwareEncoder', () => {
+  it.each([
+    { label: 'default', options: {}, expectedBitrate: 12_441_600 },
+    { label: 'explicit', options: { bitrate: 8_000_000 }, expectedBitrate: 8_000_000 },
+  ])('probes for variable bitrate and quality latency with a $label bitrate', async ({ options, expectedBitrate }) => {
+    const isConfigSupported = vi.fn(async () => ({ supported: true }));
+    class TestEncoder {
+      static isConfigSupported = isConfigSupported;
+
+      configure() {}
+      close() {}
+    }
+
+    vi.stubGlobal('VideoEncoder', TestEncoder);
+    vi.stubGlobal('VideoFrame', class {});
+
+    try {
+      const encoder = await createHardwareEncoder({ width: 1920, height: 1080, fps: 30, ...options });
+      encoder?.close();
+      expect(encoder).not.toBeNull();
+      expect(isConfigSupported).toHaveBeenCalledWith(expect.objectContaining({
+        bitrate: expectedBitrate,
+        bitrateMode: 'variable',
+        latencyMode: 'quality',
+      }));
+    } finally {
+      vi.unstubAllGlobals();
+    }
+  });
+
   it('fails instead of waiting forever when the frame queue stops draining', async () => {
     vi.useFakeTimers();
     class StalledEncoder {
