@@ -7,14 +7,14 @@ use std::time::Duration;
 use anyhow::Context;
 use axum::{
     Json,
-    extract::{Path, State, rejection::JsonRejection},
+    extract::{FromRef, Path, State, rejection::JsonRejection},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AppState, MusicJobStatus, coded_error, htdemucs_installed, roformer_on_card,
+    AppState, MusicJobStatus, coded_error, htdemucs_installed, roformer_on_card, rvc_audition,
     rvc_apply::{self, ApplyRequest, Backend},
     rvc_voices, separate_song_audio, separation, stem_path,
 };
@@ -170,6 +170,7 @@ impl History {
             Ok(file) => {
                 for progress in serde_json::from_reader::<_, Vec<Progress>>(file)
                     .context("Reading the vocal replacement queue")?
+                    .into_iter().filter(|progress| progress.kind == Kind::Take)
                 {
                     jobs.insert(progress.id.clone(), Entry::from(progress));
                 }
@@ -251,6 +252,13 @@ impl Commit<'_> {
         self.progress.complete(take);
         self.history.update(self.progress)
     }
+
+    pub(super) fn complete_preview(mut self, preview: rvc_audition::Preview) -> anyhow::Result<()> {
+        anyhow::ensure!(self.progress.kind == Kind::Preview, "Cannot publish a preview for a take.");
+        self.progress.preview = Some(preview);
+        self.progress.set_stage(Stage::Completed);
+        self.history.update(self.progress)
+    }
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -269,7 +277,8 @@ pub(super) struct Progress {
     waiting: Option<Waiting>,
     take: Option<Value>,
     existing_take_id: Option<String>,
-    preview: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    preview: Option<rvc_audition::Preview>,
     code: Option<String>,
     detail: Option<String>,
     request: Request,
@@ -317,6 +326,10 @@ impl Progress {
 }
 
 impl Run {
+    pub(super) fn id(&self) -> &str {
+        &self.id
+    }
+
     pub(super) fn commit(&self) -> anyhow::Result<Commit<'_>> {
         let history = self.history.lock().unwrap();
         let progress = history.jobs[&self.id].progress.clone();
@@ -480,6 +493,12 @@ impl Reference {
 }
 
 impl Request {
+    fn preview_range(&self) -> Result<rvc_audition::Range, Failure> {
+        let (start, end) = self.start_seconds.zip(self.end_seconds)
+            .ok_or_else(rvc_audition::range_error)?;
+        rvc_audition::Range::new(start, end)
+    }
+
     fn validate(&self) -> Result<(), Failure> {
         if self.reference.is_some() && (
             self.voice_id.is_some() || self.kind == Kind::Preview || self.backend.is_some()
@@ -488,11 +507,7 @@ impl Request {
             return Err(invalid("A sample cannot be combined with a voice, its options, or a preview."));
         }
         if self.kind == Kind::Preview {
-            if !matches!((self.start_seconds, self.end_seconds), (Some(start), Some(end))
-                if start.is_finite() && start >= 0.0 && (0.5..=15.0).contains(&(end - start)))
-            {
-                return Err(coded_error(StatusCode::BAD_REQUEST, "preview_range", "Фрагмент 0,5–15 секунд."));
-            }
+            self.preview_range()?;
         } else if self.start_seconds.is_some() || self.end_seconds.is_some() {
             return Err(invalid("Top-level time bounds are only for a preview."));
         }
@@ -655,29 +670,55 @@ fn saved_take(
     }))
 }
 
-fn read(state: &AppState, id: &str) -> Result<Run, Failure> {
-    let history = state.rvc_quick.history(crate::update_data_root(state)).map_err(internal)?;
-    let cancelled = history.lock().unwrap().jobs.get(id).map(|entry| entry.cancelled.clone())
-        .ok_or_else(|| coded_error(StatusCode::NOT_FOUND, "preview_expired", "Прослушайте заново."))?;
-    Ok(Run { id: id.to_owned(), history, cancelled })
+pub(super) struct QueueRead {
+    root: PathBuf,
+    queue: Arc<Queue>,
+    auditions: Arc<rvc_audition::Cache>,
 }
 
-pub(super) async fn list(State(state): State<AppState>) -> Result<Json<Vec<Progress>>, Failure> {
-    state.rvc_quick.list(crate::update_data_root(&state)).map(Json)
+impl FromRef<AppState> for QueueRead {
+    fn from_ref(state: &AppState) -> Self {
+        Self {
+            root: crate::update_data_root(state).to_path_buf(),
+            queue: state.rvc_quick.clone(),
+            auditions: state.rvc_auditions.clone(),
+        }
+    }
+}
+
+impl QueueRead {
+    fn read(&self, id: &str) -> Result<Run, Failure> {
+        let history = self.queue.history(&self.root).map_err(internal)?;
+        let cancelled = {
+            let store = history.lock().unwrap();
+            let entry = store.jobs.get(id).ok_or_else(rvc_audition::expired)?;
+            if entry.progress.kind == Kind::Preview && entry.progress.status == Stage::Completed
+                && !self.auditions.contains(id)
+            {
+                return Err(rvc_audition::expired());
+            }
+            entry.cancelled.clone()
+        };
+        Ok(Run { id: id.to_owned(), history, cancelled })
+    }
+}
+
+pub(super) async fn list(State(state): State<QueueRead>) -> Result<Json<Vec<Progress>>, Failure> {
+    state.queue.list(&state.root).map(Json)
 }
 
 pub(super) async fn status(
-    State(state): State<AppState>,
+    State(state): State<QueueRead>,
     Path(id): Path<String>,
 ) -> Result<Json<Progress>, Failure> {
-    Ok(Json(read(&state, &id)?.progress()))
+    Ok(Json(state.read(&id)?.progress()))
 }
 
 pub(super) async fn cancel(
-    State(state): State<AppState>,
+    State(state): State<QueueRead>,
     Path(id): Path<String>,
 ) -> Result<Json<Progress>, Failure> {
-    Ok(Json(read(&state, &id)?.cancel()?))
+    Ok(Json(state.read(&id)?.cancel()?))
 }
 
 async fn process(state: AppState, run: Arc<Run>) {
@@ -688,12 +729,7 @@ async fn process(state: AppState, run: Arc<Run>) {
             Err(_) => run.wait_for(Waiting::Replace, state.rvc_quick.convert.lock()).await?,
         };
         wait_for_studio(&state, &run).await?;
-        match run.progress().kind {
-            Kind::Take => process_take(&state, &run).await,
-            Kind::Preview => Err(coded_error(
-                StatusCode::NOT_IMPLEMENTED, "conversion_failed", "Preview conversion is not available.",
-            )),
-        }
+        process_job(&state, &run).await
     }.await;
     if let Err((_, Json(error))) = result {
         let mut store = run.history.lock().unwrap();
@@ -755,7 +791,7 @@ pub(super) async fn wait_for_engine(
     }
 }
 
-async fn process_take(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
+async fn process_job(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
     let progress = run.progress();
     let song = source_song(state, &progress.song_id)?;
     let source = source_audio(state, &song)?;
@@ -765,7 +801,9 @@ async fn process_take(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
         Err(_) => run.wait_for(Waiting::Separation, state.rvc_quick.separation.lock()).await?,
     };
     wait_for_studio(state, run).await?;
-    prepare_stems(state, run.clone(), &song.id, source, progress.request.reseparate, true).await?;
+    prepare_stems(
+        state, run.clone(), &song.id, source, progress.request.reseparate, progress.kind == Kind::Take,
+    ).await?;
     if let Some(reference) = &progress.request.reference {
         let sample = prepare_reference(state, run, reference, &song.id).await?;
         drop(separation);
@@ -774,18 +812,21 @@ async fn process_take(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
     }
     drop(separation);
     let voice_id = progress.voice_id.ok_or_else(|| internal("Missing job voice"))?;
-    rvc_apply::apply_with(
-        state.clone(),
-        ApplyRequest {
-            song_id: progress.song_id,
-            voice_id,
-            backend: progress.backend,
-            semitone_shift: progress.semitone_shift,
-            retrieval_blend: progress.retrieval_blend,
-        },
-        Some(run.clone()),
-    )
-    .await?;
+    let request = ApplyRequest {
+        song_id: progress.song_id,
+        voice_id,
+        backend: progress.backend,
+        semitone_shift: progress.semitone_shift,
+        retrieval_blend: progress.retrieval_blend,
+    };
+    match progress.kind {
+        Kind::Take => rvc_apply::apply_with(state.clone(), request, Some(run.clone())).await?,
+        Kind::Preview => {
+            let mut range = progress.request.preview_range()?;
+            range.run = Some(run.clone());
+            rvc_audition::render(state.clone(), request, range).await?
+        }
+    };
     Ok(())
 }
 
@@ -1041,6 +1082,64 @@ mod tests {
         let saved = saved.cancel().unwrap();
         assert_eq!(saved.status, Stage::Completed);
         assert_eq!(saved.take.as_ref().unwrap()["song_id"], "take");
+    }
+
+    #[tokio::test]
+    async fn preview_handlers_expose_progress_and_cancellation_only_by_id() {
+        let scratch = tempfile::tempdir().unwrap();
+        let queue = Arc::new(Queue::default());
+        let library = library(scratch.path());
+        let cache = Arc::new(rvc_audition::Cache::default());
+        let state = || State(QueueRead {
+            root: scratch.path().to_path_buf(),
+            queue: queue.clone(),
+            auditions: cache.clone(),
+        });
+        let mut item = Progress { kind: Kind::Preview, ..progress() };
+        item.request.kind = Kind::Preview;
+        item.request.start_seconds = Some(0.0);
+        item.request.end_seconds = Some(1.0);
+        let (_, run) = queue.register(scratch.path(), &library, item.clone()).unwrap();
+        let run = run.unwrap();
+        let id = || Path(item.id.clone());
+
+        assert_eq!(status(state(), id()).await.unwrap().0.status, Stage::Queued);
+        run.transition(Stage::Separating, None).unwrap();
+        assert_eq!(status(state(), id()).await.unwrap().0.status, Stage::Separating);
+        run.converting().unwrap();
+        assert_eq!(status(state(), id()).await.unwrap().0.status, Stage::Converting);
+        assert!(list(state()).await.unwrap().0.is_empty());
+
+        let stopped = cancel(state(), id()).await.unwrap().0;
+        assert_eq!(stopped.status, Stage::Cancelled);
+        assert_eq!(stopped.code.as_deref(), Some("cancelled"));
+        assert!(run.commit().is_err());
+        assert!(!cache.contains(&item.id));
+        assert!(!scratch.path().join("rvc/quick.json").exists());
+
+        item.id = "completed".into();
+        let (_, run) = queue.register(scratch.path(), &library, item.clone()).unwrap();
+        let mut range = item.request.preview_range().unwrap();
+        range.run = Some(run.unwrap());
+        let samples = vec![0.25; 1000];
+        let audio = audio_post::Stereo::new(samples.clone(), samples, 1000);
+        range.stage(&audio, scratch.path()).unwrap()
+            .publish(&cache, audio, Backend::Auto, Backend::AudioCpp, None).unwrap();
+        let job = status(state(), Path(item.id.clone())).await.unwrap().0;
+        assert_eq!(job.status, Stage::Completed);
+        assert!(job.take.is_none());
+        assert_eq!(serde_json::to_value(job).unwrap()["preview"], json!({
+            "before_url": "/v1/rvc/preview/completed/before",
+            "after_url": "/v1/rvc/preview/completed/after",
+        }));
+        assert!(list(state()).await.unwrap().0.is_empty());
+        assert!(library.list_songs().unwrap().is_empty());
+        assert!(!scratch.path().join("rvc/quick.json").exists());
+        let (status, Json(error)) = status(
+            State(QueueRead { auditions: Arc::default(), ..state().0 }), Path(item.id),
+        ).await.unwrap_err();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(error["code"], "preview_expired");
     }
 
     #[test]
