@@ -28,9 +28,11 @@ const en = {
   eqPreset_loudness: 'Loudness',
   eqPreset_nightListening: 'Night Listening',
   eqPresetUntitled: 'Untitled preset',
+  vizShaderFailed: 'Could not prepare the visualizer shader',
+  vizProgramFailed: 'Could not prepare the visualizer’s WebGL program',
 };
 
-export type EqPresetLabelKey = Exclude<keyof typeof en, 'eqPresetUntitled'>;
+export type EqPresetLabelKey = Extract<keyof typeof en, `eqPreset_${string}`>;
 
 export const ruFixPlayerDj: Record<Language, typeof en> = {
   en,
@@ -62,6 +64,8 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPreset_loudness: 'Тонкомпенсация',
     eqPreset_nightListening: 'Ночное прослушивание',
     eqPresetUntitled: 'Пресет без названия',
+    vizShaderFailed: 'Не удалось подготовить шейдер визуализатора',
+    vizProgramFailed: 'Не удалось подготовить программу WebGL для визуализатора',
   },
   zh: {
     eqPreset_flat: '平直',
@@ -91,6 +95,8 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPreset_loudness: '响度补偿',
     eqPreset_nightListening: '夜间聆听',
     eqPresetUntitled: '未命名预设',
+    vizShaderFailed: '无法准备可视化器的着色器',
+    vizProgramFailed: '无法准备可视化器的 WebGL 程序',
   },
   ja: {
     eqPreset_flat: 'フラット',
@@ -120,6 +126,8 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPreset_loudness: 'ラウドネス補正',
     eqPreset_nightListening: '夜間リスニング',
     eqPresetUntitled: '無題のプリセット',
+    vizShaderFailed: 'ビジュアライザーのシェーダーを準備できませんでした',
+    vizProgramFailed: 'ビジュアライザーの WebGL プログラムを準備できませんでした',
   },
   ko: {
     eqPreset_flat: '플랫',
@@ -149,6 +157,8 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPreset_loudness: '음량 보정',
     eqPreset_nightListening: '야간 청취',
     eqPresetUntitled: '이름 없는 프리셋',
+    vizShaderFailed: '시각화 도구의 셰이더를 준비하지 못했습니다',
+    vizProgramFailed: '시각화 도구의 WebGL 프로그램을 준비하지 못했습니다',
   },
   pt: {
     eqPreset_flat: 'Plano',
@@ -178,5 +188,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     eqPreset_loudness: 'Compensação de volume',
     eqPreset_nightListening: 'Escuta noturna',
     eqPresetUntitled: 'Predefinição sem título',
+    vizShaderFailed: 'Não foi possível preparar o shader do visualizador',
+    vizProgramFailed: 'Não foi possível preparar o programa WebGL do visualizador',
   },
 };

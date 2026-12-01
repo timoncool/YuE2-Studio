@@ -3,10 +3,12 @@ import type { ButterchurnVisualizer } from 'butterchurn';
 import type AudioMotionAnalyzer from 'audiomotion-analyzer';
 import type { ConstructorOptions } from 'audiomotion-analyzer';
 import { useI18n } from '../../context/I18nContext';
+import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
 import { onVisualizer, onVisualizerCommand, setVisualizer, visualizer, type VisualizerEngine, type VisualizerState } from '../../services/visualizerState';
 import { loadButterchurn } from '../../services/butterchurn';
-import { blackHoleDrive, createBlackHoleVisualizer, type BlackHoleDrive, type BlackHoleVisualizer } from '../../services/blackHole';
+import { blackHoleDrive, createBlackHoleVisualizer, VisualizerWebGLError, type BlackHoleDrive, type BlackHoleVisualizer } from '../../services/blackHole';
 import { createTunnelVisualizer, tunnelDrive, type TunnelDrive, type TunnelVisualizer } from '../../services/tunnel';
+import { ErrorNote } from '../kit/ErrorNote';
 
 /**
  * One picture of the music, from a Web Audio source: MilkDrop through
@@ -83,6 +85,13 @@ export function loadMilkdropPresets(): Promise<[string, object][]> {
 
 const BLEND = 2.7;
 
+const WEBGL_FAILURE_HEADLINES = {
+  shader: 'vizShaderFailed',
+  program: 'vizProgramFailed',
+} as const;
+
+type VisualizerProblem = { stage: VisualizerWebGLError['stage'] | null; detail: string };
+
 /** The MilkDrop presets by name, for the agent and the lists. */
 export async function milkdropPresetNames(): Promise<string[]> {
   return (await loadMilkdropPresets()).map(([name]) => name);
@@ -94,7 +103,7 @@ export const VisualizerView: React.FC<{
   onFullscreen?: () => void;
   onEscape?: () => void;
 }> = ({ context, source, onFullscreen, onEscape }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const box = useRef<HTMLDivElement>(null);
   const canvas = useRef<HTMLCanvasElement>(null);
   const milkdrop = useRef<ButterchurnVisualizer | null>(null);
@@ -106,7 +115,7 @@ export const VisualizerView: React.FC<{
   const [presets, setPresets] = useState<[string, object][]>([]);
   const [ready, setReady] = useState(false);
   const [flash, setFlash] = useState<string | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<VisualizerProblem | null>(null);
   const { engine, preset, look, locked, random, showName, cycleSeconds } = view;
 
   useEffect(() => onVisualizer(setView), []);
@@ -142,6 +151,10 @@ export const VisualizerView: React.FC<{
   useEffect(() => {
     setProblem(null);
     setReady(false);
+    const recordProblem = (error: unknown) => setProblem({
+      stage: error instanceof VisualizerWebGLError ? error.stage : null,
+      detail: error instanceof Error ? error.message : String(error),
+    });
     if (engine === 'milkdrop') {
       let cancelled = false;
       let frame = 0;
@@ -167,7 +180,9 @@ export const VisualizerView: React.FC<{
           frame = requestAnimationFrame(draw);
         };
         frame = requestAnimationFrame(draw);
-      }).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+      }).catch((error) => {
+        if (!cancelled) recordProblem(error);
+      });
       return () => {
         cancelled = true;
         cancelAnimationFrame(frame);
@@ -206,7 +221,7 @@ export const VisualizerView: React.FC<{
         };
         frame = requestAnimationFrame(draw);
       } catch (error) {
-        setProblem(error instanceof Error ? error.message : String(error));
+        recordProblem(error);
       }
       return () => {
         cancelAnimationFrame(frame);
@@ -253,7 +268,7 @@ export const VisualizerView: React.FC<{
         };
         frame = requestAnimationFrame(draw);
       } catch (error) {
-        setProblem(error instanceof Error ? error.message : String(error));
+        recordProblem(error);
       }
       return () => {
         cancelAnimationFrame(frame);
@@ -269,7 +284,9 @@ export const VisualizerView: React.FC<{
       if (cancelled || !box.current) return;
       analyser.current = new module.default(box.current, { ...BASE, ...SPECTRUM_LOOKS[lookIndex].options, source });
       setReady(true);
-    }).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+    }).catch((error) => {
+      if (!cancelled) recordProblem(error);
+    });
     return () => {
       cancelled = true;
       analyser.current?.destroy();
@@ -359,7 +376,17 @@ export const VisualizerView: React.FC<{
       {!ready && !problem && (
         <div className="absolute inset-0 grid place-items-center text-xs text-zinc-400">{t('vizLoading')}</div>
       )}
-      {problem && <div className="absolute inset-0 grid place-items-center p-4 text-center text-xs text-rose-300">{t('vizFailed')}: {problem}</div>}
+      {problem && (
+        <div className="absolute inset-0 z-10 grid place-items-center overflow-auto p-4">
+          <div className="w-full min-w-0 max-w-lg rounded-lg bg-[var(--color-surface)]">
+            <ErrorNote
+              compact
+              text={problem.stage ? ruFixPlayerDj[language][WEBGL_FAILURE_HEADLINES[problem.stage]] : t('vizFailed')}
+              detail={problem.detail}
+            />
+          </div>
+        </div>
+      )}
     </div>
   );
 };
