@@ -302,6 +302,7 @@ mod tests {
         let downloader = downloader(temp.path()).with_test_http(http);
         let asset = Profile::Cuda12.assets(false).find(|asset| asset.id == "content").unwrap();
         downloader.fail(SCOPE, "previous failure".into()).await;
+        downloader.fail("other", "previous failure".into()).await;
 
         for previous in ["previous failure", "cancelled"] {
             let earlier = downloader.active_for(SCOPE).await.unwrap();
@@ -316,8 +317,21 @@ mod tests {
             assert_eq!(first.total_bytes, asset.bytes);
 
             assert!(downloader.start_verified(SCOPE, vec![asset]).await.unwrap());
-            assert!(downloader.start_verified("other", vec![asset]).await.is_err());
+            assert_eq!(
+                downloader.active_for("other").await.unwrap().error.as_deref(),
+                Some(previous),
+            );
+            assert!(downloader.start_verified("other", vec![asset]).await.unwrap());
+            let queued = downloader.active_for("other").await.unwrap();
+            assert!(!queued.done);
+            assert!(queued.error.is_none());
+            assert_eq!(queued.asset_id, asset.id);
+            assert_eq!(queued.downloaded_bytes, 0);
+            assert_eq!(queued.total_bytes, 0);
+
+            assert!(downloader.cancel_for("other").await);
             assert!(!downloader.cancel_for("other").await);
+            assert!(!downloader.active_for(SCOPE).await.unwrap().done);
             assert!(downloader.cancel_for(SCOPE).await);
             let cancelled = tokio::time::timeout(std::time::Duration::from_secs(3), async {
                 loop {
