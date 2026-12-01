@@ -627,18 +627,17 @@ impl Library {
         id,
         |snapshot| {
             let active = snapshot.metadata.get("active_version").and_then(Value::as_str) == Some(version);
-            let original = active.then(|| self.resolve_song_version(snapshot, "original")).transpose()?;
+            let original = active.then(|| self.resolve_song_version(snapshot, "original"));
             let file = Self::audio_version_file(snapshot, version).and_then(|name| self.media_file(name));
             Ok((original, file))
         },
         |snapshot, song, (original, prepared_file)| {
-            let active = song.metadata.get("active_version").and_then(Value::as_str) == Some(version);
             anyhow::ensure!(
-                active == original.is_some()
-                    && Self::audio_version_file(song, version) == Self::audio_version_file(snapshot, version),
+                Self::audio_version_file(song, version) == Self::audio_version_file(snapshot, version),
                 "the track's audio version changed while finding its file",
             );
-            if let Some(original) = original {
+            if song.metadata.get("active_version").and_then(Value::as_str) == Some(version) {
+                let original = original.context("the track's audio version changed while finding its file")??;
                 Self::apply_song_version(snapshot, song, "original", original)?;
             }
             if let Some(list) = song.metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
@@ -1109,34 +1108,41 @@ mod edit_tests {
         assert_eq!(edited.metadata["liked_at"], latest.metadata["liked_at"]);
     }
 
-    #[test]
-    fn library_note_and_karaoke_keep_a_rating_committed_by_another_writer() {
+    fn commit_edit_on_library_write(db: &Library, path: &Path, edit: impl FnOnce(&Connection)) {
         thread_local! {
-            static PENDING_RATING: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
+            static PENDING_EDIT: std::cell::RefCell<Option<Connection>> = const { std::cell::RefCell::new(None) };
         }
 
+        let mut connection = db.connection.lock().unwrap();
+        connection.pragma_update(None, "journal_mode", "WAL").unwrap();
+        // Commit the other writer exactly when the edit first needs the write lock.
+        connection.busy_handler(Some(|_| PENDING_EDIT.with(|pending| {
+            pending.borrow_mut().take().is_some_and(|connection| connection.execute_batch("COMMIT").is_ok())
+        }))).unwrap();
+        drop(connection);
+
+        let connection = Connection::open(path).unwrap();
+        connection.execute_batch("BEGIN IMMEDIATE").unwrap();
+        edit(&connection);
+        PENDING_EDIT.with(|pending| assert!(pending.replace(Some(connection)).is_none()));
+    }
+
+    #[test]
+    fn library_note_and_karaoke_keep_a_rating_committed_by_another_writer() {
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("library.sqlite");
         let db = Library::open_at(path.clone(), root.path().join("media")).unwrap();
         let song = db.create_song(serde_json::from_value(serde_json::json!({
             "title": "Track", "engine_id": "manual", "metadata": { "liked": true, "liked_at": "100" }
         })).unwrap()).unwrap();
-        let mut connection = db.connection.lock().unwrap();
-        connection.pragma_update(None, "journal_mode", "WAL").unwrap();
-        // Commit the other writer exactly when the edit first needs the write lock.
-        connection.busy_handler(Some(|_| PENDING_RATING.with(|pending| {
-            pending.borrow_mut().take().is_some_and(|connection| connection.execute_batch("COMMIT").is_ok())
-        }))).unwrap();
-        drop(connection);
 
         let commit_rating_on_write = |rating: u8| {
-            let connection = Connection::open(&path).unwrap();
-            connection.execute_batch("BEGIN IMMEDIATE").unwrap();
-            connection.execute(
-                "UPDATE songs SET metadata_json=json_set(metadata_json,'$.rating',?) WHERE id=?",
-                params![rating, song.id],
-            ).unwrap();
-            PENDING_RATING.with(|pending| assert!(pending.replace(Some(connection)).is_none()));
+            commit_edit_on_library_write(&db, &path, |connection| {
+                connection.execute(
+                    "UPDATE songs SET metadata_json=json_set(metadata_json,'$.rating',?) WHERE id=?",
+                    params![rating, song.id],
+                ).unwrap();
+            });
         };
 
         commit_rating_on_write(4);
@@ -1151,6 +1157,41 @@ mod edit_tests {
         assert_eq!(stored.metadata["liked_at"], "100");
         assert_eq!(stored.metadata["note"], "A note");
         assert_eq!(stored.metadata["lrc"], "[00:01.00] One");
+    }
+
+    #[test]
+    fn library_removing_a_take_preserves_a_concurrent_version_selection() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("library.sqlite");
+        let media = root.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let original = media.join("original.wav");
+        let first = media.join("first.wav");
+        let second = media.join("second.wav");
+        for file in [&original, &first, &second] {
+            fs::write(file, []).unwrap();
+        }
+        let db = Library::open_at(path.clone(), media).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Track", "engine_id": "manual", "audio_path": first, "metadata": {
+                "original_audio_path": original,
+                "active_version": "first",
+                "audio_versions": [{ "id": "first", "file": "first.wav" }, { "id": "second", "file": "second.wav" }]
+            }
+        })).unwrap()).unwrap();
+
+        commit_edit_on_library_write(&db, &path, |connection| {
+            connection.execute(
+                "UPDATE songs SET metadata_json=json_set(metadata_json,'$.active_version','second'), audio_path=? WHERE id=?",
+                params![second.to_str().unwrap(), song.id],
+            ).unwrap();
+        });
+
+        let (removed, file) = db.remove_song_version(&song.id, "first").unwrap().unwrap();
+        assert_eq!(file, Some(first));
+        assert_eq!(removed.metadata["active_version"], "second");
+        assert_eq!(removed.metadata["audio_versions"], serde_json::json!([{ "id": "second", "file": "second.wav" }]));
+        assert_eq!(removed.audio_path.as_deref().map(Path::new), Some(second.as_path()));
     }
 
     #[test]
