@@ -321,6 +321,14 @@ pub(super) async fn apply(
     result.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))
 }
 
+pub(super) async fn convert(
+    state: AppState,
+    input: Apply,
+    _run: Option<Arc<crate::rvc_quick::Run>>,
+) -> Result<(StatusCode, Json<Value>), rvc_voices::ApiFailure> {
+    apply(State(state), Json(input)).await
+}
+
 /// The longest voice sample the converters take, in seconds.
 pub(super) const LONGEST_SAMPLE: f64 = 25.0;
 

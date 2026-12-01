@@ -1,18 +1,20 @@
-use std::collections::HashMap;
+use std::collections::BTreeMap;
+use std::future::Future;
+use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::Duration;
 
+use anyhow::Context;
 use axum::{
     Json,
-    extract::{Path, State},
+    extract::{Path, State, rejection::JsonRejection},
     http::StatusCode,
 };
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AppState, MusicJobStatus, api_error, card_free_of_training, htdemucs_installed, refuse_trashed,
-    roformer_on_card,
+    AppState, MusicJobStatus, coded_error, htdemucs_installed, roformer_on_card,
     rvc_apply::{self, ApplyRequest, Backend},
     rvc_voices, separate_song_audio, separation, stem_path,
 };
@@ -28,80 +30,252 @@ pub(super) struct Options {
     pub(super) retrieval_blend: f64,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct Request {
+    #[serde(default)]
+    kind: Kind,
     song_id: String,
     voice_id: Option<String>,
+    reference: Option<Reference>,
     backend: Option<Backend>,
-    /// Pitch for this take; the saved choice when absent.
     semitone_shift: Option<i32>,
-    /// Closeness to the voice for this take; the saved choice when absent.
     retrieval_blend: Option<f64>,
+    start_seconds: Option<f64>,
+    end_seconds: Option<f64>,
+    #[serde(default)]
+    reseparate: bool,
+}
+
+#[derive(Debug, Clone, Copy, Default, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Kind {
+    #[default]
+    Take,
+    Preview,
+}
+
+#[derive(Debug, Clone, Copy, Deserialize, Serialize, PartialEq, Eq)]
+#[serde(rename_all = "snake_case")]
+enum Model {
+    SeedVc,
+    SoulxSingerSvc,
+}
+
+impl Model {
+    fn id(self) -> &'static str {
+        match self {
+            Self::SeedVc => "seed_vc",
+            Self::SoulxSingerSvc => "soulx_singer_svc",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize, PartialEq)]
+struct Reference {
+    song_id: Option<String>,
+    upload_id: Option<String>,
+    start_seconds: Option<f64>,
+    end_seconds: Option<f64>,
+    #[serde(default)]
+    separate: bool,
+    title: Option<String>,
+    model: Model,
+}
+
+impl Reference {
+    fn key(&self) -> Value {
+        json!({
+            "song_id": self.song_id, "upload_id": self.upload_id, "separate": self.separate,
+            "start_seconds": self.start_seconds, "end_seconds": self.end_seconds, "model": self.model
+        })
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct ReferenceLabel {
+    title: String,
+    model: Model,
 }
 
 fn selection_path(state: &AppState) -> std::path::PathBuf {
     crate::update_data_root(state).join("rvc/selection.json")
 }
 
-fn selection(state: &AppState) -> Option<Options> {
-    serde_json::from_slice(&std::fs::read(selection_path(state)).ok()?).ok()
+fn selection(state: &AppState) -> Result<Option<Options>, Failure> {
+    match std::fs::read(selection_path(state)) {
+        Ok(bytes) => serde_json::from_slice(&bytes).map(Some).map_err(internal),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(internal(error)),
+    }
 }
 
 pub(super) async fn select(
     State(state): State<AppState>,
-    Json(options): Json<Options>,
+    options: Result<Json<Options>, JsonRejection>,
 ) -> Result<Json<Options>, Failure> {
-    check_voice(&state, &options.voice_id)?;
+    let Json(options) = options.map_err(|error| invalid(error.body_text()))?;
+    rvc_apply::check_options(options.semitone_shift, options.retrieval_blend)?;
+    installed_voice(&state, &options.voice_id)?;
     let path = selection_path(&state);
     let parent = path.parent().expect("RVC settings are in the rvc folder");
-    std::fs::create_dir_all(parent).map_err(rvc_voices::internal)?;
-    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(rvc_voices::internal)?;
-    serde_json::to_writer(file.as_file_mut(), &options).map_err(rvc_voices::internal)?;
-    file.persist(path).map_err(rvc_voices::internal)?;
+    std::fs::create_dir_all(parent).map_err(internal)?;
+    let mut file = tempfile::NamedTempFile::new_in(parent).map_err(internal)?;
+    serde_json::to_writer(file.as_file_mut(), &options).map_err(internal)?;
+    file.persist(path).map_err(internal)?;
     Ok(Json(options))
 }
 
-pub(super) async fn selected(State(state): State<AppState>) -> Json<Option<Options>> {
-    Json(selection(&state).filter(|options| check_voice(&state, &options.voice_id).is_ok()))
+pub(super) async fn selected(State(state): State<AppState>) -> Result<Json<Option<Options>>, Failure> {
+    Ok(Json(selection(&state)?.filter(|options| installed_voice(&state, &options.voice_id).is_ok())))
 }
 
-fn check_voice(state: &AppState, voice_id: &str) -> Result<(), Failure> {
+pub(super) fn installed_voice(state: &AppState, voice_id: &str) -> Result<rvc_voices::Voice, Failure> {
     if voice_id.len() != 64 || !voice_id.bytes().all(|byte| byte.is_ascii_hexdigit()) {
-        return Err(rvc_voices::invalid("Use an installed RVC voice ID."));
+        return Err(invalid("Use an installed RVC voice ID."));
     }
     let voice_root = crate::update_data_root(state).join("rvc/voices");
-    if rvc_voices::read_voice(&voice_root, voice_id).is_none() {
-        return Err(api_error(
-            StatusCode::NOT_FOUND,
-            "The installed RVC voice was not found.".into(),
-        ));
-    }
-    Ok(())
+    rvc_voices::read_voice(&voice_root, voice_id).ok_or_else(|| coded_error(
+        StatusCode::NOT_FOUND, "voice_missing", "Этого голоса больше нет.",
+    ))
 }
 
 #[derive(Default)]
 pub(super) struct Queue {
-    jobs: Mutex<HashMap<String, Arc<Run>>>,
+    history: Mutex<Option<Arc<Mutex<History>>>>,
     convert: tokio::sync::Mutex<()>,
     pub(super) separation: Arc<tokio::sync::Mutex<()>>,
+    pub(super) installer: rvc_apply::Installer,
 }
 
-pub(super) struct Run(Mutex<Progress>);
+struct History {
+    path: PathBuf,
+    jobs: BTreeMap<String, Entry>,
+}
 
-#[derive(Debug, Clone, Serialize)]
+struct Entry {
+    progress: Progress,
+    cancelled: Arc<tokio::sync::Notify>,
+}
+
+impl From<Progress> for Entry {
+    fn from(progress: Progress) -> Self {
+        Self { progress, cancelled: Arc::default() }
+    }
+}
+
+impl History {
+    fn restore(path: PathBuf) -> anyhow::Result<Self> {
+        let mut jobs = BTreeMap::new();
+        match std::fs::File::open(&path) {
+            Ok(file) => {
+                for progress in serde_json::from_reader::<_, Vec<Progress>>(file)
+                    .context("Reading the vocal replacement queue")?
+                {
+                    jobs.insert(progress.id.clone(), Entry::from(progress));
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => return Err(error).context("Opening the vocal replacement queue"),
+        }
+        let mut interrupted = false;
+        for entry in jobs.values_mut().filter(|entry| entry.progress.status.active()) {
+            entry.progress.set_stage(Stage::Interrupted);
+            entry.progress.code = Some("interrupted".into());
+            entry.progress.detail = Some("Задание прервано перезапуском студии.".into());
+            interrupted = true;
+        }
+        let history = Self { path, jobs };
+        if interrupted {
+            history.save()?;
+        }
+        Ok(history)
+    }
+
+    fn save(&self) -> anyhow::Result<()> {
+        let queue: Vec<_> = self.jobs.values().rev()
+            .map(|entry| &entry.progress)
+            .filter(|job| job.kind == Kind::Take)
+            .take(50)
+            .collect();
+        let parent = self.path.parent().context("Missing queue directory")?;
+        std::fs::create_dir_all(parent)?;
+        let mut file = tempfile::NamedTempFile::new_in(parent)?;
+        serde_json::to_writer(file.as_file_mut(), &queue)?;
+        file.as_file().sync_all()?;
+        file.persist(&self.path).context("Saving the vocal replacement queue")?;
+        Ok(())
+    }
+
+    fn update(&mut self, progress: Progress) -> anyhow::Result<()> {
+        let entry = self.jobs.get_mut(&progress.id).expect("running job is registered");
+        let id = progress.id.clone();
+        let persistent = progress.kind == Kind::Take;
+        let previous = std::mem::replace(&mut entry.progress, progress);
+        if persistent && let Err(error) = self.save() {
+            self.jobs.get_mut(&id).expect("running job is registered").progress = previous;
+            return Err(error);
+        }
+        Ok(())
+    }
+}
+
+impl Queue {
+    fn history(&self, root: &FsPath) -> anyhow::Result<Arc<Mutex<History>>> {
+        let mut history = self.history.lock().unwrap();
+        if let Some(history) = history.as_ref() {
+            return Ok(history.clone());
+        }
+        let restored = Arc::new(Mutex::new(History::restore(root.join("rvc/quick.json"))?));
+        *history = Some(restored.clone());
+        Ok(restored)
+    }
+
+    pub(super) fn restore(&self, root: &FsPath) -> anyhow::Result<()> {
+        self.history(root).map(|_| ())
+    }
+}
+
+pub(super) struct Run {
+    id: String,
+    history: Arc<Mutex<History>>,
+    cancelled: Arc<tokio::sync::Notify>,
+}
+
+pub(super) struct Commit<'a> {
+    history: MutexGuard<'a, History>,
+    progress: Progress,
+}
+
+impl Commit<'_> {
+    pub(super) fn complete(mut self, take: Value) -> anyhow::Result<()> {
+        self.progress.complete(take);
+        self.history.update(self.progress)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub(super) struct Progress {
     id: String,
+    kind: Kind,
     song_id: String,
-    voice_id: String,
+    voice_id: Option<String>,
+    reference: Option<ReferenceLabel>,
+    label: String,
     backend: Backend,
     semitone_shift: i32,
     retrieval_blend: f64,
     status: Stage,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    waiting: Option<Waiting>,
     take: Option<Value>,
-    error: Option<String>,
+    existing_take_id: Option<String>,
+    preview: Option<Value>,
+    code: Option<String>,
+    detail: Option<String>,
+    request: Request,
 }
 
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
 #[serde(rename_all = "snake_case")]
 enum Stage {
     Queued,
@@ -110,6 +284,18 @@ enum Stage {
     Completed,
     Cancelled,
     Failed,
+    Interrupted,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub(super) enum Waiting {
+    Song,
+    Score,
+    Training,
+    Engine,
+    Replace,
+    Separation,
 }
 
 impl Stage {
@@ -119,109 +305,319 @@ impl Stage {
 }
 
 impl Progress {
-    fn cancel(&mut self) {
-        if self.status.active() {
-            self.status = Stage::Cancelled;
-        }
+    fn set_stage(&mut self, stage: Stage) {
+        self.status = stage;
+        self.waiting = None;
     }
 
-    pub(super) fn complete(&mut self, take: Value) {
+    fn complete(&mut self, take: Value) {
         self.take = Some(take);
-        self.status = Stage::Completed;
+        self.set_stage(Stage::Completed);
     }
 }
 
 impl Run {
-    pub(super) fn commit(&self) -> anyhow::Result<MutexGuard<'_, Progress>> {
-        let progress = self.0.lock().unwrap();
+    pub(super) fn commit(&self) -> anyhow::Result<Commit<'_>> {
+        let history = self.history.lock().unwrap();
+        let progress = history.jobs[&self.id].progress.clone();
         anyhow::ensure!(progress.status.active(), "RVC conversion cancelled.");
-        Ok(progress)
+        Ok(Commit { history, progress })
     }
 
     pub(super) fn cancelled(&self) -> bool {
-        self.0.lock().unwrap().status == Stage::Cancelled
+        self.history.lock().unwrap().jobs[&self.id].progress.status == Stage::Cancelled
+    }
+
+    fn cancel(&self) -> Result<Progress, Failure> {
+        let mut history = self.history.lock().unwrap();
+        let mut progress = history.jobs[&self.id].progress.clone();
+        if progress.status.active() {
+            progress.set_stage(Stage::Cancelled);
+            progress.code = Some("cancelled".into());
+            progress.detail = Some("Отменено. Оригинал не тронут.".into());
+            history.update(progress.clone()).map_err(internal)?;
+            self.cancelled.notify_one();
+        }
+        Ok(progress)
+    }
+
+    fn progress(&self) -> Progress {
+        self.history.lock().unwrap().jobs[&self.id].progress.clone()
+    }
+
+    fn transition(&self, stage: Stage, waiting: Option<Waiting>) -> Result<(), Failure> {
+        let mut commit = self.commit().map_err(|_| cancelled())?;
+        if commit.progress.status == stage && commit.progress.waiting == waiting {
+            return Ok(());
+        }
+        commit.progress.set_stage(stage);
+        commit.progress.waiting = waiting;
+        commit.history.update(commit.progress).map_err(internal)
+    }
+
+    pub(super) fn converting(&self) -> Result<(), Failure> {
+        self.transition(Stage::Converting, None)
+    }
+
+    pub(super) async fn wait_for<T>(
+        &self,
+        reason: Waiting,
+        resource: impl Future<Output = T>,
+    ) -> Result<T, Failure> {
+        self.transition(Stage::Queued, Some(reason))?;
+        self.or_cancel(resource).await
+    }
+
+    async fn or_cancel<T>(&self, pending: impl Future<Output = T>) -> Result<T, Failure> {
+        if self.cancelled() {
+            return Err(cancelled());
+        }
+        tokio::select! {
+            biased;
+            _ = self.cancelled.notified() => Err(cancelled()),
+            value = pending => Ok(value),
+        }
     }
 }
 
-type Failure = rvc_voices::ApiFailure;
+pub(super) type Failure = (StatusCode, Json<Value>);
+
+pub(super) fn internal(error: impl std::fmt::Display) -> Failure {
+    coded_error(StatusCode::INTERNAL_SERVER_ERROR, "conversion_failed", error.to_string())
+}
+
+pub(super) fn invalid(error: impl Into<String>) -> Failure {
+    coded_error(StatusCode::BAD_REQUEST, "invalid_request", error)
+}
+
+fn cancelled() -> Failure {
+    coded_error(StatusCode::CONFLICT, "cancelled", "Отменено. Оригинал не тронут.")
+}
 
 pub(super) async fn start(
     State(state): State<AppState>,
-    Json(request): Json<Request>,
+    request: Result<Json<Request>, JsonRejection>,
 ) -> Result<(StatusCode, Json<Progress>), Failure> {
-    let stored = selection(&state);
-    let voice_id = request
-        .voice_id
-        .or_else(|| stored.as_ref().map(|options| options.voice_id.clone()))
-        .ok_or_else(|| rvc_voices::invalid("Select an installed RVC voice first."))?;
-    let (saved_shift, saved_blend) = stored.as_ref().map_or((0, 0.0), |options| (options.semitone_shift, options.retrieval_blend));
-    let semitone_shift = request.semitone_shift.unwrap_or(saved_shift);
-    let retrieval_blend = request.retrieval_blend.unwrap_or(saved_blend);
-    let backend = request
-        .backend
-        .or_else(|| stored.map(|options| options.backend))
-        .unwrap_or_default();
-    enqueue(state, request.song_id, Options { voice_id, backend, semitone_shift, retrieval_blend })
-        .map(|job| (StatusCode::ACCEPTED, Json(job)))
+    let Json(request) = request.map_err(|error| invalid(error.body_text()))?;
+    enqueue(state, request).map(|job| (StatusCode::ACCEPTED, Json(job)))
 }
 
-fn enqueue(state: AppState, song_id: String, options: Options) -> Result<Progress, Failure> {
+pub(super) fn source_song(state: &AppState, song_id: &str) -> Result<crate::library::Song, Failure> {
     let song = state
         .library
-        .get_song(&song_id)
-        .map_err(rvc_voices::internal)?
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found.".into()))?;
-    refuse_trashed(&song)?;
+        .get_song(song_id)
+        .map_err(internal)?
+        .ok_or_else(|| coded_error(StatusCode::NOT_FOUND, "song_not_found", "Песни больше нет."))?;
+    if crate::library::is_trashed(&song) {
+        return Err(coded_error(StatusCode::CONFLICT, "song_trashed", "Песня в корзине."));
+    }
     if song.metadata["derived"]["tool"] == "stems" {
-        return Err(rvc_voices::invalid(
-            "Choose the original song rather than a stem.",
+        return Err(coded_error(
+            StatusCode::BAD_REQUEST, "song_is_stem", "Это дорожка песни. Выберите саму песню.",
         ));
     }
-    let Options { voice_id, backend, semitone_shift, retrieval_blend } = options;
-    if !(-24..=24).contains(&semitone_shift) || !(0.0..=1.0).contains(&retrieval_blend) {
-        return Err(rvc_voices::invalid("Pitch must be within 24 semitones and closeness between 0 and 1."));
-    }
-    check_voice(&state, &voice_id)?;
-    let mut jobs = state.rvc_quick.jobs.lock().unwrap();
-    if let Some(running) = jobs.values().find_map(|run| {
-        let progress = run.0.lock().unwrap();
-        (progress.status.active()
-            && progress.song_id == song.id
-            && progress.voice_id == voice_id
-            && progress.backend == backend
-            && progress.semitone_shift == semitone_shift
-            && progress.retrieval_blend == retrieval_blend)
-            .then(|| progress.clone())
-    }) {
-        return Ok(running);
-    }
-    let mut progress = Progress {
-        id: uuid::Uuid::now_v7().to_string(),
-        song_id: song.id,
-        voice_id,
-        backend,
-        semitone_shift,
-        retrieval_blend,
-        status: Stage::Queued,
-        take: None,
-        error: None,
-    };
-    if let Some(take) = saved_take(&state.library, &progress).map_err(rvc_voices::internal)? {
-        if let Some(saved) = jobs.values().find_map(|run| {
-            let job = run.0.lock().unwrap();
-            (job.take.as_ref() == Some(&take)).then(|| job.clone())
-        }) {
-            return Ok(saved);
+    Ok(song)
+}
+
+pub(super) fn source_audio(state: &AppState, song: &crate::library::Song) -> Result<PathBuf, Failure> {
+    state.library.media_path_for_song(song).filter(|path| path.is_file()).ok_or_else(|| {
+        coded_error(StatusCode::CONFLICT, "song_file_missing", "Файл песни пропал с диска.")
+    })
+}
+
+fn sample_missing() -> Failure {
+    coded_error(StatusCode::BAD_REQUEST, "sample_missing", "Образец пропал.")
+}
+
+fn sample_too_short() -> Failure {
+    coded_error(StatusCode::BAD_REQUEST, "sample_too_short", "Образец короче секунды.")
+}
+
+impl Reference {
+    fn bounds(&self) -> Result<Option<(f64, f64)>, Failure> {
+        match (self.start_seconds, self.end_seconds) {
+            (Some(start), Some(end)) if start.is_finite() && start >= 0.0 && end.is_finite() => {
+                if end - start < 1.0 {
+                    return Err(sample_too_short());
+                }
+                Ok(Some((start, end)))
+            }
+            (None, None) if self.upload_id.is_some() => Ok(None),
+            _ => Err(invalid("Both sample bounds must be valid seconds.")),
         }
-        progress.complete(take);
     }
-    let run = Arc::new(Run(Mutex::new(progress.clone())));
-    jobs.insert(progress.id.clone(), run.clone());
-    drop(jobs);
-    if progress.status.active() {
+
+    fn song(&self, state: &AppState, id: &str) -> Result<(crate::library::Song, PathBuf), Failure> {
+        let song = state.library.get_song(id).map_err(internal)?
+            .filter(|song| !crate::library::is_trashed(song))
+            .ok_or_else(sample_missing)?;
+        let audio = state.library.media_path_for_song(&song)
+            .filter(|path| path.is_file()).ok_or_else(sample_missing)?;
+        Ok((song, audio))
+    }
+
+    fn upload(&self, state: &AppState, id: &str) -> Result<PathBuf, Failure> {
+        if !id.starts_with("reference-") {
+            return Err(sample_missing());
+        }
+        crate::processing::workspace_file(state.library.media_dir(), id).ok_or_else(sample_missing)
+    }
+
+    fn label(&self, state: &AppState) -> Result<ReferenceLabel, Failure> {
+        self.bounds()?;
+        let source_title = match (&self.song_id, &self.upload_id) {
+            (Some(id), None) => self.song(state, id)?.0.title,
+            (None, Some(id)) if !self.separate => {
+                self.upload(state, id)?;
+                "Образец".into()
+            }
+            _ => return Err(invalid("Choose one sample song or an uploaded reference.")),
+        };
+        let title = self.title.as_deref().map(str::trim).filter(|title| !title.is_empty())
+            .map_or(source_title, str::to_owned);
+        Ok(ReferenceLabel { title, model: self.model })
+    }
+}
+
+impl Request {
+    fn validate(&self) -> Result<(), Failure> {
+        if self.reference.is_some() && (
+            self.voice_id.is_some() || self.kind == Kind::Preview || self.backend.is_some()
+                || self.semitone_shift.is_some() || self.retrieval_blend.is_some()
+        ) {
+            return Err(invalid("A sample cannot be combined with a voice, its options, or a preview."));
+        }
+        if self.kind == Kind::Preview {
+            if !matches!((self.start_seconds, self.end_seconds), (Some(start), Some(end))
+                if start.is_finite() && start >= 0.0 && (0.5..=15.0).contains(&(end - start)))
+            {
+                return Err(coded_error(StatusCode::BAD_REQUEST, "preview_range", "Фрагмент 0,5–15 секунд."));
+            }
+        } else if self.start_seconds.is_some() || self.end_seconds.is_some() {
+            return Err(invalid("Top-level time bounds are only for a preview."));
+        }
+        rvc_apply::check_options(self.semitone_shift.unwrap_or(0), self.retrieval_blend.unwrap_or(0.0))?;
+        Ok(())
+    }
+
+    fn progress(self, state: &AppState) -> Result<Progress, Failure> {
+        self.validate()?;
+        let (voice_id, reference, label, backend, semitone_shift, retrieval_blend) =
+            if let Some(reference) = &self.reference {
+                let reference = reference.label(state)?;
+                let label = format!("по образцу «{}»", reference.title);
+                (None, Some(reference), label, Backend::Auto, 0, 0.0)
+            } else {
+                let stored = if self.voice_id.is_none() || self.backend.is_none()
+                    || self.semitone_shift.is_none() || self.retrieval_blend.is_none()
+                {
+                    selection(state)?
+                } else {
+                    None
+                };
+                let voice_id = self.voice_id.clone()
+                    .or_else(|| stored.as_ref().map(|options| options.voice_id.clone()))
+                    .ok_or_else(|| coded_error(
+                        StatusCode::BAD_REQUEST, "no_voice_selected", "Выберите голос.",
+                    ))?;
+                let backend = self.backend.unwrap_or_else(|| {
+                    stored.as_ref().map_or(Backend::Auto, |options| options.backend)
+                });
+                let shift = self.semitone_shift.unwrap_or_else(|| {
+                    stored.as_ref().map_or(0, |options| options.semitone_shift)
+                });
+                let blend = self.retrieval_blend.unwrap_or_else(|| {
+                    stored.as_ref().map_or(0.0, |options| options.retrieval_blend)
+                });
+                rvc_apply::check_options(shift, blend)?;
+                let voice = installed_voice(state, &voice_id)?;
+                (Some(voice_id), None, voice.title().to_owned(), backend, shift, blend)
+            };
+        source_audio(state, &source_song(state, &self.song_id)?)?;
+        Ok(Progress {
+            id: uuid::Uuid::now_v7().to_string(),
+            kind: self.kind,
+            song_id: self.song_id.clone(),
+            voice_id, reference, label, backend, semitone_shift, retrieval_blend,
+            status: Stage::Queued,
+            waiting: None,
+            take: None,
+            existing_take_id: None,
+            preview: None,
+            code: None,
+            detail: None,
+            request: self,
+        })
+    }
+}
+
+impl Progress {
+    fn matches_running(&self, other: &Self) -> bool {
+        other.status.active()
+            && self.kind == other.kind
+            && self.song_id == other.song_id
+            && self.voice_id == other.voice_id
+            && self.backend == other.backend
+            && self.semitone_shift == other.semitone_shift
+            && self.retrieval_blend == other.retrieval_blend
+            && self.request.reference.as_ref().map(Reference::key)
+                == other.request.reference.as_ref().map(Reference::key)
+            && self.request.start_seconds == other.request.start_seconds
+            && self.request.end_seconds == other.request.end_seconds
+            && self.request.reseparate == other.request.reseparate
+    }
+}
+
+fn enqueue(state: AppState, request: Request) -> Result<Progress, Failure> {
+    let progress = request.progress(&state)?;
+    let (progress, run) = state.rvc_quick.register(crate::update_data_root(&state), &state.library, progress)?;
+    if let Some(run) = run {
         tokio::spawn(process(state, run));
     }
     Ok(progress)
+}
+
+impl Queue {
+    fn register(
+        &self, root: &FsPath, library: &crate::library::Library, mut progress: Progress,
+    ) -> Result<(Progress, Option<Arc<Run>>), Failure> {
+        let history = self.history(root).map_err(internal)?;
+        let mut store = history.lock().unwrap();
+        if let Some(running) = store.jobs.values().map(|entry| &entry.progress)
+            .find(|other| progress.matches_running(other)).cloned()
+        {
+            return Ok((running, None));
+        }
+        if progress.kind == Kind::Take && !progress.request.reseparate
+            && let Some(take) = saved_take(library, &progress).map_err(internal)?
+        {
+            let id = take["song_id"].as_str().expect("saved take has a song ID");
+            progress.existing_take_id = Some(id.to_owned());
+            progress.complete(take);
+        }
+        let entry = Entry::from(progress.clone());
+        let run = Arc::new(Run {
+            id: progress.id.clone(),
+            history: history.clone(),
+            cancelled: entry.cancelled.clone(),
+        });
+        store.jobs.insert(progress.id.clone(), entry);
+        if progress.kind == Kind::Take && let Err(error) = store.save() {
+            store.jobs.remove(&progress.id);
+            return Err(internal(error));
+        }
+        let run = progress.status.active().then_some(run);
+        Ok((progress, run))
+    }
+
+    fn list(&self, root: &FsPath) -> Result<Vec<Progress>, Failure> {
+        let history = self.history(root).map_err(internal)?;
+        let store = history.lock().unwrap();
+        Ok(store.jobs.values().rev()
+            .map(|entry| &entry.progress)
+            .filter(|job| job.kind == Kind::Take)
+            .cloned().collect())
+    }
 }
 
 fn saved_take(
@@ -229,91 +625,160 @@ fn saved_take(
     progress: &Progress,
 ) -> anyhow::Result<Option<Value>> {
     let requested = serde_json::to_value(progress.backend)?;
+    let reference = progress.request.reference.as_ref().map(Reference::key);
     Ok(library.list_songs()?.into_iter().find_map(|song| {
         let details = &song.metadata["derived"];
         let settings = &details["settings"];
-        (details["tool"] == "rvc"
-            && details["from"] == progress.song_id
+        let same_input = if let Some(reference) = &reference {
+            settings.get("reference") == Some(reference)
+        } else {
+            details["tool"] == "rvc"
+                && settings["voice_id"].as_str() == progress.voice_id.as_deref()
+                && settings["requested_backend"] == requested
+        };
+        (details["from"] == progress.song_id
+            && same_input
             && settings["quick"] == true
-            && settings["voice_id"] == progress.voice_id
-            && settings["requested_backend"] == requested
             && settings["semitone_shift"].as_i64().unwrap_or(0) == i64::from(progress.semitone_shift)
-            && settings["retrieval_blend"].as_f64().unwrap_or(0.0) == progress.retrieval_blend
+            && settings["requested_retrieval_blend"].as_f64()
+                .or_else(|| settings["retrieval_blend"].as_f64()).unwrap_or(0.0) == progress.retrieval_blend
             && library
                 .media_path_for_song(&song)
                 .is_some_and(|path| path.is_file()))
         .then(|| {
             json!({
                 "song_id": song.id, "audio_url": format!("/v1/library/media/{}", song.id),
-                "requested_backend": requested, "effective_backend": settings["effective_backend"],
+                "requested_backend": settings["requested_backend"], "effective_backend": settings["effective_backend"],
                 "fallback_reason": settings["fallback_reason"],
             })
         })
     }))
 }
 
-fn read(state: &AppState, id: &str) -> Result<Arc<Run>, Failure> {
-    state
-        .rvc_quick
-        .jobs
-        .lock()
-        .unwrap()
-        .get(id)
-        .cloned()
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "RVC job not found.".into()))
+fn read(state: &AppState, id: &str) -> Result<Run, Failure> {
+    let history = state.rvc_quick.history(crate::update_data_root(state)).map_err(internal)?;
+    let cancelled = history.lock().unwrap().jobs.get(id).map(|entry| entry.cancelled.clone())
+        .ok_or_else(|| coded_error(StatusCode::NOT_FOUND, "preview_expired", "Прослушайте заново."))?;
+    Ok(Run { id: id.to_owned(), history, cancelled })
 }
 
-pub(super) async fn list(State(state): State<AppState>) -> Json<Vec<Progress>> {
-    let jobs = state.rvc_quick.jobs.lock().unwrap();
-    let mut entries: Vec<_> = jobs
-        .values()
-        .map(|run| run.0.lock().unwrap().clone())
-        .collect();
-    entries.sort_by(|a, b| b.id.cmp(&a.id));
-    Json(entries)
+pub(super) async fn list(State(state): State<AppState>) -> Result<Json<Vec<Progress>>, Failure> {
+    state.rvc_quick.list(crate::update_data_root(&state)).map(Json)
 }
 
 pub(super) async fn status(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Progress>, Failure> {
-    Ok(Json(read(&state, &id)?.0.lock().unwrap().clone()))
+    Ok(Json(read(&state, &id)?.progress()))
 }
 
 pub(super) async fn cancel(
     State(state): State<AppState>,
     Path(id): Path<String>,
 ) -> Result<Json<Progress>, Failure> {
-    let run = read(&state, &id)?;
-    let mut progress = run.0.lock().unwrap();
-    progress.cancel();
-    Ok(Json(progress.clone()))
+    Ok(Json(read(&state, &id)?.cancel()?))
 }
 
 async fn process(state: AppState, run: Arc<Run>) {
-    let _guard = state.rvc_quick.convert.lock().await;
-    if run.cancelled() {
-        return;
-    }
-    if let Err((_, Json(error))) = process_take(&state, &run).await {
-        let mut progress = run.0.lock().unwrap();
+    let result = async {
+        wait_for_studio(&state, &run).await?;
+        let _guard = match state.rvc_quick.convert.try_lock() {
+            Ok(guard) => guard,
+            Err(_) => run.wait_for(Waiting::Replace, state.rvc_quick.convert.lock()).await?,
+        };
+        wait_for_studio(&state, &run).await?;
+        match run.progress().kind {
+            Kind::Take => process_take(&state, &run).await,
+            Kind::Preview => Err(coded_error(
+                StatusCode::NOT_IMPLEMENTED, "conversion_failed", "Preview conversion is not available.",
+            )),
+        }
+    }.await;
+    if let Err((_, Json(error))) = result {
+        let mut store = run.history.lock().unwrap();
+        let mut progress = store.jobs[&run.id].progress.clone();
         if progress.status.active() {
-            progress.status = Stage::Failed;
-            progress.error = Some(error.error);
+            progress.set_stage(Stage::Failed);
+            progress.code = error["code"].as_str().map(str::to_owned);
+            progress.detail = error["error"].as_str().map(str::to_owned);
+            if let Err(error) = store.update(progress.clone()) {
+                eprintln!("Could not save failed vocal replacement {}: {error:#}", run.id);
+                progress.code = Some("conversion_failed".into());
+                progress.detail = Some(format!("Could not save the failed job: {error:#}"));
+                store.jobs.get_mut(&run.id).expect("running job is registered").progress = progress;
+            }
+        }
+    }
+}
+
+async fn studio_waiting(state: &AppState) -> Option<Waiting> {
+    if state.jobs.read().await.values()
+        .any(|job| matches!(job.status, MusicJobStatus::Queued | MusicJobStatus::Running))
+    {
+        Some(Waiting::Song)
+    } else if crate::score_at_work(state).await {
+        Some(Waiting::Score)
+    } else if state.training.active_run().await.is_some() {
+        Some(Waiting::Training)
+    } else {
+        None
+    }
+}
+
+async fn wait_for_studio(state: &AppState, run: &Run) -> Result<(), Failure> {
+    while let Some(reason) = studio_waiting(state).await {
+        run.wait_for(reason, tokio::time::sleep(Duration::from_millis(250))).await?;
+    }
+    let progress = run.progress();
+    if progress.waiting.is_some() {
+        run.transition(Stage::Queued, None)?;
+    } else if !progress.status.active() {
+        return Err(cancelled());
+    }
+    Ok(())
+}
+
+pub(super) async fn wait_for_engine(
+    state: &AppState, run: &Run,
+) -> Result<tokio::sync::OwnedRwLockWriteGuard<()>, Failure> {
+    loop {
+        wait_for_studio(state, run).await?;
+        let lease = match state.engine_use.clone().try_write_owned() {
+            Ok(lease) => lease,
+            Err(_) => run.wait_for(Waiting::Engine, state.engine_use.clone().write_owned()).await?,
+        };
+        if studio_waiting(state).await.is_none() {
+            run.converting()?;
+            return Ok(lease);
         }
     }
 }
 
 async fn process_take(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
-    let progress = run.0.lock().unwrap().clone();
-    card_free_of_training(state, "convert vocals").await?;
-    prepare_stems(state, run.clone(), &progress.song_id).await?;
-    run.commit().map_err(rvc_voices::internal)?.status = Stage::Converting;
+    let progress = run.progress();
+    let song = source_song(state, &progress.song_id)?;
+    let source = source_audio(state, &song)?;
+    crate::evict_kept_models(state, "to convert vocals").await;
+    let separation = match state.rvc_quick.separation.try_lock() {
+        Ok(guard) => guard,
+        Err(_) => run.wait_for(Waiting::Separation, state.rvc_quick.separation.lock()).await?,
+    };
+    wait_for_studio(state, run).await?;
+    prepare_stems(state, run.clone(), &song.id, source, progress.request.reseparate, true).await?;
+    if let Some(reference) = &progress.request.reference {
+        let sample = prepare_reference(state, run, reference, &song.id).await?;
+        drop(separation);
+        run.converting()?;
+        return process_reference(state, run, &song, &progress, reference, sample.id()).await;
+    }
+    drop(separation);
+    let voice_id = progress.voice_id.ok_or_else(|| internal("Missing job voice"))?;
     rvc_apply::apply_with(
         state.clone(),
         ApplyRequest {
             song_id: progress.song_id,
-            voice_id: progress.voice_id,
+            voice_id,
             backend: progress.backend,
             semitone_shift: progress.semitone_shift,
             retrieval_blend: progress.retrieval_blend,
@@ -324,64 +789,175 @@ async fn process_take(state: &AppState, run: &Arc<Run>) -> Result<(), Failure> {
     Ok(())
 }
 
-async fn prepare_stems(state: &AppState, run: Arc<Run>, id: &str) -> Result<(), Failure> {
-    let _guard = state.rvc_quick.separation.lock().await;
+enum Sample {
+    Upload(String),
+    Clip { _path: tempfile::TempPath, id: String },
+}
+
+impl Sample {
+    fn id(&self) -> &str {
+        match self {
+            Self::Upload(id) | Self::Clip { id, .. } => id,
+        }
+    }
+}
+
+async fn prepare_reference(
+    state: &AppState, run: &Arc<Run>, reference: &Reference, target_id: &str,
+) -> Result<Sample, Failure> {
+    let bounds = reference.bounds()?;
+    let source = if let Some(id) = &reference.song_id {
+        let (song, media) = reference.song(state, id)?;
+        if reference.separate {
+            if id != target_id {
+                prepare_stems(state, run.clone(), &song.id, media, false, false).await?;
+            }
+            stem_path(state, &song.id, "vocals")
+        } else {
+            media
+        }
+    } else {
+        let id = reference.upload_id.as_ref().ok_or_else(sample_missing)?;
+        let source = reference.upload(state, id)?;
+        if bounds.is_none() {
+            return Ok(Sample::Upload(id.clone()));
+        }
+        source
+    };
+    let (start, end) = bounds.ok_or_else(|| invalid("Missing sample bounds"))?;
+    let workspace = crate::processing::workspace(state.library.media_dir());
+    tokio::task::spawn_blocking(move || {
+        let whole = crate::audio_pcm::decode_stereo(&source).map_err(conversion_failed)?;
+        let rate = f64::from(whole.rate);
+        let first = ((start * rate) as usize).min(whole.frames());
+        let last = ((end * rate) as usize).min(whole.frames());
+        if (last - first) as f64 / rate < 1.0 {
+            return Err(sample_too_short());
+        }
+        let sample = audio_post::Stereo::new(
+            whole.left[first..last].to_vec(), whole.right[first..last].to_vec(), whole.rate,
+        );
+        std::fs::create_dir_all(&workspace).map_err(internal)?;
+        let file = tempfile::Builder::new().prefix("reference-").suffix(".wav")
+            .tempfile_in(&workspace).map_err(internal)?;
+        std::fs::write(file.path(), crate::audio_pcm::wav_f32_bytes(&sample).map_err(internal)?)
+            .map_err(internal)?;
+        let path = file.into_temp_path();
+        let id = path.file_name().and_then(|name| name.to_str())
+            .ok_or_else(|| internal("Invalid sample filename"))?.to_owned();
+        Ok(Sample::Clip { _path: path, id })
+    }).await.map_err(internal)?
+}
+
+fn conversion_failed(error: impl std::fmt::Display) -> Failure {
+    coded_error(StatusCode::BAD_GATEWAY, "conversion_failed", error.to_string())
+}
+
+async fn process_reference(
+    state: &AppState, run: &Arc<Run>, original: &crate::library::Song,
+    progress: &Progress, reference: &Reference, upload_id: &str,
+) -> Result<(), Failure> {
+    let input = serde_json::from_value(json!({
+        "song_id": original.id, "upload_id": upload_id, "model": reference.model.id(),
+    })).map_err(internal)?;
+    let (status, Json(mut take)) = crate::seed_vc::convert(state.clone(), input, Some(run.clone()))
+        .await.map_err(|(status, Json(error))| {
+            let code = if error.error.starts_with("Install the SoulX") {
+                "sample_component_missing"
+            } else if error.error.starts_with("Install the Seed-VC") {
+                "engine_missing"
+            } else {
+                "conversion_failed"
+            };
+            coded_error(status, code, error.error)
+        })?;
+    if status == StatusCode::BAD_REQUEST {
+        return Err(sample_too_short());
+    }
+    let commit = run.commit().map_err(|_| cancelled())?;
+    let id = take["song_id"].as_str().ok_or_else(|| internal("Missing reference take ID"))?;
+    let saved = state.library.get_song(id).map_err(internal)?
+        .ok_or_else(|| internal("Missing reference take"))?;
+    let mut metadata = saved.metadata;
+    let settings = &mut metadata["derived"]["settings"];
+    settings["quick"] = json!(true);
+    settings["reference"] = reference.key();
+    settings["effective_backend"] = json!(Backend::AudioCpp);
+    state.library.update_song(id, crate::library::SongInput {
+        title: format!("{} · {}", original.title, progress.label),
+        audio_path: None, caption: saved.caption, lyrics: saved.lyrics, metadata,
+        generation_settings: saved.generation_settings, engine_id: saved.engine_id,
+        profile_id: saved.profile_id, replay_request: None, audio_codes: None, source: saved.source,
+    }).map_err(internal)?.ok_or_else(|| internal("Missing reference take"))?;
+    take["requested_backend"] = Value::Null;
+    take["effective_backend"] = json!(Backend::AudioCpp);
+    take["fallback_reason"] = Value::Null;
+    commit.complete(take).map_err(internal)
+}
+
+async fn prepare_stems(
+    state: &AppState, run: Arc<Run>, id: &str, source: PathBuf, force: bool, needs_backing: bool,
+) -> Result<(), Failure> {
     let has_backing = stem_path(state, id, "instrumental").is_file()
         || separation::STEMS
             .iter()
             .filter(|name| **name != "vocals")
             .all(|name| stem_path(state, id, name).is_file());
-    if stem_path(state, id, "vocals").is_file() && has_backing {
+    if !force && stem_path(state, id, "vocals").is_file() && (!needs_backing || has_backing) {
         return Ok(());
     }
-    run.commit().map_err(rvc_voices::internal)?.status = Stage::Separating;
-    let song = state
-        .library
-        .get_song(id)
-        .map_err(rvc_voices::internal)?
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found.".into()))?;
-    refuse_trashed(&song)?;
-    let source = state
-        .library
-        .media_path_for_song(&song)
-        .ok_or_else(|| rvc_voices::invalid("The original audio is unavailable."))?;
     let config = state.separation_config.read().await.clone();
     let runtime = config.runtime;
     let engine = config.engine;
     let gpu = roformer_on_card(state, runtime);
-    let mut wanted: Vec<String> = if engine == separation::Engine::Roformer {
-        if !state.separator.roformer_installed(gpu) {
-            return Err(rvc_voices::invalid(
-                "Install Mel-Band RoFormer in Settings → Models → Stems.",
-            ));
+    match engine {
+        separation::Engine::Roformer if !state.separator.roformer_installed(gpu) => {
+            return Err(coded_error(StatusCode::CONFLICT, "separator_missing",
+                "Install Mel-Band RoFormer in Settings → Models → Stems."));
         }
-        ["vocals", "instrumental"]
-            .into_iter()
-            .map(String::from)
-            .collect()
-    } else {
-        if !htdemucs_installed(state, runtime) {
-            return Err(rvc_voices::invalid(
-                "Install HT-Demucs in Settings → Models → Stems.",
-            ));
+        separation::Engine::Htdemucs if !htdemucs_installed(state, runtime) => {
+            return Err(coded_error(StatusCode::CONFLICT, "separator_missing",
+                "Install HT-Demucs in Settings → Models → Stems."));
         }
-        separation::STEMS
-            .iter()
-            .map(|name| (*name).to_owned())
-            .collect()
-    };
-    wanted.retain(|name| !stem_path(state, id, name).is_file());
+        _ => {}
+    }
+    let wanted: Vec<_> = crate::engine_stems(engine).iter().copied()
+        .filter(|name| (needs_backing || *name == "vocals")
+            && (force || !stem_path(state, id, name).is_file()))
+        .map(str::to_owned).collect();
+    run.transition(Stage::Separating, None)?;
     let state = state.clone();
     let id = id.to_owned();
-    tokio::task::spawn_blocking(move || {
-        separate_song_audio(&state, &id, &source, engine, runtime, gpu, &wanted, &|| {
+    let outcome = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
+        let staging = force.then(|| tempfile::tempdir_in(state.library.media_dir())).transpose()?;
+        let mut staged_id = None;
+        if let Some(folder) = staging.as_ref() {
+            let relative = folder.path().file_name().and_then(|name| name.to_str())
+                .context("Invalid stem staging directory")?;
+            staged_id = Some(format!("{relative}/staged"));
+        }
+        let destination = staged_id.as_deref().unwrap_or(&id);
+        let (written, _) = separate_song_audio(&state, destination, &source, engine, runtime, gpu, &wanted, &|| {
             run.cancelled()
-        })
+        })?;
+        anyhow::ensure!(wanted.iter().all(|name| written.contains(name)), "Missing separated stems.");
+        if let Some(staged_id) = staged_id {
+            anyhow::ensure!(!run.cancelled(), "Separation cancelled.");
+            for name in &written {
+                std::fs::rename(stem_path(&state, &staged_id, name), stem_path(&state, &id, name))?;
+            }
+            if engine == separation::Engine::Htdemucs {
+                let stale = stem_path(&state, &id, "instrumental");
+                if stale.try_exists()? {
+                    std::fs::remove_file(stale)?;
+                }
+            }
+        }
+        Ok(())
     })
     .await
-    .map_err(rvc_voices::internal)?
-    .map_err(rvc_voices::internal)?;
-    Ok(())
+    .map_err(internal)?;
+    outcome.map_err(|error| coded_error(StatusCode::BAD_GATEWAY, "separation_failed", format!("{error:#}")))
 }
 
 pub(super) fn after_generation(state: AppState, id: String, options: Options) {
@@ -397,10 +973,14 @@ pub(super) fn after_generation(state: AppState, id: String, options: Options) {
                         job.songs
                     };
                     for song in songs {
-                        if let Err((_, Json(error))) =
-                            enqueue(state.clone(), song.id, options.clone())
-                        {
-                            eprintln!("Could not queue RVC for generation {id}: {}", error.error);
+                        let request = Request {
+                            kind: Kind::Take, song_id: song.id, voice_id: Some(options.voice_id.clone()),
+                            backend: Some(options.backend), semitone_shift: Some(options.semitone_shift),
+                            retrieval_blend: Some(options.retrieval_blend), reference: None,
+                            start_seconds: None, end_seconds: None, reseparate: false,
+                        };
+                        if let Err((_, Json(error))) = enqueue(state.clone(), request) {
+                            eprintln!("Could not queue RVC for generation {id}: {}", error["error"]);
                         }
                     }
                     return;
@@ -418,41 +998,131 @@ mod tests {
     use crate::library::{AudioImportInput, Library};
 
     fn progress() -> Progress {
+        let request = serde_json::from_value(json!({ "song_id": "original", "voice_id": "voice" })).unwrap();
         Progress {
             id: "job".into(),
+            kind: Kind::Take,
             song_id: "original".into(),
-            voice_id: "voice".into(),
+            voice_id: Some("voice".into()),
+            reference: None,
+            label: "Voice".into(),
             backend: Backend::Auto,
             semitone_shift: 0,
             retrieval_blend: 0.0,
-            status: Stage::Converting,
+            status: Stage::Queued,
+            waiting: None,
             take: None,
-            error: None,
+            existing_take_id: None,
+            preview: None,
+            code: None,
+            detail: None,
+            request,
         }
+    }
+
+    fn library(root: &FsPath) -> Library {
+        Library::open_at(root.join("library.sqlite"), root.join("media")).unwrap()
     }
 
     #[test]
     fn cancellation_and_save_have_one_commit_boundary() {
-        let stopped = Run(Mutex::new(progress()));
-        stopped.0.lock().unwrap().cancel();
+        let scratch = tempfile::tempdir().unwrap();
+        let queue = Queue::default();
+        let library = library(scratch.path());
+        let (_, stopped) = queue.register(scratch.path(), &library, progress()).unwrap();
+        let stopped = stopped.unwrap();
+        assert_eq!(stopped.cancel().unwrap().code.as_deref(), Some("cancelled"));
         assert!(stopped.commit().is_err());
 
-        let saved = Run(Mutex::new(progress()));
-        saved.commit().unwrap().complete(json!({"song_id":"take"}));
-        let mut saved = saved.0.lock().unwrap();
-        saved.cancel();
+        let next = Progress { id: "next".into(), ..progress() };
+        let (_, saved) = queue.register(scratch.path(), &library, next).unwrap();
+        let saved = saved.unwrap();
+        saved.commit().unwrap().complete(json!({"song_id":"take"})).unwrap();
+        let saved = saved.cancel().unwrap();
         assert_eq!(saved.status, Stage::Completed);
         assert_eq!(saved.take.as_ref().unwrap()["song_id"], "take");
     }
 
     #[test]
+    fn restart_keeps_fifty_takes_and_never_saves_or_lists_previews() {
+        let scratch = tempfile::tempdir().unwrap();
+        let queue = Queue::default();
+        let library = library(scratch.path());
+        for num in 0..51 {
+            let mut item = progress();
+            item.id = format!("take-{num:02}");
+            item.song_id = item.id.clone();
+            item.request.song_id = item.song_id.clone();
+            queue.register(scratch.path(), &library, item).unwrap();
+        }
+        let mut preview = Progress { id: "preview".into(), kind: Kind::Preview, ..progress() };
+        preview.request.kind = Kind::Preview;
+        let (_, preview) = queue.register(scratch.path(), &library, preview).unwrap();
+        assert_eq!(preview.unwrap().progress().kind, Kind::Preview);
+        assert_eq!(queue.list(scratch.path()).unwrap().len(), 51);
+        let restarted = Queue::default();
+        restarted.restore(scratch.path()).unwrap();
+        let restored = restarted.list(scratch.path()).unwrap();
+        assert_eq!(restored.len(), 50);
+        assert_eq!(restored.last().unwrap().id, "take-01");
+        assert!(restored.iter().all(|job| job.status == Stage::Interrupted
+            && job.code.as_deref() == Some("interrupted")
+            && job.request.song_id == job.song_id
+            && job.waiting.is_none()));
+        let disk = std::fs::read_to_string(scratch.path().join("rvc/quick.json")).unwrap();
+        assert!(!disk.contains("\"kind\":\"preview\""));
+        assert!(disk.contains("\"status\":\"interrupted\""));
+    }
+
+    #[tokio::test]
+    async fn every_waiting_reason_is_queued_and_cancellable() {
+        let scratch = tempfile::tempdir().unwrap();
+        let queue = Queue::default();
+        let library = library(scratch.path());
+        for (reason, name) in [
+            (Waiting::Song, "song"), (Waiting::Score, "score"), (Waiting::Training, "training"),
+            (Waiting::Engine, "engine"), (Waiting::Replace, "replace"), (Waiting::Separation, "separation"),
+        ] {
+            let item = Progress { id: name.into(), ..progress() };
+            let (_, run) = queue.register(scratch.path(), &library, item).unwrap();
+            let run = run.unwrap();
+            let (waited, ()) = tokio::join!(
+                run.wait_for(reason, std::future::pending::<()>()),
+                async {
+                    let job = run.progress();
+                    assert_eq!(job.status, Stage::Queued);
+                    assert_eq!(serde_json::to_value(job).unwrap()["waiting"], name);
+                    assert!(run.cancel().unwrap().waiting.is_none());
+                }
+            );
+            assert_eq!(waited.unwrap_err().1.0["code"], "cancelled");
+        }
+    }
+
+    #[test]
+    fn validates_preview_options_and_reference_bounds_with_codes() {
+        let mut request = progress().request;
+        request.kind = Kind::Preview;
+        request.start_seconds = Some(0.0);
+        request.end_seconds = Some(0.49);
+        assert_eq!(request.validate().unwrap_err().1.0["code"], "preview_range");
+        request.end_seconds = Some(0.5);
+        assert!(request.validate().is_ok());
+        let reference: Reference = serde_json::from_value(json!({
+            "song_id": "sample", "start_seconds": 3.0, "end_seconds": 3.5,
+            "separate": true, "model": "soulx_singer_svc",
+        })).unwrap();
+        assert_eq!(reference.bounds().unwrap_err().1.0["code"], "sample_too_short");
+        request.reference = Some(reference);
+        assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
+        request.kind = Kind::Take;
+        assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
+    }
+
+    #[test]
     fn reuses_only_the_saved_quick_take_for_the_same_source_voice_and_backend() {
         let scratch = tempfile::tempdir().unwrap();
-        let library = Library::open_at(
-            scratch.path().join("library.sqlite"),
-            scratch.path().join("media"),
-        )
-        .unwrap();
+        let library = library(scratch.path());
         let wav = crate::audio_pcm::wav_f32_bytes(&audio_post::Stereo::new(
             vec![0.25; 100],
             vec![0.5; 100],
@@ -488,8 +1158,18 @@ mod tests {
             saved_take(&library, &same).unwrap().unwrap()["song_id"],
             take.id
         );
+        let queue = Queue::default();
+        let (existing, run) = queue.register(scratch.path(), &library, same.clone()).unwrap();
+        assert_eq!(existing.status, Stage::Completed);
+        assert_eq!(existing.existing_take_id.as_deref(), Some(take.id.as_str()));
+        assert!(run.is_none());
+        let mut forced = Progress { id: "forced".into(), ..same.clone() };
+        forced.request.reseparate = true;
+        let (forced, run) = queue.register(scratch.path(), &library, forced).unwrap();
+        assert!(forced.existing_take_id.is_none());
+        assert!(run.is_some());
         let different_voice = Progress {
-            voice_id: "different".into(),
+            voice_id: Some("different".into()),
             ..same.clone()
         };
         assert!(saved_take(&library, &different_voice).unwrap().is_none());
@@ -508,5 +1188,29 @@ mod tests {
             std::fs::read(library.media_path_for_song(&source).unwrap()).unwrap(),
             wav
         );
+        let reference: Reference = serde_json::from_value(json!({
+            "song_id": "sample", "start_seconds": 1.0, "end_seconds": 8.0, "model": "seed_vc",
+        })).unwrap();
+        let mut sample_job = Progress { song_id: source.id.clone(), voice_id: None, ..progress() };
+        sample_job.request.reference = Some(reference.clone());
+        let sample_take = import(json!({
+            "derived": {"from": source.id, "tool": "seed_vc", "settings": {
+                "reference": reference.key(), "quick": true, "effective_backend": "audio.cpp"
+            }}
+        }));
+        let same_sample = saved_take(&library, &sample_job).unwrap().unwrap();
+        assert_eq!(same_sample["song_id"], sample_take.id);
+        let mut renamed = reference.clone();
+        renamed.title = Some("Another title".into());
+        assert_eq!(renamed.key(), reference.key());
+        for changed in [
+            Reference { start_seconds: Some(2.0), ..reference.clone() },
+            Reference { end_seconds: Some(9.0), ..reference.clone() },
+            Reference { separate: true, ..reference.clone() },
+            Reference { model: Model::SoulxSingerSvc, ..reference },
+        ] {
+            sample_job.request.reference = Some(changed);
+            assert!(saved_take(&library, &sample_job).unwrap().is_none());
+        }
     }
 }
