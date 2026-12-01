@@ -379,11 +379,11 @@ export const VisualizerView: React.FC<{
         <div className="absolute inset-0 grid place-items-center text-xs text-zinc-400">{t('vizLoading')}</div>
       )}
       {problem && (
-        <div
-          className="absolute inset-0 z-10 grid place-items-center overflow-auto p-4"
-          onDoubleClick={(event) => event.stopPropagation()}
-        >
-          <div className="w-full min-w-0 max-w-lg rounded-lg bg-[var(--color-surface)]">
+        <div className="absolute inset-0 z-10 grid place-items-center overflow-auto p-4">
+          <div
+            className="w-full min-w-0 max-w-lg rounded-lg bg-[var(--color-surface)]"
+            onDoubleClick={(event) => event.stopPropagation()}
+          >
             <ErrorNote
               key={problem.id}
               compact
