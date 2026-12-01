@@ -2259,8 +2259,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                     start_backoff.reset_failures();
                 }
                 // A preparation owns the card only while holding the lease. A trainer keeps it after submission.
-                let quiet = state.engine_use.try_write().ok();
-                if ready && !running && quiet.is_some() && state.training.active_run().await.is_none() && !engine_is_paused(&state)
+                let card_available = state.engine_use.try_write().is_ok();
+                if ready && !running && card_available && state.training.active_run().await.is_none() && !engine_is_paused(&state)
                     && start_backoff.allow(std::time::Instant::now())
                     && !state.music_server.health().await
                 {
@@ -2282,34 +2282,41 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                             }
                         }
                     }
-                    let started = start_engine_again(&state).await;
-                    let retry = start_backoff.finish(std::time::Instant::now(), started.is_ok());
-                    *state.engine_start_error.write().await = started.as_ref().err().cloned();
-                    match retry {
-                        engine_start_backoff::RetryOutcome::Success => {}
-                        engine_start_backoff::RetryOutcome::Wait(delay) => {
-                            music_engine::yue_server::note_in_log(&format!(
-                                "engine start failed; next automatic retry in {} seconds",
-                                delay.as_secs()
-                            ));
+                    if let Some((_quiet, runtime)) = watchdog_lease_after_runtime(&state.engine_use, prepare_watchdog_runtime(&state)).await
+                        && !engine_is_paused(&state)
+                        && state.training.active_run().await.is_none()
+                        && !state.music_server.health().await && !engine_at_work(&state).await
+                        && state.model_manager.status(effective_install_target(&state).await).await.ready
+                    {
+                        let started = match runtime {
+                            Ok(()) => start_engine_again_with_runtime(&state, None, false).await,
+                            Err(error) => Err(error),
+                        };
+                        let retry = start_backoff.finish(std::time::Instant::now(), started.is_ok());
+                        *state.engine_start_error.write().await = started.as_ref().err().cloned();
+                        match retry {
+                            engine_start_backoff::RetryOutcome::Success => {}
+                            engine_start_backoff::RetryOutcome::Wait(delay) => {
+                                music_engine::yue_server::note_in_log(&format!(
+                                    "engine start failed; next automatic retry in {} seconds",
+                                    delay.as_secs()
+                                ));
+                            }
+                            engine_start_backoff::RetryOutcome::Suspended => {
+                                music_engine::yue_server::note_in_log(
+                                    "engine start failed repeatedly; it is now tried every five minutes, and at once when engine settings or the selected models change. Restart in Settings tries now."
+                                );
+                            }
                         }
-                        engine_start_backoff::RetryOutcome::Suspended => {
-                            music_engine::yue_server::note_in_log(
-                                "engine start failed repeatedly; it is now tried every five minutes, and at once when engine settings or the selected models change. Restart in Settings tries now."
-                            );
-                        }
-                    }
-                    // Said and counted once per failure, not once every few
-                    // seconds: a card with too little memory would otherwise
-                    // fill the log, and the hub would count the time it lay down.
-                    if failure_is_new(&mut complained, started.is_ok()) {
-                        if let Err(error) = &started {
+                        // Said and counted once per failure, not once every few
+                        // seconds: a card with too little memory would otherwise
+                        // fill the log, and the hub would count the time it lay down.
+                        if failure_is_new(&mut complained, started.is_ok()) && let Err(error) = &started {
                             eprintln!("the local engine did not start: {error}");
                             count_engine_failure(&state, error);
                         }
                     }
                 }
-                drop(quiet);
                 was_running = running;
                 tokio::time::sleep(std::time::Duration::from_secs(if running { 5 } else { 2 })).await;
             }
@@ -3903,7 +3910,8 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
     let (pack, separator_ready) = training_pack_files(&state).await;
     let listen_download = listen_download(&state).await.filter(|active| !active.done || active.error.is_some());
     let listen_pack = listen_files(&state);
-    let listen_ready = listen_pack.iter().all(|file| file["installed"].as_bool() == Some(true));
+    let listen_ready = listen_pack.iter().all(|file| file["installed"].as_bool() == Some(true))
+        && !listen_download.as_ref().is_some_and(|download| !download.done);
     Json(serde_json::json!({
         "pack": pack,
         "pack_ready": training.pack_ready() && !trainer_runtime_missing(&state),
@@ -4016,8 +4024,10 @@ async fn training_pack_runtime(State(state): State<AppState>) -> Json<Value> {
 /// The listening pack on the models page.
 async fn listen_pack_runtime(State(state): State<AppState>) -> Json<Value> {
     let files = listen_files(&state);
-    let ready = files.iter().all(|file| file["installed"].as_bool() == Some(true));
-    Json(pack_runtime(files, ready, listen_download(&state).await))
+    let download = listen_download(&state).await;
+    let ready = files.iter().all(|file| file["installed"].as_bool() == Some(true))
+        && !download.as_ref().is_some_and(|download| !download.done);
+    Json(pack_runtime(files, ready, download))
 }
 
 /// The listening pack's files and the ONNX Runtime its tempo model runs on: a
@@ -4030,14 +4040,12 @@ fn listen_files(state: &AppState) -> Vec<Value> {
     files
 }
 
-/// The listening pack's download: its own files, else the ONNX Runtime fetched after them.
+/// The listening files, their ONNX Runtime, and cuBLAS when preparation needs it.
 async fn listen_download(state: &AppState) -> Option<downloads::DownloadProgress> {
     let pack = state.training.downloader().active_for(training::LISTEN_SCOPE).await;
     let runtime = state.lyrics_sync.downloader().active_for(training::LISTEN_SCOPE).await;
-    match (pack, runtime) {
-        (Some(pack), Some(runtime)) if pack.done && pack.error.is_none() => Some(runtime),
-        (pack, runtime) => pack.or(runtime),
-    }
+    let captioner = state.engine_runtime.downloader().active_for(training::LISTEN_SCOPE).await.filter(|download| !download.done);
+    separation_download_progress(separation_download_progress(pack, runtime), captioner)
 }
 
 async fn midi_runtime(State(state): State<AppState>) -> Json<Value> {
@@ -4161,7 +4169,8 @@ async fn cancel_training_pack(State(state): State<AppState>) -> Json<Value> {
 
 async fn cancel_listen_pack(State(state): State<AppState>) -> Json<Value> {
     let stopped = state.training.downloader().cancel_for(training::LISTEN_SCOPE).await
-        | state.lyrics_sync.downloader().cancel_for(training::LISTEN_SCOPE).await;
+        | state.lyrics_sync.downloader().cancel_for(training::LISTEN_SCOPE).await
+        | state.engine_runtime.downloader().cancel_for(training::LISTEN_SCOPE).await;
     Json(serde_json::json!({ "cancelled": stopped }))
 }
 
@@ -7044,7 +7053,45 @@ async fn start_engine_again_with(
     state: &AppState,
     transition: Option<&(dyn Fn(music_pair::Stage) -> bool + Sync)>,
 ) -> Result<(), String> {
-    use hardware::GpuChoice;
+    start_engine_again_with_runtime(state, transition, transition.is_none()).await
+}
+
+async fn watchdog_lease_after_runtime<'a>(
+    engine_use: &'a RwLock<()>,
+    runtime: impl std::future::Future<Output = Result<(), String>>,
+) -> Option<(tokio::sync::RwLockWriteGuard<'a, ()>, Result<(), String>)> {
+    let runtime = runtime.await;
+    Some((engine_use.try_write().ok()?, runtime))
+}
+
+async fn prepare_watchdog_runtime(state: &AppState) -> Result<(), String> {
+    let options = state.engine_options.read().await.clone();
+    let options = resolve_engine_device(state, options).await?;
+    let chain = options.device_chain(&state.failed_devices.read().await);
+    for backend in chain {
+        let attempt = EngineOptions { backend, ..options.clone() };
+        ensure_engine_start_runtime(state, &attempt, true).await?;
+    }
+    Ok(())
+}
+
+async fn ensure_engine_start_runtime(state: &AppState, options: &EngineOptions, may_install: bool) -> Result<(), String> {
+    let cuda = options.cuda_build();
+    if options.backend == music_engine::yue_server::ComputeBackend::Hip || state.engine_runtime.is_ready(cuda) {
+        return Ok(());
+    }
+    if !may_install {
+        return Err("Install the missing libraries for this YuE2 device first.".into());
+    }
+    state.engine_runtime.install_missing(cuda).await
+        .map_err(|error| format!("the engine's runtime libraries could not be installed: {error}"))
+}
+
+async fn start_engine_again_with_runtime(
+    state: &AppState,
+    transition: Option<&(dyn Fn(music_pair::Stage) -> bool + Sync)>,
+    may_install_runtime: bool,
+) -> Result<(), String> {
     use music_engine::yue_server::ComputeBackend;
     let report = |stage| {
         if transition.is_some_and(|update| !update(stage)) {
@@ -7053,7 +7100,7 @@ async fn start_engine_again_with(
             Ok(())
         }
     };
-    let mut options = state.engine_options.read().await.clone();
+    let options = state.engine_options.read().await.clone();
     let hip_executable = if options.backend == music_engine::yue_server::ComputeBackend::Hip {
         Some(state.engine_hip.verified_executable().await?)
     } else {
@@ -7095,36 +7142,7 @@ async fn start_engine_again_with(
     // actually takes on launch, so the fetch belongs here rather than only in
     // the endpoint nothing calls.
     report(music_pair::Stage::StartingEngine)?;
-    let may_use_cuda = matches!(options.backend, ComputeBackend::Cuda | ComputeBackend::Auto) && !cfg!(target_os = "macos");
-    let chosen_card = options.gpu.as_ref().filter(|_| may_use_cuda);
-    if chosen_card.is_some() {
-        let cards = tokio::task::spawn_blocking(hardware::nvidia_cards)
-            .await
-            .map_err(|error| format!("the graphics card chosen in Settings - Local engine was not looked for: {error}"))?;
-        // the supervisor asks again every few seconds: the log gets each line once
-        let note_once = |line: &str| {
-            if music_engine::yue_server::startup_log_tail(1).last() != Some(&format!("[studio] {line}")) {
-                music_engine::yue_server::note_in_log(line);
-            }
-        };
-        if let Some(problem) = missing_chosen_card(chosen_card, cards.as_deref()) {
-            note_once(&problem);
-            return Err(problem);
-        }
-        if let Some(choice @ GpuChoice::LegacyIndex(_)) = chosen_card {
-            options.gpu = Some(pin_runtime_gpu(&state.settings_path, &state.engine_options, options.backend, choice, cards.as_deref()).await?);
-        }
-    }
-    if may_use_cuda && (options.gpu.is_some() || hardware::hardware().cuda.is_some()) {
-        let identity = options.gpu.as_ref().and_then(|choice| choice.cuda_mask(None)).map(str::to_owned)
-            .or_else(hardware::cuda_visible_device);
-        options.resolved_cuda_gpu = Some(tokio::task::spawn_blocking(move || {
-            CudaLaunchGpu::resolve(identity.as_deref(), query_nvidia_gpu)
-        }).await.map_err(|error| format!("could not query the CUDA launch device: {error}"))??);
-    }
-    if options.backend == ComputeBackend::Cuda && options.cuda_build().is_none() {
-        return Err("CUDA was chosen, but this card or its driver runs neither CUDA build of the engine: it needs an NVIDIA card from the GTX 900 series on and driver 525 or newer. Update the NVIDIA driver, or choose Vulkan in Settings.".into());
-    }
+    let options = resolve_engine_device(state, options).await?;
     let chain = options.device_chain(&state.failed_devices.read().await);
     {
         let mut hardware = hardware::hardware();
@@ -7141,16 +7159,7 @@ async fn start_engine_again_with(
     for (index, device) in chain.iter().copied().enumerate() {
         let mut attempt = EngineOptions { backend: device, ..options.clone() };
         let cuda = attempt.cuda_build();
-        if device != music_engine::yue_server::ComputeBackend::Hip && !state.engine_runtime.is_ready(cuda) {
-            if transition.is_some() {
-                return Err("Install the missing libraries for this YuE2 device first.".into());
-            }
-            state
-                .engine_runtime
-                .install_missing(cuda)
-                .await
-                .map_err(|error| format!("the engine's runtime libraries could not be installed: {error}"))?;
-        }
+        ensure_engine_start_runtime(state, &attempt, may_install_runtime).await?;
         // The engine needs the device during initialization. Free it before
         // starting, then generation loads any remaining weights on demand.
         free_the_card_for_the_engine(state).await;
@@ -7254,6 +7263,38 @@ async fn start_engine_again_with(
         }
     }
     Err(last_error)
+}
+
+async fn resolve_engine_device(state: &AppState, mut options: EngineOptions) -> Result<EngineOptions, String> {
+    use hardware::GpuChoice;
+    use music_engine::yue_server::ComputeBackend;
+    let may_use_cuda = matches!(options.backend, ComputeBackend::Cuda | ComputeBackend::Auto) && !cfg!(target_os = "macos");
+    let chosen_card = options.gpu.as_ref().filter(|_| may_use_cuda);
+    if chosen_card.is_some() {
+        let cards = tokio::task::spawn_blocking(hardware::nvidia_cards)
+            .await
+            .map_err(|error| format!("the graphics card chosen in Settings - Local engine was not looked for: {error}"))?;
+        if let Some(problem) = missing_chosen_card(chosen_card, cards.as_deref()) {
+            if music_engine::yue_server::startup_log_tail(1).last() != Some(&format!("[studio] {problem}")) {
+                music_engine::yue_server::note_in_log(&problem);
+            }
+            return Err(problem);
+        }
+        if let Some(choice @ GpuChoice::LegacyIndex(_)) = chosen_card {
+            options.gpu = Some(pin_runtime_gpu(&state.settings_path, &state.engine_options, options.backend, choice, cards.as_deref()).await?);
+        }
+    }
+    if may_use_cuda && (options.gpu.is_some() || hardware::hardware().cuda.is_some()) {
+        let identity = options.gpu.as_ref().and_then(|choice| choice.cuda_mask(None)).map(str::to_owned)
+            .or_else(hardware::cuda_visible_device);
+        options.resolved_cuda_gpu = Some(tokio::task::spawn_blocking(move || {
+            CudaLaunchGpu::resolve(identity.as_deref(), query_nvidia_gpu)
+        }).await.map_err(|error| format!("could not query the CUDA launch device: {error}"))??);
+    }
+    if options.backend == ComputeBackend::Cuda && options.cuda_build().is_none() {
+        return Err("CUDA was chosen, but this card or its driver runs neither CUDA build of the engine: it needs an NVIDIA card from the GTX 900 series on and driver 525 or newer. Update the NVIDIA driver, or choose Vulkan in Settings.".into());
+    }
+    Ok(options)
 }
 
 /// Why the engine cannot start on the card the settings name: a card that is not in this computer would leave CUDA
@@ -10127,31 +10168,39 @@ async fn karaoke_words_from_openrouter(
         .or_else(|| providers::openrouter::suggested_model(&catalog, Capability::SpeechToText))
         .unwrap_or_default();
     let path = audio.to_path_buf();
-    let samples = tokio::task::spawn_blocking(move || audio_pcm::decode_mono_16k(&path)).await??;
+    let (send, mut chunks) = tokio::sync::mpsc::channel(1);
+    let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
     let (catalog, model) = (&catalog, model.as_str());
-    transcribe_lyrics_chunks(&samples, |encoded| async move {
+    let words = transcribe_lyrics_chunks(&mut chunks, |encoded| async move {
         let request = providers::openrouter::stt_request_for(
             catalog,
             model,
             providers::openrouter::Base64AudioInput { timestamps: true, data: &encoded, format: "wav", language },
         )?;
         Ok(execute_openrouter_json(request).await?.body)
-    }).await
+    }).await;
+    drop(chunks);
+    let decoded = decoding.await;
+    let words = words?;
+    decoded??;
+    anyhow::ensure!(!words.is_empty(), "{}", lyrics_sync::NO_TIMINGS);
+    Ok(words)
 }
 
+const LYRICS_SAMPLE_RATE: u32 = 16_000;
+const LYRICS_CHUNK_SECONDS: usize = 30;
+
 async fn transcribe_lyrics_chunks<F>(
-    samples: &[f32],
+    chunks: &mut tokio::sync::mpsc::Receiver<(f64, Vec<f32>)>,
     mut transcribe: impl FnMut(String) -> F,
 ) -> anyhow::Result<Vec<(f64, String)>>
 where
     F: std::future::Future<Output = anyhow::Result<Value>>,
 {
     use base64::Engine as _;
-    const RATE: usize = 16_000;
-    const CHUNK_SECONDS: usize = 30;
-    let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let spec = hound::WavSpec { channels: 1, sample_rate: LYRICS_SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
     let mut words = Vec::new();
-    for (index, chunk) in samples.chunks(RATE * CHUNK_SECONDS).enumerate() {
+    while let Some((offset, chunk)) = chunks.recv().await {
         let mut wav = std::io::Cursor::new(Vec::new());
         let mut writer = hound::WavWriter::new(&mut wav, spec)?;
         for sample in chunk {
@@ -10167,13 +10216,105 @@ where
             };
             anyhow::ensure!(silent, "{}", lyrics_sync::NO_TIMINGS);
         }
-        let offset = (index * CHUNK_SECONDS) as f64;
         words.extend(segments.into_iter().map(|(start, text)| (start + offset, text)));
     }
-    if words.is_empty() {
-        anyhow::bail!("{}", lyrics_sync::NO_TIMINGS);
-    }
     Ok(words)
+}
+
+fn stream_lyrics_audio(path: &std::path::Path, send: tokio::sync::mpsc::Sender<(f64, Vec<f32>)>) -> anyhow::Result<()> {
+    use symphonia::core::codecs::{CodecParameters, audio::AudioDecoderOptions};
+    use symphonia::core::formats::{FormatOptions, TrackType, probe::Hint};
+    use symphonia::core::io::MediaSourceStream;
+    use symphonia::core::meta::MetadataOptions;
+
+    let mut hint = Hint::new();
+    if let Some(extension) = path.extension().and_then(|value| value.to_str()) {
+        hint.with_extension(extension);
+    }
+    let source = std::fs::File::open(path).with_context(|| format!("open {}", path.display()))?;
+    let mut format = symphonia::default::get_probe().probe(
+        &hint, MediaSourceStream::new(Box::new(source), Default::default()), FormatOptions::default(), MetadataOptions::default(),
+    ).context("recognise the audio format")?;
+    let track = format.default_track(TrackType::Audio).context("the file carries no decodable audio track")?;
+    let track_id = track.id;
+    let Some(CodecParameters::Audio(params)) = &track.codec_params else {
+        anyhow::bail!("the file carries no decodable audio track");
+    };
+    let mut decoder = symphonia::default::get_codecs().make_audio_decoder(params, &AudioDecoderOptions::default())
+        .context("no decoder for this audio")?;
+    let mut packet_planes: Vec<Vec<f32>> = Vec::new();
+    let mut buffer = Vec::new();
+    let mut sample_rate = None;
+    let mut sent_frames = 0u64;
+    let mut send_chunk = |rate, samples: &[f32]| -> anyhow::Result<bool> {
+        let mut chunk = Vec::with_capacity(LYRICS_SAMPLE_RATE as usize * LYRICS_CHUNK_SECONDS);
+        if rate == LYRICS_SAMPLE_RATE {
+            chunk.extend_from_slice(samples);
+        } else {
+            audio_post::resample::mono_pieces(samples, rate, LYRICS_SAMPLE_RATE, |piece| {
+                chunk.extend_from_slice(piece);
+                Ok(())
+            })?;
+        }
+        chunk.truncate(LYRICS_SAMPLE_RATE as usize * LYRICS_CHUNK_SECONDS);
+        let offset = sent_frames as f64 / f64::from(rate);
+        sent_frames += samples.len() as u64;
+        Ok(send.blocking_send((offset, chunk)).is_ok())
+    };
+    while !send.is_closed() {
+        let packet = match format.next_packet() {
+            Ok(Some(packet)) => packet,
+            Ok(None) => break,
+            Err(symphonia::core::errors::Error::IoError(error)) if error.kind() == std::io::ErrorKind::UnexpectedEof => break,
+            Err(error) => return Err(error).context("read audio packet"),
+        };
+        if packet.track_id != track_id {
+            continue;
+        }
+        let decoded = match decoder.decode(&packet) {
+            Ok(decoded) => decoded,
+            Err(symphonia::core::errors::Error::DecodeError(_)) => continue,
+            Err(error) => return Err(error).context("decode audio packet"),
+        };
+        let rate = decoded.spec().rate();
+        anyhow::ensure!((1..=384_000).contains(&rate), "unsupported sample rate for cloud lyrics: {rate} Hz");
+        anyhow::ensure!(*sample_rate.get_or_insert(rate) == rate, "the sample rate changed while decoding cloud lyrics");
+        let chunk_frames = rate as usize * LYRICS_CHUNK_SECONDS;
+        decoded.copy_to_vecs_planar(&mut packet_planes);
+        let Some(first) = packet_planes.first() else { continue };
+        for frame in 0..first.len() {
+            let sum = packet_planes.iter().map(|plane| plane[frame]).sum::<f32>();
+            buffer.push(sum / packet_planes.len() as f32);
+            if buffer.len() == chunk_frames {
+                let split = quiet_lyrics_split(&buffer, rate as usize);
+                if !send_chunk(rate, &buffer[..split])? {
+                    return Ok(());
+                }
+                buffer.drain(..split);
+            }
+        }
+    }
+    if !buffer.is_empty() && !send.is_closed() {
+        let rate = sample_rate.context("the decoded audio has no sample rate")?;
+        send_chunk(rate, &buffer)?;
+    }
+    Ok(())
+}
+
+fn quiet_lyrics_split(samples: &[f32], rate: usize) -> usize {
+    let window = (rate / 25).max(1);
+    let energy = |samples: &[f32]| samples.iter().map(|sample| sample * sample).sum::<f32>();
+    let end = samples.len();
+    let mut split = end;
+    let mut lowest = energy(&samples[end - window..]);
+    for start in (end - 2 * rate..end - window).rev().step_by(window) {
+        let level = energy(&samples[start..start + window]);
+        if level < lowest {
+            lowest = level;
+            split = start + window / 2;
+        }
+    }
+    split
 }
 
 /// Writes lyrics and/or the structured caption. Optional by design: with no
@@ -15394,11 +15535,24 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_lyrics_send_bounded_wav_chunks_and_restore_their_start_times() {
+    async fn cloud_lyrics_stream_bounded_wav_chunks_and_restore_their_start_times() {
         use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("recording.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 8_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        for _ in 0..spec.sample_rate * 61 {
+            writer.write_sample(0i16).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let (send, mut chunks) = tokio::sync::mpsc::channel(1);
+        let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
         let mut sizes = Vec::new();
-        let samples = vec![0.0; 16_000 * 61];
-        let words = transcribe_lyrics_chunks(&samples, |encoded| {
+        let words = transcribe_lyrics_chunks(&mut chunks, |encoded| {
+            if sizes.is_empty() {
+                assert!(!decoding.is_finished(), "decoding must not buffer the whole recording before sending");
+            }
             let wav = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
             assert!(wav.len() <= 16_000 * 30 * 2 + 44);
             let reader = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
@@ -15411,8 +15565,49 @@ mod tests {
             };
             std::future::ready(Ok(result))
         }).await.unwrap();
+        decoding.await.unwrap().unwrap();
         assert_eq!(sizes, [480_000, 480_000, 16_000]);
         assert_eq!(words, [(1.5, "first".to_string()), (60.25, "last".to_string())]);
+    }
+
+    #[tokio::test]
+    async fn cloud_lyrics_split_in_the_pause_before_a_word_crossing_thirty_seconds() {
+        use base64::Engine as _;
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("sung.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        let pause = 470_400..473_600;
+        let crossing_word = 476_800..486_400;
+        for frame in 0..spec.sample_rate * 32 {
+            let sample = if pause.contains(&frame) { 0i16 } else if crossing_word.contains(&frame) { 24_000 } else { 3_000 };
+            writer.write_sample(sample).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let (send, mut chunks) = tokio::sync::mpsc::channel(1);
+        let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
+        let mut durations = Vec::new();
+        let words = transcribe_lyrics_chunks(&mut chunks, |encoded| {
+            let wav = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+            let mut reader = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
+            durations.push(reader.duration());
+            let loud: Vec<usize> = reader.samples::<i16>().map(Result::unwrap).enumerate()
+                .filter_map(|(index, sample)| (sample > 16_000).then_some(index)).collect();
+            let response = if loud.len() == crossing_word.len() {
+                serde_json::json!({"words": [{"start": loud[0] as f64 / 16_000.0, "word": "whole"}]})
+            } else {
+                serde_json::json!({"text": "", "words": []})
+            };
+            std::future::ready(Ok(response))
+        }).await.unwrap();
+        decoding.await.unwrap().unwrap();
+        assert_eq!(durations.len(), 2);
+        assert!(pause.contains(&durations[0]), "the split must be in the pause: {durations:?}");
+        assert_eq!(durations.iter().sum::<u32>(), spec.sample_rate * 32);
+        assert_eq!(words.len(), 1);
+        assert!((words[0].0 - 29.8).abs() < 1e-9);
+        assert_eq!(words[0].1, "whole");
     }
 
     #[test]
@@ -16280,6 +16475,27 @@ mod tests {
         let mut complained = false;
         let counted: Vec<bool> = [false, false, false, true, false, false].iter().map(|&started| failure_is_new(&mut complained, started)).collect();
         assert_eq!(counted, [true, false, false, false, true, false], "three failed restarts are one failure; after a start the next failure is a second");
+    }
+
+    #[tokio::test]
+    async fn training_and_create_can_take_the_engine_lease_during_a_watchdog_download() {
+        let engine_use = RwLock::new(());
+        let downloaded = tokio::sync::Notify::new();
+        let attempt = watchdog_lease_after_runtime(&engine_use, async {
+            assert!(engine_use.try_write().is_ok());
+            downloaded.notified().await;
+            Ok(())
+        });
+        tokio::pin!(attempt);
+        assert!(futures_util::poll!(&mut attempt).is_pending());
+
+        let create = engine_use.try_read().expect("Create must not wait for the runtime download");
+        downloaded.notify_one();
+        assert!(attempt.await.is_none(), "the watchdog must not start while Create holds the lease");
+        drop(create);
+        let (_lease, runtime) = watchdog_lease_after_runtime(&engine_use, std::future::ready(Ok(()))).await.unwrap();
+        runtime.unwrap();
+        assert!(engine_use.try_read().is_err());
     }
 
     #[test]

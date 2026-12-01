@@ -615,6 +615,7 @@ async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
         return Ok(());
     }
     lyric_items.retain(|item| needs_recogniser(job, item));
+    let language = recogniser_language(job, &items, &sheets);
     let config = state.lyrics_sync_config.read().await.clone();
     let listen_on_processor = crate::processor_chosen(state).await;
     let cuda13 = crate::hardware::CudaBuild::Cuda13;
@@ -625,7 +626,9 @@ async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
         if !stopped() && can_listen && job.style && items.iter().any(|item| item.style_state == StyleState::Wanted)
             && !listen_on_processor && crate::hardware::hardware().card_cuda == Some(cuda13)
         {
-            state.engine_runtime.install_missing_for(Some(cuda13), "listen").await.context("install cuBLAS for the captioner")?;
+            download_captioner_runtime(&shared, &cancel, state.engine_runtime.downloader(),
+                state.engine_runtime.install_missing_with_cancel(Some(cuda13), training::LISTEN_SCOPE, Some(&stopped)),
+            ).await.context("install cuBLAS for the captioner")?;
         }
         Ok(())
     };
@@ -639,7 +642,7 @@ async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
         }
 
         // One model on the card at a time: Whisper, then MOSS, then the assistant
-        let timed = lyrics_branch(state, job, &lyric_items, sheets, &config).await?;
+        let timed = lyrics_branch(state, job, &lyric_items, sheets, language, &config).await?;
         if stopped() {
             return Ok(());
         }
@@ -697,6 +700,29 @@ async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
         }
     };
     run_on_card(downloads, wait_for_idle_card(state, stopped), card_work).await
+}
+
+async fn download_captioner_runtime(
+    shared: &Shared,
+    cancel: &AtomicBool,
+    downloader: &crate::downloads::Downloader,
+    install: impl std::future::Future<Output = anyhow::Result<()>>,
+) -> anyhow::Result<()> {
+    stage(shared, "listen", Vec::new());
+    tokio::pin!(install);
+    let mut poll = tokio::time::interval(std::time::Duration::from_millis(50));
+    let outcome = loop {
+        tokio::select! {
+            outcome = &mut install => break outcome,
+            _ = poll.tick() => {
+                if cancel.load(Ordering::Relaxed) {
+                    downloader.cancel_for(training::LISTEN_SCOPE).await;
+                }
+            }
+        }
+    };
+    end_stage(shared, "listen");
+    outcome
 }
 
 fn needs_recogniser(job: &Job, item: &training::DatasetItem) -> bool {
@@ -786,18 +812,23 @@ async fn lookup_lyrics(state: &AppState, job: &Job, lyric_items: &mut Vec<&train
     Ok(sheets)
 }
 
+fn recogniser_language(job: &Job, items: &[training::DatasetItem], sheets: &[(String, String)]) -> Option<String> {
+    // The recogniser can mistake sung Russian for Ukrainian or Belarusian.
+    // After a failed download, the earlier lookups are already saved as Found.
+    job.language.clone().or_else(|| {
+        let saved = items.iter().filter(|item| item.lyrics_state == training::LyricsState::Found && item.lyrics_source != "recognised" && !item.instrumental);
+        sung_language(sheets.iter().map(|(_, text)| text.as_str()).chain(saved.map(|item| item.lyrics.as_str()))).map(str::to_string)
+    })
+}
+
 /// Each song is stored as found as soon as its words are heard. The timed text
 /// is kept for the writer, which lays it out better than the plain lines.
-async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::DatasetItem], sheets: Vec<(String, String)>, config: &lyrics_sync::LyricsSyncConfig) -> anyhow::Result<HashMap<String, String>> {
+async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::DatasetItem], sheets: Vec<(String, String)>, language: Option<String>, config: &lyrics_sync::LyricsSyncConfig) -> anyhow::Result<HashMap<String, String>> {
     use training::LyricsState;
     let id = job.dataset.as_str();
     let shared = state.prepare.clone();
     let cancel = state.prepare_cancel.clone();
     let stopped = || cancel.load(Ordering::Relaxed);
-    // Whatever the databases did not know: the recogniser chosen under Settings - Karaoke,
-    // told the language the found lyrics are in, since it guesses stylised
-    // Russian as Ukrainian or Belarusian
-    let language = job.language.clone().or_else(|| sung_language(sheets.iter().map(|(_, text)| text.as_str())).map(str::to_string));
     let mut transcripts: Vec<(String, String)> = Vec::new();
     if !lyric_items.is_empty() {
         if !config.available() {
@@ -1278,6 +1309,54 @@ mod tests {
         assert_eq!(status.retry.as_ref().unwrap().items.as_deref().unwrap(), &[String::from("track")]);
     }
 
+    #[tokio::test]
+    async fn training_reports_captioner_runtime_download_and_stop_cancels_it() {
+        use crate::downloads::{Asset, AssetKind, Downloader};
+        let requested = Arc::new(tokio::sync::Notify::new());
+        let app = axum::Router::new().route("/cublas", axum::routing::get({
+            let requested = requested.clone();
+            move || {
+                let requested = requested.clone();
+                async move {
+                    requested.notify_one();
+                    std::future::pending::<&'static str>().await
+                }
+            }
+        }));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let address = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+        let asset: &'static Asset = Box::leak(Box::new(Asset {
+            id: "captioner-cublas-fixture", label: "Captioner cuBLAS fixture", kind: AssetKind::Model,
+            url: Box::leak(format!("http://{address}/cublas").into_boxed_str()), relative_path: "cublas.bin", bytes: 8,
+            unzip_into: None, marker: "", pick: &[], vram_gb: None, note: "",
+        }));
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
+        let job = Job { dataset: "d".into(), items: None, lyrics: false, skip_asr: false, style: true, language: None, train: None, writer: Writer::Studio };
+        let shared = Arc::new(Mutex::new(Some(PrepareStatus::new(&job))));
+        let cancel = AtomicBool::new(false);
+        let assets = [asset];
+        let download = download_captioner_runtime(&shared, &cancel, &downloader, downloader.install_all(training::LISTEN_SCOPE, &assets));
+        let stop = async {
+            requested.notified().await;
+            let active = downloader.active_for(training::LISTEN_SCOPE).await.unwrap();
+            assert_eq!((active.done, active.total_bytes), (false, asset.bytes));
+            assert_eq!(shared.lock().unwrap().as_ref().unwrap().stages[0].name, "listen");
+            cancel.store(true, Ordering::Relaxed);
+        };
+        let (outcome, ()) = tokio::time::timeout(std::time::Duration::from_secs(5), async { tokio::join!(download, stop) })
+            .await.expect("Stop must cancel rather than wait for the server");
+        server.abort();
+        assert_eq!(outcome.unwrap_err().to_string(), "cancelled");
+        assert!(!downloader.is_installed(asset));
+        finish_job(&shared, job, Ok(()), cancel.load(Ordering::Relaxed));
+        let status = shared.lock().unwrap();
+        let status = status.as_ref().unwrap();
+        assert!(status.finished && status.cancelled && status.stages.is_empty());
+    }
+
     #[test]
     fn found_lyrics_taken_as_they_are_lose_only_their_times() {
         assert_eq!(plain_lyrics("[0:12] Среди связок\n\n[1:05] [Смех] ха-ха\nбез времени"), "Среди связок\n[Смех] ха-ха\nбез времени");
@@ -1321,6 +1400,22 @@ mod tests {
             style_state: style,
             heard: None,
         }
+    }
+
+    #[test]
+    fn training_retry_keeps_the_language_from_saved_lookup_lyrics() {
+        use training::{LyricsState as L, StyleState as S};
+        let retry = Job { dataset: "d".into(), items: None, lyrics: true, skip_asr: false, style: false, language: None, train: None, writer: Writer::Studio };
+        let mut found = song(L::Found, S::Done);
+        found.lyrics_source = "LRCLIB".into();
+        found.lyrics = "Ночью в лесу холодно-темно, и горит впотьмах лишь моё окно. ".repeat(6);
+        let mut recognised = song(L::Found, S::Done);
+        recognised.lyrics_source = "recognised".into();
+        recognised.lyrics = "У моєму лісі їжак іде. ".repeat(60);
+        let items = [found, recognised, song(L::Wanted, S::Done)];
+        assert_eq!(recogniser_language(&retry, &items, &[]).as_deref(), Some("ru"));
+        let explicit = Job { language: Some("en".into()), ..retry };
+        assert_eq!(recogniser_language(&explicit, &items, &[]).as_deref(), Some("en"));
     }
 
     #[test]
