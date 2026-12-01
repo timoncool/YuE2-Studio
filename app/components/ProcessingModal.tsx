@@ -1,11 +1,12 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { Dialog } from './kit/Dialog';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { failureStrings } from '../i18n/failures';
 import { AudioWaveform } from './AudioWaveform';
 import { AudioCompare } from './kit/AudioCompare';
-import { AlertTriangle, Check, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
+import { AlertTriangle, Check, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2 } from 'lucide-react';
 import { Song } from '../types';
 import { processingUnitStrings } from '../i18n/processing';
 import { useI18n } from '../context/I18nContext';
@@ -276,17 +277,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const previewUrl = useMemo(() => (preview ? apiUrl(`/v1/processing/preview?t=${Date.now()}`) : ''), [preview]);
 
   return (
-    <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="flex max-h-[calc(var(--vh)*92)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-white/10">
-          <h3 className="flex items-center gap-2 text-base font-bold text-zinc-900 dark:text-white">
-            <Wand2 size={17} className="text-pink-500" /> {t('processTitle')}
-          </h3>
-          <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200" aria-label={t('cancel')}>
-            <X size={18} />
-          </button>
-        </div>
-
+    <Dialog title={<><Wand2 size={17} className="text-pink-500" aria-hidden="true" /> {t('processTitle')}</>}
+      closeLabel={t('cancel')} onClose={onClose}>
         <div className="space-y-3 overflow-y-auto p-5">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
@@ -449,8 +441,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
             </>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };
 
