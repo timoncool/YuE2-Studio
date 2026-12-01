@@ -16776,7 +16776,7 @@ mod tests {
         assert!(error.contains("outside CUDA_VISIBLE_DEVICES"));
         let unreadable = visible_cuda_cards(Some(cards), Some(std::ffi::OsStr::new("invalid")), || panic!("invalid token"));
         let auto = resolve_engine_device(Auto, None, &unreadable, &vulkan, no_probe).unwrap();
-        assert!(auto.uses_vulkan());
+        assert_eq!(auto.uses_vulkan(), !cfg!(target_os = "macos"));
         assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
         assert!(resolve_engine_device(Cuda, None, &unreadable, &vulkan, no_probe).unwrap_err().contains("CUDA_VISIBLE_DEVICES"));
     }
@@ -16790,7 +16790,7 @@ mod tests {
         let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
         let probe = |_: Option<&str>, _: &str| Ok(format!("{}, [N/A], 581.29, 8192, 6144", card.uuid));
         let auto = resolve_engine_device(Auto, None, &cards, &vulkan, probe).unwrap();
-        assert!(auto.uses_vulkan());
+        assert_eq!(auto.uses_vulkan(), !cfg!(target_os = "macos"));
         assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
         let error = resolve_engine_device(Cuda, None, &cards, &vulkan, probe).unwrap_err();
         assert!(error.contains("compute_cap") && error.contains("Update the NVIDIA driver or choose Vulkan"));
