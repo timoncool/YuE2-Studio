@@ -392,7 +392,7 @@ mod tests {
             .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
         let body = body.trim_start_matches(|character| character != '\n');
         assert!(
-            body.lines().all(|line| line.is_empty() || line.starts_with(' ')),
+            !body.contains("\nconst "),
             "missing closing delimiter for {locale} translation table"
         );
         body
@@ -404,6 +404,20 @@ mod tests {
             let dictionary = format!("\nconst EN: ErrorTexts = {{{suffix}\n  lost: 'Lost',\n}};");
             assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
         }
+    }
+
+    #[test]
+    fn translation_table_bodies_allow_unindented_comments_and_tab_only_lines() {
+        let body = "\n// Translation note\n\t\n  lost: 'Lost',";
+        let dictionary = format!("\nconst EN: ErrorTexts = {{{body}\n}};");
+        assert_eq!(translation_table_body(&dictionary, "EN"), body);
+    }
+
+    #[test]
+    #[should_panic(expected = "missing closing delimiter for EN translation table")]
+    fn translation_table_cannot_use_the_next_tables_closing_delimiter() {
+        let dictionary = "\nconst EN: ErrorTexts = {\n  lost: 'Lost',\n\nconst RU: ErrorTexts = {\n};";
+        translation_table_body(dictionary, "EN");
     }
 
     /// Each code is translated into every language of the window: a code without a translation fails here.
