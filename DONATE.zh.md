@@ -5,7 +5,7 @@
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/zh-lava-button-b9e0184a.svg" alt="一次性或每月: 银行卡、PayPal 等 · 任何国家，包括中国" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-1550fb6a.svg" alt="每月订阅: 银行卡、SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/zh-lava-button-9b7f6498.svg" alt="任何国家，包括中国" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-7e6c6f62.svg" alt="来自俄罗斯、白俄罗斯和独联体" height="60"></a>
 </p>
 
 ## 为什么这很重要

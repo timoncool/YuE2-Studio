@@ -5,7 +5,7 @@
 I build free apps that run on your own computer: music, dubbing, voice and more. All the source code is open and lives on GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/en-lava-button-3b68967e.svg" alt="One-time or monthly: Card, PayPal and more · any country, including China" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty-button-1974dd13.svg" alt="Monthly subscription: Card, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/en-lava-button-9e18da74.svg" alt="From any country, including China" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty-button-ac1115d6.svg" alt="From Russia, Belarus or CIS" height="60"></a>
 </p>
 
 ## Why it matters

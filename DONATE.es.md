@@ -5,7 +5,7 @@
 Creo aplicaciones gratuitas que funcionan en tu propia computadora: música, doblaje, voz y más. Todo el código fuente es abierto y está en GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/es-lava-button-19430e55.svg" alt="Única o mensual: Tarjeta, PayPal y más · cualquier país, incluida China" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button-1f214ed0.svg" alt="Suscripción mensual: Tarjeta, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/es-lava-button-f02897d5.svg" alt="Desde cualquier país, incluida China" height="60"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button-13b61ea9.svg" alt="Desde Rusia, Bielorrusia o la CEI" height="60"></a>
 </p>
 
 ## Por qué importa
