@@ -5,7 +5,7 @@
 Creo aplicaciones gratuitas que funcionan en tu propia computadora: música, doblaje, voz y más. Todo el código fuente es abierto y está en GitHub.
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/es-lava-button.svg" alt="lava.top: Única o mensual · tarjeta, PayPal, Apple Pay, SBP · cualquier país" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button.svg" alt="Boosty: Suscripción mensual · tarjeta, SBP" height="58"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/es-lava-button.svg" alt="Donación única: Tarjeta, PayPal, Apple Pay, SBP · cualquier país, incluida China" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/es-boosty-button.svg" alt="Suscripción mensual: Tarjeta, SBP" height="58"></a>
 </p>
 
 ## Por qué importa

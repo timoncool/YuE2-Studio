@@ -5,7 +5,7 @@
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava-button.svg" alt="lava.top: 一次性或每月 · 银行卡、PayPal、Apple Pay、SBP · 任何国家" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button.svg" alt="Boosty: 每月订阅 · 银行卡、SBP" height="58"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/zh-lava-button.svg" alt="一次性捐助: 银行卡、PayPal、Apple Pay、SBP · 任何国家，包括中国" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button.svg" alt="每月订阅: 银行卡、SBP" height="58"></a>
 </p>
 
 ## 为什么这很重要

@@ -5,7 +5,7 @@
 여러분의 컴퓨터에서 직접 실행되는 무료 앱을 만듭니다. 음악, 더빙, 음성 등 분야도 다양합니다. 모든 소스 코드는 공개되어 GitHub에 있습니다.
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava-button.svg" alt="lava.top: 일회성 또는 매월 · 카드, PayPal, Apple Pay, SBP · 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button.svg" alt="Boosty: 월간 구독 · 카드, SBP" height="58"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava-button.svg" alt="일회성 후원: 카드, PayPal, Apple Pay, SBP · 중국 포함 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button.svg" alt="월간 구독: 카드, SBP" height="58"></a>
 </p>
 
 ## 왜 중요한가

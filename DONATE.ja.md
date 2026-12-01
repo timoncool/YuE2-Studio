@@ -5,7 +5,7 @@
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
 <p>
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ja-lava-button.svg" alt="lava.top: 一回または毎月 · カード、PayPal、Apple Pay、SBP · どの国からでも" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button.svg" alt="Boosty: 毎月のサブスク · カード、SBP" height="58"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ja-lava-button.svg" alt="一回の寄付: カード、PayPal、Apple Pay、SBP · 中国を含むどの国からでも" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button.svg" alt="毎月のサブスク: カード、SBP" height="58"></a>
 </p>
 
 ## なぜ大切か
