@@ -3,6 +3,7 @@ use std::{env, fs, path::{Path, PathBuf}, sync::{Arc, Mutex}};
 use anyhow::{Context, Result};
 use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
+use serde_json::{Map, Value};
 
 #[derive(Clone)]
 pub struct Library { connection: Arc<Mutex<Connection>>, media_dir: PathBuf }
@@ -491,26 +492,55 @@ impl Library {
   Ok(Some(song))
  }
 
- /// The thumbs-up, kept with the track like its karaoke: every window and the
- /// agent read the same mark, and a profile or machine change keeps it.
- /// `liked_at` orders the liked list, newest first.
- pub fn set_song_liked(&self,id:&str,liked:bool)->Result<Option<Song>>{
-  let Some(mut song)=self.get_song(id)? else{return Ok(None)};
-  let mut metadata=match song.metadata.take(){serde_json::Value::Object(map)=>map,_=>serde_json::Map::new()};
-  let already=metadata.get("liked").and_then(serde_json::Value::as_bool).unwrap_or(false);
-  if liked&&!already{
-   metadata.insert("liked".into(),serde_json::Value::Bool(true));
-   metadata.insert("liked_at".into(),serde_json::Value::String(now()));
-  }else if !liked{
-   metadata.remove("liked");
-   metadata.remove("liked_at");
-  }
-  song.metadata=serde_json::Value::Object(metadata);
-  if liked==already{return Ok(Some(song))}
-  // a like is not an edit of the track: updated_at, which its audio address
-  // follows, stays, so a song liked while it plays is not loaded again
-  self.save_song(&song)?;
-  Ok(Some(song))
+ pub fn set_song_liked(&self, id: &str, liked: bool) -> Result<Option<Song>> {
+    self.set_song_liked_at(id, liked, None)
+ }
+
+ pub fn set_song_liked_at(&self, id: &str, liked: bool, liked_at: Option<&str>) -> Result<Option<Song>> {
+    self.edit_song_reaction(id, |metadata| {
+        if liked {
+            mark_song_liked(metadata, liked_at);
+        } else {
+            metadata.remove("liked");
+            metadata.remove("liked_at");
+            metadata.remove("rating");
+        }
+    })
+ }
+
+ pub fn set_song_rating(&self, id: &str, rating: Option<u8>) -> Result<Option<Song>> {
+    anyhow::ensure!(rating.is_none_or(|level| (1..=5).contains(&level)), "rating must be from 1 to 5");
+    self.edit_song_reaction(id, |metadata| match rating {
+        Some(level) => {
+            mark_song_liked(metadata, None);
+            metadata.insert("rating".into(), Value::from(level));
+        }
+        None => {
+            metadata.remove("rating");
+        }
+    })
+ }
+
+ fn edit_song_reaction(&self, id: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> Result<Option<Song>> {
+    let mut connection = self.connection.lock().unwrap();
+    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(mut song) = Self::read_song(&tx, id)? else { return Ok(None) };
+    let empty = Map::new();
+    let stored = song.metadata.as_object().unwrap_or(&empty);
+    let mut metadata = stored.clone();
+    edit(&mut metadata);
+    let changed = &metadata != stored;
+    song.metadata = Value::Object(metadata);
+    if changed {
+        // The audio address uses updated_at, so a reaction must not change it.
+        tx.execute("UPDATE songs SET metadata_json=? WHERE id=?", params![song.metadata.to_string(), id])?;
+    }
+    tx.commit()?;
+    drop(connection);
+    if changed {
+        crate::mcp::announce("library");
+    }
+    Ok(Some(song))
  }
  /// The person's own note on a song, kept with it; an empty one is taken away.
  pub fn set_song_note(&self,id:&str,note:&str)->Result<Option<Song>>{
@@ -576,7 +606,34 @@ impl Library {
          params![title, now(), id], row_song,
      ).optional()?)
  }
- pub fn update_song(&self,id:&str,input:SongInput)->Result<Option<Song>>{let Some(mut song)=self.get_song(id)? else{return Ok(None)};song.title=input.title;if input.audio_path.is_some(){song.audio_path=input.audio_path};song.caption=input.caption;song.lyrics=input.lyrics;song.metadata=merged_metadata(&song.metadata,input.metadata);song.generation_settings=input.generation_settings;song.engine_id=input.engine_id;song.profile_id=input.profile_id;if input.replay_request.is_some(){song.replay_request=input.replay_request};if input.audio_codes.is_some(){song.audio_codes=input.audio_codes};song.source=input.source;song.updated_at=now();self.save_song(&song)?;Ok(Some(song))}
+ pub fn update_song(&self, id: &str, input: SongInput) -> Result<Option<Song>> {
+    let mut connection = self.connection.lock().unwrap();
+    let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
+    let Some(mut song) = Self::read_song(&tx, id)? else { return Ok(None) };
+    song.title = input.title;
+    if input.audio_path.is_some() {
+        song.audio_path = input.audio_path;
+    }
+    song.caption = input.caption;
+    song.lyrics = input.lyrics;
+    song.metadata = merged_metadata(&song.metadata, input.metadata);
+    song.generation_settings = input.generation_settings;
+    song.engine_id = input.engine_id;
+    song.profile_id = input.profile_id;
+    if input.replay_request.is_some() {
+        song.replay_request = input.replay_request;
+    }
+    if input.audio_codes.is_some() {
+        song.audio_codes = input.audio_codes;
+    }
+    song.source = input.source;
+    song.updated_at = now();
+    Self::write_song(&tx, &song)?;
+    tx.commit()?;
+    drop(connection);
+    crate::mcp::announce("library");
+    Ok(Some(song))
+ }
  pub(crate) fn delete_replaced_songs(&self, replaced: &[Song], remove_files: impl FnOnce(&[Song], &[Song]) -> Result<()>) -> Result<()> {
     let ids: std::collections::HashSet<_> = replaced.iter().map(|song| song.id.as_str()).collect();
     let mut connection = self.connection.lock().unwrap();
@@ -591,7 +648,19 @@ impl Library {
     crate::mcp::announce("library");
     Ok(())
  }
- fn save_song(&self,s:&Song)->Result<()> {self.connection.lock().unwrap().execute("INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,audio_path=excluded.audio_path,caption=excluded.caption,lyrics=excluded.lyrics,metadata_json=excluded.metadata_json,generation_settings_json=excluded.generation_settings_json,engine_id=excluded.engine_id,profile_id=excluded.profile_id,replay_request_json=excluded.replay_request_json,audio_codes_json=excluded.audio_codes_json,source=excluded.source,updated_at=excluded.updated_at",params![s.id,s.title,s.audio_path,s.caption,s.lyrics,s.metadata.to_string(),s.generation_settings.to_string(),s.engine_id,s.profile_id,s.replay_request.as_ref().map(|v|v.to_string()),s.audio_codes.as_ref().map(|v|v.to_string()),s.source,s.created_at,s.updated_at])?;crate::mcp::announce("library");Ok(())}
+ fn save_song(&self, song: &Song) -> Result<()> {
+    Self::write_song(&self.connection.lock().unwrap(), song)?;
+    crate::mcp::announce("library");
+    Ok(())
+ }
+
+ fn write_song(connection: &Connection, song: &Song) -> Result<()> {
+    connection.execute(
+        "INSERT INTO songs VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(id) DO UPDATE SET title=excluded.title,audio_path=excluded.audio_path,caption=excluded.caption,lyrics=excluded.lyrics,metadata_json=excluded.metadata_json,generation_settings_json=excluded.generation_settings_json,engine_id=excluded.engine_id,profile_id=excluded.profile_id,replay_request_json=excluded.replay_request_json,audio_codes_json=excluded.audio_codes_json,source=excluded.source,updated_at=excluded.updated_at",
+        params![song.id, song.title, song.audio_path, song.caption, song.lyrics, song.metadata.to_string(), song.generation_settings.to_string(), song.engine_id, song.profile_id, song.replay_request.as_ref().map(|value| value.to_string()), song.audio_codes.as_ref().map(|value| value.to_string()), song.source, song.created_at, song.updated_at],
+    )?;
+    Ok(())
+ }
  pub fn list_playlists(&self)->Result<Vec<Playlist>>{
   let c=self.connection.lock().unwrap();
   Self::read_playlists(&c)
@@ -713,13 +782,19 @@ impl Library {
   Ok(gone)
  }
 }
+fn mark_song_liked(metadata: &mut Map<String, Value>, liked_at: Option<&str>) {
+    if metadata.get("liked").and_then(Value::as_bool) != Some(true) {
+        metadata.insert("liked".into(), Value::Bool(true));
+        metadata.insert("liked_at".into(), Value::String(liked_at.map_or_else(now, str::to_owned)));
+    }
+}
+
 /// An edit's metadata over the stored one: what the studio keeps there itself
 /// (processed versions, the original audio, karaoke, the cover) is not the
 /// client's to drop by leaving it out, an edit with no metadata leaves it as it
-/// is, and the like belongs to its own route, so an edit carrying an older copy
-/// of it does not undo a like.
+/// is, and fields with their own routes cannot be restored from a stale edit.
 fn merged_metadata(stored:&serde_json::Value,edit:serde_json::Value)->serde_json::Value{
- const OWN_ROUTE:[&str;3]=["liked","liked_at","note"];
+ const OWN_ROUTE:[&str;4]=["liked","liked_at","rating","note"];
  let mut edit=match edit{serde_json::Value::Object(edit)=>edit,_=>serde_json::Map::new()};
  let nothing=serde_json::Map::new();
  let stored=stored.as_object().unwrap_or(&nothing);
@@ -912,18 +987,45 @@ mod edit_tests {
     }
 
     #[test]
-    fn an_edit_neither_undoes_nor_makes_a_like() {
-        let liked = serde_json::json!({ "liked": true, "liked_at": "100" });
-        let merged = merged_metadata(&liked, serde_json::json!({ "liked": false, "tags": ["x"] }));
+    fn an_edit_neither_changes_nor_makes_a_like_or_rating() {
+        let liked = serde_json::json!({ "liked": true, "liked_at": "100", "rating": 4 });
+        let merged = merged_metadata(&liked, serde_json::json!({ "liked": false, "rating": 2, "tags": ["x"] }));
         assert_eq!(merged["liked"], true, "an older copy of the metadata does not take the like back");
         assert_eq!(merged["liked_at"], "100");
-        let merged = merged_metadata(&serde_json::json!({ "tags": [] }), serde_json::json!({ "liked": true, "liked_at": "5" }));
+        assert_eq!(merged["rating"], 4);
+        let merged = merged_metadata(&serde_json::json!({ "tags": [] }), liked);
         assert!(merged.get("liked").is_none() && merged.get("liked_at").is_none(), "only the like route sets it");
+        assert!(merged.get("rating").is_none(), "a stale edit does not restore a removed rating");
         let merged = merged_metadata(&serde_json::Value::Null, serde_json::json!({ "liked": true }));
         assert!(merged.get("liked").is_none(), "nor on a song with no metadata yet");
         let merged = merged_metadata(&serde_json::json!({ "liked": true, "liked_at": "100", "karaoke": { "file": "k.json" } }), serde_json::Value::Null);
         assert_eq!(merged["liked"], true, "an edit with no metadata leaves it as it is");
         assert_eq!(merged["karaoke"]["file"], "k.json");
+    }
+
+    #[test]
+    fn library_update_uses_the_stored_rating_instead_of_the_clients_copy() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
+        let original = serde_json::json!({ "title": "Track", "engine_id": "manual" });
+        let song = db.create_song(serde_json::from_value(original.clone()).unwrap()).unwrap();
+        db.set_song_rating(&song.id, Some(2)).unwrap();
+        let mut stale_edit = original;
+        stale_edit["title"] = serde_json::json!("Renamed track");
+        stale_edit["metadata"] = db.get_song(&song.id).unwrap().unwrap().metadata;
+        let latest = db.set_song_rating(&song.id, Some(4)).unwrap().unwrap();
+
+        db.update_song(&song.id, serde_json::from_value(stale_edit.clone()).unwrap()).unwrap();
+        let edited = db.get_song(&song.id).unwrap().unwrap();
+        assert_eq!(edited.title, "Renamed track");
+        assert_eq!(edited.metadata, latest.metadata);
+
+        db.set_song_rating(&song.id, None).unwrap();
+        db.update_song(&song.id, serde_json::from_value(stale_edit).unwrap()).unwrap();
+        let edited = db.get_song(&song.id).unwrap().unwrap();
+        assert!(edited.metadata.get("rating").is_none());
+        assert_eq!(edited.metadata["liked"], true);
+        assert_eq!(edited.metadata["liked_at"], latest.metadata["liked_at"]);
     }
 
     #[test]
@@ -1019,6 +1121,50 @@ mod edit_tests {
         assert!(db.set_song_liked("gone", true).unwrap().is_none());
         drop(db);
         let _ = fs::remove_dir_all(root);
+    }
+
+    #[test]
+    fn rating_likes_the_song_without_editing_it_and_can_be_removed_separately() {
+        let root = tempfile::tempdir().unwrap();
+        let db = Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
+        let mut song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "track", "engine_id": "manual", "metadata": { "tags": ["t"] }
+        })).unwrap()).unwrap();
+        song.updated_at = "2".into();
+        db.save_song(&song).unwrap();
+        let id = &song.id;
+
+        let rated = db.set_song_rating(id, Some(3)).unwrap().unwrap();
+        assert_eq!(rated.metadata["rating"], 3);
+        assert_eq!(rated.metadata["liked"], true);
+        assert!(rated.metadata["liked_at"].as_str().unwrap().parse::<u64>().unwrap() > 0);
+        assert_eq!(db.liked_songs().unwrap()[0].id, *id);
+
+        let changed = db.set_song_rating(id, Some(5)).unwrap().unwrap();
+        assert_eq!(changed.metadata["rating"], 5);
+        assert_eq!(changed.metadata["liked_at"], rated.metadata["liked_at"]);
+        db.set_song_rating(id, None).unwrap();
+        let cleared = db.get_song(id).unwrap().unwrap();
+        assert!(cleared.metadata.get("rating").is_none());
+        assert_eq!(cleared.metadata["liked"], true);
+        assert_eq!(cleared.metadata["liked_at"], rated.metadata["liked_at"]);
+
+        db.set_song_rating(id, Some(1)).unwrap();
+        db.set_song_liked(id, false).unwrap();
+        let unliked = db.get_song(id).unwrap().unwrap();
+        assert_eq!(unliked.metadata, song.metadata);
+        assert_eq!(unliked.updated_at, song.updated_at);
+
+        let restored = db.set_song_liked_at(id, true, Some("100")).unwrap().unwrap();
+        assert_eq!(restored.metadata["liked"], true);
+        assert_eq!(restored.metadata["liked_at"], "100");
+        assert!(restored.metadata.get("rating").is_none());
+        let rerated = db.set_song_rating(id, Some(2)).unwrap().unwrap();
+        assert_eq!(rerated.metadata["liked_at"], "100");
+        assert_eq!(rerated.updated_at, song.updated_at);
+        assert!(db.set_song_rating(id, Some(0)).is_err());
+        assert!(db.set_song_rating(id, Some(6)).is_err());
+        assert!(db.set_song_rating("gone", Some(1)).unwrap().is_none());
     }
 
     #[test]
