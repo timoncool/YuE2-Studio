@@ -385,17 +385,32 @@ mod tests {
     /// Each code is translated into every language of the window: a code without a translation fails here.
     #[test]
     fn every_code_has_a_translation_in_every_language() {
-        let dictionary = include_str!("../../../app/i18n/songErrors.ts");
+        let dictionary = include_str!("../../../app/i18n/songErrors.ts").replace("\r\n", "\n");
+        let tables = ["EN", "RU", "ZH", "JA", "KO", "PT"].map(|locale| {
+            let header = format!("\nconst {locale}: ErrorTexts = {{");
+            let (_, table) = dictionary
+                .split_once(header.as_str())
+                .filter(|(_, table)| table.starts_with('\n'))
+                .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
+            let (body, _) = table
+                .split_once("\n};")
+                .filter(|(body, _)| body.lines().all(|line| line.is_empty() || line.starts_with(' ')))
+                .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
+            (locale, body)
+        });
         let mut missing = Vec::new();
         for error in one_of_each() {
             let Some(code) = error.code() else { continue };
-            let found = dictionary.matches(&format!("\n  {code}:")).count();
-            if found != 6 {
-                missing.push(format!("{code}: {found} of 6"));
+            let entry = format!("\n  {code}:");
+            for (locale, body) in &tables {
+                let found = body.matches(entry.as_str()).count();
+                if found != 1 {
+                    missing.push(format!("{locale} {code}: expected 1 entry, found {found}"));
+                }
             }
             for key in error.params().keys() {
-                let named = dictionary.matches(&format!("{{{key}}}")).count();
-                if named == 0 {
+                let marker = format!("{{{key}}}");
+                if !tables.iter().any(|(_, body)| body.contains(marker.as_str())) {
                     missing.push(format!("{code}: no translation uses {{{key}}}"));
                 }
             }
