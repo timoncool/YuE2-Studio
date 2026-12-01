@@ -165,7 +165,7 @@ describe('HeartRating', () => {
     expect(props.onUnlike).not.toHaveBeenCalled();
   });
 
-  it('closes the open menu on Escape, then lets Escape reach the dialog from the trigger', () => {
+  it('closes the menu on Escape and requires a fresh Escape press to close the dialog', () => {
     const dialogClose = vi.fn();
     act(() => root.render(
       <Dialog title="Compare" closeLabel="Close dialog" onClose={dialogClose}>
@@ -182,6 +182,9 @@ describe('HeartRating', () => {
     expect(document.activeElement).toBe(trigger);
     expect(dialogClose).not.toHaveBeenCalled();
 
+    expect(key(trigger, 'Escape', 'keydown', true).defaultPrevented).toBe(true);
+    expect(dialogClose).not.toHaveBeenCalled();
+    key(trigger, 'Escape', 'keyup');
     key(trigger, 'Escape');
     expect(dialogClose).toHaveBeenCalledTimes(1);
     expect(props.onLike).not.toHaveBeenCalled();

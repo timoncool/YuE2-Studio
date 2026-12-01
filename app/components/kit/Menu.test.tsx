@@ -77,6 +77,43 @@ describe('Menu', () => {
     expect(ancestorClick).not.toHaveBeenCalled();
   });
 
+  it('lets a toggle click close the menu after focus returns to the opener', () => {
+    function Example() {
+      const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
+      return (
+        <>
+          <button type="button" onClick={event => setTrigger(trigger ? null : event.currentTarget)}>Toggle menu</button>
+          {trigger && (
+            <Menu anchor={trigger} label="Actions" onClose={() => setTrigger(null)}>
+              <MenuItem>Action</MenuItem>
+            </Menu>
+          )}
+        </>
+      );
+    }
+    act(() => root.render(<Example />));
+    const trigger = host.querySelector('button')!;
+    act(() => trigger.click());
+    const menu = document.querySelector('[role="menu"]')!;
+    expect(menu.contains(document.activeElement)).toBe(true);
+
+    act(() => {
+      trigger.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true }));
+      trigger.focus();
+    });
+    expect(document.querySelector('[role="menu"]')).toBe(menu);
+
+    act(() => trigger.click());
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(trigger);
+
+    act(() => trigger.click());
+    act(() => trigger.focus());
+    act(() => outside.focus());
+    expect(document.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(outside);
+  });
+
   it('dismisses on Escape before the dialog and restores the trigger', () => {
     const dialogClose = vi.fn();
     function Example() {

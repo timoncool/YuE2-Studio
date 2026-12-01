@@ -17,10 +17,12 @@ export interface HeartRatingProps {
 
 const LEVELS = [1, 2, 3, 4, 5];
 
-function stopActivationPropagation(event: KeyboardEvent<HTMLButtonElement>) {
-  if (event.key !== 'Enter' && event.key !== ' ') return;
+function handleTriggerKey(event: KeyboardEvent<HTMLButtonElement>) {
+  const repeatedKeyDown = event.type === 'keydown' && event.repeat;
+  const repeatedEscape = repeatedKeyDown && event.key === 'Escape';
+  if (event.key !== 'Enter' && event.key !== ' ' && !repeatedEscape) return;
   event.stopPropagation();
-  if (event.type === 'keydown' && event.key === 'Enter' && event.repeat) event.preventDefault();
+  if (repeatedKeyDown && event.key !== ' ') event.preventDefault();
 }
 
 export function HeartRating({
@@ -59,14 +61,13 @@ export function HeartRating({
         className={`relative inline-flex items-center gap-1
           after:absolute after:top-1/2 after:left-1/2 after:h-full after:w-full
           after:min-h-[44px] after:min-w-[44px] after:-translate-x-1/2 after:-translate-y-1/2 ${className}`}
-        onPointerDown={event => { if (open) event.preventDefault(); }}
         onClick={event => {
           event.stopPropagation();
           if (!liked) onLike();
           else setAnchor(open ? null : event.currentTarget);
         }}
-        onKeyDown={stopActivationPropagation}
-        onKeyUp={stopActivationPropagation}
+        onKeyDown={handleTriggerKey}
+        onKeyUp={handleTriggerKey}
       >
         <Heart size={iconSize} fill={liked ? 'currentColor' : 'none'} aria-hidden="true" className="shrink-0" />
         <span aria-hidden="true" className="w-[1ch] shrink-0 text-xs text-zinc-500 dark:text-zinc-400">{level}</span>

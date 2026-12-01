@@ -130,11 +130,20 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     const onScroll = (event: Event) => {
       if (!event.composedPath().includes(menu)) close(menu.contains(document.activeElement));
     };
+    const onFocusOut = (event: FocusEvent) => {
+      const path = event.composedPath();
+      if (!path.includes(menu) && !(anchor && path.includes(anchor))) return;
+      const next = event.relatedTarget;
+      if (next instanceof Node && (menu.contains(next) || anchor?.contains(next))) return;
+      close(false);
+    };
 
     document.addEventListener('pointerdown', onPointerDown, true);
+    document.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('scroll', onScroll, true);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
+      document.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('scroll', onScroll, true);
     };
   }, [anchor, close, portal]);
@@ -190,7 +199,6 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       className="fixed z-200 w-52 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto overscroll-contain
         bg-zinc-900 rounded-xl shadow-2xl border border-white/10 py-1.5 animate-in fade-in duration-150
         data-[side=above]:slide-in-from-bottom-2 data-[side=below]:slide-in-from-top-2"
-      onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) close(false); }}
       onClick={event => event.stopPropagation()}
       onContextMenu={event => { event.preventDefault(); event.stopPropagation(); }}
       onKeyDown={onKeyDown}
