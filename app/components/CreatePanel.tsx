@@ -1051,6 +1051,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const scoreFile = useRef<HTMLInputElement | null>(null);
   const audioFile = useRef<HTMLInputElement | null>(null);
   const lyricsBox = useRef<HTMLTextAreaElement | null>(null);
+  const focusedLyricsBox = useRef<HTMLTextAreaElement | null>(null);
   const lyricsAltDigits = useRef<string | null>(null);
 
   const ready = !serviceDown && setup?.ready === true && setup.engine_ready === true && setup.selection_matches_engine !== false;
@@ -1618,10 +1619,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       // Windows decimal Alt codes use a legacy code page, not Unicode code points.
       event.preventDefault();
       const box = event.currentTarget;
-      const { value, selectionStart, selectionEnd, scrollTop } = box;
-      const caret = selectionStart + 1;
-      flushSync(() => setLyrics(`${value.slice(0, selectionStart)}\u0301${value.slice(selectionEnd)}`));
-      box.setSelectionRange(caret, caret);
+      const { scrollTop } = box;
+      // The native edit preserves undo history and fires input for the controlled textarea.
+      const inserted = flushSync(() => box.ownerDocument.execCommand('insertText', false, '\u0301'));
+      if (!inserted) throw new Error('Could not insert the lyrics stress mark.');
       box.scrollTop = scrollTop;
     },
     onBlur() { lyricsAltDigits.current = null; },
@@ -1630,7 +1631,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const insertTag = (tag: string) => {
     const box = lyricsBox.current;
     if (!box) return;
-    const { selectionStart: at, scrollTop } = box;
+    const { scrollTop } = box;
+    const at = focusedLyricsBox.current === box ? box.selectionStart : lyrics.length;
     const before = lyrics.slice(0, at);
     const after = lyrics.slice(at);
     const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';
@@ -3160,6 +3162,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               minRows={10}
               maxRows={22}
               onChange={event => setLyrics(event.target.value)}
+              onFocus={event => { focusedLyricsBox.current = event.currentTarget; }}
               inputRef={lyricsBox}
               {...lyricsAltCodeHandlers}
               placeholder={'[Verse 1]\n…\n\n[Chorus]\n…'}

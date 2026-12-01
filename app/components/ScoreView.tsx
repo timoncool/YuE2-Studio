@@ -50,7 +50,7 @@ export const ScoreView: React.FC<{ abc: string; className?: string; title?: stri
     const box = view.current?.parentElement;
     if (!box) return;
     const observer = new IntersectionObserver(([entry]) => {
-      visibleScrollBox.current = entry.isIntersecting && entry.intersectionRatio > 0 ? box : null;
+      visibleScrollBox.current = entry.isIntersecting ? box : null;
     });
     observer.observe(box);
     return () => {

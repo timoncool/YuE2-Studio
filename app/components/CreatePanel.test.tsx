@@ -221,24 +221,59 @@ it('follows the lyrics sections by default when the lyrics name them, and not wh
   expect(sent.at(-1)?.harmony?.follow_lyrics).toBeUndefined();
 });
 
-it('inserts the advertised keypad stress mark and retains it as lyrics are typed', async () => {
+it('inserts the keypad stress mark through native editing and syncs the undo input', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const box = host.querySelector<HTMLTextAreaElement>('textarea[aria-label="lyrics"]')!;
+  const original = 'варианты';
+  type(box, original);
+  const setValue = Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!;
+  const execCommand = vi.fn((_command: string, _showUI: boolean, text: string) => {
+    const { value, selectionStart, selectionEnd } = box;
+    setValue.call(box, `${value.slice(0, selectionStart)}${text}${value.slice(selectionEnd)}`);
+    const caret = selectionStart + text.length;
+    box.setSelectionRange(caret, caret);
+    box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertText', data: text }));
+    return true;
+  });
+  Object.defineProperty(document, 'execCommand', { configurable: true, value: execCommand });
+  try {
+    act(() => {
+      box.focus();
+      box.setSelectionRange(5, 6);
+      box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, bubbles: true }));
+      for (const digit of '0769') {
+        box.dispatchEvent(new KeyboardEvent('keydown', { key: digit, code: `Numpad${digit}`, altKey: true, bubbles: true }));
+      }
+      box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true, cancelable: true }));
+    });
+    expect(execCommand).toHaveBeenCalledExactlyOnceWith('insertText', false, '\u0301');
+    expect(box.value).toBe('вариа\u0301ты');
+    expect([box.selectionStart, box.selectionEnd]).toEqual([6, 6]);
+    expect(JSON.parse(localStorage.getItem('studio.createDraft')!).lyrics).toBe(box.value);
+
+    act(() => {
+      setValue.call(box, original);
+      box.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'historyUndo' }));
+    });
+    expect(JSON.parse(localStorage.getItem('studio.createDraft')!).lyrics).toBe(original);
+  } finally {
+    Reflect.deleteProperty(document, 'execCommand');
+  }
+});
+
+it('appends a quick tag to an untouched saved draft even if the default caret is at zero', async () => {
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'A saved verse' }));
   act(() => root.render(panel({})));
   await flush();
   const box = field('textarea[aria-label="lyrics"]')!;
-  type(box, 'вариа');
-  act(() => {
-    box.focus();
-    box.setSelectionRange(5, 5);
-    box.dispatchEvent(new KeyboardEvent('keydown', { key: 'Alt', code: 'AltLeft', altKey: true, bubbles: true }));
-    for (const digit of '0769') {
-      box.dispatchEvent(new KeyboardEvent('keydown', { key: digit, code: `Numpad${digit}`, altKey: true, bubbles: true }));
-    }
-    box.dispatchEvent(new KeyboardEvent('keyup', { key: 'Alt', code: 'AltLeft', bubbles: true, cancelable: true }));
-  });
-  expect(box.value).toBe('вариа\u0301');
-  expect(box.selectionStart).toBe(6);
-  type(box, `${box.value}нты`);
-  expect(JSON.parse(localStorage.getItem('studio.createDraft')!).lyrics).toBe('вариа\u0301нты');
+  box.setSelectionRange(0, 0);
+  expect(document.activeElement).not.toBe(box);
+
+  click(buttonNamed('[Intro]')!);
+  expect(box.value).toBe('A saved verse\n\n[Intro]\n');
+  expect(document.activeElement).toBe(box);
+  expect([box.selectionStart, box.selectionEnd]).toEqual([box.value.length, box.value.length]);
 });
 
 it('keeps the caret and scroll near quick tags inserted at the start of long lyrics', async () => {
@@ -265,14 +300,14 @@ it('keeps the caret and scroll near quick tags inserted at the start of long lyr
   expect([box.selectionStart, box.selectionEnd, box.scrollTop]).toEqual([19, 19, 0]);
 });
 
-it('follows a new score line only within the visible score scrollbox', async () => {
+it('follows a new score line in an edge-first intersecting score scrollbox, but not outside view', async () => {
   const { ScoreView } = await vi.importActual<typeof import('./ScoreView')>('./ScoreView');
   scoreSeconds = 0;
   const observe = vi.fn();
   let reportVisibility: (visible: boolean) => void;
   vi.stubGlobal('IntersectionObserver', class {
     constructor(report: (entries: Pick<IntersectionObserverEntry, 'intersectionRatio' | 'isIntersecting'>[]) => void) {
-      reportVisibility = visible => report([{ isIntersecting: visible, intersectionRatio: Number(visible) }]);
+      reportVisibility = visible => report([{ isIntersecting: visible, intersectionRatio: 0 }]);
     }
     observe = observe;
     disconnect() {}
