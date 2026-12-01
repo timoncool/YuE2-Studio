@@ -1613,6 +1613,12 @@ function AppContent() {
     switch (view) {
       case 'tools':
         return <StudioToolsPanel initialSongId={recogniseReturn?.songId ?? stemsSongId} initialTool={recogniseReturn ? 'recognise' : toolsTool}
+          onRecogniseSongChange={songId => {
+            const path = window.location.pathname;
+            if (path !== '/tools' && path !== '/tools/recognise') return;
+            window.history.replaceState({ ...window.history.state, recogniseSongId: songId }, '', '/tools/recognise');
+            setRecogniseReturn({ songId, used: true });
+          }}
           onGenerateEffect={generations.generate} generationBusy={generations.queueBusy} />;
 
       case 'adapters':

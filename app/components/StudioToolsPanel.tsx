@@ -93,10 +93,11 @@ const rememberedTool = (): ToolId => {
   }
 };
 
-export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect, generationBusy }: {
+export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongChange, onGenerateEffect, generationBusy }: {
   initialSongId?: string | null;
   /** The tool a menu or the address asked for; without one the list comes first on a phone. */
   initialTool?: ToolId | null;
+  onRecogniseSongChange?: (songId: string) => void;
   onGenerateEffect?: (request: YueRequest) => void;
   generationBusy?: boolean;
 } = {}): React.ReactElement {
@@ -355,7 +356,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onGenerateEffect,
         <div className="min-w-0 flex-1 basis-64">
           <SoundSource place="tools-track" label={page.track} hint={page.trackHint}
             value={trackPick?.songId === songId ? trackPick : songId ? { songId, title: chosen?.title ?? '', origin: 'library' } : null}
-            onChange={pick => { setTrackPick(pick); setSongId(pick?.songId ?? ''); if (pick && pick.origin !== 'library') void loadSongs(); }}
+            onChange={pick => {
+              setTrackPick(pick);
+              setSongId(pick?.songId ?? '');
+              if (pick) {
+                if (tool === 'recognise') onRecogniseSongChange?.(pick.songId);
+                if (pick.origin !== 'library') void loadSongs();
+              }
+            }}
             titleFor={() => `${soundSourceStrings[language].recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`} />
         </div>
         {facts && <span className="text-xs text-zinc-600 dark:text-zinc-300">{facts}</span>}
