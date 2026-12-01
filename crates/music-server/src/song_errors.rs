@@ -382,22 +382,36 @@ mod tests {
         all
     }
 
+    fn translation_table_body<'a>(dictionary: &'a str, locale: &str) -> &'a str {
+        let header = format!("\nconst {locale}: ErrorTexts = {{");
+        let (_, table) = dictionary
+            .split_once(header.as_str())
+            .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
+        let (body, _) = table
+            .split_once("\n};")
+            .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
+        let body = body.trim_start_matches(|character| character != '\n');
+        assert!(
+            body.lines().all(|line| line.is_empty() || line.starts_with(' ')),
+            "missing closing delimiter for {locale} translation table"
+        );
+        body
+    }
+
+    #[test]
+    fn translation_table_bodies_ignore_declaration_line_suffixes() {
+        for suffix in ["", " \t", " // {not_a_parameter}", " /* {not_a_parameter} */"] {
+            let dictionary = format!("\nconst EN: ErrorTexts = {{{suffix}\n  lost: 'Lost',\n}};");
+            assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
+        }
+    }
+
     /// Each code is translated into every language of the window: a code without a translation fails here.
     #[test]
     fn every_code_has_a_translation_in_every_language() {
         let dictionary = include_str!("../../../app/i18n/songErrors.ts").replace("\r\n", "\n");
-        let tables = ["EN", "RU", "ZH", "JA", "KO", "PT"].map(|locale| {
-            let header = format!("\nconst {locale}: ErrorTexts = {{");
-            let (_, table) = dictionary
-                .split_once(header.as_str())
-                .filter(|(_, table)| table.starts_with('\n'))
-                .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
-            let (body, _) = table
-                .split_once("\n};")
-                .filter(|(body, _)| body.lines().all(|line| line.is_empty() || line.starts_with(' ')))
-                .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
-            (locale, body)
-        });
+        let tables = ["EN", "RU", "ZH", "JA", "KO", "PT"]
+            .map(|locale| (locale, translation_table_body(&dictionary, locale)));
         let mut missing = Vec::new();
         for error in one_of_each() {
             let Some(code) = error.code() else { continue };
