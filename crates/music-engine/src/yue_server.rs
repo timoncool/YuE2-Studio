@@ -274,6 +274,23 @@ impl ComputeBackend {
     }
 }
 
+pub enum ChildGpu<'a> {
+    Cuda(&'a str),
+    Vulkan(&'a str),
+}
+
+pub fn apply_child_gpu(command: &mut Command, gpu: ChildGpu<'_>) {
+    match gpu {
+        ChildGpu::Cuda(uuid) => {
+            command.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+            command.env("CUDA_VISIBLE_DEVICES", uuid);
+        }
+        ChildGpu::Vulkan(device) => {
+            command.args(["--device", device]);
+        }
+    }
+}
+
 /// Launch flags of `yue-server`, as its usage text documents them. They are
 /// read once at startup, so changing one restarts the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
@@ -493,6 +510,18 @@ impl YueServerLaunchConfig {
     }
 
     pub fn arguments(&self) -> Vec<std::ffi::OsString> {
+        let mut arguments = self.arguments_without_device();
+        if let Some(device) = self.selected_device() {
+            arguments.extend(["--device".into(), device.into()]);
+        }
+        arguments
+    }
+
+    fn selected_device(&self) -> Option<&str> {
+        self.options.device.as_deref().or_else(|| self.options.backend.ggml_device())
+    }
+
+    fn arguments_without_device(&self) -> Vec<std::ffi::OsString> {
         let mut arguments: Vec<std::ffi::OsString> = vec![
             "--model".into(),
             strip_verbatim(&self.models.backbone).into(),
@@ -515,10 +544,20 @@ impl YueServerLaunchConfig {
         }
         arguments.extend(["--host".into(), self.host.clone().into(), "--port".into(), self.port.to_string().into()]);
         arguments.extend(self.options.arguments().into_iter().map(Into::into));
-        if let Some(device) = self.options.device.as_deref().or_else(|| self.options.backend.ggml_device()) {
-            arguments.extend(["--device".into(), device.into()]);
-        }
         arguments
+    }
+
+    fn apply_launch_device(&self, command: &mut Command) {
+        if let Some(device) = self.selected_device() {
+            if self.options.backend == ComputeBackend::Vulkan {
+                apply_child_gpu(command, ChildGpu::Vulkan(device));
+            } else {
+                command.args(["--device", device]);
+            }
+        }
+        if let Some(uuid) = &self.options.cuda_visible_device {
+            apply_child_gpu(command, ChildGpu::Cuda(uuid));
+        }
     }
 }
 
@@ -559,11 +598,8 @@ impl YueServerSupervisor {
         if let Some(path) = music_core::process::own_libraries_first(&self.config.executable) {
             command.env("LD_LIBRARY_PATH", path);
         }
-        command.args(self.config.arguments());
-        if let Some(device) = &self.config.options.cuda_visible_device {
-            command.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
-            command.env("CUDA_VISIBLE_DEVICES", device);
-        }
+        command.args(self.config.arguments_without_device());
+        self.config.apply_launch_device(&mut command);
         match self.config.cuda_backend()? {
             Some(backend) => {
                 command.env("YUE_CUDA_BACKEND", backend);
@@ -1107,8 +1143,8 @@ mod tests {
     }
 
     #[test]
-    fn selected_device_is_separate_after_extra_args_ending_in_a_backslash() {
-        let config = YueServerLaunchConfig {
+    fn gpu_launch_uses_vulkan_argument_or_cuda_environment_for_each_start() {
+        let mut config = YueServerLaunchConfig {
             executable: EXECUTABLE.into(),
             models: YueModelFiles { backbone: "b.gguf".into(), vae: "v.gguf".into(), vae_decoder: None, transcriber: None, adapters: None, companion: "c.safetensors".into() },
             host: DEFAULT_HOST.into(),
@@ -1121,6 +1157,21 @@ mod tests {
             },
         };
         assert!(config.arguments().ends_with(&["--example".into(), "value".into(), "--device".into(), "Vulkan2".into()]));
+        let mut command = Command::new(EXECUTABLE);
+        config.apply_launch_device(&mut command);
+        assert_eq!(command.get_args().collect::<Vec<_>>(), ["--device", "Vulkan2"].map(std::ffi::OsStr::new));
+        assert_eq!(command.get_envs().count(), 0);
+
+        config.options.backend = ComputeBackend::Cuda;
+        config.options.device = None;
+        for uuid in ["GPU-00000000-0000-0000-0000-000000000001", "GPU-00000000-0000-0000-0000-000000000002"] {
+            config.options.cuda_visible_device = Some(uuid.into());
+            let mut command = Command::new(EXECUTABLE);
+            config.apply_launch_device(&mut command);
+            assert_eq!(command.get_args().collect::<Vec<_>>(), ["--device", "CUDA0"].map(std::ffi::OsStr::new));
+            assert!(command.get_envs().any(|(key, value)| key == "CUDA_VISIBLE_DEVICES" && value == Some(std::ffi::OsStr::new(uuid))));
+            assert!(command.get_envs().any(|(key, value)| key == "CUDA_DEVICE_ORDER" && value == Some(std::ffi::OsStr::new("PCI_BUS_ID"))));
+        }
     }
 
     #[test]

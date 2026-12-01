@@ -75,7 +75,7 @@ it.each(['vulkan', 'cuda'])('displays a resolved Vulkan identity from %s and pre
     const radeon = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('Radeon'))!;
     act(() => radeon.click());
     expect(picker.value).toContain('Radeon');
-    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
     await act(async () => save.click());
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ gpu: 'vulkan:1002:Radeon' }));
   } finally {
@@ -104,14 +104,9 @@ it.each(['vulkan', 'cuda'])('preserves a saved NVIDIA card when switching from %
     await act(async () => root.render(<EngineSettings />));
     const auto = [...host.querySelectorAll('button')].find(button => button.textContent === 'computeBackend_auto')!;
     act(() => auto.click());
-    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
     await act(async () => save.click());
-    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'auto' }));
-    if (backend === 'vulkan') {
-      expect(put.mock.calls[0][0]).not.toHaveProperty('gpu');
-    } else {
-      expect(put.mock.calls[0][0]).toHaveProperty('gpu', nvidia);
-    }
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'auto', gpu: nvidia }));
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();
@@ -140,7 +135,7 @@ it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan disc
     const actionLabel = action === 'clear' ? 'clear' : `computeBackend_${action}`;
     const clear = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === actionLabel)!;
     act(() => clear.click());
-    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
     await act(async () => save.click());
     expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: action === 'clear' ? 'vulkan' : action, gpu: null }));
   } finally {
@@ -149,31 +144,51 @@ it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan disc
   }
 });
 
-it.each([false, true])('reports a studio GPU restart separately from a running engine (studio switched: %s)', async studioSwitched => {
+it('shows the running GPU, asks to reselect an ambiguous GPU, and saves the new card for the next start', async () => {
   const first = 'GPU-00000000-0000-0000-0000-000000000001';
   const second = 'GPU-00000000-0000-0000-0000-000000000002';
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  vi.stubGlobal('fetch', async (url: string) => {
+  let gpu: string | null = null;
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      gpu = JSON.parse(String(init.body)).gpu;
+      return Response.json({ options: { backend: 'cuda', gpu } });
+    }
     if (url === '/engine/options') return Response.json({
-      options: { backend: 'cuda', gpu: second },
+      options: { backend: 'cuda', gpu },
       platform: 'windows',
-      studio_cuda_uuid: studioSwitched ? second : first,
+      gpu_reselect: gpu === null,
+      running_gpu_name: 'First NVIDIA card',
     });
     if (url === '/v1/system/gpus?backend=cuda') return Response.json({
-      cards: [{ index: 1, uuid: second, name: 'NVIDIA card', memory_gb: 16 }],
-      chosen_uuid: second,
-      running_uuid: second,
+      cards: [
+        { index: 0, uuid: first, name: 'First NVIDIA card', memory_gb: 16 },
+        { index: 1, uuid: second, name: 'Second NVIDIA card', memory_gb: 8 },
+      ],
+      chosen_uuid: gpu,
     });
     return Response.json({});
   });
+  vi.stubGlobal('fetch', fetch);
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   try {
     await act(async () => root.render(<EngineSettings />));
-    expect(host.textContent).toContain(studioSwitched ? 'gpuChoiceHint' : 'gpuChoiceRestart');
-    expect(host.textContent).not.toContain(studioSwitched ? 'gpuChoiceRestart' : 'gpuChoiceHint');
+    expect(host.textContent).toContain('Choose your graphics card again');
+    act(() => host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!.click());
+    const option = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('Second NVIDIA card'))!;
+    act(() => option.click());
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
+    await act(async () => save.click());
+    expect(gpu).toBe(second);
+    expect(host.textContent).toContain('Running on: First NVIDIA card');
+    expect(host.textContent).toContain('The new card applies from the next start');
+    expect(host.textContent).not.toContain('Choose your graphics card again');
+    expect(fetch.mock.calls.some(([url]) => url === '/engine/restart')).toBe(false);
   } finally {
     await act(async () => root.unmount());
+    host.remove();
     vi.unstubAllGlobals();
   }
 });

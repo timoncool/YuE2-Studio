@@ -205,6 +205,10 @@ pub fn hear_batch(
     }
     if !hearing.on_card {
         command.env("CUDA_VISIBLE_DEVICES", "-1");
+    } else if !cfg!(target_os = "macos") {
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        apply_child_gpu(&mut command, ChildGpu::Cuda(&plan.require_cuda()?.uuid));
     }
     quiet(&mut command);
     let started_as = format!("{command:?}");

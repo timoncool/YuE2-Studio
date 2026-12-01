@@ -86,8 +86,8 @@ interface EngineOptions {
   flash_attention: FlashAttention;
   kv_cache: KvCache;
   clamp_fp16: boolean;
-  /** Stable GPU identity, or an index from older settings. */
-  gpu?: string | number | null;
+  /** Stable GPU identity; null selects Auto. */
+  gpu?: string | null;
   /** Any other launch flag, as one line. It reaches the engine after the flags above. */
   extra_args: string;
   /** A hand-built engine (yue2.cpp) to run instead of the bundled one; null: the bundled engine. */
@@ -113,9 +113,17 @@ const DEFAULTS: EngineOptions = {
 interface GpuInventory {
   cards: { index: number; uuid: string; name: string; memory_gb: number }[] | null;
   chosen_uuid?: string | null;
-  running: number | null;
-  running_uuid?: string | null;
+  chosen_missing?: string | null;
 }
+
+const gpuText = {
+  en: { next: 'The new card applies from the next start', reselect: 'Choose your graphics card again', running: 'Running on', save: 'Save' },
+  ru: { next: 'Новая карта — со следующего запуска', reselect: 'Выберите карту заново', running: 'Работает на карте', save: 'Сохранить' },
+  zh: { next: '新显卡将在下次启动时启用', reselect: '请重新选择显卡', running: '运行设备', save: '保存' },
+  ja: { next: '新しい GPU は次回の起動から適用されます', reselect: 'GPU を選び直してください', running: '使用中の GPU', save: '保存' },
+  ko: { next: '새 그래픽 카드는 다음 시작부터 적용됩니다', reselect: '그래픽 카드를 다시 선택하세요', running: '사용 중인 GPU', save: '저장' },
+  pt: { next: 'A nova placa será usada na próxima inicialização', reselect: 'Escolha a placa de vídeo novamente', running: 'Em execução na placa', save: 'Salvar' },
+};
 
 type NumberKey = 'max_batch' | 'max_seq' | 'vae_core' | 'vae_halo' | 'chunk_overlap_seconds';
 
@@ -143,7 +151,8 @@ export const EngineSettings: React.FC = () => {
   const engineFileDetails = useRef<HTMLDetailsElement>(null);
   const engineFileInitialized = useRef(false);
   const [hostPlatform, setHostPlatform] = useState<string>();
-  const [studioCudaGpu, setStudioCudaGpu] = useState<string | null>(null);
+  const [gpuReselect, setGpuReselect] = useState(false);
+  const [runningGpu, setRunningGpu] = useState<string | null>(null);
   const macHost = hostPlatform === 'macos';
   // Which engine executable a start takes and which one is running, so the
   // page answers "did my change apply?" without opening the engine log.
@@ -186,9 +195,10 @@ export const EngineSettings: React.FC = () => {
     try {
       const response = await fetch('/engine/options');
       if (!response.ok) throw new Error(`Engine options are unavailable (${response.status})`);
-      const body: { options: EngineOptions; platform?: string; studio_cuda_uuid?: string | null; in_effect?: InEffect | null; audio_cpp_keep_loaded?: KeepState | null; saved_max_seq?: number; kv_q8_off_reason?: KvQ8Off; kv_cache_now?: KvCacheNow | null; executable?: string | null; executable_source?: string; running_executable?: string | null; engine_starting?: boolean } = await response.json();
+      const body: { options: EngineOptions; platform?: string; gpu_reselect?: boolean; running_gpu_name?: string | null; in_effect?: InEffect | null; audio_cpp_keep_loaded?: KeepState | null; saved_max_seq?: number; kv_q8_off_reason?: KvQ8Off; kv_cache_now?: KvCacheNow | null; executable?: string | null; executable_source?: string; running_executable?: string | null; engine_starting?: boolean } = await response.json();
       setHostPlatform(body.platform);
-      setStudioCudaGpu(body.studio_cuda_uuid ?? null);
+      setGpuReselect(body.gpu_reselect === true);
+      setRunningGpu(body.running_gpu_name ?? null);
       setInEffect(body.in_effect ?? null);
       setAudioCppKeep(body.audio_cpp_keep_loaded ?? null);
       setServerKvQ8Off(body.kv_q8_off_reason ?? null);
@@ -237,6 +247,8 @@ export const EngineSettings: React.FC = () => {
     }
   };
   const dirty = JSON.stringify(options) !== JSON.stringify(saved);
+  const gpuChanged = options.backend !== saved.backend || options.gpu !== saved.gpu;
+  const gpuOnly = gpuChanged && JSON.stringify({ ...options, backend: saved.backend, gpu: saved.gpu }) === JSON.stringify(saved);
   const backends: ComputeBackend[] = macHost ? ['auto', 'cpu'] : ['auto', 'cuda', 'hip', 'vulkan', 'cpu'];
 
   // The cache stepped down after the card ran out of memory goes back to the model's full context.
@@ -257,24 +269,26 @@ export const EngineSettings: React.FC = () => {
     }
   };
 
-  const save = async () => {
+  const save = async (restartAfterSaving = false) => {
     setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const retainNvidia = options.backend === 'auto' && saved.backend === 'vulkan' && options.gpu === saved.gpu
-        && typeof saved.gpu === 'string' && saved.gpu.startsWith('GPU-');
       const response = await fetch('/engine/options', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...options, gpu: retainNvidia ? undefined : options.gpu }),
+        body: JSON.stringify(options),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || `Saving the engine options failed (${response.status})`);
       setSaved({ ...DEFAULTS, ...body.options });
-      setNotice(body.engine_restarted
+      setNotice(gpuChanged ? gpuText[language].next : body.engine_restarted
         ? t('engineOptionsSavedRestarted')
         : t('engineOptionsSavedLater'));
+      if (restartAfterSaving && gpuOnly) {
+        await restart();
+        return;
+      }
       // The restart, or the lack of one, changed which engine is running.
       void load();
     } catch (reason) {
@@ -332,7 +346,6 @@ export const EngineSettings: React.FC = () => {
     return () => { current = false; };
   }, [backend, gpuBackend, macHost, runtime, saved.backend, saved.gpu]);
   const cards = inventory?.backend === backend ? inventory.data : null;
-  const runningCard = cards?.running_uuid ?? cards?.cards?.find(card => card.index === cards.running)?.uuid ?? null;
   const unchangedGpu = backend === saved.backend && options.gpu === saved.gpu;
   const resolvedGpu = unchangedGpu && inventory?.savedBackend === saved.backend && inventory.savedGpu === saved.gpu ? cards?.chosen_uuid : null;
   const gpu = options.gpu == null ? null : String(options.gpu);
@@ -341,11 +354,6 @@ export const EngineSettings: React.FC = () => {
   const chosenCard = resolvedGpu ?? previewGpu ?? gpu;
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
-  const requestedCudaGpu = gpuBackend === 'vulkan' ? gpu : gpuBackend === 'cuda' ? chosenCard : null;
-  const requestedStudioGpu = requestedCudaGpu?.startsWith('GPU-') ? requestedCudaGpu.toLowerCase() : null;
-  const studioGpuRestartNeeded = requestedStudioGpu !== (studioCudaGpu?.toLowerCase() ?? null);
-  const studioGpuApplied = gpuBackend === 'cuda' && requestedStudioGpu !== null
-    && requestedStudioGpu === runningCard?.toLowerCase() && !studioGpuRestartNeeded;
 
   const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number) => (
     <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -436,17 +444,14 @@ export const EngineSettings: React.FC = () => {
           />
           {cardMissing ? (
             <div className="mt-2">
-              <Notice variant="plain" role={null} text={t('gpuChoiceGone').replace('{index}', String(chosenCard))} />
+              <Notice variant="plain" role={null} text={cards?.chosen_missing || t('gpuChoiceGone').replace('{index}', String(chosenCard))} />
               <SecondaryButton className="mt-2" onClick={() => setOptions(current => ({ ...current, gpu: null }))}>{t('clear')}</SecondaryButton>
             </div>
           ) : null}
         </div>
       )}
-      {!macHost && engineOptionsSettled && !cardMissing && (studioGpuRestartNeeded || studioGpuApplied) && (
-        <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-          {studioGpuRestartNeeded ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
-        </p>
-      )}
+      {gpuReselect && <Notice variant="plain" role={null} text={gpuText[language].reselect} />}
+      {runningGpu && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{gpuText[language].running}: {runningGpu}</p>}
 
       <details ref={engineFileDetails} hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
         <summary onClick={() => { engineFileInitialized.current = true; }} className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
@@ -609,13 +614,13 @@ export const EngineSettings: React.FC = () => {
           disabled={!dirty || busy}
           className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
         >
-          {busy ? <Loader2 size={14} className="animate-spin" /> : null} {t('saveAndRestartEngine')}
+          {busy ? <Loader2 size={14} className="animate-spin" /> : null} {gpuOnly ? gpuText[language].save : t('saveAndRestartEngine')}
         </button>
         <button
           type="button"
           // A restart applies what is saved, so anything typed and not saved
           // is saved first: the button does what the page shows.
-          onClick={() => void (dirty ? save() : restart())}
+          onClick={() => void (dirty ? save(true) : restart())}
           disabled={busy}
           className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
         >

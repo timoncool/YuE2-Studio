@@ -674,6 +674,18 @@ impl AssistantRuntime {
         let port = free_port()?;
         music_core::process::runtime_beside(&binary);
         let mut command = Command::new(&binary);
+        if !cfg!(target_os = "macos") && binary.parent().and_then(Path::file_name).is_none_or(|folder| folder != "cpu") {
+            use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            if binary.parent().and_then(Path::file_name).is_some_and(|folder| folder == "vulkan") || plan.uses_vulkan() {
+                let card = plan.resolved_vulkan_gpu.context("The selected GPU has no Vulkan device for llama-server")?;
+                apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+            } else if let Some(card) = plan.resolved_cuda_gpu {
+                apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
+            } else {
+                command.args(["--device", "none"]);
+            }
+        }
         if let Some(path) = music_core::process::own_libraries_first(&binary) {
             command.env("LD_LIBRARY_PATH", path);
         }

@@ -305,6 +305,8 @@ impl Runtime {
         std::fs::create_dir(&output)?;
         let stderr = stage.join("rvc-convert.log");
         let mut command = std::process::Command::new(&self.exe);
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        music_engine::yue_server::apply_child_gpu(&mut command, music_engine::yue_server::ChildGpu::Cuda(&plan.require_cuda()?.uuid));
         command
             .arg("convert")
             .arg(vocal)

@@ -43,12 +43,13 @@ pub fn availability(data_root: &Path, metal: bool) -> Result<(), String> {
 pub fn status(data_root: &Path, metal: bool) -> Result<bool, String> {
     let (runtime, _, backend) =
         runtime_paths(data_root, metal).map_err(|error| error.to_string())?;
+    let device = device(backend, crate::cached_engine_gpu).map_err(|error| error.to_string())?;
     let Ok(mut slot) = WORKER.try_lock() else {
         return Ok(false);
     };
     let Some(worker) = slot
         .as_mut()
-        .filter(|worker| worker.runtime == runtime && worker.device == device(backend))
+        .filter(|worker| worker.runtime == runtime && worker.device == device)
     else {
         return Ok(false);
     };
@@ -158,11 +159,12 @@ fn runtime_paths(data_root: &Path, metal: bool) -> Result<(PathBuf, PathBuf, Run
     ))
 }
 
-fn device(backend: RuntimeBackend) -> Option<std::ffi::OsString> {
+fn device(backend: RuntimeBackend, plan: impl FnOnce() -> Result<crate::EngineOptions, String>) -> Result<Option<String>> {
     if backend == RuntimeBackend::TensorRtRtx {
-        return std::env::var_os("CUDA_VISIBLE_DEVICES");
+        let plan = plan().map_err(anyhow::Error::msg)?;
+        return Ok(Some(plan.require_cuda()?.uuid.clone()));
     }
-    None
+    Ok(None)
 }
 
 fn ensure_worker<'a>(
@@ -171,20 +173,32 @@ fn ensure_worker<'a>(
     cache: &Path,
     backend: RuntimeBackend,
 ) -> Result<&'a mut Worker> {
+    let device = device(backend, crate::cached_engine_gpu)?;
     if let Some(worker) = slot
         && (worker.runtime != runtime
             || !worker.device_available
-            || worker.device != device(backend)
+            || worker.device != device
             || worker.child.try_wait()?.is_some())
     {
         *slot = None;
     }
     if slot.is_none() {
-        *slot = Some(Worker::start(runtime, cache, backend)?);
+        *slot = Some(Worker::start(runtime, cache, backend, device)?);
     }
     let worker = slot.as_mut().context("Native RVC worker failed to start")?;
     anyhow::ensure!(worker.device_available, METAL_DEVICE_UNAVAILABLE);
     Ok(worker)
+}
+
+#[test]
+fn rvc_gpu_worker_reads_the_selected_uuid_for_each_new_launch() {
+    for uuid in ["GPU-00000000-0000-0000-0000-000000000001", "GPU-00000000-0000-0000-0000-000000000002"] {
+        let card = crate::hardware::NvidiaCard { index: 1, uuid: uuid.into(), name: "NVIDIA".into(), memory_gb: 8.0 };
+        let gpu = crate::CudaLaunchGpu::resolve(&card, |_, _| Ok(format!("{uuid}, 8.6, 581.29, 8192, 6144"))).unwrap();
+        let selected = device(RuntimeBackend::TensorRtRtx, || Ok(crate::EngineOptions { resolved_cuda_gpu: Some(gpu), ..Default::default() })).unwrap();
+        assert_eq!(selected.as_deref(), Some(uuid));
+    }
+    assert_eq!(device(RuntimeBackend::MetalProjections, || panic!("Metal has no CUDA ordinal")).unwrap(), None);
 }
 
 #[derive(Deserialize)]
@@ -203,7 +217,7 @@ struct Reply {
 
 struct Worker {
     runtime: PathBuf,
-    device: Option<std::ffi::OsString>,
+    device: Option<String>,
     device_available: bool,
     child: Child,
     input: ChildStdin,
@@ -211,7 +225,7 @@ struct Worker {
 }
 
 impl Worker {
-    fn start(runtime: PathBuf, cache: &Path, backend: RuntimeBackend) -> Result<Self> {
+    fn start(runtime: PathBuf, cache: &Path, backend: RuntimeBackend, device: Option<String>) -> Result<Self> {
         #[cfg(windows)]
         let launch_dir = windows_launch_dir(&runtime)?;
         #[cfg(not(windows))]
@@ -232,7 +246,9 @@ impl Worker {
             .stdin(Stdio::piped())
             .stdout(Stdio::piped())
             .stderr(Stdio::inherit());
-        if backend == RuntimeBackend::TensorRtRtx {
+        if let Some(uuid) = &device {
+            use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+            apply_child_gpu(&mut command, ChildGpu::Cuda(uuid));
             command
                 .env("NVIDIA_TF32_OVERRIDE", "0")
                 .env("VOCAL_TRT_PLAN_CACHE_DIR", cache.join("plans"));
@@ -272,7 +288,7 @@ impl Worker {
             input,
             output,
             runtime,
-            device: device(backend),
+            device,
             device_available: true,
         };
         std::thread::Builder::new()

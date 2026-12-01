@@ -26,22 +26,21 @@ pub fn muscriptor_id(size: &str) -> String {
 const READY_WITHIN: Duration = Duration::from_secs(60);
 const LAUNCH_HISTORY: usize = 4;
 
-/// The packaged audio.cpp CUDA modules target the same architectures as YuE2's native modules.
-/// Auto uses the processor on NVIDIA when no packaged CUDA image fits. An explicit GPU
-/// request can use the Vulkan package on a card with a newer, unsupported architecture.
 pub fn build_for(choice: &str) -> Result<Build> {
     if let Some(mac) = Build::for_this_mac() {
         return Ok(mac);
     }
-    let hardware = crate::hardware::hardware();
-    let card = match hardware.cuda {
+    if choice == "cpu" {
+        return Ok(Build::Cpu);
+    }
+    let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+    let card = match plan.cuda_build() {
         Some(crate::hardware::CudaBuild::Cuda13) => Some(Build::Cuda13),
         Some(crate::hardware::CudaBuild::Cuda12) => Some(Build::Cuda12),
-        None if hardware.gpu_name.is_some() && (!hardware.nvidia || (choice == "gpu" && hardware.card_cuda.is_some())) => Some(Build::Vulkan),
+        None if plan.uses_vulkan() => Some(Build::Vulkan),
         None => None,
     };
     match choice {
-        "cpu" => Ok(Build::Cpu),
         "gpu" | "cuda" => card.ok_or_else(|| anyhow!("the selected GPU runtime is unavailable for this card and driver; choose Auto or the processor")),
         _ => Ok(card.unwrap_or(Build::Cpu)),
     }
@@ -228,7 +227,7 @@ pub struct Acpp {
     logs: PathBuf,
     /// cuBLAS 13 of the music engine, which the CUDA 13 build imports.
     cuda13_libraries: OnceLock<PathBuf>,
-    music: std::sync::Mutex<Option<(Server, File)>>,
+    music: std::sync::Mutex<Option<(Server, File, Option<String>)>>,
     tool_launches: std::sync::Mutex<Vec<(Weak<Server>, File)>>,
     music_keep: std::sync::Mutex<Option<super::KeepDecision>>,
     music_evict: AtomicBool,
@@ -377,7 +376,8 @@ impl Acpp {
     /// models are these, else a new one in its place. An error, before the program starts, when the program or its
     /// CUDA libraries are missing or `id` is not on disk.
     fn server(&self, build: Build, id: &str, running: Option<Arc<Server>>) -> Result<Arc<Server>> {
-        let config = self.config(build, self.models_on_disk())?;
+        let mut config = self.config(build, self.models_on_disk())?;
+        let cuda_uuid = configure_acpp_gpu(build, &mut config)?;
         if !config.models.iter().any(|entry| entry.id == id) {
             bail!("{id} is not on disk; download it in Settings - Models");
         }
@@ -386,7 +386,7 @@ impl Acpp {
         if let Some(server) = running.filter(|server| matches_launch(&config, server.config()) && server.alive()) {
             return Ok(server);
         }
-        let prepare = self.prepare(build, &config)?;
+        let prepare = self.prepare(build, &config, cuda_uuid)?;
         let mut launches = self.tool_launches.lock().unwrap_or_else(|error| error.into_inner());
         launches.retain(|(server, _)| server.strong_count() > 0);
         let (config, log_lock) = new_launch(config)?;
@@ -410,7 +410,7 @@ impl Acpp {
         Ok(())
     }
 
-    fn prepare(&self, build: Build, config: &ServerConfig) -> Result<impl Fn(&mut std::process::Command) + use<>> {
+    fn prepare(&self, build: Build, config: &ServerConfig, cuda_uuid: Option<String>) -> Result<impl Fn(&mut std::process::Command) + use<>> {
         let path = if cfg!(windows) {
             // Keep the server's own DLLs ahead of any runtime directories inherited from the studio.
             let exe_dir = config.exe.parent().context("the audio.cpp server has no executable directory")?;
@@ -458,6 +458,10 @@ impl Acpp {
             None
         };
         Ok(move |command: &mut std::process::Command| {
+            if let Some(uuid) = &cuda_uuid {
+                use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+                apply_child_gpu(command, ChildGpu::Cuda(uuid));
+            }
             if let Some(path) = &path {
                 command.env("PATH", path);
             }
@@ -479,16 +483,17 @@ impl Acpp {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
         let id = model.id.clone();
         let mut config = self.config(build, vec![model])?;
+        let cuda_uuid = configure_acpp_gpu(build, &mut config)?;
         config.data_dir.push("music");
         self.check_runtime(build, &config)?;
-        if music.as_ref().is_none_or(|(server, _)| !matches_launch(&config, server.config()) || !server.alive()) {
+        if music.as_ref().is_none_or(|(server, _, _)| !matches_launch(&config, server.config()) || !server.alive()) {
             drop(music.take());
-            let prepare = self.prepare(build, &config)?;
+            let prepare = self.prepare(build, &config, cuda_uuid.clone())?;
             let (config, log_lock) = new_launch(config)?;
             let server = Server::start(&config, READY_WITHIN, &prepare).map_err(|error| anyhow!("{}", describe(&error)))?;
-            *music = Some((server, log_lock));
+            *music = Some((server, log_lock, cuda_uuid));
         }
-        let (server, _) = music.as_ref().expect("The music server has started.");
+        let (server, _, cuda_uuid) = music.as_ref().expect("The music server has started.");
         let reply = if stop.load(Ordering::SeqCst) { Err(AcppError::Cancelled) } else {
             on_synthesis();
             server.run_task(&id, body, stop)
@@ -500,10 +505,17 @@ impl Acpp {
             bail!("stopped");
         }
         let card = on_card(build);
-        let free_gib = (matches!(build, Build::Cuda12 | Build::Cuda13) && keep_weights && reply.is_ok()).then(|| {
-            crate::resources::nvidia_gpus()
-                .and_then(|gpus| gpus.first().map(|gpu| gpu.vram_total_mb.saturating_sub(gpu.vram_used_mb) as f64 / 1024.0))
-        }).flatten();
+        let free_gib = if keep_weights && reply.is_ok() {
+            cuda_uuid.as_deref().and_then(|uuid| match crate::query_nvidia_gpu(Some(uuid), "memory.free") {
+                Ok(free) => free.trim().parse::<u64>().ok().map(|mib| mib as f64 / 1024.0),
+                Err(error) => {
+                    music_engine::yue_server::note_in_log(&error);
+                    None
+                }
+            })
+        } else {
+            None
+        };
         let mut decision = music_keep_decision(keep_weights && reply.is_ok(), card, free_gib);
         if card && self.music_evict.load(Ordering::SeqCst) {
             decision.keep = false;
@@ -528,7 +540,7 @@ impl Acpp {
     pub(super) fn evict_idle_card_music(&self) {
         self.music_evict.store(true, Ordering::SeqCst);
         if let Ok(mut music) = self.music.try_lock()
-            && music.as_ref().is_some_and(|(server, _)| server.config().backend != Build::Cpu.backend())
+            && music.as_ref().is_some_and(|(server, _, _)| server.config().backend != Build::Cpu.backend())
             && self.music_keep().is_some_and(|decision| decision.keep)
         {
             drop(music.take());
@@ -634,6 +646,24 @@ fn matches_launch(config: &ServerConfig, launch: &ServerConfig) -> bool {
     let mut launch = launch.clone();
     launch.data_dir.pop();
     &launch == config
+}
+
+fn configure_acpp_gpu(build: Build, config: &mut ServerConfig) -> Result<Option<String>> {
+    match build {
+        Build::Cuda12 | Build::Cuda13 => {
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            let card = plan.require_cuda()?;
+            let expected = if build == Build::Cuda13 { crate::hardware::CudaBuild::Cuda13 } else { crate::hardware::CudaBuild::Cuda12 };
+            anyhow::ensure!(card.build == Some(expected), "The GPU changed before audio.cpp could start; retry with the new CUDA build.");
+            Ok(Some(card.uuid.clone()))
+        }
+        Build::Vulkan => {
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            config.device = plan.resolved_vulkan_gpu.context("The GPU plan has no Vulkan device for audio.cpp")?.index;
+            Ok(None)
+        }
+        Build::Cpu | Build::Metal => Ok(None),
+    }
 }
 
 fn music_keep_decision(wanted: bool, on_card: bool, free_gib: Option<f64>) -> super::KeepDecision {
@@ -823,7 +853,7 @@ mod tests {
     use super::*;
 
     #[test]
-    fn acpp_launch_keeps_the_unicode_config_argument_and_runtime_environment() {
+    fn acpp_gpu_launch_keeps_the_unicode_config_argument_and_selects_the_card() {
         let root = tempfile::Builder::new().prefix("YuE Студия ").tempdir().unwrap();
         let acpp = Acpp::new(root.path());
         let shared_cuda = root.path().join("Shared CUDA");
@@ -833,11 +863,20 @@ mod tests {
         let exe_dir = root.path().join("Server Build");
         std::fs::create_dir(&exe_dir).unwrap();
         config.exe = exe_dir.join(exe_name());
-        let prepare = acpp.prepare(build, &config).unwrap();
+        let old_uuid = "GPU-00000000-0000-0000-0000-000000000001";
+        let old_prepare = acpp.prepare(build, &config, Some(old_uuid.into())).unwrap();
+        let mut old_command = std::process::Command::new(&config.exe);
+        old_prepare(&mut old_command);
+        assert!(old_command.get_envs().any(|(key, value)| key == "CUDA_VISIBLE_DEVICES" && value == Some(std::ffi::OsStr::new(old_uuid))));
+
+        let uuid = "GPU-00000000-0000-0000-0000-000000000002";
+        let prepare = acpp.prepare(build, &config, Some(uuid.into())).unwrap();
         let config_path = config.config_path();
 
         let inspect = |command: &mut std::process::Command| {
             prepare(command);
+            assert!(command.get_envs().any(|(key, value)| key == "CUDA_VISIBLE_DEVICES" && value == Some(std::ffi::OsStr::new(uuid))));
+            assert!(command.get_envs().any(|(key, value)| key == "CUDA_DEVICE_ORDER" && value == Some(std::ffi::OsStr::new("PCI_BUS_ID"))));
             assert_eq!(command.get_program(), config.exe.as_os_str());
             assert_eq!(command.get_current_dir(), Some(exe_dir.as_path()));
             assert_eq!(command.get_args().collect::<Vec<_>>(), [
@@ -881,7 +920,7 @@ mod tests {
         for build in [Build::Cpu, Build::Cuda13] {
             let mut config = acpp.config(build, Vec::new()).unwrap();
             config.exe = acpp.folder(build).join(exe_name());
-            let prepare = acpp.prepare(build, &config).unwrap();
+            let prepare = acpp.prepare(build, &config, None).unwrap();
             let mut command = std::process::Command::new(&config.exe);
             prepare(&mut command);
             assert!(command.get_envs().all(|(key, _)| key != "PATH" && key != "LD_LIBRARY_PATH"));
@@ -906,7 +945,7 @@ mod tests {
             }
             let mut config = acpp.config(build, Vec::new()).unwrap();
             config.exe = packaged.join(exe_name());
-            let prepare = acpp.prepare(build, &config).unwrap();
+            let prepare = acpp.prepare(build, &config, None).unwrap();
             let mut command = std::process::Command::new(&config.exe);
             prepare(&mut command);
             let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
@@ -936,7 +975,7 @@ mod tests {
         for build in [Build::Cpu, Build::Vulkan] {
             let mut config = acpp.config(build, Vec::new()).unwrap();
             config.exe = root.path().join("override").join(exe_name());
-            let prepare = acpp.prepare(build, &config).unwrap();
+            let prepare = acpp.prepare(build, &config, None).unwrap();
             let mut command = std::process::Command::new(&config.exe);
             prepare(&mut command);
             let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();

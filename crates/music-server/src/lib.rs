@@ -204,6 +204,7 @@ struct AppState {
     engine_paused: Arc<std::sync::atomic::AtomicBool>,
     score_jobs: Arc<RwLock<std::collections::VecDeque<ScoreJob>>>,
     engine_options: Arc<RwLock<EngineOptions>>,
+    gpu_reselect: Arc<std::sync::atomic::AtomicBool>,
     /// Devices that failed under Auto in this session - the engine did not
     /// start on them, or died with a CUDA or Vulkan error - and the one the
     /// running engine computes on. Auto walks CUDA, Vulkan, the processor and
@@ -1014,8 +1015,6 @@ struct EngineOptions {
     #[serde(skip)]
     resolved_cuda_gpu: Option<CudaLaunchGpu>,
     #[serde(skip)]
-    cuda_unavailable: bool,
-    #[serde(skip)]
     resolved_vulkan_gpu: Option<VulkanGpu>,
     /// Every other launch flag, as the line it was typed on. It reaches the
     /// engine last, so it can also override one of the flags above - and it
@@ -1142,65 +1141,27 @@ enum FlashAttention {
 }
 
 impl EngineOptions {
-    fn keep_gpu_on_backend_change(&mut self, saved_backend: music_engine::yue_server::ComputeBackend, saved_gpu: &Option<hardware::GpuChoice>, gpu_omitted: bool) {
-        use music_engine::yue_server::ComputeBackend;
-        if self.backend == saved_backend {
-            return;
-        }
-        let compatible = matches!(self.backend, ComputeBackend::Cuda | ComputeBackend::Auto)
-            && matches!(saved_gpu, Some(hardware::GpuChoice::Uuid(identity)) if hardware::valid_gpu_uuid(identity));
-        if gpu_omitted && self.backend == ComputeBackend::Auto && compatible
-            && matches!(saved_backend, ComputeBackend::Cuda | ComputeBackend::Vulkan)
-        {
-            self.gpu.clone_from(saved_gpu);
-        } else if saved_backend == ComputeBackend::Vulkan && &self.gpu == saved_gpu && !compatible {
-            self.gpu = None;
-        }
+    fn require_cuda(&self) -> anyhow::Result<&CudaLaunchGpu> {
+        self.resolved_cuda_gpu.as_ref().context("This runtime needs CUDA; select Auto or an NVIDIA card in Engine Settings.")
     }
 
     fn validate_gpu(&self) -> Result<(), String> {
         use music_engine::yue_server::ComputeBackend;
-        let Some(hardware::GpuChoice::Uuid(identity)) = &self.gpu else { return Ok(()) };
-        let valid = hardware::valid_gpu_uuid(identity)
-            || (self.backend == ComputeBackend::Vulkan && VulkanIdentity::parse(identity).is_some());
+        let identity = match &self.gpu {
+            None => return Ok(()),
+            Some(hardware::GpuChoice::LegacyIndex(_)) => return Err("Choose a graphics card by its stable identity.".into()),
+            Some(hardware::GpuChoice::Uuid(identity)) => identity,
+        };
+        let valid = match self.backend {
+            ComputeBackend::Cuda | ComputeBackend::Auto => hardware::valid_gpu_uuid(identity),
+            ComputeBackend::Vulkan => VulkanIdentity::parse(identity).is_some(),
+            _ => false,
+        };
         if valid {
             Ok(())
         } else {
-            Err("gpu must be a stable identity for the selected backend or a GPU index".into())
+            Err("gpu must be a stable identity for the selected backend".into())
         }
-    }
-
-    fn resolve_cuda_launch_gpu(
-        mut self,
-        inherited: Option<&std::ffi::OsStr>,
-        query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
-    ) -> Result<Self, String> {
-        use music_engine::yue_server::ComputeBackend;
-        let pinned = self.gpu.as_ref().and_then(|choice| choice.cuda_mask(None));
-        let identity = match (pinned, inherited) {
-            (Some(pin), _) => Some(pin),
-            (None, None) => None,
-            (None, Some(mask)) => {
-                let first = mask.to_str().and_then(|value| value.split(',').next()).map(str::trim);
-                match first.filter(|value| hardware::valid_gpu_uuid(value) || value.parse::<u32>().is_ok()) {
-                    Some(first) => Some(first),
-                    None if self.backend == ComputeBackend::Auto => {
-                        self.cuda_unavailable = true;
-                        return Ok(self);
-                    }
-                    None => return Err("CUDA was chosen, but the first device in CUDA_VISIBLE_DEVICES cannot be resolved as an NVIDIA GPU.".into()),
-                }
-            }
-        };
-        match CudaLaunchGpu::resolve(identity, query) {
-            Ok(card) => self.resolved_cuda_gpu = Some(card),
-            Err(error) if self.backend == ComputeBackend::Auto && {
-                let error = error.to_ascii_lowercase();
-                error.contains("compute_cap") && (error.contains("not a valid field") || error.contains("not supported") || error.contains("unsupported"))
-            } => self.cuda_unavailable = true,
-            Err(error) => return Err(error),
-        }
-        Ok(self)
     }
 
     /// Songs one request may draw, and the `--max-batch` the engine starts
@@ -1211,9 +1172,7 @@ impl EngineOptions {
     fn cuda_build(&self) -> Option<hardware::CudaBuild> {
         use music_engine::yue_server::ComputeBackend;
         match self.backend {
-            ComputeBackend::Cuda | ComputeBackend::Auto if self.cuda_unavailable => None,
-            ComputeBackend::Cuda | ComputeBackend::Auto => self.resolved_cuda_gpu.as_ref()
-                .map_or_else(|| hardware::hardware().cuda, |card| card.build),
+            ComputeBackend::Cuda | ComputeBackend::Auto => self.resolved_cuda_gpu.as_ref().and_then(|card| card.build),
             ComputeBackend::Hip | ComputeBackend::Vulkan | ComputeBackend::Cpu => None,
         }
     }
@@ -1224,15 +1183,7 @@ impl EngineOptions {
         use music_engine::yue_server::ComputeBackend;
         match self.backend {
             ComputeBackend::Vulkan => true,
-            ComputeBackend::Auto => {
-                if cfg!(target_os = "macos") {
-                    // The macOS engine build has no Vulkan backend; Auto there
-                    // means the engine's own best device, which is Metal.
-                    return false;
-                }
-                let hardware = hardware::hardware();
-                self.cuda_build().is_none() && (self.resolved_cuda_gpu.is_some() || self.gpu.is_some() || hardware.gpu_name.is_some())
-            }
+            ComputeBackend::Auto => self.cuda_build().is_none() && self.resolved_vulkan_gpu.is_some(),
             ComputeBackend::Cuda | ComputeBackend::Hip | ComputeBackend::Cpu => false,
         }
     }
@@ -1250,31 +1201,17 @@ impl EngineOptions {
         if self.backend != ComputeBackend::Auto {
             return vec![self.backend];
         }
-        // Off Windows the engine is a single native build whose ggml loads its
-        // own best device - Metal on Apple Silicon - so Auto asks the engine
-        // to choose (no --device is passed) and only falls back to the
-        // processor if that start fails.
-        #[cfg(not(windows))]
-        {
-            let mut chain = vec![ComputeBackend::Auto];
-            chain.retain(|device| !failed.contains(device));
-            chain.push(ComputeBackend::Cpu);
-            return chain;
+        let mut chain = Vec::new();
+        if cfg!(target_os = "macos") {
+            chain.push(ComputeBackend::Auto);
+        } else if self.cuda_build().is_some() {
+            chain.push(ComputeBackend::Cuda);
+        } else if self.uses_vulkan() {
+            chain.push(ComputeBackend::Vulkan);
         }
-        #[cfg(windows)]
-        {
-            let mut chain = Vec::new();
-            if self.cuda_build().is_some() {
-                chain.push(ComputeBackend::Cuda);
-            }
-            // an NVIDIA card that runs CUDA is never tried on Vulkan
-            if self.uses_vulkan() {
-                chain.push(ComputeBackend::Vulkan);
-            }
-            chain.retain(|device| !failed.contains(device));
-            chain.push(ComputeBackend::Cpu);
-            chain
-        }
+        chain.retain(|device| !failed.contains(device));
+        chain.push(ComputeBackend::Cpu);
+        chain
     }
 
     /// A Radeon card of 4 to 8 GB on Vulkan (an integrated Radeon reports less): its flash attention is several times
@@ -1351,17 +1288,9 @@ impl EngineOptions {
     }
 
     /// The memory available for tracks before the engine starts. Heap capacity is not an available-memory estimate.
-    fn card_free_gib(&self, query: impl FnOnce(Option<&str>, &str) -> Result<String, String>) -> Option<f64> {
+    fn card_free_gib(&self) -> Option<f64> {
         if let Some(card) = self.resolved_cuda_gpu.as_ref().filter(|_| self.cuda_build().is_some()) {
-            match query(Some(&card.uuid), "memory.free").and_then(|value| {
-                value.trim().parse::<u64>().map_err(|error| format!("invalid free memory from nvidia-smi: {error}"))
-            }) {
-                Ok(mib) => return Some(mib as f64 / 1024.0),
-                Err(error) => music_engine::yue_server::note_in_log(&format!(
-                    "the card's free memory was not read ({error}): the tracks a request stay as Settings has them"
-                )),
-            }
-            return None;
+            return card.free_mib.map(|mib| mib as f64 / 1024.0);
         }
         self.resolved_vulkan_gpu.as_ref()?.free_memory_bytes.map(|bytes| bytes as f64 / (1u64 << 30) as f64)
     }
@@ -1370,7 +1299,10 @@ impl EngineOptions {
         if let Some(card) = self.resolved_cuda_gpu.as_ref().filter(|_| self.cuda_build().is_some()) {
             return card.memory_mib as f64 / 1024.0;
         }
-        self.resolved_vulkan_gpu.as_ref().map_or_else(|| hardware::hardware().total_vram_gb, VulkanGpu::memory_gib)
+        if self.uses_vulkan() {
+            return self.resolved_vulkan_gpu.as_ref().map_or(0.0, VulkanGpu::memory_gib);
+        }
+        if cfg!(target_os = "macos") { hardware::hardware().total_vram_gb } else { 0.0 }
     }
 
     /// The tracks of one request the card holds when fewer than `asked` do: the set, a KV cache for each track sized to
@@ -1508,8 +1440,8 @@ impl EngineOptions {
         let cuda_gpu = self.resolved_cuda_gpu.as_ref().filter(|_| cuda.is_some());
         music_engine::yue_server::YueServerOptions {
             backend: self.backend,
-            device: self.resolved_vulkan_gpu.as_ref().map(|card| format!("Vulkan{}", card.index)),
-            cuda_visible_device: cuda_gpu.filter(|_| self.gpu.is_some()).map(|card| card.uuid.clone()),
+            device: self.resolved_vulkan_gpu.as_ref().filter(|_| self.uses_vulkan()).map(|card| format!("Vulkan{}", card.index)),
+            cuda_visible_device: cuda_gpu.map(|card| card.uuid.clone()),
             keep_loaded: self.keeps(),
             max_batch: Some(self.effective_max_batch()),
             max_seq: self.effective_max_seq(backbone),
@@ -1536,7 +1468,7 @@ impl EngineOptions {
 /// restart would report a start that never becomes healthy - so it is refused
 /// while it is still a form field rather than a broken engine.
 fn studio_owned_flag(arguments: &[String]) -> Option<&str> {
-    const OWNED: [&str; 8] = ["--host", "--port", "--model", "--vae", "--vae-decoder", "--companion", "--transcriber", "--adapters"];
+    const OWNED: [&str; 9] = ["--host", "--port", "--model", "--vae", "--vae-decoder", "--companion", "--transcriber", "--adapters", "--device"];
     arguments.iter().find_map(|argument| {
         let name = argument.split('=').next().unwrap_or(argument);
         OWNED.contains(&name).then_some(name)
@@ -1693,7 +1625,13 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         anyhow::bail!("this process already hosts the studio on port {}", listen_port());
     }
     let settings_path = studio_settings_path();
-    let persisted = load_studio_settings(&settings_path);
+    let (persisted, gpu_reselect) = tokio::task::spawn_blocking({
+        let path = settings_path.clone();
+        move || load_studio_settings(&path, hardware::nvidia_cards)
+    }).await??;
+    let saved_engine_options = persisted.as_ref().map(|settings| settings.engine_options.clone().migrated()).unwrap_or_default();
+    let gpu_plan = build_engine_gpu_cache(&saved_engine_options).await.map_err(anyhow::Error::msg)?;
+    *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(gpu_plan);
     let (bind_to, network_keyed) = remote::start(persisted.as_ref().and_then(|settings| settings.network.clone()));
     let address = SocketAddr::from((bind_to, port));
     // Claim the port before starting background workers. A bind retry must not start another supervisor.
@@ -1855,7 +1793,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         music_pair: Arc::default(),
         engine_paused: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         score_jobs: Arc::new(RwLock::new(std::collections::VecDeque::new())),
-        engine_options: Arc::new(RwLock::new(persisted.as_ref().map(|settings| settings.engine_options.clone().migrated()).unwrap_or_default())),
+        engine_options: Arc::new(RwLock::new(saved_engine_options)),
+        gpu_reselect: Arc::new(std::sync::atomic::AtomicBool::new(gpu_reselect)),
         engine_hip: engine_hip::Runtime::new(&studio_data_root().unwrap_or_else(|| PathBuf::from("."))),
         engine_runtime: Arc::new(engine_runtime::EngineRuntime::new(&engine_bundle_root(), &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")))),
         failed_devices: Arc::new(RwLock::new(Vec::new())),
@@ -6754,7 +6693,11 @@ async fn update_configuration(
 }
 
 async fn engine_options(State(state): State<AppState>) -> Json<Value> {
-    let options = state.engine_options.read().await.clone();
+    let mut options = state.engine_options.read().await.clone();
+    if let Ok(plan) = cached_engine_gpu() {
+        options.resolved_cuda_gpu = plan.resolved_cuda_gpu;
+        options.resolved_vulkan_gpu = plan.resolved_vulkan_gpu;
+    }
     // Which executable a start takes, said here rather than only in the
     // engine log: the environment when it is pinned, the saved path, the
     // bundled engine - and what is running now, so "did my change apply?"
@@ -6777,12 +6720,25 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
     // a start holds the engine for as long as it takes (a download, the weights): the page is answered now
     let (running, starting, launched) = match state.engine.try_lock() {
         // canonicalised paths carry the verbatim prefix, which the saved path and the environment do not
-        Ok(engine) => (
-            engine.as_ref().map(|engine| music_engine::yue_server::strip_verbatim(&engine.config().executable).display().to_string()),
-            false,
-            engine.as_ref().map(|engine| engine.config().options.clone()),
-        ),
+        Ok(mut engine) => {
+            let launched = engine.as_mut().and_then(|engine| engine.process_alive().then(|| engine.config().options.clone()));
+            let executable = engine.as_ref().map(|engine| music_engine::yue_server::strip_verbatim(&engine.config().executable).display().to_string());
+            (executable, false, launched)
+        }
         Err(_) => (None, true, None),
+    };
+    let running_gpu_name = if let Some(launch) = &launched {
+        if let Some(uuid) = &launch.cuda_visible_device {
+            let name = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned").as_ref()
+                .and_then(|cache| cache.cuda_inventory.as_ref().ok())
+                .and_then(|cards| cards.iter().find(|card| uuid.eq_ignore_ascii_case(&card.uuid)))
+                .map_or_else(|| uuid.clone(), |card| card.name.clone());
+            Some(name)
+        } else {
+            state.running_vulkan_gpu.read().await.as_ref().map(|card| card.name.clone())
+        }
+    } else {
+        None
     };
     // A cache fitted after running out of memory is what an empty field stands for, so it is never "pending".
     let backbone = selected_engine_models(&state).await.ok().map(|models| models.backbone);
@@ -6814,7 +6770,8 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({
         "options": options,
         "platform": std::env::consts::OS,
-        "studio_cuda_uuid": STUDIO_CUDA_PIN.get(),
+        "gpu_reselect": state.gpu_reselect.load(std::sync::atomic::Ordering::Relaxed),
+        "running_gpu_name": running_gpu_name,
         "audio_cpp_keep_loaded": state.acpp.music_keep().map(|decision| serde_json::json!({
             "keep_loaded": decision.keep,
             "keep_loaded_reason": decision.reason,
@@ -6843,14 +6800,8 @@ async fn update_engine_options(
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     use hardware::GpuChoice;
     use music_engine::yue_server::ComputeBackend;
-    let gpu_omitted = body.get("gpu").is_none();
     let mut request = serde_json::from_value::<EngineOptions>(body)
         .map_err(|error| api_error(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()))?.migrated();
-    let (saved_backend, saved_gpu) = {
-        let saved = state.engine_options.read().await;
-        (saved.backend, saved.gpu.clone())
-    };
-    request.keep_gpu_on_backend_change(saved_backend, &saved_gpu, gpu_omitted);
     if request.backend == ComputeBackend::Hip {
         state.engine_hip.verified_executable().await.map_err(|error| api_error(StatusCode::CONFLICT, error))?;
     }
@@ -6882,29 +6833,12 @@ async fn update_engine_options(
     // And a custom engine that is not on disk yet would only be noticed at a
     // restart that fails; the path is stored the way it will be read.
     request.engine_bin = validated_engine_bin(request.engine_bin.clone()).map_err(|reason| api_error(StatusCode::BAD_REQUEST, reason))?;
-    if let Some(GpuChoice::LegacyIndex(index)) = request.gpu.as_ref() {
-        let index = *index;
-        let backend = request.backend;
-        // An unchanged number is not a new ordinal selection.
-        if backend != saved_backend || request.gpu != saved_gpu {
-            let identity = tokio::task::spawn_blocking(move || {
-                if backend == ComputeBackend::Vulkan {
-                    vulkan_identity_at_index(&vulkan_gpu_inventory()?, index).map(str::to_owned)
-                } else {
-                    nvidia_identity_at_index(hardware::nvidia_cards().as_deref(), index).map(str::to_owned)
-                }
-            }).await
-                .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-                .map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
-            request.gpu = Some(GpuChoice::Uuid(identity));
-        }
-    } else if let Some(GpuChoice::Uuid(identity)) = &mut request.gpu {
-        if identity.starts_with("vulkan:") {
+    if let Some(GpuChoice::Uuid(identity)) = &mut request.gpu {
+        if request.backend == ComputeBackend::Vulkan {
             *identity = VulkanIdentity::parse(identity).expect("Vulkan identity was validated").canonical();
         }
     }
-    let unchanged_legacy_gpu = request.backend == saved_backend && request.gpu == saved_gpu && matches!(saved_gpu, Some(GpuChoice::LegacyIndex(_)));
-    let changed = write_studio_settings(&state, None, Some((&mut request, unchanged_legacy_gpu))).await
+    let changed = write_studio_settings(&state, None, Some(&mut request)).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the settings could not be saved: {error}")))?;
 
     let restarted = changed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
@@ -7108,6 +7042,7 @@ async fn start_engine_again_with(
     state: &AppState,
     transition: Option<&(dyn Fn(music_pair::Stage) -> bool + Sync)>,
 ) -> Result<(), String> {
+    refresh_engine_gpu_cache(state).await?;
     let plan = engine_device_plan(state).await?;
     start_engine_again_with_runtime(state, plan, transition, transition.is_none()).await
 }
@@ -7126,11 +7061,19 @@ impl EngineDevicePlan {
             _ => None,
         }
     }
+
+    fn runtime_ready(&self, installed: impl FnOnce(Option<hardware::CudaBuild>) -> bool) -> bool {
+        self.options.backend == music_engine::yue_server::ComputeBackend::Hip || installed(self.runtime_cuda())
+    }
 }
 
 async fn engine_device_plan(state: &AppState) -> Result<EngineDevicePlan, String> {
-    let options = state.engine_options.read().await.clone();
-    let options = resolve_engine_device(state, options).await?;
+    let saved = state.engine_options.read().await;
+    let mut options = saved.clone();
+    let plan = cached_engine_gpu()?;
+    options.resolved_cuda_gpu = plan.resolved_cuda_gpu;
+    options.resolved_vulkan_gpu = plan.resolved_vulkan_gpu;
+    drop(saved);
     let chain = options.device_chain(&state.failed_devices.read().await);
     Ok(EngineDevicePlan { options, chain })
 }
@@ -7149,6 +7092,9 @@ async fn watchdog_lease_after_runtime<'a>(
 }
 
 async fn prepare_watchdog_runtime(state: &AppState) -> (Result<EngineDevicePlan, String>, Result<(), String>) {
+    if let Err(error) = refresh_engine_gpu_cache(state).await {
+        return (Err(error), Ok(()));
+    }
     let plan = engine_device_plan(state).await;
     let runtime = async {
         if let Ok(plan) = &plan {
@@ -7189,7 +7135,7 @@ async fn start_engine_again_with_runtime(
         }
     };
     let EngineDevicePlan { options, chain } = plan;
-    let hip_executable = if options.backend == music_engine::yue_server::ComputeBackend::Hip {
+    let hip_executable = if options.backend == ComputeBackend::Hip {
         Some(state.engine_hip.verified_executable().await?)
     } else {
         None
@@ -7230,17 +7176,6 @@ async fn start_engine_again_with_runtime(
     // actually takes on launch, so the fetch belongs here rather than only in
     // the endpoint nothing calls.
     report(music_pair::Stage::StartingEngine)?;
-    {
-        let mut hardware = hardware::hardware();
-        if let Some(card) = &options.resolved_cuda_gpu {
-            hardware.nvidia = true;
-            hardware.compute_capability = Some(card.compute);
-            hardware.driver_major = Some(card.driver);
-        }
-        if cfg!(windows) && hardware.nvidia && options.cuda_build().is_none() && chain.first() == Some(&ComputeBackend::Vulkan) {
-            music_engine::yue_server::note_in_log(&format!("CUDA unavailable ({}) -> Vulkan", hardware::cuda_unavailable_reason(&hardware)));
-        }
-    }
     let mut last_error = String::new();
     for (index, device) in chain.iter().copied().enumerate() {
         let mut attempt = EngineOptions { backend: device, ..options.clone() };
@@ -7249,14 +7184,8 @@ async fn start_engine_again_with_runtime(
         // The engine needs the device during initialization. Free it before
         // starting, then generation loads any remaining weights on demand.
         free_the_card_for_the_engine(state).await;
-        if device == ComputeBackend::Vulkan {
-            if options.backend != ComputeBackend::Vulkan {
-                attempt.gpu = None;
-            }
-            let choice = attempt.gpu.clone();
-            attempt.resolved_vulkan_gpu = tokio::task::spawn_blocking(move || {
-                vulkan_launch_gpu(vulkan_gpu_inventory(), choice.as_ref())
-            }).await.map_err(|error| format!("could not query the Vulkan launch device: {error}"))??;
+        if !attempt.uses_vulkan() {
+            attempt.resolved_vulkan_gpu = None;
         }
         let models = selected_engine_models(state).await?;
         let backbone = models.backbone.clone();
@@ -7267,7 +7196,7 @@ async fn start_engine_again_with_runtime(
         }
         // what the card has free before the weights load: Auto weighs the cache against it, and each request's tracks
         // are fitted to it (`tracks_for_request`)
-        let free_gib = tokio::task::block_in_place(|| attempt.card_free_gib(query_nvidia_gpu));
+        let free_gib = attempt.card_free_gib();
         attempt.card_free_mib = free_gib.map(|gib| (gib * 1024.0) as u64);
         // whether the models stay between songs is decided first: what the set keeps on the card depends on it
         let keep = attempt.keep_choice(Some(&backbone), cuda.is_some(), attempt.card_free_at_start());
@@ -7311,7 +7240,7 @@ async fn start_engine_again_with_runtime(
                 if let (Some(hub), Some(name)) = (&state.hub, hub_device(device)) {
                     hub.computes_on(name);
                 }
-                if options.backend == music_engine::yue_server::ComputeBackend::Auto {
+                if options.backend == ComputeBackend::Auto {
                     music_engine::yue_server::note_in_log(&format!("computing on {}", device_name(device)));
                 }
                 return Ok(());
@@ -7332,7 +7261,7 @@ async fn start_engine_again_with_runtime(
                 let next = chain.get(index + 1).copied();
                 let (moves_on, leaves_the_device) = after_a_failed_start(&run.to_lowercase());
                 match next {
-                    Some(next) if options.backend == music_engine::yue_server::ComputeBackend::Auto && moves_on => {
+                    Some(next) if options.backend == ComputeBackend::Auto && moves_on => {
                         music_engine::yue_server::note_in_log(&format!(
                             "{} did not start ({error}); trying {}",
                             device_name(device),
@@ -7351,60 +7280,127 @@ async fn start_engine_again_with_runtime(
     Err(last_error)
 }
 
-async fn resolve_engine_device(state: &AppState, mut options: EngineOptions) -> Result<EngineOptions, String> {
-    use hardware::GpuChoice;
-    use music_engine::yue_server::ComputeBackend;
-    let may_use_cuda = matches!(options.backend, ComputeBackend::Cuda | ComputeBackend::Auto) && !cfg!(target_os = "macos");
-    let chosen_card = options.gpu.as_ref().filter(|_| may_use_cuda);
-    if chosen_card.is_some() {
-        let cards = tokio::task::spawn_blocking(hardware::nvidia_cards)
-            .await
-            .map_err(|error| format!("the graphics card chosen in Settings - Local engine was not looked for: {error}"))?;
-        if let Some(problem) = missing_chosen_card(chosen_card, cards.as_deref()) {
-            if music_engine::yue_server::startup_log_tail(1).last() != Some(&format!("[studio] {problem}")) {
-                music_engine::yue_server::note_in_log(&problem);
-            }
-            return Err(problem);
-        }
-        if let Some(choice @ GpuChoice::LegacyIndex(_)) = chosen_card {
-            options.gpu = Some(pin_runtime_gpu(&state.settings_path, &state.engine_options, options.backend, choice, cards.as_deref()).await?);
-        }
-    }
-    if may_use_cuda {
-        let inherited = env::var_os("CUDA_VISIBLE_DEVICES");
-        if options.gpu.is_some() || inherited.is_some() || hardware::hardware().cuda.is_some() {
-            options = tokio::task::spawn_blocking(move || {
-                options.resolve_cuda_launch_gpu(inherited.as_deref(), query_nvidia_gpu)
-            }).await.map_err(|error| format!("could not query the CUDA launch device: {error}"))??;
-        }
-    }
-    if options.backend == ComputeBackend::Cuda && options.cuda_build().is_none() {
-        return Err("CUDA was chosen, but this card or its driver runs neither CUDA build of the engine: it needs an NVIDIA card from the GTX 900 series on and driver 525 or newer. Update the NVIDIA driver, or choose Vulkan in Settings.".into());
-    }
-    Ok(options)
+struct EngineGpuCache {
+    cuda_inventory: Result<hardware::Cards, String>,
+    vulkan_inventory: Result<Vec<VulkanGpu>, String>,
+    resolved: Result<EngineOptions, String>,
 }
 
-/// Why the engine cannot start on the card the settings name: a card that is not in this computer would leave CUDA
-/// with no device at all, and the engine would go to the processor without a word. Only nvidia-smi's own list says a
-/// card is gone: without an answer (`None`) the engine starts as it did before a card could be chosen.
-fn missing_chosen_card(chosen: Option<&hardware::GpuChoice>, cards: Option<&[hardware::NvidiaCard]>) -> Option<String> {
-    let chosen = chosen?;
-    let cards = cards?;
-    if chosen.card(cards).is_some() {
-        return None;
-    }
-    let identity = match chosen {
-        hardware::GpuChoice::LegacyIndex(index) => format!("number {index}"),
-        hardware::GpuChoice::Uuid(uuid) => uuid.clone(),
+static ENGINE_GPU_CACHE: std::sync::RwLock<Option<EngineGpuCache>> = std::sync::RwLock::new(None);
+
+fn cached_engine_gpu() -> Result<EngineOptions, String> {
+    ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned").as_ref()
+        .ok_or("GPU plan has not been initialized")?.resolved.clone()
+}
+
+async fn build_engine_gpu_cache(options: &EngineOptions) -> Result<EngineGpuCache, String> {
+    let (backend, gpu) = (options.backend, options.gpu.clone());
+    tokio::task::spawn_blocking(move || {
+        static INHERITED_MASK: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
+        let mask = INHERITED_MASK.get_or_init(|| env::var_os("CUDA_VISIBLE_DEVICES"));
+        let cuda_inventory = visible_cuda_cards(hardware::ask_nvidia_smi_for_cards(), mask.as_deref(), cuda_driver_visible_uuids);
+        let vulkan_inventory = vulkan_gpu_inventory();
+        let resolved = resolve_engine_device(backend, gpu, &cuda_inventory, &vulkan_inventory, query_nvidia_gpu);
+        EngineGpuCache { cuda_inventory, vulkan_inventory, resolved }
+    }).await.map_err(|error| format!("could not compute the GPU plan: {error}"))
+}
+
+async fn refresh_engine_gpu_cache(state: &AppState) -> Result<(), String> {
+    let saved = state.engine_options.read().await;
+    let plan = build_engine_gpu_cache(&saved).await?;
+    *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(plan);
+    Ok(())
+}
+
+fn visible_cuda_cards(
+    cards: Option<hardware::Cards>, mask: Option<&std::ffi::OsStr>,
+    driver_uuids: impl FnOnce() -> anyhow::Result<Vec<String>>,
+) -> Result<hardware::Cards, String> {
+    let cards = cards.ok_or_else(|| "nvidia-smi did not report a complete NVIDIA GPU inventory".to_owned())?;
+    let Some(mask) = mask else {
+        if cards.len() < 2 {
+            return Ok(cards);
+        }
+        let order = driver_uuids().map_err(|error| format!("could not read the CUDA device order: {error:#}"))?;
+        return order.iter().map(|uuid| cards.iter().find(|card| uuid.eq_ignore_ascii_case(&card.uuid))
+            .cloned().ok_or_else(|| format!("CUDA device {uuid} is not in the NVIDIA inventory"))).collect();
     };
-    let present = if cards.is_empty() {
-        "nvidia-smi lists no NVIDIA card".to_string()
+    let unreadable = || format!("CUDA_VISIBLE_DEVICES ({}) cannot be resolved to NVIDIA GPUs", mask.to_string_lossy());
+    let mask = mask.to_str().ok_or_else(unreadable)?;
+    let entries: Vec<_> = mask.split(',').collect();
+    let driver_order = if entries.iter().any(|entry| entry.parse::<u32>().is_ok()) {
+        let order = driver_uuids().map_err(|error| format!("{}: {error:#}", unreadable()))?;
+        if order.len() != entries.len() {
+            return Err(unreadable());
+        }
+        order
     } else {
-        format!("nvidia-smi lists {}", cards.iter().map(|card| format!("{}: {}", card.index, card.name)).collect::<Vec<_>>().join(", "))
+        Vec::new()
     };
-    Some(format!(
-        "the graphics card chosen in Settings - Local engine ({identity}) is not in this computer ({present}); choose another card or Auto there"
-    ))
+    entries.into_iter().enumerate().map(|(position, entry)| {
+        let mut matches = cards.iter().filter(|card| match driver_order.get(position) {
+            Some(uuid) if entry.parse::<u32>().is_ok() => uuid.eq_ignore_ascii_case(&card.uuid),
+            uuid => entry.len() > 4 && entry.starts_with("GPU-")
+                && card.uuid.to_ascii_lowercase().starts_with(&entry.to_ascii_lowercase())
+                && uuid.is_none_or(|uuid| uuid.eq_ignore_ascii_case(&card.uuid)),
+        });
+        match (matches.next(), matches.next()) {
+            (Some(card), None) => Ok(card.clone()),
+            _ => Err(unreadable()),
+        }
+    }).collect()
+}
+
+fn resolve_engine_device(
+    backend: music_engine::yue_server::ComputeBackend,
+    gpu: Option<hardware::GpuChoice>,
+    cuda_inventory: &Result<hardware::Cards, String>,
+    vulkan_inventory: &Result<Vec<VulkanGpu>, String>,
+    query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
+) -> Result<EngineOptions, String> {
+    use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+    let mut plan = EngineOptions { backend, gpu, ..Default::default() };
+    plan.validate_gpu()?;
+    let chosen = match plan.gpu.as_ref() {
+        Some(hardware::GpuChoice::Uuid(uuid)) => Some(uuid.as_str()),
+        _ => None,
+    };
+    if matches!(backend, Auto | Cuda) && !cfg!(target_os = "macos") {
+        let card = match cuda_inventory {
+            Ok(cards) => match chosen {
+                Some(uuid) => Some(cards.iter().find(|card| uuid.eq_ignore_ascii_case(&card.uuid))
+                    .ok_or_else(|| format!("The graphics card chosen in Settings ({uuid}) is missing or outside CUDA_VISIBLE_DEVICES; choose a visible card or Auto."))?),
+                None => cards.first(),
+            },
+            Err(error) if backend == Cuda => return Err(format!("CUDA is unavailable: {error}. Update the NVIDIA driver or choose Vulkan in Settings.")),
+            Err(_) => None,
+        };
+        if let Some(card) = card {
+            let result = CudaLaunchGpu::resolve(card, query)
+                .and_then(|gpu| gpu.build.map(|_| gpu).ok_or_else(|| format!("{} runs neither packaged CUDA build", card.name)));
+            match result {
+                Ok(gpu) => plan.resolved_cuda_gpu = Some(gpu),
+                Err(error) if backend == Cuda => return Err(format!("CUDA is unavailable: {error}. Update the NVIDIA driver or choose Vulkan in Settings.")),
+                Err(error) => music_engine::yue_server::note_in_log(&format!("CUDA unavailable ({error}); using the next Auto backend")),
+            }
+        } else if backend == Cuda {
+            return Err("CUDA is unavailable: no visible NVIDIA GPU. Update the NVIDIA driver or choose Vulkan in Settings.".into());
+        }
+    }
+    if backend == Vulkan {
+        let inventory = vulkan_inventory.as_ref().map_err(Clone::clone)?;
+        plan.resolved_vulkan_gpu = Some(match chosen {
+            Some(identity) => find_vulkan_gpu(inventory, identity)?,
+            None => inventory.iter().find(|card| card.index == 0).ok_or("Vulkan0 is not in the Vulkan inventory")?,
+        }.clone());
+    } else if let Ok(cards) = vulkan_inventory {
+        if let Some(cuda) = &plan.resolved_cuda_gpu {
+            plan.resolved_vulkan_gpu = find_vulkan_gpu(cards, &cuda.uuid).ok().cloned();
+        } else if backend == Auto {
+            plan.resolved_vulkan_gpu = cards.iter().find(|card| card.index == 0).cloned();
+        }
+    }
+    Ok(plan)
 }
 
 /// The device's name as the settings show it.
@@ -8301,22 +8297,23 @@ pub fn studio_data_root() -> Option<PathBuf> {
 #[derive(Debug, Clone, PartialEq, Eq)]
 struct CudaLaunchGpu {
     uuid: String,
+    name: String,
     compute: (u32, u32),
     driver: u32,
     build: Option<hardware::CudaBuild>,
     memory_mib: u64,
+    free_mib: Option<u64>,
 }
 
 impl CudaLaunchGpu {
-    fn resolve(identity: Option<&str>, query: impl FnOnce(Option<&str>, &str) -> Result<String, String>) -> Result<Self, String> {
-        let row = query(identity, "uuid,compute_cap,driver_version,memory.total")?;
-        let invalid = || format!("nvidia-smi did not report a CUDA UUID, compute capability, driver and memory for {}", identity.unwrap_or("the default card"));
+    fn resolve(card: &hardware::NvidiaCard, query: impl FnOnce(Option<&str>, &str) -> Result<String, String>) -> Result<Self, String> {
+        let identity = &card.uuid;
+        let row = query(Some(identity), "uuid,compute_cap,driver_version,memory.total,memory.free")?;
+        let invalid = || format!("nvidia-smi did not report a CUDA UUID, compute capability, driver and memory for {identity}");
         let mut fields = row.lines().next().ok_or_else(invalid)?.split(',').map(str::trim);
         let uuid = fields.next().filter(|value| hardware::valid_gpu_uuid(value)).ok_or_else(invalid)?;
-        if let Some(identity) = identity.filter(|value| hardware::valid_gpu_uuid(value)) {
-            if !uuid.eq_ignore_ascii_case(identity) {
-                return Err(format!("nvidia-smi reported {uuid} instead of the CUDA launch device {identity}"));
-            }
+        if !uuid.eq_ignore_ascii_case(identity) {
+            return Err(format!("nvidia-smi reported {uuid} instead of the CUDA launch device {identity}"));
         }
         let compute = fields.next().ok_or_else(invalid)?;
         if matches!(compute.trim_matches(['[', ']']), "N/A" | "Not Supported") {
@@ -8326,13 +8323,9 @@ impl CudaLaunchGpu {
         let compute = (major.parse().map_err(|_| invalid())?, minor.parse().map_err(|_| invalid())?);
         let driver = fields.next().and_then(|value| value.split('.').next()).and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
         let memory_mib = fields.next().and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
-        // Keep the cubin check in sync with hardware::engine_has_cuda_image for the packaged engine.
-        let build = if matches!(compute, (5, 2..) | (6..=9, _) | (12, 0)) {
-            hardware::cuda_build(compute, driver)
-        } else {
-            None
-        };
-        Ok(Self { uuid: uuid.to_owned(), compute, driver, build, memory_mib })
+        let free_mib = fields.next().and_then(|value| value.parse().ok());
+        let build = hardware::engine_cuda(Some((compute, driver)));
+        Ok(Self { uuid: uuid.to_owned(), name: card.name.clone(), compute, driver, build, memory_mib, free_mib })
     }
 }
 
@@ -8413,37 +8406,19 @@ fn find_vulkan_gpu<'a>(cards: &'a [VulkanGpu], identity: &str) -> Result<&'a Vul
     }
 }
 
-fn saved_vulkan_gpu<'a>(cards: &'a [VulkanGpu], chosen: &hardware::GpuChoice) -> Result<&'a VulkanGpu, String> {
-    match chosen {
-        hardware::GpuChoice::Uuid(identity) => find_vulkan_gpu(cards, identity),
-        hardware::GpuChoice::LegacyIndex(index) => Err(format!("the saved Vulkan GPU number {index} could refer to a Vulkan ordinal or an NVIDIA index; choose a graphics card again or clear it in Settings - Local engine")),
-    }
-}
-
-fn vulkan_launch_gpu(inventory: Result<Vec<VulkanGpu>, String>, chosen: Option<&hardware::GpuChoice>) -> Result<Option<VulkanGpu>, String> {
-    if let Some(chosen) = chosen {
-        return saved_vulkan_gpu(&inventory?, chosen).cloned().map(Some);
-    }
-    match inventory.and_then(|cards| cards.into_iter().find(|card| card.index == 0)
-        .ok_or_else(|| "Vulkan0 is not in the Vulkan inventory".to_owned()))
-    {
-        Ok(card) => Ok(Some(card)),
-        Err(error) => {
-            music_engine::yue_server::note_in_log(&format!("could not read the default Vulkan launch card: {error}"));
-            Ok(None)
-        }
-    }
-}
-
-fn vulkan_identity_at_index(cards: &[VulkanGpu], index: u32) -> Result<&str, String> {
-    let card = cards.iter().find(|card| card.index == index)
-        .ok_or_else(|| format!("Vulkan GPU {index} is not in the engine's device inventory"))?;
-    find_vulkan_gpu(cards, &card.identity).map(|card| card.identity.as_str())
-}
-
 #[cfg(any(windows, target_os = "linux"))]
 fn vulkan_gpu_inventory() -> Result<Vec<VulkanGpu>, String> {
     vulkan_devices::inventory().map_err(|error| format!("could not enumerate Vulkan GPUs: {error:#}"))
+}
+
+#[cfg(any(windows, target_os = "linux"))]
+fn cuda_driver_visible_uuids() -> anyhow::Result<Vec<String>> {
+    vulkan_devices::cuda_visible_uuids()
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn cuda_driver_visible_uuids() -> anyhow::Result<Vec<String>> {
+    anyhow::bail!("CUDA enumeration is unavailable on this platform")
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
@@ -8565,19 +8540,19 @@ mod vulkan_devices {
 
     #[cfg(windows)]
     impl Library {
-        unsafe fn new(_: &str) -> Result<Self> {
+        unsafe fn new(library: &str) -> Result<Self> {
             use windows_sys::Win32::System::LibraryLoader::{LOAD_LIBRARY_SEARCH_SYSTEM32, LoadLibraryExW};
-            let name: Vec<_> = "vulkan-1.dll\0".encode_utf16().collect();
+            let name: Vec<_> = library.encode_utf16().chain([0]).collect();
             let module = unsafe { LoadLibraryExW(name.as_ptr(), std::ptr::null_mut(), LOAD_LIBRARY_SEARCH_SYSTEM32) };
             if module.is_null() {
-                return Err(std::io::Error::last_os_error()).context("load vulkan-1.dll");
+                return Err(std::io::Error::last_os_error()).with_context(|| format!("load {library}"));
             }
             Ok(Self(module))
         }
 
         unsafe fn get<T: Copy>(&self, name: &[u8]) -> Result<Box<T>> {
             use windows_sys::Win32::System::LibraryLoader::GetProcAddress;
-            let address = unsafe { GetProcAddress(self.0, name.as_ptr()) }.context("resolve Vulkan loader entry point")?;
+            let address = unsafe { GetProcAddress(self.0, name.as_ptr()) }.context("resolve GPU driver entry point")?;
             Ok(Box::new(unsafe { std::mem::transmute_copy(&address) }))
         }
     }
@@ -8589,10 +8564,35 @@ mod vulkan_devices {
         }
     }
 
+    pub(super) fn cuda_visible_uuids() -> Result<Vec<String>> {
+        // CUDA ordinals follow the driver's order, not the NVML indices printed by nvidia-smi.
+        unsafe {
+            let library = Library::new(if cfg!(windows) { "nvcuda.dll" } else { "libcuda.so.1" })?;
+            let init = *library.get::<unsafe extern "system" fn(u32) -> i32>(b"cuInit\0")?;
+            let count_devices = *library.get::<unsafe extern "system" fn(*mut i32) -> i32>(b"cuDeviceGetCount\0")?;
+            let device_for_ordinal = *library.get::<unsafe extern "system" fn(*mut i32, i32) -> i32>(b"cuDeviceGet\0")?;
+            let device_uuid = *library.get::<unsafe extern "system" fn(*mut [u8; 16], i32) -> i32>(b"cuDeviceGetUuid\0")?;
+            let status = init(0);
+            ensure!(status == 0, "cuInit returned {status}");
+            let mut count = 0;
+            let status = count_devices(&mut count);
+            ensure!(status == 0, "cuDeviceGetCount returned {status}");
+            (0..count).map(|ordinal| {
+                let mut device = 0;
+                let status = device_for_ordinal(&mut device, ordinal);
+                ensure!(status == 0, "cuDeviceGet returned {status} for CUDA ordinal {ordinal}");
+                let mut uuid = [0; 16];
+                let status = device_uuid(&mut uuid, device);
+                ensure!(status == 0, "cuDeviceGetUuid returned {status} for CUDA ordinal {ordinal}");
+                Ok(format!("GPU-{}", uuid::Uuid::from_bytes(uuid)))
+            }).collect()
+        }
+    }
+
     pub(super) fn inventory() -> Result<Vec<VulkanGpu>> {
         // The loader writes Vulkan's C layouts; the instance is destroyed before unloading the entry points.
         unsafe {
-            let library = Library::new("libvulkan.so.1")?;
+            let library = Library::new(if cfg!(windows) { "vulkan-1.dll" } else { "libvulkan.so.1" })?;
             let create = *library.get::<unsafe extern "system" fn(*const InstanceInfo, *const c_void, *mut Handle) -> i32>(b"vkCreateInstance\0")?;
             let destroy = *library.get::<Destroy>(b"vkDestroyInstance\0")?;
             let enumerate = *library.get::<unsafe extern "system" fn(Handle, *mut u32, *mut Handle) -> i32>(b"vkEnumeratePhysicalDevices\0")?;
@@ -8677,93 +8677,6 @@ mod vulkan_devices {
     }
 }
 
-static STUDIO_CUDA_PIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
-
-/// Pins legacy GPU settings and applies the CUDA choice before the studio starts its runtimes.
-pub fn apply_saved_gpu() {
-    use hardware::GpuChoice;
-    use music_engine::yue_server::ComputeBackend;
-    let settings_path = studio_settings_path();
-    let Some(options) = load_studio_settings(&settings_path).map(|settings| settings.engine_options) else { return };
-    let Some(chosen) = options.gpu else { return };
-    if options.backend == ComputeBackend::Vulkan && !matches!(&chosen, GpuChoice::Uuid(uuid) if hardware::valid_gpu_uuid(uuid)) {
-        return;
-    }
-    let cards = hardware::nvidia_cards();
-    let mask = match resolve_saved_cuda_gpu(&settings_path, options.backend, &chosen, cards.as_deref()) {
-        Ok(Some(mask)) => mask,
-        Ok(None) => return,
-        Err(error) => {
-            eprintln!("[ERROR] could not resolve the saved NVIDIA GPU: {error:#}");
-            return;
-        }
-    };
-    // SAFETY: called first thing in the process, before the service and its
-    // runtimes read the environment; on Windows the variables are set through
-    // SetEnvironmentVariableW, which is thread safe.
-    unsafe {
-        env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
-        env::set_var("CUDA_VISIBLE_DEVICES", &mask);
-    }
-    let _ = STUDIO_CUDA_PIN.set(mask);
-}
-
-fn resolve_saved_cuda_gpu(
-    path: &std::path::Path,
-    backend: music_engine::yue_server::ComputeBackend,
-    choice: &hardware::GpuChoice,
-    cards: Option<&[hardware::NvidiaCard]>,
-) -> anyhow::Result<Option<String>> {
-    match choice {
-        hardware::GpuChoice::LegacyIndex(index) if backend == music_engine::yue_server::ComputeBackend::Vulkan => {
-            anyhow::bail!("saved Vulkan GPU number {index} is ambiguous; choose a graphics card again in Settings - Local engine");
-        }
-        hardware::GpuChoice::LegacyIndex(index) => {
-            let identity = nvidia_identity_at_index(cards, *index).map_err(anyhow::Error::msg)?;
-            pin_saved_gpu_index(path, backend, *index, identity)
-        }
-        choice => Ok(choice.cuda_mask(cards).map(str::to_owned)),
-    }
-}
-
-async fn pin_runtime_gpu(
-    path: &std::path::Path,
-    options: &RwLock<EngineOptions>,
-    backend: music_engine::yue_server::ComputeBackend,
-    choice: &hardware::GpuChoice,
-    cards: Option<&[hardware::NvidiaCard]>,
-) -> Result<hardware::GpuChoice, String> {
-    let mut current = options.write().await;
-    let changed = "the graphics card setting changed while the engine was starting";
-    if current.backend != backend || current.gpu.as_ref() != Some(choice) {
-        return Err(changed.into());
-    }
-    let identity = resolve_saved_cuda_gpu(path, backend, choice, cards)
-        .map_err(|error| error.to_string())?.ok_or(changed)?;
-    let choice = hardware::GpuChoice::Uuid(identity);
-    current.gpu = Some(choice.clone());
-    Ok(choice)
-}
-
-/// A legacy index has meaning only against a complete inventory that maps it once.
-/// Re-read under the same lock as ordinary saves before replacing that one field.
-fn pin_saved_gpu_index(path: &std::path::Path, backend: music_engine::yue_server::ComputeBackend, index: u32, identity: &str) -> anyhow::Result<Option<String>> {
-    let _lock = lock_studio_settings_file(path)?;
-    let mut settings: Value = serde_json::from_slice(&fs::read(path)?)?;
-    let saved_backend: music_engine::yue_server::ComputeBackend = settings.pointer("/engine_options/backend")
-        .map(|value| serde_json::from_value(value.clone())).transpose()?.unwrap_or_default();
-    if backend != saved_backend {
-        return Ok(None);
-    }
-    let Some(gpu) = settings.pointer_mut("/engine_options/gpu") else { return Ok(None) };
-    if gpu.as_u64() != Some(u64::from(index)) {
-        return Ok(gpu.as_str().filter(|id| hardware::valid_gpu_uuid(id)).map(str::to_owned));
-    }
-    *gpu = Value::String(identity.to_owned());
-    replace_studio_settings_file(path, &settings)?;
-    Ok(Some(identity.to_owned()))
-}
-
 #[derive(Deserialize)]
 struct SystemGpuQuery {
     backend: Option<music_engine::yue_server::ComputeBackend>,
@@ -8789,10 +8702,6 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
     let backend = query.inventory_backend(saved_backend);
     if backend == ComputeBackend::Vulkan {
         let chosen = chosen.as_ref().filter(|_| saved_backend == backend);
-        let inventory = match tokio::task::spawn_blocking(vulkan_gpu_inventory).await {
-            Ok(result) => result,
-            Err(error) => Err(format!("could not query Vulkan GPU inventory: {error}")),
-        };
         let (running, process_alive) = match state.engine.try_lock() {
             Ok(mut supervisor) => {
                 let alive = supervisor.as_mut().is_some_and(|engine| engine.process_alive());
@@ -8800,25 +8709,28 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
             }
             Err(_) => (None, false),
         };
-        return Json(system_vulkan_gpu_status(inventory.as_deref().map_err(String::as_str), chosen, running.as_ref(), process_alive));
+        let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
+        let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
+        return Json(system_vulkan_gpu_status(cache, chosen, running.as_ref(), process_alive));
     }
-    let cards = tokio::task::spawn_blocking(hardware::nvidia_cards).await.unwrap_or_default();
     let chosen = chosen.as_ref().filter(|_| saved_backend != ComputeBackend::Vulkan);
     let running = state.engine.try_lock().ok().and_then(|mut supervisor| {
         let engine = supervisor.as_mut()?;
         engine.process_alive().then(|| engine.config().options.clone())
     });
-    Json(system_gpu_status(cards.as_deref(), chosen, running.as_ref()))
+    let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
+    let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
+    Json(system_gpu_status(cache, chosen, running.as_ref()))
 }
 
 fn system_vulkan_gpu_status(
-    inventory: Result<&[VulkanGpu], &str>,
+    cache: &EngineGpuCache,
     chosen: Option<&hardware::GpuChoice>,
     running: Option<&VulkanGpu>,
     process_alive: bool,
 ) -> Value {
     let running = running.filter(|_| process_alive);
-    let (cards, discovery_error) = match inventory {
+    let (cards, discovery_error) = match cache.vulkan_inventory.as_deref().map_err(String::as_str) {
         Ok(cards) => (cards, None),
         Err(error) => (&[][..], Some(error)),
     };
@@ -8829,11 +8741,7 @@ fn system_vulkan_gpu_status(
             "name": card.name,
             "memory_gb": card.memory_gib(),
         })).collect();
-    let selected = chosen.map(|choice| {
-        let cards = inventory.map_err(str::to_owned)?;
-        saved_vulkan_gpu(cards, choice)
-    });
-    let chosen_card = selected.as_ref().and_then(|choice| choice.as_ref().ok()).copied();
+    let chosen_card = chosen.and_then(|_| cache.resolved.as_ref().ok()?.resolved_vulkan_gpu.as_ref());
     let chosen_uuid = chosen_card.map(|card| card.identity.as_str()).or_else(|| match chosen {
         Some(hardware::GpuChoice::Uuid(identity)) => Some(identity),
         _ => None,
@@ -8844,46 +8752,71 @@ fn system_vulkan_gpu_status(
         "running": running.map(|card| card.index),
         "chosen_uuid": chosen_uuid,
         "running_uuid": running.map(|card| &card.identity),
-        "chosen_missing": selected.and_then(Result::err),
+        "running_name": running.map(|card| &card.name),
+        "chosen_missing": chosen.and_then(|_| cache.resolved.as_ref().err()),
         "discovery_error": discovery_error,
     })
 }
 
 fn system_gpu_status(
-    cards: Option<&[hardware::NvidiaCard]>,
+    cache: &EngineGpuCache,
     chosen: Option<&hardware::GpuChoice>,
     launched: Option<&music_engine::yue_server::YueServerOptions>,
 ) -> Value {
-    use hardware::GpuChoice;
-    let running = launched.and_then(|options| options.cuda_visible_device.clone()).map(GpuChoice::Uuid);
-
-    let index = |choice: Option<&GpuChoice>| match choice? {
-        GpuChoice::LegacyIndex(index) => Some(*index),
-        choice @ GpuChoice::Uuid(_) => choice.card(cards?).map(|card| card.index),
+    let cards = cache.cuda_inventory.as_deref().ok();
+    let chosen = match chosen {
+        Some(hardware::GpuChoice::Uuid(uuid)) => Some(uuid.as_str()),
+        _ => None,
     };
-    let uuid = |choice: Option<&GpuChoice>| match choice? {
-        GpuChoice::Uuid(uuid) => Some(uuid.clone()),
-        choice @ GpuChoice::LegacyIndex(_) => choice.card(cards?).map(|card| card.uuid.clone()),
-    };
+    let running = launched.and_then(|options| options.cuda_visible_device.as_deref());
+    let lookup = |uuid: &str| cards?.iter().find(|card| uuid.eq_ignore_ascii_case(&card.uuid));
 
     serde_json::json!({
         "cards": cards,
-        "chosen": index(chosen),
-        "running": index(running.as_ref()),
-        "chosen_uuid": uuid(chosen),
-        "running_uuid": uuid(running.as_ref()),
-        "chosen_missing": missing_chosen_card(chosen, cards),
+        "chosen": chosen.and_then(lookup).map(|card| card.index),
+        "running": running.and_then(lookup).map(|card| card.index),
+        "chosen_uuid": chosen,
+        "running_uuid": running,
+        "running_name": running.and_then(lookup).map(|card| &card.name),
+        "chosen_missing": chosen.and_then(|_| cache.resolved.as_ref().err()),
+        "discovery_error": cache.cuda_inventory.as_ref().err(),
     })
 }
 
 /// The saved proxy, for the desktop shell to hand the window's browser before
 /// the service is up.
 pub fn saved_proxy() -> net::ProxySettings {
-    load_studio_settings(&studio_settings_path()).and_then(|settings| settings.proxy).unwrap_or_default()
+    fs::read(studio_settings_path()).ok()
+        .and_then(|body| serde_json::from_slice::<PersistedStudioSettings>(&body).ok())
+        .and_then(|settings| settings.proxy).unwrap_or_default()
 }
 
-fn load_studio_settings(path: &PathBuf) -> Option<PersistedStudioSettings> {
-    fs::read_to_string(path).ok().and_then(|body| serde_json::from_str(&body).ok())
+fn load_studio_settings(
+    path: &std::path::Path,
+    inventory: impl FnOnce() -> Option<hardware::Cards>,
+) -> anyhow::Result<(Option<PersistedStudioSettings>, bool)> {
+    use music_engine::yue_server::ComputeBackend::{Auto, Cuda};
+    let _lock = lock_studio_settings_file(path)?;
+    let body = match fs::read(path) {
+        Ok(body) => body,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, false)),
+        Err(error) => return Err(error.into()),
+    };
+    let mut settings: PersistedStudioSettings = serde_json::from_slice(&body)?;
+    let Some(hardware::GpuChoice::LegacyIndex(index)) = settings.engine_options.gpu else {
+        return Ok((Some(settings), false));
+    };
+    let identity = if matches!(settings.engine_options.backend, Auto | Cuda) {
+        nvidia_identity_at_index(inventory().as_deref(), index).ok().map(str::to_owned)
+    } else {
+        None
+    };
+    let reselect = identity.is_none();
+    let mut document: Value = serde_json::from_slice(&body)?;
+    document["engine_options"]["gpu"] = serde_json::to_value(&identity)?;
+    replace_studio_settings_file(path, &document)?;
+    settings.engine_options.gpu = identity.map(hardware::GpuChoice::Uuid);
+    Ok((Some(settings), reselect))
 }
 
 fn lock_studio_settings_file(path: &std::path::Path) -> anyhow::Result<fs::File> {
@@ -8915,7 +8848,7 @@ async fn snapshot_setting<T: Clone>(setting: &RwLock<T>) -> T {
 async fn write_studio_settings(
     state: &AppState,
     selection: Option<SetupSelectRequest>,
-    engine_options: Option<(&mut EngineOptions, bool)>,
+    engine_options: Option<&mut EngineOptions>,
 ) -> anyhow::Result<bool> {
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _writing = WRITING.lock().await;
@@ -8939,10 +8872,7 @@ async fn write_studio_settings(
         engine_options: {
             current_options = state.engine_options.write().await;
             match engine_options {
-                Some((request, unchanged_legacy_gpu)) => {
-                    if unchanged_legacy_gpu && request.backend == current_options.backend {
-                        request.gpu.clone_from(&current_options.gpu);
-                    }
+                Some(request) => {
                     *request = request.clone().keeping_fitted(&current_options);
                     request.clone()
                 }
@@ -8954,11 +8884,26 @@ async fn write_studio_settings(
         settings.selected_profile_id.clone_from(&choice.profile_id);
         settings.selected_component_ids.clone_from(&choice.component_ids);
     }
+    let gpu_changed = current_options.backend != settings.engine_options.backend || current_options.gpu != settings.engine_options.gpu;
+    let gpu_plan = if gpu_changed {
+        Some(build_engine_gpu_cache(&settings.engine_options).await.map_err(anyhow::Error::msg)?)
+    } else {
+        None
+    };
     {
         let _lock = lock_studio_settings_file(&state.settings_path)?;
         replace_studio_settings_file(&state.settings_path, &settings)?;
     }
-    let options_changed = *current_options != settings.engine_options;
+    if let Some(plan) = gpu_plan {
+        *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(plan);
+        state.failed_devices.write().await.clear();
+        state.gpu_reselect.store(false, std::sync::atomic::Ordering::Relaxed);
+    }
+    let options_changed = EngineOptions {
+        backend: settings.engine_options.backend,
+        gpu: settings.engine_options.gpu.clone(),
+        ..current_options.clone()
+    } != settings.engine_options;
     *current_options = settings.engine_options;
     drop(current_options);
     if let Some(choice) = selection {
@@ -9058,8 +9003,7 @@ async fn compose_setup_status(state: &AppState, manager_status: model_manager::M
         fields.insert(
             "engine_runtime".into(),
             serde_json::json!({
-                "ready": runtime_plan.as_ref().is_ok_and(|plan| plan.options.backend == music_engine::yue_server::ComputeBackend::Hip
-                    || state.engine_runtime.is_ready(runtime_cuda)),
+                "ready": runtime_plan.as_ref().is_ok_and(|plan| plan.runtime_ready(|build| state.engine_runtime.is_ready(build))),
                 "downloading": runtime_active.as_ref().is_some_and(|active| !active.done),
                 "downloaded_bytes": runtime_active.as_ref().map(|progress| progress.downloaded_bytes).unwrap_or(0),
                 "total_bytes": runtime_total,
@@ -13792,10 +13736,15 @@ async fn watch_card_memory(state: AppState, job_id: String) {
     let mut every = tokio::time::interval(std::time::Duration::from_secs(15));
     loop {
         every.tick().await;
-        let Some(pid) = state.engine.try_lock().ok().and_then(|engine| engine.as_ref().and_then(|engine| engine.pid())) else { continue };
+        let running = state.engine.try_lock().ok().and_then(|engine| {
+            let engine = engine.as_ref()?;
+            Some((engine.pid()?, engine.config().options.cuda_visible_device.clone()?))
+        });
+        let Some((pid, uuid)) = running else { continue };
         let reading = tokio::task::spawn_blocking(move || {
-            let card = resources::nvidia_gpus()?.into_iter().next()?;
-            Some((gpu_memory::shared_usage(pid)?, card.vram_used_mb, card.vram_total_mb))
+            let usage = query_nvidia_gpu(Some(&uuid), "memory.used,memory.total").ok()?;
+            let (used, total) = usage.trim().split_once(',')?;
+            Some((gpu_memory::shared_usage(pid)?, used.trim().parse::<u64>().ok()?, total.trim().parse::<u64>().ok()?))
         })
         .await
         .ok()
@@ -16626,13 +16575,15 @@ mod tests {
         assert!(engine_use.try_read().is_err());
     }
 
+    #[cfg(not(target_os = "macos"))]
     #[tokio::test]
     async fn gpu_watchdog_discards_preparation_for_a_changed_launch_plan() {
         use music_engine::yue_server::ComputeBackend::Cuda;
         let plan = |index, compute, memory| {
             let card = test_startup_gpu_card(index, index + 1);
-            let options = EngineOptions { backend: Cuda, gpu: Some(hardware::GpuChoice::Uuid(card.uuid.clone())), ..Default::default() }
-                .resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, {compute}, 581.29, {memory}", card.uuid))).unwrap();
+            let options = resolve_engine_device(Cuda, Some(hardware::GpuChoice::Uuid(card.uuid.clone())),
+                &Ok(vec![card.clone()]), &Ok(Vec::new()),
+                |_, _| Ok(format!("{}, {compute}, 581.29, {memory}, 6144", card.uuid))).unwrap();
             EngineDevicePlan { options, chain: vec![Cuda] }
         };
         let ampere = plan(0, "8.6", 24576);
@@ -16671,78 +16622,6 @@ mod tests {
         assert!(!captioner_install_unresolved(&download, || false));
     }
 
-    #[test]
-    fn a_chosen_card_that_is_not_there_is_said_not_left_to_the_processor() {
-        use hardware::GpuChoice::LegacyIndex;
-        let cards = vec![hardware::NvidiaCard {
-            index: 0, uuid: "GPU-00000000-0000-0000-0000-000000000001".into(),
-            name: "NVIDIA GeForce RTX 4090".into(), memory_gb: 24.0,
-        }];
-        assert_eq!(missing_chosen_card(None, Some(&cards)), None);
-        assert_eq!(missing_chosen_card(Some(&LegacyIndex(0)), Some(&cards)), None);
-        let missing = missing_chosen_card(Some(&LegacyIndex(1)), Some(&cards)).expect("card 1 is not there");
-        assert!(missing.contains("number 1") && missing.contains("0: NVIDIA GeForce RTX 4090"), "{missing}");
-        assert!(missing_chosen_card(Some(&LegacyIndex(0)), Some(&[])).expect("no card at all").contains("lists no NVIDIA card"));
-        assert_eq!(missing_chosen_card(Some(&LegacyIndex(7)), None), None, "nvidia-smi did not answer: the card is not called gone");
-        assert_eq!(engine_failure_code(&missing), "chosen card not present");
-    }
-
-    #[test]
-    fn a_legacy_gpu_waits_for_an_unambiguous_inventory_then_survives_reordering() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::Auto;
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let original = serde_json::json!({
-            "engine_options": {"gpu": 0, "future_flag": true},
-            "future_settings": {"keep": "value"},
-        });
-        replace_studio_settings_file(&path, &original).unwrap();
-        let old_bytes = fs::read(&path).unwrap();
-        let first = test_startup_gpu_card(0, 1);
-        let second = test_startup_gpu_card(1, 2);
-        let duplicate_index = test_startup_gpu_card(0, 2);
-        let choice = GpuChoice::LegacyIndex(0);
-        assert!(resolve_saved_cuda_gpu(&path, Auto, &choice, None).unwrap_err().to_string().contains("nvidia-smi did not answer"));
-        assert!(resolve_saved_cuda_gpu(&path, Auto, &choice, Some(&[first.clone(), duplicate_index])).is_err());
-        assert_eq!(fs::read(&path).unwrap(), old_bytes);
-
-        let inventory = [first.clone(), second];
-        assert_eq!(resolve_saved_cuda_gpu(&path, Auto, &choice, Some(&inventory)).unwrap(), Some(first.uuid.clone()));
-        let reordered = [test_startup_gpu_card(0, 2), test_startup_gpu_card(1, 1)];
-        let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
-        let choice: GpuChoice = serde_json::from_value(saved["engine_options"]["gpu"].clone()).unwrap();
-        assert_eq!(choice.cuda_mask(Some(&reordered)), Some(first.uuid.as_str()));
-        assert_eq!(saved["engine_options"]["future_flag"], true);
-        assert_eq!(saved["future_settings"], original["future_settings"]);
-    }
-
-    #[test]
-    fn a_legacy_gpu_migration_does_not_overwrite_a_parallel_settings_save() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::Auto;
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let first = test_startup_gpu_card(0, 1);
-        let second = test_startup_gpu_card(1, 2);
-        replace_studio_settings_file(&path, &serde_json::json!({"engine_options": {"gpu": 0}})).unwrap();
-        let parallel_save = serde_json::json!({"engine_options": {"gpu": second.uuid}, "saved": true});
-        let cards = [first, second];
-        let save_lock = lock_studio_settings_file(&path).unwrap();
-        let started = std::sync::Barrier::new(2);
-        std::thread::scope(|scope| {
-            let migration = scope.spawn(|| {
-                started.wait();
-                resolve_saved_cuda_gpu(&path, Auto, &GpuChoice::LegacyIndex(0), Some(&cards)).unwrap()
-            });
-            started.wait();
-            replace_studio_settings_file(&path, &parallel_save).unwrap();
-            drop(save_lock);
-            assert_eq!(migration.join().unwrap().as_deref(), parallel_save["engine_options"]["gpu"].as_str());
-        });
-        assert_eq!(serde_json::from_slice::<Value>(&fs::read(&path).unwrap()).unwrap(), parallel_save);
-    }
-
     fn test_startup_gpu_card(index: u32, physical: u32) -> hardware::NvidiaCard {
         hardware::NvidiaCard {
             index,
@@ -16750,6 +16629,132 @@ mod tests {
             name: "NVIDIA GeForce RTX".into(),
             memory_gb: 24.0,
         }
+    }
+
+    #[test]
+    fn gpu_legacy_migrates_once_with_writeback_or_asks_to_choose_again() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let card = test_startup_gpu_card(1, 2);
+        for (backend, inventory, expected) in [
+            ("cuda", Some(vec![card.clone()]), Some(card.uuid.as_str())),
+            ("cuda", Some(vec![card.clone(), test_startup_gpu_card(1, 3)]), None),
+            ("auto", None, None),
+            ("vulkan", Some(vec![card.clone()]), None),
+        ] {
+            replace_studio_settings_file(&path, &serde_json::json!({
+                "engine_options": {"backend": backend, "gpu": 1, "future_flag": true},
+                "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
+                "configuration": initial_configuration(),
+            })).unwrap();
+            let (settings, reselect) = load_studio_settings(&path, || inventory).unwrap();
+            assert_eq!(reselect, expected.is_none());
+            assert_eq!(settings.unwrap().engine_options.gpu, expected.map(|uuid| hardware::GpuChoice::Uuid(uuid.into())));
+            let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+            assert_eq!(saved["engine_options"]["gpu"], serde_json::json!(expected));
+            assert_eq!(saved["engine_options"]["future_flag"], true);
+            let (_, reselect_again) = load_studio_settings(&path, || panic!("legacy inventory was already resolved")).unwrap();
+            assert!(!reselect_again);
+        }
+    }
+
+    #[test]
+    fn gpu_vulkan_launch_uses_stable_choice_and_default_zero() {
+        use music_engine::yue_server::ComputeBackend::Vulkan;
+        let first = test_vulkan_gpu(0, "vulkan:8086:Intel", 0x8086, "Intel", 4);
+        let second = test_vulkan_gpu(1, "vulkan:1002:Radeon", 0x1002, "Radeon", 16);
+        let chosen = hardware::GpuChoice::Uuid(second.identity.clone());
+        let inventory = Ok(vec![second, first]);
+        for (choice, device) in [(None, "Vulkan0"), (Some(chosen), "Vulkan1")] {
+            let plan = resolve_engine_device(Vulkan, choice, &Ok(Vec::new()), &inventory, |_, _| panic!("Vulkan must not probe CUDA")).unwrap();
+            assert_eq!(plan.to_engine(None).device.as_deref(), Some(device));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn gpu_cuda_launch_build_readiness_and_free_memory_use_card_one() {
+        use hardware::CudaBuild::Cuda12;
+        use music_engine::yue_server::ComputeBackend::Cuda;
+        let cards = Ok(vec![test_startup_gpu_card(0, 1), test_startup_gpu_card(1, 2)]);
+        let target = &cards.as_ref().unwrap()[1].uuid;
+        let options = resolve_engine_device(Cuda, Some(hardware::GpuChoice::Uuid(target.clone())),
+            &cards, &Ok(Vec::new()), |identity, fields| {
+                assert_eq!(identity, Some(target.as_str()));
+                assert_eq!(fields, "uuid,compute_cap,driver_version,memory.total,memory.free");
+                Ok(format!("{target}, 6.1, 581.29, 8192, 6144"))
+            }).unwrap();
+        assert_eq!(options.card_free_gib(), Some(6.0));
+        assert_eq!(options.card_total_gib(), 8.0);
+        let plan = EngineDevicePlan { chain: options.device_chain(&[]), options };
+        assert!(plan.runtime_ready(|build| build == Some(Cuda12)));
+        let launch = plan.options.to_engine(None);
+        assert_eq!(launch.cuda_folder, Some("cuda12"));
+        assert_eq!(launch.cuda_visible_device.as_deref(), Some(target.as_str()));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn gpu_inherited_mask_narrows_and_orders_cards_or_skips_cuda_in_auto() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+        let first = test_startup_gpu_card(0, 1);
+        let second = test_startup_gpu_card(1, 2);
+        let cards = vec![first.clone(), second.clone()];
+        let mask = std::ffi::OsStr::new("0");
+        let visible = visible_cuda_cards(Some(cards.clone()), Some(mask), || Ok(vec![second.uuid.clone()]));
+        assert_eq!(visible.as_ref().unwrap().as_slice(), &[second.clone()]);
+        let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
+        let auto = resolve_engine_device(Auto, None, &visible, &vulkan, |identity, _| {
+            assert_eq!(identity, Some(second.uuid.as_str()));
+            Ok(format!("{}, 8.6, 581.29, 8192, 6144", second.uuid))
+        }).unwrap();
+        assert_eq!(auto.to_engine(None).cuda_visible_device.as_deref(), Some(second.uuid.as_str()));
+        let no_probe = |_: Option<&str>, _: &str| panic!("no CUDA GPU may be probed");
+        let error = resolve_engine_device(Auto, Some(hardware::GpuChoice::Uuid(first.uuid)), &visible, &vulkan, no_probe).unwrap_err();
+        assert!(error.contains("outside CUDA_VISIBLE_DEVICES"));
+        let unreadable = visible_cuda_cards(Some(cards), Some(std::ffi::OsStr::new("invalid")), || panic!("invalid token"));
+        assert_eq!(resolve_engine_device(Auto, None, &unreadable, &vulkan, no_probe).unwrap().device_chain(&[])[0], Vulkan);
+        assert!(resolve_engine_device(Cuda, None, &unreadable, &vulkan, no_probe).unwrap_err().contains("CUDA_VISIBLE_DEVICES"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn gpu_missing_compute_skips_auto_cuda_but_gives_explicit_driver_advice() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+        let card = test_startup_gpu_card(0, 1);
+        let cards = Ok(vec![card.clone()]);
+        let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
+        let probe = |_: Option<&str>, _: &str| Ok(format!("{}, [N/A], 581.29, 8192, 6144", card.uuid));
+        assert_eq!(resolve_engine_device(Auto, None, &cards, &vulkan, probe).unwrap().device_chain(&[])[0], Vulkan);
+        let error = resolve_engine_device(Cuda, None, &cards, &vulkan, probe).unwrap_err();
+        assert!(error.contains("compute_cap") && error.contains("Update the NVIDIA driver or choose Vulkan"));
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn gpu_cached_status_keeps_running_uuid_separate_from_the_next_launch() {
+        use music_engine::yue_server::ComputeBackend::Cuda;
+        let first = test_startup_gpu_card(0, 1);
+        let second = test_startup_gpu_card(1, 2);
+        let cards = Ok(vec![first.clone(), second.clone()]);
+        let queried = std::cell::Cell::new(0);
+        let probe = |identity: Option<&str>, _: &str| {
+            queried.set(queried.get() + 1);
+            Ok(format!("{}, 8.6, 581.29, 8192, 6144", identity.unwrap()))
+        };
+        let vulkan = Ok(Vec::new());
+        let old_choice = Some(hardware::GpuChoice::Uuid(first.uuid.clone()));
+        let running = resolve_engine_device(Cuda, old_choice, &cards, &vulkan, probe).unwrap().to_engine(None);
+        let next_choice = Some(hardware::GpuChoice::Uuid(second.uuid.clone()));
+        let resolved = resolve_engine_device(Cuda, next_choice.clone(), &cards, &vulkan, probe);
+        let cache = EngineGpuCache { cuda_inventory: cards, vulkan_inventory: vulkan, resolved };
+        for _ in 0..2 {
+            let status = system_gpu_status(&cache, next_choice.as_ref(), Some(&running));
+            assert_eq!(status["chosen_uuid"], second.uuid);
+            assert_eq!(status["running_uuid"], first.uuid);
+        }
+        assert_eq!(queried.get(), 2);
+        assert_eq!(cache.resolved.unwrap().to_engine(None).cuda_visible_device, Some(second.uuid));
     }
 
     /// A card that ran out of memory has to say so. The studio used to answer
@@ -17613,245 +17618,8 @@ mod tests {
         assert_eq!(options.vae_core, Some(256));
     }
 
-    #[test]
-    fn engine_options_apply_the_second_cuda_card_after_reload() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::Cuda;
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let cards = [test_startup_gpu_card(0, 1), test_startup_gpu_card(1, 2)];
-        replace_studio_settings_file(&path, &serde_json::json!({
-            "engine_options": {"backend": "cuda", "gpu": 1},
-            "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
-            "configuration": initial_configuration(),
-        })).unwrap();
-        resolve_saved_cuda_gpu(&path, Cuda, &GpuChoice::LegacyIndex(1), Some(&cards)).unwrap();
-
-        let saved = load_studio_settings(&path).unwrap().engine_options;
-        assert_eq!(saved.backend, Cuda);
-        let chosen = saved.gpu.unwrap();
-        assert_eq!(chosen.cuda_mask(Some(&cards)), Some(cards[1].uuid.as_str()));
-        let reordered = [test_startup_gpu_card(0, 2), test_startup_gpu_card(1, 1)];
-        assert_eq!(chosen.card(&reordered).unwrap().index, 0);
-        assert_eq!(chosen.cuda_mask(Some(&reordered)), Some(cards[1].uuid.as_str()));
-    }
-
-    #[test]
-    fn gpu_cuda_launch_uses_the_pinned_cards_build_and_free_memory() {
-        use hardware::{CudaBuild, GpuChoice};
-        use music_engine::yue_server::ComputeBackend::Cuda;
-
-        let ampere = test_startup_gpu_card(0, 1);
-        let pascal = test_startup_gpu_card(1, 2);
-        let launch_card = |identity| CudaLaunchGpu::resolve(identity, |identity, fields| {
-            assert_eq!(fields, "uuid,compute_cap,driver_version,memory.total");
-            match identity {
-                None => Ok(format!("{}, 8.6, 581.29, 24576\n{}, 6.1, 581.29, 8192", ampere.uuid, pascal.uuid)),
-                Some(uuid) if uuid == pascal.uuid => Ok(format!("{}, 6.1, 581.29, 8192", pascal.uuid)),
-                other => panic!("unexpected compute query for {other:?}"),
-            }
-        }).unwrap();
-        assert_eq!(launch_card(None).build, Some(CudaBuild::Cuda13));
-        let mut options = EngineOptions {
-            backend: Cuda,
-            gpu: Some(GpuChoice::Uuid(pascal.uuid.clone())),
-            resolved_cuda_gpu: Some(launch_card(Some(&pascal.uuid))),
-            max_batch: Some(4),
-            ..Default::default()
-        };
-        assert_eq!(options.cuda_build(), Some(CudaBuild::Cuda12));
-        assert_eq!(options.card_total_gib(), 8.0);
-        let free = options.card_free_gib(|identity, fields| {
-            assert_eq!(identity, Some(pascal.uuid.as_str()));
-            assert_eq!(fields, "memory.free");
-            Ok("6144\n".into())
-        });
-        assert_eq!(free, Some(6.0));
-        options.card_free_mib = Some(6144);
-        let backbone = std::path::Path::new("YuE2-3B-Q8_0.gguf");
-        let launch = options.to_engine(Some(backbone));
-        assert_eq!(launch.cuda_visible_device.as_deref(), Some(pascal.uuid.as_str()));
-        assert_eq!(launch.cuda_folder, Some("cuda12"));
-        assert!(launch.kv_q8);
-    }
-
-    #[test]
-    fn gpu_runtime_readiness_uses_the_resolved_launch_build() {
-        use hardware::{CudaBuild, GpuChoice};
-        use music_engine::yue_server::ComputeBackend::{Cpu, Cuda};
-        let pascal = test_startup_gpu_card(1, 2);
-        let options = EngineOptions { backend: Cuda, gpu: Some(GpuChoice::Uuid(pascal.uuid.clone())), ..Default::default() }
-            .resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, 6.1, 581.29, 8192", pascal.uuid))).unwrap();
-        let plan = EngineDevicePlan { chain: options.device_chain(&[]), options };
-        assert_eq!(plan.runtime_cuda(), Some(CudaBuild::Cuda12));
-        assert_eq!(plan.options.clone().to_engine(None).cuda_folder, plan.runtime_cuda().map(CudaBuild::folder));
-        assert_eq!(EngineDevicePlan { chain: vec![Cpu], ..plan }.runtime_cuda(), None);
-    }
-
-    #[test]
-    fn gpu_launch_inherits_visibility_and_sizes_from_the_first_visible_card() {
-        use hardware::{CudaBuild, GpuChoice};
-        use music_engine::yue_server::ComputeBackend::Auto;
-        let visible = test_startup_gpu_card(1, 2);
-        let mask = std::ffi::OsStr::new("1,2");
-        let query = |identity: Option<&str>, _: &str| {
-            assert_eq!(identity, Some("1"));
-            Ok(format!("{}, 6.1, 581.29, 8192", visible.uuid))
-        };
-        let options = EngineOptions::default().resolve_cuda_launch_gpu(Some(mask), query).unwrap();
-        assert_eq!(options.card_total_gib(), 8.0);
-        assert_eq!(options.cuda_build(), Some(CudaBuild::Cuda12));
-        assert_eq!(options.to_engine(None).cuda_visible_device, None);
-
-        for mask in ["", "-1", "-1,2"] {
-            let options = EngineOptions { backend: Auto, ..Default::default() }
-                .resolve_cuda_launch_gpu(Some(std::ffi::OsStr::new(mask)), |_, _| panic!("no CUDA device is visible")).unwrap();
-            assert_eq!(options.cuda_build(), None);
-            assert_eq!(options.to_engine(None).cuda_visible_device, None);
-        }
-
-        let pinned = EngineOptions { backend: Auto, gpu: Some(GpuChoice::Uuid(visible.uuid.clone())), ..Default::default() }
-            .resolve_cuda_launch_gpu(Some(mask), |identity, _| {
-                assert_eq!(identity, Some(visible.uuid.as_str()));
-                Ok(format!("{}, 6.1, 581.29, 8192", visible.uuid))
-            }).unwrap();
-        assert_eq!(pinned.to_engine(None).cuda_visible_device, Some(visible.uuid));
-    }
-
-    #[test]
-    fn gpu_auto_skips_cuda_when_compute_capability_is_unsupported() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
-        let card = test_startup_gpu_card(0, 1);
-        let options = EngineOptions { backend: Auto, gpu: Some(GpuChoice::Uuid(card.uuid.clone())), ..Default::default() };
-        let unsupported = "Field \"compute_cap\" is not a valid field to query.";
-        let auto = options.clone().resolve_cuda_launch_gpu(None, |_, _| Err(unsupported.into())).unwrap();
-        assert_eq!(auto.cuda_build(), None);
-        if cfg!(windows) {
-            assert_eq!(auto.device_chain(&[]).first(), Some(&Vulkan));
-        }
-        let unavailable = options.clone().resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, [N/A], 581.29, 8192", card.uuid))).unwrap();
-        assert_eq!(unavailable.cuda_build(), None);
-        let forced = EngineOptions { backend: Cuda, ..options.clone() };
-        assert_eq!(forced.resolve_cuda_launch_gpu(None, |_, _| Err(unsupported.into())).unwrap_err(), unsupported);
-        assert!(options.resolve_cuda_launch_gpu(None, |_, _| Err("GPU has fallen off the bus".into())).is_err());
-    }
-
-    #[test]
-    fn gpu_status_reports_the_cuda_launch_uuid_not_the_saved_choice() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::Cuda;
-
-        let cards = [test_startup_gpu_card(0, 1), test_startup_gpu_card(1, 2)];
-        let chosen = GpuChoice::Uuid(cards[0].uuid.clone());
-        let options = EngineOptions {
-            backend: Cuda,
-            gpu: Some(GpuChoice::Uuid(cards[1].uuid.clone())),
-            resolved_cuda_gpu: Some(CudaLaunchGpu::resolve(Some(&cards[1].uuid), |_, _| {
-                Ok(format!("{}, 8.6, 581.29, 24576", cards[1].uuid))
-            }).unwrap()),
-            ..Default::default()
-        }.to_engine(None);
-        let running = system_gpu_status(Some(&cards), Some(&chosen), Some(&options));
-        assert_eq!(running["chosen_uuid"], cards[0].uuid);
-        assert_eq!(running["running_uuid"], cards[1].uuid);
-        assert_eq!(running["running"], 1);
-        let stopped = system_gpu_status(Some(&cards), Some(&chosen), None);
-        assert!(stopped["running_uuid"].is_null());
-    }
-
-    #[test]
-    fn engine_options_apply_the_saved_vulkan_device_after_reload_and_reorder() {
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let cards = [
-            test_vulkan_gpu(0, "vulkan:8086:Intel integrated graphics", 0x8086, "Intel integrated graphics", 4),
-            test_vulkan_gpu(1, "vulkan:1002:AMD Radeon RX 9060 XT", 0x1002, "AMD Radeon RX 9060 XT", 16),
-        ];
-        let identity = vulkan_identity_at_index(&cards, 1).unwrap();
-        replace_studio_settings_file(&path, &serde_json::json!({
-            "engine_options": {"backend": "vulkan", "gpu": identity},
-            "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
-            "configuration": initial_configuration(),
-        })).unwrap();
-        let mut saved = load_studio_settings(&path).unwrap().engine_options;
-        let chosen = saved.gpu.clone().unwrap();
-        let reordered = [
-            VulkanGpu { index: 0, ..cards[1].clone() },
-            VulkanGpu { index: 1, ..cards[0].clone() },
-        ];
-        for (cards, device) in [(&cards, "Vulkan1"), (&reordered, "Vulkan0")] {
-            saved.resolved_vulkan_gpu = Some(saved_vulkan_gpu(cards, &chosen).unwrap().clone());
-            let launch = saved.clone().to_engine(None);
-            assert_eq!(launch.backend, saved.backend);
-            assert_eq!(launch.device.as_deref(), Some(device));
-            assert_eq!(launch.extra_args, saved.extra_args);
-        }
-        assert!(saved_vulkan_gpu(&reordered[1..], &chosen).is_err());
-    }
-
-    #[test]
-    fn engine_options_leave_device_selection_unchanged_without_a_saved_gpu() {
-        use music_engine::yue_server::ComputeBackend;
-        for backend in [ComputeBackend::Auto, ComputeBackend::Vulkan] {
-            let saved: EngineOptions = serde_json::from_value(serde_json::json!({"backend": backend})).unwrap();
-            let launch = saved.to_engine(None);
-            assert_eq!(launch.backend, backend);
-            assert!(launch.device.is_none());
-            assert!(launch.extra_args.is_empty());
-        }
-    }
-
     fn test_vulkan_gpu(index: u32, identity: &str, vendor: u32, name: &str, memory_gib: u64) -> VulkanGpu {
         VulkanGpu { index, identity: identity.into(), vendor, name: name.into(), memory_bytes: memory_gib << 30, free_memory_bytes: None }
-    }
-
-    #[test]
-    fn engine_options_ambiguous_vulkan_gpu_number_requires_reselection() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::Vulkan;
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let nvidia = [test_startup_gpu_card(0, 1)];
-        let cards = [
-            test_vulkan_gpu(0, "vulkan:8086:Intel", 0x8086, "Intel", 4),
-            test_vulkan_gpu(1, "vulkan:00000000-0000-0000-0000-000000000001", 0x10de, "NVIDIA", 24),
-        ];
-        let legacy = GpuChoice::LegacyIndex(0);
-        replace_studio_settings_file(&path, &serde_json::json!({ "engine_options": { "backend": "vulkan", "gpu": 0 } })).unwrap();
-
-        assert!(saved_vulkan_gpu(&cards, &legacy).unwrap_err().contains("choose a graphics card again"));
-        assert!(resolve_saved_cuda_gpu(&path, Vulkan, &legacy, Some(&nvidia)).unwrap_err().to_string().contains("ambiguous"));
-        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(saved["engine_options"]["gpu"], 0);
-        assert_eq!(vulkan_identity_at_index(&cards, 0).unwrap(), cards[0].identity);
-    }
-
-    #[tokio::test]
-    async fn engine_options_pin_known_nvidia_gpu_when_discovery_recovers() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::{Cuda, Vulkan};
-        let directory = tempfile::tempdir().unwrap();
-        let path = directory.path().join("studio-settings.json");
-        let legacy = GpuChoice::LegacyIndex(0);
-        let settings = serde_json::json!({ "engine_options": { "backend": "cuda", "gpu": 0 } });
-        replace_studio_settings_file(&path, &settings).unwrap();
-        let options = RwLock::new(EngineOptions { backend: Cuda, gpu: Some(legacy.clone()), ..Default::default() });
-        assert!(pin_runtime_gpu(&path, &options, Cuda, &legacy, None).await.unwrap_err().contains("nvidia-smi did not answer"));
-        let nvidia = [test_startup_gpu_card(0, 1)];
-        let pinned = pin_runtime_gpu(&path, &options, Cuda, &legacy, Some(&nvidia)).await.unwrap();
-        assert_eq!(options.read().await.gpu.as_ref(), Some(&pinned));
-        let saved: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
-        assert_eq!(saved["engine_options"]["gpu"], nvidia[0].uuid);
-        let reordered = [test_startup_gpu_card(0, 2), test_startup_gpu_card(1, 1)];
-        assert_eq!(pinned.card(&reordered).unwrap().index, 1);
-
-        let backbone = std::path::Path::new("model.gguf");
-        let card = test_vulkan_gpu(1, "vulkan:00000000-0000-0000-0000-000000000001", 0x10de, "NVIDIA", 24);
-        let mut launch = EngineOptions { backend: Vulkan, gpu: Some(pinned.clone()), ..Default::default() };
-        let fitted_key = launch.fitted_key(backbone).unwrap();
-        launch.resolved_vulkan_gpu = Some(saved_vulkan_gpu(&[card], &pinned).unwrap().clone());
-        assert_eq!(launch.fitted_key(backbone), Some(fitted_key));
     }
 
     #[test]
@@ -17860,38 +17628,6 @@ mod tests {
         assert_eq!(SystemGpuQuery { backend: Some(Vulkan) }.inventory_backend(Auto), Vulkan);
         assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Vulkan), Cuda);
         assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Vulkan), Vulkan);
-    }
-
-    #[test]
-    fn engine_options_preserve_nvidia_uuid_when_leaving_vulkan_for_cuda_or_auto() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Cuda, Vulkan};
-        let nvidia = Some(GpuChoice::Uuid(test_startup_gpu_card(0, 1).uuid));
-        let vulkan = Some(GpuChoice::Uuid("vulkan:8086:Intel".into()));
-        for (backend, saved, expected) in [(Cuda, &nvidia, &nvidia), (Auto, &nvidia, &nvidia), (Cpu, &nvidia, &None), (Cuda, &vulkan, &None)] {
-            let mut request = EngineOptions { backend, gpu: saved.clone(), ..Default::default() };
-            request.keep_gpu_on_backend_change(Vulkan, saved, false);
-            assert_eq!(&request.gpu, expected);
-            request.validate_gpu().unwrap();
-        }
-        let mut request = EngineOptions { backend: Auto, ..Default::default() };
-        request.keep_gpu_on_backend_change(Vulkan, &nvidia, false);
-        assert!(request.gpu.is_none());
-        request.keep_gpu_on_backend_change(Vulkan, &nvidia, true);
-        assert_eq!(request.gpu, nvidia);
-    }
-
-    #[test]
-    fn gpu_cuda_to_auto_preserves_an_omitted_pin_but_honors_an_explicit_clear() {
-        use hardware::GpuChoice;
-        use music_engine::yue_server::ComputeBackend::{Auto, Cuda};
-
-        let nvidia = Some(GpuChoice::Uuid(test_startup_gpu_card(1, 2).uuid));
-        let mut request = EngineOptions { backend: Auto, ..Default::default() };
-        request.keep_gpu_on_backend_change(Cuda, &nvidia, false);
-        assert!(request.gpu.is_none());
-        request.keep_gpu_on_backend_change(Cuda, &nvidia, true);
-        assert_eq!(request.gpu, nvidia);
     }
 
     #[test]
@@ -17905,44 +17641,10 @@ mod tests {
         for (identity, index) in [("vulkan:ABCDEF000123456789AB0123456789AB", 0), ("vulkan:000010DE:NVIDIA", 1)] {
             let options = EngineOptions { backend: Vulkan, gpu: Some(GpuChoice::Uuid(identity.into())), ..Default::default() };
             options.validate_gpu().unwrap();
-            assert_eq!(saved_vulkan_gpu(&cards, options.gpu.as_ref().unwrap()).unwrap().index, index);
+            assert_eq!(find_vulkan_gpu(&cards, identity).unwrap().index, index);
         }
         let duplicate = VulkanGpu { index: 2, identity: "vulkan:10DE:NVIDIA".into(), ..cards[1].clone() };
         assert!(find_vulkan_gpu(&[cards[1].clone(), duplicate], "vulkan:10de:NVIDIA").is_err());
-    }
-
-    #[test]
-    fn gpu_vulkan_picker_lists_cards_and_still_offers_clear_when_discovery_fails() {
-        use hardware::GpuChoice;
-        let card = test_vulkan_gpu(1, "vulkan:1002:Radeon", 0x1002, "Radeon", 8);
-        let chosen = GpuChoice::Uuid(card.identity.clone());
-        let available = system_vulkan_gpu_status(Ok(std::slice::from_ref(&card)), Some(&chosen), Some(&card), true);
-        assert_eq!(available["cards"], serde_json::json!([{ "index": 1, "uuid": "vulkan:1002:Radeon", "name": "Radeon", "memory_gb": 8.0 }]));
-        assert_eq!(available["chosen"], 1);
-        assert_eq!(available["running_uuid"], "vulkan:1002:Radeon");
-
-        let unavailable = system_vulkan_gpu_status(Err("Vulkan loader unavailable"), Some(&chosen), None, false);
-        assert_eq!(unavailable["cards"], serde_json::json!([]));
-        assert_eq!(unavailable["chosen_uuid"], "vulkan:1002:Radeon");
-        assert_eq!(unavailable["discovery_error"], "Vulkan loader unavailable");
-    }
-
-    #[test]
-    fn engine_options_vulkan_gpu_status_resolves_the_saved_nvidia_uuid() {
-        use hardware::GpuChoice;
-        let card = test_vulkan_gpu(1, "vulkan:00000000-0000-0000-0000-000000000001", 0x10de, "NVIDIA", 24);
-        let saved = GpuChoice::Uuid(test_startup_gpu_card(0, 1).uuid);
-        let result = system_vulkan_gpu_status(Ok(std::slice::from_ref(&card)), Some(&saved), None, false);
-        assert_eq!(result["chosen_uuid"], card.identity);
-        assert!(result["chosen_missing"].is_null());
-    }
-
-    #[test]
-    fn engine_options_vulkan_gpu_status_does_not_report_a_stopped_engine() {
-        let card = test_vulkan_gpu(1, "vulkan:1002:Radeon", 0x1002, "Radeon", 8);
-        let result = system_vulkan_gpu_status(Ok(std::slice::from_ref(&card)), None, Some(&card), false);
-        assert!(result["running"].is_null());
-        assert!(result["running_uuid"].is_null());
     }
 
     #[test]
@@ -17961,7 +17663,7 @@ mod tests {
         };
         let fitted_small = options.fitted_key(backbone).unwrap();
         options.fitted_max_seq.insert(fitted_small.clone(), MIN_MAX_SEQ);
-        let free = options.card_free_gib(|_, _| panic!("Vulkan must not query CUDA memory"));
+        let free = options.card_free_gib();
         assert_eq!(free, Some(6.0));
         assert!(!options.keep_choice(Some(backbone), false, free).keep);
         assert!(options.small_radeon());
@@ -17972,34 +17674,15 @@ mod tests {
         assert_eq!(options.fitted_key(backbone), Some(fitted_small));
         options.resolved_vulkan_gpu = Some(large.clone());
         assert_eq!(options.card_total_gib(), 24.0);
-        assert_eq!(options.card_free_gib(|_, _| panic!("Vulkan must not query CUDA memory")), None);
+        assert_eq!(options.card_free_gib(), None);
         assert!(!options.keep_choice(Some(backbone), false, None).keep);
         options.resolved_vulkan_gpu = Some(VulkanGpu { free_memory_bytes: Some(20 << 30), ..large });
-        let free = options.card_free_gib(|_, _| panic!("Vulkan must not query CUDA memory"));
+        let free = options.card_free_gib();
         assert_eq!(free, Some(20.0));
         assert!(options.keep_choice(Some(backbone), false, free).keep);
         assert!(!options.small_radeon());
         assert_eq!(options.tracks_for_request(backbone, free.unwrap(), MODEL_CONTEXT, 600.0, true, false, 2), None);
         assert_eq!(options.effective_max_seq(Some(backbone)), None);
-    }
-
-    #[test]
-    fn gpu_default_vulkan_launch_uses_the_budget_of_vulkan_zero() {
-        use music_engine::yue_server::ComputeBackend::Vulkan;
-
-        let other = test_vulkan_gpu(1, "vulkan:1002:Radeon 24", 0x1002, "Radeon 24", 24);
-        let default = VulkanGpu { free_memory_bytes: Some(6 << 30), ..test_vulkan_gpu(0, "vulkan:1002:Radeon 8", 0x1002, "Radeon 8", 8) };
-        let options = EngineOptions {
-            backend: Vulkan,
-            resolved_vulkan_gpu: vulkan_launch_gpu(Ok(vec![other, default]), None).unwrap(),
-            max_batch: Some(2),
-            ..Default::default()
-        };
-        let free = options.card_free_gib(|_, _| panic!("Vulkan must not query CUDA memory")).unwrap();
-        let backbone = std::path::Path::new("YuE2-3B-Q8_0.gguf");
-        assert_eq!(free, 6.0);
-        assert_eq!(options.tracks_for_request(backbone, free, MODEL_CONTEXT, 600.0, true, false, 2), Some(1));
-        assert_eq!(options.to_engine(None).device.as_deref(), Some("Vulkan0"));
     }
 
     #[tokio::test]

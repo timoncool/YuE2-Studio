@@ -25,6 +25,18 @@ pub(super) async fn start(
         .arg("--models")
         .arg(models)
         .args(["--host", "127.0.0.1", "--port", &port.to_string()]);
+    if std::env::var_os("YUE_HOTSTEP_SERVER").is_some_and(|path| !path.is_empty()) {
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        if let Some(card) = &plan.resolved_cuda_gpu {
+            apply_child_gpu(command.as_std_mut(), ChildGpu::Cuda(&card.uuid));
+            command.args(["--device", "CUDA0"]);
+        } else if let Some(card) = &plan.resolved_vulkan_gpu {
+            apply_child_gpu(command.as_std_mut(), ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+        } else if !cfg!(target_os = "macos") {
+            command.args(["--device", "CPU"]);
+        }
+    }
     if let Some(directory) = exe.parent() {
         command.current_dir(directory);
     }

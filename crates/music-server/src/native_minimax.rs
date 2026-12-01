@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{EngineClient, engine_result, hardware};
+use crate::{EngineClient, engine_result};
 
 pub(crate) const ENGINE_ID: &str = "minimaxmusic-cpp";
 
@@ -1028,20 +1028,10 @@ impl Launch {
         if let Some(root) = &self.adapters_root {
             command.arg("--adapters").arg(root);
         }
-        let machine = hardware::hardware();
-        if machine.nvidia && !cfg!(target_os = "macos") {
-            let compute = machine
-                .compute_capability
-                .context("Could not read the NVIDIA card for MiniMax")?;
-            let driver = machine
-                .driver_major
-                .context("Could not read the NVIDIA driver for MiniMax")?;
-            let build = hardware::cuda_build(compute, driver).with_context(|| {
-                format!(
-                    "MiniMax CUDA is unavailable: {}",
-                    hardware::cuda_unavailable_reason(&machine)
-                )
-            })?;
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        if let Some(card) = &plan.resolved_cuda_gpu {
+            let build = card.build.context("MiniMax has no CUDA build for the selected card")?;
             let library = if cfg!(windows) {
                 "ggml-cuda.dll"
             } else {
@@ -1057,10 +1047,15 @@ impl Launch {
                     folder.display()
                 );
             }
+            apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
             command.args(["--device", "CUDA0"]);
-            if hardware::accumulates_in_fp16() {
+            if card.compute < (8, 0) {
                 command.arg("--clamp-fp16");
             }
+        } else if let Some(card) = &plan.resolved_vulkan_gpu {
+            apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+        } else if !cfg!(target_os = "macos") {
+            command.args(["--device", "CPU"]);
         }
 
         // Use the engine bundle and its installed runtime before inherited

@@ -228,9 +228,26 @@ pub enum RunStatus {
     Interrupted,
 }
 
-/// The device of the last "[Load] <part> backend: <device>" line a trainer
-/// wrote. The "DiT" part is not one: the trainer keeps that copy of the base
-/// in memory and computes on the card, and does not start without a card.
+fn training_gpu_command(command: &mut std::process::Command, card: &crate::CudaLaunchGpu) {
+    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+    apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
+    command.env("GGML_BACKEND", "CUDA0");
+}
+
+#[test]
+fn training_gpu_spawn_uses_the_card_of_each_start() {
+    for uuid in ["GPU-00000000-0000-0000-0000-000000000001", "GPU-00000000-0000-0000-0000-000000000002"] {
+        let card = crate::hardware::NvidiaCard { index: 1, uuid: uuid.into(), name: "NVIDIA".into(), memory_gb: 8.0 };
+        let gpu = crate::CudaLaunchGpu::resolve(&card, |_, _| Ok(format!("{uuid}, 8.6, 581.29, 8192, 6144"))).unwrap();
+        let mut command = std::process::Command::new("trainer");
+        training_gpu_command(&mut command, &gpu);
+        for (key, value) in [("CUDA_VISIBLE_DEVICES", uuid), ("CUDA_DEVICE_ORDER", "PCI_BUS_ID"), ("GGML_BACKEND", "CUDA0")] {
+            assert!(command.get_envs().any(|(name, env)| name == key && env == Some(std::ffi::OsStr::new(value))));
+        }
+    }
+}
+
+/// The GPU that computes, not the CPU copy of the base weights reported on the "DiT" line.
 fn trainer_device(log: &str) -> Option<String> {
     log.lines().rev().find_map(|line| {
         let rest = line.trim().strip_prefix("[Load] ")?;
@@ -2015,10 +2032,12 @@ impl Training {
                 run.trainer.is_some_and(|trainer| trainer.generation.is_some())
             };
             log.write_all(format!("==== {}\n", stage.id).as_bytes()).await?;
+            let gpu = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            let card = gpu.require_cuda()?;
             let cuda12_runtime = (cfg!(windows) && !signed_trainer
                 && (trainer == self.downloader.runtime_dir(trainer_folder()).join(&trainer_source().shipped_as)
                     || trainer == self.previous_trainer())
-                && crate::trainer_cuda_build() == Some(crate::hardware::CudaBuild::Cuda12))
+                && crate::trainer_build_for(card.build, Some(card.compute), cfg!(windows)) == Some(crate::hardware::CudaBuild::Cuda12))
                 .then(|| -> Result<_> {
                     let asset = cuda12_backend();
                     if !self.downloader.is_installed(asset) {
@@ -2055,7 +2074,7 @@ impl Training {
             }
             // The pack carries ggml's processor builds beside CUDA; without this
             // a card whose CUDA does not load would train on the processor.
-            command.env("GGML_BACKEND", "CUDA0");
+            training_gpu_command(command.as_std_mut(), card);
             if stage.id == crate::rvc_burn::STAGE {
                 let folder = trainer.parent().context("RVC Burn runtime folder")?.to_owned();
                 command.envs(crate::rvc_burn::Runtime::from_folder(folder).environment(run_dir));

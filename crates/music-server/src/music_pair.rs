@@ -312,6 +312,7 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
                     "Install the selected YuE2 model set.".into(),
                 );
             }
+            refresh_engine_gpu_cache(state).await.map_err(anyhow::Error::msg)?;
             let plan = engine_device_plan(state).await.map_err(anyhow::Error::msg)?;
             if plan.options.backend == music_engine::yue_server::ComputeBackend::Hip {
                 let status = state.engine_hip.status().await;
@@ -526,30 +527,21 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
 mod tests {
     use super::*;
 
+    #[cfg(not(target_os = "macos"))]
     #[test]
     fn music_pair_checks_cuda_libraries_for_the_launch_gpu() {
-        use hardware::CudaBuild::{Cuda12, Cuda13};
+        use hardware::CudaBuild::Cuda12;
         use hardware::GpuChoice;
         use music_engine::yue_server::ComputeBackend::Cuda;
 
-        let ampere = "GPU-00000000-0000-0000-0000-000000000001";
-        let pascal = "GPU-00000000-0000-0000-0000-000000000002";
-        let options = EngineOptions {
-            backend: Cuda,
-            gpu: Some(GpuChoice::Uuid(pascal.into())),
-            resolved_cuda_gpu: Some(
-                CudaLaunchGpu::resolve(None, |_, _| Ok(format!("{ampere}, 8.6, 581.29, 24576")))
-                    .unwrap(),
-            ),
-            ..Default::default()
-        };
-        assert_eq!(options.cuda_build(), Some(Cuda13));
-        let options = options
-            .resolve_cuda_launch_gpu(None, |selected, _| {
-                assert_eq!(selected, Some(pascal));
-                Ok(format!("{pascal}, 6.1, 581.29, 8192"))
-            })
-            .unwrap();
+        let card = |index, uuid: &str| hardware::NvidiaCard { index, uuid: uuid.into(), name: "NVIDIA".into(), memory_gb: 8.0 };
+        let ampere = card(0, "GPU-00000000-0000-0000-0000-000000000001");
+        let pascal = card(1, "GPU-00000000-0000-0000-0000-000000000002");
+        let options = resolve_engine_device(Cuda, Some(GpuChoice::Uuid(pascal.uuid.clone())),
+            &Ok(vec![ampere, pascal.clone()]), &Ok(Vec::new()), |selected, _| {
+                assert_eq!(selected, Some(pascal.uuid.as_str()));
+                Ok(format!("{}, 6.1, 581.29, 8192, 6144", pascal.uuid))
+            }).unwrap();
         let plan = EngineDevicePlan {
             chain: options.device_chain(&[]),
             options,

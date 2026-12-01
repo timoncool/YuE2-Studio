@@ -173,8 +173,23 @@ impl Launch {
             }
             command.arg("--adapters").arg(adapters);
         }
-        if let Some(device) = &self.device {
-            command.arg("--device").arg(device);
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        let mut cuda_backend = cuda_backend;
+        if self.device.as_deref() == Some("CPU") {
+            command.args(["--device", "CPU"]);
+        } else {
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            if let Some(card) = &plan.resolved_cuda_gpu {
+                apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
+                command.args(["--device", "CUDA0"]);
+            } else {
+                cuda_backend = None;
+                if let Some(card) = &plan.resolved_vulkan_gpu {
+                    apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+                } else if !cfg!(target_os = "macos") {
+                    command.args(["--device", "CPU"]);
+                }
+            }
         }
         if let Some(path) = music_core::process::own_libraries_first(&executable) {
             command.env("LD_LIBRARY_PATH", path);

@@ -7,7 +7,6 @@ fn main() -> anyhow::Result<()> {
     if !music_engine::process_group::bind_children_to_this_process() {
         eprintln!("this process could not create its own job object; the engine is stopped by the supervisor only");
     }
-    music_server::apply_saved_gpu();
     // the port is decided before the async workers start: deciding it can wait on netsh
     music_engine::yue_server::engine_port();
     let served = tokio::runtime::Builder::new_multi_thread().enable_all().build()?.block_on(music_server::serve());
