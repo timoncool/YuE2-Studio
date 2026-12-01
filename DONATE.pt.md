@@ -6,6 +6,7 @@
 
 [![Donate Card](https://img.shields.io/badge/Card_%2F_PayPal-dalink.to-29ABE2?style=for-the-badge&logo=paypal&logoColor=white)](https://dalink.to/nerual_dreming)
 [![Boosty](https://img.shields.io/badge/Monthly-Boosty-F15F2C?style=for-the-badge)](https://boosty.to/neuro_art)
+[![lava.top](https://img.shields.io/badge/Any_country-lava.top-EC4899?style=for-the-badge)](https://app.lava.top/timoncool)
 
 </div>
 
@@ -21,6 +22,7 @@ do Udio, é essa diferença que mantém vivo um trabalho como este.
 |-------|---------|
 | 💳 Cartão / PayPal / Apple Pay (qualquer moeda) | [dalink.to/nerual_dreming](https://dalink.to/nerual_dreming) |
 | 🎨 Boosty (mensal / alternativa ao Patreon)     | [boosty.to/neuro_art](https://boosty.to/neuro_art) |
+| 🌍 Cartão, PayPal ou método local — de qualquer país | [lava.top/timoncool](https://app.lava.top/timoncool) |
 
 ### Criptomoedas
 
