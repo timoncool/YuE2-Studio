@@ -111,7 +111,11 @@ it.each([
   expect(saveFile).toHaveBeenCalledExactlyOnceWith(`${retainedTitle}${suffix}`, { url: `${partsUrl}/own` });
 });
 
-it('downloads the original MIDI bytes under the localized name despite the server attachment filename', async () => {
+it.each([
+  { scenario: 'short title', title: 'Ночной поезд', expectedTitle: 'Ночной поезд' },
+  { scenario: 'long Cyrillic title', title: 'Я'.repeat(112), expectedTitle: 'Я'.repeat(98) },
+  { scenario: 'four-byte character at the limit', title: `${'Я'.repeat(98)}🎵`, expectedTitle: 'Я'.repeat(98) },
+])('downloads the original MIDI bytes under a localized filename that fits ($scenario)', async ({ title, expectedTitle }) => {
   vi.stubGlobal('__TAURI__', undefined);
   vi.mocked(saveFile).mockReset();
   const bytes = new Uint8Array([0x4d, 0x54, 0x68, 0x64]);
@@ -119,7 +123,7 @@ it('downloads the original MIDI bytes under the localized name despite the serve
     'Content-Disposition': 'attachment; filename="track - Lead (from score).mid"',
     'Content-Type': 'audio/midi',
   } });
-  const fetcher = await mountListing('Ночной поезд', scoreListing('lead'), response);
+  const fetcher = await mountListing(title, scoreListing('lead'), response);
   const createObjectURL = vi.fn<(blob: Blob) => string>(() => 'blob:midi');
   const revokeObjectURL = vi.fn();
   vi.stubGlobal('URL', class extends URL {
@@ -135,7 +139,9 @@ it('downloads the original MIDI bytes under the localized name despite the serve
   await act(async () => clickDownload('Ведущая линия'));
 
   expect(fetcher.mock.calls).toEqual([[apiUrl(partsUrl)], [apiUrl(`${partsUrl}/lead`)]]);
-  expect(download).toHaveBeenCalledExactlyOnceWith('blob:midi', 'Ночной поезд - Ведущая линия (из партитуры).mid');
+  const expectedName = `${expectedTitle} - Ведущая линия (из партитуры).mid`;
+  expect(download).toHaveBeenCalledExactlyOnceWith('blob:midi', expectedName);
+  expect(new TextEncoder().encode(expectedName).length).toBeLessThanOrEqual(255);
   expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'audio/midi' }));
   const [[blob]] = createObjectURL.mock.calls;
   expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);

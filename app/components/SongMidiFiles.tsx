@@ -14,6 +14,7 @@ interface Listing {
 
 const safeFileComponent = (text: string) => text.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim();
 const WINDOWS_FILENAME_LIMIT = 255;
+const BROWSER_FILENAME_BYTE_LIMIT = 255;
 
 /**
  * A song's MIDI, each file named for where its notes come from: the score the
@@ -41,14 +42,21 @@ export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({
     const partName = safeFileComponent(label);
     const template = t(source === 'score' ? 'exportMidiScoreFileName' : 'exportMidiFileName');
     const formatName = (fileTitle: string) => template.replace(/\{title\}|\{part\}/g, token => token === '{title}' ? fileTitle : partName);
-    const titleLimit = WINDOWS_FILENAME_LIMIT - formatName('').length;
+    const desktop = isDesktop();
+    const fixedName = formatName('');
+    let titleLimit = WINDOWS_FILENAME_LIMIT - fixedName.length;
+    if (!desktop) {
+      const encoder = new TextEncoder();
+      const availableBytes = BROWSER_FILENAME_BYTE_LIMIT - encoder.encode(fixedName).length;
+      titleLimit = encoder.encodeInto(title, new Uint8Array(availableBytes)).read;
+    }
     const shortenedTitle = title.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
     const name = formatName(shortenedTitle);
     const url = `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}`;
 
     setError(null);
     try {
-      if (isDesktop()) {
+      if (desktop) {
         await saveFile(name, { url });
         return;
       }
