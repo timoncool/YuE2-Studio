@@ -463,6 +463,7 @@ impl Acpp {
             }
             if let Some(path) = &ld_library_path {
                 command.env("LD_LIBRARY_PATH", path);
+                dub_core::proc::outside_appimage(command);
             }
         })
     }
@@ -615,8 +616,8 @@ fn new_launch(mut config: ServerConfig) -> Result<(ServerConfig, File)> {
             Err(error) => return Err(error).with_context(context),
         }
         completed += 1;
-        if completed >= LAUNCH_HISTORY {
-            fs::remove_dir_all(&directory).with_context(|| format!("remove old audio.cpp launch {}", directory.display()))?;
+        if completed >= LAUNCH_HISTORY && let Err(error) = fs::remove_dir_all(&directory) {
+            eprintln!("[WARN] could not remove old audio.cpp launch {}: {error}", directory.display());
         }
     }
 
@@ -915,7 +916,21 @@ mod tests {
 
     #[cfg(target_os = "linux")]
     #[test]
-    fn acpp_non_cuda_overrides_keep_the_packaged_library_directory() {
+    fn acpp_non_cuda_overrides_keep_the_packaged_libraries_but_not_appimage_libraries() {
+        const APPDIR: &str = "/tmp/yue-acpp-test.AppDir";
+        const SYSTEM_LIBRARIES: &str = "/opt/yue-acpp-test/lib";
+        if std::env::var_os("APPDIR").as_deref() != Some(std::ffi::OsStr::new(APPDIR)) {
+            let output = std::process::Command::new(std::env::current_exe().unwrap())
+                .args(["--exact", "acpp::tests::acpp_non_cuda_overrides_keep_the_packaged_libraries_but_not_appimage_libraries"])
+                .env("APPDIR", APPDIR)
+                .env("LD_LIBRARY_PATH", format!("{APPDIR}/usr/lib:{SYSTEM_LIBRARIES}"))
+                .output().unwrap();
+            let stdout = String::from_utf8_lossy(&output.stdout);
+            assert!(output.status.success() && stdout.contains("1 passed"),
+                "AppImage regression check failed: {stdout}\n{}", String::from_utf8_lossy(&output.stderr));
+            return;
+        }
+
         let root = tempfile::tempdir().unwrap();
         let acpp = Acpp::new(root.path());
         for build in [Build::Cpu, Build::Vulkan] {
@@ -925,10 +940,9 @@ mod tests {
             let mut command = std::process::Command::new(&config.exe);
             prepare(&mut command);
             let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
-            let inherited = std::env::var_os("LD_LIBRARY_PATH");
-            let mut expected = vec![config.exe.parent().unwrap().to_path_buf(), acpp.folder(build)];
-            expected.extend(inherited.iter().flat_map(std::env::split_paths));
-            assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
+            assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), [
+                config.exe.parent().unwrap().to_path_buf(), acpp.folder(build), PathBuf::from(SYSTEM_LIBRARIES),
+            ]);
         }
     }
 
@@ -982,6 +996,31 @@ mod tests {
         drop(active_lock);
         let (_next, _lock) = new_launch(config).unwrap();
         assert!(!active.data_dir.exists());
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn acpp_launch_survives_an_undeletable_old_log_and_retries_pruning() {
+        use std::os::windows::fs::OpenOptionsExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        let config = acpp.config(Build::Cpu, Vec::new()).unwrap();
+        let (old, activity) = new_launch(config.clone()).unwrap();
+        drop(activity);
+        fs::write(old.output_path(), "old server output").unwrap();
+        let viewer = OpenOptions::new().read(true).share_mode(0).open(old.output_path()).unwrap();
+        for _ in 1..LAUNCH_HISTORY {
+            new_launch(config.clone()).unwrap();
+        }
+
+        let (launch, _activity) = new_launch(config.clone()).unwrap();
+        assert!(launch.data_dir.is_dir());
+        assert!(old.data_dir.is_dir());
+
+        drop(viewer);
+        let (_next, _activity) = new_launch(config).unwrap();
+        assert!(!old.data_dir.exists());
     }
 
     #[test]
