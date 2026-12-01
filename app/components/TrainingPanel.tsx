@@ -1255,7 +1255,7 @@ function TrainingDropZone({ onPicked, disabled, children }: { onPicked: (files: 
 
 /** `voices` is the RVC section's copy: the same datasets, trained into a voice. */
 export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }) => {
-  const { t } = useStrings();
+  const { t, tt } = useStrings();
   const { language } = useI18n();
   const [state, setState] = useState<TrainingState | null>(null);
   const [error, setError] = useState<string | null>(null);
@@ -1343,7 +1343,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
     }
   };
 
-  const prepare = async (request: PrepareRequest) => {
+  const prepare = async (request: PrepareRequest & { retry?: boolean }) => {
     if (!dataset) return;
     setError(null);
     try {
@@ -1380,6 +1380,9 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
   };
 
   if (!state) return <p className="flex items-center gap-2 text-sm text-zinc-500"><Loader2 size={14} className="animate-spin" />{offline}</p>;
+  const jobFailures = job && dataset && job.dataset === dataset.id && job.finished
+    ? job.failures.filter(failure => !failure.item)
+    : [];
   const selectedBase = dataset && bases[dataset.id];
   const canTrainAfter = !selectedBase || selectedBase === 'stock'
     ? state.pack_ready
@@ -1440,6 +1443,15 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
 
       {!dataset && <DatasetList state={state} busy={Boolean(adding)} onOpen={id => { setOpenId(id); setStep(state.runs.some(run => run.dataset_id === id && run.status === 'running') ? 'result' : 'songs'); }} onNew={files => void createFrom(files)} onImport={files => void importFolder(files)} importing={importing} />}
 
+      {jobFailures.map(failure => (
+        <ErrorNote key={`${failure.step}:${failure.error}`} compact
+          text={`${tt(failure.step === 'training' ? 'trainingJob_training' : 'trainingJob_job')}: ${tt('trainingStatus_failed')}`}
+          detail={failure.error}
+          action={failure.step === 'job' ? {
+            label: t('trainingRetrySong'), disabled: busy,
+            run: () => void prepare({ lyrics: 'none', style: 'none', retry: true }),
+          } : undefined} />
+      ))}
       {dataset && step === 'songs' && (
         <SongsStep key={dataset.id}
           state={state}

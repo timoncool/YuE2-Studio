@@ -1966,7 +1966,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/openrouter/catalog", get(openrouter_catalog))
         .route("/v1/openrouter/catalog/refresh", post(refresh_openrouter_catalog))
         .route("/v1/openrouter/transcriptions", post(create_openrouter_transcription))
-        .route("/v1/lyrics/recognise", post(recognise_lyrics))
+        .route("/v1/lyrics/recognise", post(recognise_lyrics).layer(DefaultBodyLimit::max(LYRICS_RECOGNITION_BODY_LIMIT)))
         .route("/v1/openrouter/covers", post(create_openrouter_cover))
         .route("/editor", get(|| async { axum::response::Redirect::permanent("/editor/index.html") }))
         .route("/editor/{*path}", get(editor_asset))
@@ -2252,13 +2252,9 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                 if running {
                     start_backoff.reset_failures();
                 }
-                // the card has one owner: a preparation or a training run
-                // holding it is left alone, and the engine comes back after
-                let preparing = state.prepare.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().is_some_and(|job| !job.finished);
-                let card_taken = preparing || state.training.active_run().await.is_some();
-                // a restart under way elsewhere is left alone
+                // A preparation owns the card only while holding the lease. A trainer keeps it after submission.
                 let quiet = state.engine_use.try_write().ok();
-                if ready && !running && !card_taken && quiet.is_some() && !engine_is_paused(&state)
+                if ready && !running && quiet.is_some() && state.training.active_run().await.is_none() && !engine_is_paused(&state)
                     && start_backoff.allow(std::time::Instant::now())
                     && !state.music_server.health().await
                 {
@@ -5360,14 +5356,14 @@ async fn read_activity(State(state): State<AppState>) -> Json<Value> {
 /// making the user then find a download button for it is a second instruction
 /// nobody asked for. The first track that needs timings fetches the model and
 /// carries on.
-async fn ensure_local_recogniser(state: &AppState, config: &lyrics_sync::LyricsSyncConfig, song_id: &str) -> bool {
+async fn ensure_local_recogniser(state: &AppState, config: &lyrics_sync::LyricsSyncConfig, song_id: &str) -> anyhow::Result<()> {
     let title = state.library.get_song(song_id).ok().flatten().map(|song| song.title).unwrap_or_default();
     ensure_local_recogniser_named(state, config, song_id, &title).await
 }
 
 /// The same for a recording that is not a song of the library: the activity
 /// strip names it by `title`.
-async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::LyricsSyncConfig, song_id: &str, title: &str) -> bool {
+async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::LyricsSyncConfig, song_id: &str, title: &str) -> anyhow::Result<()> {
     let ready = |state: &AppState| match config.provider {
         lyrics_sync::AsrProvider::Parakeet => state.lyrics_sync.parakeet_ready(config.runtime, config.whisper_model.as_deref()),
         lyrics_sync::AsrProvider::Whisper => {
@@ -5376,71 +5372,46 @@ async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::L
         _ => true,
     };
     if ready(state) {
-        return true;
+        return Ok(());
     }
-    // CrisperWhisper runs in audio.cpp's server, which the tools share and download into their own folder
-    if config.provider == lyrics_sync::AsrProvider::Whisper {
-        if let Ok(build) = acpp::build_for_runtime(config.runtime) {
+    note_activity(state, song_id, title, "karaoke", "running", Some("karaoke.downloading".into())).await;
+    let outcome = async {
+        // CrisperWhisper runs in audio.cpp's server, which the tools share.
+        if config.provider == lyrics_sync::AsrProvider::Whisper {
+            let build = acpp::build_for_runtime(config.runtime)?;
             if !state.acpp.installed(build) {
-                note_activity(state, song_id, title, "karaoke", "running", Some("karaoke.downloading".into())).await;
-                if let Err(error) = install_acpp(state, build, "karaoke").await {
-                    eprintln!("could not fetch audio.cpp's server for CrisperWhisper: {error:#}");
-                    note_activity(state, song_id, title, "karaoke", "failed", Some(format!("{error:#}"))).await;
-                    return false;
+                install_acpp(state, build, "karaoke").await.context("download audio.cpp for CrisperWhisper")?;
+            }
+        }
+        let assets = match config.provider {
+            lyrics_sync::AsrProvider::Parakeet => karaoke_set("parakeet", config.runtime, config.whisper_model.as_deref()),
+            lyrics_sync::AsrProvider::Whisper => karaoke_set("whisper", config.runtime, config.whisper_model.as_deref()),
+            _ => Vec::new(),
+        };
+        let downloader = state.lyrics_sync.downloader();
+        let install = downloader.install_all("karaoke", &assets);
+        tokio::pin!(install);
+        let mut progress_tick = tokio::time::interval(std::time::Duration::from_millis(700));
+        loop {
+            tokio::select! {
+                result = &mut install => break result?,
+                _ = progress_tick.tick() => {
+                    if let Some(progress) = downloader.active_for("karaoke").await.filter(|progress| !progress.done) {
+                        let percent = (progress.downloaded_bytes * 100).checked_div(progress.total_bytes).unwrap_or(0).min(100);
+                        note_activity(state, song_id, title, "karaoke", "running", Some(format!("karaoke.downloading {percent}%"))).await;
+                    }
                 }
             }
         }
+        anyhow::ensure!(ready(state), "karaoke.model-missing");
+        Ok(())
+    }.await;
+    let problem = outcome.as_ref().err().map(|error| format!("{error:#}"));
+    if let Some(error) = &problem {
+        eprintln!("could not fetch the karaoke recogniser: {error}");
     }
-
-    let missing: Vec<&'static lyrics_sync::Asset> = match config.provider {
-        lyrics_sync::AsrProvider::Parakeet => lyrics_sync::parakeet_assets(config.runtime, config.whisper_model.as_deref())
-            .into_iter()
-            .filter_map(lyrics_sync::asset)
-            .filter(|asset| !state.lyrics_sync.downloader().is_installed(asset))
-            .collect(),
-        // Whatever the chosen recogniser is made of, by the same reckoning the
-        // panel uses. Naming the files here by hand is how this went on asking
-        // for `whisper-cuda` after that asset had ceased to exist, and then
-        // concluded that nothing was missing and nothing was ready.
-        lyrics_sync::AsrProvider::Whisper => karaoke_set("whisper", config.runtime, config.whisper_model.as_deref())
-            .into_iter()
-            .filter(|asset| !state.lyrics_sync.downloader().is_installed(asset))
-            .collect(),
-        _ => Vec::new(),
-    };
-    if missing.is_empty() {
-        return ready(state);
-    }
-
-    note_activity(state, song_id, title, "karaoke", "running", Some("karaoke.downloading".into())).await;
-    for asset in missing {
-        if let Err(error) = state.lyrics_sync.downloader().install("karaoke", asset).await {
-            eprintln!("could not fetch the karaoke model {}: {error}", asset.id);
-            note_activity(state, song_id, title, "karaoke", "failed", Some(format!("{error:#}"))).await;
-            return false;
-        }
-        // The downloader runs one file at a time in the background; the timings
-        // wait for it rather than starting against half a model. The wait is
-        // reported with real numbers: a spinner that says "downloading" for ten
-        // minutes without moving is indistinguishable from one that is stuck.
-        loop {
-            let Some(progress) = state.lyrics_sync.downloader().active().await else { break };
-            if progress.done {
-                break;
-            }
-            let percent = if progress.total_bytes > 0 {
-                (progress.downloaded_bytes * 100 / progress.total_bytes).min(100)
-            } else {
-                0
-            };
-            note_activity(state, song_id, title, "karaoke", "running", Some(format!("karaoke.downloading {percent}%"))).await;
-            tokio::time::sleep(std::time::Duration::from_millis(700)).await;
-        }
-    }
-    // the download was this record's work: done or failed here, so no caller leaves it "downloading"
-    let now_ready = ready(state);
-    note_activity(state, song_id, title, "karaoke", if now_ready { "done" } else { "failed" }, (!now_ready).then(|| "karaoke.model-missing".to_string())).await;
-    now_ready
+    note_activity(state, song_id, title, "karaoke", if outcome.is_ok() { "done" } else { "failed" }, problem).await;
+    outcome
 }
 
 async fn time_lyrics_for(state: AppState, song_id: String) {
@@ -5456,7 +5427,7 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
     if config.provider == lyrics_sync::AsrProvider::OpenRouter && credentials::openrouter_api_key().is_none() {
         return;
     }
-    if !ensure_local_recogniser(&state, &config, &song_id).await {
+    if ensure_local_recogniser(&state, &config, &song_id).await.is_err() {
         return;
     }
     let Ok(Some(song)) = state.library.get_song(&song_id) else { return };
@@ -9657,7 +9628,7 @@ async fn recognise_track(
                 .await
                 .map_err(|error| anyhow::anyhow!("the recogniser stopped: {error}"))?
         }
-        lyrics_sync::AsrProvider::OpenRouter => karaoke_words_from_openrouter(state, config, &path.to_string_lossy(), language.as_deref()).await,
+        lyrics_sync::AsrProvider::OpenRouter => karaoke_words_from_openrouter(state, config, &path, language.as_deref()).await,
     }
 }
 
@@ -9782,7 +9753,7 @@ async fn match_score_sections(
     if !config.available() {
         return Err(api_error(StatusCode::CONFLICT, "karaoke.off".into()));
     }
-    if !ensure_local_recogniser(&state, &config, song_id.as_deref().unwrap_or_default()).await {
+    if ensure_local_recogniser(&state, &config, song_id.as_deref().unwrap_or_default()).await.is_err() {
         return Err(api_error(StatusCode::CONFLICT, "karaoke.model-missing".into()));
     }
     let work = tempfile::tempdir().map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
@@ -9800,7 +9771,8 @@ async fn match_score_sections(
             let song = state.library.get_song(id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
                 .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found.".into()))?;
             refuse_trashed(&song)?;
-            state.library.media_path_for_song(&song).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "The track's audio is not in the library.".into()))?
+            cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals"))
+                .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "The track's audio is not in the library.".into()))?
         }
         (None, None) => return Err(bad("Send the source recording as audio or a song_id.".into())),
     };
@@ -9843,7 +9815,7 @@ async fn create_song_karaoke(
     // Pressing the button on a track is the instruction to time it. If the
     // chosen local recogniser is not on disk yet, that is a download to start,
     // not a refusal to hand back.
-    if !ensure_local_recogniser(&state, &config, &id).await {
+    if ensure_local_recogniser(&state, &config, &id).await.is_err() {
         return Err(api_error(StatusCode::CONFLICT, "karaoke.model-missing".into()));
     }
 
@@ -9901,11 +9873,15 @@ struct RecogniseLyricsRequest {
     language: Option<String>,
 }
 
+const LYRICS_RECOGNITION_AUDIO_LIMIT: usize = 256 * 1024 * 1024;
+// A 256 MiB recording expands to just over 341 MiB in base64, before JSON framing.
+const LYRICS_RECOGNITION_BODY_LIMIT: usize = 342 * 1024 * 1024;
+
 /// The lyrics a song or a recording sings, heard by the recogniser chosen for
 /// karaoke and laid out in lines as dataset preparation lays them out.
 async fn recognise_lyrics(
     State(state): State<AppState>,
-    Json(request): Json<RecogniseLyricsRequest>,
+    Json(mut request): Json<RecogniseLyricsRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let config = state.lyrics_sync_config.read().await.clone();
     if config.provider == lyrics_sync::AsrProvider::None {
@@ -9917,7 +9893,7 @@ async fn recognise_lyrics(
     if !config.available() {
         return Err(api_error(StatusCode::CONFLICT, "karaoke.off".into()));
     }
-    let (audio, sent) = match (&request.song_id, &request.audio_base64) {
+    let (audio, sent) = match (&request.song_id, request.audio_base64.take()) {
         (Some(id), _) => {
             let song = state
                 .library
@@ -9925,17 +9901,19 @@ async fn recognise_lyrics(
                 .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
                 .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "no such song".into()))?;
             refuse_trashed(&song)?;
-            let path = state
-                .library
-                .media_path_for_song(&song)
+            let path = cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals"))
                 .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no audio to listen to".into()))?;
             (path, false)
         }
         (None, Some(encoded)) => {
             use base64::Engine as _;
             let bytes = base64::engine::general_purpose::STANDARD
-                .decode(encoded)
+                .decode(&encoded)
                 .map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("the recording is not base64: {error}")))?;
+            drop(encoded);
+            if bytes.len() > LYRICS_RECOGNITION_AUDIO_LIMIT {
+                return Err(api_error(StatusCode::PAYLOAD_TOO_LARGE, "the recording exceeds 256 MiB".into()));
+            }
             let extension: String = request.audio_format.as_deref().unwrap_or("wav").chars().filter(char::is_ascii_alphanumeric).take(8).collect();
             let path = std::env::temp_dir().join(format!("yue2-lyrics-{}.{}", uuid::Uuid::now_v7().simple(), if extension.is_empty() { "wav" } else { &extension }));
             std::fs::write(&path, bytes).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("could not keep the recording: {error}")))?;
@@ -9943,14 +9921,14 @@ async fn recognise_lyrics(
         }
         (None, None) => return Err(api_error(StatusCode::BAD_REQUEST, "name a song_id or send audio_base64".into())),
     };
-    let ready = match &request.song_id {
+    let installation = match &request.song_id {
         Some(id) => ensure_local_recogniser(&state, &config, id).await,
         None => {
             let name = request.audio_name.as_deref().map(str::trim).filter(|name| !name.is_empty()).unwrap_or("recording");
             ensure_local_recogniser_named(&state, &config, &format!("recording:{name}"), name).await
         }
     };
-    if !ready {
+    if installation.is_err() {
         if sent {
             std::fs::remove_file(&audio).ok();
         }
@@ -9964,6 +9942,14 @@ async fn recognise_lyrics(
     }
     let lyrics = prepare::recognised_lyrics(&heard?).ok_or_else(|| api_error(StatusCode::BAD_GATEWAY, lyrics_sync::NO_WORDS.to_string()))?;
     Ok(Json(serde_json::json!({ "text": lyrics, "provider": config.provider })))
+}
+
+fn cover_lyrics_source(library: &library::Library, song: &library::Song, vocals: PathBuf) -> Option<PathBuf> {
+    if vocals.is_file() {
+        Some(vocals)
+    } else {
+        library.media_path_for_song(song)
+    }
 }
 
 async fn delete_song_karaoke(
@@ -10042,14 +10028,13 @@ fn set_karaoke_of(library: &library::Library, id: &str, lrc: &str) -> Result<(),
     Ok(())
 }
 
-/// The cloud path: base64 the audio, ask for verbose output, read the times.
+/// The cloud path: send bounded WAV requests and restore the original clock.
 async fn karaoke_words_from_openrouter(
     state: &AppState,
     config: &lyrics_sync::LyricsSyncConfig,
-    audio: &str,
+    audio: &std::path::Path,
     language: Option<&str>,
 ) -> anyhow::Result<Vec<(f64, String)>> {
-    use base64::Engine as _;
     let catalog = catalog_for(state).await.map_err(|error| anyhow::anyhow!(error))?;
     let model = config
         .openrouter_model
@@ -10058,24 +10043,54 @@ async fn karaoke_words_from_openrouter(
         // Only the Whisper family returns timings, and that is what karaoke is.
         .or_else(|| providers::openrouter::suggested_model(&catalog, Capability::SpeechToText))
         .unwrap_or_default();
-    let bytes = std::fs::read(audio)?;
-    let encoded = base64::engine::general_purpose::STANDARD.encode(&bytes);
-    let format = std::path::Path::new(audio)
-        .extension()
-        .and_then(|value| value.to_str())
-        .unwrap_or("mp3")
-        .to_ascii_lowercase();
-    let request = providers::openrouter::stt_request_for(
-        &catalog,
-        &model,
-        providers::openrouter::Base64AudioInput { timestamps: true, data: &encoded, format: &format, language },
-    )?;
-    let response = execute_openrouter_json(request).await?;
-    let segments = lyrics_sync::segments_from_verbose_json(&response.body);
-    if segments.is_empty() {
+    let path = audio.to_path_buf();
+    let samples = tokio::task::spawn_blocking(move || audio_pcm::decode_mono_16k(&path)).await??;
+    let (catalog, model) = (&catalog, model.as_str());
+    transcribe_lyrics_chunks(&samples, |encoded| async move {
+        let request = providers::openrouter::stt_request_for(
+            catalog,
+            model,
+            providers::openrouter::Base64AudioInput { timestamps: true, data: &encoded, format: "wav", language },
+        )?;
+        Ok(execute_openrouter_json(request).await?.body)
+    }).await
+}
+
+async fn transcribe_lyrics_chunks<F>(
+    samples: &[f32],
+    mut transcribe: impl FnMut(String) -> F,
+) -> anyhow::Result<Vec<(f64, String)>>
+where
+    F: std::future::Future<Output = anyhow::Result<Value>>,
+{
+    use base64::Engine as _;
+    const RATE: usize = 16_000;
+    const CHUNK_SECONDS: usize = 30;
+    let spec = hound::WavSpec { channels: 1, sample_rate: RATE as u32, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+    let mut words = Vec::new();
+    for (index, chunk) in samples.chunks(RATE * CHUNK_SECONDS).enumerate() {
+        let mut wav = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut wav, spec)?;
+        for sample in chunk {
+            writer.write_sample((sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16)?;
+        }
+        writer.finalize()?;
+        let body = transcribe(base64::engine::general_purpose::STANDARD.encode(wav.into_inner())).await?;
+        let segments = lyrics_sync::segments_from_verbose_json(&body);
+        if segments.is_empty() {
+            let silent = match body.get("text").and_then(Value::as_str) {
+                Some(text) => text.trim().is_empty(),
+                None => ["segments", "words"].iter().any(|key| body.get(*key).and_then(Value::as_array).is_some_and(Vec::is_empty)),
+            };
+            anyhow::ensure!(silent, "{}", lyrics_sync::NO_TIMINGS);
+        }
+        let offset = (index * CHUNK_SECONDS) as f64;
+        words.extend(segments.into_iter().map(|(start, text)| (start + offset, text)));
+    }
+    if words.is_empty() {
         anyhow::bail!("{}", lyrics_sync::NO_TIMINGS);
     }
-    Ok(segments)
+    Ok(words)
 }
 
 /// Writes lyrics and/or the structured caption. Optional by design: with no
@@ -15274,6 +15289,48 @@ fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn cover_lyrics_use_the_library_vocal_stem_when_it_exists() {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        std::fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media.clone()).unwrap();
+        let mix = media.join("mix.wav");
+        std::fs::write(&mix, b"mix").unwrap();
+        let song = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Cover", "audio_path": mix, "engine_id": "test"
+        })).unwrap()).unwrap();
+        let vocals = media.join(format!("{}-vocals.wav", song.id));
+        let selected = cover_lyrics_source(&library, &song, vocals.clone()).unwrap();
+        assert_eq!(std::fs::read(selected).unwrap(), b"mix");
+        std::fs::write(&vocals, b"isolated vocals").unwrap();
+        let selected = cover_lyrics_source(&library, &song, vocals.clone()).unwrap();
+        assert_eq!(selected, vocals);
+        assert_eq!(std::fs::read(selected).unwrap(), b"isolated vocals");
+    }
+
+    #[tokio::test]
+    async fn cloud_lyrics_send_bounded_wav_chunks_and_restore_their_start_times() {
+        use base64::Engine as _;
+        let mut sizes = Vec::new();
+        let samples = vec![0.0; 16_000 * 61];
+        let words = transcribe_lyrics_chunks(&samples, |encoded| {
+            let wav = base64::engine::general_purpose::STANDARD.decode(encoded).unwrap();
+            assert!(wav.len() <= 16_000 * 30 * 2 + 44);
+            let reader = hound::WavReader::new(std::io::Cursor::new(wav)).unwrap();
+            assert_eq!((reader.spec().sample_rate, reader.spec().channels), (16_000, 1));
+            sizes.push(reader.duration());
+            let result = match sizes.len() {
+                1 => serde_json::json!({"words": [{"start": 1.5, "word": "first"}]}),
+                2 => serde_json::json!({"text": "", "segments": []}),
+                _ => serde_json::json!({"segments": [{"start": 0.25, "text": "last"}]}),
+            };
+            std::future::ready(Ok(result))
+        }).await.unwrap();
+        assert_eq!(sizes, [480_000, 480_000, 16_000]);
+        assert_eq!(words, [(1.5, "first".to_string()), (60.25, "last".to_string())]);
+    }
 
     #[test]
     fn mic_stop_uses_the_minimum_from_start() {

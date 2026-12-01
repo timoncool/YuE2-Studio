@@ -14,6 +14,45 @@ const pick = async (host: HTMLElement, label: string, option: string) => {
   await act(async () => [...document.querySelectorAll<HTMLElement>(`[role="listbox"][aria-label="${label}"] [role="option"]`)].find(node => node.textContent === option)!.click());
 };
 
+it('shows a failed preparation download and retries that job', async () => {
+  const error = 'download the speech recogniser: Hugging Face is unreachable';
+  const state = {
+    pack: [], pack_ready: true, listen: { ready: true }, runs: [], recipe_defaults: {}, recipe_fields: [],
+    datasets: [{ id: 'set', name: 'Test songs', items: [{
+      id: 'track', source: 'track.wav', title: 'Track', seconds: 10, lyrics_state: 'wanted', style_state: 'wanted',
+    }] }],
+    prepare: {
+      dataset: 'set', finished: true, stages: [], pending: [], notices: [],
+      failures: [{ item: '', step: 'job', error }],
+    },
+  };
+  const retry = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/training/datasets/set/prepare') retry(JSON.parse(String(init?.body)));
+    return Response.json(url === '/v1/training' ? { ...state, prepare: retry.mock.calls.length ? null : state.prepare } : {});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<TrainingPanel />));
+    const open = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Test songs'))!;
+    await act(async () => open.click());
+    const note = host.querySelector('[role="alert"]')!;
+    expect(note.textContent).toContain('trainingJob_job: trainingStatus_failed');
+    const details = [...note.querySelectorAll('button')].find(button => button.textContent === 'Details')!;
+    await act(async () => details.click());
+    expect(note.textContent).toContain(error);
+    const retryButton = [...note.querySelectorAll('button')].find(button => button.textContent === 'trainingRetrySong')!;
+    expect(retryButton.disabled).toBe(false);
+    await act(async () => retryButton.click());
+    expect(retry).toHaveBeenCalledWith({ lyrics: 'none', style: 'none', retry: true });
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([false, true])('uses the selected recipe after revisiting songs (automatic start: %s)', async automatic => {
   const state = {
     pack: [], pack_ready: true, card_trains: true, listen: { ready: true }, runs: [],
