@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="447" height="58" viewBox="0 0 447 58" role="img" aria-label="One-time donation: Card, PayPal, Apple Pay, SBP · any country, including China">
-<rect width="447" height="58" rx="12" fill="#EC4899"/>
-<text x="20" y="27" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700">One-time donation</text>
-<text x="20" y="45" fill="#ffffff" fill-opacity="0.9" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="500">Card, PayPal, Apple Pay, SBP · any country, including China</text>
-<text x="429" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
+<svg xmlns="http://www.w3.org/2000/svg" width="401" height="58" viewBox="0 0 401 58" role="img" aria-label="One-time or monthly: Card, PayPal and more · any country, including China">
+<rect width="401" height="58" rx="12" fill="#EC4899"/>
+<text x="20" y="27" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700">One-time or monthly</text>
+<text x="20" y="45" fill="#ffffff" fill-opacity="0.9" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="500">Card, PayPal and more · any country, including China</text>
+<text x="383" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
 </svg>
