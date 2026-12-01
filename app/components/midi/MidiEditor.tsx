@@ -344,7 +344,9 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
             </div>
           )}
           <div className="relative min-h-0 flex-1" inert={busy === 'apply' || pendingApply !== null}>
-            <iframe key={attempt} ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
+            {!startFailure && (
+              <iframe key={attempt} ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
+            )}
             {!ready && (
               <div className="absolute inset-0 flex items-center justify-center gap-2 overflow-auto bg-white text-sm text-zinc-500 dark:bg-zinc-900">
                 {startFailure ? (

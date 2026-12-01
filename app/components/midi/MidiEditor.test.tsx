@@ -121,12 +121,14 @@ it('times out without ready and retries with a new frame and the original score'
   expect(document.querySelector('[role=alert]')?.textContent).not.toContain('Details');
   expect(log).toHaveBeenCalledExactlyOnceWith('[MIDI editor] No ready message after 30000 ms.');
   expect(first.stop).toHaveBeenCalledTimes(1);
+  expect(first.frame.isConnected).toBe(false);
+  expect(document.querySelector('iframe')).toBeNull();
+  expect(findButton('Retry').disabled).toBe(false);
 
   await click('Retry');
   expect(bridge.attempts).toHaveLength(2);
   const [, second] = bridge.attempts;
   expect(second.frame).not.toBe(first.frame);
-  expect(first.frame.isConnected).toBe(false);
   expect(document.querySelector('iframe')).toBe(second.frame);
   expect(first.stop).toHaveBeenCalledTimes(1);
   act(() => {
