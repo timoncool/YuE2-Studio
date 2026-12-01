@@ -3174,7 +3174,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 placedLyricsCaret.current = event.currentTarget;
                 setLyrics(event.currentTarget.value);
               }}
-              onClick={event => { placedLyricsCaret.current = event.currentTarget; }}
+              onPointerDown={event => {
+                if (event.isPrimary && event.button === 0) placedLyricsCaret.current = event.currentTarget;
+              }}
               inputRef={lyricsBox}
               {...lyricsAltCodeHandlers}
               placeholder={'[Verse 1]\n…\n\n[Chorus]\n…'}

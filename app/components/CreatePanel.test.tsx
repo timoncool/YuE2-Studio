@@ -262,13 +262,14 @@ it('inserts the keypad stress mark through native editing and syncs the undo inp
   }
 });
 
-it('keeps appending quick tags to a saved draft until the user places the caret', async () => {
+it('keeps appending quick tags after keyboard focus alone', async () => {
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'A saved verse' }));
   act(() => root.render(panel({})));
   await flush();
   const box = field('textarea[aria-label="lyrics"]')!;
   const intro = buttonNamed('[Intro]')!;
   act(() => {
+    intro.focus();
     box.setSelectionRange(0, 0);
     box.focus();
     intro.focus();
@@ -284,6 +285,22 @@ it('keeps appending quick tags to a saved draft until the user places the caret'
   expect(box.value).toBe('A saved verse\n\n[Intro]\n\n[Verse 1]\n');
 });
 
+it('inserts a quick tag at the start of a lyrics drag selection released outside the field', async () => {
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: 'A saved verse' }));
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  act(() => {
+    box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+    box.focus();
+    box.setSelectionRange(2, box.value.length, 'backward');
+    host.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+  });
+
+  click(buttonNamed('[Intro]')!);
+  expect(box.value).toBe('A \n\n[Intro]\nsaved verse');
+});
+
 it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags after %s placement', async placement => {
   const lyrics = 'A long song\n'.repeat(80);
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));
@@ -293,10 +310,10 @@ it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags aft
   const intro = buttonNamed('[Intro]')!;
   act(() => {
     box.focus();
-    box.setSelectionRange(0, 0);
     box.dispatchEvent(placement === 'pointer'
-      ? new MouseEvent('click', { bubbles: true })
+      ? new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', isPrimary: true })
       : new KeyboardEvent('keydown', { key: 'Home', ctrlKey: true, bubbles: true }));
+    box.setSelectionRange(0, 0);
     box.scrollTop = 0;
     intro.focus();
   });
