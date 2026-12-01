@@ -9,7 +9,7 @@ vi.mock('../context/I18nContext', () => ({
 vi.mock('../services/audioGraph', () => ({ keepContextRunning: () => () => {} }));
 vi.mock('./AudioWaveform', () => ({
   AudioWaveform: ({ onSeek }: { onSeek: (fraction: number) => void }) =>
-    <button type="button" aria-label="Seek halfway" onClick={() => onSeek(0.5)}>Seek halfway</button>,
+    <button type="button" data-testid="stem-waveform" aria-label="Seek halfway" onClick={() => onSeek(0.5)}>Seek halfway</button>,
 }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -25,17 +25,50 @@ class MockSource {
   stop = vi.fn();
 }
 
-class MockAudio {
+class MockAudio extends EventTarget {
   static elements: MockAudio[] = [];
+  static beforePlay: ((audio: MockAudio) => Promise<void> | undefined) | undefined;
   src = '';
-  currentTime = 0;
+  time = 0;
   paused = true;
-  play = vi.fn(async () => { this.paused = false; });
+  ended = false;
+  seeking = false;
+  deferSeek = false;
+  readonly HAVE_CURRENT_DATA = 2;
+  readonly HAVE_FUTURE_DATA = 3;
+  readyState: number = this.HAVE_FUTURE_DATA;
+  error: { message: string } | null = null;
+  onerror: (() => void) | null = null;
+  seek = vi.fn((time: number) => {
+    if (this.deferSeek && time !== this.time) this.seeking = true;
+    this.time = time;
+  });
+  play = vi.fn(async () => {
+    await MockAudio.beforePlay?.(this);
+    this.paused = false;
+  });
   pause = vi.fn(() => { this.paused = true; });
   removeAttribute = vi.fn();
   load = vi.fn();
 
-  constructor() { MockAudio.elements.push(this); }
+  constructor() {
+    super();
+    MockAudio.elements.push(this);
+  }
+
+  get currentTime() { return this.time; }
+  set currentTime(time: number) { this.seek(time); }
+
+  finishSeek() {
+    this.seeking = false;
+    this.dispatchEvent(new Event('seeked'));
+  }
+
+  fail() {
+    this.error = { message: 'stream connection lost' };
+    this.dispatchEvent(new Event('error'));
+    this.onerror?.();
+  }
 }
 
 const makeParam = () => ({ value: 0, setTargetAtTime: vi.fn() });
@@ -46,6 +79,7 @@ class MockContext {
   destination = {};
   gains: ReturnType<typeof makeParam>[] = [];
   sources: MockSource[] = [];
+  mediaSources: { connect: ReturnType<typeof vi.fn>; disconnect: ReturnType<typeof vi.fn> }[] = [];
   resume = vi.fn(async () => {});
   close = vi.fn(async () => {});
   decodeAudioData = vi.fn(async (data: ArrayBuffer) => ({
@@ -69,7 +103,9 @@ class MockContext {
   }
 
   createMediaElementSource() {
-    return { connect: vi.fn(), disconnect: vi.fn() };
+    const source = { connect: vi.fn(), disconnect: vi.fn() };
+    this.mediaSources.push(source);
+    return source;
   }
 }
 
@@ -78,6 +114,9 @@ let root: Root;
 let context: MockContext;
 let extraSeconds: number;
 let revision: number;
+let revisionError: string | null;
+let writtenStems: string[];
+let frame: FrameRequestCallback;
 
 const wavHeader = (duration: number) => {
   const bytes = new Uint8Array(44);
@@ -105,13 +144,18 @@ const mixer = (names = stems, mixUrl = '/mix.wav') => (
 beforeEach(async () => {
   extraSeconds = 0;
   revision = 0;
+  revisionError = null;
+  writtenStems = stems;
   MockAudio.elements = [];
+  MockAudio.beforePlay = undefined;
   context = new MockContext();
   vi.stubGlobal('AudioContext', vi.fn(function () { return context; }));
   vi.stubGlobal('Audio', MockAudio);
+  vi.stubGlobal('requestAnimationFrame', (callback: FrameRequestCallback) => { frame = callback; return 1; });
+  vi.stubGlobal('cancelAnimationFrame', vi.fn());
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/v1/separation/status') {
-      return Response.json({ run: { song_id: 'song', started_ms: revision, done: true, error: null } });
+      return Response.json({ run: { song_id: 'song', started_ms: revision, done: true, error: revisionError, stems: writtenStems } });
     }
     const index = stems.findIndex(stem => url === `/${stem}.wav`);
     const header = wavHeader(7 + index + extraSeconds + revision);
@@ -131,6 +175,7 @@ beforeEach(async () => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  vi.restoreAllMocks();
   vi.unstubAllGlobals();
 });
 
@@ -141,6 +186,15 @@ const click = async (selector: string) => {
 };
 
 const play = () => click('[aria-label="stemMixPlay"]');
+const seekHalfway = async () => {
+  const bar = host.querySelector<HTMLInputElement>('input[aria-label="position"]');
+  expect(bar).not.toBeNull();
+  const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+  await act(async () => {
+    setValue.call(bar, '0.5');
+    bar!.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+};
 
 it('decodes and starts all six stems at the same audio clock time and offset', async () => {
   expect(fetch).not.toHaveBeenCalled();
@@ -185,10 +239,14 @@ it('names the stem that failed decoding and still starts the other stems', async
   expect(alert?.textContent).toContain('vocals: invalid WAV');
   expect(context.sources).toHaveLength(stems.length - 1);
   for (const source of context.sources) expect(source.start.mock.calls).toEqual([[10.05, 0]]);
+  await click('[aria-label="stemMixPause"]');
+  await play();
+  expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length + 1);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
 it('keeps a waveform seek made before playback', async () => {
-  await click('[aria-label="Seek halfway"]');
+  await seekHalfway();
   await play();
   expect(context.sources.at(-1)?.start.mock.calls).toEqual([[10.05, 6]]);
 });
@@ -214,11 +272,23 @@ it('schedules both sides of the loop boundary at the same audio-clock time', asy
   for (const source of incoming) expect(source.start).toHaveBeenCalledWith(boundary, 0);
 });
 
+it('resumes unchanged decoded stems without probing or decoding them again', async () => {
+  await play();
+  context.currentTime = 12.05;
+  await click('[aria-label="stemMixPause"]');
+  const reads = vi.mocked(fetch).mock.calls.length;
+  await play();
+  expect(fetch).toHaveBeenCalledTimes(reads);
+  expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length);
+  expect(context.sources.at(-1)?.start).toHaveBeenCalledWith(context.currentTime + 0.05, 2);
+});
+
 it('fetches and decodes replacements on the next play even at the same URLs', async () => {
+  const mixUrl = '/v1/library/media/song';
+  await act(async () => { root.render(mixer(stems, mixUrl)); });
   await play();
   await click('[aria-label="stemMixPause"]');
   revision = 1;
-  await act(async () => { root.render(mixer([...stems])); });
   await play();
   expect(context.decodeAudioData).toHaveBeenCalledTimes(stems.length * 2);
   expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
@@ -234,26 +304,117 @@ it('releases the old graph and loads only the new set when stems change during p
   expect(context.sources).toHaveLength(stems.length + 1);
 });
 
-it('drops active sources when Studio reports a completed replacement at identical stem URLs', async () => {
+it('drops same-URL stems written by a completed run even if the library copy failed', async () => {
   const mixUrl = '/v1/library/media/song';
   await act(async () => { root.render(mixer(stems, mixUrl)); });
   await play();
   await act(async () => { root.render(mixer([...stems], mixUrl)); });
   for (const source of context.sources) expect(source.stop).not.toHaveBeenCalled();
   revision = 1;
+  revisionError = 'the stems are separated but did not reach the library';
+  writtenStems = [];
+  await act(async () => { root.render(mixer([...stems], mixUrl)); });
+  for (const source of context.sources) expect(source.stop).not.toHaveBeenCalled();
+  writtenStems = stems;
   await act(async () => { root.render(mixer([...stems], mixUrl)); });
   for (const source of context.sources) expect(source.stop).toHaveBeenCalledOnce();
   await play();
   expect(context.sources.at(-1)?.buffer?.duration).toBe(13);
 });
 
-it('streams instead of reading complete WAVs when the combined decoded stems exceed 1.5 GB', async () => {
+it('streams long stems and offers a seek bar without mounting the mix waveform', async () => {
   extraSeconds = 690;
+  expect(host.querySelector('[data-testid="stem-waveform"]')).toBeNull();
+  await seekHalfway();
   await play();
   expect(vi.mocked(fetch).mock.calls).toHaveLength(stems.length);
   expect(context.decodeAudioData).not.toHaveBeenCalled();
   expect(MockAudio.elements).toHaveLength(stems.length);
-  for (const audio of MockAudio.elements) expect(audio.play).toHaveBeenCalledOnce();
+  for (const audio of MockAudio.elements) {
+    expect(audio.play).toHaveBeenCalled();
+    expect(audio.currentTime).toBe(351);
+  }
+  expect(host.querySelector('[data-testid="stem-waveform"]')).toBeNull();
+  expect(host.querySelector<HTMLInputElement>('input[aria-label="position"]')?.value).toBe('0.5');
+  expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
   expect(host.querySelector('[role="status"]')?.textContent)
     .toBe('The track is too long for exact mixing - stems play separately.');
+});
+
+it('keeps streams inaudible until the last stream is ready and the starts are aligned', async () => {
+  extraSeconds = 690;
+  let ready!: () => void;
+  const delayed = new Promise<void>(resolve => { ready = resolve; });
+  MockAudio.beforePlay = audio => audio.src.includes('/other.wav') ? delayed : undefined;
+  await seekHalfway();
+  await play();
+  const [first] = MockAudio.elements;
+  first.time = 353;
+  first.deferSeek = true;
+  first.readyState = first.HAVE_CURRENT_DATA;
+  expect(host.querySelector('[aria-label="cancel"]')).not.toBeNull();
+  expect(first.paused).toBe(true);
+  for (const source of context.mediaSources) expect(source.connect).not.toHaveBeenCalled();
+
+  await act(async () => { ready(); });
+  expect(first.seeking).toBe(true);
+  for (const source of context.mediaSources) expect(source.connect).not.toHaveBeenCalled();
+
+  await act(async () => { first.finishSeek(); });
+  for (const source of context.mediaSources) expect(source.connect).not.toHaveBeenCalled();
+
+  await act(async () => {
+    first.readyState = first.HAVE_FUTURE_DATA;
+    first.dispatchEvent(new Event('canplay'));
+  });
+  expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
+  for (const source of context.mediaSources) expect(source.connect).toHaveBeenCalledOnce();
+  for (const audio of MockAudio.elements) expect(audio.currentTime).toBe(351);
+});
+
+it('waits for a follower seek to complete and throttles further drift corrections', async () => {
+  extraSeconds = 690;
+  await play();
+  const [follower] = MockAudio.elements;
+  const leader = MockAudio.elements.at(-1)!;
+  const now = vi.spyOn(performance, 'now').mockReturnValue(1_000);
+  follower.seek.mockClear();
+  follower.deferSeek = true;
+  leader.time = 1;
+  act(() => frame(1_000));
+  expect(follower.seek.mock.calls).toEqual([[1]]);
+
+  leader.time = 1.4;
+  now.mockReturnValue(1_400);
+  act(() => frame(1_400));
+  expect(follower.seek).toHaveBeenCalledOnce();
+  follower.finishSeek();
+  act(() => frame(1_400));
+  expect(follower.seek.mock.calls).toEqual([[1], [1.4]]);
+
+  follower.finishSeek();
+  leader.time = 1.45;
+  now.mockReturnValue(1_450);
+  act(() => frame(1_450));
+  expect(follower.seek).toHaveBeenCalledTimes(2);
+});
+
+it('reports a failed lead stream, follows the next longest stem, and pauses when none remain', async () => {
+  extraSeconds = 690;
+  await play();
+  const leader = MockAudio.elements.at(-1)!;
+  const next = MockAudio.elements.at(-2)!;
+  leader.time = 1;
+  next.time = 8;
+  await act(async () => { leader.fail(); });
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('other');
+  expect(context.mediaSources.at(-1)?.disconnect).toHaveBeenCalledOnce();
+  expect(host.querySelector('[aria-label="stemMixPause"]')).not.toBeNull();
+  act(() => frame(1_000));
+  expect(host.querySelector('[data-testid="stem-position"]')?.textContent).toBe('0:08.0');
+
+  await act(async () => {
+    for (const audio of MockAudio.elements.slice(0, -1)) audio.fail();
+  });
+  expect(host.querySelector('[aria-label="stemMixPlay"]')).not.toBeNull();
 });
