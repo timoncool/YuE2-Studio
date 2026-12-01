@@ -10,8 +10,10 @@ function click(button: HTMLElement) {
   act(() => button.click());
 }
 
-function key(target: Element, value: string, type = 'keydown') {
-  act(() => { target.dispatchEvent(new KeyboardEvent(type, { key: value, bubbles: true, cancelable: true })); });
+function key(target: Element, value: string, type = 'keydown', repeat = false) {
+  const event = new KeyboardEvent(type, { key: value, bubbles: true, cancelable: true, repeat });
+  act(() => { target.dispatchEvent(event); });
+  return event;
 }
 
 describe('HeartRating', () => {
@@ -125,6 +127,20 @@ describe('HeartRating', () => {
     expect(document.activeElement).toBe(trigger);
     expect(props.onOpenChange).toHaveBeenCalledTimes(6);
     expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual([true, false, true, false, true, false]);
+  });
+
+  it('cancels repeated Enter on the trigger after selecting a rating', () => {
+    const trigger = render({ liked: true });
+    click(trigger);
+    key(document.activeElement!, 'Enter');
+    expect(props.onRate).toHaveBeenCalledTimes(1);
+    expect(props.onRate).toHaveBeenCalledWith(1);
+    expect(document.activeElement).toBe(trigger);
+    expect(trigger.getAttribute('aria-expanded')).toBe('false');
+
+    expect(key(trigger, 'Enter', 'keydown', true).defaultPrevented).toBe(true);
+    expect(key(trigger, 'Enter').defaultPrevented).toBe(false);
+    expect(rowKey).not.toHaveBeenCalled();
   });
 
   it('balances Escape, outside focus, outside pointer and unmount without mutations', () => {

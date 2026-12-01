@@ -18,7 +18,9 @@ export interface HeartRatingProps {
 const LEVELS = [1, 2, 3, 4, 5];
 
 function stopActivationPropagation(event: KeyboardEvent<HTMLButtonElement>) {
-  if (event.key === 'Enter' || event.key === ' ') event.stopPropagation();
+  if (event.key !== 'Enter' && event.key !== ' ') return;
+  event.stopPropagation();
+  if (event.type === 'keydown' && event.key === 'Enter' && event.repeat) event.preventDefault();
 }
 
 export function HeartRating({

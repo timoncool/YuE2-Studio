@@ -135,6 +135,32 @@ describe('Menu', () => {
     expect(menu.style.top).toBe(`${window.innerHeight - 188}px`);
   });
 
+  it('follows an anchor that moves without changing size or scrolling', () => {
+    let anchorBox = new DOMRect(280, 40, 40, 30);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      return this === anchor ? anchorBox : new DOMRect(0, 0, 200, 180);
+    });
+    const requestFrame = vi.spyOn(window, 'requestAnimationFrame').mockReturnValue(1);
+    const cancelFrame = vi.spyOn(window, 'cancelAnimationFrame');
+    const close = vi.fn();
+    act(() => root.render(
+      <Menu anchor={anchor} label="Actions" onClose={close}><MenuItem>Action</MenuItem></Menu>,
+    ));
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.style.left).toBe('120px');
+    expect(menu.style.top).toBe('78px');
+
+    anchorBox = new DOMRect(320, 120, 40, 30);
+    expect(requestFrame).toHaveBeenCalledTimes(1);
+    act(() => requestFrame.mock.lastCall![0](0));
+    expect(menu.style.left).toBe('160px');
+    expect(menu.style.top).toBe('158px');
+    expect(close).not.toHaveBeenCalled();
+
+    act(() => root.render(null));
+    expect(cancelFrame).toHaveBeenCalledWith(1);
+  });
+
   it.each(['pointer', 'scroll', 'focus', 'Tab'])('dismisses on outside %s but not on interaction inside', method => {
     const close = vi.fn();
     act(() => root.render(

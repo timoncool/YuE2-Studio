@@ -48,9 +48,10 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     const menu = menuRef.current;
     if (!menu) return;
 
-    const place = () => {
+    let anchorBox: DOMRect | undefined;
+    const align = (around: DOMRect | undefined) => {
+      anchorBox = around;
       const { width, height } = menu.getBoundingClientRect();
-      const around = anchor?.getBoundingClientRect();
       const opensAbove = y === undefined && around !== undefined &&
         around.bottom + MENU_GAP + height > window.innerHeight - MENU_GAP &&
         around.top - MENU_GAP - height >= MENU_GAP;
@@ -62,14 +63,29 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       menu.dataset.side = opensAbove ? 'above' : 'below';
     };
 
+    const place = () => align(anchor?.getBoundingClientRect());
     place();
     const watch = new ResizeObserver(place);
     watch.observe(menu);
-    if (anchor) watch.observe(anchor);
     window.addEventListener('resize', place);
+
+    let frame: number | undefined;
+    if (anchor && x === undefined) {
+      // A layout shift can move the anchor without resizing it.
+      const trackAnchor = () => {
+        const next = anchor.getBoundingClientRect();
+        if (!anchorBox || next.right !== anchorBox.right || next.top !== anchorBox.top || next.bottom !== anchorBox.bottom) {
+          align(next);
+        }
+        frame = window.requestAnimationFrame(trackAnchor);
+      };
+      frame = window.requestAnimationFrame(trackAnchor);
+    }
+
     return () => {
       watch.disconnect();
       window.removeEventListener('resize', place);
+      if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, [anchor, x, y, portal]);
 
