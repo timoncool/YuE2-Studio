@@ -574,11 +574,14 @@ async fn exercise_generation(format: Option<&str>) {
     let engine = build_engine(root.path()).await;
     let models = root.path().join("weights");
     fs::create_dir(&models).unwrap();
-    for (file, length) in MODELS {
-        let path = models.join(file);
+    let catalogue: Value = serde_json::from_str(include_str!("../../../docs/components/1/components.json")).unwrap();
+    for (name, length) in MODELS {
+        let pin = &catalogue["files"][name];
+        assert_eq!(pin["bytes"], length, "catalogue size for {name}");
+        let sha256 = pin["sha256"].as_str().expect("model SHA-256 in the built-in catalogue");
+        let url = pin["url"].as_str().expect("model URL in the built-in catalogue");
+        let path = models.join(name);
         let file = fs::File::create(&path).unwrap();
-        // The service inspects lengths when discovering an existing installation.
-        // The fixture never reads model contents or allocates weight buffers.
         #[cfg(windows)]
         {
             let output = Command::new("fsutil")
@@ -594,6 +597,15 @@ async fn exercise_generation(format: Option<&str>) {
             );
         }
         file.set_len(length).unwrap();
+        drop(file);
+        fs::write(
+            models.join(format!("{name}.json")),
+            serde_json::to_vec(&json!({
+                "sha256": sha256,
+                "url": url,
+                "files": [{"path": name, "size": length}],
+            })).unwrap(),
+        ).unwrap();
     }
     let data = root.path().join("data");
     fs::create_dir(&data).unwrap();

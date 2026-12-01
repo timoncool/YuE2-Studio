@@ -1051,6 +1051,28 @@ pub(crate) fn model_file_matches(bytes: u64, pinned: Option<&'static str>, path:
         *verdict = None;
         return false;
     }
+    // A receipt can change independently of the weight file, so cache only hash verdicts.
+    let record_path = crate::install_record::record_path(path);
+    if let Ok(record_state) = ModelFileState::read(&record_path)
+        && record_state.modified >= state.modified
+        && !crate::install_record::under_way(&record_path)
+        && let Some(record) = crate::install_record::read(&record_path)
+        && record.sha256 == pinned
+        && let [file] = record.files.as_slice()
+        && file.size == bytes
+    {
+        let recorded_path = Path::new(&file.path);
+        // The downloader writes paths relative to the Studio root, not to the receipt.
+        let names_model = path.file_name() == Some(recorded_path.as_os_str())
+            || (recorded_path.starts_with("models") && path.ends_with(recorded_path));
+        if names_model
+            && ModelFileState::read(&record_path).is_ok_and(|current| current == record_state)
+            && !crate::install_record::under_way(&record_path)
+            && ModelFileState::read(path).is_ok_and(|current| current == state)
+        {
+            return true;
+        }
+    }
     if let Some((known, matches)) = *verdict && known == state {
         return matches;
     }
@@ -2156,7 +2178,7 @@ mod tests {
     }
 
     #[test]
-    fn downloads_native_music_caches_verdicts_by_pin_and_file_state() {
+    fn model_file_matches_caches_verdicts_by_pin_and_file_state() {
         const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
         let root = tempfile::tempdir().unwrap();
         let path = root.path().join("weight.gguf");
@@ -2171,6 +2193,48 @@ mod tests {
         assert!(model_file_matches(3, Some(ABC), &path), "same state uses its cached verdict");
         file.set_modified(original + std::time::Duration::from_secs(5)).unwrap();
         assert!(!model_file_matches(3, Some(ABC), &path), "same length with changed mtime is rehashed");
+    }
+
+    #[test]
+    fn model_file_matches_uses_only_current_install_records() {
+        const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const URL: &str = "https://example.invalid/weight.gguf";
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("models/minimaxmusic-cpp/weight.gguf");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(&path, b"xyz").unwrap();
+        let record_path = crate::install_record::record_path(&path);
+        let write_record = || {
+            crate::install_record::write(&record_path, URL, ABC, std::slice::from_ref(&path), root.path()).unwrap();
+        };
+
+        write_record();
+        assert!(model_file_matches(3, Some(ABC), &path), "a matching record skips hashing");
+        crate::install_record::begin(&record_path).unwrap();
+        assert!(!model_file_matches(3, Some(ABC), &path), "an install under way is hashed");
+        write_record();
+        assert!(model_file_matches(3, Some(ABC), &path));
+
+        let mut record = crate::install_record::read(&record_path).unwrap();
+        record.sha256 = "wrong".into();
+        fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!model_file_matches(3, Some(ABC), &path), "the recorded pin must match");
+        record.sha256 = ABC.into();
+        record.files[0].size = 4;
+        fs::write(&record_path, serde_json::to_vec(&record).unwrap()).unwrap();
+        assert!(!model_file_matches(3, Some(ABC), &path), "the recorded size must match");
+
+        write_record();
+        fs::write(&path, b"bad").unwrap();
+        let recorded_at = fs::metadata(&record_path).unwrap().modified().unwrap();
+        let model = fs::File::options().write(true).open(&path).unwrap();
+        model.set_modified(recorded_at + std::time::Duration::from_secs(5)).unwrap();
+        drop(model);
+        assert!(!model_file_matches(3, Some(ABC), &path), "a newer same-size file is rehashed");
+
+        fs::remove_file(&record_path).unwrap();
+        fs::write(&path, b"def").unwrap();
+        assert!(!model_file_matches(3, Some(ABC), &path), "an unrecorded file is hashed");
     }
 
     fn asset() -> Asset {
