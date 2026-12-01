@@ -1,6 +1,7 @@
 import { mapNativeLibrarySong } from './nativeLibrary';
 import { libraryChanged } from './studioQueries';
 import { saveFile } from './saveFile';
+import type { Language } from '../i18n/translations';
 import type { NativeLibrarySong, Song } from '../types';
 
 /**
@@ -12,6 +13,10 @@ import type { NativeLibrarySong, Song } from '../types';
  */
 
 export const MIDI_EDITOR_PAGE = `${import.meta.env.BASE_URL}midi-editor/studio.html`;
+
+export function midiEditorLanguage(language: Language): Exclude<Language, 'pt'> {
+  return language === 'pt' ? 'en' : language;
+}
 
 export type EditorEvent = { type: 'ready' } | { type: 'dirty'; dirty: boolean; name: string };
 
@@ -89,10 +94,11 @@ export class MidiEditorLink {
     this.send({ type: 'saved' });
   }
 
-  look(language: string, theme: 'dark' | 'light'): void {
-    const document = this.frame.contentDocument;
-    if (document) document.documentElement.lang = language;
-    this.send({ type: 'look', language, theme });
+  look(language: Language, theme: 'dark' | 'light'): void {
+    const editorLanguage = midiEditorLanguage(language);
+    this.send({ type: 'look', language: editorLanguage, theme });
+    const root = this.frame.contentDocument?.documentElement;
+    if (root) root.lang = editorLanguage === 'zh' ? 'zh-Hans' : editorLanguage;
   }
 
   async midi(): Promise<{ data: ArrayBuffer; name: string }> {
