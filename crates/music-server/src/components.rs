@@ -10,7 +10,8 @@ use crate::downloads::{Asset, AssetKind};
 use anyhow::{Context, Result, bail, ensure};
 use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
-use std::path::PathBuf;
+use std::io::Write;
+use std::path::{Path, PathBuf};
 use std::sync::{Arc, Mutex, RwLock};
 
 /// The minisign keys the studio's updater already trusts (`desktop/src-tauri/tauri.conf.json`).
@@ -27,6 +28,7 @@ const URLS: &[&str] = &[
 const FORMAT: &str = "1";
 const FILE: &str = "components.json";
 const SIGNATURE: &str = "components.json.sig";
+const SNAPSHOT: &str = "components.snapshot";
 const LIMIT: usize = 4 * 1024 * 1024;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const BUILT_IN: &[u8] = include_bytes!("../../../docs/components/1/components.json");
@@ -166,7 +168,7 @@ impl Loaded {
 /// The last look at the published catalogue: when, and at which address.
 static CHECKED: Mutex<Option<(i64, &'static str)>> = Mutex::new(None);
 
-static CURRENT: RwLock<Option<Arc<Loaded>>> = RwLock::new(None);
+static CATALOGUES: CatalogueStore = CatalogueStore::new();
 static REFRESH_ERROR: Mutex<Option<(RefreshProblem, String)>> = Mutex::new(None);
 
 fn leak(text: &str) -> &'static str {
@@ -272,15 +274,54 @@ fn built_in() -> Arc<Loaded> {
     }).clone()
 }
 
-fn current() -> Arc<Loaded> {
-    CURRENT.read().expect("component catalogue lock").clone().unwrap_or_else(built_in)
+struct CatalogueStore {
+    current: RwLock<Option<Arc<Loaded>>>,
+    publication: tokio::sync::Mutex<()>,
 }
 
-fn install(catalogue: Catalogue, source: &'static str) {
-    for entry in &catalogue.skipped {
-        crate::studio_log!("[components] left out of catalogue {}: {entry}", catalogue.sequence);
+impl CatalogueStore {
+    const fn new() -> Self {
+        Self {
+            current: RwLock::new(None),
+            publication: tokio::sync::Mutex::const_new(()),
+        }
     }
-    *CURRENT.write().expect("component catalogue lock") = Some(Loaded::new(catalogue, source));
+
+    fn current(&self) -> Arc<Loaded> {
+        self.current.read().expect("component catalogue lock").clone().unwrap_or_else(built_in)
+    }
+
+    fn install(&self, catalogue: Catalogue) {
+        for entry in &catalogue.skipped {
+            crate::studio_log!("[components] left out of catalogue {}: {entry}", catalogue.sequence);
+        }
+        *self.current.write().expect("component catalogue lock") = Some(Loaded::new(catalogue, "downloaded"));
+    }
+
+    async fn publish(
+        &self,
+        json: &[u8],
+        signature: &[u8],
+        catalogue: Catalogue,
+        directory: impl FnOnce() -> Result<PathBuf>,
+    ) -> Result<Option<String>> {
+        let _publication = self.publication.lock().await;
+        let accepted = self.current().catalogue.sequence;
+        if catalogue.sequence < accepted {
+            return Ok(Some(format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence)));
+        }
+        if catalogue.sequence > accepted {
+            let dir = directory()?;
+            std::fs::create_dir_all(&dir)?;
+            stage_snapshot(&dir, json, signature)?.persist(dir.join(SNAPSHOT))?;
+            self.install(catalogue);
+        }
+        Ok(None)
+    }
+}
+
+fn current() -> Arc<Loaded> {
+    CATALOGUES.current()
 }
 
 /// The entry for `id` on this platform: `id@windows`, `id@linux` or `id@macos` where the
@@ -459,22 +500,47 @@ fn cache_dir() -> Result<PathBuf> {
     Ok(crate::studio_data_root().context("missing studio data folder")?.join("components").join(FORMAT))
 }
 
+fn stage_snapshot(dir: &Path, json: &[u8], signature: &[u8]) -> Result<tempfile::NamedTempFile> {
+    // The verified signature is base64, so a newline can delimit it without changing the signed JSON.
+    let mut next = tempfile::NamedTempFile::new_in(dir)?;
+    next.write_all(signature.trim_ascii())?;
+    next.write_all(b"\n")?;
+    next.write_all(json)?;
+    next.as_file().sync_all()?;
+    Ok(next)
+}
+
+fn snapshot_parts(bytes: &[u8]) -> Result<(&[u8], &[u8])> {
+    let mut parts = bytes.splitn(2, |byte| *byte == b'\n');
+    let signature = parts.next().context("the cached catalogue has no signature")?;
+    let json = parts.next().context("the cached catalogue has no JSON")?;
+    Ok((json, signature))
+}
+
+fn read_downloaded(dir: &Path) -> Result<Option<Catalogue>> {
+    match std::fs::read(dir.join(SNAPSHOT)) {
+        Ok(bytes) => {
+            let (json, signature) = snapshot_parts(&bytes)?;
+            return verify(json, signature).map(Some);
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+        Err(error) => return Err(error.into()),
+    }
+    // An existing installation may only have the old cache pair. Refreshes never write it.
+    let json = match std::fs::read(dir.join(FILE)) {
+        Ok(json) => json,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error.into()),
+    };
+    let signature = std::fs::read(dir.join(SIGNATURE))?;
+    verify(&json, &signature).map(Some)
+}
+
 /// Use the newest verified catalogue on this computer: the one downloaded last, when it is
 /// newer than the one built in. A downloaded copy that does not verify is reported and skipped.
 pub(crate) fn load_downloaded() {
-    let built_in = current().catalogue.sequence;
-    let read = || -> Result<Option<Catalogue>> {
-        let dir = cache_dir()?;
-        let json = match std::fs::read(dir.join(FILE)) {
-            Ok(json) => json,
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error.into()),
-        };
-        let signature = std::fs::read(dir.join(SIGNATURE))?;
-        verify(&json, &signature).map(Some)
-    };
-    match read() {
-        Ok(Some(catalogue)) if catalogue.sequence > built_in => install(catalogue, "downloaded"),
+    match cache_dir().and_then(|dir| read_downloaded(&dir)) {
+        Ok(Some(catalogue)) if catalogue.sequence > sequence() => CATALOGUES.install(catalogue),
         Ok(_) => {}
         Err(error) => {
             crate::studio_log!("The downloaded component catalogue was rejected: {error:#}");
@@ -524,30 +590,8 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
         None => Err(anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; "))),
         Some((url, (json, signature, catalogue))) => {
             *CHECKED.lock().expect("component check") = Some((chrono::Utc::now().timestamp(), url));
-            let accepted = current().catalogue.sequence;
-            if catalogue.sequence < accepted {
-                nothing_newer = Some(format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence));
-                Ok(())
-            } else if catalogue.sequence == accepted {
-                Ok(())
-            } else {
-                let saved = (|| -> Result<()> {
-                    let dir = cache_dir()?;
-                    std::fs::create_dir_all(&dir)?;
-                    for (name, bytes) in [(SIGNATURE, &signature), (FILE, &json)] {
-                        let mut next = tempfile::NamedTempFile::new_in(&dir)?;
-                        std::io::Write::write_all(&mut next, bytes)?;
-                        next.as_file().sync_all()?;
-                        next.persist(dir.join(name))?;
-                    }
-                    Ok(())
-                })();
-                install(catalogue, "downloaded");
-                if let Err(error) = saved {
-                    crate::studio_log!("[ERROR] the newer component catalogue is in use until the studio closes, but was not saved: {error:#}");
-                }
-                Ok(())
-            }
+            CATALOGUES.publish(&json, &signature, catalogue, cache_dir).await
+                .map(|older| nothing_newer = older)
         }
     };
     *REFRESH_ERROR.lock().expect("component refresh error") = result.as_ref().err().map(|error| (problem, format!("{error:#}")))
@@ -597,6 +641,56 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn concurrent_refreshes_publish_the_highest_revision_in_either_order() -> Result<()> {
+        let baseline = built_in().catalogue.sequence;
+        for [first, second] in [[baseline + 1, baseline + 2], [baseline + 2, baseline + 1]] {
+            let dir = tempfile::tempdir()?;
+            let store = CatalogueStore::new();
+            let hold = store.publication.lock().await;
+            let publish = |revision: u64| {
+                let store = &store;
+                let dir = dir.path();
+                async move {
+                    let json = serde_json::to_vec(&serde_json::json!({
+                        "product": PRODUCT, "sequence": revision, "published": "test"
+                    }))?;
+                    let catalogue = parse(&json)?;
+                    store.publish(&json, b"fixture", catalogue, || Ok(dir.to_owned())).await
+                }
+            };
+            let (first_result, second_result, ()) = tokio::join!(biased;
+                publish(first), publish(second), async { drop(hold) },
+            );
+            assert!(first_result?.is_none());
+            assert_eq!(second_result?.is_some(), second < first);
+            assert_eq!(store.current().catalogue.sequence, baseline + 2);
+            let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
+            let (json, signature) = snapshot_parts(&bytes)?;
+            assert_eq!(parse(json)?.sequence, baseline + 2);
+            assert_eq!(signature, b"fixture");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn an_interrupted_snapshot_publish_leaves_the_previous_verified_pair() -> Result<()> {
+        let dir = tempfile::tempdir()?;
+        stage_snapshot(dir.path(), BUILT_IN, BUILT_IN_SIGNATURE)?.persist(dir.path().join(SNAPSHOT))?;
+
+        // The staged file would not verify if a reader accidentally read it instead.
+        let interrupted = stage_snapshot(dir.path(), b"unpublished JSON", BUILT_IN_SIGNATURE)?;
+        let read = || -> Result<()> {
+            let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
+            assert_eq!(snapshot_parts(&bytes)?, (BUILT_IN, BUILT_IN_SIGNATURE.trim_ascii()));
+            assert_eq!(read_downloaded(dir.path())?.unwrap().sequence, built_in().catalogue.sequence);
+            Ok(())
+        };
+        read()?;
+        drop(interrupted);
+        read()
+    }
 
     #[test]
     fn a_refresh_failure_is_named_by_its_kind() {
