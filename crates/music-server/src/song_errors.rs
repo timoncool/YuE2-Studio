@@ -384,7 +384,7 @@ mod tests {
 
     fn dictionary_without_comments(source: &str) -> String {
         let tokens = regex::Regex::new(
-            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<comment>//[^\n]*|/\*(?s:.*?)\*/)"#,
+            r#"(?s:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|(?P<comment>//[^\n]*|/\*(?s:.*?)\*/)"#,
         )
         .expect("valid dictionary token pattern");
         let source = source.replace("\r\n", "\n");
@@ -402,7 +402,7 @@ mod tests {
 
     fn registered_translation_tables(dictionary: &str) -> Vec<(&str, &str)> {
         let header = regex::Regex::new(
-            r"(?m)^const\s+BY_LANGUAGE\s*:\s*Record\s*<\s*Language\s*,\s*ErrorTexts\s*>\s*=\s*\{",
+            r"(?m)^[ \t]*const\s+BY_LANGUAGE\s*:\s*Record\s*<\s*Language\s*,\s*ErrorTexts\s*>\s*=\s*\{",
         )
         .expect("valid BY_LANGUAGE declaration pattern");
         let declaration = header.find(dictionary)
@@ -430,7 +430,7 @@ mod tests {
 
     fn translation_table_body<'a>(dictionary: &'a str, locale: &str) -> &'a str {
         let header = regex::Regex::new(&format!(
-            r"(?m)^const\s+{}\s*:\s*ErrorTexts\s*=\s*\{{",
+            r"(?m)^[ \t]*const\s+{}\s*:\s*ErrorTexts\s*=\s*\{{",
             regex::escape(locale)
         ))
         .expect("valid translation table declaration pattern");
@@ -438,7 +438,7 @@ mod tests {
             .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
         let table = &dictionary[declaration.end()..];
         let tokens = regex::Regex::new(
-            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<declaration>(?m:^const\s+))|(?P<close>(?:\n[ \t]*)?\})"#,
+            r#"(?s:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|(?P<declaration>(?m:^[ \t]*const\s+))|(?P<close>(?:\n[ \t]*)?\})"#,
         )
         .expect("valid table token pattern");
         let close = tokens
@@ -495,8 +495,9 @@ mod tests {
 
     #[test]
     fn translation_table_list_includes_a_newly_registered_locale() {
-        let dictionary = "const BY_LANGUAGE : Record < Language ,\n ErrorTexts > =\n{ en: EN, de: DE }";
-        assert_eq!(registered_translation_tables(dictionary), vec![("en", "EN"), ("de", "DE")]);
+        let source = " /* registry */ const BY_LANGUAGE : Record < Language ,\n ErrorTexts > =\n{ en: EN, de: DE }";
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(registered_translation_tables(&dictionary), vec![("en", "EN"), ("de", "DE")]);
     }
 
     #[test]
@@ -507,21 +508,36 @@ mod tests {
 
     #[test]
     fn translation_table_allows_whitespace_between_declaration_tokens() {
-        let dictionary = "const\tEN :\n ErrorTexts =\n{\n  lost: 'Lost',\n};";
-        assert_eq!(translation_table_body(dictionary, "EN"), "\n  lost: 'Lost',");
+        let source = "\t/* table */ const\tEN :\n ErrorTexts =\n{\n  lost: 'Lost',\n};";
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
     }
 
-    /// Each code is translated into every language of the window: a code without a translation fails here.
     #[test]
-    fn every_code_has_a_translation_in_every_language() {
-        let dictionary = dictionary_without_comments(include_str!("../../../app/i18n/songErrors.ts"));
+    fn translation_strings_allow_escaped_newlines() {
+        let body = "\n  lost_at_line: 'Lost at \\\n{line} // still text',\n  lost: 'Lost',";
+        let source = format!("const EN: ErrorTexts = {{{body}\n}};");
+        let dictionary = dictionary_without_comments(&source);
+        assert_eq!(translation_table_body(&dictionary, "EN"), body);
+    }
+
+    fn translation_coverage_errors(source: &str) -> Vec<String> {
+        let dictionary = dictionary_without_comments(source);
         let tables: Vec<_> = registered_translation_tables(&dictionary)
             .into_iter()
             .map(|(locale, table)| (locale, translation_table_body(&dictionary, table)))
             .collect();
         let mut missing = Vec::new();
-        for error in one_of_each() {
-            let Some(code) = error.code() else { continue };
+        let strength_reason = score_strength_reason(
+            Some("score_unsingable_adapters"),
+            &Map::new(),
+            &json!({ "adapters": [{ "ar_scale": 2.0 }] }),
+        )
+        .expect("strength above the score limit must produce a reason");
+        let reasons = one_of_each().into_iter()
+            .filter_map(|error| error.code().map(|code| (code, error.params())))
+            .chain([strength_reason]);
+        for (code, params) in reasons {
             let entry = format!("\n  {code}:");
             for (locale, body) in &tables {
                 let found = body.matches(entry.as_str()).count();
@@ -529,14 +545,39 @@ mod tests {
                     missing.push(format!("{locale} {code}: expected 1 entry, found {found}"));
                 }
             }
-            for key in error.params().keys() {
+            for key in params.keys() {
                 let marker = format!("{{{key}}}");
                 if !tables.iter().any(|(_, body)| body.contains(marker.as_str())) {
                     missing.push(format!("{code}: no translation uses {{{key}}}"));
                 }
             }
         }
+        missing
+    }
+
+    #[test]
+    fn every_code_has_a_translation_in_every_language() {
+        let missing = translation_coverage_errors(include_str!("../../../app/i18n/songErrors.ts"));
         assert!(missing.is_empty(), "without a translation: {missing:?}");
+    }
+
+    #[test]
+    fn a_new_locale_must_translate_the_score_strength_reason() {
+        let source = include_str!("../../../app/i18n/songErrors.ts");
+        let dictionary = dictionary_without_comments(source);
+        let english = translation_table_body(&dictionary, "EN");
+        let french = english.lines()
+            .filter(|line| !line.starts_with("  score_unsingable_strength:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let fixture = format!(
+            "const EN: ErrorTexts = {{{english}\n}};\nconst FR: ErrorTexts = {{{french}\n}};\n\
+             const BY_LANGUAGE: Record<Language, ErrorTexts> = {{ en: EN, fr: FR }};"
+        );
+        assert_eq!(
+            translation_coverage_errors(&fixture),
+            vec!["fr score_unsingable_strength: expected 1 entry, found 0"]
+        );
     }
 
     #[test]
@@ -599,8 +640,6 @@ mod tests {
         assert!(score_strength_reason(error.code(), &error.params(), &body(&[SCORE_STRENGTH_LIMIT])).is_none(), "at the limit");
         let seed = SongError::from_fatal("the score the model wrote for song 1 cannot be sung: it has no voice with bars. Draw another seed.".into());
         assert!(score_strength_reason(seed.code(), &seed.params(), &json!({})).is_none(), "without LoRA");
-        let dictionary = include_str!("../../../app/i18n/songErrors.ts");
-        assert_eq!(dictionary.matches("score_unsingable_strength:").count(), 6, "the reason is in every language of the window");
     }
 
     /// A song lost with an engine that exited gives the window what the exit status means and the engine's last line,
