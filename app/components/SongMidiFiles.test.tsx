@@ -6,7 +6,10 @@ import { apiUrl } from '../services/apiBase';
 import { saveFile } from '../services/saveFile';
 import { SongMidiFiles } from './SongMidiFiles';
 
-vi.mock('../services/saveFile', () => ({ saveFile: vi.fn().mockResolvedValue('saved') }));
+vi.mock(import('../services/saveFile'), async importOriginal => {
+  const actual = await importOriginal();
+  return { ...actual, saveFile: vi.fn(actual.saveFile) };
+});
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const songId = 'song /1';
@@ -16,6 +19,8 @@ let root: Root;
 
 beforeEach(() => {
   localStorage.setItem('language', 'ru');
+  vi.stubGlobal('__TAURI__', {});
+  vi.mocked(saveFile).mockReset().mockResolvedValue('saved');
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
@@ -25,17 +30,20 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   localStorage.removeItem('language');
+  vi.useRealTimers();
   vi.unstubAllGlobals();
-  vi.clearAllMocks();
+  vi.restoreAllMocks();
 });
 
-const mountListing = async (songTitle: string, listing: object) => {
-  const fetcher = vi.fn(async () => Response.json(listing));
+const mountListing = async (songTitle: string, listing: object, download?: Response) => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(listing));
+  if (download) fetcher.mockResolvedValueOnce(download);
   vi.stubGlobal('fetch', fetcher);
   await act(async () => root.render(
     <I18nProvider><SongMidiFiles songId={songId} songTitle={songTitle} /></I18nProvider>,
   ));
   expect(fetcher).toHaveBeenCalledExactlyOnceWith(apiUrl(partsUrl));
+  return fetcher;
 };
 
 const scoreListing = (part: string) => ({
@@ -62,7 +70,7 @@ it.each([
 ])('localizes the %s score part without changing its download URL', async (part, label) => {
   await mountListing('Ночной поезд', scoreListing(part));
   clickDownload(label);
-  expect(saveFile).toHaveBeenCalledExactlyOnceWith(`Ночной поезд - ${label}.mid`, { url: `${partsUrl}/${part}` });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(`Ночной поезд - ${label} (из партитуры).mid`, { url: `${partsUrl}/${part}` });
 });
 
 it.each([
@@ -78,13 +86,72 @@ it.each([
 it.each(['', '  '])('uses the localized untitled name for a blank title (%j)', async title => {
   await mountListing(title, scoreListing('lead'));
   clickDownload('Ведущая линия');
-  expect(saveFile).toHaveBeenCalledExactlyOnceWith('Без названия - Ведущая линия.mid', { url: `${partsUrl}/lead` });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith('Без названия - Ведущая линия (из партитуры).mid', { url: `${partsUrl}/lead` });
 });
 
 it('preserves a user-chosen MIDI- title apart from illegal filename characters', async () => {
   await mountListing('MIDI-Ночь: /\\ *?" <>|\u0007 {part} $&', scoreListing('lead'));
   clickDownload('Ведущая линия');
-  expect(saveFile).toHaveBeenCalledExactlyOnceWith('MIDI-Ночь_ __ ___ ____ {part} $& - Ведущая линия.mid', { url: `${partsUrl}/lead` });
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith('MIDI-Ночь_ __ ___ ____ {part} $& - Ведущая линия (из партитуры).mid', { url: `${partsUrl}/lead` });
+});
+
+it.each([
+  { crossingBoundary: '', unusedUnits: 0 },
+  { crossingBoundary: '🎵', unusedUnits: 1 },
+])('limits Windows filenames without cutting the origin label or a Unicode pair ($crossingBoundary)', async ({ crossingBoundary, unusedUnits }) => {
+  localStorage.setItem('language', 'en');
+  const label = 'MIDI edited in the MIDI editor';
+  const suffix = ` - ${label}.mid`;
+  const retainedTitle = 'A'.repeat(255 - suffix.length - unusedUnits);
+  const longTitle = `${retainedTitle}${crossingBoundary}`.padEnd(230, 'A');
+  await mountListing(longTitle, { score: null, own: { origin: 'edited', file_name: 'track - MIDI (edited).mid' } });
+
+  clickDownload(label);
+
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(`${retainedTitle}${suffix}`, { url: `${partsUrl}/own` });
+});
+
+it('downloads the original MIDI bytes under the localized name despite the server attachment filename', async () => {
+  vi.stubGlobal('__TAURI__', undefined);
+  vi.mocked(saveFile).mockReset();
+  const bytes = new Uint8Array([0x4d, 0x54, 0x68, 0x64]);
+  const response = new Response(bytes, { headers: {
+    'Content-Disposition': 'attachment; filename="track - Lead (from score).mid"',
+    'Content-Type': 'audio/midi',
+  } });
+  const fetcher = await mountListing('Ночной поезд', scoreListing('lead'), response);
+  const createObjectURL = vi.fn<(blob: Blob) => string>(() => 'blob:midi');
+  const revokeObjectURL = vi.fn();
+  vi.stubGlobal('URL', class extends URL {
+    static createObjectURL = createObjectURL;
+    static revokeObjectURL = revokeObjectURL;
+  });
+  const download = vi.fn();
+  vi.spyOn(HTMLAnchorElement.prototype, 'click').mockImplementation(function (this: HTMLAnchorElement) {
+    download(this.href, this.download);
+  });
+  vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+
+  await act(async () => clickDownload('Ведущая линия'));
+
+  expect(fetcher.mock.calls).toEqual([[apiUrl(partsUrl)], [apiUrl(`${partsUrl}/lead`)]]);
+  expect(download).toHaveBeenCalledExactlyOnceWith('blob:midi', 'Ночной поезд - Ведущая линия (из партитуры).mid');
+  expect(createObjectURL).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ type: 'audio/midi' }));
+  const [[blob]] = createObjectURL.mock.calls;
+  expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
+  vi.advanceTimersByTime(60_000);
+  expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:midi');
+});
+
+it('shows a localized failure rather than downloading a failed browser response', async () => {
+  vi.stubGlobal('__TAURI__', undefined);
+  await mountListing('Песня', scoreListing('lead'), new Response('Not found', { status: 404 }));
+
+  await act(async () => clickDownload('Ведущая линия'));
+
+  expect(saveFile).not.toHaveBeenCalled();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Не удалось сохранить файл');
+  expect(host.textContent).not.toContain('HTTP 404');
 });
 
 it('keeps the raw score diagnostic behind the closed Details toggle', async () => {

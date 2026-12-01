@@ -3,6 +3,7 @@ import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote
 import { Download, Music2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
+import { isDesktop } from '../services/externalLinks';
 import { saveFile } from '../services/saveFile';
 
 interface ScoreFile { part: string; notes: number; chords: number }
@@ -12,6 +13,7 @@ interface Listing {
 }
 
 const safeFileComponent = (text: string) => text.replace(/[\\/:*?"<>|\p{Cc}]/gu, '_').trim();
+const WINDOWS_FILENAME_LIMIT = 255;
 
 /**
  * A song's MIDI, each file named for where its notes come from: the score the
@@ -34,11 +36,29 @@ export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({
     return () => { current = false; };
   }, [songId]);
 
-  const save = (part: string, label: string) => {
+  const save = async (part: string, label: string, source: 'score' | 'own') => {
     const title = safeFileComponent(songTitle) || safeFileComponent(t('untitled'));
     const partName = safeFileComponent(label);
-    const name = t('exportMidiFileName').replace(/\{title\}|\{part\}/g, token => token === '{title}' ? title : partName);
-    void saveFile(name, { url: `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}` });
+    const template = t(source === 'score' ? 'exportMidiScoreFileName' : 'exportMidiFileName');
+    const formatName = (fileTitle: string) => template.replace(/\{title\}|\{part\}/g, token => token === '{title}' ? fileTitle : partName);
+    const titleLimit = WINDOWS_FILENAME_LIMIT - formatName('').length;
+    const shortenedTitle = title.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
+    const name = formatName(shortenedTitle);
+    const url = `/v1/library/songs/${encodeURIComponent(songId)}/midi/parts/${part}`;
+
+    setError(null);
+    try {
+      if (isDesktop()) {
+        await saveFile(name, { url });
+        return;
+      }
+      // A direct download would give the server's Content-Disposition filename priority.
+      const response = await fetch(apiUrl(url));
+      if (!response.ok) throw new Error(`HTTP ${response.status}`);
+      await saveFile(name, { blob: await response.blob() });
+    } catch (reason) {
+      setError(failureOf('fileSave', reason));
+    }
   };
   const counted = (file: ScoreFile) => [
     file.notes ? t('exportMidiNotes').replace('{n}', String(file.notes)) : '',
@@ -73,7 +93,7 @@ export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({
                   const { part } = file;
                   const label = t(part === 'score' || part === 'lead' || part === 'voice' || part === 'chords'
                     ? `exportMidiPart_${part}` : 'exportMidiPart_unknown');
-                  return row(part, label, counted(file), () => save(part, label));
+                  return row(part, label, counted(file), () => void save(part, label, 'score'));
                 })}
               </ul>
             </>
@@ -84,7 +104,7 @@ export const SongMidiFiles: React.FC<{ songId: string; songTitle: string }> = ({
           )}
           {listing.own ? (
             <ul className="mt-2 border-t border-zinc-100 pt-2 dark:border-white/5">
-              {row('own', ownLabel, ownEdited ? '' : t('exportMidiOwnHeardHint'), () => save('own', ownLabel))}
+              {row('own', ownLabel, ownEdited ? '' : t('exportMidiOwnHeardHint'), () => void save('own', ownLabel, 'own'))}
             </ul>
           ) : (
             <p className="mt-2 leading-5 text-zinc-500">{t('exportMidiNoOwn')}</p>
