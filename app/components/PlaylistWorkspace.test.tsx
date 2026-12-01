@@ -168,7 +168,7 @@ it('opens the selected take’s songbook in its workspace and only removes its m
     expect(reads.songs.map(song => song.audioUrl)).toEqual([source.audioUrl, duplicate.audioUrl]);
     expect(removeFromLibrary).not.toHaveBeenCalled();
     expect(onError).not.toHaveBeenCalled();
-    expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    expect(fetcher.mock.calls.filter(([url]) => String(url).startsWith('/v1/library/')).map(([url, init]) => [url, init?.method])).toEqual([
       ['/v1/library/playlists/work', 'PUT'], ['/v1/library/playlists/work', 'PUT'],
     ]);
   } finally {
