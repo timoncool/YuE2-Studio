@@ -39,10 +39,19 @@ interface PlayerProps {
 
 const RATE_PRESETS = [0.25, 0.5, 0.75, 1, 1.25, 1.5, 1.75, 2];
 
-function canSeekLyrics(audio: HTMLAudioElement | null, songUrl: string | undefined): boolean {
-    if (!songUrl || !audio?.currentSrc || audio.currentSrc !== audio.src) return false;
-    return audio.currentSrc === new URL(songUrl, audio.ownerDocument.baseURI).href
-        && audio.readyState >= 1 && !Number.isNaN(audio.duration) && audio.seekable.length > 0;
+function canSeekLyrics(audio: HTMLAudioElement | null, songId: string | undefined, songUrl: string | undefined): boolean {
+    if (!songUrl || !audio?.currentSrc || audio.currentSrc !== audio.src
+        || audio.readyState < 1 || Number.isNaN(audio.duration) || audio.seekable.length === 0) return false;
+
+    const expected = new URL(songUrl, audio.ownerDocument.baseURI);
+    if (audio.currentSrc === expected.href) return true;
+    if (!songId || expected.pathname !== `/v1/library/media/${encodeURIComponent(songId)}`) return false;
+
+    // A metadata-only edit changes the library cache key without reloading the transport.
+    const loaded = new URL(audio.currentSrc);
+    loaded.searchParams.delete('v');
+    expected.searchParams.delete('v');
+    return loaded.href === expected.href;
 }
 
 /** Unlike the browser's time-stretch playback, this control couples rate and pitch.
@@ -158,18 +167,19 @@ export const Player: React.FC<PlayerProps> = ({
     );
     const currentLineIndex = getCurrentLrcIndex(karaokeLines, currentTime);
     const hasLyrics = karaokeLines.length > 0;
+    const songId = currentSong?.id;
     const songUrl = currentSong?.audioUrl;
 
     useLayoutEffect(() => {
         const audio = audioRef.current;
         if (!lyricsOpen || !hasLyrics || !audio) return;
 
-        const updateSeekable = () => setLyricsSeekable(canSeekLyrics(audio, songUrl));
+        const updateSeekable = () => setLyricsSeekable(canSeekLyrics(audio, songId, songUrl));
         const events = ['emptied', 'loadedmetadata', 'durationchange', 'progress', 'canplay', 'error'];
         updateSeekable();
         events.forEach(event => audio.addEventListener(event, updateSeekable));
         return () => events.forEach(event => audio.removeEventListener(event, updateSeekable));
-    }, [audioRef, hasLyrics, lyricsOpen, songUrl]);
+    }, [audioRef, hasLyrics, lyricsOpen, songId, songUrl]);
 
     useLayoutEffect(() => {
         const content = fullscreenContentRef.current;
@@ -227,7 +237,7 @@ export const Player: React.FC<PlayerProps> = ({
 
     const seekToLyric = (time: number) => {
         // Recheck the media at activation so App never queues an unscoped lyric seek during a track change.
-        if (canSeekLyrics(audioRef.current, songUrl)) onSeek(time);
+        if (canSeekLyrics(audioRef.current, songId, songUrl)) onSeek(time);
     };
     const lyricsLabel = t('lyricsSection');
     const currentLyric = karaokeLines[currentLineIndex]?.text;

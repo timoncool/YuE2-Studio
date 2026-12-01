@@ -139,6 +139,29 @@ it('only seeks when the displayed track is loaded and seekable', () => {
   expect(seek).toHaveBeenCalledExactlyOnceWith(4.25);
 });
 
+it('keeps lyric seeks enabled after the playing library track is renamed without reloading', () => {
+  const mediaUrl = 'https://studio.example/v1/library/media/karaoke';
+  audio.src = `${mediaUrl}?v=1`;
+  currentSrc = audio.src;
+  renderPlayer({ ...song, audioUrl: audio.src });
+  act(() => lyricsTrigger().click());
+  expect(lyricButton('Third line').hasAttribute('aria-disabled')).toBe(false);
+
+  renderPlayer({ ...song, title: 'Renamed track', audioUrl: `${mediaUrl}?v=2` });
+
+  expect(lyricButton('Third line').hasAttribute('aria-disabled')).toBe(false);
+  expect(lyricButton('words').hasAttribute('aria-disabled')).toBe(false);
+  act(() => lyricButton('Third line').click());
+  act(() => lyricButton('words').click());
+  expect(seek.mock.calls).toEqual([[6.5], [4.25]]);
+
+  renderPlayer({ ...song, id: 'another-track', audioUrl: 'https://studio.example/v1/library/media/another-track?v=2' });
+
+  expect(lyricButton('Third line').getAttribute('aria-disabled')).toBe('true');
+  act(() => lyricButton('Third line').click());
+  expect(seek).toHaveBeenCalledTimes(2);
+});
+
 it.each(['trigger', 'Third line', 'words'])('keeps Space on the %s button from reaching the playback shortcut', (name) => {
   act(() => lyricsTrigger().click());
   const button = name === 'trigger' ? lyricsTrigger() : lyricButton(name);

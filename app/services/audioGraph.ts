@@ -65,21 +65,20 @@ const graphListeners = new Set<(graph: AudioGraph) => void>();
 
 const decibels = (value: number) => Math.max(-EQ_RANGE_DB, Math.min(EQ_RANGE_DB, value));
 
-function apply(): void {
-  if (!graph) return;
-  const now = graph.context.currentTime;
-  graph.preamp.gain.setTargetAtTime(state.enabled ? Math.pow(10, decibels(state.preamp) / 20) : 1, now, 0.015);
-  const bands = bandFilters(state.enabled ? state.gains.map(decibels) : EQ_BANDS.map(() => 0), graph.context.sampleRate);
-  graph.filters.forEach((filter, index) => filter.gain.setTargetAtTime(bands[index].gain, now, 0.015));
+function apply(target = graph): void {
+  if (!target) return;
+  const now = target.context.currentTime;
+  target.preamp.gain.setTargetAtTime(state.enabled ? Math.pow(10, decibels(state.preamp) / 20) : 1, now, 0.015);
+  const bands = bandFilters(state.enabled ? state.gains.map(decibels) : EQ_BANDS.map(() => 0), target.context.sampleRate);
+  target.filters.forEach((filter, index) => filter.gain.setTargetAtTime(bands[index].gain, now, 0.015));
   // the quieter side is turned down, the other stays
-  graph.left.gain.setTargetAtTime(Math.min(1, 1 - state.balance), now, 0.015);
-  graph.right.gain.setTargetAtTime(Math.min(1, 1 + state.balance), now, 0.015);
-  graph.mix.channelCount = state.mono ? 1 : 2;
+  target.left.gain.setTargetAtTime(Math.min(1, 1 - state.balance), now, 0.015);
+  target.right.gain.setTargetAtTime(Math.min(1, 1 + state.balance), now, 0.015);
+  target.mix.channelCount = state.mono ? 1 : 2;
 }
 
 /** Feeds `audio` through a graph on `context`, which runs: from now on the element is heard only through it. */
 function feed(context: AudioContext, audio: HTMLMediaElement): void {
-  const source = context.createMediaElementSource(audio);
   const preamp = context.createGain();
   const filters = bandFilters(EQ_BANDS.map(() => 0), context.sampleRate).map((band) => {
     const filter = context.createBiquadFilter();
@@ -101,7 +100,6 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   const left = context.createGain();
   const right = context.createGain();
   const output = context.createGain();
-  source.connect(preamp);
   filters.reduce<AudioNode>((previous, filter) => {
     previous.connect(filter);
     return filter;
@@ -111,9 +109,12 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   split.connect(right, 1).connect(merge, 0, 1);
   merge.connect(output);
   output.connect(context.destination);
-  graph = { context, preamp, filters, mix, left, right, output };
-  apply();
-  graphListeners.forEach((listener) => listener(graph as AudioGraph));
+  const readyGraph = { context, preamp, filters, mix, left, right, output };
+  apply(readyGraph);
+  // Creating the media source permanently removes the element's direct speaker output.
+  context.createMediaElementSource(audio).connect(preamp);
+  graph = readyGraph;
+  graphListeners.forEach((listener) => listener(readyGraph));
 }
 
 /** The context made for the graph, until it runs and the player is fed into it. */
