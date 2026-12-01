@@ -5,7 +5,7 @@
 我开发能在你自己电脑上运行的免费应用，涵盖音乐、配音、语音等领域。全部源代码开源，放在 GitHub 上。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/zh-lava-button-61ba7764.svg" alt="任何国家，包括中国. 一次性捐助 · 每月支持. Visa、Mastercard、Apple Pay、PayPal、SBP 等" width="440"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-4937cf05.svg" alt="来自俄罗斯、白俄罗斯和独联体. 每月订阅. Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay" width="440"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/zh-lava-button-68846862.svg" alt="任何国家，包括中国. 一次性捐助 · 每月支持. Visa、Mastercard、Apple Pay、PayPal、SBP 等" width="470"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/zh-boosty-button-95dd792a.svg" alt="来自俄罗斯、白俄罗斯和独联体. 每月订阅. Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay" width="340"></a>
 </p>
 
 ## 为什么这很重要
