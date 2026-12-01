@@ -5,7 +5,7 @@
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-fef98ce5.svg" alt="中国を含むどの国からでも. 一回限りの寄付 · 毎月の支援. Visa、Mastercard、Apple Pay、PayPal、SBP など" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-7a856a40.svg" alt="ロシア・ベラルーシ・CIS から. 毎月のサブスク. Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay" width="370"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-aa4e4f32.svg" alt="中国を含むどの国からでも. 一回限りの寄付 · 毎月の支援. Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-0cdb99ac.svg" alt="ロシア・ベラルーシ・CIS から. 毎月のサブスク. Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay" width="370"></a>
 </p>
 
 ## なぜ大切か
