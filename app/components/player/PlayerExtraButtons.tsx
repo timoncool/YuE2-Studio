@@ -107,13 +107,13 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
         <AudioLines size={layout === 'bar' ? 17 : 20} className="shrink-0" />
         {layout === 'list' && <span className="truncate text-sm font-medium">{t('vizTitle')}</span>}
       </button>}
-      <button type="button" onClick={() => setDjModeOn(!djModeOn())}
+      {show('dj') && <button type="button" onClick={() => setDjModeOn(!djModeOn())}
         title={`${dj.mode} · ${dj.subtitle}`}
         aria-label={dj.mode} aria-pressed={djOpen}
         className={`${LOOK[layout]} ${layout === 'bar' ? 'hidden md:flex' : ''} ${djOpen ? ON : ''}`}>
         <Disc size={layout === 'bar' ? 17 : 20} className="shrink-0" />
         {layout === 'list' && <span className="truncate text-sm font-medium">{dj.mode}</span>}
-      </button>
+      </button>}
       {show('winamp') && <div ref={box} className={layout === 'bar' ? 'relative hidden md:block' : 'w-full'}>
         <button
           ref={opener}

@@ -24,6 +24,7 @@ import { ABOUT_HEADING, ABOUT_LINK, AuthorLinks } from './AuthorLinks';
 import { SupportAuthor } from './SupportAuthor';
 import { useSetupStatus } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
+import { djStrings } from '../i18n/dj';
 import { setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../services/uiScale';
 
 /**
@@ -345,7 +346,7 @@ const UiScaleSetting: React.FC = () => {
 };
 
 const SidebarExtrasSetting: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [extras, setExtras] = React.useState(sidebarExtras);
   React.useEffect(() => onSidebarExtras(setExtras), []);
   const row = (key: keyof SidebarExtras, label: string) => (
@@ -361,6 +362,7 @@ const SidebarExtrasSetting: React.FC = () => {
       {row('winamp', t('winampTitle'))}
       {row('equalizer', t('eqTitle'))}
       {row('visualizer', t('vizTitle'))}
+      {row('dj', djStrings[language].mode)}
     </div>
   );
 };

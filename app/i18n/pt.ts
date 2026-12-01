@@ -1750,7 +1750,7 @@ export const pt = {
     uiScale: 'Escala da interface',
     uiScaleHint: 'Desenha o estúdio inteiro maior ou mais pequeno e fica guardado para o próximo arranque. Ctrl + mais e Ctrl + menos, ou Ctrl com a roda do rato, também mudam; Ctrl + 0 volta aos 100 %.',
     sidebarExtras: 'Botões no painel esquerdo',
-    sidebarExtrasHint: 'A barra do leitor tem sempre os três; aqui escolhe-se quais o painel esquerdo também mostra.',
+    sidebarExtrasHint: 'A barra do leitor tem sempre estes botões; aqui escolhe-se quais o painel esquerdo também mostra.',
     repeatMode_none: 'Repetição desligada: tocar até ao fim da lista',
     repeatMode_all: 'Repetir a lista',
     repeatMode_one: 'Repetir esta faixa',

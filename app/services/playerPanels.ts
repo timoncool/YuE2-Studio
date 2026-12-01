@@ -24,15 +24,16 @@ export function onEqualizerPanel(listener: (open: boolean) => void): () => void 
   return () => listeners.delete(listener);
 }
 
-/** Which of the extras the sidebar shows; the player bar always has all three. */
+/** Which of the extras the sidebar shows; the player bar always has them all. */
 export interface SidebarExtras {
   equalizer: boolean;
   visualizer: boolean;
   winamp: boolean;
+  dj: boolean;
 }
 
 const EXTRAS_KEY = 'studio.sidebarExtras';
-const ALL_EXTRAS: SidebarExtras = { equalizer: true, visualizer: true, winamp: true };
+const ALL_EXTRAS: SidebarExtras = { equalizer: true, visualizer: true, winamp: true, dj: true };
 const extrasListeners = new Set<(extras: SidebarExtras) => void>();
 
 export function sidebarExtras(): SidebarExtras {
