@@ -2713,6 +2713,7 @@ export const pt = {
     midiEdEdit: 'Editar MIDI',
     midiEdUntitled: 'Novo MIDI',
     midiEdLoading: 'A abrir o editor MIDI…',
+    midiEdStartTimeout: 'O editor MIDI não respondeu a tempo.',
     midiEdSaveTrack: 'Guardar MIDI',
     midiEdSaveTrackHint: 'Guardar o MIDI editado como o MIDI desta faixa; o áudio da faixa fica como está.',
     midiEdSaveNew: 'Guardar na biblioteca',

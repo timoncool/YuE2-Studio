@@ -2,6 +2,7 @@ import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from
 import { createPortal } from 'react-dom';
 import { AudioLines, Check, Library, Loader2, Piano, Save, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
+import { errorNoteStrings } from '../../i18n/errorNote';
 import { ruFixEditorStrings } from '../../i18n/ruFixEditors';
 import type { TranslationKey } from '../../i18n/translations';
 import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
@@ -31,6 +32,7 @@ const theme = (): 'dark' | 'light' => (document.documentElement.classList.contai
 const BUTTON = 'inline-flex h-8 items-center gap-1.5 rounded-lg px-3 text-xs font-semibold transition disabled:cursor-not-allowed disabled:opacity-50';
 const PLAIN = `${BUTTON} border border-zinc-300 text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200`;
 const MAIN = `${BUTTON} bg-linear-to-r from-orange-500 to-pink-600 font-bold text-white hover:brightness-110`;
+const START_TIMEOUT_MS = 30_000;
 
 const APPLY_ERRORS: Record<ScoreMidiError['code'], TranslationKey> = {
   chord_unreadable: 'midiEdChordUnreadable',
@@ -53,7 +55,8 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const say = useCallback((key: string, values: Record<string, string | number> = {}) => Object.entries(values).reduce((text, [name, value]) => text.split(`{${name}}`).join(String(value)), t(key as TranslationKey)), [t]);
   const frame = useRef<HTMLIFrameElement | null>(null);
   const link = useRef<MidiEditorLink | null>(null);
-  const opened = useRef(false);
+  const [attempt, setAttempt] = useState(0);
+  const [startFailure, setStartFailure] = useState<{ detail: string | null } | null>(null);
   const [ready, setReady] = useState(false);
   const [dirty, setDirty] = useState(false);
   const [name, setName] = useState(source.kind === 'new' ? '' : source.title);
@@ -65,49 +68,84 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const [asking, setAsking] = useState(false);
   // Signal ignores unsupported launch locales without replacing its saved language.
   const [page] = useState(() => `${MIDI_EDITOR_PAGE}?studio=1&lang=${language}&theme=${theme()}`);
-  // what the window was opened on: the link to the frame lives as long as the
-  // window, and a request waiting on it (a render takes seconds) must not be
-  // dropped by a re-render
+  // Re-renders and retries must keep the source the window was opened on.
   const start = useRef({ source, untitled: say('midiEdUntitled') });
 
-  // the frame announces itself as soon as its script runs: the ear has to be there before the frame is in the page,
-  // which a layout effect is and a passive effect is not
+  // The frame can announce itself before a passive effect subscribes.
   useLayoutEffect(() => {
     const element = frame.current;
     if (!element) return;
     const { source: opening, untitled } = start.current;
+    let disposed = false;
+    let opened = false;
+    const frameErrors = new Set<string>();
+    const startup = new AbortController();
+    const recordError = (event: ErrorEvent) => {
+      if (event.message) frameErrors.add(event.message);
+    };
+    const recordRejection = (event: PromiseRejectionEvent) => {
+      frameErrors.add(`Unhandled rejection: ${String(event.reason)}`);
+    };
+    const watchFrame = () => {
+      const target = element.contentDocument?.defaultView;
+      target?.addEventListener('error', recordError, { signal: startup.signal });
+      target?.addEventListener('unhandledrejection', recordRejection, { signal: startup.signal });
+    };
+    element.addEventListener('load', watchFrame, { signal: startup.signal });
+    watchFrame();
+
+    const deadline = window.setTimeout(() => {
+      const detail = frameErrors.size > 0 ? [...frameErrors].join('\n') : null;
+      dispose();
+      const message = `[MIDI editor] No ready message after ${START_TIMEOUT_MS} ms.`;
+      console.error(detail ? `${message}\n${detail}` : message);
+      setStartFailure({ detail });
+    }, START_TIMEOUT_MS);
+    const finishStartup = () => {
+      window.clearTimeout(deadline);
+      startup.abort();
+      frameErrors.clear();
+    };
+    const dispose = () => {
+      if (disposed) return;
+      disposed = true;
+      finishStartup();
+      stopListening();
+      link.current = null;
+    };
     const editor = new MidiEditorLink(element, async (event: EditorEvent) => {
+      if (disposed) return;
       if (event.type === 'dirty') {
         setDirty(event.dirty);
         if (event.name) setName(event.name);
         return;
       }
+      if (opened) return;
+      opened = true;
+      finishStartup();
       setReady(true);
-      if (opened.current) return;
-      opened.current = true;
       try {
         if (opening.kind === 'track') {
           const data = await trackMidi(opening.songId);
-          editor.open(data, opening.title);
+          if (!disposed) editor.open(data, opening.title);
         } else if (opening.kind === 'score' && opening.abc.trim()) {
           const answer = await scoreMidi(opening.abc);
+          if (disposed) return;
           if (failed(answer)) throw new Error(answer.error);
           editor.open(answer.bytes.slice().buffer, opening.title);
         } else {
           editor.newSong(opening.kind === 'score' ? opening.title.trim() : untitled);
         }
       } catch (problem) {
+        if (disposed) return;
         const detail = problem instanceof Error ? problem.message : String(problem);
         setStatus({ error: 'midiEdOpenFailed', detail });
       }
     });
     link.current = editor;
-    const stop = editor.listen();
-    return () => {
-      stop();
-      link.current = null;
-    };
-  }, []);
+    const stopListening = editor.listen();
+    return dispose;
+  }, [attempt]);
 
   useEffect(() => {
     if (ready) link.current?.look(language, theme());
@@ -201,6 +239,15 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const close = () => {
     if (dirty) setAsking(true);
     else onClose();
+  };
+
+  const retry = () => {
+    const { source: opening } = start.current;
+    setStartFailure(null);
+    setReady(false);
+    setDirty(false);
+    setName(opening.kind === 'new' ? '' : opening.title);
+    setAttempt(current => current + 1);
   };
 
   const backToEditing = () => {
@@ -297,10 +344,14 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
             </div>
           )}
           <div className="relative min-h-0 flex-1" inert={busy === 'apply' || pendingApply !== null}>
-            <iframe ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
+            <iframe key={attempt} ref={frame} src={page} title={say(title)} allow="midi; autoplay" className="absolute inset-0 h-full w-full border-0" />
             {!ready && (
-              <div className="absolute inset-0 flex items-center justify-center gap-2 bg-white text-sm text-zinc-500 dark:bg-zinc-900">
-                <Loader2 size={16} className="animate-spin text-pink-500" /> {say('midiEdLoading')}
+              <div className="absolute inset-0 flex items-center justify-center gap-2 overflow-auto bg-white text-sm text-zinc-500 dark:bg-zinc-900">
+                {startFailure ? (
+                  <div className="m-auto max-w-full p-4">
+                    <ErrorNote compact text={say('midiEdStartTimeout')} detail={startFailure.detail} action={{ label: errorNoteStrings[language].retry, run: retry }} />
+                  </div>
+                ) : <><Loader2 size={16} className="animate-spin text-pink-500" /> {say('midiEdLoading')}</>}
               </div>
             )}
           </div>
