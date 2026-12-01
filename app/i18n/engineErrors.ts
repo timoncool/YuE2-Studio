@@ -8,6 +8,8 @@ type Texts = Record<string, string>;
 
 const EN: Texts = {
   engine_no_answer: 'The engine started but did not answer in time. Restart it; if it happens again, the log is in Settings → Local engine.',
+  engine_start_stalled: 'The engine stopped making progress for two minutes while starting. Restart it; its last log line is in Settings → Local engine.',
+  engine_start_cap: 'The engine was still starting after 15 minutes. A slow disk or computing on the processor can take this long. Restart it; the log is in Settings → Local engine.',
   cuda_backend_missing: 'A file of the engine\'s CUDA build is missing from the studio\'s folder. Reinstall the studio.',
   runtime_libraries_failed: 'The engine\'s libraries could not be downloaded. Check the connection and restart the engine.',
   device_missing: 'The engine found no graphics card it can run on. Update the graphics driver or choose the processor in Settings → Local engine.',
@@ -32,6 +34,8 @@ const EN: Texts = {
 
 const RU: Texts = {
   engine_no_answer: 'Движок запустился, но не ответил вовремя. Перезапустите его; если повторится — журнал в Настройках → Локальный движок.',
+  engine_start_stalled: 'Движок при запуске две минуты не продвигался. Перезапустите его; последняя строка журнала — в Настройках → Локальный движок.',
+  engine_start_cap: 'Движок запускался дольше 15 минут. Так бывает на медленном диске или при расчёте на процессоре. Перезапустите его; журнал — в Настройках → Локальный движок.',
   cuda_backend_missing: 'В папке студии нет файла сборки движка для CUDA. Переустановите студию.',
   runtime_libraries_failed: 'Не удалось скачать библиотеки движка. Проверьте интернет и перезапустите движок.',
   device_missing: 'Движок не нашёл видеокарту, на которой может работать. Обновите драйвер видеокарты или выберите процессор в Настройках → Локальный движок.',
@@ -56,6 +60,8 @@ const RU: Texts = {
 
 const ZH: Texts = {
   engine_no_answer: '引擎已启动，但没有及时响应。请重启引擎；如果再次出现，日志在“设置 → 本地引擎”。',
+  engine_start_stalled: '引擎启动时两分钟没有任何进展。请重启引擎；最后一行日志在“设置 → 本地引擎”。',
+  engine_start_cap: '引擎启动超过 15 分钟仍未完成。磁盘较慢或用处理器计算时可能如此。请重启引擎；日志在“设置 → 本地引擎”。',
   cuda_backend_missing: '工作室文件夹中缺少引擎 CUDA 版本的文件。请重新安装工作室。',
   runtime_libraries_failed: '无法下载引擎所需的库。请检查网络连接并重启引擎。',
   device_missing: '引擎没有找到可用的显卡。请更新显卡驱动，或在“设置 → 本地引擎”中选择处理器。',
@@ -80,6 +86,8 @@ const ZH: Texts = {
 
 const JA: Texts = {
   engine_no_answer: 'エンジンは起動しましたが、時間内に応答しませんでした。再起動してください。再発する場合、ログは「設定 → ローカルエンジン」にあります。',
+  engine_start_stalled: 'エンジンが起動中に2分間進みませんでした。再起動してください。ログの最後の行は「設定 → ローカルエンジン」にあります。',
+  engine_start_cap: 'エンジンの起動が15分を超えても終わりませんでした。遅いディスクやプロセッサーでの計算ではこうなることがあります。再起動してください。ログは「設定 → ローカルエンジン」にあります。',
   cuda_backend_missing: 'スタジオのフォルダーにエンジンの CUDA 版のファイルがありません。スタジオを再インストールしてください。',
   runtime_libraries_failed: 'エンジンのライブラリをダウンロードできませんでした。接続を確認してエンジンを再起動してください。',
   device_missing: 'エンジンが使えるグラフィックカードが見つかりません。ドライバーを更新するか、「設定 → ローカルエンジン」でプロセッサーを選んでください。',
@@ -104,6 +112,8 @@ const JA: Texts = {
 
 const KO: Texts = {
   engine_no_answer: '엔진이 시작됐지만 제때 응답하지 않았습니다. 다시 시작하세요. 또 그러면 로그는 "설정 → 로컬 엔진"에 있습니다.',
+  engine_start_stalled: '엔진이 시작 중 2분 동안 진행되지 않았습니다. 다시 시작하세요. 마지막 로그 줄은 "설정 → 로컬 엔진"에 있습니다.',
+  engine_start_cap: '엔진이 15분이 지나도 시작을 마치지 못했습니다. 느린 디스크나 프로세서 계산에서는 그럴 수 있습니다. 다시 시작하세요. 로그는 "설정 → 로컬 엔진"에 있습니다.',
   cuda_backend_missing: '스튜디오 폴더에 엔진 CUDA 빌드의 파일이 없습니다. 스튜디오를 다시 설치하세요.',
   runtime_libraries_failed: '엔진 라이브러리를 내려받지 못했습니다. 연결을 확인하고 엔진을 다시 시작하세요.',
   device_missing: '엔진이 쓸 수 있는 그래픽카드를 찾지 못했습니다. 그래픽 드라이버를 업데이트하거나 "설정 → 로컬 엔진"에서 프로세서를 고르세요.',
@@ -128,6 +138,8 @@ const KO: Texts = {
 
 const PT: Texts = {
   engine_no_answer: 'O motor arrancou mas não respondeu a tempo. Reinicie-o; se voltar a acontecer, o registo está em Definições → Motor local.',
+  engine_start_stalled: 'O motor não avançou durante dois minutos ao arrancar. Reinicie-o; a última linha do registo está em Definições → Motor local.',
+  engine_start_cap: 'O motor continuava a arrancar ao fim de 15 minutos. Um disco lento ou o cálculo no processador podem demorar isto. Reinicie-o; o registo está em Definições → Motor local.',
   cuda_backend_missing: 'Falta um ficheiro da versão CUDA do motor na pasta do estúdio. Reinstale o estúdio.',
   runtime_libraries_failed: 'Não foi possível transferir as bibliotecas do motor. Verifique a ligação e reinicie o motor.',
   device_missing: 'O motor não encontrou uma placa gráfica em que possa correr. Atualize o controlador ou escolha o processador em Definições → Motor local.',

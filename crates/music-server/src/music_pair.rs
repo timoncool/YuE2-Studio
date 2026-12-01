@@ -561,8 +561,8 @@ mod tests {
     }
 
     /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.
-    const CODES: [&str; 21] = [
-        "engine_no_answer", "cuda_backend_missing", "runtime_libraries_failed", "device_missing", "cuda_unsupported",
+    const CODES: [&str; 23] = [
+        "engine_no_answer", "engine_start_stalled", "engine_start_cap", "cuda_backend_missing", "runtime_libraries_failed", "device_missing", "cuda_unsupported",
         "engine_port_busy", "engine_runtime_missing", "model_set_not_selected", "chosen_card_missing", "engine_exited",
         "engine_failed", "yue2_model_set_missing", "yue2_hip_missing", "yue2_runtime_missing", "ace_files_missing",
         "minimax_files_missing", "model_files_missing", "signed_package_gone", "openrouter_model_missing",
