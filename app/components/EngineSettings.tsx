@@ -143,6 +143,7 @@ export const EngineSettings: React.FC = () => {
   const engineFileDetails = useRef<HTMLDetailsElement>(null);
   const engineFileInitialized = useRef(false);
   const [hostPlatform, setHostPlatform] = useState<string>();
+  const [studioCudaGpu, setStudioCudaGpu] = useState<string | null>(null);
   const macHost = hostPlatform === 'macos';
   // Which engine executable a start takes and which one is running, so the
   // page answers "did my change apply?" without opening the engine log.
@@ -185,8 +186,9 @@ export const EngineSettings: React.FC = () => {
     try {
       const response = await fetch('/engine/options');
       if (!response.ok) throw new Error(`Engine options are unavailable (${response.status})`);
-      const body: { options: EngineOptions; platform?: string; in_effect?: InEffect | null; audio_cpp_keep_loaded?: KeepState | null; saved_max_seq?: number; kv_q8_off_reason?: KvQ8Off; kv_cache_now?: KvCacheNow | null; executable?: string | null; executable_source?: string; running_executable?: string | null; engine_starting?: boolean } = await response.json();
+      const body: { options: EngineOptions; platform?: string; studio_cuda_uuid?: string | null; in_effect?: InEffect | null; audio_cpp_keep_loaded?: KeepState | null; saved_max_seq?: number; kv_q8_off_reason?: KvQ8Off; kv_cache_now?: KvCacheNow | null; executable?: string | null; executable_source?: string; running_executable?: string | null; engine_starting?: boolean } = await response.json();
       setHostPlatform(body.platform);
+      setStudioCudaGpu(body.studio_cuda_uuid ?? null);
       setInEffect(body.in_effect ?? null);
       setAudioCppKeep(body.audio_cpp_keep_loaded ?? null);
       setServerKvQ8Off(body.kv_q8_off_reason ?? null);
@@ -339,8 +341,11 @@ export const EngineSettings: React.FC = () => {
   const chosenCard = resolvedGpu ?? previewGpu ?? gpu;
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
-  const gpuRestartNeeded = chosenCard !== null ? chosenCard !== runningCard
-    : runningCard !== null && runningCard !== cards?.cards?.[0]?.uuid;
+  const requestedCudaGpu = gpuBackend === 'vulkan' ? gpu : gpuBackend === 'cuda' ? chosenCard : null;
+  const requestedStudioGpu = requestedCudaGpu?.startsWith('GPU-') ? requestedCudaGpu.toLowerCase() : null;
+  const studioGpuRestartNeeded = requestedStudioGpu !== (studioCudaGpu?.toLowerCase() ?? null);
+  const studioGpuApplied = gpuBackend === 'cuda' && requestedStudioGpu !== null
+    && requestedStudioGpu === runningCard?.toLowerCase() && !studioGpuRestartNeeded;
 
   const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number) => (
     <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -434,12 +439,13 @@ export const EngineSettings: React.FC = () => {
               <Notice variant="plain" role={null} text={t('gpuChoiceGone').replace('{index}', String(chosenCard))} />
               <SecondaryButton className="mt-2" onClick={() => setOptions(current => ({ ...current, gpu: null }))}>{t('clear')}</SecondaryButton>
             </div>
-          ) : backend !== 'vulkan' && (
-            <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              {gpuRestartNeeded ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
-            </span>
-          )}
+          ) : null}
         </div>
+      )}
+      {!macHost && engineOptionsSettled && !cardMissing && (studioGpuRestartNeeded || studioGpuApplied) && (
+        <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+          {studioGpuRestartNeeded ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
+        </p>
       )}
 
       <details ref={engineFileDetails} hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">

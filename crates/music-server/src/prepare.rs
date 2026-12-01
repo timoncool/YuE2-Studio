@@ -102,6 +102,8 @@ struct Job {
     skip_asr: bool,
     style: bool,
     language: Option<String>,
+    #[serde(default)]
+    language_resolved: bool,
     train: Option<TrainAfter>,
     #[serde(default)]
     writer: Writer,
@@ -242,6 +244,7 @@ pub async fn start(
         skip_asr: request.skip_asr,
         style: request.style != Fill::None,
         language: request.language,
+        language_resolved: false,
         train: request.train,
         writer: request.writer,
     };
@@ -276,7 +279,7 @@ fn launch(state: &AppState, current: &mut Option<PrepareStatus>, mut job: Job) -
     tokio::spawn(async move {
         let shared = background.prepare.clone();
         let id = job.dataset.clone();
-        let outcome = run(&background, &job).await;
+        let outcome = run(&background, &mut job).await;
         let cancelled = background.prepare_cancel.load(Ordering::Relaxed);
         // finished, stopped or failed: nothing to pick up after a restart
         let _ = std::fs::remove_file(background.training.prepare_job_path());
@@ -597,7 +600,7 @@ async fn run_on_card(
     work.await
 }
 
-async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
+async fn run(state: &AppState, job: &mut Job) -> anyhow::Result<()> {
     use training::{LyricsState, StyleState};
     let shared = state.prepare.clone();
     let cancel = state.prepare_cancel.clone();
@@ -615,7 +618,12 @@ async fn run(state: &AppState, job: &Job) -> anyhow::Result<()> {
         return Ok(());
     }
     lyric_items.retain(|item| needs_recogniser(job, item));
-    let language = recogniser_language(job, &items, &sheets);
+    if record_recogniser_language(job, &sheets) {
+        let path = state.training.prepare_job_path();
+        crate::replace_studio_settings_file(&path, job).with_context(|| format!("write {}", path.display()))?;
+    }
+    let job = &*job;
+    let language = job.language.clone();
     let config = state.lyrics_sync_config.read().await.clone();
     let listen_on_processor = crate::processor_chosen(state).await;
     let cuda13 = crate::hardware::CudaBuild::Cuda13;
@@ -812,13 +820,13 @@ async fn lookup_lyrics(state: &AppState, job: &Job, lyric_items: &mut Vec<&train
     Ok(sheets)
 }
 
-fn recogniser_language(job: &Job, items: &[training::DatasetItem], sheets: &[(String, String)]) -> Option<String> {
-    // The recogniser can mistake sung Russian for Ukrainian or Belarusian.
-    // After a failed download, the earlier lookups are already saved as Found.
-    job.language.clone().or_else(|| {
-        let saved = items.iter().filter(|item| item.lyrics_state == training::LyricsState::Found && item.lyrics_source != "recognised" && !item.instrumental);
-        sung_language(sheets.iter().map(|(_, text)| text.as_str()).chain(saved.map(|item| item.lyrics.as_str()))).map(str::to_string)
-    })
+fn record_recogniser_language(job: &mut Job, sheets: &[(String, String)]) -> bool {
+    if job.language_resolved || job.language.is_some() {
+        return false;
+    }
+    job.language = sung_language(sheets.iter().map(|(_, text)| text.as_str())).map(str::to_string);
+    job.language_resolved = true;
+    true
 }
 
 /// Each song is stored as found as soon as its words are heard. The timed text
@@ -1283,7 +1291,7 @@ mod tests {
         let engine_use = tokio::sync::RwLock::new(());
         let job = Job {
             dataset: "dataset".into(), items: Some(vec!["track".into()]), lyrics: true,
-            skip_asr: false, style: true, language: Some("en".into()), train: None, writer: Writer::Studio,
+            skip_asr: false, style: true, language: Some("en".into()), language_resolved: false, train: None, writer: Writer::Studio,
         };
         let shared = Arc::new(Mutex::new(Some(PrepareStatus::new(&job))));
         stage(&shared, "lookup", vec!["track".into()]);
@@ -1334,7 +1342,7 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let downloader = Downloader::new(root.path().to_owned())
             .with_test_http(reqwest::Client::builder().no_proxy().build().unwrap());
-        let job = Job { dataset: "d".into(), items: None, lyrics: false, skip_asr: false, style: true, language: None, train: None, writer: Writer::Studio };
+        let job = Job { dataset: "d".into(), items: None, lyrics: false, skip_asr: false, style: true, language: None, language_resolved: false, train: None, writer: Writer::Studio };
         let shared = Arc::new(Mutex::new(Some(PrepareStatus::new(&job))));
         let cancel = AtomicBool::new(false);
         let assets = [asset];
@@ -1403,25 +1411,33 @@ mod tests {
     }
 
     #[test]
-    fn training_retry_keeps_the_language_from_saved_lookup_lyrics() {
-        use training::{LyricsState as L, StyleState as S};
-        let retry = Job { dataset: "d".into(), items: None, lyrics: true, skip_asr: false, style: false, language: None, train: None, writer: Writer::Studio };
-        let mut found = song(L::Found, S::Done);
-        found.lyrics_source = "LRCLIB".into();
-        found.lyrics = "Ночью в лесу холодно-темно, и горит впотьмах лишь моё окно. ".repeat(6);
-        let mut recognised = song(L::Found, S::Done);
-        recognised.lyrics_source = "recognised".into();
-        recognised.lyrics = "У моєму лісі їжак іде. ".repeat(60);
-        let items = [found, recognised, song(L::Wanted, S::Done)];
-        assert_eq!(recogniser_language(&retry, &items, &[]).as_deref(), Some("ru"));
-        let explicit = Job { language: Some("en".into()), ..retry };
-        assert_eq!(recogniser_language(&explicit, &items, &[]).as_deref(), Some("en"));
+    fn training_lyrics_language_uses_this_jobs_lookup_and_survives_retry() {
+        let fresh: Job = serde_json::from_value(serde_json::json!({
+            "dataset": "d", "lyrics": true, "style": false, "language": null,
+        })).unwrap();
+        let english = [("en".into(), "Thanks for all the fish ".repeat(20))];
+        let russian = [("ru".into(), "Ночью в лесу холодно-темно, и горит впотьмах лишь моё окно. ".repeat(6))];
+        for (original, later, expected) in [(&english, &russian, None), (&russian, &english, Some("ru"))] {
+            let mut job = fresh.clone();
+            assert!(record_recogniser_language(&mut job, original));
+            let shared = Arc::new(Mutex::new(Some(PrepareStatus::new(&job))));
+            finish_job(&shared, job, Err(anyhow::anyhow!("download failed")), false);
+            let job = shared.lock().unwrap().as_ref().unwrap().retry.clone().unwrap();
+            assert_eq!(job.language.as_deref(), expected);
+
+            let mut retry: Job = serde_json::from_slice(&serde_json::to_vec(&job).unwrap()).unwrap();
+            assert!(!record_recogniser_language(&mut retry, later));
+            assert_eq!(retry.language.as_deref(), expected);
+        }
+        let mut explicit = Job { language: Some("en".into()), ..fresh };
+        assert!(!record_recogniser_language(&mut explicit, &russian));
+        assert_eq!(explicit.language.as_deref(), Some("en"));
     }
 
     #[test]
     fn a_song_leaves_the_queue_once_its_steps_are_behind() {
         use training::{LyricsState as L, StyleState as S};
-        let job = Job { dataset: "d".into(), items: None, lyrics: true, skip_asr: false, style: true, language: None, train: None, writer: Writer::Studio };
+        let job = Job { dataset: "d".into(), items: None, lyrics: true, skip_asr: false, style: true, language: None, language_resolved: false, train: None, writer: Writer::Studio };
         // found lyrics wait for the writing, whatever else is done
         assert!(has_work(&song(L::Found, S::Done), &job, true, Passed::Listening));
         assert!(!has_work(&song(L::Found, S::Done), &job, true, Passed::Writing));

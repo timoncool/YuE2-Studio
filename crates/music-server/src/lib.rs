@@ -1014,6 +1014,8 @@ struct EngineOptions {
     #[serde(skip)]
     resolved_cuda_gpu: Option<CudaLaunchGpu>,
     #[serde(skip)]
+    cuda_unavailable: bool,
+    #[serde(skip)]
     resolved_vulkan_gpu: Option<VulkanGpu>,
     /// Every other launch flag, as the line it was typed on. It reaches the
     /// engine last, so it can also override one of the flags above - and it
@@ -1168,6 +1170,39 @@ impl EngineOptions {
         }
     }
 
+    fn resolve_cuda_launch_gpu(
+        mut self,
+        inherited: Option<&std::ffi::OsStr>,
+        query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
+    ) -> Result<Self, String> {
+        use music_engine::yue_server::ComputeBackend;
+        let pinned = self.gpu.as_ref().and_then(|choice| choice.cuda_mask(None));
+        let identity = match (pinned, inherited) {
+            (Some(pin), _) => Some(pin),
+            (None, None) => None,
+            (None, Some(mask)) => {
+                let first = mask.to_str().and_then(|value| value.split(',').next()).map(str::trim);
+                match first.filter(|value| hardware::valid_gpu_uuid(value) || value.parse::<u32>().is_ok()) {
+                    Some(first) => Some(first),
+                    None if self.backend == ComputeBackend::Auto => {
+                        self.cuda_unavailable = true;
+                        return Ok(self);
+                    }
+                    None => return Err("CUDA was chosen, but the first device in CUDA_VISIBLE_DEVICES cannot be resolved as an NVIDIA GPU.".into()),
+                }
+            }
+        };
+        match CudaLaunchGpu::resolve(identity, query) {
+            Ok(card) => self.resolved_cuda_gpu = Some(card),
+            Err(error) if self.backend == ComputeBackend::Auto && {
+                let error = error.to_ascii_lowercase();
+                error.contains("compute_cap") && (error.contains("not a valid field") || error.contains("not supported") || error.contains("unsupported"))
+            } => self.cuda_unavailable = true,
+            Err(error) => return Err(error),
+        }
+        Ok(self)
+    }
+
     /// Songs one request may draw, and the `--max-batch` the engine starts
     /// with. Each song reserves a KV set, so nothing is reserved unasked.
     /// The CUDA build the engine will compute on, and so the cuBLAS it needs:
@@ -1176,6 +1211,7 @@ impl EngineOptions {
     fn cuda_build(&self) -> Option<hardware::CudaBuild> {
         use music_engine::yue_server::ComputeBackend;
         match self.backend {
+            ComputeBackend::Cuda | ComputeBackend::Auto if self.cuda_unavailable => None,
             ComputeBackend::Cuda | ComputeBackend::Auto => self.resolved_cuda_gpu.as_ref()
                 .map_or_else(|| hardware::hardware().cuda, |card| card.build),
             ComputeBackend::Hip | ComputeBackend::Vulkan | ComputeBackend::Cpu => None,
@@ -1195,7 +1231,7 @@ impl EngineOptions {
                     return false;
                 }
                 let hardware = hardware::hardware();
-                self.cuda_build().is_none() && (self.resolved_cuda_gpu.is_some() || hardware.gpu_name.is_some())
+                self.cuda_build().is_none() && (self.resolved_cuda_gpu.is_some() || self.gpu.is_some() || hardware.gpu_name.is_some())
             }
             ComputeBackend::Cuda | ComputeBackend::Hip | ComputeBackend::Cpu => false,
         }
@@ -1473,7 +1509,7 @@ impl EngineOptions {
         music_engine::yue_server::YueServerOptions {
             backend: self.backend,
             device: self.resolved_vulkan_gpu.as_ref().map(|card| format!("Vulkan{}", card.index)),
-            cuda_visible_device: cuda_gpu.map(|card| card.uuid.clone()),
+            cuda_visible_device: cuda_gpu.filter(|_| self.gpu.is_some()).map(|card| card.uuid.clone()),
             keep_loaded: self.keeps(),
             max_batch: Some(self.effective_max_batch()),
             max_seq: self.effective_max_seq(backbone),
@@ -2282,14 +2318,16 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                             }
                         }
                     }
-                    if let Some((_quiet, runtime)) = watchdog_lease_after_runtime(&state.engine_use, prepare_watchdog_runtime(&state)).await
+                    if let Some((_quiet, prepared)) = watchdog_lease_after_runtime(
+                        &state.engine_use, prepare_watchdog_runtime(&state), engine_device_plan(&state),
+                    ).await
                         && !engine_is_paused(&state)
                         && state.training.active_run().await.is_none()
                         && !state.music_server.health().await && !engine_at_work(&state).await
                         && state.model_manager.status(effective_install_target(&state).await).await.ready
                     {
-                        let started = match runtime {
-                            Ok(()) => start_engine_again_with_runtime(&state, None, false).await,
+                        let started = match prepared {
+                            Ok(plan) => start_engine_again_with_runtime(&state, plan, None, false).await,
                             Err(error) => Err(error),
                         };
                         let retry = start_backoff.finish(std::time::Instant::now(), started.is_ok());
@@ -3908,10 +3946,7 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
         })
         .collect();
     let (pack, separator_ready) = training_pack_files(&state).await;
-    let listen_download = listen_download(&state).await.filter(|active| !active.done || active.error.is_some());
-    let listen_pack = listen_files(&state);
-    let listen_ready = listen_pack.iter().all(|file| file["installed"].as_bool() == Some(true))
-        && !listen_download.as_ref().is_some_and(|download| !download.done);
+    let (listen_pack, listen_ready, listen_download) = listen_pack_status(&state).await;
     Json(serde_json::json!({
         "pack": pack,
         "pack_ready": training.pack_ready() && !trainer_runtime_missing(&state),
@@ -4023,29 +4058,42 @@ async fn training_pack_runtime(State(state): State<AppState>) -> Json<Value> {
 
 /// The listening pack on the models page.
 async fn listen_pack_runtime(State(state): State<AppState>) -> Json<Value> {
-    let files = listen_files(&state);
-    let download = listen_download(&state).await;
-    let ready = files.iter().all(|file| file["installed"].as_bool() == Some(true))
-        && !download.as_ref().is_some_and(|download| !download.done);
+    let (files, ready, download) = listen_pack_status(&state).await;
     Json(pack_runtime(files, ready, download))
 }
 
-/// The listening pack's files and the ONNX Runtime its tempo model runs on: a
-/// pack whose files are all here still waits for that runtime, and says so.
-fn listen_files(state: &AppState) -> Vec<Value> {
+/// The listening files, their ONNX Runtime, and cuBLAS when preparation needs it.
+async fn listen_pack_status(state: &AppState) -> (Vec<Value>, bool, Option<downloads::DownloadProgress>) {
     let mut files = state.training.listen_status();
     if let Some(runtime) = lyrics_sync::asset("onnxruntime") {
         files.push(serde_json::json!({ "id": runtime.id, "label": runtime.label, "bytes": runtime.bytes, "installed": state.lyrics_sync.onnxruntime_library().is_some() }));
     }
-    files
+    let relevant = |download: &downloads::DownloadProgress| {
+        !download.done || download.error.as_deref().is_some_and(|error| error != "cancelled")
+    };
+    let pack = state.training.downloader().active_for(training::LISTEN_SCOPE).await.filter(relevant);
+    let runtime = state.lyrics_sync.downloader().active_for(training::LISTEN_SCOPE).await.filter(relevant);
+    let captioner = captioner_listen_download(state).await;
+    if captioner.is_some() {
+        let build = hardware::CudaBuild::Cuda13;
+        let missing = state.engine_runtime.missing(Some(build));
+        files.extend(engine_runtime::cuda_assets(build).into_iter().map(|asset| serde_json::json!({
+            "id": asset.id, "label": asset.label, "bytes": asset.bytes,
+            "installed": !missing.iter().any(|item| item.id == asset.id),
+        })));
+    }
+    let download = separation_download_progress(captioner, separation_download_progress(pack, runtime));
+    let ready = files.iter().all(|file| file["installed"].as_bool() == Some(true)) && download.is_none();
+    (files, ready, download)
 }
 
-/// The listening files, their ONNX Runtime, and cuBLAS when preparation needs it.
-async fn listen_download(state: &AppState) -> Option<downloads::DownloadProgress> {
-    let pack = state.training.downloader().active_for(training::LISTEN_SCOPE).await;
-    let runtime = state.lyrics_sync.downloader().active_for(training::LISTEN_SCOPE).await;
-    let captioner = state.engine_runtime.downloader().active_for(training::LISTEN_SCOPE).await.filter(|download| !download.done);
-    separation_download_progress(separation_download_progress(pack, runtime), captioner)
+async fn captioner_listen_download(state: &AppState) -> Option<downloads::DownloadProgress> {
+    let download = state.engine_runtime.downloader().active_for(training::LISTEN_SCOPE).await;
+    download.filter(|download| captioner_install_unresolved(download, || state.engine_runtime.is_ready(Some(hardware::CudaBuild::Cuda13))))
+}
+
+fn captioner_install_unresolved(download: &downloads::DownloadProgress, runtime_ready: impl FnOnce() -> bool) -> bool {
+    !download.done || (download.error.as_deref().is_some_and(|error| error != "cancelled") && !runtime_ready())
 }
 
 async fn midi_runtime(State(state): State<AppState>) -> Json<Value> {
@@ -4154,7 +4202,13 @@ async fn install_listen_pack(State(state): State<AppState>) -> Json<Value> {
             if let Err(error) = background.lyrics_sync.downloader().install_all(training::LISTEN_SCOPE, &runtime).await {
                 eprintln!("[ERROR] ONNX Runtime for the listening pack: {error:#}");
                 background.lyrics_sync.downloader().fail(training::LISTEN_SCOPE, format!("ONNX Runtime: {error:#}")).await;
+                return;
             }
+        }
+        if captioner_listen_download(&background).await.is_some_and(|download| download.done)
+            && let Err(error) = background.engine_runtime.install_missing_for(Some(hardware::CudaBuild::Cuda13), training::LISTEN_SCOPE).await
+        {
+            eprintln!("[ERROR] cuBLAS for the listening pack: {error:#}");
         }
     });
     Json(serde_json::json!({ "started": true }))
@@ -6760,6 +6814,7 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({
         "options": options,
         "platform": std::env::consts::OS,
+        "studio_cuda_uuid": STUDIO_CUDA_PIN.get(),
         "audio_cpp_keep_loaded": state.acpp.music_keep().map(|decision| serde_json::json!({
             "keep_loaded": decision.keep,
             "keep_loaded_reason": decision.reason,
@@ -7053,26 +7108,58 @@ async fn start_engine_again_with(
     state: &AppState,
     transition: Option<&(dyn Fn(music_pair::Stage) -> bool + Sync)>,
 ) -> Result<(), String> {
-    start_engine_again_with_runtime(state, transition, transition.is_none()).await
+    let plan = engine_device_plan(state).await?;
+    start_engine_again_with_runtime(state, plan, transition, transition.is_none()).await
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct EngineDevicePlan {
+    options: EngineOptions,
+    chain: Vec<music_engine::yue_server::ComputeBackend>,
+}
+
+impl EngineDevicePlan {
+    fn runtime_cuda(&self) -> Option<hardware::CudaBuild> {
+        use music_engine::yue_server::ComputeBackend;
+        match self.chain.first() {
+            Some(ComputeBackend::Cuda | ComputeBackend::Auto) => self.options.cuda_build(),
+            _ => None,
+        }
+    }
+}
+
+async fn engine_device_plan(state: &AppState) -> Result<EngineDevicePlan, String> {
+    let options = state.engine_options.read().await.clone();
+    let options = resolve_engine_device(state, options).await?;
+    let chain = options.device_chain(&state.failed_devices.read().await);
+    Ok(EngineDevicePlan { options, chain })
 }
 
 async fn watchdog_lease_after_runtime<'a>(
     engine_use: &'a RwLock<()>,
-    runtime: impl std::future::Future<Output = Result<(), String>>,
-) -> Option<(tokio::sync::RwLockWriteGuard<'a, ()>, Result<(), String>)> {
-    let runtime = runtime.await;
-    Some((engine_use.try_write().ok()?, runtime))
+    prepare: impl std::future::Future<Output = (Result<EngineDevicePlan, String>, Result<(), String>)>,
+    current_plan: impl std::future::Future<Output = Result<EngineDevicePlan, String>>,
+) -> Option<(tokio::sync::RwLockWriteGuard<'a, ()>, Result<EngineDevicePlan, String>)> {
+    let (prepared, runtime) = prepare.await;
+    let lease = engine_use.try_write().ok()?;
+    if prepared != current_plan.await {
+        return None;
+    }
+    Some((lease, runtime.and(prepared)))
 }
 
-async fn prepare_watchdog_runtime(state: &AppState) -> Result<(), String> {
-    let options = state.engine_options.read().await.clone();
-    let options = resolve_engine_device(state, options).await?;
-    let chain = options.device_chain(&state.failed_devices.read().await);
-    for backend in chain {
-        let attempt = EngineOptions { backend, ..options.clone() };
-        ensure_engine_start_runtime(state, &attempt, true).await?;
-    }
-    Ok(())
+async fn prepare_watchdog_runtime(state: &AppState) -> (Result<EngineDevicePlan, String>, Result<(), String>) {
+    let plan = engine_device_plan(state).await;
+    let runtime = async {
+        if let Ok(plan) = &plan {
+            for &backend in &plan.chain {
+                let attempt = EngineOptions { backend, ..plan.options.clone() };
+                ensure_engine_start_runtime(state, &attempt, true).await?;
+            }
+        }
+        Ok(())
+    }.await;
+    (plan, runtime)
 }
 
 async fn ensure_engine_start_runtime(state: &AppState, options: &EngineOptions, may_install: bool) -> Result<(), String> {
@@ -7089,6 +7176,7 @@ async fn ensure_engine_start_runtime(state: &AppState, options: &EngineOptions, 
 
 async fn start_engine_again_with_runtime(
     state: &AppState,
+    plan: EngineDevicePlan,
     transition: Option<&(dyn Fn(music_pair::Stage) -> bool + Sync)>,
     may_install_runtime: bool,
 ) -> Result<(), String> {
@@ -7100,7 +7188,7 @@ async fn start_engine_again_with_runtime(
             Ok(())
         }
     };
-    let options = state.engine_options.read().await.clone();
+    let EngineDevicePlan { options, chain } = plan;
     let hip_executable = if options.backend == music_engine::yue_server::ComputeBackend::Hip {
         Some(state.engine_hip.verified_executable().await?)
     } else {
@@ -7142,8 +7230,6 @@ async fn start_engine_again_with_runtime(
     // actually takes on launch, so the fetch belongs here rather than only in
     // the endpoint nothing calls.
     report(music_pair::Stage::StartingEngine)?;
-    let options = resolve_engine_device(state, options).await?;
-    let chain = options.device_chain(&state.failed_devices.read().await);
     {
         let mut hardware = hardware::hardware();
         if let Some(card) = &options.resolved_cuda_gpu {
@@ -7284,12 +7370,13 @@ async fn resolve_engine_device(state: &AppState, mut options: EngineOptions) -> 
             options.gpu = Some(pin_runtime_gpu(&state.settings_path, &state.engine_options, options.backend, choice, cards.as_deref()).await?);
         }
     }
-    if may_use_cuda && (options.gpu.is_some() || hardware::hardware().cuda.is_some()) {
-        let identity = options.gpu.as_ref().and_then(|choice| choice.cuda_mask(None)).map(str::to_owned)
-            .or_else(hardware::cuda_visible_device);
-        options.resolved_cuda_gpu = Some(tokio::task::spawn_blocking(move || {
-            CudaLaunchGpu::resolve(identity.as_deref(), query_nvidia_gpu)
-        }).await.map_err(|error| format!("could not query the CUDA launch device: {error}"))??);
+    if may_use_cuda {
+        let inherited = env::var_os("CUDA_VISIBLE_DEVICES");
+        if options.gpu.is_some() || inherited.is_some() || hardware::hardware().cuda.is_some() {
+            options = tokio::task::spawn_blocking(move || {
+                options.resolve_cuda_launch_gpu(inherited.as_deref(), query_nvidia_gpu)
+            }).await.map_err(|error| format!("could not query the CUDA launch device: {error}"))??;
+        }
     }
     if options.backend == ComputeBackend::Cuda && options.cuda_build().is_none() {
         return Err("CUDA was chosen, but this card or its driver runs neither CUDA build of the engine: it needs an NVIDIA card from the GTX 900 series on and driver 525 or newer. Update the NVIDIA driver, or choose Vulkan in Settings.".into());
@@ -8231,7 +8318,11 @@ impl CudaLaunchGpu {
                 return Err(format!("nvidia-smi reported {uuid} instead of the CUDA launch device {identity}"));
             }
         }
-        let (major, minor) = fields.next().and_then(|value| value.split_once('.')).ok_or_else(invalid)?;
+        let compute = fields.next().ok_or_else(invalid)?;
+        if matches!(compute.trim_matches(['[', ']']), "N/A" | "Not Supported") {
+            return Err(format!("nvidia-smi: compute_cap is not supported for {uuid}"));
+        }
+        let (major, minor) = compute.split_once('.').ok_or_else(invalid)?;
         let compute = (major.parse().map_err(|_| invalid())?, minor.parse().map_err(|_| invalid())?);
         let driver = fields.next().and_then(|value| value.split('.').next()).and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
         let memory_mib = fields.next().and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
@@ -8253,7 +8344,9 @@ fn query_nvidia_gpu(identity: Option<&str>, fields: &str) -> Result<String, Stri
     let output = command.arg(format!("--query-gpu={fields}")).arg("--format=csv,noheader,nounits")
         .output().map_err(|error| format!("could not run nvidia-smi: {error}"))?;
     if !output.status.success() {
-        return Err(format!("nvidia-smi failed ({}): {}", output.status, String::from_utf8_lossy(&output.stderr).trim()));
+        let stdout = String::from_utf8_lossy(&output.stdout);
+        let stderr = String::from_utf8_lossy(&output.stderr);
+        return Err(format!("nvidia-smi failed ({}): {} {}", output.status, stderr.trim(), stdout.trim()).trim_end().to_owned());
     }
     Ok(String::from_utf8_lossy(&output.stdout).into_owned())
 }
@@ -8584,6 +8677,8 @@ mod vulkan_devices {
     }
 }
 
+static STUDIO_CUDA_PIN: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+
 /// Pins legacy GPU settings and applies the CUDA choice before the studio starts its runtimes.
 pub fn apply_saved_gpu() {
     use hardware::GpuChoice;
@@ -8608,8 +8703,9 @@ pub fn apply_saved_gpu() {
     // SetEnvironmentVariableW, which is thread safe.
     unsafe {
         env::set_var("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
-        env::set_var("CUDA_VISIBLE_DEVICES", mask);
+        env::set_var("CUDA_VISIBLE_DEVICES", &mask);
     }
+    let _ = STUDIO_CUDA_PIN.set(mask);
 }
 
 fn resolve_saved_cuda_gpu(
@@ -8955,17 +9051,19 @@ async fn compose_setup_status(state: &AppState, manager_status: model_manager::M
         // an engine that starts in three seconds and one that starts in ten
         // minutes. A spinner that says nothing for ten minutes is the same
         // screen as a spinner that is stuck.
-        let runtime_cuda = state.engine_options.read().await.cuda_build();
+        let runtime_plan = engine_device_plan(state).await;
+        let runtime_cuda = runtime_plan.as_ref().ok().and_then(EngineDevicePlan::runtime_cuda);
         let runtime_total = runtime_cuda.map(|build| engine_runtime::cuda_assets(build).iter().map(|asset| asset.bytes).sum::<u64>()).unwrap_or(0);
-        let runtime_active = state.engine_runtime.downloader().active().await;
+        let runtime_active = state.engine_runtime.downloader().active_for("engine").await;
         fields.insert(
             "engine_runtime".into(),
             serde_json::json!({
-                "ready": state.engine_runtime.is_ready(runtime_cuda),
+                "ready": runtime_plan.as_ref().is_ok_and(|plan| plan.options.backend == music_engine::yue_server::ComputeBackend::Hip
+                    || state.engine_runtime.is_ready(runtime_cuda)),
                 "downloading": runtime_active.as_ref().is_some_and(|active| !active.done),
                 "downloaded_bytes": runtime_active.as_ref().map(|progress| progress.downloaded_bytes).unwrap_or(0),
                 "total_bytes": runtime_total,
-                "error": runtime_active.and_then(|progress| progress.error),
+                "error": runtime_plan.err().or_else(|| runtime_active.and_then(|progress| progress.error)),
             }),
         );
         fields.insert("ready".into(), Value::Bool(selected_set_ready));
@@ -10285,8 +10383,8 @@ fn stream_lyrics_audio(path: &std::path::Path, send: tokio::sync::mpsc::Sender<(
         for frame in 0..first.len() {
             let sum = packet_planes.iter().map(|plane| plane[frame]).sum::<f32>();
             buffer.push(sum / packet_planes.len() as f32);
-            if buffer.len() == chunk_frames {
-                let split = quiet_lyrics_split(&buffer, rate as usize);
+            if buffer.len() > chunk_frames {
+                let split = quiet_lyrics_split(&buffer[..chunk_frames], rate as usize);
                 if !send_chunk(rate, &buffer[..split])? {
                     return Ok(());
                 }
@@ -15610,6 +15708,28 @@ mod tests {
         assert_eq!(words[0].1, "whole");
     }
 
+    #[tokio::test]
+    async fn cloud_lyrics_sends_one_chunk_for_exactly_thirty_seconds() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("recording.wav");
+        let spec = hound::WavSpec { channels: 1, sample_rate: LYRICS_SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+        let frames = spec.sample_rate * 30;
+        for frame in 0..frames {
+            let sample = if (470_400..473_600).contains(&frame) { 0i16 } else { 3000 };
+            writer.write_sample(sample).unwrap();
+        }
+        writer.finalize().unwrap();
+
+        let (send, mut chunks) = tokio::sync::mpsc::channel(1);
+        let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
+        let (offset, samples) = chunks.recv().await.unwrap();
+        assert_eq!(offset, 0.0);
+        assert_eq!(samples.len(), frames as usize);
+        assert!(chunks.recv().await.is_none());
+        decoding.await.unwrap().unwrap();
+    }
+
     #[test]
     fn mic_stop_uses_the_minimum_from_start() {
         const CHILD_DIR: &str = "YUE2_TEST_MIC_MINIMUM_DIR";
@@ -16479,13 +16599,19 @@ mod tests {
 
     #[tokio::test]
     async fn training_and_create_can_take_the_engine_lease_during_a_watchdog_download() {
+        use music_engine::yue_server::ComputeBackend::Cpu;
         let engine_use = RwLock::new(());
         let downloaded = tokio::sync::Notify::new();
-        let attempt = watchdog_lease_after_runtime(&engine_use, async {
-            assert!(engine_use.try_write().is_ok());
-            downloaded.notified().await;
-            Ok(())
-        });
+        let plan = EngineDevicePlan { options: EngineOptions { backend: Cpu, ..Default::default() }, chain: vec![Cpu] };
+        let attempt = watchdog_lease_after_runtime(
+            &engine_use,
+            async {
+                assert!(engine_use.try_write().is_ok());
+                downloaded.notified().await;
+                (Ok(plan.clone()), Ok(()))
+            },
+            async { panic!("the plan must not be revalidated without the lease") },
+        );
         tokio::pin!(attempt);
         assert!(futures_util::poll!(&mut attempt).is_pending());
 
@@ -16493,9 +16619,56 @@ mod tests {
         downloaded.notify_one();
         assert!(attempt.await.is_none(), "the watchdog must not start while Create holds the lease");
         drop(create);
-        let (_lease, runtime) = watchdog_lease_after_runtime(&engine_use, std::future::ready(Ok(()))).await.unwrap();
-        runtime.unwrap();
+        let (_lease, runtime) = watchdog_lease_after_runtime(
+            &engine_use, std::future::ready((Ok(plan.clone()), Ok(()))), std::future::ready(Ok(plan.clone())),
+        ).await.unwrap();
+        assert_eq!(runtime.unwrap().chain, [Cpu]);
         assert!(engine_use.try_read().is_err());
+    }
+
+    #[tokio::test]
+    async fn gpu_watchdog_discards_preparation_for_a_changed_launch_plan() {
+        use music_engine::yue_server::ComputeBackend::Cuda;
+        let plan = |index, compute, memory| {
+            let card = test_startup_gpu_card(index, index + 1);
+            let options = EngineOptions { backend: Cuda, gpu: Some(hardware::GpuChoice::Uuid(card.uuid.clone())), ..Default::default() }
+                .resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, {compute}, 581.29, {memory}", card.uuid))).unwrap();
+            EngineDevicePlan { options, chain: vec![Cuda] }
+        };
+        let ampere = plan(0, "8.6", 24576);
+        let pascal = plan(1, "6.1", 8192);
+        let engine_use = RwLock::new(());
+        let attempt = watchdog_lease_after_runtime(&engine_use, std::future::ready((Ok(ampere), Ok(()))), async {
+            assert!(engine_use.try_read().is_err(), "the plan must be revalidated under the lease");
+            Ok(pascal.clone())
+        }).await;
+        assert!(attempt.is_none());
+        let (_lease, runtime) = watchdog_lease_after_runtime(
+            &engine_use, std::future::ready((Ok(pascal.clone()), Ok(()))), std::future::ready(Ok(pascal)),
+        ).await.unwrap();
+        assert_eq!(runtime.unwrap().runtime_cuda(), Some(hardware::CudaBuild::Cuda12));
+    }
+
+    #[test]
+    fn training_listening_keeps_failed_captioner_install_visible_until_resolved() {
+        let mut download = downloads::DownloadProgress {
+            asset_id: "captioner-cublas".into(),
+            scope: Some(training::LISTEN_SCOPE.into()),
+            downloaded_bytes: 1,
+            total_bytes: 10,
+            done: true,
+            error: Some("connection reset".into()),
+            manual_archive: None,
+        };
+        assert!(captioner_install_unresolved(&download, || false));
+        assert!(!captioner_install_unresolved(&download, || true));
+        download.done = false;
+        download.error = None;
+        assert!(captioner_install_unresolved(&download, || false));
+        download.done = true;
+        assert!(!captioner_install_unresolved(&download, || false));
+        download.error = Some("cancelled".into());
+        assert!(!captioner_install_unresolved(&download, || false));
     }
 
     #[test]
@@ -17503,6 +17676,68 @@ mod tests {
     }
 
     #[test]
+    fn gpu_runtime_readiness_uses_the_resolved_launch_build() {
+        use hardware::{CudaBuild, GpuChoice};
+        use music_engine::yue_server::ComputeBackend::{Cpu, Cuda};
+        let pascal = test_startup_gpu_card(1, 2);
+        let options = EngineOptions { backend: Cuda, gpu: Some(GpuChoice::Uuid(pascal.uuid.clone())), ..Default::default() }
+            .resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, 6.1, 581.29, 8192", pascal.uuid))).unwrap();
+        let plan = EngineDevicePlan { chain: options.device_chain(&[]), options };
+        assert_eq!(plan.runtime_cuda(), Some(CudaBuild::Cuda12));
+        assert_eq!(plan.options.clone().to_engine(None).cuda_folder, plan.runtime_cuda().map(CudaBuild::folder));
+        assert_eq!(EngineDevicePlan { chain: vec![Cpu], ..plan }.runtime_cuda(), None);
+    }
+
+    #[test]
+    fn gpu_launch_inherits_visibility_and_sizes_from_the_first_visible_card() {
+        use hardware::{CudaBuild, GpuChoice};
+        use music_engine::yue_server::ComputeBackend::Auto;
+        let visible = test_startup_gpu_card(1, 2);
+        let mask = std::ffi::OsStr::new("1,2");
+        let query = |identity: Option<&str>, _: &str| {
+            assert_eq!(identity, Some("1"));
+            Ok(format!("{}, 6.1, 581.29, 8192", visible.uuid))
+        };
+        let options = EngineOptions::default().resolve_cuda_launch_gpu(Some(mask), query).unwrap();
+        assert_eq!(options.card_total_gib(), 8.0);
+        assert_eq!(options.cuda_build(), Some(CudaBuild::Cuda12));
+        assert_eq!(options.to_engine(None).cuda_visible_device, None);
+
+        for mask in ["", "-1", "-1,2"] {
+            let options = EngineOptions { backend: Auto, ..Default::default() }
+                .resolve_cuda_launch_gpu(Some(std::ffi::OsStr::new(mask)), |_, _| panic!("no CUDA device is visible")).unwrap();
+            assert_eq!(options.cuda_build(), None);
+            assert_eq!(options.to_engine(None).cuda_visible_device, None);
+        }
+
+        let pinned = EngineOptions { backend: Auto, gpu: Some(GpuChoice::Uuid(visible.uuid.clone())), ..Default::default() }
+            .resolve_cuda_launch_gpu(Some(mask), |identity, _| {
+                assert_eq!(identity, Some(visible.uuid.as_str()));
+                Ok(format!("{}, 6.1, 581.29, 8192", visible.uuid))
+            }).unwrap();
+        assert_eq!(pinned.to_engine(None).cuda_visible_device, Some(visible.uuid));
+    }
+
+    #[test]
+    fn gpu_auto_skips_cuda_when_compute_capability_is_unsupported() {
+        use hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+        let card = test_startup_gpu_card(0, 1);
+        let options = EngineOptions { backend: Auto, gpu: Some(GpuChoice::Uuid(card.uuid.clone())), ..Default::default() };
+        let unsupported = "Field \"compute_cap\" is not a valid field to query.";
+        let auto = options.clone().resolve_cuda_launch_gpu(None, |_, _| Err(unsupported.into())).unwrap();
+        assert_eq!(auto.cuda_build(), None);
+        if cfg!(windows) {
+            assert_eq!(auto.device_chain(&[]).first(), Some(&Vulkan));
+        }
+        let unavailable = options.clone().resolve_cuda_launch_gpu(None, |_, _| Ok(format!("{}, [N/A], 581.29, 8192", card.uuid))).unwrap();
+        assert_eq!(unavailable.cuda_build(), None);
+        let forced = EngineOptions { backend: Cuda, ..options.clone() };
+        assert_eq!(forced.resolve_cuda_launch_gpu(None, |_, _| Err(unsupported.into())).unwrap_err(), unsupported);
+        assert!(options.resolve_cuda_launch_gpu(None, |_, _| Err("GPU has fallen off the bus".into())).is_err());
+    }
+
+    #[test]
     fn gpu_status_reports_the_cuda_launch_uuid_not_the_saved_choice() {
         use hardware::GpuChoice;
         use music_engine::yue_server::ComputeBackend::Cuda;
@@ -17511,6 +17746,7 @@ mod tests {
         let chosen = GpuChoice::Uuid(cards[0].uuid.clone());
         let options = EngineOptions {
             backend: Cuda,
+            gpu: Some(GpuChoice::Uuid(cards[1].uuid.clone())),
             resolved_cuda_gpu: Some(CudaLaunchGpu::resolve(Some(&cards[1].uuid), |_, _| {
                 Ok(format!("{}, 8.6, 581.29, 24576", cards[1].uuid))
             }).unwrap()),

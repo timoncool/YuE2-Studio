@@ -149,6 +149,35 @@ it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan disc
   }
 });
 
+it.each([false, true])('reports a studio GPU restart separately from a running engine (studio switched: %s)', async studioSwitched => {
+  const first = 'GPU-00000000-0000-0000-0000-000000000001';
+  const second = 'GPU-00000000-0000-0000-0000-000000000002';
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/engine/options') return Response.json({
+      options: { backend: 'cuda', gpu: second },
+      platform: 'windows',
+      studio_cuda_uuid: studioSwitched ? second : first,
+    });
+    if (url === '/v1/system/gpus?backend=cuda') return Response.json({
+      cards: [{ index: 1, uuid: second, name: 'NVIDIA card', memory_gb: 16 }],
+      chosen_uuid: second,
+      running_uuid: second,
+    });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    expect(host.textContent).toContain(studioSwitched ? 'gpuChoiceHint' : 'gpuChoiceRestart');
+    expect(host.textContent).not.toContain(studioSwitched ? 'gpuChoiceRestart' : 'gpuChoiceHint');
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it.each([
   ['macos', ['auto', 'cpu'], 'computeBackendHint_macAuto'],
   ['windows', ['auto', 'cuda', 'hip', 'vulkan', 'cpu'], 'computeBackendHint_auto'],
