@@ -5,7 +5,7 @@
 Я делаю бесплатные приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт и лежит на GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button.svg" alt="Разово или ежемесячно: Карта, PayPal и другие способы · любая страна, в том числе Китай" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button.svg" alt="Ежемесячная подписка: Карта, СБП" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-85109599.svg" alt="Разово или ежемесячно: Карта, PayPal и другие способы · любая страна, в том числе Китай" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-220fe032.svg" alt="Ежемесячная подписка: Карта, СБП" height="58"></a>
 </p>
 
 ## Почему это важно
@@ -22,7 +22,7 @@ lava.top — международная площадка для оплаты а�
 
 Задонатить в: [долларах](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [евро](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [рублях](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ru-lava.svg" alt="Задонатить" height="40"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ru-lava-8877b21f.svg" alt="Задонатить" height="40"></a>
 
 <details>
 <summary>Инструкция</summary>
@@ -50,7 +50,7 @@ lava.top — международная площадка для оплаты а�
 
 Уровни: [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ru-lavasub.svg" alt="Подписаться" height="40"></a>
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ru-lavasub-a6ea02e9.svg" alt="Подписаться" height="40"></a>
 
 <details>
 <summary>Инструкция</summary>
@@ -72,7 +72,7 @@ DaLink (от DonationAlerts) — сервис донатов, которым п�
 
 *Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay*
 
-<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ru-dalink.svg" alt="Задонатить" height="40"></a>
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ru-dalink-027554ca.svg" alt="Задонатить" height="40"></a>
 
 <details>
 <summary>Инструкция</summary>
@@ -95,7 +95,7 @@ Boosty — площадка для поддержки авторов, как Pat
 
 *Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay*
 
-<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty.svg" alt="Подписаться" height="40"></a>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-34bee5b5.svg" alt="Подписаться" height="40"></a>
 
 <details>
 <summary>Инструкция</summary>

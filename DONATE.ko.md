@@ -5,7 +5,7 @@
 여러분의 컴퓨터에서 직접 실행되는 무료 앱을 만듭니다. 음악, 더빙, 음성 등 분야도 다양합니다. 모든 소스 코드는 공개되어 GitHub에 있습니다.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button.svg" alt="일회성 또는 매월: 카드, PayPal 등 · 중국 포함 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button.svg" alt="월간 구독: 카드, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-4a4593d8.svg" alt="일회성 또는 매월: 카드, PayPal 등 · 중국 포함 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-e16e31e1.svg" alt="월간 구독: 카드, SBP" height="58"></a>
 </p>
 
 ## 왜 중요한가
@@ -22,7 +22,7 @@ lava.top은 창작자에게 결제하는 국제 플랫폼으로 95개국 이상�
 
 후원 통화: [달러](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [유로](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [루블](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava.svg" alt="후원하기" height="40"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/ko-lava-a6814250.svg" alt="후원하기" height="40"></a>
 
 <details>
 <summary>이용 방법</summary>
@@ -50,7 +50,7 @@ lava.top은 창작자에게 결제하는 국제 플랫폼으로 95개국 이상�
 
 등급: [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ko-lavasub.svg" alt="구독하기" height="40"></a>
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/ko-lavasub-c229a10b.svg" alt="구독하기" height="40"></a>
 
 <details>
 <summary>이용 방법</summary>
@@ -72,7 +72,7 @@ DaLink(DonationAlerts)는 스트리머들이 쓰는 후원 서비스입니다. �
 
 *Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay*
 
-<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ko-dalink.svg" alt="후원하기" height="40"></a>
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/ko-dalink-87964670.svg" alt="후원하기" height="40"></a>
 
 <details>
 <summary>이용 방법</summary>
@@ -95,7 +95,7 @@ Boosty는 Patreon 같은 창작자 후원 플랫폼입니다. 한 번 구독하�
 
 *Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay*
 
-<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty.svg" alt="구독하기" height="40"></a>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-f2b70e3e.svg" alt="구독하기" height="40"></a>
 
 <details>
 <summary>이용 방법</summary>

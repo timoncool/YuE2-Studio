@@ -5,7 +5,7 @@
 Je crée des applications gratuites qui tournent sur votre propre ordinateur : musique, doublage, voix et plus encore. Tout le code source est ouvert et disponible sur GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/fr-lava-button.svg" alt="Ponctuel ou mensuel: Carte, PayPal et plus · tout pays, y compris la Chine" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-button.svg" alt="Abonnement mensuel: Carte, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/fr-lava-button-606364c3.svg" alt="Ponctuel ou mensuel: Carte, PayPal et plus · tout pays, y compris la Chine" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-button-c619d208.svg" alt="Abonnement mensuel: Carte, SBP" height="58"></a>
 </p>
 
 ## Pourquoi c'est important
@@ -22,7 +22,7 @@ lava.top est une plateforme internationale de paiement pour les créateurs, ouve
 
 Faire un don en : [dollars](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD) · [euros](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=EUR) · [roubles](https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=RUB)
 
-<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/fr-lava.svg" alt="Faire un don" height="40"></a>
+<a href="https://app.lava.top/products/b2b5622d-76aa-4f3f-a551-863974877dc5/46fa7e6f-7a34-4c7c-b171-fab47d03eae0?currency=USD"><img src=".github/donate/fr-lava-d57413cd.svg" alt="Faire un don" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -50,7 +50,7 @@ Le même lava.top. Un don récurrent prélevé automatiquement chaque mois ; ré
 
 Niveaux : [Friend $5](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/9f269d58-7ddd-4e81-9b51-2a9548c39935?currency=USD) · [Supporter $10](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/2e916256-9b9d-4897-a813-af9f721dd046?currency=USD) · [Champion $25](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/b117c160-e157-4c6a-94b3-20654acab880?currency=USD) · [Patron $50](https://app.lava.top/products/12122ead-c4a2-4372-a156-4c8197499507/bca5ac55-c14c-4c01-8c20-e321d910f8fd?currency=USD)
 
-<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/fr-lavasub.svg" alt="S'abonner" height="40"></a>
+<a href="https://app.lava.top/timoncool?tabId=subscriptions"><img src=".github/donate/fr-lavasub-775d7d0b.svg" alt="S'abonner" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -72,7 +72,7 @@ DaLink (de DonationAlerts) est un service de dons utilisé par les streamers. Un
 
 *Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay*
 
-<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/fr-dalink.svg" alt="Faire un don" height="40"></a>
+<a href="https://dalink.to/nerual_dreming"><img src=".github/donate/fr-dalink-df8bfd1b.svg" alt="Faire un don" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
@@ -95,7 +95,7 @@ Boosty est une plateforme de soutien aux créateurs, comme Patreon. Vous vous ab
 
 *Visa / Mastercard depuis n'importe quel pays (USD, EUR) · cartes russes (Mir) · SBP · SberPay*
 
-<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty.svg" alt="S'abonner" height="40"></a>
+<a href="https://boosty.to/neuro_art"><img src=".github/donate/fr-boosty-7ce8bda2.svg" alt="S'abonner" height="40"></a>
 
 <details>
 <summary>Mode d'emploi</summary>
