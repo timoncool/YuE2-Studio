@@ -128,9 +128,10 @@ describe('UpdatePlanView', () => {
   it.each([false, true])('clears the Apply conflict when a read confirms completion (after polling: %s)', async (afterPolling) => {
     vi.useFakeTimers();
     const appliedPlan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
-    const initialPlan = { ...appliedPlan, freed: 1,
+    const decoder = { id: 'decoder', part: 'engine', ids: ['decoder'], name: 'Decoder', from: null, to: '1', bytes: 1, download: 1, reason_code: '', reason: '' };
+    const initialPlan = { ...appliedPlan, added: [decoder], download: 1, freed: 1,
       retired: [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] };
-    const job = { status: 'running', error: null, updated: [], added: [] };
+    const job = { status: 'running', error: null, updated: [], added: [{ ...decoder, download: 0 }] };
     let finishApply!: (response: Response) => void;
     const pendingApply = new Promise<Response>(resolve => { finishApply = resolve; });
     let updateFinished = !afterPolling;
@@ -163,6 +164,33 @@ describe('UpdatePlanView', () => {
     }
     expect(host.textContent).toContain('updateDone');
     expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it.each([
+    { status: 500, detail: 'Could not prepare the new update' },
+    { status: 409, detail: 'An update is already running' },
+  ])('keeps the Apply error when an earlier job is done (HTTP $status)', async ({ status, detail }) => {
+    const decoder = { id: 'decoder', part: 'engine', ids: ['decoder'], name: 'Decoder', from: null, to: '1', bytes: 1, download: 1, reason_code: '', reason: '' };
+    const plan = { version: '5.0.1', updated: [], added: [decoder], retired: [], download: 1, freed: 0, show: true };
+    const earlierJob = { status: 'done', error: null, updated: [], added: [] };
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => url === '/setup/update/apply'
+      ? Response.json({ error: detail }, { status })
+      : Response.json({ plan, job: earlierJob })));
+    const ref = createRef<UpdatePlanHandle>();
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView ref={ref} connection="window" />));
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'updateApply')!.click());
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not install the update');
+
+    await act(async () => { await ref.current!.reload(); });
+
+    expect(host.textContent).toContain('Decoder');
+    const note = host.querySelector('[role="alert"]');
+    expect(note).not.toBeNull();
+    expect(note?.textContent).toContain('Could not install the update');
+    await act(async () => [...note!.querySelectorAll('button')].find(button => button.textContent === 'Details')!.click());
+    expect(note?.textContent).toContain(detail);
   });
 
   it('marks finished rows done and waiting rows queued while the update runs', async () => {

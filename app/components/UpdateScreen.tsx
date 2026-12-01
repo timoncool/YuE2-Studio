@@ -17,6 +17,7 @@ type Gone = { what: string; name: string; paths: string[]; size: number; reason_
 export type UpdatePlan = { version: string; updated: Row[]; added: Row[]; retired: Gone[]; download: number; freed: number; show: boolean };
 type UpdateJob = { status: 'running' | 'done' | 'failed'; error: string | null; manual_archive?: RuntimeArchive | null; updated: Row[]; added: Row[] };
 type UpdateAnswer = { plan: UpdatePlan; job: UpdateJob | null; restart_to_apply?: boolean };
+type ActionFailure = Failure & { conflictedPlan?: UpdatePlan };
 export type UpdatePlanHandle = { reload: () => Promise<void> };
 
 /** The window's words for the reasons of the release's table of changes, by their codes. */
@@ -64,7 +65,7 @@ export const UpdatePlanView: React.FC<{
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
   const [planError, setPlanError] = useState<Failure | null>(null);
-  const [actionError, setActionError] = useState<Failure | null>(null);
+  const [actionError, setActionError] = useState<ActionFailure | null>(null);
   const [starting, setStarting] = useState(false);
   const [reloading, setReloading] = useState(false);
   const windowConnection = connection === 'window';
@@ -83,8 +84,22 @@ export const UpdatePlanView: React.FC<{
     }
     return pendingRead.current.request.then(next => {
       if (generation !== readGeneration.current) return;
-      if (next.job?.status === 'done') {
-        setActionError(failure => failure?.key === 'appUpdate' ? null : failure);
+      const job = next.job;
+      if (job?.status === 'done') {
+        setActionError(failure => {
+          const requested = failure?.conflictedPlan;
+          if (!requested || requested.version !== next.plan.version) return failure;
+          // The server can restore an earlier job when planning fails.
+          const completedRows = [...job.updated, ...job.added];
+          const pendingRows = [...next.plan.updated, ...next.plan.added];
+          const downloadsFinished = [...requested.updated, ...requested.added].every(wanted => {
+            const matches = (row: Row) => row.part === wanted.part && row.id === wanted.id && row.to === wanted.to;
+            return completedRows.some(row => matches(row) && wanted.ids.every(id => row.ids.includes(id)))
+              && !pendingRows.some(matches);
+          });
+          const retirementsPending = next.plan.retired.some(row => requested.retired.some(wanted => wanted.what === row.what));
+          return downloadsFinished && !retirementsPending ? null : failure;
+        });
       }
       accept(next);
     }, problem => {
@@ -121,19 +136,26 @@ export const UpdatePlanView: React.FC<{
   }, [read, running]);
 
   const apply = () => {
-    if (pendingApply.current) return;
+    if (!plan || pendingApply.current) return;
     setPlanError(null);
     setActionError(null);
     setStarting(true);
+    let conflicted = false;
     pendingApply.current = fetch('/setup/update/apply', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{}' })
-      .then(answer)
+      .then(response => {
+        conflicted = response.status === 409;
+        return answer(response);
+      })
       .then(next => {
         readGeneration.current += 1;
         setState(next);
         if (next.job?.status === 'done') onDone?.();
       })
       .catch(problem => {
-        if (!windowConnection || !(problem instanceof TypeError)) setActionError(failureOf('appUpdate', problem));
+        if (!windowConnection || !(problem instanceof TypeError)) {
+          const failure = failureOf('appUpdate', problem);
+          setActionError(conflicted ? { ...failure, conflictedPlan: plan } : failure);
+        }
       })
       .finally(() => {
         pendingApply.current = null;
