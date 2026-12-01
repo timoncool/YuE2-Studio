@@ -408,7 +408,7 @@ it('applies a measured backing tempo only when confirmed', async () => {
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: 'X:1\nK:C\nC|', lyrics: 'one line' } })));
   await flush();
   const bed = buttonNamed('chordBed')!;
-  expect(bed.title).toBe('“Measure backing tempo” and “Analyze backing harmony” suggest tempo and key; set the metre yourself.');
+  expect(bed.title).toBe('Not sure of the tempo or key? “Measure backing tempo” and “Analyze backing harmony” will suggest them.');
   click(bed);
   pickSong('Sing over a library backing track', 'Instrumental recording');
   const bpm = field('input[inputmode="numeric"]')!;
@@ -665,7 +665,7 @@ it('reads a captured window WAV through the existing cover transcription and sco
   await flush();
   click(buttonNamed('coverMode')!);
   await flush();
-  expect(host.textContent).toContain('The studio takes the melody from the track; for the words, use “Lyrics from the source”.');
+  expect(host.textContent).toContain('The studio takes the melody and the track\'s saved lyrics; to recognise the singing, use “Lyrics from the source”.');
   const record = buttonNamed('Finish fixture recording')!;
   expect(record.disabled).toBe(false);
   click(record);
