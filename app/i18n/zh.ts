@@ -1705,7 +1705,6 @@ export const zh = {
     midiHint_all: '所有乐器和鼓，各占一个通道 · MuScriptor',
     midiPickVocal: '哼唱或演唱的旋律用“人声旋律”模型更准确。',
     midiPickVocalAction: '选择它',
-    midiInstalled: '已安装',
     midiFirstUse: '首次运行会下载此模型，以及尚未安装的通用音频引擎（{size}）。',
     midiInstallNow: '立即下载',
     midiDownloading: '下载中',

@@ -1705,7 +1705,6 @@ export const ja = {
     midiHint_all: 'すべての楽器とドラムを、それぞれ別のチャンネルに · MuScriptor',
     midiPickVocal: '口ずさんだ・歌ったメロディには「ボーカルのメロディ」モデルのほうが正確です。',
     midiPickVocalAction: 'それを選ぶ',
-    midiInstalled: 'インストール済み',
     midiFirstUse: '初回の実行でこのモデルと、まだなければ共通のオーディオエンジンをダウンロードします（{size}）。',
     midiInstallNow: '今すぐダウンロード',
     midiDownloading: 'ダウンロード中',

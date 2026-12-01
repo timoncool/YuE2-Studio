@@ -65,6 +65,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const reason = noFfmpeg ? text.ffmpeg : !source ? page.chooseVideo : limits && !inRange ? `${page.foleySeconds}: ${page.range(new Intl.NumberFormat(language).format(limits.min), new Intl.NumberFormat(language).format(limits.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason && !uploading);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
+  const installed = status?.ready ? true : download ? false : undefined;
   const [queued, setQueued] = useState(false);
 
   async function generate(): Promise<boolean> {
@@ -121,7 +122,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       detail={error.detail} onClose={() => setError(null)} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
     {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void model.refetch()}
-      models={[{ id: 'controlfoley', name: status.name, hint: page.navFoley, bytes: status.ready ? undefined : status.missing_bytes, installed: status.ready }]} />}
+      models={[{ id: 'controlfoley', name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <div className="grid text-xs">
       <FieldLabel hidden>{text.source}</FieldLabel>
       <div className="flex min-w-0 items-center gap-2">

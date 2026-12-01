@@ -5,6 +5,7 @@ type ToolsPageStrings = {
   withTrack: string; withTrackHint: string; createNew: string; createNewHint: string;
   hasStems: (count: number) => string; hasMidi: string; restored: string; isStem: string;
   ready: string; needsDownload: (size: string) => string; unavailable: string;
+  needsDownloadShort: string; modelInstalled: string;
   chooseTrack: string; otherGeneration: string; describeSound: string; chooseVideo: string; chooseFile: string;
   model: string; license: string; nonCommercial: string; inLibrary: string;
   openIn: string; openInHint: string; range: (min: string, max: string) => string;
@@ -27,6 +28,7 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     createNew: 'Make something new', createNewHint: 'No track needed: the result appears in the library.',
     hasStems: count => `stems: ${count}`, hasMidi: 'has MIDI', restored: 'restored', isStem: 'this is a stem',
     ready: 'Ready', needsDownload: size => `Needs a download · ${size}`, unavailable: 'Unavailable on this computer',
+    needsDownloadShort: 'Needs a download', modelInstalled: 'Downloaded',
     chooseTrack: 'Choose a track above', otherGeneration: 'Another generation is running', describeSound: 'Describe the sound', chooseVideo: 'Choose a video', chooseFile: 'Choose a file',
     model: 'Model', license: 'license', nonCommercial: 'non-commercial use only', inLibrary: 'In the queue · it will appear in the library',
     openIn: 'Open the track in…', openInHint: 'Separate windows for the chosen track', range: (min, max) => `from ${min} to ${max}`,
@@ -42,6 +44,7 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     createNew: 'Создать новое', createNewHint: 'Трек не нужен: результат появится в медиатеке.',
     hasStems: count => `стемы: ${count}`, hasMidi: 'есть MIDI', restored: 'восстановлен', isStem: 'это стем',
     ready: 'Готов', needsDownload: size => `Нужно скачать · ${size}`, unavailable: 'Недоступен на этом компьютере',
+    needsDownloadShort: 'Нужно скачать', modelInstalled: 'Скачана',
     chooseTrack: 'Выберите трек вверху', otherGeneration: 'Идёт другая генерация', describeSound: 'Опишите звук', chooseVideo: 'Выберите видео', chooseFile: 'Выберите файл',
     model: 'Модель', license: 'лицензия', nonCommercial: 'только некоммерческое использование', inLibrary: 'В очереди · появится в медиатеке',
     openIn: 'Открыть трек в…', openInHint: 'Отдельные окна для выбранного трека', range: (min, max) => `от ${min} до ${max}`,
@@ -57,6 +60,7 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     createNew: '新建', createNewHint: '不需要音轨：结果会出现在资料库中。',
     hasStems: count => `分轨：${count}`, hasMidi: '有 MIDI', restored: '已修复', isStem: '这是分轨',
     ready: '就绪', needsDownload: size => `需要下载 · ${size}`, unavailable: '此电脑上不可用',
+    needsDownloadShort: '需要下载', modelInstalled: '已下载',
     chooseTrack: '请在上方选择音轨', otherGeneration: '另一个生成正在进行', describeSound: '请描述声音', chooseVideo: '请选择视频', chooseFile: '请选择文件',
     model: '模型', license: '许可', nonCommercial: '仅限非商业用途', inLibrary: '排队中 · 将出现在资料库中',
     openIn: '在…中打开音轨', openInHint: '为选中音轨打开独立窗口', range: (min, max) => `${min} 到 ${max}`,
@@ -72,6 +76,7 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     createNew: '新しく作る', createNewHint: 'トラック不要：結果はライブラリに入ります。',
     hasStems: count => `ステム：${count}`, hasMidi: 'MIDI あり', restored: '復元済み', isStem: 'これはステムです',
     ready: '準備完了', needsDownload: size => `ダウンロードが必要 · ${size}`, unavailable: 'このコンピューターでは使えません',
+    needsDownloadShort: 'ダウンロードが必要', modelInstalled: 'ダウンロード済み',
     chooseTrack: '上でトラックを選んでください', otherGeneration: '別の生成が実行中です', describeSound: '音を説明してください', chooseVideo: '動画を選んでください', chooseFile: 'ファイルを選んでください',
     model: 'モデル', license: 'ライセンス', nonCommercial: '非商用利用のみ', inLibrary: '待機中 · ライブラリに入ります',
     openIn: 'トラックを開く…', openInHint: '選んだトラックを別ウィンドウで', range: (min, max) => `${min}〜${max}`,
@@ -87,6 +92,7 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     createNew: '새로 만들기', createNewHint: '트랙 불필요: 결과는 라이브러리에 나타납니다.',
     hasStems: count => `스템: ${count}`, hasMidi: 'MIDI 있음', restored: '복원됨', isStem: '스템입니다',
     ready: '준비됨', needsDownload: size => `다운로드 필요 · ${size}`, unavailable: '이 컴퓨터에서 사용할 수 없음',
+    needsDownloadShort: '다운로드 필요', modelInstalled: '다운로드됨',
     chooseTrack: '위에서 트랙을 고르세요', otherGeneration: '다른 생성이 진행 중입니다', describeSound: '소리를 설명하세요', chooseVideo: '동영상을 고르세요', chooseFile: '파일을 고르세요',
     model: '모델', license: '라이선스', nonCommercial: '비상업적 사용만 가능', inLibrary: '대기 중 · 라이브러리에 나타납니다',
     openIn: '트랙 열기…', openInHint: '고른 트랙을 별도 창에서', range: (min, max) => `${min}~${max}`,
@@ -100,8 +106,9 @@ export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
     title: 'Ferramentas', intro: 'Separe uma faixa pronta, transforme-a em MIDI, restaure, processe — ou crie um som do zero.',
     track: 'Faixa', trackHint: 'As ferramentas abaixo trabalham com ela', withTrack: 'Com uma faixa da biblioteca', withTrackHint: 'Trabalham com a faixa escolhida acima.',
     createNew: 'Criar algo novo', createNewHint: 'Não precisa de faixa: o resultado aparece na biblioteca.',
-    hasStems: count => `stems: ${count}`, hasMidi: 'tem MIDI', restored: 'restaurada', isStem: 'é um stem',
+    hasStems: count => `stems: ${count}`, hasMidi: 'tem MIDI', restored: 'restaurada', isStem: 'é uma pista separada',
     ready: 'Pronto', needsDownload: size => `Precisa baixar · ${size}`, unavailable: 'Indisponível neste computador',
+    needsDownloadShort: 'Precisa baixar', modelInstalled: 'Baixado',
     chooseTrack: 'Escolha uma faixa acima', otherGeneration: 'Outra geração está em andamento', describeSound: 'Descreva o som', chooseVideo: 'Escolha um vídeo', chooseFile: 'Escolha um arquivo',
     model: 'Modelo', license: 'licença', nonCommercial: 'apenas uso não comercial', inLibrary: 'Na fila · aparecerá na biblioteca',
     openIn: 'Abrir a faixa em…', openInHint: 'Janelas separadas para a faixa escolhida', range: (min, max) => `de ${min} a ${max}`,

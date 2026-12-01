@@ -72,6 +72,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const reason = !description.trim() ? page.describeSound : limit && !inRange ? `${page.duration}: ${page.range(new Intl.NumberFormat(language).format(limit.min), new Intl.NumberFormat(language).format(limit.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
+  const installed = status?.ready ? true : download ? false : undefined;
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
     state={status && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
@@ -97,7 +98,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
       </>}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
     {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => refresh(value => value + 1)}
-      models={[{ id: status.id, name: status.name, hint: page.navEffects, bytes: status.ready ? undefined : status.missing_bytes, installed: status.ready }]} />}
+      models={[{ id: status.id, name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <label className="grid text-xs">
       <FieldLabel>{page.sfxPrompt}</FieldLabel>
       <FieldHint>{page.sfxPromptHint}</FieldHint>

@@ -66,6 +66,7 @@ interface SeparationStatus {
   card_missing_bytes: number;
   /** The separator: HT-Demucs for six stems, Mel-Band RoFormer for the vocals and the instrumental. */
   engine?: 'htdemucs' | 'roformer';
+  engines?: Record<string, { ready: boolean }>;
   settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: 'htdemucs' | 'roformer' };
   run: { song_id: string; progress: number; started_ms: number; elapsed_ms?: number; done: boolean; error: string | null; stems: string[] } | null;
 }
@@ -430,7 +431,17 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 <div className="grid">
             <ToolModelPicker<'htdemucs' | 'roformer'> tool="stems" value={settings.engine ?? status?.engine ?? 'htdemucs'}
               onChange={engine => void saveSettings({ ...settings, engine })} disabled={busy || running || !status}
-              models={[{ id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint }, { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint }]}
+              models={([
+                { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
+                { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
+              ] as const).map(model => {
+                if (!status || model.id !== status.engine) {
+                  return { ...model, installed: status?.engines?.[model.id]?.ready };
+                }
+                if (status.ready) return { ...model, installed: true };
+                if (download || serverMissing) return model;
+                return { ...model, installed: false, bytes: status.missing_bytes || undefined };
+              })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
               onDeviceChange={() => { settingsRevision.current += 1; setStatus(null); void refresh(); }} />
             {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (

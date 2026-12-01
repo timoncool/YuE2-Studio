@@ -322,7 +322,17 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
         footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>
           : <>{page.model}: MuScriptor (Kyutai, Mirelo) · {page.license} CC BY-NC 4.0 — <span className="text-zinc-700 dark:text-zinc-200">{page.nonCommercial}</span></>}>
         <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running}
-          models={(status?.sizes ?? []).map(entry => ({ id: entry.id, name: tt(`midiSize_${entry.id}`), hint: tt(entry.id === 'vocal' ? 'midiHint_vocal' : 'midiHint_all'), bytes: entry.bytes, installed: entry.installed }))}
+          models={status ? status.sizes.map(entry => {
+            const m = (!status.tool_installed || !entry.installed) ? entry.missing_bytes : 0;
+            const installed = m === 0 ? true : download ? undefined : false;
+            return {
+              id: entry.id,
+              name: tt(`midiSize_${entry.id}`),
+              hint: tt(entry.id === 'vocal' ? 'midiHint_vocal' : 'midiHint_all'),
+              installed,
+              bytes: installed === undefined ? undefined : m,
+            };
+          }) : []}
           note={recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
           <p className="flex flex-wrap items-center gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
             {tt('midiPickVocal')}

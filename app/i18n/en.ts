@@ -1699,7 +1699,6 @@ export const en = {
     midiHint_all: 'Every instrument and the drums, each on its own channel · MuScriptor',
     midiPickVocal: 'For a hummed or sung melody the Vocal melody model is more accurate.',
     midiPickVocalAction: 'Choose it',
-    midiInstalled: 'installed',
     midiFirstUse: 'The first run downloads this model and, if it is not there yet, the shared audio engine ({size}).',
     midiInstallNow: 'Download now',
     midiDownloading: 'Downloading',

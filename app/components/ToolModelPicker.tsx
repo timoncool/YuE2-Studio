@@ -4,6 +4,7 @@ import { useI18n } from '../context/I18nContext';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { formatSize } from '../services/fileSize';
 import { FieldLabel } from './kit/FieldLabel';
+import { radioKeyDown } from './kit/radioKeys';
 import { ToolDevice, type ToolId } from './ToolDevice';
 
 export type ToolModel<T extends string> = {
@@ -32,26 +33,39 @@ export function ToolModelPicker<T extends string>({ tool, models, value, onChang
   /** A word about the choice for what is chosen to work on, under the models. */
   note?: React.ReactNode;
 }) {
-  const { t, language } = useI18n();
+  const { language } = useI18n();
   const page = toolsPageStrings[language];
   const columns = models.length === 3 ? 'sm:grid-cols-3' : models.length >= 2 ? 'sm:grid-cols-2' : '';
+  const tabStop = Math.max(0, models.findIndex(model => model.id === value));
+  const selectModel = (id: T) => {
+    if (!disabled && id !== value) onChange?.(id);
+  };
   return (
     <div className="grid gap-3">
       <div role="radiogroup" aria-label={page.model} className="grid">
         <FieldLabel>{page.model}</FieldLabel>
         <div className={`grid gap-2 ${columns}`}>
-          {models.map(model => {
+          {models.map((model, index) => {
             const on = model.id === value;
-            const size = model.installed ? t('midiInstalled') : model.bytes ? formatSize(model.bytes, language) : '';
+            const size = model.bytes && model.bytes > 0 ? formatSize(model.bytes, language) : undefined;
+            const state = model.installed === true ? page.modelInstalled
+              : model.installed === false ? (size ? page.needsDownload(size) : page.needsDownloadShort)
+                : size;
             return (
-              <button key={model.id} type="button" role="radio" aria-checked={on} disabled={disabled}
-                onClick={() => !on && onChange?.(model.id)}
-                className={`rounded-lg border px-3 py-2.5 text-left disabled:cursor-not-allowed disabled:opacity-60 ${on ? 'border-pink-400 bg-pink-500/10' : 'border-zinc-200 hover:border-pink-300 dark:border-white/10'}`}>
+              <button key={model.id} type="button" role="radio" aria-checked={on} aria-disabled={disabled || undefined}
+                tabIndex={index === tabStop ? 0 : -1}
+                onClick={() => selectModel(model.id)}
+                onKeyDown={event => {
+                  if (!disabled && models.length > 1) {
+                    radioKeyDown(event, index, models.length, next => selectModel(models[next].id));
+                  }
+                }}
+                className={`rounded-lg border px-3 py-2.5 text-left aria-disabled:cursor-not-allowed aria-disabled:opacity-60 ${on ? 'border-pink-400 bg-pink-500/10' : 'border-zinc-200 hover:border-pink-300 dark:border-white/10'}`}>
                 <span className="block text-sm font-semibold text-zinc-900 dark:text-white">{model.name}</span>
                 {model.hint && <span className="block text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{model.hint}</span>}
-                {size && (
+                {state && (
                   <span className="mt-1 flex items-center gap-1 text-[12px] leading-4 text-zinc-500 dark:text-zinc-400">
-                    {model.installed && <Check size={12} className="text-emerald-500" aria-hidden />}{size}
+                    {model.installed && <Check size={12} className="text-emerald-500" aria-hidden />}{state}
                   </span>
                 )}
               </button>

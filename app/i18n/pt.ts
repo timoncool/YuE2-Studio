@@ -1602,7 +1602,6 @@ export const pt = {
     midiHint_all: 'Todos os instrumentos e a bateria, cada um no seu canal · MuScriptor',
     midiPickVocal: 'Para uma melodia cantarolada ou cantada, o modelo Melodia da voz é mais preciso.',
     midiPickVocalAction: 'Escolher',
-    midiInstalled: 'instalado',
     midiFirstUse: 'A primeira vez descarrega este modelo e, se ainda não existir, o motor de áudio partilhado ({size}).',
     midiInstallNow: 'Descarregar agora',
     midiDownloading: 'A descarregar',
