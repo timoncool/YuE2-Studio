@@ -1,7 +1,7 @@
 //! Convert an isolated vocal using a short target-voice sample.
 use super::*;
+use axum::extract::rejection::JsonRejection;
 use serde_json::json;
-use std::path::Path as FsPath;
 
 const FILE: &str = "seed-vc-mlx-q8_0.gguf";
 const BYTES: u64 = 3_120_809_440;
@@ -18,73 +18,196 @@ fn model(state: &AppState) -> PathBuf {
     state.acpp.downloader().path_of(weights().0)
 }
 
-fn install_lock() -> &'static Arc<tokio::sync::Mutex<()>> {
-    static LOCK: std::sync::LazyLock<Arc<tokio::sync::Mutex<()>>> = std::sync::LazyLock::new(Arc::default);
-    &LOCK
+#[derive(Default)]
+struct InstallState {
+    converter: Option<Converter>,
+    cancel: Option<tokio::sync::watch::Sender<bool>>,
+    code: Option<&'static str>,
 }
 
-fn ready(model: &FsPath) -> bool {
-    audio_cpp_music::matches_gguf_package(model, BYTES, 6025, 16)
+impl InstallState {
+    fn progress(
+        &self,
+        progress: Option<downloads::DownloadProgress>,
+        total_bytes: u64,
+    ) -> Value {
+        let mut progress = json!(progress);
+        if self.cancel.is_some() {
+            if progress.is_null() {
+                progress = json!({
+                    "asset_id": "set", "scope": SCOPE, "downloaded_bytes": 0, "total_bytes": total_bytes,
+                });
+            }
+            progress["done"] = json!(false);
+            progress["error"] = Value::Null;
+        }
+        if let Some(code) = self.code {
+            progress["code"] = json!(code);
+        }
+        progress
+    }
 }
 
-async fn build(state: &AppState) -> anyhow::Result<acpp_server::asset::Build> {
-    tool_build(state, "voice").await
+static INSTALL: std::sync::LazyLock<tokio::sync::Mutex<InstallState>> =
+    std::sync::LazyLock::new(|| tokio::sync::Mutex::new(InstallState::default()));
+
+async fn build(state: &AppState) -> Result<acpp_server::asset::Build, rvc_quick::Failure> {
+    tool_build(state, "voice").await.map_err(|error| {
+        coded_error(StatusCode::CONFLICT, "fallback_unavailable", format!("{error:#}"))
+    })
 }
 
 pub(super) async fn status(State(state): State<AppState>) -> Json<Value> {
     let model = model(&state);
-    let model_ready = ready(&model);
-    let runtime_ready = build(&state)
-        .await
-        .is_ok_and(|build| state.acpp.installed(build));
-    let installing = install_lock().try_lock().is_err();
+    let seed_ready = Converter::SeedVc.model_ready(&state.acpp);
+    let soulx_ready = Converter::SoulX.model_ready(&state.acpp);
+    let soxr_ready = state.acpp.soxr_ready();
+    let build = build(&state).await;
+    let runtime_ready = build.as_ref().is_ok_and(|build| state.acpp.installed(*build));
+    let runtime_bytes = build.as_ref().ok().filter(|_| !runtime_ready)
+        .map_or(0, |build| acpp_missing_bytes(&state, *build));
+    let soxr_bytes = build.as_ref().ok().filter(|build| {
+        let included_in_runtime = !runtime_ready
+            && state.acpp.missing(**build).iter().any(|asset| asset.url == acpp::SOXR_URL);
+        !soxr_ready && !included_in_runtime
+    }).and_then(|build| soxr_asset(*build)).map_or(0, |asset| asset.bytes);
+    let seed_bytes = runtime_bytes + if seed_ready { 0 } else { BYTES };
+    let soulx_weight_bytes = Converter::SoulX.asset().bytes;
+    let soulx_bytes = runtime_bytes + soxr_bytes + if soulx_ready { 0 } else { soulx_weight_bytes };
+    let installer = INSTALL.lock().await;
+    let installing = installer.cancel.is_some();
+    let download = if installing {
+        acpp_download(&state, SCOPE).await
+    } else {
+        state.acpp.downloader().active_for(SCOPE).await
+    };
+    let soulx_install = installer.converter == Some(Converter::SoulX);
+    let download = installer.progress(download, if soulx_install { soulx_bytes } else { seed_bytes });
+    let download_model = installer.converter.map(Converter::id);
+    let build_error = build.err().map(|(_, Json(error))| error);
     Json(json!({
         "id": SET,
-        "ready": model_ready && runtime_ready,
+        "ready": seed_ready && runtime_ready,
         "runtime_ready": runtime_ready,
-        "model_ready": model_ready,
+        "model_ready": seed_ready,
         "model_path": plain_path(&model),
         "model_source_url": "https://huggingface.co/Plachta/Seed-VC",
         "bytes": BYTES,
-        "missing_bytes": if model_ready { 0 } else { BYTES },
-        "installable": true,
+        "missing_bytes": seed_bytes,
+        "installable": build_error.is_none(),
         "installing": installing,
         "install_path": "/v1/seed-vc/install",
-        "download": acpp_download(&state, SCOPE).await,
+        "download_model": download_model,
+        "download": download,
+        "code": build_error.as_ref().map(|error| &error["code"]),
+        "reason": build_error.as_ref().map(|error| &error["error"]),
         "soulx": {
             "id": audio_cpp_soulx::CONVERSION,
-            "ready": soulx_ready(&state) && runtime_ready,
-            "model_ready": studio_data_root().is_some_and(|root| audio_cpp_soulx::Variant::Conversion.missing(&audio_cpp_soulx::model_dir(&root)).is_empty()),
-            "soxr_ready": state.acpp.soxr_ready(),
-            "bytes": audio_cpp_soulx::Variant::Conversion.asset().0.bytes,
+            "ready": soulx_ready && runtime_ready && soxr_ready,
+            "runtime_ready": runtime_ready,
+            "model_ready": soulx_ready,
+            "soxr_ready": soxr_ready,
+            "bytes": soulx_weight_bytes,
+            "missing_bytes": soulx_bytes,
+            "installable": build_error.is_none() && (soxr_ready || cfg!(windows)),
+            "installing": installing && soulx_install,
+            "install_path": "/v1/seed-vc/install",
+            "download": if soulx_install { download } else { Value::Null },
         },
     }))
 }
 
-/// Downloads the audio.cpp runtime when it is missing and the Seed-VC weights.
-pub(super) async fn install(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let build = build(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
-    let Ok(lease) = install_lock().clone().try_lock_owned() else {
+#[derive(Deserialize)]
+pub(super) struct Install {
+    model: Option<String>,
+}
+
+pub(super) async fn install(
+    State(state): State<AppState>,
+    input: Result<Option<Json<Install>>, JsonRejection>,
+) -> Result<Json<Value>, rvc_quick::Failure> {
+    let model = input.map_err(|error| rvc_quick::invalid(error.body_text()))?
+        .and_then(|Json(input)| input.model);
+    let converter = Converter::parse(model.as_deref())
+        .ok_or_else(|| rvc_quick::invalid("Choose Seed-VC or SoulX-Singer."))?;
+    let build = build(&state).await?;
+    if converter == Converter::SoulX && !state.acpp.soxr_ready() && soxr_asset(build).is_none() {
+        return Err(coded_error(StatusCode::CONFLICT, "sample_component_missing",
+            "libsoxr must be provided by the system."));
+    }
+    let mut installer = INSTALL.lock().await;
+    if installer.cancel.is_some() {
         return Ok(Json(json!({"started": false, "installing": true})));
-    };
+    }
     state.acpp.downloader().clear_finished(SCOPE).await;
+    state.engine_runtime.downloader().clear_finished(SCOPE).await;
+    let request_id = state.acpp.downloader().reserve_attempt();
+    let (cancel, mut cancelled) = tokio::sync::watch::channel(false);
+    *installer = InstallState { converter: Some(converter), cancel: Some(cancel), code: None };
     tokio::spawn(async move {
-        let _lease = lease;
         let downloader = state.acpp.downloader();
-        let request_id = downloader.reserve_attempt();
-        let result = async {
+        let stop = cancelled.clone();
+        let stopping = || *stop.borrow();
+        let work = async {
+            anyhow::ensure!(!stopping(), "cancelled");
             if !state.acpp.installed(build) {
                 install_acpp_for_attempt(&state, build, SCOPE, request_id)
                     .await.context("Installing audio.cpp runtime")?;
             }
-            downloader.install_all_for_attempt(SCOPE, request_id, &[weights().0], None).await.context("Installing the Seed-VC weights")
-        }.await;
-        if let Err(error) = result {
-            downloader.fail_attempt(SCOPE, request_id, format!("{error:#}"));
+            anyhow::ensure!(!stopping(), "cancelled");
+            let mut assets = vec![converter.asset()];
+            if converter == Converter::SoulX && !state.acpp.soxr_ready() {
+                assets.push(soxr_asset(build).context("libsoxr is unavailable")?);
+            }
+            downloader.install_all_for_attempt(SCOPE, request_id, &assets, Some(&stopping)).await?;
+            anyhow::ensure!(converter.model_ready(&state.acpp), "{} weights are unavailable", converter.name());
+            anyhow::ensure!(state.acpp.installed(build), "The voice tool runtime is unavailable");
+            anyhow::ensure!(converter != Converter::SoulX || state.acpp.soxr_ready(), "libsoxr is unavailable");
+            Ok(())
+        };
+        tokio::pin!(work);
+        let result = tokio::select! {
+            biased;
+            result = &mut work => result,
+            _ = async {
+                cancelled.wait_for(|cancelled| *cancelled).await
+                    .expect("installation keeps its cancellation sender");
+            } => {
+                cancel_acpp_download(&state, SCOPE).await;
+                work.await
+            }
+        };
+        let mut installer = INSTALL.lock().await;
+        if let Some((code, detail)) = download_failure(stopping(), result) {
+            downloader.fail_attempt(SCOPE, request_id, detail);
+            installer.code = Some(code);
         }
+        installer.cancel = None;
         crate::mcp::announce("seed_vc");
     });
     Ok(Json(json!({"started": true, "installing": true})))
+}
+
+pub(super) async fn cancel_install() -> Json<Value> {
+    let installer = INSTALL.lock().await;
+    if let Some(cancel) = &installer.cancel {
+        cancel.send_replace(true);
+    }
+    Json(json!({"cancelled": installer.cancel.is_some()}))
+}
+
+fn download_failure(cancelled: bool, result: anyhow::Result<()>) -> Option<(&'static str, String)> {
+    if cancelled {
+        return Some(("download_cancelled", "Скачивание отменено.".into()));
+    }
+    let error = result.err()?;
+    let offline = error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>()
+        .is_some_and(reqwest::Error::is_connect));
+    Some((if offline { "offline" } else { "download_failed" }, format!("{error:#}")))
+}
+
+fn soxr_asset(build: acpp_server::asset::Build) -> Option<&'static downloads::Asset> {
+    acpp::assets(build).into_iter().find(|asset| asset.url == acpp::SOXR_URL)
 }
 
 #[derive(Deserialize)]
@@ -94,6 +217,20 @@ pub(super) struct Apply {
     /// `seed_vc`, or `soulx_singer_svc` for SoulX-Singer's singing conversion; Seed-VC when absent.
     #[serde(default)]
     model: Option<String>,
+    #[serde(skip)]
+    queue_take: Option<QueueTake>,
+}
+
+struct QueueTake {
+    label: String,
+    reference: Value,
+}
+
+impl Apply {
+    pub(super) fn with_queue_take(mut self, label: String, reference: Value) -> Self {
+        self.queue_take = Some(QueueTake { label, reference });
+        self
+    }
 }
 
 /// A converter of a vocal to the voice of a sample: the model the studio runs and how it is asked.
@@ -125,39 +262,56 @@ impl Converter {
             Self::SoulX => "SoulX-Singer",
         }
     }
+
+    fn asset(self) -> &'static downloads::Asset {
+        match self {
+            Self::SeedVc => weights().0,
+            Self::SoulX => audio_cpp_soulx::Variant::Conversion.asset().0,
+        }
+    }
+
+    fn model_ready(self, acpp: &acpp::Acpp) -> bool {
+        let path = acpp.downloader().path_of(self.asset());
+        match self {
+            Self::SeedVc => audio_cpp_music::matches_gguf_package(&path, BYTES, 6025, 16),
+            Self::SoulX => audio_cpp_soulx::Variant::Conversion
+                .missing(path.parent().expect("the SoulX model has a directory"))
+                .is_empty(),
+        }
+    }
 }
 
-/// SoulX-Singer SVC's weights in the studio's audio.cpp models, and whether it can run here.
-fn soulx_ready(state: &AppState) -> bool {
-    studio_data_root().is_some_and(|root| audio_cpp_soulx::Variant::Conversion.missing(&audio_cpp_soulx::model_dir(&root)).is_empty())
-        && state.acpp.soxr_ready()
+#[derive(Debug, Deserialize)]
+pub(super) struct ConversionError {
+    pub(super) error: String,
+    pub(super) code: String,
 }
 
 pub(super) async fn apply(
     State(state): State<AppState>,
-    Json(input): Json<Apply>,
-) -> Result<(StatusCode, Json<Value>), rvc_voices::ApiFailure> {
-    let original = state
-        .library
-        .get_song(&input.song_id)
-        .map_err(rvc_voices::internal)?
-        .ok_or_else(|| {
-            api_error(
-                StatusCode::NOT_FOUND,
-                "The source song was not found.".into(),
-            )
-        })?;
-    refuse_trashed(&original)?;
-    let source = state
-        .library
-        .media_path_for_song(&original)
-        .filter(|path| path.is_file())
-        .ok_or_else(|| {
-            api_error(
-                StatusCode::CONFLICT,
-                "The source audio is unavailable.".into(),
-            )
-        })?;
+    input: Result<Json<Apply>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), rvc_quick::Failure> {
+    let Json(input) = input.map_err(|error| rvc_quick::invalid(error.body_text()))?;
+    convert_inner(state, input, None).await
+}
+
+pub(super) async fn convert(
+    state: AppState,
+    input: Apply,
+    run: Option<Arc<rvc_quick::Run>>,
+) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ConversionError>)> {
+    convert_inner(state, input, run).await.map_err(|(status, Json(error))| {
+        (status, Json(serde_json::from_value(error).expect("coded voice conversion error")))
+    })
+}
+
+async fn convert_inner(
+    state: AppState,
+    input: Apply,
+    run: Option<Arc<rvc_quick::Run>>,
+) -> Result<(StatusCode, Json<Value>), rvc_quick::Failure> {
+    let original = rvc_quick::source_song(&state, &input.song_id)?;
+    let source = rvc_quick::source_audio(&state, &original)?;
     let vocal = stem_path(&state, &original.id, "vocals");
     let instrumental = stem_path(&state, &original.id, "instrumental");
     let stems = if instrumental.is_file() {
@@ -170,9 +324,10 @@ pub(super) async fn apply(
             .collect()
     };
     if !vocal.is_file() || !stems.iter().all(|path| path.is_file()) {
-        return Err(api_error(
+        return Err(coded_error(
             StatusCode::CONFLICT,
-            "Separate the song into vocals and accompaniment first.".into(),
+            "separation_failed",
+            "Separate the song into vocals and accompaniment first.",
         ));
     }
     let reference = input
@@ -180,33 +335,43 @@ pub(super) async fn apply(
         .starts_with("reference-")
         .then(|| processing::workspace_file(state.library.media_dir(), &input.upload_id))
         .flatten()
-        .ok_or_else(|| rvc_voices::invalid("Upload the reference voice audio first."))?;
+        .ok_or_else(|| coded_error(StatusCode::BAD_REQUEST, "sample_missing", "Образец пропал."))?;
     let converter = Converter::parse(input.model.as_deref())
-        .ok_or_else(|| rvc_voices::invalid("Choose Seed-VC or SoulX-Singer."))?;
-    let model = model(&state);
-    let build = build(&state).await.map_err(rvc_voices::internal)?;
-    let model_ready = match converter {
-        Converter::SeedVc => ready(&model),
-        Converter::SoulX => soulx_ready(&state),
+        .ok_or_else(|| rvc_quick::invalid("Choose Seed-VC or SoulX-Singer."))?;
+    let lease = if let Some(run) = &run {
+        rvc_quick::wait_for_engine(&state, run).await?
+    } else {
+        let lease = state.engine_use.clone().try_write_owned().map_err(|_| {
+            coded_error(StatusCode::CONFLICT, "conversion_failed", "The local music engine is busy.")
+        })?;
+        no_song_rendering(&state).await.map_err(|error| {
+            coded_error(StatusCode::CONFLICT, "conversion_failed", error)
+        })?;
+        lease
     };
-    if !model_ready || !state.acpp.installed(build) {
-        return Err(api_error(
+    let build = build(&state).await?;
+    if !converter.model_ready(&state.acpp) || !state.acpp.installed(build)
+        || (converter == Converter::SoulX && !state.acpp.soxr_ready())
+    {
+        let code = match converter {
+            Converter::SeedVc => "engine_missing",
+            Converter::SoulX => "sample_component_missing",
+        };
+        return Err(coded_error(
             StatusCode::CONFLICT,
-            format!("Install the {} model and audio.cpp runtime first.", converter.name()),
+            code,
+            format!("Install the {} model and its runtime components first.", converter.name()),
         ));
     }
-    let soulx_dir = studio_data_root().map(|root| audio_cpp_soulx::model_dir(&root));
-    let lease = state.engine_use.clone().try_write_owned().map_err(|_| {
-        api_error(
-            StatusCode::CONFLICT,
-            "The local music engine is busy.".into(),
-        )
-    })?;
-    no_song_rendering(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::CONFLICT, error))?;
+    let queue_take = input.queue_take;
+    if run.is_some() && queue_take.is_none() {
+        return Err(rvc_quick::internal("The queued sample is missing its take metadata."));
+    }
+    let queue_run = run.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
+        let stopped = || queue_run.as_ref().is_some_and(|run| run.cancelled());
+        anyhow::ensure!(!stopped(), "cancelled");
         let input_audio = audio_pcm::decode_stereo(&vocal)?;
         let source_audio = audio_pcm::decode_stereo(&source)?;
         let (frames, rate) = (source_audio.frames(), source_audio.rate);
@@ -214,12 +379,9 @@ pub(super) async fn apply(
         let reference_audio = loudest_window(audio_pcm::decode_stereo(&reference)?, LONGEST_SAMPLE);
         let seconds = reference_audio.frames() as f64 / f64::from(reference_audio.rate);
         if seconds < 1.0 {
-            return Ok((
-                StatusCode::BAD_REQUEST,
-                Json(json!({
-                    "error": "The voice sample is shorter than a second: record or choose at least 3 seconds of the voice."
-                })),
-            ));
+            return Ok(Err(coded_error(
+                StatusCode::BAD_REQUEST, "sample_too_short", "Образец короче секунды.",
+            )));
         }
         let stage = tempfile::tempdir()?;
         let reference_clip = stage.path().join("reference.wav");
@@ -231,7 +393,7 @@ pub(super) async fn apply(
                     family: "seed_vc".into(),
                     task: "svc".into(),
                     mode: acpp_server::Mode::Offline,
-                    path: model,
+                    path: model(&state),
                     load_options: Default::default(),
                     session_options: Default::default(),
                     default_request_options: Default::default(),
@@ -244,7 +406,8 @@ pub(super) async fn apply(
                 }))
             }
             Converter::SoulX => {
-                let dir = soulx_dir.context("The studio data folder is unavailable.")?;
+                let path = state.acpp.downloader().path_of(converter.asset());
+                let dir = path.parent().context("The SoulX model has no directory.")?.to_path_buf();
                 let source_clip = stage.path().join("vocals.wav");
                 let held = stage.path().join("sample.wav");
                 std::fs::write(&held, audio_pcm::wav_f32_bytes(&reference_audio)?)?;
@@ -255,7 +418,8 @@ pub(super) async fn apply(
                 }))
             }
         };
-        let reply = acpp::run(&state.acpp, build, entry, request, &|| false)?;
+        let reply = acpp::run(&state.acpp, build, entry, request, &stopped)?;
+        anyhow::ensure!(!stopped(), "cancelled");
         let artifact = acpp_server::task_audio(&reply)?
             .into_iter()
             .next()
@@ -289,14 +453,25 @@ pub(super) async fn apply(
             )?;
         }
         let protected = mix_protecting_pauses(&mut backing, &vocals, &converted)?;
+        let audio = audio_pcm::wav_f32_bytes(&backing)?;
+        let mut options = json!({
+            "model": converter.name(), "reference_seconds": seconds, "protected_frames": protected,
+        });
+        let label = if let Some(queue_take) = &queue_take {
+            options["quick"] = json!(true);
+            options["reference"] = queue_take.reference.clone();
+            options["effective_backend"] = json!(rvc_apply::Backend::AudioCpp);
+            queue_take.label.as_str()
+        } else {
+            converter.name()
+        };
+        let commit = queue_run.as_ref().map(|run| run.commit()).transpose()?;
         let song = state.library.import_audio_song(library::AudioImportInput {
-            title: format!("{} · {}", original.title, converter.name()),
+            title: format!("{} · {}", original.title, label),
             caption: original.caption.clone(),
             lyrics: original.lyrics.clone(),
             metadata: json!({
-                "derived": derivation(&original, converter.id(), json!({
-                    "model": converter.name(), "reference_seconds": seconds, "protected_frames": protected
-                })),
+                "derived": derivation(&original, converter.id(), options),
                 "duration_seconds": frames as f64 / f64::from(rate)
             }),
             generation_settings: Value::Null,
@@ -304,29 +479,31 @@ pub(super) async fn apply(
             profile_id: Some(match converter { Converter::SeedVc => PROFILE, Converter::SoulX => audio_cpp_soulx::PROFILE }.into()),
             source: converter.id().into(),
             audio_extension: "wav".into(),
-            audio: audio_pcm::wav_f32_bytes(&backing)?,
+            audio,
         })?.song;
         if let Err(error) = cover_like(&state, &original, &song.id) {
             studio_log!("[{}] Could not copy the cover: {error:#}", converter.name());
         }
-        Ok::<_, anyhow::Error>((
-            StatusCode::CREATED,
-            Json(json!({
-                "song_id": song.id, "audio_url": format!("/v1/library/media/{}", song.id)
-            })),
-        ))
+        let mut take = json!({
+            "song_id": song.id, "audio_url": format!("/v1/library/media/{}", song.id),
+        });
+        if let Some(commit) = commit {
+            take["requested_backend"] = Value::Null;
+            take["effective_backend"] = json!(rvc_apply::Backend::AudioCpp);
+            take["fallback_reason"] = Value::Null;
+            commit.complete(take.clone())?;
+        }
+        Ok::<_, anyhow::Error>(Ok((StatusCode::CREATED, Json(take))))
     })
     .await
-    .map_err(rvc_voices::internal)?;
-    result.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))
-}
-
-pub(super) async fn convert(
-    state: AppState,
-    input: Apply,
-    _run: Option<Arc<crate::rvc_quick::Run>>,
-) -> Result<(StatusCode, Json<Value>), rvc_voices::ApiFailure> {
-    apply(State(state), Json(input)).await
+    .map_err(rvc_quick::internal)?;
+    result.map_err(|error| {
+        if run.as_ref().is_some_and(|run| run.cancelled()) {
+            coded_error(StatusCode::CONFLICT, "cancelled", "Отменено. Оригинал не тронут.")
+        } else {
+            coded_error(StatusCode::BAD_GATEWAY, "conversion_failed", format!("{error:#}"))
+        }
+    })?
 }
 
 /// The longest voice sample the converters take, in seconds.
@@ -428,6 +605,65 @@ fn mix_protecting_pauses(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn delete_cancels_the_job_even_before_the_first_transfer() {
+        let (cancel, receiver) = tokio::sync::watch::channel(false);
+        let mut installer = INSTALL.lock().await;
+        *installer = InstallState {
+            converter: Some(Converter::SoulX),
+            cancel: Some(cancel),
+            code: None,
+        };
+        let progress = installer.progress(None, Converter::SoulX.asset().bytes);
+        assert_eq!(progress["done"], false);
+        assert_eq!(progress["scope"], SCOPE);
+        assert_eq!(progress["total_bytes"], Converter::SoulX.asset().bytes);
+        drop(installer);
+
+        assert_eq!(cancel_install().await.0["cancelled"], true);
+        assert!(*receiver.borrow());
+        assert_eq!(download_failure(true, Ok(())).unwrap().0, "download_cancelled");
+        *INSTALL.lock().await = InstallState::default();
+        assert_eq!(cancel_install().await.0["cancelled"], false);
+    }
+
+    #[test]
+    fn completed_runtime_transfer_does_not_mark_a_soulx_job_done() {
+        let (cancel, _) = tokio::sync::watch::channel(false);
+        let mut installer = InstallState {
+            converter: Some(Converter::SoulX),
+            cancel: Some(cancel),
+            code: None,
+        };
+        let mut runtime = downloads::DownloadProgress {
+            scope: Some(SCOPE.into()),
+            asset_id: "audiocpp".into(),
+            downloaded_bytes: 10,
+            total_bytes: 10,
+            done: true,
+            error: None,
+            manual_archive: None,
+        };
+        assert_eq!(installer.progress(Some(runtime.clone()), 20)["done"], false);
+        installer.cancel = None;
+        installer.code = Some("download_cancelled");
+        runtime.error = Some("Скачивание отменено.".into());
+        let progress = installer.progress(Some(runtime), 20);
+        assert_eq!(progress["done"], true);
+        assert_eq!(progress["code"], "download_cancelled");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn soulx_has_the_model_and_a_resampler_for_the_voice_build() {
+        let build = tool_device::build("voice", tool_device::Device::Cpu).unwrap();
+        assert!(acpp::assets(build).iter().any(|asset| {
+            asset.marker == "audiocpp_server.exe" && asset.unzip_into == Some(build.folder())
+        }));
+        assert_eq!(soxr_asset(build).unwrap().marker, "soxr.dll");
+        assert!(Converter::SoulX.asset().relative_path.ends_with("soulx-singer-svc-q8_0.gguf"));
+    }
 
     #[test]
     fn a_long_pause_keeps_the_instrumental_samples_and_the_source_length() {
