@@ -1,5 +1,6 @@
 import React, { useCallback, useLayoutEffect, useRef, type ComponentProps, type KeyboardEvent, type ReactNode } from 'react';
 import { createPortal } from 'react-dom';
+import { pageZoom, UI_SCALE_EVENT } from '../../services/uiScale';
 
 interface MenuProps {
   anchor: HTMLElement | null;
@@ -33,8 +34,8 @@ function focusItem(menu: HTMLElement, item: HTMLElement) {
   item.focus({ preventScroll: true });
   const panel = menu.getBoundingClientRect();
   const row = item.getBoundingClientRect();
-  if (row.top < panel.top) menu.scrollTop += row.top - panel.top;
-  else if (row.bottom > panel.bottom) menu.scrollTop += row.bottom - panel.bottom;
+  if (row.top < panel.top) menu.scrollTop += (row.top - panel.top) / pageZoom();
+  else if (row.bottom > panel.bottom) menu.scrollTop += (row.bottom - panel.bottom) / pageZoom();
 }
 
 export function Menu({ anchor, position, label, onClose, portal, children }: MenuProps) {
@@ -51,23 +52,31 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     let anchorBox: DOMRect | undefined;
     const align = (around: DOMRect | undefined) => {
       anchorBox = around;
+      const zoom = pageZoom();
+      const gap = MENU_GAP * zoom;
       const { width, height } = menu.getBoundingClientRect();
       const opensAbove = y === undefined && around !== undefined &&
-        around.bottom + MENU_GAP + height > window.innerHeight - MENU_GAP &&
-        around.top - MENU_GAP - height >= MENU_GAP;
-      const left = x ?? (around ? around.right - width : MENU_GAP);
-      const below = around ? around.bottom + MENU_GAP : MENU_GAP;
-      const top = y ?? (opensAbove ? around.top - MENU_GAP - height : below);
-      menu.style.left = `${Math.max(MENU_GAP, Math.min(left, window.innerWidth - width - MENU_GAP))}px`;
-      menu.style.top = `${Math.max(MENU_GAP, Math.min(top, window.innerHeight - height - MENU_GAP))}px`;
+        around.bottom + gap + height > window.innerHeight - gap &&
+        around.top - gap - height >= gap;
+      const left = x ?? (around ? around.right - width : gap);
+      const below = around ? around.bottom + gap : gap;
+      const top = y ?? (opensAbove ? around.top - gap - height : below);
+      menu.style.left = `${Math.max(gap, Math.min(left, window.innerWidth - width - gap)) / zoom}px`;
+      menu.style.top = `${Math.max(gap, Math.min(top, window.innerHeight - height - gap)) / zoom}px`;
       menu.dataset.side = opensAbove ? 'above' : 'below';
     };
 
-    const place = () => align(anchor?.getBoundingClientRect());
+    const place = () => {
+      const zoom = pageZoom();
+      menu.style.maxWidth = `${window.innerWidth / zoom - 2 * MENU_GAP}px`;
+      menu.style.maxHeight = `${window.innerHeight / zoom - 2 * MENU_GAP}px`;
+      align(anchor?.getBoundingClientRect());
+    };
     place();
     const watch = new ResizeObserver(place);
     watch.observe(menu);
     window.addEventListener('resize', place);
+    window.addEventListener(UI_SCALE_EVENT, place);
 
     let frame: number | undefined;
     if (anchor && x === undefined) {
@@ -85,6 +94,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     return () => {
       watch.disconnect();
       window.removeEventListener('resize', place);
+      window.removeEventListener(UI_SCALE_EVENT, place);
       if (frame !== undefined) window.cancelAnimationFrame(frame);
     };
   }, [anchor, x, y, portal]);
@@ -158,6 +168,24 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
 
     if (event.key === 'Escape') {
       event.preventDefault();
+      if (event.repeat) return;
+
+      // Focus returns to the opener, but repeats from this press still belong to the menu.
+      const heldEscape = new AbortController();
+      const options = { capture: true, signal: heldEscape.signal };
+      window.addEventListener('keydown', next => {
+        if (next.key !== 'Escape') return;
+        if (!next.repeat) {
+          heldEscape.abort();
+          return;
+        }
+        next.preventDefault();
+        next.stopPropagation();
+      }, options);
+      window.addEventListener('keyup', next => {
+        if (next.key === 'Escape') heldEscape.abort();
+      }, options);
+      window.addEventListener('blur', () => heldEscape.abort(), { signal: heldEscape.signal });
       close(true);
       return;
     }
@@ -196,7 +224,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       role="menu"
       aria-label={label}
       tabIndex={-1}
-      className="fixed z-200 w-52 max-w-[calc(100vw-16px)] max-h-[calc(100vh-16px)] overflow-y-auto overscroll-contain
+      className="fixed z-200 w-52 overflow-y-auto overscroll-contain
         bg-zinc-900 rounded-xl shadow-2xl border border-white/10 py-1.5 animate-in fade-in duration-150
         data-[side=above]:slide-in-from-bottom-2 data-[side=below]:slide-in-from-top-2"
       onClick={event => event.stopPropagation()}

@@ -9,7 +9,7 @@ export interface HeartRatingProps {
   onUnlike: () => void;
   onRate: (rating: number | null) => void;
   onOpenChange?: (open: boolean) => void;
-  labels: { like: string; unlike: string; level: (rating: number) => string };
+  labels: { like: string; liked: string; unlike: string; level: (rating: number) => string };
   portal?: HTMLElement | false;
   iconSize?: number;
   className?: string;
@@ -22,7 +22,7 @@ function handleTriggerKey(event: KeyboardEvent<HTMLButtonElement>) {
   const repeatedEscape = repeatedKeyDown && event.key === 'Escape';
   if (event.key !== 'Enter' && event.key !== ' ' && !repeatedEscape) return;
   event.stopPropagation();
-  if (repeatedKeyDown && event.key !== ' ') event.preventDefault();
+  if (repeatedKeyDown) event.preventDefault();
 }
 
 export function HeartRating({
@@ -31,7 +31,8 @@ export function HeartRating({
   const [anchor, setAnchor] = useState<HTMLButtonElement | null>(null);
   const open = liked && anchor !== null;
   const level = liked ? LEVELS.find(value => value === rating) : undefined;
-  const label = level === undefined ? labels.like : `${labels.like} · ${labels.level(level)}`;
+  const buttonLabel = liked ? labels.liked : labels.like;
+  const label = level === undefined ? buttonLabel : `${buttonLabel} · ${labels.level(level)}`;
   const notifyRef = useRef(onOpenChange);
 
   useLayoutEffect(() => {

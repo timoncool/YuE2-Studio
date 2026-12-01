@@ -1,11 +1,12 @@
 import React, { act, useState } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { UI_SCALE_EVENT } from '../../services/uiScale';
 import { Dialog } from './Dialog';
 import { Menu, MenuItem } from './Menu';
 
-function press(target: Element, key: string) {
-  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true });
+function press(target: Element, key: string, repeat = false) {
+  const event = new KeyboardEvent('keydown', { key, bubbles: true, cancelable: true, repeat });
   act(() => { target.dispatchEvent(event); });
   return event;
 }
@@ -114,7 +115,7 @@ describe('Menu', () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it('dismisses on Escape before the dialog and restores the trigger', () => {
+  it('dismisses the menu before the dialog and consumes Escape repeats after restoring focus', () => {
     const dialogClose = vi.fn();
     function Example() {
       const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
@@ -139,6 +140,12 @@ describe('Menu', () => {
     expect(dialog.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(dialogClose).not.toHaveBeenCalled();
+
+    expect(press(trigger, 'Escape', true).defaultPrevented).toBe(true);
+    expect(dialogClose).not.toHaveBeenCalled();
+    trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+    expect(press(trigger, 'Escape').defaultPrevented).toBe(true);
+    expect(dialogClose).toHaveBeenCalledTimes(1);
   });
 
   it('right-aligns, flips above the anchor and clamps a context point to the viewport', () => {
@@ -170,6 +177,39 @@ describe('Menu', () => {
     ));
     expect(menu.style.left).toBe('8px');
     expect(menu.style.top).toBe(`${window.innerHeight - 188}px`);
+  });
+
+  it('updates anchored and context menu placement at 150% CSS zoom', () => {
+    const rootStyle = document.documentElement.style;
+    const previousZoom = rootStyle.zoom;
+    const close = vi.fn();
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return new DOMRect(380, window.innerHeight - 52, 40, 30);
+      return new DOMRect(0, 0, 300, 270);
+    });
+    try {
+      act(() => root.render(
+        <Menu anchor={anchor} label="Actions" onClose={close}><MenuItem>Action</MenuItem></Menu>,
+      ));
+      rootStyle.zoom = '1.5';
+      act(() => { window.dispatchEvent(new Event(UI_SCALE_EVENT)); });
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+      expect(menu.style.left).toBe('80px');
+      expect(Number.parseFloat(menu.style.top)).toBeCloseTo((window.innerHeight - 334) / 1.5, 5);
+      expect(menu.dataset.side).toBe('above');
+
+      act(() => root.render(
+        <Menu anchor={null} position={{ x: window.innerWidth, y: window.innerHeight }} label="Actions" onClose={close}>
+          <MenuItem>Action</MenuItem>
+        </Menu>,
+      ));
+      expect(Number.parseFloat(menu.style.left)).toBeCloseTo((window.innerWidth - 312) / 1.5, 5);
+      expect(Number.parseFloat(menu.style.top)).toBeCloseTo((window.innerHeight - 282) / 1.5, 5);
+      expect(Number.parseFloat(menu.style.maxWidth)).toBeCloseTo(window.innerWidth / 1.5 - 16, 5);
+      expect(Number.parseFloat(menu.style.maxHeight)).toBeCloseTo(window.innerHeight / 1.5 - 16, 5);
+    } finally {
+      rootStyle.zoom = previousZoom;
+    }
   });
 
   it('follows an anchor that moves without changing size or scrolling', () => {

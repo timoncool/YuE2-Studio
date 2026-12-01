@@ -4,7 +4,12 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { Dialog } from './Dialog';
 import { HeartRating, type HeartRatingProps } from './HeartRating';
 
-const labels = { like: 'Like', unlike: 'Remove from liked', level: (value: number) => `${value} out of 5` };
+const labels = {
+  like: 'Like',
+  liked: 'Liked',
+  unlike: 'Remove from liked',
+  level: (value: number) => `${value} out of 5`,
+};
 
 function click(button: HTMLElement) {
   act(() => button.click());
@@ -79,7 +84,7 @@ describe('HeartRating', () => {
     for (const rating of [undefined, 0, 6, 2.5, NaN]) {
       render({ liked: true, rating });
       expect(trigger.textContent).toBe('');
-      expect(trigger.getAttribute('aria-label')).toBe('Like');
+      expect(trigger.getAttribute('aria-label')).toBe('Liked');
     }
     expect(trigger.querySelector('svg')?.getAttribute('fill')).toBe('currentColor');
     click(trigger);
@@ -91,7 +96,7 @@ describe('HeartRating', () => {
   it('clears the current level, chooses another by keyboard, and separates Unlike from rating', () => {
     const trigger = render({ liked: true, rating: 2, portal: false });
     expect(trigger.getAttribute('aria-haspopup')).toBe('menu');
-    expect(trigger.getAttribute('aria-label')).toBe('Like · 2 out of 5');
+    expect(trigger.getAttribute('aria-label')).toBe('Liked · 2 out of 5');
     expect(trigger.textContent).toBe('2');
     expect(host.querySelectorAll('button')).toHaveLength(1);
     trigger.focus();
@@ -129,17 +134,18 @@ describe('HeartRating', () => {
     expect(vi.mocked(props.onOpenChange!).mock.calls.flat()).toEqual([true, false, true, false, true, false]);
   });
 
-  it('cancels repeated Enter on the trigger after selecting a rating', () => {
+  it.each(['Enter', ' '])('cancels repeated activation (%j) on the trigger after selecting a rating', activationKey => {
     const trigger = render({ liked: true });
     click(trigger);
-    key(document.activeElement!, 'Enter');
+    key(document.activeElement!, activationKey);
     expect(props.onRate).toHaveBeenCalledTimes(1);
     expect(props.onRate).toHaveBeenCalledWith(1);
     expect(document.activeElement).toBe(trigger);
     expect(trigger.getAttribute('aria-expanded')).toBe('false');
 
-    expect(key(trigger, 'Enter', 'keydown', true).defaultPrevented).toBe(true);
-    expect(key(trigger, 'Enter').defaultPrevented).toBe(false);
+    expect(key(trigger, activationKey, 'keydown', true).defaultPrevented).toBe(true);
+    expect(key(trigger, activationKey, 'keyup').defaultPrevented).toBe(false);
+    expect(key(trigger, activationKey).defaultPrevented).toBe(false);
     expect(rowKey).not.toHaveBeenCalled();
   });
 
@@ -149,6 +155,7 @@ describe('HeartRating', () => {
     host.append(outside);
     click(trigger);
     key(document.activeElement!, 'Escape');
+    key(trigger, 'Escape', 'keyup');
     expect(document.activeElement).toBe(trigger);
     click(trigger);
     act(() => outside.focus());
