@@ -278,8 +278,12 @@ impl ComputeBackend {
 /// read once at startup, so changing one restarts the engine.
 #[derive(Debug, Clone, PartialEq, Eq, Default)]
 pub struct YueServerOptions {
-    /// The device to compute on, passed as `--device`.
+    /// The backend to compute on.
     pub backend: ComputeBackend,
+    /// A selected device name, overriding the backend's default `--device`.
+    pub device: Option<String>,
+    /// A stable NVIDIA UUID to expose as CUDA0 in this process.
+    pub cuda_visible_device: Option<String>,
     /// `--keep-loaded`: keep every module resident instead of evicting
     /// between the AR, NAR and VAE stages.
     pub keep_loaded: bool,
@@ -511,6 +515,9 @@ impl YueServerLaunchConfig {
         }
         arguments.extend(["--host".into(), self.host.clone().into(), "--port".into(), self.port.to_string().into()]);
         arguments.extend(self.options.arguments().into_iter().map(Into::into));
+        if let Some(device) = self.options.device.as_deref().or_else(|| self.options.backend.ggml_device()) {
+            arguments.extend(["--device".into(), device.into()]);
+        }
         arguments
     }
 }
@@ -553,6 +560,10 @@ impl YueServerSupervisor {
             command.env("LD_LIBRARY_PATH", path);
         }
         command.args(self.config.arguments());
+        if let Some(device) = &self.config.options.cuda_visible_device {
+            command.env("CUDA_DEVICE_ORDER", "PCI_BUS_ID");
+            command.env("CUDA_VISIBLE_DEVICES", device);
+        }
         match self.config.cuda_backend()? {
             Some(backend) => {
                 command.env("YUE_CUDA_BACKEND", backend);
@@ -568,9 +579,6 @@ impl YueServerSupervisor {
             for variable in ["HIP_VISIBLE_DEVICES", "ROCR_VISIBLE_DEVICES", "HSA_OVERRIDE_GFX_VERSION"] {
                 command.env_remove(variable);
             }
-        }
-        if let Some(device) = self.config.options.backend.ggml_device() {
-            command.arg("--device").arg(device);
         }
         if let Some(directory) = self.config.executable.parent() {
             command.current_dir(directory);
@@ -1066,6 +1074,8 @@ mod tests {
     fn options_become_the_documented_flags() {
         let arguments = YueServerOptions {
             backend: ComputeBackend::Vulkan,
+            device: None,
+            cuda_visible_device: None,
             keep_loaded: true,
             max_batch: Some(2),
             max_seq: Some(8192),
@@ -1094,6 +1104,23 @@ mod tests {
         // override a flag the studio set above it.
         let extra = YueServerOptions { keep_loaded: true, extra_args: "--clown-mode --prompt \"a long value\"".into(), ..Default::default() }.arguments();
         assert_eq!(extra, vec!["--keep-loaded", "--clown-mode", "--prompt", "a long value"]);
+    }
+
+    #[test]
+    fn selected_device_is_separate_after_extra_args_ending_in_a_backslash() {
+        let config = YueServerLaunchConfig {
+            executable: EXECUTABLE.into(),
+            models: YueModelFiles { backbone: "b.gguf".into(), vae: "v.gguf".into(), vae_decoder: None, transcriber: None, adapters: None, companion: "c.safetensors".into() },
+            host: DEFAULT_HOST.into(),
+            port: DEFAULT_PORT,
+            options: YueServerOptions {
+                backend: ComputeBackend::Vulkan,
+                device: Some("Vulkan2".into()),
+                extra_args: "--example value\\".into(),
+                ..Default::default()
+            },
+        };
+        assert!(config.arguments().ends_with(&["--example".into(), "value".into(), "--device".into(), "Vulkan2".into()]));
     }
 
     #[test]

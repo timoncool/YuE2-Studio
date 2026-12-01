@@ -3,8 +3,142 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { EngineSettings } from './EngineSettings';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
+  t: (key: string) => key === 'gpuChoiceMissing' || key === 'gpuChoiceGone' ? `${key} {index}` : key,
+  language: 'en',
+}) }));
 vi.mock('../services/studioQueries', () => ({ useSetupStatus: () => ({}), SELF_READ: {} }));
+
+it('lists even one Vulkan card after a backend switch and drops a late CUDA response', async () => {
+  let replyCuda!: (response: Response) => void;
+  const cuda = new Promise<Response>(resolve => { replyCuda = resolve; });
+  const fetch = vi.fn(async (url: string) => {
+    if (url === '/engine/options') return Response.json({ options: { backend: 'auto' }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=cuda') return (await cuda).clone();
+    if (url === '/v1/system/gpus?backend=vulkan') return Response.json({ cards: [{ index: 0, uuid: 'vulkan:1002:Radeon', name: 'Radeon', memory_gb: 8 }] });
+    return Response.json({});
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const vulkan = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent === 'computeBackend_vulkan')!;
+    await act(async () => vulkan.click());
+    await act(async () => replyCuda(Response.json({ cards: [{ index: 0, uuid: 'GPU-cuda', name: 'CUDA card', memory_gb: 16 }] })));
+    act(() => host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!.click());
+    const list = document.querySelector('[role="listbox"][aria-label="gpuChoice"]');
+    expect(list?.textContent).toContain('Radeon');
+    expect(list?.textContent).not.toContain('CUDA card');
+    expect(fetch).toHaveBeenCalledWith('/v1/system/gpus?backend=vulkan', { headers: {} });
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('displays a resolved Vulkan identity and preserves a pending selection', async () => {
+  const nvidia = 'GPU-00000000-0000-0000-0000-000000000001';
+  const vulkan = 'vulkan:00000000-0000-0000-0000-000000000001';
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'vulkan', gpu: nvidia }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=vulkan') return Response.json({ chosen_uuid: vulkan, cards: [
+      { index: 0, uuid: vulkan, name: 'NVIDIA card', memory_gb: 16 },
+      { index: 1, uuid: 'vulkan:1002:Radeon', name: 'Radeon', memory_gb: 8 },
+    ] });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const picker = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!;
+    expect(picker.value).toContain('NVIDIA card');
+    expect(host.textContent).not.toContain('gpuChoiceGone');
+    act(() => picker.click());
+    const radeon = [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('Radeon'))!;
+    act(() => radeon.click());
+    expect(picker.value).toContain('Radeon');
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ gpu: 'vulkan:1002:Radeon' }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('switches a saved NVIDIA card from Vulkan to Auto without resubmitting its identity', async () => {
+  const nvidia = 'GPU-00000000-0000-0000-0000-000000000001';
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options: { ...options, gpu: nvidia } });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'vulkan', gpu: nvidia }, platform: 'windows' });
+    return Response.json({ cards: [] });
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    const auto = [...host.querySelectorAll('button')].find(button => button.textContent === 'computeBackend_auto')!;
+    act(() => auto.click());
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'auto' }));
+    expect(put.mock.calls[0][0]).not.toHaveProperty('gpu');
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['clear', 'cpu', 'auto'])('saves no GPU after %s with failed Vulkan discovery', async action => {
+  const gpu = 'vulkan:1002:Radeon';
+  const put = vi.fn();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'vulkan', gpu }, platform: 'windows' });
+    if (url === '/v1/system/gpus?backend=vulkan') return new Response(null, { status: 503 });
+    return Response.json({});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    expect(host.querySelector<HTMLInputElement>('[aria-label="gpuChoice"]')?.value).toContain(gpu);
+    const actionLabel = action === 'clear' ? 'clear' : `computeBackend_${action}`;
+    const clear = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === actionLabel)!;
+    act(() => clear.click());
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'saveAndRestartEngine')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: action === 'clear' ? 'vulkan' : action, gpu: null }));
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([
   ['macos', ['auto', 'cpu'], 'computeBackendHint_macAuto'],

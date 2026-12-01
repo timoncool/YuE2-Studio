@@ -10,6 +10,7 @@ import { engineCardText } from '../i18n/engineCards';
 import { Select } from './kit/Select';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { SecondaryButton } from './kit/Buttons';
 
 /**
  * Launch options for the local engine.
@@ -85,7 +86,7 @@ interface EngineOptions {
   flash_attention: FlashAttention;
   kv_cache: KvCache;
   clamp_fp16: boolean;
-  /** NVIDIA GPU UUID, or a legacy nvidia-smi index. Applied at studio startup. */
+  /** Stable GPU identity, or an index from older settings. */
   gpu?: string | number | null;
   /** Any other launch flag, as one line. It reaches the engine after the flags above. */
   extra_args: string;
@@ -108,6 +109,13 @@ const DEFAULTS: EngineOptions = {
   extra_args: '',
   engine_bin: null,
 };
+
+interface GpuInventory {
+  cards: { index: number; uuid: string; name: string; memory_gb: number }[] | null;
+  chosen_uuid?: string | null;
+  running: number | null;
+  running_uuid?: string | null;
+}
 
 type NumberKey = 'max_batch' | 'max_seq' | 'vae_core' | 'vae_halo' | 'chunk_overlap_seconds';
 
@@ -249,14 +257,16 @@ export const EngineSettings: React.FC = () => {
     setError(null);
     setNotice(null);
     try {
+      const retainNvidia = options.backend === 'auto' && saved.backend === 'vulkan' && options.gpu === saved.gpu
+        && typeof saved.gpu === 'string' && saved.gpu.startsWith('GPU-');
       const response = await fetch('/engine/options', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ ...options, gpu: selectedCard?.uuid ?? options.gpu }),
+        body: JSON.stringify({ ...options, gpu: retainNvidia ? undefined : options.gpu }),
       });
       const body = await response.json().catch(() => null);
       if (!response.ok) throw new Error(body?.error || `Saving the engine options failed (${response.status})`);
-      setSaved(body.options);
+      setSaved({ ...DEFAULTS, ...body.options });
       setNotice(body.engine_restarted
         ? t('engineOptionsSavedRestarted')
         : t('engineOptionsSavedLater'));
@@ -299,15 +309,28 @@ export const EngineSettings: React.FC = () => {
     }
   };
 
-  // With two cards or more, which one the studio computes on
-  const [cards, setCards] = useState<{ cards: { index: number; uuid: string; name: string; memory_gb: number }[] | null; running: number | null; running_uuid?: string | null } | null>(null);
+  const [inventory, setInventory] = useState<{ backend: ComputeBackend; savedBackend: ComputeBackend; savedGpu: EngineOptions['gpu']; data: GpuInventory } | null>(null);
+  const backend = options.backend;
+  const gpuBackend = backend === 'vulkan' ? 'vulkan' : backend === 'cuda' || backend === 'auto' ? 'cuda' : null;
   useEffect(() => {
-    void fetch('/v1/system/gpus', { headers: SELF_READ }).then(response => (response.ok ? response.json() : null)).then(setCards).catch(() => undefined);
-  }, []);
-  const cardIdentity = (value?: string | number | null) =>
-    typeof value === 'number' ? cards?.cards?.find(card => card.index === value)?.uuid ?? String(value) : value ?? null;
-  const runningCard = cards?.running_uuid ?? cardIdentity(cards?.running);
-  const chosenCard = cardIdentity(options.gpu);
+    setInventory(null);
+    if (macHost || !gpuBackend) return;
+    let current = true;
+    void fetch(`/v1/system/gpus?backend=${gpuBackend}`, { headers: SELF_READ })
+      .then(response => (response.ok ? response.json() : null))
+      .then((data: GpuInventory | null) => {
+        if (current && data) setInventory({ backend, savedBackend: saved.backend, savedGpu: saved.gpu, data });
+      })
+      .catch(() => {
+        if (current) setInventory(null);
+      });
+    return () => { current = false; };
+  }, [backend, gpuBackend, macHost, runtime, saved.backend, saved.gpu]);
+  const cards = inventory?.backend === backend ? inventory.data : null;
+  const runningCard = cards?.running_uuid ?? cards?.cards?.find(card => card.index === cards.running)?.uuid ?? null;
+  const unchangedGpu = backend === saved.backend && options.gpu === saved.gpu;
+  const resolvedGpu = unchangedGpu && inventory?.savedBackend === saved.backend && inventory.savedGpu === saved.gpu ? cards?.chosen_uuid : null;
+  const chosenCard = resolvedGpu ?? (options.gpu == null ? null : String(options.gpu));
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
 
@@ -343,7 +366,12 @@ export const EngineSettings: React.FC = () => {
               role="radio"
               aria-checked={options.backend === value}
               disabled={value === 'hip' && !hip?.installed}
-              onClick={() => setOptions(current => ({ ...current, backend: value }))}
+              onClick={() => setOptions(current => {
+                if (current.backend === value) return current;
+                const compatibleBackend = value === 'cuda' || value === 'vulkan' || (value === 'auto' && current.backend === 'vulkan');
+                const keepGpu = compatibleBackend && typeof current.gpu === 'string' && current.gpu.startsWith('GPU-');
+                return { ...current, backend: value, gpu: keepGpu ? current.gpu : null };
+              })}
               className={`rounded-md px-2 py-1.5 text-xs font-semibold transition-all ${options.backend === value ? 'bg-white text-black shadow-xs dark:bg-zinc-700 dark:text-white' : 'text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200'}`}
             >
               {tt(`computeBackend_${value}`)}
@@ -377,8 +405,8 @@ export const EngineSettings: React.FC = () => {
         {setup?.engine_on_processor && <span className="mt-2 block"><Notice variant="plain" role={null} text={tt('engineOnProcessorHint')} /></span>}
       </div>
 
-      {!macHost && cards?.cards && (cards.cards.length > 1 || cardMissing) && (
-        <label className="block rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+      {!macHost && (options.gpu != null || (gpuBackend && Boolean(cards?.cards?.length))) && (
+        <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
           <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('gpuChoice')}</span>
           <Select<string>
             label={t('gpuChoice')}
@@ -389,17 +417,20 @@ export const EngineSettings: React.FC = () => {
             options={[
               { value: '', label: t('gpuChoiceFirst') },
               ...(cardMissing ? [{ value: String(chosenCard), label: t('gpuChoiceMissing').replace('{index}', String(chosenCard)) }] : []),
-              ...cards.cards.map(card => ({ value: card.uuid, label: `${card.index}: ${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)}` })),
+              ...(cards?.cards ? cards.cards.map(card => ({ value: card.uuid, label: `${card.index}: ${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)}` })) : []),
             ]}
           />
           {cardMissing ? (
-            <span className="mt-2 block"><Notice variant="plain" role={null} text={t('gpuChoiceGone').replace('{index}', String(chosenCard))} /></span>
-          ) : (
+            <div className="mt-2">
+              <Notice variant="plain" role={null} text={t('gpuChoiceGone').replace('{index}', String(chosenCard))} />
+              <SecondaryButton className="mt-2" onClick={() => setOptions(current => ({ ...current, gpu: null }))}>{t('clear')}</SecondaryButton>
+            </div>
+          ) : backend !== 'vulkan' && (
             <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               {chosenCard !== runningCard ? t('gpuChoiceRestart') : t('gpuChoiceHint')}
             </span>
           )}
-        </label>
+        </div>
       )}
 
       <details ref={engineFileDetails} hidden={openEngineFileInitially === null} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
