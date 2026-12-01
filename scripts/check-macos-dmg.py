@@ -103,6 +103,15 @@ def check_help(executable, expected_exit, usage):
     print(f"Verified {executable.name} --help (exit {expected_exit})", flush=True)
 
 
+def read_info_plist(path):
+    with path.open("rb") as metadata:
+        info = plistlib.load(metadata)
+    description = info.get("NSMicrophoneUsageDescription")
+    if not isinstance(description, str) or not description.strip():
+        raise ValueError(f"{path} is missing a non-empty NSMicrophoneUsageDescription")
+    return info
+
+
 def check_app(mount):
     apps = list(mount.glob("*.app"))
     if len(apps) != 1 or apps[0].is_symlink():
@@ -110,8 +119,7 @@ def check_app(mount):
     app = apps[0].resolve()
     contents = app / "Contents"
 
-    with (contents / "Info.plist").open("rb") as metadata:
-        info = plistlib.load(metadata)
+    info = read_info_plist(contents / "Info.plist")
     main = contents / "MacOS" / info["CFBundleExecutable"]
     config = REPO / "desktop/src-tauri/tauri.macos-release.conf.json"
     minimum = json.loads(config.read_text(encoding="utf-8"))["bundle"]["macOS"]["minimumSystemVersion"]
@@ -163,7 +171,27 @@ def main(dmg):
         mount.rmdir()
 
 
+def self_test():
+    key = "NSMicrophoneUsageDescription"
+    with tempfile.TemporaryDirectory() as directory:
+        path = Path(directory) / "Info.plist"
+        for info in ({}, {key: ""}, {key: "  "}, {key: True}):
+            path.write_bytes(plistlib.dumps(info))
+            try:
+                read_info_plist(path)
+            except ValueError as error:
+                if key not in str(error):
+                    raise
+            else:
+                raise AssertionError(f"Accepted invalid microphone usage description: {info}")
+    read_info_plist(REPO / "desktop/src-tauri/Info.plist")
+    print("Verified Info.plist requires a non-empty NSMicrophoneUsageDescription")
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 2:
-        sys.exit("usage: check-macos-dmg.py PACKAGE.dmg")
-    main(Path(sys.argv[1]).resolve(strict=True))
+        sys.exit("usage: check-macos-dmg.py PACKAGE.dmg | --self-test")
+    if sys.argv[1] == "--self-test":
+        self_test()
+    else:
+        main(Path(sys.argv[1]).resolve(strict=True))

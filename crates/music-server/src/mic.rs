@@ -2,14 +2,17 @@
 //! sample, a sung melody or a take, and the recording becomes a library track every tool takes. The microphone is the
 //! person's: the routes refuse the agent.
 
-use std::sync::atomic::{AtomicU32, Ordering};
-use std::sync::mpsc::Sender;
+use std::sync::atomic::{AtomicU32, AtomicU64, Ordering};
+use std::sync::mpsc::{Receiver, RecvTimeoutError, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
+use std::time::Duration;
 
 struct RecState {
     stop_tx: Sender<()>,
+    finished_rx: Receiver<Result<(), String>>,
     path: std::path::PathBuf,
     since: std::time::Instant,
+    room: Arc<AtomicU64>,
 }
 
 /// Why the microphone did not record: a code the window words in the person's language, and the system's own words.
@@ -25,38 +28,101 @@ impl Refusal {
     }
 }
 
-/// Samples the recording still takes before its limit; past it the take keeps what it has and `full` says so.
-fn room_cell() -> &'static std::sync::atomic::AtomicU64 {
-    static R: OnceLock<std::sync::atomic::AtomicU64> = OnceLock::new();
-    R.get_or_init(|| std::sync::atomic::AtomicU64::new(u64::MAX))
+struct Capture {
+    writer: hound::WavWriter<std::io::BufWriter<std::fs::File>>,
+    room: Arc<AtomicU64>,
+    limit_tx: Option<Sender<()>>,
+    write_error: Option<hound::Error>,
+}
+
+impl Capture {
+    fn create(
+        path: &std::path::Path,
+        sample_rate: u32,
+        limit: Option<f64>,
+        room: Arc<AtomicU64>,
+        limit_tx: Sender<()>,
+    ) -> Result<Self, Refusal> {
+        let spec = hound::WavSpec {
+            channels: 1,
+            sample_rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        };
+        let writer = hound::WavWriter::create(path, spec)
+            .map_err(|error| Refusal::new("unavailable", format!("{}: {error}", path.display())))?;
+        let capacity = limit.map_or(u64::MAX, |seconds| (seconds.max(0.0) * f64::from(sample_rate)) as u64);
+        room.store(capacity, Ordering::Relaxed);
+        let limit_tx = if capacity == 0 {
+            let _ = limit_tx.send(());
+            None
+        } else {
+            Some(limit_tx)
+        };
+        Ok(Self { writer, room, limit_tx, write_error: None })
+    }
+
+    fn write_frames(&mut self, count: usize, samples: impl Iterator<Item = f32>) -> f32 {
+        let Some(limit_tx) = self.limit_tx.as_ref() else {
+            return 0.0;
+        };
+        let left = self.room.load(Ordering::Relaxed);
+        let fit = left.min(count as u64);
+        let mut peak = 0.0f32;
+        for sample in samples.take(fit as usize) {
+            peak = peak.max(sample.abs());
+            if let Err(error) = self.writer.write_sample(wav_sample(sample)) {
+                self.write_error = Some(error);
+                break;
+            }
+        }
+        if self.write_error.is_none() {
+            self.room.store(left - fit, Ordering::Relaxed);
+        }
+        if left == fit || self.write_error.is_some() {
+            let _ = limit_tx.send(());
+            self.limit_tx = None;
+        }
+        peak
+    }
+
+    fn finalize(self) -> Result<(), String> {
+        self.writer.finalize().map_err(|error| format!("Could not finalize the microphone WAV: {error}"))?;
+        if let Some(error) = self.write_error {
+            return Err(format!("Could not write the microphone WAV: {error}"));
+        }
+        Ok(())
+    }
+}
+
+fn wav_sample(sample: f32) -> i16 {
+    (sample.clamp(-1.0, 1.0) * i16::MAX as f32) as i16
+}
+
+fn finish_stream(
+    stream: impl Sized,
+    stop_rx: Receiver<()>,
+    capture: &Mutex<Option<Capture>>,
+) -> Result<(), String> {
+    let stopped = stop_rx.recv();
+    drop(stream);
+    let capture = capture.lock().map_err(|_| "the microphone WAV writer is poisoned".to_string())?
+        .take().ok_or_else(|| "the microphone WAV writer is missing".to_string())?;
+    peak_cell().store(0, Ordering::Relaxed);
+    capture.finalize()?;
+    stopped.map_err(|_| "the microphone stop signal disconnected".to_string())
 }
 
 /// The recording reached the length it was started with and takes no more sound.
 pub fn full() -> bool {
-    room_cell().load(Ordering::Relaxed) == 0
-}
-
-/// Takes `count` samples from the room left, answering how many of them fit.
-fn take_room(count: usize) -> usize {
-    let room = room_cell();
-    let mut left = room.load(Ordering::Relaxed);
-    loop {
-        let taken = left.min(count as u64);
-        match room.compare_exchange_weak(left, left - taken, Ordering::Relaxed, Ordering::Relaxed) {
-            Ok(_) => return taken as usize,
-            Err(now) => left = now,
-        }
-    }
+    recorder().lock().ok().is_some_and(|state| {
+        state.as_ref().is_some_and(|take| take.room.load(Ordering::Relaxed) == 0)
+    })
 }
 
 fn recorder() -> &'static Mutex<Option<RecState>> {
     static R: OnceLock<Mutex<Option<RecState>>> = OnceLock::new();
     R.get_or_init(|| Mutex::new(None))
-}
-
-fn rate_cell() -> &'static AtomicU32 {
-    static R: OnceLock<AtomicU32> = OnceLock::new();
-    R.get_or_init(|| AtomicU32::new(0))
 }
 
 fn peak_cell() -> &'static AtomicU32 {
@@ -95,7 +161,7 @@ pub fn input_devices() -> Vec<String> {
     names
 }
 
-/// How long the microphone has been recording, while it records.
+/// Time since the current take started, while it is recording or waiting to be saved or discarded.
 pub fn in_use() -> Option<std::time::Duration> {
     recorder().lock().ok()?.as_ref().map(|st| st.since.elapsed())
 }
@@ -110,40 +176,43 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
     if let Some(parent) = path.parent() {
         std::fs::create_dir_all(parent).map_err(|e| Refusal::new("unavailable", format!("{}: {e}", parent.display())))?;
     }
-    let room = move |rate: u32| limit.map_or(u64::MAX, |seconds| (seconds.max(0.0) * f64::from(rate)) as u64);
     let path_buf = path.to_path_buf();
     let thread_path = path_buf.clone();
     let (stop_tx, stop_rx) = std::sync::mpsc::channel::<()>();
+    let (finished_tx, finished_rx) = std::sync::mpsc::channel();
     let (ready_tx, ready_rx) = std::sync::mpsc::channel::<Result<(), Refusal>>();
+    let room = Arc::new(AtomicU64::new(u64::MAX));
+    let capture_room = Arc::clone(&room);
+    let limit_tx = stop_tx.clone();
     if let Ok(file) = std::env::var("YUE2_STUDIO_MIC_FILE") {
         // a file in the microphone's place, for tests on a machine without one
         let stereo = crate::audio_pcm::decode_stereo(std::path::Path::new(&file)).map_err(|e| Refusal::new("unavailable", format!("{file}: {e:#}")))?;
         let sr = stereo.rate;
         let samples: Vec<f32> = stereo.left.iter().zip(&stereo.right).map(|(l, r)| (l + r) / 2.0).collect();
-        let spec = hound::WavSpec { channels: 1, sample_rate: sr, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let mut writer = hound::WavWriter::create(&thread_path, spec).map_err(|e| Refusal::new("unavailable", format!("{}: {e}", thread_path.display())))?;
-        rate_cell().store(sr, Ordering::Relaxed);
-        room_cell().store(room(sr), Ordering::Relaxed);
+        let mut capture = Capture::create(&thread_path, sr, limit, capture_room, limit_tx)?;
         std::thread::spawn(move || {
             let step = (sr / 10).max(1) as usize;
             let silence = vec![0.0f32; step];
             let mut at = 0;
-            while stop_rx.try_recv().is_err() {
+            let stop_result = loop {
                 let chunk = if at < samples.len() { &samples[at..(at + step).min(samples.len())] } else { &silence[..] };
                 at += step;
-                let chunk = &chunk[..take_room(chunk.len())];
-                for &v in chunk {
-                    let _ = writer.write_sample((v.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
+                let peak = capture.write_frames(chunk.len(), chunk.iter().copied());
+                peak_cell().store(peak.min(1.0).to_bits(), Ordering::Relaxed);
+                match stop_rx.recv_timeout(Duration::from_millis(100)) {
+                    Ok(()) => break Ok(()),
+                    Err(RecvTimeoutError::Timeout) => (),
+                    Err(RecvTimeoutError::Disconnected) => break Err("the microphone stop signal disconnected".to_string()),
                 }
-                peak_cell().store(chunk.iter().fold(0f32, |m, v| m.max(v.abs())).min(1.0).to_bits(), Ordering::Relaxed);
-                std::thread::sleep(std::time::Duration::from_millis(100));
-            }
-            let _ = writer.finalize();
+            };
+            peak_cell().store(0, Ordering::Relaxed);
+            let _ = finished_tx.send(capture.finalize().and(stop_result));
         });
-        *guard = Some(RecState { stop_tx, path: path_buf, since: std::time::Instant::now() });
+        *guard = Some(RecState { stop_tx, finished_rx, path: path_buf, since: std::time::Instant::now(), room });
         return Ok(());
     }
 
+    let callback_stop = stop_tx.clone();
     std::thread::spawn(move || {
         use cpal::traits::{DeviceTrait, HostTrait, StreamTrait};
         let host = cpal::default_host();
@@ -168,31 +237,35 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
         let ch = (supported.channels() as usize).max(1);
         let sr = supported.sample_rate();
         let config: cpal::StreamConfig = supported.into();
-        let spec = hound::WavSpec { channels: 1, sample_rate: sr, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let writer = match hound::WavWriter::create(&thread_path, spec) {
-            Ok(w) => Arc::new(Mutex::new(Some(w))),
-            Err(e) => { let _ = ready_tx.send(Err(Refusal::new("unavailable", format!("{}: {e}", thread_path.display())))); return; }
+        let capture = match Capture::create(&thread_path, sr, limit, capture_room, limit_tx) {
+            Ok(capture) => Arc::new(Mutex::new(Some(capture))),
+            Err(error) => {
+                let _ = ready_tx.send(Err(error));
+                return;
+            }
         };
         let emit_every = (sr / 20).max(1) as usize;
-        rate_cell().store(sr, Ordering::Relaxed);
-        room_cell().store(room(sr), Ordering::Relaxed);
 
         macro_rules! cb {
+            ($ty:ty) => {
+                cb!($ty, cpal::Sample::to_sample::<f32>)
+            };
             ($ty:ty, $to_f:expr) => {{
-                let w = writer.clone();
+                let capture = Arc::clone(&capture);
+                let stop_tx = callback_stop.clone();
                 let mut peak = 0f32;
                 let mut frames = 0usize;
                 move |data: &[$ty], _: &cpal::InputCallbackInfo| {
-                    if let Ok(mut g) = w.lock() {
-                        if let Some(wr) = g.as_mut() {
-                            let fit = take_room(data.len() / ch);
-                            for frame in data.chunks(ch).take(fit) {
-                                let mono = frame.iter().map(|&s| $to_f(s)).sum::<f32>() / ch as f32;
-                                peak = peak.max(mono.abs());
-                                let _ = wr.write_sample((mono.clamp(-1.0, 1.0) * i16::MAX as f32) as i16);
-                            }
-                        }
-                    }
+                    let Ok(mut state) = capture.lock() else {
+                        let _ = stop_tx.send(());
+                        return;
+                    };
+                    let Some(capture) = state.as_mut() else {
+                        return;
+                    };
+                    let mono = data.chunks_exact(ch)
+                        .map(|frame| frame.iter().map(|&sample| $to_f(sample)).sum::<f32>() / ch as f32);
+                    peak = peak.max(capture.write_frames(data.len() / ch, mono));
                     frames += data.len() / ch;
                     if frames >= emit_every {
                         peak_cell().store(peak.min(1.0).to_bits(), Ordering::Relaxed);
@@ -204,8 +277,12 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
         }
         let err_fn = |e| eprintln!("[ERROR] microphone stream: {e}");
         let built = match fmt {
-            cpal::SampleFormat::F32 => device.build_input_stream(config, cb!(f32, |s: f32| s), err_fn, None),
+            cpal::SampleFormat::F32 => device.build_input_stream(config, cb!(f32), err_fn, None),
+            cpal::SampleFormat::F64 => device.build_input_stream(config, cb!(f64), err_fn, None),
             cpal::SampleFormat::I16 => device.build_input_stream(config, cb!(i16, |s: i16| s as f32 / i16::MAX as f32), err_fn, None),
+            cpal::SampleFormat::I24 => device.build_input_stream(config, cb!(cpal::I24), err_fn, None),
+            cpal::SampleFormat::I32 => device.build_input_stream(config, cb!(i32), err_fn, None),
+            cpal::SampleFormat::U8 => device.build_input_stream(config, cb!(u8), err_fn, None),
             cpal::SampleFormat::U16 => device.build_input_stream(config, cb!(u16, |s: u16| (s as f32 - 32768.0) / 32768.0), err_fn, None),
             other => { let _ = ready_tx.send(Err(Refusal::new("unavailable", format!("The microphone's sample format {other:?} is not supported.")))); return; }
         };
@@ -218,15 +295,14 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
             return;
         }
         let _ = ready_tx.send(Ok(()));
-        let _ = stop_rx.recv();
-        drop(stream);
-        if let Some(w) = writer.lock().ok().and_then(|mut g| g.take()) {
-            let _ = w.finalize();
-        }
+        let _ = finished_tx.send(finish_stream(stream, stop_rx, &capture));
     });
 
     match ready_rx.recv().map_err(|e| Refusal::new("unavailable", e.to_string()))? {
-        Ok(()) => { *guard = Some(RecState { stop_tx, path: path_buf, since: std::time::Instant::now() }); Ok(()) }
+        Ok(()) => {
+            *guard = Some(RecState { stop_tx, finished_rx, path: path_buf, since: std::time::Instant::now(), room });
+            Ok(())
+        }
         Err(e) => Err(e),
     }
 }
@@ -234,12 +310,17 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
 /// Stops recording: the finished WAV.
 pub fn stop() -> Result<std::path::PathBuf, String> {
     let mut guard = recorder().lock().map_err(|_| "the recorder is poisoned".to_string())?;
-    let st = guard.take().ok_or_else(|| "The microphone is not recording.".to_string())?;
+    let st = guard.as_ref().ok_or_else(|| "The microphone is not recording.".to_string())?;
+    // The worker may already have closed this channel after reaching the limit.
     let _ = st.stop_tx.send(());
-    std::thread::sleep(std::time::Duration::from_millis(200));
-    peak_cell().store(0, Ordering::Relaxed);
-    room_cell().store(u64::MAX, Ordering::Relaxed);
-    Ok(st.path)
+    let result = match st.finished_rx.recv_timeout(Duration::from_secs(10)) {
+        Ok(result) => result,
+        Err(RecvTimeoutError::Disconnected) => Err("The microphone recorder exited without finalizing the WAV.".to_string()),
+        Err(RecvTimeoutError::Timeout) => return Err("Timed out waiting for the microphone WAV to finalize.".to_string()),
+    };
+    let path = result.map(|()| st.path.clone());
+    *guard = None;
+    path
 }
 
 /// Below −60 dBFS over the whole take: a microphone the system keeps closed or a muted one writes zeros, not an error.
@@ -255,4 +336,116 @@ pub fn measure(path: &std::path::Path) -> Result<(f32, f64), String> {
         count += 1;
     }
     Ok((peak, count as f64 / (f64::from(spec.sample_rate) * f64::from(spec.channels.max(1)))))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn stop_waits_for_the_wav_header_and_reports_finalize_errors() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("take.wav");
+        for channels in [1, 2] {
+            let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+            let (finished_tx, finished_rx) = std::sync::mpsc::channel();
+            let (finalizing_tx, finalizing_rx) = std::sync::mpsc::channel();
+            let (resume_tx, resume_rx) = std::sync::mpsc::channel();
+            let room = Arc::new(AtomicU64::new(u64::MAX));
+            let spec = hound::WavSpec {
+                channels,
+                sample_rate: 8_000,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            };
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            writer.write_sample(16_000i16).unwrap();
+            let capture = Capture { writer, room: Arc::clone(&room), limit_tx: None, write_error: None };
+            *recorder().lock().unwrap() = Some(RecState {
+                stop_tx,
+                finished_rx,
+                path: path.clone(),
+                since: std::time::Instant::now(),
+                room,
+            });
+
+            let finalizer = std::thread::spawn(move || {
+                stop_rx.recv().unwrap();
+                finalizing_tx.send(()).unwrap();
+                resume_rx.recv().unwrap();
+                finished_tx.send(capture.finalize()).unwrap();
+            });
+            let (result_tx, result_rx) = std::sync::mpsc::channel();
+            let stopper = std::thread::spawn(move || result_tx.send(stop()).unwrap());
+
+            finalizing_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let early_result = result_rx.recv_timeout(Duration::from_millis(350));
+            resume_tx.send(()).unwrap();
+            assert!(matches!(early_result, Err(RecvTimeoutError::Timeout)));
+            let result = result_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            stopper.join().unwrap();
+            finalizer.join().unwrap();
+
+            if channels == 1 {
+                let mut reader = hound::WavReader::open(result.unwrap()).unwrap();
+                assert_eq!(reader.duration(), 1);
+                assert_eq!(reader.samples::<i16>().next().unwrap().unwrap(), 16_000);
+            } else {
+                assert_eq!(
+                    result.unwrap_err(),
+                    format!("Could not finalize the microphone WAV: {}", hound::Error::UnfinishedSample),
+                );
+            }
+        }
+    }
+
+    #[test]
+    fn limit_releases_input_and_leaves_a_finalized_take() {
+        struct FakeInput(Sender<()>);
+
+        impl Drop for FakeInput {
+            fn drop(&mut self) {
+                self.0.send(()).unwrap();
+            }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("take.wav");
+        let (stop_tx, stop_rx) = std::sync::mpsc::channel();
+        let (closed_tx, closed_rx) = std::sync::mpsc::channel();
+        let room = Arc::new(AtomicU64::new(u64::MAX));
+        let capture = Capture::create(&path, 8_000, Some(0.0005), Arc::clone(&room), stop_tx).unwrap();
+        let capture = Arc::new(Mutex::new(Some(capture)));
+        let worker_capture = Arc::clone(&capture);
+        let worker = std::thread::spawn(move || finish_stream(FakeInput(closed_tx), stop_rx, &worker_capture));
+
+        {
+            let mut state = capture.lock().unwrap();
+            let capture = state.as_mut().unwrap();
+            capture.write_frames(2, [0.5, -0.5].into_iter());
+            assert_eq!(room.load(Ordering::Relaxed), 2);
+            assert!(matches!(closed_rx.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)));
+            capture.write_frames(3, [0.25, -0.25, 1.0].into_iter());
+        }
+        closed_rx.recv_timeout(Duration::from_secs(2)).unwrap();
+        worker.join().unwrap().unwrap();
+        assert_eq!(room.load(Ordering::Relaxed), 0);
+        let mut reader = hound::WavReader::open(path).unwrap();
+        let samples = reader.samples::<i16>().collect::<Result<Vec<_>, _>>().unwrap();
+        assert_eq!(samples, [16_383, -16_383, 8_191, -8_191]);
+    }
+
+    #[test]
+    fn wide_integer_input_converts_to_mono_wav_range() {
+        use cpal::Sample;
+
+        let i24 = [
+            cpal::I24::new(-8_388_608).unwrap(),
+            cpal::I24::EQUILIBRIUM,
+            cpal::I24::new(8_388_607).unwrap(),
+        ];
+        let i32 = [i32::MIN, 0, i32::MAX];
+        assert_eq!(i24.map(|sample| wav_sample(sample.to_sample::<f32>())), [-32_767, 0, 32_766]);
+        assert_eq!(i32.map(|sample| wav_sample(sample.to_sample::<f32>())), [-32_767, 0, 32_767]);
+    }
 }
