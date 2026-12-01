@@ -382,6 +382,42 @@ mod tests {
         all
     }
 
+    fn dictionary_without_comments(source: &str) -> String {
+        let tokens = regex::Regex::new(
+            r#"'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`|(?P<comment>//[^\n]*|/\*(?s:.*?)\*/)"#,
+        )
+        .expect("valid dictionary token pattern");
+        let source = source.replace("\r\n", "\n");
+        tokens
+            .replace_all(&source, |captures: &regex::Captures<'_>| {
+                let token = &captures[0];
+                if captures.name("comment").is_some() {
+                    token.chars().map(|character| if character == '\n' { '\n' } else { ' ' }).collect()
+                } else {
+                    token.to_owned()
+                }
+            })
+            .into_owned()
+    }
+
+    fn registered_translation_tables(dictionary: &str) -> Vec<&str> {
+        let (_, registry) = dictionary
+            .split_once("\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {")
+            .expect("missing BY_LANGUAGE translation registry");
+        let (entries, _) = registry.split_once("};").expect("missing BY_LANGUAGE closing delimiter");
+        entries
+            .trim()
+            .trim_end_matches(',')
+            .split(',')
+            .map(|entry| {
+                let (_, table) = entry.split_once(':').expect("expected a locale-to-table entry in BY_LANGUAGE");
+                let table = table.trim();
+                assert!(!table.is_empty(), "missing table name in BY_LANGUAGE entry: {entry}");
+                table
+            })
+            .collect()
+    }
+
     fn translation_table_body<'a>(dictionary: &'a str, locale: &str) -> &'a str {
         let header = format!("\nconst {locale}: ErrorTexts = {{");
         let (_, table) = dictionary
@@ -420,12 +456,29 @@ mod tests {
         translation_table_body(dictionary, "EN");
     }
 
+    #[test]
+    fn translation_table_boundaries_ignore_block_comment_examples() {
+        let source = "\nconst EN: ErrorTexts = {\n/* Example:\nconst XX = {\n};\n  lost: 'example',\n*/\n  lost: 'Lost // /* still text */',\n};";
+        let dictionary = dictionary_without_comments(source);
+        let body = translation_table_body(&dictionary, "EN");
+        assert_eq!(body.matches("\n  lost:").count(), 1);
+        assert!(body.contains("'Lost // /* still text */'"));
+    }
+
+    #[test]
+    fn translation_table_list_includes_a_newly_registered_locale() {
+        let dictionary = "\nconst BY_LANGUAGE: Record<Language, ErrorTexts> = {\n  en: EN,\n  de: DE,\n};";
+        assert_eq!(registered_translation_tables(dictionary), vec!["EN", "DE"]);
+    }
+
     /// Each code is translated into every language of the window: a code without a translation fails here.
     #[test]
     fn every_code_has_a_translation_in_every_language() {
-        let dictionary = include_str!("../../../app/i18n/songErrors.ts").replace("\r\n", "\n");
-        let tables = ["EN", "RU", "ZH", "JA", "KO", "PT"]
-            .map(|locale| (locale, translation_table_body(&dictionary, locale)));
+        let dictionary = dictionary_without_comments(include_str!("../../../app/i18n/songErrors.ts"));
+        let tables: Vec<_> = registered_translation_tables(&dictionary)
+            .into_iter()
+            .map(|locale| (locale, translation_table_body(&dictionary, locale)))
+            .collect();
         let mut missing = Vec::new();
         for error in one_of_each() {
             let Some(code) = error.code() else { continue };
