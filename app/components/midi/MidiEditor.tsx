@@ -23,7 +23,8 @@ export type MidiEditorSource =
   | { kind: 'track'; songId: string; title: string }
   | { kind: 'score'; abc: string; title: string; chords: boolean; style?: string; lyrics?: string; cot?: string; onApply: (abc: string, lyrics: string | null) => void };
 
-type EditorStatus = { text: string } | { error: keyof typeof ruFixEditorStrings.en; detail: string };
+type EditorFailure = keyof typeof ruFixEditorStrings.en;
+type EditorStatus = { text: string } | { error: EditorFailure; detail: string };
 
 const theme = (): 'dark' | 'light' => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
 
@@ -124,18 +125,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     return link.current;
   };
 
-  /** Keeps the song: on its track, or as a new track; the track it is kept on. */
-  const keep = async (): Promise<Song> => {
-    if (source.kind === 'track') {
-      const { data } = await editor().midi();
-      await keepTrackMidi(source.songId, data);
-      editor().saved();
-      window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: source.songId } }));
-      setStatus({ text: say('midiEdSavedTrack', { title: source.title }) });
-      const response = await fetch(`/v1/library/songs/${encodeURIComponent(source.songId)}`);
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      return mapNativeLibrarySong(await response.json());
-    }
+  const keepNew = async (): Promise<Song> => {
     const { data, name: songName } = await editor().midi();
     setStatus({ text: say('midiEdRendering') });
     const wav = await editor().wav();
@@ -173,12 +163,28 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     setBusy(what);
     setStatus(null);
     setApplyError(null);
+    let failure: EditorFailure = 'midiEdSaveFailed';
     try {
       if (what === 'apply') {
         await apply(confirmed);
         return;
       }
-      const song = what === 'cover' && source.kind === 'new' && made && !dirty ? made : await keep();
+      let song: Song;
+      if (source.kind === 'track') {
+        const { data } = await editor().midi();
+        await keepTrackMidi(source.songId, data);
+        editor().saved();
+        window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: source.songId } }));
+        setStatus({ text: say('midiEdSavedTrack', { title: source.title }) });
+        if (what === 'save') return;
+
+        failure = 'midiEdCoverTrackOpenFailed';
+        const response = await fetch(`/v1/library/songs/${encodeURIComponent(source.songId)}`);
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        song = mapNativeLibrarySong(await response.json());
+      } else {
+        song = what === 'cover' && source.kind === 'new' && made && !dirty ? made : await keepNew();
+      }
       if (what === 'cover') {
         window.dispatchEvent(new CustomEvent('yue:cover-midi', { detail: { song } }));
         onClose();
@@ -186,7 +192,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     } catch (problem) {
       const detail = problem instanceof Error ? problem.message : String(problem);
       if (what === 'apply') setApplyError({ ok: false, code: 'apply_failed', detail });
-      else setStatus({ error: 'midiEdSaveFailed', detail });
+      else setStatus({ error: failure, detail });
     } finally {
       setBusy(null);
     }
