@@ -293,7 +293,7 @@ fn error_code(text: &str) -> &'static str {
 enum Preparation {
     Missing(Option<u64>, &'static str, String),
     Lazy,
-    YuE2,
+    YuE2(EngineDevicePlan),
     Ace(ace::Launch),
     MiniMax(String),
 }
@@ -312,8 +312,8 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
                     "Install the selected YuE2 model set.".into(),
                 );
             }
-            let options = state.engine_options.read().await.clone();
-            if options.backend == music_engine::yue_server::ComputeBackend::Hip {
+            let plan = engine_device_plan(state).await.map_err(anyhow::Error::msg)?;
+            if plan.options.backend == music_engine::yue_server::ComputeBackend::Hip {
                 let status = state.engine_hip.status().await;
                 if let Some(reason) = status.reason {
                     anyhow::bail!("{reason}");
@@ -325,30 +325,21 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
                         "Install the YuE2 HIP component in Engine Settings.".into(),
                     );
                 }
-                return Ok(Preparation::YuE2);
+                return Ok(Preparation::YuE2(plan));
             }
-            let chain = options.device_chain(&state.failed_devices.read().await);
-            if let Some(backend) = chain.first().copied() {
-                let cuda = EngineOptions { backend, ..options }.cuda_build();
+            return Ok(check_yue2_cuda_runtime(plan, |cuda| {
                 let assets = state.engine_runtime.missing(cuda);
-                if !assets.is_empty() {
-                    return missing(
-                        Some(
-                            assets
-                                .iter()
-                                .map(|asset| {
-                                    asset.bytes.saturating_sub(
-                                        state.engine_runtime.downloader().partial_bytes(asset),
-                                    )
-                                })
-                                .sum(),
-                        ),
-                        "yue2_runtime_missing",
-                        "Install the missing YuE2 runtime libraries.".into(),
-                    );
-                }
-            }
-            return Ok(Preparation::YuE2);
+                (!assets.is_empty()).then(|| {
+                    assets
+                        .iter()
+                        .map(|asset| {
+                            asset.bytes.saturating_sub(
+                                state.engine_runtime.downloader().partial_bytes(asset),
+                            )
+                        })
+                        .sum()
+                })
+            }));
         }
         MusicSource::OpenRouter { model } => {
             anyhow::ensure!(
@@ -416,6 +407,20 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
     Ok(Preparation::Lazy)
 }
 
+fn check_yue2_cuda_runtime(
+    plan: EngineDevicePlan,
+    missing_bytes: impl FnOnce(Option<hardware::CudaBuild>) -> Option<u64>,
+) -> Preparation {
+    match missing_bytes(plan.runtime_cuda()) {
+        Some(bytes) => Preparation::Missing(
+            Some(bytes),
+            "yue2_runtime_missing",
+            "Install the missing YuE2 runtime libraries.".into(),
+        ),
+        None => Preparation::YuE2(plan),
+    }
+}
+
 fn check_catalogue<'a>(catalogue: &'a Value, model: &str) -> anyhow::Result<&'a Value> {
     catalogue
         .as_array()
@@ -447,7 +452,7 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
     };
     match preparation {
         Preparation::Lazy => Ok(true),
-        Preparation::YuE2 => {
+        Preparation::YuE2(plan) => {
             anyhow::ensure!(!engine_is_paused(state), ENGINE_PAUSED_MESSAGE);
             let selected = state
                 .engine
@@ -474,7 +479,7 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
                 }
                 state.minimax.stop().await;
             }
-            start_engine_again_with(state, Some(&stage))
+            start_engine_again_with_runtime(state, plan, Some(&stage), false)
                 .await
                 .map(|()| true)
                 .map_err(anyhow::Error::msg)
@@ -519,6 +524,50 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
 
 #[cfg(test)]
 mod tests {
+    use super::*;
+
+    #[test]
+    fn music_pair_checks_cuda_libraries_for_the_launch_gpu() {
+        use hardware::CudaBuild::{Cuda12, Cuda13};
+        use hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::Cuda;
+
+        let ampere = "GPU-00000000-0000-0000-0000-000000000001";
+        let pascal = "GPU-00000000-0000-0000-0000-000000000002";
+        let options = EngineOptions {
+            backend: Cuda,
+            gpu: Some(GpuChoice::Uuid(pascal.into())),
+            resolved_cuda_gpu: Some(
+                CudaLaunchGpu::resolve(None, |_, _| Ok(format!("{ampere}, 8.6, 581.29, 24576")))
+                    .unwrap(),
+            ),
+            ..Default::default()
+        };
+        assert_eq!(options.cuda_build(), Some(Cuda13));
+        let options = options
+            .resolve_cuda_launch_gpu(None, |selected, _| {
+                assert_eq!(selected, Some(pascal));
+                Ok(format!("{pascal}, 6.1, 581.29, 8192"))
+            })
+            .unwrap();
+        let plan = EngineDevicePlan {
+            chain: options.device_chain(&[]),
+            options,
+        };
+
+        assert!(matches!(
+            check_yue2_cuda_runtime(plan.clone(), |cuda| {
+                assert_eq!(cuda, Some(Cuda12));
+                None
+            }),
+            Preparation::YuE2(ready_plan) if ready_plan == plan
+        ));
+        assert!(matches!(
+            check_yue2_cuda_runtime(plan, |cuda| (cuda == Some(Cuda12)).then_some(512)),
+            Preparation::Missing(Some(512), "yue2_runtime_missing", _)
+        ));
+    }
+
     /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.
     const CODES: [&str; 21] = [
         "engine_no_answer", "cuda_backend_missing", "runtime_libraries_failed", "device_missing", "cuda_unsupported",
