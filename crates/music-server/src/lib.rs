@@ -1154,8 +1154,8 @@ impl EngineOptions {
         };
         let valid = match self.backend {
             ComputeBackend::Cuda | ComputeBackend::Auto => hardware::valid_gpu_uuid(identity),
-            ComputeBackend::Vulkan => VulkanIdentity::parse(identity).is_some(),
-            _ => false,
+            ComputeBackend::Vulkan | ComputeBackend::Cpu => VulkanIdentity::parse(identity).is_some(),
+            ComputeBackend::Hip => false,
         };
         if valid {
             Ok(())
@@ -6846,7 +6846,7 @@ async fn update_engine_options(
     // restart that fails; the path is stored the way it will be read.
     request.engine_bin = validated_engine_bin(request.engine_bin.clone()).map_err(|reason| api_error(StatusCode::BAD_REQUEST, reason))?;
     if let Some(GpuChoice::Uuid(identity)) = &mut request.gpu {
-        if request.backend == ComputeBackend::Vulkan {
+        if request.backend == ComputeBackend::Vulkan || identity.starts_with("vulkan:") {
             *identity = VulkanIdentity::parse(identity).expect("Vulkan identity was validated").canonical();
         }
     }
@@ -7310,6 +7310,33 @@ struct EngineGpuCache {
     cuda_inventory: Result<hardware::Cards, String>,
     vulkan_inventory: Result<Vec<VulkanGpu>, String>,
     resolved: Result<EngineOptions, String>,
+    tools: Result<EngineOptions, String>,
+}
+
+impl EngineGpuCache {
+    fn resolve(
+        backend: music_engine::yue_server::ComputeBackend,
+        gpu: Option<hardware::GpuChoice>,
+        cuda_inventory: Result<hardware::Cards, String>,
+        vulkan_inventory: Result<Vec<VulkanGpu>, String>,
+        query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
+    ) -> Self {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Vulkan};
+
+        let tool_backend = match (backend, &gpu) {
+            (Cpu, Some(hardware::GpuChoice::Uuid(identity))) if identity.starts_with("vulkan:") => Vulkan,
+            (Cpu, _) => Auto,
+            _ => backend,
+        };
+        let tools = resolve_engine_device(tool_backend, gpu.clone(), &cuda_inventory, &vulkan_inventory, query);
+        let resolved = if backend == Cpu {
+            let music = EngineOptions { backend, gpu, ..Default::default() };
+            music.validate_gpu().map(|()| music)
+        } else {
+            tools.clone()
+        };
+        Self { cuda_inventory, vulkan_inventory, resolved, tools }
+    }
 }
 
 static ENGINE_GPU_CACHE: std::sync::RwLock<Option<EngineGpuCache>> = std::sync::RwLock::new(None);
@@ -7319,6 +7346,11 @@ fn cached_engine_gpu() -> Result<EngineOptions, String> {
         .ok_or("GPU plan has not been initialized")?.resolved.clone()
 }
 
+fn cached_tool_gpu() -> Result<EngineOptions, String> {
+    ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned").as_ref()
+        .ok_or("GPU plan has not been initialized")?.tools.clone()
+}
+
 async fn build_engine_gpu_cache(options: &EngineOptions) -> Result<EngineGpuCache, String> {
     let (backend, gpu) = (options.backend, options.gpu.clone());
     tokio::task::spawn_blocking(move || {
@@ -7326,8 +7358,7 @@ async fn build_engine_gpu_cache(options: &EngineOptions) -> Result<EngineGpuCach
         let mask = INHERITED_MASK.get_or_init(|| env::var_os("CUDA_VISIBLE_DEVICES"));
         let cuda_inventory = visible_cuda_cards(hardware::ask_nvidia_smi_for_cards(), mask.as_deref(), cuda_driver_visible_uuids);
         let vulkan_inventory = vulkan_gpu_inventory();
-        let resolved = resolve_engine_device(backend, gpu, &cuda_inventory, &vulkan_inventory, query_nvidia_gpu);
-        EngineGpuCache { cuda_inventory, vulkan_inventory, resolved }
+        EngineGpuCache::resolve(backend, gpu, cuda_inventory, vulkan_inventory, query_nvidia_gpu)
     }).await.map_err(|error| format!("could not compute the GPU plan: {error}"))
 }
 
@@ -7419,12 +7450,13 @@ fn resolve_engine_device(
             Some(identity) => find_vulkan_gpu(inventory, identity)?,
             None => inventory.iter().find(|card| card.index == 0).ok_or("Vulkan0 is not in the Vulkan inventory")?,
         }.clone());
-    } else if let Ok(cards) = vulkan_inventory {
-        if let Some(cuda) = &plan.resolved_cuda_gpu {
-            plan.resolved_vulkan_gpu = find_vulkan_gpu(cards, &cuda.uuid).ok().cloned();
-        } else if backend == Auto {
-            plan.resolved_vulkan_gpu = cards.iter().find(|card| card.index == 0).cloned();
-        }
+    } else if let Some(cuda) = &plan.resolved_cuda_gpu {
+        plan.resolved_vulkan_gpu = vulkan_inventory.as_ref().ok().and_then(|cards| find_vulkan_gpu(cards, &cuda.uuid).ok()).cloned();
+    } else if backend == Auto && !cfg!(target_os = "macos") {
+        plan.resolved_vulkan_gpu = match chosen {
+            Some(identity) => Some(find_vulkan_gpu(vulkan_inventory.as_ref().map_err(Clone::clone)?, identity)?.clone()),
+            None => vulkan_inventory.as_ref().ok().and_then(|cards| cards.iter().find(|card| card.index == 0)).cloned(),
+        };
     }
     Ok(plan)
 }
@@ -16804,6 +16836,12 @@ mod tests {
         let auto = resolve_engine_device(Auto, None, &cards, &vulkan, probe).unwrap();
         assert_eq!(auto.uses_vulkan(), !cfg!(target_os = "macos"));
         assert_eq!(auto.device_chain(&[])[0], if cfg!(windows) { Vulkan } else { Auto });
+        let chosen = Some(hardware::GpuChoice::Uuid(card.uuid.clone()));
+        assert!(resolve_engine_device(Auto, chosen.clone(), &cards, &vulkan, probe).is_err());
+        let same_card = test_vulkan_gpu(1, &card.uuid, 0x10de, "NVIDIA", 8);
+        let vulkan_with_choice = Ok(vec![vulkan.as_ref().unwrap()[0].clone(), same_card]);
+        let auto = resolve_engine_device(Auto, chosen, &cards, &vulkan_with_choice, probe).unwrap();
+        assert_eq!(auto.resolved_vulkan_gpu.unwrap().index, 1);
         let error = resolve_engine_device(Cuda, None, &cards, &vulkan, probe).unwrap_err();
         assert!(error.contains("compute_cap") && error.contains("Update the NVIDIA driver or choose Vulkan"));
     }
@@ -16824,8 +16862,7 @@ mod tests {
         let old_choice = Some(hardware::GpuChoice::Uuid(first.uuid.clone()));
         let running = resolve_engine_device(Cuda, old_choice, &cards, &vulkan, probe).unwrap().to_engine(None);
         let next_choice = Some(hardware::GpuChoice::Uuid(second.uuid.clone()));
-        let resolved = resolve_engine_device(Cuda, next_choice.clone(), &cards, &vulkan, probe);
-        let cache = EngineGpuCache { cuda_inventory: cards, vulkan_inventory: vulkan, resolved };
+        let cache = EngineGpuCache::resolve(Cuda, next_choice.clone(), cards, vulkan, probe);
         for _ in 0..2 {
             let status = system_gpu_status(&cache, next_choice.as_ref(), Some(&running));
             assert_eq!(status["chosen_uuid"], second.uuid);

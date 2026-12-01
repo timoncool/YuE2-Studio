@@ -27,13 +27,17 @@ const READY_WITHIN: Duration = Duration::from_secs(60);
 const LAUNCH_HISTORY: usize = 4;
 
 pub fn build_for(choice: &str) -> Result<Build> {
+    build_for_with_plan(choice, crate::cached_tool_gpu)
+}
+
+fn build_for_with_plan(choice: &str, plan: impl FnOnce() -> Result<crate::EngineOptions, String>) -> Result<Build> {
     if let Some(mac) = Build::for_this_mac() {
         return Ok(mac);
     }
     if choice == "cpu" {
         return Ok(Build::Cpu);
     }
-    let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+    let plan = plan().map_err(anyhow::Error::msg)?;
     let card = match plan.cuda_build() {
         Some(crate::hardware::CudaBuild::Cuda13) => Some(Build::Cuda13),
         Some(crate::hardware::CudaBuild::Cuda12) => Some(Build::Cuda12),
@@ -386,7 +390,7 @@ impl Acpp {
     /// CUDA libraries are missing or `id` is not on disk.
     fn server(&self, build: Build, id: &str, running: Option<Arc<Server>>) -> Result<Arc<Server>> {
         let mut config = self.config(build, self.models_on_disk())?;
-        let cuda_uuid = configure_acpp_gpu(build, &mut config)?;
+        let cuda_uuid = configure_acpp_gpu(build, &mut config, crate::cached_tool_gpu)?;
         if !config.models.iter().any(|entry| entry.id == id) {
             bail!("{id} is not on disk; download it in Settings - Models");
         }
@@ -506,7 +510,7 @@ impl Acpp {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
         let id = model.id.clone();
         let mut config = self.config(build, vec![model])?;
-        let cuda_uuid = configure_acpp_gpu(build, &mut config)?;
+        let cuda_uuid = configure_acpp_gpu(build, &mut config, crate::cached_engine_gpu)?;
         config.data_dir.push("music");
         self.check_runtime(build, &config)?;
         if music.as_ref().is_none_or(|(server, _, _)| !matches_launch(&config, server.config()) || !server.alive()) {
@@ -671,17 +675,19 @@ fn matches_launch(config: &ServerConfig, launch: &ServerConfig) -> bool {
     &launch == config
 }
 
-fn configure_acpp_gpu(build: Build, config: &mut ServerConfig) -> Result<Option<String>> {
+fn configure_acpp_gpu(
+    build: Build, config: &mut ServerConfig, plan: impl FnOnce() -> Result<crate::EngineOptions, String>,
+) -> Result<Option<String>> {
     match build {
         Build::Cuda12 | Build::Cuda13 => {
-            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            let plan = plan().map_err(anyhow::Error::msg)?;
             let card = plan.require_cuda()?;
             let expected = if build == Build::Cuda13 { crate::hardware::CudaBuild::Cuda13 } else { crate::hardware::CudaBuild::Cuda12 };
             anyhow::ensure!(card.build == Some(expected), "The GPU changed before audio.cpp could start; retry with the new CUDA build.");
             Ok(Some(card.uuid.clone()))
         }
         Build::Vulkan => {
-            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            let plan = plan().map_err(anyhow::Error::msg)?;
             config.device = plan.resolved_vulkan_gpu.context("The GPU plan has no Vulkan device for audio.cpp")?.index;
             Ok(None)
         }
@@ -1212,6 +1218,89 @@ mod tests {
             assert_eq!(build_for("cpu").unwrap(), Build::Cpu);
             assert!(!on_card(Build::Cpu));
         }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn acpp_gpu_uses_the_saved_cuda_card_with_cpu_or_cuda_music() {
+        use crate::hardware::{GpuChoice, NvidiaCard};
+        use music_engine::yue_server::ComputeBackend::{Cpu, Cuda};
+
+        let cards = [0, 1].map(|index| NvidiaCard {
+            index,
+            uuid: format!("GPU-00000000-0000-0000-0000-{index:012}"),
+            name: format!("NVIDIA card {index}"),
+            memory_gb: 8.0,
+        });
+        let target = &cards[1].uuid;
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        for backend in [Cpu, Cuda] {
+            for (compute, expected) in [("6.1", Build::Cuda12), ("8.9", Build::Cuda13)] {
+                let cache = crate::EngineGpuCache::resolve(
+                    backend, Some(GpuChoice::Uuid(target.clone())), Ok(cards.to_vec()), Ok(Vec::new()),
+                    |identity, _| {
+                        assert_eq!(identity, Some(target.as_str()));
+                        Ok(format!("{target}, {compute}, 590.29, 8192, 6144"))
+                    },
+                );
+                let music = cache.resolved.unwrap();
+                assert_eq!(music.backend, backend);
+                assert_eq!(music.resolved_cuda_gpu.is_some(), backend == Cuda);
+                assert!(music.resolved_vulkan_gpu.is_none());
+                let tool_plan = || cache.tools.clone();
+                for choice in ["gpu", "auto"] {
+                    assert_eq!(build_for_with_plan(choice, tool_plan).unwrap(), expected);
+                }
+                assert_eq!(tool_plan().unwrap().require_cuda().unwrap().free_mib, Some(6144));
+                let mut config = acpp.config(expected, Vec::new()).unwrap();
+                assert_eq!(configure_acpp_gpu(expected, &mut config, tool_plan).unwrap().as_deref(), Some(target.as_str()));
+            }
+        }
+
+        let cache = crate::EngineGpuCache::resolve(
+            Cpu, Some(GpuChoice::Uuid(target.clone())), Ok(vec![cards[0].clone()]), Ok(Vec::new()),
+            |_, _| panic!("a card outside the visible inventory must not be probed"),
+        );
+        assert_eq!(cache.resolved.unwrap().backend, Cpu);
+        for choice in ["gpu", "auto"] {
+            assert!(build_for_with_plan(choice, || cache.tools.clone()).unwrap_err().to_string().contains("outside CUDA_VISIBLE_DEVICES"));
+        }
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn acpp_gpu_uses_vulkan_with_cpu_music_and_errors_without_a_card() {
+        use crate::hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::Cpu;
+
+        let cards = [0, 1].map(|index| crate::VulkanGpu {
+            index,
+            identity: format!("vulkan:1002:Radeon {index}"),
+            vendor: 0x1002,
+            name: format!("Radeon {index}"),
+            memory_bytes: 8 << 30,
+            free_memory_bytes: Some(6 << 30),
+        });
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Acpp::new(root.path());
+        let no_cuda = |_: Option<&str>, _: &str| panic!("no NVIDIA card to probe");
+        for (gpu, expected_index) in [(None, 0), (Some(GpuChoice::Uuid(cards[1].identity.clone())), 1)] {
+            let cache = crate::EngineGpuCache::resolve(Cpu, gpu, Ok(Vec::new()), Ok(cards.to_vec()), no_cuda);
+            assert!(cache.resolved.unwrap().resolved_vulkan_gpu.is_none());
+            let tool_plan = || cache.tools.clone();
+            for choice in ["gpu", "auto"] {
+                assert_eq!(build_for_with_plan(choice, tool_plan).unwrap(), Build::Vulkan);
+            }
+            let mut config = acpp.config(Build::Vulkan, Vec::new()).unwrap();
+            assert_eq!(configure_acpp_gpu(Build::Vulkan, &mut config, tool_plan).unwrap(), None);
+            assert_eq!(config.device, expected_index);
+        }
+
+        let cache = crate::EngineGpuCache::resolve(Cpu, None, Ok(Vec::new()), Ok(Vec::new()), no_cuda);
+        let tool_plan = || cache.tools.clone();
+        assert_eq!(build_for_with_plan("auto", tool_plan).unwrap(), Build::Cpu);
+        assert!(build_for_with_plan("gpu", tool_plan).unwrap_err().to_string().contains("GPU runtime is unavailable"));
     }
 
     #[test]
