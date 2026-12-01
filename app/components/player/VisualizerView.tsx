@@ -90,7 +90,7 @@ const WEBGL_FAILURE_HEADLINES = {
   program: 'vizProgramFailed',
 } as const;
 
-type VisualizerProblem = { stage: VisualizerWebGLError['stage'] | null; detail: string };
+type VisualizerProblem = { id: number; stage: VisualizerWebGLError['stage'] | null; detail: string };
 
 /** The MilkDrop presets by name, for the agent and the lists. */
 export async function milkdropPresetNames(): Promise<string[]> {
@@ -111,6 +111,7 @@ export const VisualizerView: React.FC<{
   const hole = useRef<BlackHoleVisualizer | null>(null);
   const tunnel = useRef<TunnelVisualizer | null>(null);
   const blended = useRef(false);
+  const failureId = useRef(0);
   const [view, setView] = useState<VisualizerState>(visualizer);
   const [presets, setPresets] = useState<[string, object][]>([]);
   const [ready, setReady] = useState(false);
@@ -152,6 +153,7 @@ export const VisualizerView: React.FC<{
     setProblem(null);
     setReady(false);
     const recordProblem = (error: unknown) => setProblem({
+      id: ++failureId.current,
       stage: error instanceof VisualizerWebGLError ? error.stage : null,
       detail: error instanceof Error ? error.message : String(error),
     });
@@ -377,9 +379,13 @@ export const VisualizerView: React.FC<{
         <div className="absolute inset-0 grid place-items-center text-xs text-zinc-400">{t('vizLoading')}</div>
       )}
       {problem && (
-        <div className="absolute inset-0 z-10 grid place-items-center overflow-auto p-4">
+        <div
+          className="absolute inset-0 z-10 grid place-items-center overflow-auto p-4"
+          onDoubleClick={(event) => event.stopPropagation()}
+        >
           <div className="w-full min-w-0 max-w-lg rounded-lg bg-[var(--color-surface)]">
             <ErrorNote
+              key={problem.id}
               compact
               text={problem.stage ? ruFixPlayerDj[language][WEBGL_FAILURE_HEADLINES[problem.stage]] : t('vizFailed')}
               detail={problem.detail}
