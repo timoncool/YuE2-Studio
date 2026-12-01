@@ -176,7 +176,7 @@ type ModelDownload = {
   total_bytes: number;
   error: string | null;
 };
-type ModelCatalogue = { components: ModelComponent[]; profiles: { id: string; components: string[] }[] };
+type ModelCatalogue = { components: ModelComponent[]; profiles: { id: string; label: string; labels?: Record<string, string>; components: string[] }[] };
 
 type EngineCatalog = {
   defaults?: EngineDefaults;
@@ -584,12 +584,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const createLocale = createTextStrings[language];
   const cfgScaleLabel = language === 'en' ? t('cfgScale') : createLocale.createCfgScale;
   const lmTopKLabel = language === 'en' ? t('lmTopK') : `LM ${createLocale.createTopK}`;
-  const quantLabels: Record<string, string> = {
-    native: createLocale.createQuant_native,
-    'quality-q8': createLocale.createQuant_quality,
-    balanced: createLocale.createQuant_balanced,
-    light: createLocale.createQuant_light,
-  };
   const rvcVoice = useLastRvcVoice();
   const [rvcAfter, setRvcAfter] = useState(false);
   const rvcText = rvcQuickStrings[language];
@@ -1171,8 +1165,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const maxBatch = Math.max(1, catalog?.max_batch ?? setup?.effective_max_batch ?? 1);
   const transcriberReady = Boolean(catalog?.transcriber);
   const [recogniserLookup, setRecogniserLookup] = useState(0);
+  const recommendedId = setup?.hardware?.recommended;
+  const recommendedProfile = modelCatalogue?.profiles.find(profile => profile.id === recommendedId);
+  const recommendedBackbone = recommendedProfile && modelCatalogue?.components.find(component =>
+    component.kind === 'backbone' && recommendedProfile.components.includes(component.id));
+  const recommendedPrecision = recommendedBackbone && componentPrecision(recommendedBackbone);
+  const recommendedLabel = recommendedProfile?.labels?.[language] ?? recommendedProfile?.labels?.en ?? recommendedProfile?.label
+    ?? (recommendedId && setLabel(t, { id: recommendedId, label: recommendedId }));
   useEffect(() => {
-    if (!melodySource || transcriberReady || modelCatalogue) return;
+    if (modelCatalogue || (!recommendedId && (!melodySource || transcriberReady))) return;
     const controller = new AbortController();
     setModelCatalogueProblem(null);
     void fetch('/setup/catalog', { signal: controller.signal }).then(responseJson<ModelCatalogue>)
@@ -1188,7 +1189,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         if (!controller.signal.aborted) setModelCatalogueProblem({ kind: 'request', detail: String(reason) });
       });
     return () => controller.abort();
-  }, [melodySource, transcriberReady, modelCatalogue, recogniserLookup]);
+  }, [melodySource, transcriberReady, modelCatalogue, recogniserLookup, recommendedId]);
   const recogniserSet = useMemo(() => {
     if (!modelCatalogue || !setup) return null;
     const { components, profiles } = modelCatalogue;
@@ -4183,7 +4184,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           {setup?.hardware?.recommended && (
             <p className="px-1 text-[10px] text-zinc-400">
               {setup.hardware.gpuName}{setup.hardware.totalVramGb ? `, ${formatSize(setup.hardware.totalVramGb * 1024 ** 3, language)}` : ''} · {t('recommendedForMachine')}{' '}
-              {quantLabels[setup.hardware.recommended] ?? setLabel(t, { id: setup.hardware.recommended, label: setup.hardware.recommended })}
+              {recommendedLabel}
+              {recommendedPrecision && recommendedPrecision !== recommendedBackbone.id && ` · ${recommendedPrecision}`}
             </p>
           )}
           </>}

@@ -1,10 +1,6 @@
 import type { Language } from './translations';
 
 const en = {
-  createQuant_native: 'Full Native · BF16',
-  createQuant_quality: 'Quality · Q8_0',
-  createQuant_balanced: 'Balanced · Q6_K',
-  createQuant_light: 'Light · Q5_K_M',
   createTopP: 'Top-P (cumulative probability)',
   createTopK: 'Top-K (candidate count)',
   createCfgScale: 'CFG scale',
@@ -29,10 +25,6 @@ const en = {
 type CreateTextStrings = typeof en;
 
 const ru: CreateTextStrings = {
-  createQuant_native: 'Полные веса · BF16',
-  createQuant_quality: 'Высокое качество · Q8_0',
-  createQuant_balanced: 'Сбалансированный · Q6_K',
-  createQuant_light: 'Облегчённый · Q5_K_M',
   createTopP: 'Top-P (суммарная вероятность)',
   createTopK: 'Top-K (число кандидатов)',
   createCfgScale: 'Коэффициент CFG',
@@ -55,10 +47,6 @@ const ru: CreateTextStrings = {
 };
 
 const zh: CreateTextStrings = {
-  createQuant_native: '完整权重 · BF16',
-  createQuant_quality: '高质量 · Q8_0',
-  createQuant_balanced: '均衡 · Q6_K',
-  createQuant_light: '轻量 · Q5_K_M',
   createTopP: 'Top-P（累积概率）',
   createTopK: 'Top-K（候选数量）',
   createCfgScale: 'CFG 系数',
@@ -81,10 +69,6 @@ const zh: CreateTextStrings = {
 };
 
 const ja: CreateTextStrings = {
-  createQuant_native: '元の重み · BF16',
-  createQuant_quality: '高品質 · Q8_0',
-  createQuant_balanced: 'バランス · Q6_K',
-  createQuant_light: '軽量 · Q5_K_M',
   createTopP: 'Top-P（累積確率）',
   createTopK: 'Top-K（候補数）',
   createCfgScale: 'CFG の強度',
@@ -107,10 +91,6 @@ const ja: CreateTextStrings = {
 };
 
 const ko: CreateTextStrings = {
-  createQuant_native: '원본 가중치 · BF16',
-  createQuant_quality: '고품질 · Q8_0',
-  createQuant_balanced: '균형 · Q6_K',
-  createQuant_light: '경량 · Q5_K_M',
   createTopP: 'Top-P(누적 확률)',
   createTopK: 'Top-K(후보 수)',
   createCfgScale: 'CFG 강도',
@@ -133,10 +113,6 @@ const ko: CreateTextStrings = {
 };
 
 const pt: CreateTextStrings = {
-  createQuant_native: 'Pesos originais · BF16',
-  createQuant_quality: 'Alta qualidade · Q8_0',
-  createQuant_balanced: 'Equilibrado · Q6_K',
-  createQuant_light: 'Leve · Q5_K_M',
   createTopP: 'Top-P (probabilidade acumulada)',
   createTopK: 'Top-K (número de candidatos)',
   createCfgScale: 'Escala CFG',
