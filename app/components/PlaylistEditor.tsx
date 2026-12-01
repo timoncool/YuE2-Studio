@@ -4,9 +4,20 @@ import { X, Play, Pencil, Trash2, ListStart, ListEnd, Shuffle, Upload, ImageOff 
 import type { Playlist, Song } from '../types';
 import type { TrashedSong } from '../services/nativeLibrary';
 import { useI18n } from '../context/I18nContext';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { AlbumCover, SongCover } from './AlbumCover';
 import { updateNativePlaylist } from '../services/nativeLibrary';
 import { updateLibraryPlaylists } from '../services/studioQueries';
+import { ErrorNote } from './kit/ErrorNote';
+
+const COVER_FORMATS = ['image/jpeg', 'image/png', 'image/webp'];
+const COVER_MAX_MB = 8;
+
+class PlaylistCoverError extends Error {
+  constructor(readonly code: 'type' | 'size' | 'unavailable' | 'resizedSize' | 'read') {
+    super(code);
+  }
+}
 
 /** A playlist's songs in its order, those still in the library. */
 export function playlistSongs(playlist: Playlist, library: Song[]): Song[] {
@@ -79,8 +90,8 @@ export const PlaylistCover: React.FC<{ playlist: Playlist; songs: Song[]; classN
 
 /** Resize custom cover art to a compact JPEG before saving it with the collection. */
 export async function prepareCollectionCover(file: File): Promise<string> {
-  if (!['image/png', 'image/jpeg', 'image/webp'].includes(file.type)) throw new Error('Use a JPG, PNG or WebP image.');
-  if (file.size > 8 * 1024 * 1024) throw new Error('The image must be smaller than 8 MB.');
+  if (!COVER_FORMATS.includes(file.type)) throw new PlaylistCoverError('type');
+  if (file.size > COVER_MAX_MB * 1024 * 1024) throw new PlaylistCoverError('size');
   return new Promise<string>((resolve, reject) => {
     const objectUrl = URL.createObjectURL(file);
     const image = new Image();
@@ -92,28 +103,30 @@ export async function prepareCollectionCover(file: File): Promise<string> {
         canvas.width = Math.max(1, Math.round(image.naturalWidth * scale));
         canvas.height = Math.max(1, Math.round(image.naturalHeight * scale));
         const ctx = canvas.getContext('2d');
-        if (!ctx) throw new Error('Image editing is unavailable.');
+        if (!ctx) throw new PlaylistCoverError('unavailable');
         ctx.fillStyle = '#111111';
         ctx.fillRect(0, 0, canvas.width, canvas.height);
         ctx.drawImage(image, 0, 0, canvas.width, canvas.height);
         const value = canvas.toDataURL('image/jpeg', 0.78);
-        if (value.length > 450000) throw new Error('The cover image is too large after resizing.');
+        if (value.length > 450000) throw new PlaylistCoverError('resizedSize');
         resolve(value);
       } catch (error) { reject(error); }
     };
-    image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new Error('Could not read that image.')); };
+    image.onerror = () => { URL.revokeObjectURL(objectUrl); reject(new PlaylistCoverError('read')); };
     image.src = objectUrl;
   });
 }
 
 /** Name, description and custom artwork of a playlist or album. */
 export const PlaylistEditModal: React.FC<{ playlist: Playlist | null; onClose: () => void; onError: (message: string) => void }> = ({ playlist, onClose, onError }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const text = createTextStrings[language];
   const [name, setName] = useState('');
   const [description, setDescription] = useState('');
   const [coverUrl, setCoverUrl] = useState<string | undefined>();
   const coverRequest = useRef(0);
   const [preparing, setPreparing] = useState(false);
+  const [coverError, setCoverError] = useState<{ code: PlaylistCoverError['code']; detail?: string } | null>(null);
   const [saving, setSaving] = useState(false);
 
   useEffect(() => {
@@ -122,6 +135,7 @@ export const PlaylistEditModal: React.FC<{ playlist: Playlist | null; onClose: (
     setDescription(playlist.description ?? '');
     setCoverUrl(playlist.coverUrl);
     setPreparing(false);
+    setCoverError(null);
     return () => { coverRequest.current++; };
   }, [playlist]);
 
@@ -174,19 +188,26 @@ export const PlaylistEditModal: React.FC<{ playlist: Playlist | null; onClose: (
                   if (!file) return;
                   const request = ++coverRequest.current;
                   setPreparing(true);
+                  setCoverError(null);
                   void prepareCollectionCover(file).then(value => {
                     if (coverRequest.current === request) setCoverUrl(value);
                   }).catch(error => {
-                    if (coverRequest.current === request) onError(error instanceof Error ? error.message : String(error));
+                    if (coverRequest.current !== request) return;
+                    setCoverError(error instanceof PlaylistCoverError
+                      ? { code: error.code }
+                      : { code: 'read', detail: error instanceof Error ? error.message : String(error) });
                   }).finally(() => {
                     if (coverRequest.current === request) setPreparing(false);
                   });
                 }} />
               </label>
-              {coverUrl && <button type="button" className="inline-flex items-center gap-2 text-xs text-zinc-500 hover:text-red-500" onClick={() => { coverRequest.current++; setPreparing(false); setCoverUrl(undefined); }}><ImageOff size={14} />{t('removeCollectionCover')}</button>}
+              {coverUrl && <button type="button" className="inline-flex items-center gap-2 text-xs text-zinc-500 hover:text-red-500" onClick={() => { coverRequest.current++; setPreparing(false); setCoverUrl(undefined); setCoverError(null); }}><ImageOff size={14} />{t('removeCollectionCover')}</button>}
               <span className="text-[11px] text-zinc-500">{t('collectionCoverHint')}</span>
             </div>
           </div>
+          {coverError && <ErrorNote compact
+            text={text[`playlistCover_${coverError.code}`].replace('{formats}', 'JPG, PNG, WebP').replace('{maxMb}', String(COVER_MAX_MB))}
+            detail={coverError.detail} onClose={() => setCoverError(null)} />}
           <div>
             <label htmlFor="playlist-edit-name" className="mb-1 block text-xs font-semibold uppercase text-zinc-500 dark:text-zinc-400">{t('playlistName')}</label>
             <input

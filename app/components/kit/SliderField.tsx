@@ -1,4 +1,6 @@
 import React from 'react';
+import { useI18n } from '../../context/I18nContext';
+import { createTextStrings } from '../../i18n/ruFixCreateText';
 import { NumberField } from '../NumberField';
 import { FieldLabel } from './FieldLabel';
 
@@ -15,6 +17,7 @@ export function SliderField({ label, value, fallback, min, max, step, suffix, on
   disabled?: boolean;
   format?: (value: number) => string;
 }) {
+  const { language } = useI18n();
   const isDefault = value.trim() === '';
   const current = isDefault ? fallback : Number(value);
   const shown = Number.isFinite(current) ? current : fallback;
@@ -26,7 +29,7 @@ export function SliderField({ label, value, fallback, min, max, step, suffix, on
         <span className="flex items-center text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
           <NumberField value={shown} min={min} max={max} step={step} label={label} disabled={disabled}
             format={format ?? (number => `${number.toFixed(decimals)}${suffix ?? ''}`)} onChange={number => onChange(String(number))} />
-          {isDefault && <span className="ml-1 text-zinc-400" title="engine default">·</span>}
+          {isDefault && <span className="ml-1 text-zinc-400" title={createTextStrings[language].sliderEngineDefault}>·</span>}
         </span>
       </div>
       <input

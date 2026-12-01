@@ -6,6 +6,7 @@ import { queryClient, useCatalogue, type CatalogueModel } from '../services/stud
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { Download } from 'lucide-react';
@@ -32,12 +33,12 @@ const fields: readonly {name: Setting; placeholder: string; step: string}[] = [
 ];
 
 const labels: Record<string, readonly string[]> = {
-  en: ['Temperature', 'Top-k', 'Codec chunk length (s)', 'Codec guidance'],
-  ru: ['Температура', 'Top-k', 'Длина сегмента кодека (с)', 'CFG кодека'],
-  zh: ['温度', 'Top-k', '编解码分段时长（秒）', '编解码引导强度'],
-  ja: ['温度', 'Top-k', 'コーデックの区間長（秒）', 'コーデックのガイダンス'],
-  ko: ['온도', 'Top-k', '코덱 구간 길이(초)', '코덱 가이던스'],
-  pt: ['Temperatura', 'Top-k', 'Duração do trecho do codec (s)', 'Orientação do codec'],
+  en: ['Temperature', createTextStrings.en.createTopK, 'Codec chunk length (s)', 'Codec guidance'],
+  ru: ['Температура', createTextStrings.ru.createTopK, 'Длина сегмента кодека (с)', 'CFG кодека'],
+  zh: ['温度', createTextStrings.zh.createTopK, '编解码分段时长（秒）', '编解码引导强度'],
+  ja: ['温度', createTextStrings.ja.createTopK, 'コーデックの区間長（秒）', 'コーデックのガイダンス'],
+  ko: ['온도', createTextStrings.ko.createTopK, '코덱 구간 길이(초)', '코덱 가이던스'],
+  pt: ['Temperatura', createTextStrings.pt.createTopK, 'Duração do trecho do codec (s)', 'Orientação do codec'],
 };
 
 export function heartMuLaOptions(draft: HeartMuLaDraft): HeartMuLaOptions | undefined {

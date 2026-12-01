@@ -9,9 +9,11 @@ import { failed as refusedScore, instrumentalScore, vocalOctave } from '../servi
 import { engravedScore, fontScoreAccidentals } from '../services/scoreEngraving';
 import { SongbookDialog } from './SongbookDialog';
 import { songbookStrings } from '../i18n/songbook';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { pageZoom } from '../services/uiScale';
 import { SecondaryButton } from './kit/Buttons';
 import { PickerOption, PickerPill } from './kit/PickerPill';
+import { ErrorNote } from './kit/ErrorNote';
 
 const NOTE_NAMES = ['C', 'C#', 'D', 'D#', 'E', 'F', 'F#', 'G', 'G#', 'A', 'A#', 'B'];
 /** A MIDI pitch as a note name with its octave: 60 is C4. */
@@ -48,6 +50,7 @@ export const ScoreView: React.FC<{
   const [failed, setFailed] = useState(false);
   const [playing, setPlaying] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [editFailure, setEditFailure] = useState<{ instrumental: boolean; detail: string } | null>(null);
   const [voice, setVoice] = useState<{ middle: number; inRange: boolean } | null>(null);
   // the playback cursor follows the synth's own clock, so what is marked is what sounds
   const notes = useRef<PlayNote[]>([]);
@@ -264,19 +267,25 @@ export const ScoreView: React.FC<{
     if (!onChange || editsDisabled || scoreChange.current) return;
     const change = Symbol();
     scoreChange.current = change;
+    setNotice(null);
+    setEditFailure(null);
     try {
       if (octaves === undefined) {
         const answer = await instrumentalScore(abc);
         if (scoreChange.current !== change) return;
-        if (refusedScore(answer)) { setNotice(answer.error); return; }
+        if (refusedScore(answer)) throw new Error(answer.error);
         onChange(answer.abc);
         setNotice(t('scoreInstrumentalDone').replace('{moved}', String(answer.moved)).replace('{trimmed}', String(answer.trimmed + answer.dropped)));
       } else {
         const answer = await vocalOctave(abc, octaves);
         if (scoreChange.current !== change) return;
-        if (refusedScore(answer)) { setNotice(answer.error); return; }
+        if (refusedScore(answer)) throw new Error(answer.error);
         onChange(answer.abc);
         setNotice(t(octaves < 0 ? 'scoreVoiceDownDone' : 'scoreVoiceUpDone').replace('{note}', answer.middle === null ? '' : noteName(answer.middle)));
+      }
+    } catch (reason) {
+      if (scoreChange.current === change) {
+        setEditFailure({ instrumental: octaves === undefined, detail: reason instanceof Error ? reason.message : String(reason) });
       }
     } finally {
       if (scoreChange.current === change) scoreChange.current = null;
@@ -321,6 +330,9 @@ export const ScoreView: React.FC<{
       </div>
       {afterActions}
       {notice && <p className="mb-1 rounded-md bg-zinc-100 px-2 py-1 text-[11px] leading-4 text-zinc-600">{notice}</p>}
+      {editFailure && <ErrorNote compact
+        text={editFailure.instrumental ? createTextStrings[language].scoreInstrumentalFailed : t('scoreFixFailed')}
+        detail={editFailure.detail} onClose={() => setEditFailure(null)} />}
       {voice && !voice.inRange && (
         <p className="mb-1 rounded-md bg-amber-50 px-2 py-1 text-[11px] leading-4 text-amber-700">{t('scoreVoiceOutside').replace('{note}', noteName(voice.middle))}</p>
       )}

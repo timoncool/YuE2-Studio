@@ -1,10 +1,11 @@
 import React, { useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { nativeMusicEngineName, parseDuration } from '../services/nativeLibrary';
 import { isNativeMusicEngine } from '../services/nativeMusicProfiles';
 import { Select } from './kit/Select';
@@ -32,6 +33,7 @@ const CONTROL =
 
 export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClose, onQueued }) => {
   const { language, t } = useI18n();
+  const text = createTextStrings[language];
   const settings = (song.generationParams ?? {}) as Record<string, unknown>;
   const numberOr = (key: string, fallback: number) =>
     typeof settings[key] === 'number' ? (settings[key] as number) : fallback;
@@ -59,16 +61,17 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
   // the service makes songs up to ten minutes long
   const room = 600 - (parseDuration(song.duration) ?? 0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Failure | null>(null);
+  const [error, setError] = useState<Failure | 'seed' | null>(null);
 
   const submit = async () => {
+    const parsedSeed = seed.trim() === '' ? undefined : Number(seed);
+    if (parsedSeed !== undefined && (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0)) {
+      setError('seed');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const parsedSeed = seed.trim() === '' ? undefined : Number(seed);
-      if (parsedSeed !== undefined && (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0)) {
-        throw new Error('Seed must be a non-negative integer.');
-      }
       const response = await fetch('/v1/music/replay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -84,7 +87,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
         }),
       });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || body?.message || `Re-render failed (${response.status})`);
+      if (!response.ok) throw new Error(body?.error || body?.message || `HTTP ${response.status}`);
       onQueued(body.id);
       onClose();
     } catch (reason) {
@@ -134,12 +137,12 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('outputFormat')}</span>
               <Select<string> label={t('outputFormat')} value={format} onChange={value => setFormat(value as typeof format)} inputClassName={CONTROL}
-                options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: 'WAV (32-bit float)' }]} />
+                options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: text.audioFormatWavFloat32 }]} />
             </label>
             {!native && !hotStepReplayLabel && !audioCppLabel && <label className="col-span-2 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('replayExtend')}</span>
               <Select<string> label={t('replayExtend')} value={String(extend)} onChange={value => setExtend(Number(value))} inputClassName={CONTROL}
-                options={[0, 15, 30, 60, 90, 120].filter(seconds => seconds <= room).map(seconds => ({ value: String(seconds), label: seconds === 0 ? t('replayExtendNone') : `+${seconds} s` }))} />
+                options={[0, 15, 30, 60, 90, 120].filter(seconds => seconds <= room).map(seconds => ({ value: String(seconds), label: seconds === 0 ? t('replayExtendNone') : `+${seconds} ${t('secondsShort')}` }))} />
               {extend > 0 && <span className="mt-1 block text-[11px] leading-4 text-zinc-500">{t('replayExtendHint')}</span>}
             </label>}
             {format === 'mp3' && (
@@ -151,9 +154,8 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
             )}
           </div>
 
-          {error && (
-            <FailureNote failure={error} onClose={() => setError(null)} />
-          )}
+          {error === 'seed' ? <ErrorNote compact text={text.replaySeedInvalid} onClose={() => setError(null)} />
+            : error && <FailureNote failure={error} onClose={() => setError(null)} />}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-white/10">

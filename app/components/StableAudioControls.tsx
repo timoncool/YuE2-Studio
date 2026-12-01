@@ -1,4 +1,6 @@
 import { Select } from './kit/Select';
+import { createTextStrings } from '../i18n/ruFixCreateText';
+import type { Language } from '../i18n/translations';
 
 export type StableAudioOptions = {
   negative_prompt?: string;
@@ -56,9 +58,10 @@ export function stableAudioPromptRequired(language: string) {
 export function StableAudioControls({value, onChange, language}: {
   value: StableAudioDraft;
   onChange: (draft: StableAudioDraft) => void;
-  language: string;
+  language: Language;
 }) {
   const [negative, sampler, apg, padding, defaultValue] = text(language);
+  const { samplerPingPong, samplerEuler } = createTextStrings[language];
   const input = 'w-full rounded border border-white/10 bg-black/20 px-2 py-1';
   return <div className="grid grid-cols-2 gap-2 text-xs">
     <label className="col-span-2 grid gap-1">{negative}
@@ -68,7 +71,7 @@ export function StableAudioControls({value, onChange, language}: {
     <label className="grid gap-1">{sampler}
       <Select<string> label={sampler} inputClassName={input} value={value.sampler_mode}
         onChange={mode => onChange({...value, sampler_mode: mode as StableAudioDraft['sampler_mode']})}
-        options={[{ value: '', label: defaultValue }, { value: 'pingpong', label: 'Ping-pong' }, { value: 'euler', label: 'Euler' }]} />
+        options={[{ value: '', label: defaultValue }, { value: 'pingpong', label: samplerPingPong }, { value: 'euler', label: samplerEuler }]} />
     </label>
     <label className="grid gap-1">{apg}
       <input type="number" className={input} step="any" placeholder="1" value={value.apg_scale}

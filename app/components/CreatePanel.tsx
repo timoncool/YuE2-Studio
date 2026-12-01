@@ -56,6 +56,7 @@ import { formCardStrings } from '../i18n/formCards';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { createButtonStrings } from '../i18n/createButton';
 import { createFailureStrings } from '../i18n/createFailures';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { Notice } from './kit/Notice';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
@@ -77,7 +78,7 @@ import { CreateSpeedReference, type CreateSpeedProfile } from './CreateSpeedRefe
 import { AceTaskControls, aceTaskOptions, newAceTask, restoreAceTask } from './AceTaskControls';
 import { apiUrl } from '../services/apiBase';
 import { AceSongIdea, AceStudioFields, type AceStudioDraft, aceGenderLine, aceStudioFields, ditKind, keepAceStudio, keptAceStudio, restoreAceStudio } from './AceStudioFields';
-import { explainCliFailure } from '../services/cliFailure';
+import { classifyCliFailure } from '../services/cliFailure';
 import { loadNativeOpenRouterCatalog, modelsForCapability, openRouterMusicFields, openRouterMusicParameters, refreshNativeOpenRouterCatalog, type NativeOpenRouterModel, type OpenRouterMusicOptions, type OpenRouterMusicParameter } from '../services/nativeOpenRouter';
 import { miDashengDurationStrings, musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
 import { useMusicPair, type PairSource } from '../services/musicPair';
@@ -340,13 +341,6 @@ const INSTRUMENTAL_LORA = 'yue2-instrumental';
 const SECTION_TAGS = ['[Intro]', '[Verse 1]', '[Pre-Chorus]', '[Chorus]', '[Verse 2]', '[Bridge]', '[Instrumental Break]', '[Outro]'];
 const STRESS_ALT_CODE = '0769';
 
-const PROFILE_LABEL: Record<string, string> = {
-  native: 'Full Native · BF16',
-  'quality-q8': 'Quality · Q8_0',
-  balanced: 'Balanced · Q6_K',
-  light: 'Light · Q5_K_M',
-};
-
 const CONTROL = FIELD_CONTROL;
 const LABEL = FIELD_LABEL;
 const ICON =
@@ -484,11 +478,12 @@ const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> &
 };
 
 /** Seven knobs of one autoregressive stage, each defaulting to the checkpoint. */
-const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; maxTokensCap?: number; minTokensHint?: string }> = ({ value, defaults, onChange, t, maxTokensCap, minTokensHint }) => {
+const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; language: keyof typeof createTextStrings; maxTokensCap?: number; minTokensHint?: string }> = ({ value, defaults, onChange, t, language, maxTokensCap, minTokensHint }) => {
+  const text = createTextStrings[language];
   const label: Record<keyof YueSampling, string> = {
     temperature: t('samplingTemperature' as never),
-    top_p: 'Top P',
-    top_k: 'Top K',
+    top_p: text.createTopP,
+    top_k: text.createTopK,
     repetition_penalty: t('samplingRepetitionPenalty' as never),
     penalty_window: t('samplingPenaltyWindow' as never),
     min_tokens: t('samplingMinTokens' as never),
@@ -586,6 +581,15 @@ function goToField(field?: string): boolean {
 
 export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
+  const createLocale = createTextStrings[language];
+  const cfgScaleLabel = language === 'en' ? t('cfgScale') : createLocale.createCfgScale;
+  const lmTopKLabel = language === 'en' ? t('lmTopK') : `LM ${createLocale.createTopK}`;
+  const quantLabels: Record<string, string> = {
+    native: createLocale.createQuant_native,
+    'quality-q8': createLocale.createQuant_quality,
+    balanced: createLocale.createQuant_balanced,
+    light: createLocale.createQuant_light,
+  };
   const rvcVoice = useLastRvcVoice();
   const [rvcAfter, setRvcAfter] = useState(false);
   const rvcText = rvcQuickStrings[language];
@@ -694,8 +698,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     ['steps', nativeStrings.steps],
     ['seed', nativeStrings.seed],
     ...(nativeEngine === 'minimaxmusic-cpp'
-      ? [['lm_seed', nativeStrings.lmSeed], ['lm_cfg', t('lmCfgScale')], ['lm_top_k', t('lmTopK')],
-         ['dit_cfg', `DiT ${t('cfgScale')}`], ['fade_in', t('fadeInLabel')], ['fade_out', t('fadeOutLabel')]] as const
+      ? [['lm_seed', nativeStrings.lmSeed], ['lm_cfg', t('lmCfgScale')], ['lm_top_k', lmTopKLabel],
+         ['dit_cfg', `DiT ${cfgScaleLabel}`], ['fade_in', t('fadeInLabel')], ['fade_out', t('fadeOutLabel')]] as const
       : [['guidance_scale', 'CFG']] as const),
   ] as const;
   const provider = useOpenRouterSettings<{ configured: boolean }>();
@@ -972,6 +976,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const failText = createFailureStrings[language];
   const setError = (title: string | null, reason?: unknown) => setErrorNote(title === null ? null
     : { title, detail: reason === undefined ? undefined : reason instanceof Error ? reason.message : String(reason) });
+  const setAssistantFailure = (reason: unknown) => {
+    const detail = reason instanceof Error ? reason.message : String(reason);
+    setError(classifyCliFailure(detail, t)?.title ?? createLocale.assistantRequestFailed, detail);
+  };
   const [acePlanning, setAcePlanning] = useState<'inspire' | 'format' | null>(null);
   // what the planner replaced, for the undo link under the card it was asked from
   const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style: string; lyrics: string; draft: AceStudioDraft; duration: string } | null>(null);
@@ -1088,7 +1096,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [melodyReading, setMelodyReading] = useState(false);
   const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean } | null>(null);
   const [modelCatalogue, setModelCatalogue] = useState<ModelCatalogue | null>(null);
-  const [modelCatalogueProblem, setModelCatalogueProblem] = useState<string | null>(null);
+  const [modelCatalogueProblem, setModelCatalogueProblem] = useState<{ kind: 'invalid' } | { kind: 'request'; detail: string } | null>(null);
   const [recogniserDownload, setRecogniserDownload] = useState<ModelDownload | 'starting' | null>(null);
   const [cancellingRecogniser, setCancellingRecogniser] = useState(false);
   const composeRun = useRef<AbortController | null>(null);
@@ -1169,11 +1177,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setModelCatalogueProblem(null);
     void fetch('/setup/catalog', { signal: controller.signal }).then(responseJson<ModelCatalogue>)
       .then(result => {
-        if (!Array.isArray(result.components) || !Array.isArray(result.profiles)) throw new Error('Invalid model catalogue');
-        if (!controller.signal.aborted) setModelCatalogue(result);
+        if (controller.signal.aborted) return;
+        if (!Array.isArray(result?.components) || !Array.isArray(result?.profiles)) {
+          setModelCatalogueProblem({ kind: 'invalid' });
+          return;
+        }
+        setModelCatalogue(result);
       })
       .catch(reason => {
-        if (!controller.signal.aborted) setModelCatalogueProblem(String(reason));
+        if (!controller.signal.aborted) setModelCatalogueProblem({ kind: 'request', detail: String(reason) });
       });
     return () => controller.abort();
   }, [melodySource, transcriberReady, modelCatalogue, recogniserLookup]);
@@ -1217,7 +1229,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         body: JSON.stringify({ component_ids: recogniserSet.ids }),
       });
       const job = await responseJson<ModelDownload>(response);
-      if (!job.id) throw new Error('No download job returned');
+      if (!job?.id) throw new Error(`HTTP ${response.status}: No download job returned`);
       setRecogniserDownload(job);
       setupStatusChanged();
     } catch (reason) {
@@ -1961,7 +1973,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const { scrollTop } = box;
       // The native edit preserves undo history and fires input for the controlled textarea.
       const inserted = flushSync(() => box.ownerDocument.execCommand('insertText', false, '\u0301'));
-      if (!inserted) throw new Error('Could not insert the lyrics stress mark.');
+      if (!inserted) setError(createLocale.createStressMarkFailed);
       box.scrollTop = scrollTop;
     },
     onBlur() { lyricsAltDigits.current = null; },
@@ -2074,7 +2086,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), count: variantCount,
         }, controller.signal);
         if (controller.signal.aborted) return;
-        if (!choices.length) throw new Error('The composition returned no score variants.');
+        if (!choices.length) {
+          setError(createLocale.scoreNoVariants);
+          return;
+        }
         const earlier = hasScore || plans.length
           ? [{ ...plans[selectedPlan], abc, opening: scoreOpening, cover: scoreCover, origin: scoreOrigin }, ...plans.filter((_, index) => index !== selectedPlan)]
           : [];
@@ -2088,7 +2103,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
     } catch (reason) {
       if (!controller.signal.aborted && !(reason instanceof DOMException && reason.name === 'AbortError')) {
-        setError(failText.compose, reason);
+        const noVariants = reason instanceof Error && reason.message === 'The composition returned no plans';
+        setError(noVariants ? createLocale.scoreNoVariants : failText.compose, reason);
       }
     } finally {
       composeRun.current = null;
@@ -2202,7 +2218,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         }
       }
       if (run.signal.aborted) return;
-      if (!body) throw new Error(t('assistantNoAnswer'));
+      if (!body) {
+        setError(t('assistantNoAnswer'));
+        return;
+      }
       if (typeof body?.lyrics === 'string') setLyrics(body.lyrics);
       if (typeof body?.style === 'string') setStyle(body.style);
       if (typeof body?.abc === 'string' && !compositionLocked) editScore(body.abc.trimEnd());
@@ -2213,7 +2232,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
-      if (assistRun.current === run && !cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
+      if (assistRun.current === run && !cancelled) setAssistantFailure(reason);
     } finally {
       if (assistRun.current === run) {
         assistRun.current = null;
@@ -2245,7 +2264,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setLyrics(body.lyrics);
     } catch (reason) {
       const cancelled = reason instanceof DOMException && reason.name === 'AbortError';
-      if (assistRun.current === run && !cancelled) setError(explainCliFailure(reason instanceof Error ? reason.message : String(reason), t));
+      if (assistRun.current === run && !cancelled) setAssistantFailure(reason);
     } finally {
       if (assistRun.current === run) {
         assistRun.current = null;
@@ -3094,7 +3113,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <Notice text={tt('scoreRecogniserNeeded').replace('{size}', formatSize(recogniserSet.bytes, language))}
                   action={{ label: t('download'), run: () => void downloadRecogniser(), disabled: setup?.active?.status === 'downloading' }} />
               ) : modelCatalogueProblem || (modelCatalogue && setup && !recogniserSet) ? (
-                <ErrorNote compact text={tt('scoreRecogniserInstallFailed')} detail={modelCatalogueProblem || unavailableHint}
+                <ErrorNote compact
+                  text={modelCatalogueProblem?.kind === 'invalid' ? createLocale.createModelCatalogueInvalid : tt('scoreRecogniserInstallFailed')}
+                  detail={modelCatalogueProblem?.kind === 'request' ? modelCatalogueProblem.detail : modelCatalogueProblem ? undefined : unavailableHint}
                   action={modelCatalogueProblem ? { label: createText.retry, run: () => setRecogniserLookup(value => value + 1) } : scoreEngineAction} />
               ) : <Notice tone="info" text={recogniserInstalled ? unavailableHint : t('modelLoading')} action={scoreEngineAction} />)}
               {!installingRecogniser && downloadJob?.status === 'failed' &&
@@ -3486,7 +3507,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                         <span>{t('outputFormat')}</span>
                         <Select<string> label={t('outputFormat')} inputClassName={CONTROL} value={miniMaxOutputFormat(native.settings.output_format)}
                           onChange={format => native.set('output_format', format)}
-                          options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: 'WAV (32-bit float)' }]} />
+                          options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: createLocale.audioFormatWavFloat32 }]} />
                       </label>
                     )}
                   </div>
@@ -4053,7 +4074,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     <p className="mt-1 text-[11px] leading-4 text-zinc-500">{engineParityLabels[language].transposeHint}</p>
                   </div>
                   <div className="mb-3"><Switch checked={lyricTiming} disabled={!abc.trim() || effectiveCot === 'off' || Boolean(semanticTokens.trim()) || (cfgScale.trim() !== '' && Number(cfgScale) !== 1)} onChange={setLyricTiming} label={engineParityLabels[language].lyricTiming} hint={engineParityLabels[language].lyricTimingHint} /></div>
-                  <SamplingGrid value={abcSampling} defaults={defaults.abc_sampling} onChange={setAbcSampling} t={t as never} />
+                  <SamplingGrid value={abcSampling} defaults={defaults.abc_sampling} onChange={setAbcSampling} t={t as never} language={language} />
                   <div className={`mt-4 space-y-3 border-t border-zinc-100 pt-3 dark:border-white/5 ${effectiveCot === 'off' ? 'opacity-50' : ''}`}>
                     <div>
                       <span className="text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{tt('harmonyTitle')}</span>
@@ -4090,7 +4111,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       <input value={cfgScale} onChange={event => setCfgScale(event.target.value)} placeholder={tt('guidanceAuto')} inputMode="decimal" className={CONTROL} />
                     </Field>
                     <div className="mt-3">
-                      <SamplingGrid value={semanticSampling} defaults={defaults.semantic_sampling} onChange={setSemanticSampling} t={t as never} maxTokensCap={semanticBudget} minTokensHint={tt('samplingMinTokensHint')} />
+                      <SamplingGrid value={semanticSampling} defaults={defaults.semantic_sampling} onChange={setSemanticSampling} t={t as never} language={language} maxTokensCap={semanticBudget} minTokensHint={tt('samplingMinTokensHint')} />
 
                       {minTokensCutsTheSongOff(semanticSampling.min_tokens, effectiveDuration) && (
                         <div className="mt-2"><Notice variant="plain" text={tt('samplingMinTokensCutsOff')} /></div>
@@ -4138,7 +4159,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       </Field>
                       <Field label={t('outputFormat')}>
                         <Select<YueOutputFormat> label={t('outputFormat')} value={format} onChange={chooseFormat} inputClassName={CONTROL}
-                          options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: 'WAV (32-bit float)' }]} />
+                          options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: createLocale.audioFormatWavFloat32 }]} />
                       </Field>
                     </div>
                     <p className="mt-2 text-[11px] leading-4 text-zinc-500">{t('outputRawHint')}</p>
@@ -4162,7 +4183,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           {setup?.hardware?.recommended && (
             <p className="px-1 text-[10px] text-zinc-400">
               {setup.hardware.gpuName}{setup.hardware.totalVramGb ? `, ${formatSize(setup.hardware.totalVramGb * 1024 ** 3, language)}` : ''} · {t('recommendedForMachine')}{' '}
-              {setLabel(t, { id: setup.hardware.recommended, label: PROFILE_LABEL[setup.hardware.recommended] ?? setup.hardware.recommended })}
+              {quantLabels[setup.hardware.recommended] ?? setLabel(t, { id: setup.hardware.recommended, label: setup.hardware.recommended })}
             </p>
           )}
           </>}

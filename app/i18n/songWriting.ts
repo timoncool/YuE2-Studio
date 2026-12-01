@@ -8,6 +8,80 @@ export const songTokenStrings = {
   ko: { tokens: '토큰', tokenLoading: '모델 토크나이저를 읽는 중…' },
   pt: ptSongTokenStrings,
 };
+const tokenProblemsEn = {
+  songTokenizeFailed: 'Could not read the model tokenizer.',
+  engineOffline: 'Token boundaries are available when the music engine is running. You can still edit the lyrics.',
+  tokenizerUnsupported: 'Update the music engine to see exact token boundaries.',
+  lyricsNormalized: 'The model changes the Unicode normalization of these lyrics, so exact token boundaries cannot be shown.',
+};
+export const songTokenProblemStrings: Record<Language, typeof tokenProblemsEn> = {
+  en: tokenProblemsEn,
+  ru: {
+    songTokenizeFailed: 'Не удалось прочитать данные токенизатора модели.',
+    engineOffline: 'Границы токенов появятся, когда заработает музыкальный движок. Текст можно редактировать и без них.',
+    tokenizerUnsupported: 'Обновите музыкальный движок, чтобы увидеть точные границы токенов.',
+    lyricsNormalized: 'Модель меняет нормализацию Юникода в этом тексте, поэтому точные границы токенов не видны.',
+  },
+  zh: {
+    songTokenizeFailed: '无法读取模型的分词器。',
+    engineOffline: '音乐引擎运行后会显示词元边界。现在仍可编辑歌词。',
+    tokenizerUnsupported: '请更新音乐引擎以显示准确的词元边界。',
+    lyricsNormalized: '模型会更改这段歌词的 Unicode 规范化形式，因此无法显示准确的词元边界。',
+  },
+  ja: {
+    songTokenizeFailed: 'モデルのトークナイザーを読み込めませんでした。',
+    engineOffline: '音楽エンジンが起動するとトークン境界が表示されます。歌詞は今でも編集できます。',
+    tokenizerUnsupported: '正確なトークン境界を表示するには、音楽エンジンを更新してください。',
+    lyricsNormalized: 'モデルが歌詞の Unicode 正規化形式を変えるため、正確なトークン境界を表示できません。',
+  },
+  ko: {
+    songTokenizeFailed: '모델 토크나이저를 읽지 못했습니다.',
+    engineOffline: '음악 엔진을 실행하면 토큰 경계가 표시됩니다. 지금도 가사는 편집할 수 있습니다.',
+    tokenizerUnsupported: '정확한 토큰 경계를 보려면 음악 엔진을 업데이트하세요.',
+    lyricsNormalized: '모델이 이 가사의 유니코드 정규화 형식을 바꾸므로 정확한 토큰 경계를 표시할 수 없습니다.',
+  },
+  pt: {
+    songTokenizeFailed: 'Não foi possível ler o tokenizador do modelo.',
+    engineOffline: 'Os limites dos tokens são apresentados quando o motor de música está em execução. Pode continuar a editar a letra.',
+    tokenizerUnsupported: 'Atualize o motor de música para ver os limites exatos dos tokens.',
+    lyricsNormalized: 'O modelo altera a normalização Unicode desta letra, pelo que não é possível mostrar os limites exatos dos tokens.',
+  },
+};
+
+const sectionPresetsEn = {
+  section_intro: 'Intro', section_verse: 'Verse', section_preChorus: 'Pre-Chorus',
+  section_chorus: 'Chorus', section_hook: 'Hook', section_bridge: 'Bridge', section_refrain: 'Refrain',
+  section_outro: 'Outro', section_instrumental: 'Instrumental', section_interlude: 'Interlude',
+};
+export const songSectionPresetStrings: Record<Language, typeof sectionPresetsEn> = {
+  en: sectionPresetsEn,
+  ru: {
+    section_intro: 'Вступление', section_verse: 'Куплет', section_preChorus: 'Предприпев',
+    section_chorus: 'Припев', section_hook: 'Хук', section_bridge: 'Переход', section_refrain: 'Рефрен',
+    section_outro: 'Заключение', section_instrumental: 'Инструментальная часть', section_interlude: 'Интерлюдия',
+  },
+  zh: {
+    section_intro: '前奏', section_verse: '主歌', section_preChorus: '预副歌',
+    section_chorus: '副歌', section_hook: '记忆点', section_bridge: '桥段', section_refrain: '反复句',
+    section_outro: '尾奏', section_instrumental: '器乐段', section_interlude: '间奏',
+  },
+  ja: {
+    section_intro: 'イントロ', section_verse: 'ヴァース', section_preChorus: 'サビ前',
+    section_chorus: 'サビ', section_hook: 'フック', section_bridge: 'ブリッジ', section_refrain: 'リフレイン',
+    section_outro: 'アウトロ', section_instrumental: 'インスト', section_interlude: '間奏',
+  },
+  ko: {
+    section_intro: '도입부', section_verse: '벌스', section_preChorus: '프리코러스',
+    section_chorus: '후렴', section_hook: '훅', section_bridge: '브리지', section_refrain: '반복구',
+    section_outro: '마무리', section_instrumental: '연주 부분', section_interlude: '간주',
+  },
+  pt: {
+    section_intro: 'Introdução', section_verse: 'Estrofe', section_preChorus: 'Pré-refrão',
+    section_chorus: 'Refrão', section_hook: 'Motivo marcante', section_bridge: 'Ponte', section_refrain: 'Verso recorrente',
+    section_outro: 'Final', section_instrumental: 'Parte instrumental', section_interlude: 'Interlúdio',
+  },
+};
+
 const en = { parts: 'Edit style parts', sections: 'Edit sections', add: 'Add', duplicate: 'Duplicate', remove: 'Delete', up: 'Move up', down: 'Move down', tag: 'Section tag', words: 'Words', language: 'Vocal language', auto: 'Automatic', lines: 'Sung lines', instructions: 'Additional instructions', descriptor: 'Style descriptor' };
 export const songWritingStrings: Record<Language, typeof en> = {
   en,

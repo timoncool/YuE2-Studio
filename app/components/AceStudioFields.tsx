@@ -1,6 +1,7 @@
 import React, { useState } from 'react';
 import { ChevronDown, ListChecks, Loader2, Sparkles, Undo2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { readAudioCodes, SCHEDULERS, SOLVERS } from '../services/aceEngine';
 import { SecondaryButton } from './kit/Buttons';
 import { Switch } from './kit/Switch';
@@ -238,7 +239,8 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
   onUndo: () => void;
   card: (title: string, body: React.ReactNode, actions?: React.ReactNode) => React.ReactNode;
 }) {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const createText = createTextStrings[language];
   const tt = t as unknown as (key: string) => string;
   const [advanced, setAdvanced] = useState(false);
   const dit = DIT_DEFAULTS[kind];
@@ -323,9 +325,9 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
             <div className="space-y-3">
               <Switch checked={value.use_cot_caption === true} onChange={set('use_cot_caption')} label={tt('aceCotCaption')} hint={tt('aceCotCaptionHint')} />
               <SliderField label={tt('aceTemperature')} value={get('lm_temperature')} fallback={0.85} min={0} max={2} step={0.05} onChange={set('lm_temperature')} />
-              <SliderField label={t('cfgScale')} value={get('lm_cfg_scale')} fallback={2} min={1} max={4} step={0.1} onChange={set('lm_cfg_scale')} />
-              <SliderField label="Top-P" value={get('lm_top_p')} fallback={0.9} min={0} max={1} step={0.01} onChange={set('lm_top_p')} />
-              <SliderField label={t('topK')} value={get('lm_top_k')} fallback={0} min={0} max={200} step={1} onChange={set('lm_top_k')} />
+              <SliderField label={createText.createCfgScale} value={get('lm_cfg_scale')} fallback={2} min={1} max={4} step={0.1} onChange={set('lm_cfg_scale')} />
+              <SliderField label={createText.createTopP} value={get('lm_top_p')} fallback={0.9} min={0} max={1} step={0.01} onChange={set('lm_top_p')} />
+              <SliderField label={createText.createTopK} value={get('lm_top_k')} fallback={0} min={0} max={200} step={1} onChange={set('lm_top_k')} />
               <SliderField label={tt('aceRepPenalty')} value={get('lm_rep_penalty')} fallback={1} min={1} max={1.5} step={0.01} onChange={set('lm_rep_penalty')} />
               <p className="-mt-1 text-[11px] leading-4 text-zinc-500">{tt('aceRepPenaltyHint')}</p>
               {(numberOrUndefined(value.lm_rep_penalty) ?? 1) > 1 && (

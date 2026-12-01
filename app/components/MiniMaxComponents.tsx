@@ -1,8 +1,9 @@
 import React, { useEffect, useState } from 'react';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { useI18n } from '../context/I18nContext';
 import { minimaxCaptionStrings } from '../i18n/minimaxCaption';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { apiUrl } from '../services/apiBase';
 import { CONTROL } from './AceStudioFields';
 import { Select } from './kit/Select';
@@ -31,13 +32,19 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
   const { language } = useI18n();
   const text = minimaxCaptionStrings[language];
   const [roles, setRoles] = useState<Record<string, Files> | null>(null);
-  const [error, setError] = useState<Failure | null>(null);
+  const [error, setError] = useState<Failure | 'invalid' | null>(null);
 
   useEffect(() => {
     void fetch(apiUrl('/v1/minimax/components'))
       .then(async response => {
         const body = await response.json().catch(() => null) as { roles?: Record<string, Files>; error?: string } | null;
-        if (!response.ok || !body?.roles) throw new Error(body?.error || String(response.status));
+        if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
+        if (!body?.roles || typeof body.roles !== 'object' || Array.isArray(body.roles)
+          || MINIMAX_ROLES.some(([role]) => !Array.isArray(body.roles?.[role])
+            || !body.roles[role].every(entry => typeof entry?.file === 'string' && typeof entry.installed === 'boolean'))) {
+          setError('invalid');
+          return;
+        }
         setRoles(body.roles);
       })
       .catch((reason: unknown) => setError(failureOf('modelList', reason)));
@@ -66,7 +73,9 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
         ))}
       </div>
       {partial && <div className="mt-2"><Notice text={text.componentOverridePartial} /></div>}
-      {error && <div className="mt-2"><FailureNote compact failure={error} /></div>}
+      {error && <div className="mt-2">{error === 'invalid'
+        ? <ErrorNote compact text={createTextStrings[language].createModelCatalogueInvalid} />
+        : <FailureNote compact failure={error} />}</div>}
     </div>
   );
 }
