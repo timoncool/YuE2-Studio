@@ -1291,7 +1291,7 @@ describe('Create score card', () => {
     act(() => root.render(panel({})));
     await flush();
     const label = [...host.querySelectorAll('label')].find(node => node.textContent === 'Keep the edited score for new words');
-    const checkbox = label?.querySelector('input[type="checkbox"]');
+    const checkbox = label?.querySelector<HTMLInputElement>('input[type="checkbox"]');
     expect(checkbox?.checked).toBe(false);
     act(() => checkbox!.click());
     expect(checkbox?.checked).toBe(true);

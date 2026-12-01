@@ -23,7 +23,7 @@ it.each([
     const id = `track-${index + 1}`;
     return {
       id, audio_url: '', song: {
-        id, title: id, caption: '', lyrics: '', created_at: '2026-01-01T00:00:00Z', metadata: { job_id: job.id },
+        id, title: id, caption: '', lyrics: '', created_at: '2026-01-01T00:00:00Z', metadata: { job_id: job.id }, engine_id: 'yue2',
       },
     };
   });
