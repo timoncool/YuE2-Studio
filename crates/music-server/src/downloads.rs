@@ -632,23 +632,25 @@ impl Downloader {
             return;
         }
         let mut queue = self.queue.lock().expect("download queue poisoned");
-        let previous = queue.finished.get(scope).map(|finished| &finished.progress).filter(|previous| {
-            previous.manual_archive.as_ref().is_none_or(|archive| {
+        let previous = queue.finished.get(scope).filter(|finished| {
+            finished.progress.manual_archive.as_ref().is_none_or(|archive| {
                 error == archive.transfer_error || error.strip_suffix(archive.transfer_error.as_str())
                     .is_some_and(|context| context.ends_with(": "))
             })
         });
-        let mut failed = previous.cloned().unwrap_or_else(|| DownloadProgress {
-            asset_id: SET.to_string(),
-            scope: Some(scope.to_string()),
-            downloaded_bytes: 0,
-            total_bytes: 0,
-            done: true,
-            error: None,
-            manual_archive: None,
-        });
+        let (request_id, mut failed) = match previous {
+            Some(previous) => (previous.request_id, previous.progress.clone()),
+            None => (queue.next_request_id(), DownloadProgress {
+                asset_id: SET.to_string(),
+                scope: Some(scope.to_string()),
+                downloaded_bytes: 0,
+                total_bytes: 0,
+                done: true,
+                error: None,
+                manual_archive: None,
+            }),
+        };
         failed.error = Some(error);
-        let request_id = queue.next_request_id();
         queue.publish_result(request_id, failed);
     }
 
@@ -2262,6 +2264,40 @@ mod tests {
         assert!(failed.manual_archive.is_none());
         assert_eq!(failed.asset_id, SET);
         assert!(!downloader.active_for("karaoke").await.unwrap().done);
+    }
+
+    #[tokio::test]
+    async fn a_contextualized_listen_cancellation_does_not_hide_a_queued_retry() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let runtime = Box::leak(Box::new(Asset {
+            id: "onnxruntime", relative_path: "onnxruntime.bin", ..asset()
+        }));
+        let assets: [&'static Asset; 1] = [runtime];
+        let mut karaoke = downloader.enqueue("karaoke", Vec::new());
+        assert!(karaoke.try_start(&downloader.cancel).unwrap());
+
+        let mut first = std::pin::pin!(downloader.install_all("listen", &assets));
+        let mut retry = std::pin::pin!(downloader.install_all("listen", &assets));
+        assert!(futures_util::poll!(&mut first).is_pending());
+        assert!(futures_util::poll!(&mut retry).is_pending());
+
+        assert!(downloader.cancel_for("listen").await);
+        let error = first.await.unwrap_err();
+        downloader.fail("listen", format!("ONNX Runtime: {error:#}")).await;
+        assert_eq!(
+            downloader.queue.lock().expect("download queue poisoned").finished["listen"].progress.error.as_deref(),
+            Some("ONNX Runtime: cancelled"),
+        );
+
+        fs::write(downloader.path_of(runtime), b"installed").unwrap();
+        drop(karaoke);
+        retry.await.unwrap();
+
+        let finished = downloader.active_for("listen").await.unwrap();
+        assert!(finished.done);
+        assert_eq!(finished.asset_id, runtime.id);
+        assert_eq!(finished.error, None);
     }
 
     #[tokio::test]
