@@ -34,7 +34,7 @@ import { MidiImportDialog } from './MidiImportDialog';
 import { isMidiFile, MIDI_EXTENSIONS } from '../services/midiFiles';
 import { trackMidiBase64 } from '../services/midiEditor';
 import { composePlans, composeScore, transcribe, type ScorePlan } from '../services/transcription';
-import { bedLine, chordBed, failed, instrumentalScore, matchSections, type BedSection, type SectionProposal } from '../services/scoreApi';
+import { bedLine, checkScore, chordBed, failed, fixScore, instrumentalScore, matchSections, type BedSection, type ScoreProblem, type SectionProposal } from '../services/scoreApi';
 import { BackingTempo } from './BackingTempo';
 import { BackingHarmony } from './BackingHarmony';
 import { hasOnlySectionTags, sectionTagsOnly } from '../services/instrumental';
@@ -285,6 +285,7 @@ type ScoreUndo = {
   plans: ScoreVariant[];
   selectedPlan: number;
   origin: ScoreOrigin | null;
+  fix?: { abc: string; removed?: number };
 };
 
 /** The words of the form (name, style, lyrics), kept across restarts until Reset clears them. */
@@ -597,7 +598,7 @@ type CreateAction = { label: string; run: () => void };
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
 /** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
-const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source', lyrics: 'lyrics' };
+const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
 
 /** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
  * the field is not on the form. */
@@ -608,7 +609,7 @@ function goToField(field?: string): boolean {
   if (!box) return false;
   const still = window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
   box.scrollIntoView({ block: 'center', behavior: still ? 'auto' : 'smooth' });
-  const target = box.matches('textarea, input, button, [role="combobox"]') ? box
+  const target = box.matches('textarea, input, button, [role="combobox"], [tabindex="-1"]') ? box
     : box.querySelector<HTMLElement>('textarea, input:not([type="hidden"]), [role="combobox"], button');
   target?.focus({ preventScroll: true });
   if (!still) {
@@ -1094,6 +1095,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [plans, setPlans] = useState<ScoreVariant[]>([]);
   const [selectedPlan, setSelectedPlan] = useState(0);
   const [scoreUndo, setScoreUndo] = useState<ScoreUndo | null>(null);
+  const [checkedScore, setCheckedScore] = useState<{ abc: string; signal: AbortSignal; problem: ScoreProblem } | null>(null);
+  const [scoreFix, setScoreFix] = useState<{ signal: AbortSignal; error?: string } | null>(null);
+  const scoreProblemId = React.useId();
+  const createScoreReasonId = React.useId();
   const [scoreOrigin, setScoreOrigin] = useState<ScoreOrigin | null>(null);
   const [melodySource, setMelodySource] = useState<'mic' | 'track' | null>(null);
   const melodyPanel = useRef(0);
@@ -1236,7 +1241,34 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const effectiveCot: YueCot = cot || (defaults.cot as YueCot) || 'full';
   const hasScore = Boolean(abc.trim());
   const scoreDisabled = effectiveCot === 'off';
-  const scoreBusy = composing || waitingToCompose !== null || bedBusy || melodyReading || assisting === 'score';
+  const checkScoreEnabled = (yue || packedYue) && !scoreDisabled && hasScore;
+  useEffect(() => {
+    if (!checkScoreEnabled) return;
+    const controller = new AbortController();
+    const { signal } = controller;
+    const timer = window.setTimeout(async () => {
+      try {
+        const { problem } = await checkScore(abc, signal);
+        if (!signal.aborted) setCheckedScore(problem ? { abc, signal, problem } : null);
+      } catch {
+        if (!signal.aborted) setCheckedScore(null);
+      }
+    }, 500);
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [abc, checkScoreEnabled]);
+  const currentScoreCheck = checkScoreEnabled && checkedScore?.abc === abc && !checkedScore.signal.aborted ? checkedScore : null;
+  const scoreProblem = currentScoreCheck?.problem;
+  const scoreProblemText = scoreProblem && tt({
+    header_missing: 'scoreHeaderMissing',
+    no_voice_bars: 'scoreNoVoiceBars',
+    stray_colons: 'scoreStrayColons',
+  }[scoreProblem.code]);
+  const currentScoreFix = currentScoreCheck && scoreFix?.signal === currentScoreCheck.signal ? scoreFix : null;
+  const scoreBusy = composing || waitingToCompose !== null || bedBusy || melodyReading || assisting === 'score'
+    || (currentScoreFix !== null && currentScoreFix.error === undefined);
   const scoreEditsDisabled = compositionLocked || scoreBusy;
   const continueUnavailable = !yue;
   const continueDisabled = scoreEditsDisabled || continueUnavailable || !ready || !hasScore || scoreDisabled;
@@ -1400,8 +1432,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
   };
 
-  const replaceScore = (value: string, keepOrigin = false) => {
-    setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin });
+  const replaceScore = (value: string, keepOrigin = false, fix?: { removed?: number }) => {
+    setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin,
+      fix: fix && { abc: value, ...fix } });
     setAbc(value);
     if (!keepOrigin) setScoreCover(null);
     setScoreOpening(keepOrigin && scoreOpening);
@@ -1426,6 +1459,25 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setScoreOrigin(scoreUndo.origin);
     setEditingEmptyAbc(false);
     setScoreUndo(null);
+  };
+
+  const openScoreEditor = () => {
+    cancelCoverRead();
+    setEditorOpen(true);
+  };
+
+  const repairScore = async () => {
+    if (!currentScoreCheck || scoreEditsDisabled || !currentScoreCheck.problem.fixable) return;
+    const { signal, problem } = currentScoreCheck;
+    setScoreFix({ signal });
+    try {
+      const fixed = await fixScore(abc, problem.code);
+      if (signal.aborted) return;
+      replaceScore(fixed.abc, true, { removed: problem.code === 'stray_colons' ? fixed.removed : undefined });
+      setScoreFix(null);
+    } catch (reason) {
+      if (!signal.aborted) setScoreFix({ signal, error: String(reason) });
+    }
   };
 
   const clearScore = () => {
@@ -2486,6 +2538,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
+    if (scoreProblemText) return { kind: 'system', text: scoreProblemText, action: { label: tt('scoreGoTo'), run: () => goToField('score') } };
     const system: CreateBlock[] = [];
     const wait: CreateBlock[] = [];
     const field: CreateBlock[] = [];
@@ -2857,6 +2910,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </div>}
             {scoreUndo && <div className="mt-3">
               <Notice tone="info" text={tt('scoreReplaced')} action={{ label: tt('scoreUndo'), run: undoScore, disabled: scoreBusy }} />
+              {scoreUndo.fix?.abc === abc && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
+                {scoreUndo.fix.removed === undefined ? tt('scoreHeaderFixed') : tt('scoreStrayColonsFixed').replace('{n}', String(scoreUndo.fix.removed))}
+              </p>}
             </div>}
             {compositionLocked && <div className="mt-3">
               <Notice tone="info" text={tt('scoreCompositionKept').replace('{name}', () => compositionTitle || name || t('untitled'))}
@@ -2898,9 +2954,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 editScore(abc.replace(CHORD_SYMBOLS, ''));
               }, disabled: scoreEditsDisabled }} /></div>
             )}
+            {scoreProblem && <div id={scoreProblemId} data-create-field="score" role="group" aria-label={tt('scoreCardTitle')} tabIndex={-1} className="mt-2">
+              <Notice text={scoreProblemText} action={scoreProblem.code === 'no_voice_bars'
+                ? { label: tt('scoreOpenEditor'), run: openScoreEditor, disabled: scoreEditsDisabled }
+                : scoreProblem.fixable ? {
+                  label: tt(scoreProblem.code === 'header_missing' ? 'scoreAddCMajor' : 'scoreRemoveStrayColons'),
+                  run: () => void repairScore(),
+                  disabled: scoreEditsDisabled,
+                } : undefined} />
+              {currentScoreFix?.error && <div className="mt-2">
+                <ErrorNote compact text={tt('scoreFixFailed')} detail={currentScoreFix.error} />
+              </div>}
+            </div>}
             {hasScore && <ScoreView key={selectedPlan} className="mt-3" abc={abc} title={name} lyrics={lyrics}
               onChange={value => { cancelCoverRead(); editScore(value); }}
-              onEdit={() => { cancelCoverRead(); setEditorOpen(true); }} editsDisabled={scoreEditsDisabled}
+              onEdit={openScoreEditor} editsDisabled={scoreEditsDisabled}
               showSongbook={false}
               afterActions={<div className="mb-2">
                 <div className="flex flex-wrap items-center gap-2">
@@ -4168,7 +4236,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         <button
           type="button"
           onClick={submit}
+          disabled={Boolean(scoreProblem)}
           aria-disabled={unavailable ? true : undefined}
+          aria-describedby={scoreProblem ? createScoreReasonId : undefined}
           data-create-block={block?.kind}
           aria-keyshortcuts="Control+Enter Meta+Enter"
           className={`relative flex h-12 min-w-0 flex-1 items-center justify-center gap-2 px-3 text-base font-bold transition-colors hover:bg-white/15 focus-visible:outline-2 focus-visible:-outline-offset-4 focus-visible:outline-white @max-[18rem]:text-sm ${cloud ? 'rounded-xl' : 'rounded-l-xl'} ${unavailable ? 'cursor-not-allowed' : ''}`}
@@ -4201,6 +4271,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           </div>}
         </PickerPill></Tip>}
         </div>
+        {scoreProblemText && <p id={createScoreReasonId} role="status" className="mt-2 text-xs text-[var(--color-text)]">
+          {scoreProblemText}{' '}
+          <a href={`#${scoreProblemId}`} className="underline" onClick={event => { event.preventDefault(); goToField('score'); }}>{tt('scoreGoTo')}</a>
+        </p>}
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
       </footer>
       {(yue || packedYue) && editorOpen && !compositionLocked && (

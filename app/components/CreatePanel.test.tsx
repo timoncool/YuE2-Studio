@@ -28,7 +28,8 @@ let librarySongs: Song[] = [];
 let setupExtras: Record<string, unknown> = {};
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' || key === 'scoreVariant' ? yue2.en[key] : key,
+  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
+    || key === 'scoreVariant' || key === 'scoreStrayColonsFixed' ? yue2.en[key] : key,
     songCount: (count: number) => `${count} songs` }),
 }));
 vi.mock('../services/studioQueries', async original => ({
@@ -50,7 +51,8 @@ vi.mock('../services/transcription', () => ({
   composePlans: (...args: unknown[]) => composePlans(...args),
   transcribe: (...args: unknown[]) => transcribe(...args),
 }));
-vi.mock('../services/scoreApi', () => ({
+vi.mock('../services/scoreApi', async original => ({
+  ...await original<typeof import('../services/scoreApi')>(),
   instrumentalScore: (abc: string) => instrumentalScore(abc),
   failed: (answer: { error?: string }) => typeof answer?.error === 'string',
   chordBed: (...args: unknown[]) => chordBed(...args),
@@ -767,6 +769,185 @@ describe('Create score card', () => {
     Object.defineProperty(input, 'files', { value: [file], configurable: true });
     await act(async () => { input.dispatchEvent(new Event('change', { bubbles: true })); });
   };
+
+  describe('server score check', () => {
+    const checkPath = '/v1/score/check';
+    const fixPath = '/v1/score/fix';
+    const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+    const scoreIssue = () => host.querySelector('[data-create-field="score"]');
+    const createButton = () => buttonNamed('create')!;
+    const scoreRequests = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === checkPath);
+
+    beforeEach(() => { vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] }); });
+    afterEach(() => { vi.useRealTimers(); });
+
+    it('blocks Create for a missing vocal part and opens the folded card and note editor', async () => {
+      vi.mocked(fetch).mockImplementation(async url => url === checkPath
+        ? Response.json({ problem: { code: 'no_voice_bars', fixable: false } })
+        : Response.json({}));
+      localStorage.setItem('studio.createFolded', JSON.stringify(['score']));
+      draft();
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(createButton().disabled).toBe(true);
+      const footer = createButton().closest('footer')!;
+      expect(footer.textContent).toContain('scoreNoVoiceBars');
+      expect(scoreIssue()).toBeNull();
+      const link = footer.querySelector('a')!;
+      expect(link.textContent).toBe('scoreGoTo');
+      const scroll = vi.spyOn(Element.prototype, 'scrollIntoView');
+      try {
+        act(() => link.click());
+        expect(document.activeElement).toBe(scoreIssue());
+        expect(scroll).toHaveBeenCalledWith(expect.objectContaining({ block: 'center' }));
+      } finally {
+        scroll.mockRestore();
+      }
+      expect(scoreIssue()?.textContent).toContain('scoreNoVoiceBars');
+      click(buttonNamed('scoreOpenEditor')!);
+      expect(host.querySelector('[aria-label="MIDI editor"]')?.textContent).toBe(opening);
+      expect(sent).toHaveLength(0);
+    });
+
+    it('adds C major through the server and can undo the replacement', async () => {
+      const missingKey = 'X:1\nCDEF|';
+      vi.mocked(fetch).mockImplementation(async (url, options) => {
+        if (url === checkPath) return Response.json({ problem: options?.body === JSON.stringify({ abc: missingKey })
+          ? { code: 'header_missing', fields: ['K'], fixable: true } : null });
+        if (url === fixPath) return Response.json({ abc: opening, added: ['K'] });
+        return Response.json({});
+      });
+      draft({ abc: missingKey });
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(createButton().disabled).toBe(true);
+      expect(scoreIssue()?.textContent).toContain('scoreHeaderMissing');
+      await act(async () => { buttonNamed('scoreAddCMajor')!.click(); });
+      expect(fetch).toHaveBeenCalledWith(fixPath, expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ abc: missingKey, code: 'header_missing' }),
+      }));
+      expect(notation()).toBe(opening);
+      expect(host.textContent).toContain('scoreHeaderFixed');
+      expect(host.textContent).toContain('scoreReplaced');
+      expect(createButton().disabled).toBe(false);
+
+      click(buttonNamed('scoreUndo')!);
+      expect(notation()).toBe(missingKey);
+      expect(host.textContent).not.toContain('scoreHeaderFixed');
+      await advance(500);
+      expect(createButton().disabled).toBe(true);
+    });
+
+    it('reports how many symbols the server removed', async () => {
+      const withColons = 'X:1\nK:C\nC:D:E:F|';
+      vi.mocked(fetch).mockImplementation(async url => {
+        if (url === checkPath) return Response.json({ problem: { code: 'stray_colons', count: 3, fixable: true } });
+        if (url === fixPath) return Response.json({ abc: opening, removed: 3 });
+        return Response.json({});
+      });
+      draft({ abc: withColons });
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(scoreIssue()?.textContent).toContain('scoreStrayColons');
+      await act(async () => { buttonNamed('scoreRemoveStrayColons')!.click(); });
+      expect(fetch).toHaveBeenCalledWith(fixPath, expect.objectContaining({
+        method: 'POST', body: JSON.stringify({ abc: withColons, code: 'stray_colons' }),
+      }));
+      expect(notation()).toBe(opening);
+      expect(buttonNamed('scoreUndo')).toBeDefined();
+      expect(host.textContent).toContain('Removed symbols the model can’t sing: 3');
+    });
+
+    it('leaves the score untouched when the server rejects a repair', async () => {
+      vi.mocked(fetch).mockImplementation(async url => {
+        if (url === checkPath) return Response.json({ problem: { code: 'header_missing', fixable: true } });
+        if (url === fixPath) return Response.json({ code: 'score_not_fixable' }, { status: 422 });
+        return Response.json({});
+      });
+      draft();
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      await act(async () => { buttonNamed('scoreAddCMajor')!.click(); });
+      expect(scoreIssue()?.querySelector('[role="alert"]')?.textContent).toContain('scoreFixFailed');
+      expect(notation()).toBe(opening);
+      expect(buttonNamed('scoreUndo')).toBeUndefined();
+      expect(createButton().disabled).toBe(true);
+    });
+
+    it('does not offer a server repair for an unfixable problem', async () => {
+      vi.mocked(fetch).mockImplementation(async url => url === checkPath
+        ? Response.json({ problem: { code: 'header_missing', fixable: false } })
+        : Response.json({}));
+      draft();
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(scoreIssue()?.textContent).toContain('scoreHeaderMissing');
+      expect(buttonNamed('scoreAddCMajor')).toBeUndefined();
+      expect(createButton().disabled).toBe(true);
+    });
+
+    it('does not block Create or show a score notice on a network failure', async () => {
+      vi.mocked(fetch).mockImplementation(async url => {
+        if (url === checkPath) throw new Error('Network unavailable');
+        return Response.json({});
+      });
+      draft();
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(scoreRequests()).toHaveLength(1);
+      expect(scoreIssue()).toBeNull();
+      expect(createButton().disabled).toBe(false);
+      expect(createUnavailable()).toBe(false);
+    });
+
+    it.each([{ abc: ' \n ' }, { cot: 'off' }])('skips the check for a draft with %j', async fields => {
+      draft(fields);
+      act(() => root.render(panel({})));
+      await advance(1000);
+      expect(scoreRequests()).toHaveLength(0);
+      expect(createButton().disabled).toBe(false);
+    });
+
+    it('debounces edits and ignores an older response even if it arrives after abort', async () => {
+      let finishFirst!: (response: Response) => void;
+      const first = new Promise<Response>(resolve => { finishFirst = resolve; });
+      vi.mocked(fetch).mockImplementation(async (url, options) => {
+        if (url !== checkPath) return Response.json({});
+        if (options?.body === JSON.stringify({ abc: another })) return first;
+        return Response.json({ problem: null });
+      });
+      draft();
+      act(() => root.render(panel({})));
+
+      await advance(200);
+      type(abcField()!, completed);
+      await advance(200);
+      type(abcField()!, another);
+      await advance(499);
+      expect(scoreRequests()).toHaveLength(0);
+      await advance(1);
+      expect(scoreRequests()).toHaveLength(1);
+      const [, request] = scoreRequests()[0];
+      expect(request).toMatchObject({ method: 'POST', body: JSON.stringify({ abc: another }) });
+      expect(request?.signal?.aborted).toBe(false);
+      expect(scoreIssue()).toBeNull();
+      expect(createButton().disabled).toBe(false);
+
+      type(abcField()!, opening);
+      expect(request?.signal?.aborted).toBe(true);
+      await advance(500);
+      expect(scoreRequests()).toHaveLength(2);
+      await act(async () => { finishFirst(Response.json({ problem: { code: 'header_missing', fixable: true } })); });
+      expect(scoreIssue()).toBeNull();
+      expect(createButton().disabled).toBe(false);
+    });
+  });
 
   it('shows the empty state and all five sources without an ABC field', async () => {
     act(() => root.render(panel({})));
