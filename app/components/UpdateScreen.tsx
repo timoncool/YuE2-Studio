@@ -82,7 +82,11 @@ export const UpdatePlanView: React.FC<{
       pendingRead.current = { generation, request };
     }
     return pendingRead.current.request.then(next => {
-      if (generation === readGeneration.current) accept(next);
+      if (generation !== readGeneration.current) return;
+      if (next.job?.status === 'done') {
+        setActionError(failure => failure?.key === 'appUpdate' ? null : failure);
+      }
+      accept(next);
     }, problem => {
       if (generation === readGeneration.current && (!windowConnection || !(problem instanceof TypeError))) {
         setPlanError(failureOf('updatePlan', problem));

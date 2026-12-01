@@ -125,6 +125,46 @@ describe('UpdatePlanView', () => {
     }
   });
 
+  it.each([false, true])('clears the Apply conflict when a read confirms completion (after polling: %s)', async (afterPolling) => {
+    vi.useFakeTimers();
+    const appliedPlan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
+    const initialPlan = { ...appliedPlan, freed: 1,
+      retired: [{ what: 'engine', name: 'Old engine', paths: [], size: 1, reason_code: 'unused', reason: '' }] };
+    const job = { status: 'running', error: null, updated: [], added: [] };
+    let finishApply!: (response: Response) => void;
+    const pendingApply = new Promise<Response>(resolve => { finishApply = resolve; });
+    let updateFinished = !afterPolling;
+    const request = vi.fn(async (url: string) => {
+      if (url === '/setup/update/apply') return pendingApply;
+      return updateFinished
+        ? Response.json({ plan: appliedPlan, job: { ...job, status: 'done' } })
+        : Response.json({ plan: initialPlan, job });
+    }).mockResolvedValueOnce(Response.json({ plan: initialPlan, job: null }));
+    vi.stubGlobal('fetch', request);
+    const ref = createRef<UpdatePlanHandle>();
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView ref={ref} connection="window" />));
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'updateApply')!.click());
+
+    let reload!: Promise<void>;
+    await act(async () => { reload = ref.current!.reload(); });
+    expect(request).toHaveBeenCalledTimes(2);
+    await act(async () => {
+      finishApply(Response.json({ error: 'An update is already running' }, { status: 409 }));
+      await reload;
+    });
+
+    if (afterPolling) {
+      expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not install the update');
+      expect(host.textContent).not.toContain('updateDone');
+      updateFinished = true;
+      await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    }
+    expect(host.textContent).toContain('updateDone');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
   it('marks finished rows done and waiting rows queued while the update runs', async () => {
     const row = (id: string, download: number) => ({ id, part: 'engine', ids: [id], name: id, from: null, to: '1', bytes: 100 * 2 ** 20, download, reason_code: '', reason: '' });
     const plan = { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: true };
