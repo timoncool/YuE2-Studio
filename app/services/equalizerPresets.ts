@@ -71,6 +71,19 @@ export function writeEqf(presets: EqPreset[]): Blob {
   return new Blob([creator({ presets: eqf })], { type: 'application/octet-stream' });
 }
 
+export function createEqfExport(
+  selectedName: string | null,
+  untitledFilename: string,
+  settings: Pick<EqPreset, 'preamp' | 'gains'>,
+): { filename: string; blob: Blob } {
+  // The embedded EQF name uses single-byte encoding; the filename can be Unicode.
+  const name = selectedName ?? 'Studio';
+  return {
+    filename: `${selectedName ?? untitledFilename}.eqf`,
+    blob: writeEqf([{ name, preamp: settings.preamp, gains: settings.gains }]),
+  };
+}
+
 /** Presets the user saved or imported. */
 const OWN = 'studio:equalizer-own-presets';
 

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { ruFixPlayerDj } from '../i18n/ruFixPlayerDj';
-import { readEqf, SITUATION_PRESETS, WINAMP_PRESETS, writeEqf } from './equalizerPresets';
+import { createEqfExport, readEqf, SITUATION_PRESETS, WINAMP_PRESETS } from './equalizerPresets';
 
 describe('equalizer preset names', () => {
   const builtIns = [...WINAMP_PRESETS, ...SITUATION_PRESETS];
@@ -47,6 +47,15 @@ describe('equalizer preset names', () => {
 
   it('round-trips a user EQF preset named like a built-in without assigning a label key', async () => {
     const userPreset = { name: 'Rock', preamp: 12, gains: [12, -12, 12, -12, 12, -12, 12, -12, 12, -12] };
-    expect(readEqf(await writeEqf([userPreset]).arrayBuffer())).toEqual([userPreset]);
+    const { filename, blob } = createEqfExport(userPreset.name, ruFixPlayerDj.ru.eqPresetUntitled, userPreset);
+    expect(filename).toBe('Rock.eqf');
+    expect(readEqf(await blob.arrayBuffer())).toEqual([userPreset]);
+  });
+
+  it.each(Object.entries(ruFixPlayerDj))('localizes only the unnamed EQF filename in %s', async (_language, labels) => {
+    const settings = { preamp: 12, gains: Array<number>(10).fill(-12) };
+    const { filename, blob } = createEqfExport(null, labels.eqPresetUntitled, settings);
+    expect(filename).toBe(`${labels.eqPresetUntitled}.eqf`);
+    expect(readEqf(await blob.arrayBuffer())).toEqual([{ name: 'Studio', ...settings }]);
   });
 });

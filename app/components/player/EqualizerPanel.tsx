@@ -3,7 +3,7 @@ import { Download, Move, RotateCcw, Save, Upload, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
 import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
-import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
+import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, createEqfExport, ownPresets, readEqf, storeOwnPresets, type EqPreset } from '../../services/equalizerPresets';
 import { saveFile } from '../../services/saveFile';
 import { useFloatable } from '../../services/useFloatable';
 import { NumberField } from '../NumberField';
@@ -107,8 +107,8 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   };
 
   const exportEqf = () => {
-    const name = eq.preset ?? presetLabels.eqPresetUntitled;
-    void saveFile(`${name}.eqf`, { blob: writeEqf([current(name)]) });
+    const { filename, blob } = createEqfExport(eq.preset, presetLabels.eqPresetUntitled, eq);
+    void saveFile(filename, { blob });
   };
 
   return (
