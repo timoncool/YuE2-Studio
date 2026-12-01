@@ -28,6 +28,8 @@ pub(crate) struct Profile {
     files: [&'static str; 5],
     #[serde(skip)]
     sizes: [u64; 5],
+    #[serde(skip)]
+    sha256: [&'static str; 5],
 }
 
 #[derive(Debug, Serialize)]
@@ -85,6 +87,7 @@ pub(crate) fn profiles() -> &'static [Profile] {
             let entries = ROLES.map(|role| crate::components::file(&set.roles[role]).expect("checked by the catalogue"));
             let files = entries.each_ref().map(|file| leak(file.path.rsplit('/').next().unwrap_or(&file.path)));
             let sizes = entries.each_ref().map(|file| file.bytes);
+            let sha256 = entries.each_ref().map(|file| leak(&file.sha256));
             Profile {
                 id: leak(&set.id),
                 label: leak(&set.label["en"]),
@@ -93,6 +96,7 @@ pub(crate) fn profiles() -> &'static [Profile] {
                 requires_cuda13: set.requires.iter().any(|need| need == "cuda13"),
                 files,
                 sizes,
+                sha256,
             }
         })
         .collect();
@@ -162,9 +166,9 @@ impl Profile {
         self.files
             .into_iter()
             .zip(self.sizes)
-            .filter_map(|(file, expected)| {
-                let exists = fs::metadata(root.join(file))
-                    .is_ok_and(|entry| entry.is_file() && entry.len() == expected);
+            .zip(self.sha256)
+            .filter_map(|((file, expected), sha256)| {
+                let exists = crate::downloads::model_file_matches(expected, Some(sha256), &root.join(file));
                 (!exists).then_some(file)
             })
             .collect()
@@ -504,6 +508,33 @@ mod tests {
         );
     }
 
+    #[test]
+    fn native_music_minimax_readiness_requires_the_pin_at_an_adapter_root() {
+        static PROFILE: Profile = Profile {
+            id: "fixture",
+            label: "Fixture",
+            vram_gb: 0.0,
+            total_bytes: 15,
+            requires_cuda13: false,
+            files: ["lm", "depth", "cond", "dit", "vae"],
+            sizes: [3; 5],
+            sha256: ["ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"; 5],
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let preferred = directory.path().join("preferred");
+        let other = directory.path().join("other");
+        for (root, dit) in [(&preferred, &b"xyz"[..]), (&other, &b"abc"[..])] {
+            fs::create_dir(root).unwrap();
+            for file in PROFILE.files {
+                fs::write(root.join(file), if file == "dit" { dit } else { b"abc" }).unwrap();
+            }
+        }
+        let invalid = PROFILE.status_on_disk(std::slice::from_ref(&preferred));
+        assert!(!invalid.ready);
+        assert_eq!(invalid.missing, ["dit"]);
+        assert!(PROFILE.status_on_disk(&[preferred, other]).ready);
+    }
+
     #[tokio::test(flavor = "current_thread")]
     async fn minimax_fixture_child() {
         let Ok(port) = env::var("YUE_MINIMAX_TEST_CHILD_PORT") else {
@@ -700,7 +731,8 @@ impl Runtime {
             .iter()
             .find(|profile| profile.id == profile_id)
             .with_context(|| format!("unknown MiniMax profile {profile_id}"))?;
-        let launch = install.for_profile(profile)?;
+        let launch = tokio::task::spawn_blocking(move || install.for_profile(profile))
+            .await.context("the MiniMax model check stopped")??;
 
         let mut running = self.running.lock().await;
         if let Some(current) = running.as_mut() {

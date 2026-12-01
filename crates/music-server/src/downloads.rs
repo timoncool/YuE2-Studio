@@ -14,7 +14,8 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, Ordering};
-use std::sync::{Arc, Mutex as QueueMutex};
+use std::sync::{Arc, LazyLock, Mutex as QueueMutex};
+use std::time::SystemTime;
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -285,7 +286,7 @@ impl Downloader {
     /// in `take_over`. Native catalogue weights must also match their pin.
     pub fn is_installed(&self, asset: &Asset) -> bool {
         if is_native_model_file(asset) {
-            return model_file_matches(asset.bytes, asset.url, &self.path_of(asset));
+            return model_file_matches(asset.bytes, crate::pin_sha::sha256(asset.url), &self.path_of(asset));
         }
         if !self.present(asset) {
             return false;
@@ -795,7 +796,7 @@ impl Downloader {
             anyhow::ensure!(assets.len() == 1 && release_archive_name(assets[0]).is_some(),
                 "this component has no pinned runtime archive");
         }
-        let mut pending: Vec<_> = assets.iter().copied().filter(|asset| !self.is_installed(asset)).collect();
+        let pending = self.missing_in_set(assets, Self::is_installed).await?;
         if pending.is_empty() {
             if let Some(request_id) = request_id {
                 let mut result = DownloadProgress::pending(scope, assets);
@@ -806,7 +807,7 @@ impl Downloader {
         }
         let mut turn = self.enqueue(scope, pending.clone(), request_id);
         let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
-        pending.retain(|asset| !self.is_installed(asset));
+        let pending = self.missing_in_set(&pending, Self::is_installed).await?;
         let total = self.register_set(&turn.request, &pending, &mut progress)?;
         drop(progress);
 
@@ -824,6 +825,20 @@ impl Downloader {
         outcome
     }
 
+    async fn missing_in_set(
+        &self, assets: &[&'static Asset], is_installed: fn(&Self, &Asset) -> bool,
+    ) -> Result<Vec<&'static Asset>> {
+        let missing = move |assets: &[&'static Asset], downloader: &Self| {
+            assets.iter().copied().filter(|asset| !is_installed(downloader, asset)).collect()
+        };
+        if assets.iter().any(|asset| is_native_model_file(asset)) {
+            let (assets, downloader) = (assets.to_vec(), self.clone());
+            return tokio::task::spawn_blocking(move || missing(&assets, &downloader))
+                .await.context("the native model check stopped");
+        }
+        Ok(missing(assets, self))
+    }
+
     fn register_set(
         &self, request: &QueuedDownload, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
     ) -> Result<u64> {
@@ -833,7 +848,7 @@ impl Downloader {
         active.total_bytes = total;
         if let Err(error) = &validation {
             active.done = true;
-            active.error = Some(error.to_string());
+            active.error = Some(format!("{error:#}"));
             self.queue.lock().expect("download queue poisoned").publish_result(request.id, active);
         } else {
             active.downloaded_bytes = pending.iter().map(|asset| self.partial_bytes(asset)).sum();
@@ -895,9 +910,12 @@ impl Downloader {
                 Err(anyhow::anyhow!("cancelled"))
             }
             Some(error) => Err(error),
-            None => match assets.iter().find(|asset| !is_installed(self, asset)) {
-                Some(asset) => Err(anyhow::anyhow!("{} finished downloading but its files are not on disk", asset.label)),
-                None => Ok(()),
+            None => match self.missing_in_set(assets, is_installed).await {
+                Ok(missing) => match missing.first() {
+                    Some(asset) => Err(anyhow::anyhow!("{} finished downloading but its files are not on disk", asset.label)),
+                    None => Ok(()),
+                },
+                Err(error) => Err(error),
             },
         };
         *hint = manual_archive.filter(|_| !self.cancel.load(std::sync::atomic::Ordering::Relaxed));
@@ -905,7 +923,7 @@ impl Downloader {
         let mut queue = self.queue.lock().expect("download queue poisoned");
         if let Some(mut active) = progress.take() {
             active.done = true;
-            active.error = outcome.as_ref().err().map(|error| error.to_string());
+            active.error = outcome.as_ref().err().map(|error| format!("{error:#}"));
             active.manual_archive = hint.clone();
             if outcome.is_ok() {
                 active.downloaded_bytes = total;
@@ -993,9 +1011,62 @@ fn is_native_model_file(asset: &Asset) -> bool {
     })
 }
 
-fn model_file_matches(bytes: u64, url: &'static str, path: &Path) -> bool {
-    fs::metadata(path).is_ok_and(|meta| meta.is_file() && meta.len() == bytes)
-        && crate::pin_sha::sha256(url).is_none_or(|sha| crate::pin_sha::holds(path, sha))
+#[derive(Clone, Copy, PartialEq, Eq)]
+struct ModelFileState {
+    size: u64,
+    modified: SystemTime,
+}
+
+type ModelVerdict = Arc<QueueMutex<Option<(ModelFileState, bool)>>>;
+
+fn model_verdict(path: &Path, pinned: &'static str) -> ModelVerdict {
+    type Verdicts = HashMap<(PathBuf, &'static str), ModelVerdict>;
+    static VERDICTS: LazyLock<QueueMutex<Verdicts>> = LazyLock::new(QueueMutex::default);
+    VERDICTS.lock().expect("native model cache poisoned")
+        .entry((path.to_owned(), pinned)).or_default().clone()
+}
+
+impl ModelFileState {
+    fn read(path: &Path) -> io::Result<Self> {
+        let metadata = fs::metadata(path)?;
+        if !metadata.is_file() {
+            return Err(io::Error::new(io::ErrorKind::InvalidInput, "not a regular file"));
+        }
+        Ok(Self { size: metadata.len(), modified: metadata.modified()? })
+    }
+}
+
+/// Call on the blocking pool when invoked from the async runtime.
+pub(crate) fn model_file_matches(bytes: u64, pinned: Option<&'static str>, path: &Path) -> bool {
+    let Some(pinned) = pinned else {
+        return fs::metadata(path).is_ok_and(|metadata| metadata.is_file() && metadata.len() == bytes);
+    };
+    let verdict = model_verdict(path, pinned);
+    let mut verdict = verdict.lock().expect("native model verdict poisoned");
+    let Ok(state) = ModelFileState::read(path) else {
+        *verdict = None;
+        return false;
+    };
+    if state.size != bytes {
+        *verdict = None;
+        return false;
+    }
+    if let Some((known, matches)) = *verdict && known == state {
+        return matches;
+    }
+    let actual = match crate::install_record::sha256_of(path) {
+        Ok(actual) => actual,
+        Err(error) => {
+            eprintln!("[ERROR] {} could not be hashed: {error:#}", path.display());
+            return false;
+        }
+    };
+    if !ModelFileState::read(path).is_ok_and(|current| current == state) {
+        return false;
+    }
+    let matches = actual == pinned;
+    *verdict = Some((state, matches));
+    matches
 }
 
 async fn fetch(
@@ -1009,8 +1080,8 @@ async fn fetch(
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
     let reusable = if is_native_model_file(asset) {
-        let (bytes, url, target) = (asset.bytes, asset.url, target.to_path_buf());
-        tokio::task::spawn_blocking(move || model_file_matches(bytes, url, &target)).await?
+        let (bytes, pinned, target) = (asset.bytes, crate::pin_sha::sha256(asset.url), target.to_path_buf());
+        tokio::task::spawn_blocking(move || model_file_matches(bytes, pinned, &target)).await?
     } else {
         holds_todays(asset.kind == AssetKind::Model, asset.url, target).await
     };
@@ -1030,8 +1101,8 @@ async fn fetch(
     }
     let mut outcome = fetch_absent(http, asset, target, progress, cancel).await;
     if set_aside && outcome.is_ok() {
-        let (url, file) = (asset.url, target.to_path_buf());
-        outcome = tokio::task::spawn_blocking(move || crate::pin_sha::check(url, &file).map(|_| ()))
+        let (asset, file) = (*asset, target.to_path_buf());
+        outcome = tokio::task::spawn_blocking(move || check_downloaded_file(&asset, &file).map(|_| ()))
             .await
             .unwrap_or_else(|error| Err(anyhow::anyhow!("the check of {} failed: {error}", target.display())));
     }
@@ -1105,7 +1176,7 @@ async fn unless_cancelled<T>(cancel: &std::sync::atomic::AtomicBool, work: impl 
 }
 
 fn try_another_source(error: &anyhow::Error) -> bool {
-    matches!(failure_code(error), "network" | "http_status" | "rate_limited" | "size_mismatch" | "hash_mismatch")
+    matches!(failure_code(error), "network" | "http_status" | "rate_limited" | "size_mismatch" | "catalogue_size_mismatch" | "hash_mismatch")
         || error.chain().any(|cause| cause.downcast_ref::<reqwest::Error>().is_some_and(|error| error.is_body() || error.is_decode() || error.is_request() || error.is_timeout()))
 }
 
@@ -1120,7 +1191,7 @@ fn take_model_from_installations(asset: &Asset, target: &Path, own_root: &Path, 
         let source = neighbor.data_dir.join(relative);
         if !source.is_file() { continue; }
         match studio_hub_client::neighbors::take_file(&source, target, true, |staged| {
-            if is_native_model_file(asset) { model_file_matches(asset.bytes, asset.url, staged) }
+            if is_native_model_file(asset) { model_file_matches(asset.bytes, crate::pin_sha::sha256(asset.url), staged) }
             else { crate::pin_sha::accepts(asset.url, staged) }
         }) {
             Ok(()) => {
@@ -1188,6 +1259,38 @@ fn partial_for_target(asset: &Asset, target: &Path) -> PathBuf {
     target.with_extension("part")
 }
 
+#[derive(Debug)]
+struct CatalogueSizeMismatch {
+    label: &'static str,
+    actual: u64,
+    expected: u64,
+}
+
+impl std::fmt::Display for CatalogueSizeMismatch {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(formatter, "{} has {} bytes, the catalogue requires {}", self.label, self.actual, self.expected)
+    }
+}
+
+impl std::error::Error for CatalogueSizeMismatch {}
+
+#[derive(Debug)]
+struct MirrorFailures(Vec<(String, anyhow::Error)>);
+
+impl std::fmt::Display for MirrorFailures {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        for (index, (source, error)) in self.0.iter().enumerate() {
+            if index > 0 {
+                formatter.write_str(" | ")?;
+            }
+            write!(formatter, "{source}: {error:#}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::error::Error for MirrorFailures {}
+
 async fn fetch_mirrors(
     http: &reqwest::Client,
     asset: &Asset,
@@ -1202,10 +1305,10 @@ async fn fetch_mirrors(
             Ok(()) => return Ok(()),
             Err(_) if cancel.load(std::sync::atomic::Ordering::Relaxed) => bail!("cancelled"),
             Err(error) if !try_another_source(&error) => return Err(error),
-            Err(error) => failures.push(format!("{source}: {error:#}")),
+            Err(error) => failures.push((source.clone(), error)),
         }
     }
-    bail!("{}", failures.join(" | "))
+    Err(MirrorFailures(failures).into())
 }
 
 async fn fetch_verified_source(
@@ -1242,17 +1345,21 @@ async fn fetch_from(
         }
     };
     let (plan, url) = unless_cancelled(&cancel, probe).await?;
+    let native_model = is_native_model_file(asset);
     if plan.total > 0 {
+        if native_model && plan.total != asset.bytes {
+            return Err(CatalogueSizeMismatch { label: asset.label, actual: plan.total, expected: asset.bytes }.into());
+        }
         if !verify_before_publish {
             crate::sizes::learn(asset.url, plan.total);
         }
         // another program of timoncool's has it: taken from there, by copy too when it is on another drive
         let (to, total) = (target.to_path_buf(), plan.total);
-        let (native_model, bytes, url) = (is_native_model_file(asset), asset.bytes, asset.url);
+        let (bytes, url) = (asset.bytes, asset.url);
         let taken = tokio::task::spawn_blocking(move || {
             let (source, app) = to.file_name().and_then(|name| studio_hub_client::neighbors::find_file(name, total, to.parent().and_then(Path::file_name)))?;
             Some((studio_hub_client::neighbors::take_file(&source, &to, true, |staged| {
-                if native_model { model_file_matches(bytes, url, staged) }
+                if native_model { model_file_matches(bytes, crate::pin_sha::sha256(url), staged) }
                 else { crate::pin_sha::accepts(url, staged) }
             }), app))
         })
@@ -1299,10 +1406,27 @@ async fn fetch_from(
     if plan.total > 0 && size != plan.total {
         bail!("{} has {size} bytes, the server said {}", asset.label, plan.total);
     }
-    if is_native_model_file(asset) && size != asset.bytes {
-        bail!("{} has {size} bytes, the catalogue requires {}", asset.label, asset.bytes);
+    if native_model && size != asset.bytes {
+        return Err(CatalogueSizeMismatch { label: asset.label, actual: size, expected: asset.bytes }.into());
     }
     if verify_before_publish {
+        if let Some(pinned) = crate::pin_sha::sha256(asset.url).filter(|_| native_model) {
+            let (original, target) = (asset.url, target.to_owned());
+            return tokio::task::spawn_blocking(move || {
+                let state = ModelFileState::read(&part)?;
+                let verified = crate::pin_sha::check(original, &part)?;
+                anyhow::ensure!(verified == pinned, "the catalogue pin changed for {} during download", part.display());
+                anyhow::ensure!(ModelFileState::read(&part)? == state,
+                    "{} changed while its SHA-256 was being checked", part.display());
+                crate::sizes::learn(original, size);
+                let verdict = model_verdict(&target, pinned);
+                let mut verdict = verdict.lock().expect("native model verdict poisoned");
+                anyhow::ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
+                fs::rename(&part, &target).with_context(|| format!("publish {}", target.display()))?;
+                *verdict = Some((state, true));
+                Ok(())
+            }).await.context("the native model check stopped")?;
+        }
         let (original, staged) = (asset.url, part.clone());
         tokio::task::spawn_blocking(move || crate::pin_sha::check(original, &staged)).await??;
         crate::sizes::learn(asset.url, size);
@@ -1408,6 +1532,15 @@ pub(crate) fn replace_earlier(record: &Path, root: &Path, kept: &Path) -> Result
     crate::install_record::remove_earlier(record, root, kept)
 }
 
+fn check_downloaded_file(asset: &Asset, target: &Path) -> Result<String> {
+    if let Some(pinned) = crate::pin_sha::sha256(asset.url).filter(|_| is_native_model_file(asset)) {
+        anyhow::ensure!(model_file_matches(asset.bytes, Some(pinned), target),
+            "{} no longer matches its catalogue size or SHA-256", target.display());
+        return Ok(pinned.to_owned());
+    }
+    crate::pin_sha::check(asset.url, target)
+}
+
 /// What follows the download of one file, off the async workers since it hashes the whole file: checked against its
 /// pin, the earlier pin's files gone, unpacked into `unpack_into` when it is an archive, made executable and recorded.
 async fn settle_apart(asset: &'static Asset, target: PathBuf, record: PathBuf, root: PathBuf, unpack_into: Option<PathBuf>, keep_archive: bool) -> Result<()> {
@@ -1419,7 +1552,7 @@ async fn settle_apart(asset: &'static Asset, target: PathBuf, record: PathBuf, r
             if !keep_archive { fs::remove_file(&target).ok(); }
             return Ok(());
         }
-        let sha256 = crate::pin_sha::check(asset.url, &target)?;
+        let sha256 = check_downloaded_file(asset, &target)?;
         replace_earlier(&record, &root, &target)?;
         let files = match unpack_into {
             Some(folder) if !asset.pick.is_empty() => {
@@ -1747,10 +1880,15 @@ fn refuse_foreign_runtime(asset: &Asset) -> Result<()> {
 }
 
 /// The cause of a failed download as one code for the hub's counters (CONTRACT, Counters: one cause, one row):
-/// disk_space, io, hash_mismatch, size_mismatch, rate_limited, http_status, network, proxy, extract or other. The
-/// detail stays in the window and the log; it names hosts and sizes and would split one cause into many rows.
+/// disk_space, io, hash_mismatch, size_mismatch, catalogue_size_mismatch, rate_limited, http_status, network, proxy,
+/// extract or other. The detail stays in the window and the log; it names hosts and sizes and would split one cause into many rows.
 pub fn failure_code(error: &anyhow::Error) -> &'static str {
     for cause in error.chain() {
+        if cause.is::<CatalogueSizeMismatch>() || cause.downcast_ref::<MirrorFailures>()
+            .is_some_and(|failures| failures.0.iter().any(|(_, error)| error.is::<CatalogueSizeMismatch>()))
+        {
+            return "catalogue_size_mismatch";
+        }
         if let Some(io) = cause.downcast_ref::<io::Error>() {
             // 112 is Windows' ERROR_DISK_FULL, 28 is ENOSPC
             return if io.kind() == io::ErrorKind::StorageFull || matches!(io.raw_os_error(), Some(112) | Some(28)) { "disk_space" } else { "io" };
@@ -1781,6 +1919,8 @@ mod tests {
     use super::*;
 
     const ONNX_FIXTURE_PIN: &str = "https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip";
+    const CRISPER_CONFIG_PIN: &str = "https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/preprocessor_config.json";
+    const CRISPER_CONFIG: &[u8] = b"{\n  \"chunk_length\": 30,\n  \"dither\": 0.0,\n  \"feature_extractor_type\": \"WhisperFeatureExtractor\",\n  \"feature_size\": 128,\n  \"hop_length\": 160,\n  \"n_fft\": 400,\n  \"n_samples\": 480000,\n  \"nb_max_frames\": 3000,\n  \"padding_side\": \"right\",\n  \"padding_value\": 0.0,\n  \"processor_class\": \"WhisperProcessor\",\n  \"return_attention_mask\": false,\n  \"sampling_rate\": 16000\n}\n";
 
     async fn onnx_fixture(app: axum::Router) -> (String, tokio::task::JoinHandle<()>) {
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
@@ -1958,8 +2098,7 @@ mod tests {
     #[tokio::test]
     async fn a_healthy_mirror_repairs_corrupt_retained_archive_ranges() {
         use axum::http::{header, HeaderMap, StatusCode};
-        // Exact bytes of the small, production-pinned CrisperWhisper config.
-        const BODY: &[u8] = b"{\n  \"chunk_length\": 30,\n  \"dither\": 0.0,\n  \"feature_extractor_type\": \"WhisperFeatureExtractor\",\n  \"feature_size\": 128,\n  \"hop_length\": 160,\n  \"n_fft\": 400,\n  \"n_samples\": 480000,\n  \"nb_max_frames\": 3000,\n  \"padding_side\": \"right\",\n  \"padding_value\": 0.0,\n  \"processor_class\": \"WhisperProcessor\",\n  \"return_attention_mask\": false,\n  \"sampling_rate\": 16000\n}\n";
+        const BODY: &[u8] = CRISPER_CONFIG;
         let app = axum::Router::new().route("/copy", axum::routing::get(|headers: HeaderMap| async move {
             let range = headers[header::RANGE].to_str().unwrap().trim_start_matches("bytes=");
             let (start, end) = range.split_once('-').unwrap();
@@ -1969,7 +2108,7 @@ mod tests {
         }));
         let (base, server) = onnx_fixture(app).await;
         let root = tempfile::tempdir().unwrap();
-        let entry = Asset { url: "https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/preprocessor_config.json", pick: &["test.dll"], ..asset() };
+        let entry = Asset { url: CRISPER_CONFIG_PIN, pick: &["test.dll"], ..asset() };
         let target = root.path().join("test.verified-archive");
         let part = partial_for_target(&entry, &target);
         fs::write(&part, vec![0u8; BODY.len()]).unwrap();
@@ -1978,6 +2117,60 @@ mod tests {
         fetch_mirrors(&http, &entry, &target, &Arc::new(Mutex::new(None)), Default::default(), [format!("{base}/copy")]).await.unwrap();
         assert_eq!(fs::read(target).unwrap(), BODY);
         server.abort();
+    }
+
+    #[tokio::test]
+    async fn downloads_native_music_skips_a_probed_catalogue_size_mismatch() {
+        use std::sync::atomic::AtomicUsize;
+
+        let wrong_requests = Arc::new(AtomicUsize::new(0));
+        let recorded = wrong_requests.clone();
+        let app = axum::Router::new()
+            .route("/wrong", axum::routing::get(move || async move {
+                recorded.fetch_add(1, Ordering::Relaxed);
+                "wrong length"
+            }))
+            .route("/correct", axum::routing::get(|| async { CRISPER_CONFIG }));
+        let (base, server) = onnx_fixture(app).await;
+        let root = tempfile::tempdir().unwrap();
+        let target = root.path().join("mirror-size-test.gguf");
+        let entry = Asset {
+            relative_path: "models/acestep-cpp/mirror-size-test.gguf",
+            bytes: CRISPER_CONFIG.len() as u64,
+            url: CRISPER_CONFIG_PIN,
+            ..asset()
+        };
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let progress = Arc::new(Mutex::new(None));
+        let wrong = format!("{base}/wrong");
+        fetch_mirrors(&http, &entry, &target, &progress, Default::default(),
+            [wrong.clone(), format!("{base}/correct")]).await.unwrap();
+        assert_eq!(wrong_requests.load(Ordering::Relaxed), 1, "do not fetch the wrong body after probing");
+        assert_eq!(fs::read(&target).unwrap(), CRISPER_CONFIG);
+
+        let absent = root.path().join("absent.gguf");
+        let error = fetch_mirrors(&http, &entry, &absent, &progress, Default::default(), [wrong]).await.unwrap_err();
+        assert_eq!(failure_code(&error), "catalogue_size_mismatch");
+        assert!(!absent.with_extension("part").exists());
+        server.abort();
+    }
+
+    #[test]
+    fn downloads_native_music_caches_verdicts_by_pin_and_file_state() {
+        const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("weight.gguf");
+        fs::write(&path, b"abc").unwrap();
+        let original = fs::metadata(&path).unwrap().modified().unwrap();
+        assert!(model_file_matches(3, Some(ABC), &path));
+        assert!(!model_file_matches(3, crate::pin_sha::sha256(ONNX_FIXTURE_PIN), &path));
+
+        fs::write(&path, b"xyz").unwrap();
+        let file = fs::File::options().write(true).open(&path).unwrap();
+        file.set_modified(original).unwrap();
+        assert!(model_file_matches(3, Some(ABC), &path), "same state uses its cached verdict");
+        file.set_modified(original + std::time::Duration::from_secs(5)).unwrap();
+        assert!(!model_file_matches(3, Some(ABC), &path), "same length with changed mtime is rehashed");
     }
 
     fn asset() -> Asset {
@@ -2474,7 +2667,7 @@ mod tests {
             let failed = &queue.finished["listen"].progress;
             let cached = failed.error.as_deref().unwrap();
             assert!(cached.starts_with("create "));
-            assert!(!annotated.ends_with(cached));
+            assert_eq!(cached, format!("{error:#}"));
             assert!(failed.manual_archive.is_none());
         }
         downloader.fail_attempt("listen", first_id, annotated.clone());
@@ -2490,6 +2683,20 @@ mod tests {
         let finished = downloader.active_for("listen").await.unwrap();
         assert!(finished.done);
         assert_eq!(finished.error, None);
+    }
+
+    #[tokio::test]
+    async fn downloads_listening_pack_keeps_the_full_unannotated_failure_chain() {
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(root.path().to_owned());
+        let entry = Box::leak(Box::new(Asset { relative_path: "blocked/model.bin", ..asset() }));
+        fs::write(root.path().join("blocked"), b"not a directory").unwrap();
+        let scope = crate::training::LISTEN_SCOPE;
+        let error = downloader.install_all(scope, &[entry]).await.unwrap_err();
+        let report = downloader.active_for(scope).await.unwrap();
+        assert!(error.chain().count() > 1);
+        assert!(report.done);
+        assert_eq!(report.error.unwrap(), format!("{error:#}"));
     }
 
     #[tokio::test]

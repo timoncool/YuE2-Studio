@@ -3,6 +3,7 @@
 
 use std::sync::{Arc, OnceLock};
 
+use anyhow::Context;
 use axum::{Json, extract::Path, http::StatusCode};
 use serde::Deserialize;
 use serde_json::Value;
@@ -37,22 +38,23 @@ fn scope(engine: &str, profile: &str) -> String {
 
 /// The catalogue files of a set that are not yet in the studio's own `models/<engine>`;
 /// a file an older studio holds is taken from it by the downloader.
-fn missing_assets(engine: &str, profile: &str) -> anyhow::Result<Vec<&'static Asset>> {
-    use anyhow::Context;
+async fn missing_assets(engine: &str, profile: &str) -> anyhow::Result<Vec<&'static Asset>> {
     let downloader = downloader().context("missing studio data folder")?;
     let set = crate::components::sets(engine)
         .into_iter()
         .find(|set| set.id == profile)
         .with_context(|| format!("the component catalogue has no {engine} set {profile}"))?;
-    let mut missing = Vec::new();
-    for id in set.roles.values() {
-        let asset = crate::components::asset(id)?;
-        if !downloader.is_installed(asset) {
-            missing.push(asset);
+    tokio::task::spawn_blocking(move || {
+        let mut missing = Vec::new();
+        for id in set.roles.values() {
+            let asset = crate::components::asset(id)?;
+            if !downloader.is_installed(asset) {
+                missing.push(asset);
+            }
         }
-    }
-    missing.dedup_by_key(|asset| asset.id);
-    Ok(missing)
+        missing.dedup_by_key(|asset| asset.id);
+        Ok(missing)
+    }).await.context("the native model check stopped")?
 }
 
 /// The memory a set may take: the card's own on a graphics card; on a Mac, whose memory macOS and the studio share,
@@ -89,7 +91,7 @@ pub(crate) async fn describe(engine: &str, profiles: &mut Value) {
             row["roles"] = serde_json::to_value(&set.roles).unwrap_or(Value::Null);
         }
         row["recommended"] = Value::Bool(recommended.as_deref() == Some(id.as_str()));
-        let assets = missing_assets(engine, &id);
+        let assets = missing_assets(engine, &id).await;
         let download = match downloader() {
             Some(downloader) => downloader.active_for(&scope(engine, &id)).await,
             None => None,
@@ -122,7 +124,7 @@ pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<Inst
     let (Some(downloader), Some(lock)) = (downloader(), lock(&engine)) else {
         return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")));
     };
-    let assets = missing_assets(&engine, &request.model)
+    let assets = missing_assets(&engine, &request.model).await
         .map_err(|error| api_error(StatusCode::NOT_FOUND, format!("{error:#}")))?;
     if assets.is_empty() {
         return Ok(Json(serde_json::json!({"ready": true})));
@@ -168,8 +170,10 @@ fn dit_scope(file: &str) -> String {
 pub(crate) async fn dits() -> Result<Json<Value>, Failure> {
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let mut rows = Vec::new();
-    for asset in dit_assets() {
-        let installed = downloader.is_installed(asset);
+    let installed_dits = tokio::task::spawn_blocking(move || {
+        dit_assets().into_iter().map(|asset| (asset, downloader.is_installed(asset))).collect::<Vec<_>>()
+    }).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("The ACE-Step DiT check stopped: {error}")))?;
+    for (asset, installed) in installed_dits {
         let download = downloader.active_for(&dit_scope(asset.id)).await;
         rows.push(serde_json::json!({"file": asset.id, "bytes": asset.bytes, "installed": installed, "download": download}));
     }
@@ -185,7 +189,9 @@ pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let asset = dit_assets().into_iter().find(|asset| asset.id == request.file)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("The catalogue has no ACE-Step DiT {}.", request.file)))?;
-    if downloader.is_installed(asset) {
+    let installed = tokio::task::spawn_blocking(move || downloader.is_installed(asset)).await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("The ACE-Step DiT check stopped: {error}")))?;
+    if installed {
         return Ok(Json(serde_json::json!({"ready": true})));
     }
     let scope = dit_scope(asset.id);

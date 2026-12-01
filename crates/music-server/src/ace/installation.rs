@@ -2,10 +2,12 @@
 const TE_QWEN3_0_6B_Q8: Weight = Weight {
     name: "Qwen3-Embedding-0.6B-Q8_0.gguf",
     bytes: 784_144_960,
+    sha256: None,
 };
 const TE_QWEN3_0_6B_BF16: Weight = Weight {
     name: "Qwen3-Embedding-0.6B-BF16.gguf",
     bytes: 1_196_890_592,
+    sha256: None,
 };
 
 /// The roles of an ACE-Step set, in the order the engine's model directory is filled.
@@ -28,7 +30,7 @@ fn profiles() -> &'static [Profile] {
             let weights = ROLES.map(|role| {
                 let file = crate::components::file(&set.roles[role]).expect("checked by the catalogue");
                 let name = file.path.rsplit('/').next().unwrap_or(&file.path);
-                Weight { name: leak(name), bytes: file.bytes }
+                Weight { name: leak(name), bytes: file.bytes, sha256: Some(leak(&file.sha256)) }
             });
             Profile { id: leak(&set.id), label: leak(&set.label["en"]), vram_gb: set.vram_gb, weights }
         })
@@ -51,6 +53,7 @@ pub const ENGINE_ID: &str = "acestep-cpp";
 struct Weight {
     name: &'static str,
     bytes: u64,
+    sha256: Option<&'static str>,
 }
 
 struct Profile {
@@ -408,9 +411,7 @@ impl Profile {
             .weights
             .iter()
             .filter_map(|weight| {
-                weight
-                    .metadata(&root.join(weight.name))
-                    .is_none()
+                (!crate::downloads::model_file_matches(weight.bytes, weight.sha256, &root.join(weight.name)))
                     .then_some(weight.name)
             })
             .collect();
@@ -545,18 +546,22 @@ mod tests {
                 Weight {
                     name: "dit.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "lm.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "encoder.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "vae.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
             ],
         };
@@ -596,7 +601,7 @@ mod discovery_tests {
     use studio_hub_client::neighbors::Neighbor;
 
     #[test]
-    fn registered_portable_ace_keeps_weights_beside_their_source_volume() {
+    fn native_music_registered_portable_ace_prefers_a_complete_verified_root() {
         let tempfile = std::env::temp_dir().join(format!("ace-discovery-{}", uuid::Uuid::now_v7()));
         let own = tempfile.join("new/data");
         let portable = tempfile.join("portable");
@@ -625,18 +630,22 @@ mod discovery_tests {
                 Weight {
                     name: "dit.gguf",
                     bytes: 3,
+                    sha256: Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
                 },
                 Weight {
                     name: "lm.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "encoder.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "vae.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
             ],
         };
@@ -694,6 +703,15 @@ mod discovery_tests {
         for weight in profile.weights {
             fs::write(own_models.join(weight.name), b"xyz").unwrap();
         }
+        let invalid = profile.status(&own_models);
+        assert!(!invalid.ready);
+        assert_eq!(invalid.missing, ["dit.gguf"]);
+        assert_eq!(discover(None, None).profile_root(&profile).0, source);
+        let own_dit = own_models.join("dit.gguf");
+        let invalid_time = fs::metadata(&own_dit).unwrap().modified().unwrap();
+        fs::write(&own_dit, b"abc").unwrap();
+        fs::File::options().write(true).open(&own_dit).unwrap()
+            .set_modified(invalid_time + std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(discover(None, None).profile_root(&profile).0, own_models);
         let explicit_missing = tempfile.join("explicit-missing");
         let explicit = discover(
@@ -899,5 +917,5 @@ fn released_replay_weight(kind: &str, name: &str) -> Option<Weight> {
     extra
         .iter()
         .find(|(filename, _)| *filename == name)
-        .map(|&(name, bytes)| Weight { name, bytes })
+        .map(|&(name, bytes)| Weight { name, bytes, sha256: None })
 }
