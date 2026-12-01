@@ -352,6 +352,7 @@ export const DjMode: React.FC<{
   const startedHere = useRef<{ songId: string; engine: DjSeparationEngine } | null>(null);
   const statusRequest = useRef(0);
   const stemLoadRequests = useRef([0, 0]);
+  const nativeStemChecks = useRef<Partial<Record<DeckIndex, AbortController>>>({});
   const entryLoad = useRef<DjLoad | null | undefined>(undefined);
   const tick = useRef<() => void>(() => {});
   const leaveFromKeyboard = useRef<() => void>(() => {});
@@ -374,12 +375,22 @@ export const DjMode: React.FC<{
   }, []);
 
   const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[]) => {
+    nativeStemChecks.current[index]?.abort();
+    delete nativeStemChecks.current[index];
     const deck = target.decks[index];
     deck.load(song, tracks);
     setUnavailableDecks(decks => decks[index] ? { ...decks, [index]: false } : decks);
     setSelected(song);
     if (stemOf(song) === null) void attachStems(deck, index, song.id);
   };
+
+  const finishNativeStemLoad = useEffectEvent((target: DjMixer, index: DeckIndex, song: Song, available: boolean) => {
+    if (available && library.some(source => source.id === song.derived?.from)) {
+      loadDeck(target, index, song, libraryPlayable);
+    } else {
+      setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+    }
+  });
 
   const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
     if (!request) {
@@ -388,25 +399,41 @@ export const DjMode: React.FC<{
     }
 
     const index = request.deck === 'A' ? 0 : 1;
-    let song = libraryPlayable.find(candidate => candidate.id === request.songId);
+    const song = libraryPlayable.find(candidate => candidate.id === request.songId);
+    if (song) {
+      loadDeck(target, index, song, libraryPlayable);
+      return;
+    }
+    nativeStemChecks.current[index]?.abort();
+    delete nativeStemChecks.current[index];
     // The player identifies its temporary native stems as sourceId#stem.
     const separator = request.songId.lastIndexOf('#');
-    if (!song && separator > 0 && !library.some(candidate => candidate.id === request.songId)) {
+    if (separator > 0 && !library.some(candidate => candidate.id === request.songId)) {
       const sourceId = request.songId.slice(0, separator);
       const stem = request.songId.slice(separator + 1);
       const source = library.find(candidate => candidate.id === sourceId);
       if (source && stem) {
-        song = {
+        const audioUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
+        const nativeStem: Song = {
           ...source,
           id: request.songId,
           title: `${source.title} · ${stem}`,
-          audioUrl: apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`),
+          audioUrl,
           derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
         };
+        const check = new AbortController();
+        nativeStemChecks.current[index] = check;
+        void fetch(audioUrl, { method: 'HEAD', cache: 'no-store', signal: check.signal })
+          .then(response => response.ok, () => false)
+          .then(available => {
+            if (check.signal.aborted) return;
+            delete nativeStemChecks.current[index];
+            finishNativeStemLoad(target, index, nativeStem, available);
+          });
+        return;
       }
     }
-    if (song) loadDeck(target, index, song, libraryPlayable);
-    else setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+    setUnavailableDecks(decks => ({ ...decks, [index]: true }));
   });
 
   useEffect(() => {
@@ -421,6 +448,8 @@ export const DjMode: React.FC<{
     });
     return () => {
       unsubscribe();
+      nativeStemChecks.current[0]?.abort();
+      nativeStemChecks.current[1]?.abort();
       ++stemLoadRequests.current[0];
       ++stemLoadRequests.current[1];
       created.dispose();
