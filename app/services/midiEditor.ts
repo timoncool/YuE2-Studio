@@ -14,9 +14,8 @@ import type { NativeLibrarySong, Song } from '../types';
 
 export const MIDI_EDITOR_PAGE = `${import.meta.env.BASE_URL}midi-editor/studio.html`;
 
-export function midiEditorLanguage(language: Language): Exclude<Language, 'pt'> {
-  return language === 'pt' ? 'en' : language;
-}
+const SIGNAL_SETTINGS_KEY = 'SettingStore';
+const SIGNAL_LANGUAGES = new Set(['en', 'fr', 'ja', 'ko', 'ru', 'sk', 'zh-Hans', 'zh-Hant']);
 
 export type EditorEvent = { type: 'ready' } | { type: 'dirty'; dirty: boolean; name: string };
 
@@ -55,9 +54,16 @@ export class MidiEditorLink {
         waiting.reject(new Error('Invalid reply from the MIDI editor'));
       }
     };
+    const onStorage = (event: StorageEvent) => {
+      if (event.storageArea === window.localStorage && (event.key === SIGNAL_SETTINGS_KEY || event.key === null)) {
+        this.syncDocumentLanguage();
+      }
+    };
     window.addEventListener('message', onMessage);
+    window.addEventListener('storage', onStorage);
     return () => {
       window.removeEventListener('message', onMessage);
+      window.removeEventListener('storage', onStorage);
       for (const waiting of this.waiting.values()) waiting.reject(new Error('the MIDI editor was closed'));
       this.waiting.clear();
     };
@@ -95,10 +101,37 @@ export class MidiEditorLink {
   }
 
   look(language: Language, theme: 'dark' | 'light'): void {
-    const editorLanguage = midiEditorLanguage(language);
-    this.send({ type: 'look', language: editorLanguage, theme });
+    if (language === 'pt') {
+      this.setTheme(theme);
+      this.syncDocumentLanguage();
+      return;
+    }
+    this.send({ type: 'look', language, theme });
+    this.syncDocumentLanguage(language);
+  }
+
+  setTheme(theme: 'dark' | 'light'): void {
+    this.send({ type: 'look', theme });
+  }
+
+  private syncDocumentLanguage(requestedLanguage?: Exclude<Language, 'pt'>): void {
     const root = this.frame.contentDocument?.documentElement;
-    if (root) root.lang = editorLanguage === 'zh' ? 'zh-Hans' : editorLanguage;
+    if (!root) return;
+
+    let editorLanguage: unknown = requestedLanguage;
+    if (editorLanguage === undefined) {
+      const settings = window.localStorage.getItem(SIGNAL_SETTINGS_KEY);
+      if (settings !== null) {
+        try {
+          editorLanguage = JSON.parse(settings)?.language;
+        } catch (error) {
+          console.warn('Invalid Signal settings:', error);
+        }
+      }
+      if (editorLanguage == null) editorLanguage = new URL(this.frame.src, window.location.href).searchParams.get('lang');
+    }
+    if (editorLanguage === 'zh') editorLanguage = 'zh-Hans';
+    root.lang = typeof editorLanguage === 'string' && SIGNAL_LANGUAGES.has(editorLanguage) ? editorLanguage : 'en';
   }
 
   async midi(): Promise<{ data: ArrayBuffer; name: string }> {

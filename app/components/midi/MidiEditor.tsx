@@ -4,7 +4,7 @@ import { AudioLines, Check, Library, Loader2, Piano, Save, X } from 'lucide-reac
 import { useI18n } from '../../context/I18nContext';
 import { ruFixEditorStrings } from '../../i18n/ruFixEditors';
 import type { TranslationKey } from '../../i18n/translations';
-import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, midiEditorLanguage, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
+import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
 import { mapNativeLibrarySong } from '../../services/nativeLibrary';
 import { failed, markScore, scoreMidi } from '../../services/scoreApi';
 import type { Song } from '../../types';
@@ -62,7 +62,8 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const [pendingApply, setPendingApply] = useState<ScoreMidiEdit | null>(null);
   const [applyError, setApplyError] = useState<ScoreMidiError | null>(null);
   const [asking, setAsking] = useState(false);
-  const [page] = useState(() => `${MIDI_EDITOR_PAGE}?studio=1&lang=${midiEditorLanguage(language)}&theme=${theme()}`);
+  // Signal ignores unsupported launch locales without replacing its saved language.
+  const [page] = useState(() => `${MIDI_EDITOR_PAGE}?studio=1&lang=${language}&theme=${theme()}`);
   // what the window was opened on: the link to the frame lives as long as the
   // window, and a request waiting on it (a render takes seconds) must not be
   // dropped by a re-render
@@ -112,10 +113,11 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   }, [language, ready]);
 
   useEffect(() => {
-    const watch = new MutationObserver(() => link.current?.look(language, theme()));
+    if (!ready) return;
+    const watch = new MutationObserver(() => link.current?.setTheme(theme()));
     watch.observe(document.documentElement, { attributes: true, attributeFilter: ['class'] });
     return () => watch.disconnect();
-  }, [language]);
+  }, [ready]);
 
   const editor = (): MidiEditorLink => {
     if (!link.current) throw new Error('the MIDI editor is not open');
