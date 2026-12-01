@@ -5,7 +5,7 @@
 Я делаю бесплатные приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт и лежит на GitHub.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-85109599.svg" alt="Разово или ежемесячно: Карта, PayPal и другие способы · любая страна, в том числе Китай" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-220fe032.svg" alt="Ежемесячная подписка: Карта, СБП" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ru-lava-button-0b8f32e0.svg" alt="Разово или ежемесячно: Карта, PayPal и другие способы · любая страна, в том числе Китай" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ru-boosty-button-078125dc.svg" alt="Ежемесячная подписка: Карта, СБП" height="58"></a>
 </p>
 
 ## Почему это важно

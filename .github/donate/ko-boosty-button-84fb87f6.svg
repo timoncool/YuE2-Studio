@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="145" height="58" viewBox="0 0 145 58" role="img" aria-label="월간 구독: 카드, SBP">
-<rect width="145" height="58" rx="12" fill="#F15F2C"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="164" height="58" viewBox="0 0 164 58" role="img" aria-label="월간 구독: 카드, SBP">
+<rect width="164" height="58" rx="12" fill="#F15F2C"/>
 <text x="20" y="27" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700">월간 구독</text>
 <text x="20" y="45" fill="#ffffff" fill-opacity="0.9" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="500">카드, SBP</text>
-<text x="127" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
+<text x="146" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
 </svg>

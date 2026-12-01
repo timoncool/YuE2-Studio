@@ -5,7 +5,7 @@
 여러분의 컴퓨터에서 직접 실행되는 무료 앱을 만듭니다. 음악, 더빙, 음성 등 분야도 다양합니다. 모든 소스 코드는 공개되어 GitHub에 있습니다.
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-4a4593d8.svg" alt="일회성 또는 매월: 카드, PayPal 등 · 중국 포함 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-e16e31e1.svg" alt="월간 구독: 카드, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ko-lava-button-59f42d6f.svg" alt="일회성 또는 매월: 카드, PayPal 등 · 중국 포함 모든 국가" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ko-boosty-button-84fb87f6.svg" alt="월간 구독: 카드, SBP" height="58"></a>
 </p>
 
 ## 왜 중요한가

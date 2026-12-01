@@ -1,6 +1,6 @@
-<svg xmlns="http://www.w3.org/2000/svg" width="264" height="58" viewBox="0 0 264 58" role="img" aria-label="Suscripción mensual: Tarjeta, SBP">
-<rect width="264" height="58" rx="12" fill="#F15F2C"/>
+<svg xmlns="http://www.w3.org/2000/svg" width="300" height="58" viewBox="0 0 300 58" role="img" aria-label="Suscripción mensual: Tarjeta, SBP">
+<rect width="300" height="58" rx="12" fill="#F15F2C"/>
 <text x="20" y="27" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="19" font-weight="700">Suscripción mensual</text>
 <text x="20" y="45" fill="#ffffff" fill-opacity="0.9" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="12" font-weight="500">Tarjeta, SBP</text>
-<text x="246" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
+<text x="282" y="35" fill="#ffffff" font-family="-apple-system,'Segoe UI',Roboto,'Helvetica Neue',Arial,'Noto Sans','Noto Sans CJK SC',sans-serif" font-size="20" font-weight="700" text-anchor="end">→</text>
 </svg>

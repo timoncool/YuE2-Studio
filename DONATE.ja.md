@@ -5,7 +5,7 @@
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-95cf6734.svg" alt="一回または毎月: カード、PayPal など · 中国を含むどの国からでも" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-12e22156.svg" alt="毎月のサブスク: カード、SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-9c3b23ef.svg" alt="一回または毎月: カード、PayPal など · 中国を含むどの国からでも" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-74e1500d.svg" alt="毎月のサブスク: カード、SBP" height="58"></a>
 </p>
 
 ## なぜ大切か

@@ -954,7 +954,7 @@ I build open-source software and do AI research. Most of what I create is free a
 
 <!-- donate:start -->
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/en-lava-button-b14e9738.svg" alt="One-time or monthly: Card, PayPal and more · any country, including China" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty-button-3fffbc33.svg" alt="Monthly subscription: Card, SBP" height="58"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/en-lava-button-3b68967e.svg" alt="One-time or monthly: Card, PayPal and more · any country, including China" height="58"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/en-boosty-button-1974dd13.svg" alt="Monthly subscription: Card, SBP" height="58"></a>
 </p>
 <p>
 <a href="DONATE.md"><b>All the ways to support, with instructions</b></a> · <a href="https://timoncool.github.io/YuE2-Studio/donate.html">on the site</a>
