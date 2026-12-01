@@ -7002,6 +7002,7 @@ fn failure_is_new(complained: &mut bool, started: bool) -> bool {
 /// What an engine that did not start died of, for the hub: the exit code and Windows' record of the fault when there
 /// is one, else the kind of failure - never a path, so one cause is one row.
 fn engine_failure_code(error: &str) -> String {
+    let error = engine_error_summary(error);
     if let Some(at) = error.find("exited during startup with status") {
         let rest = &error[at + "exited during startup with status".len()..];
         let exit = rest.split(';').next().unwrap_or_default().trim().trim_start_matches("exit code:").trim();
@@ -7013,8 +7014,10 @@ fn engine_failure_code(error: &str) -> String {
 
 /// The marker in an engine's startup error, the hub's name for that kind of failure and the code the window
 /// translates into words and an action.
-const ENGINE_FAILURES: [(&str, &str, &str); 10] = [
+const ENGINE_FAILURES: [(&str, &str, &str); 12] = [
     ("Install the missing libraries for this YuE2 device", "runtime libraries missing", "yue2_runtime_missing"),
+    ("stopped producing output", "engine start stalled", "engine_start_stalled"),
+    ("did not finish starting within", "engine start over the time cap", "engine_start_cap"),
     ("did not pass GET /health", "no answer before the startup timeout", "engine_no_answer"),
     ("CUDA backend", "CUDA backend missing", "cuda_backend_missing"),
     ("runtime libraries could not be installed", "runtime libraries not installed", "runtime_libraries_failed"),
@@ -7026,8 +7029,15 @@ const ENGINE_FAILURES: [(&str, &str, &str); 10] = [
     ("graphics card chosen in Settings", "chosen card not present", "chosen_card_missing"),
 ];
 
-/// The window's code for an engine that did not start: one of `ENGINE_ERROR_CODES`.
+fn engine_error_summary(error: &str) -> &str {
+    error.split_once("; last line: ")
+        .filter(|(summary, _)| summary.contains("did not pass GET /health"))
+        .map_or(error, |(summary, _)| summary)
+}
+
+/// The window's code for an engine that did not start.
 pub(crate) fn engine_error_code(error: &str) -> &'static str {
+    let error = engine_error_summary(error);
     if error.contains("exited during startup with status") {
         return "engine_exited";
     }
@@ -7219,8 +7229,12 @@ async fn start_engine_again_with_runtime(
         let config = location.resolve(models)
             .map_err(|error| format!("the local engine runtime was not found: {error}"))?;
         let mut engine = music_engine::yue_server::YueServerSupervisor::new(config).map_err(|error| error.to_string())?;
+        const YUE_STARTUP_WAIT: music_engine::yue_server::StartupWait = music_engine::yue_server::StartupWait {
+            stall: std::time::Duration::from_secs(120),
+            cap: std::time::Duration::from_secs(15 * 60),
+        };
         report(music_pair::Stage::LoadingModel)?;
-        match tokio::task::block_in_place(|| engine.ensure_started(std::time::Duration::from_secs(60))) {
+        match tokio::task::block_in_place(|| engine.ensure_started(YUE_STARTUP_WAIT)) {
             Ok(_) => {
                 report(music_pair::Stage::LoadingModel)?;
                 *state.running_cache_fit.write().await = CacheFit {
@@ -16537,6 +16551,30 @@ mod tests {
         let code = engine_failure_code(missing);
         assert!(!code.contains("someone"), "no path reaches the hub: {code}");
         assert_eq!(engine_failure_code("something new"), "other");
+    }
+
+    #[test]
+    fn engine_start_timeouts_are_classified_by_the_reason_not_the_log_line() {
+        for (error, reason, code) in [
+            (
+                "yue-server stopped producing output for 120 s during startup (did not pass GET /health); last line: exited during startup with status 7",
+                "engine start stalled",
+                "engine_start_stalled",
+            ),
+            (
+                "yue-server did not finish starting within 900 s (did not pass GET /health); last line: stopped producing output",
+                "engine start over the time cap",
+                "engine_start_cap",
+            ),
+            (
+                "yue-server did not pass GET /health before the startup timeout",
+                "no answer before the startup timeout",
+                "engine_no_answer",
+            ),
+        ] {
+            assert_eq!(engine_failure_code(error), reason);
+            assert_eq!(engine_error_code(error), code);
+        }
     }
 
     #[test]

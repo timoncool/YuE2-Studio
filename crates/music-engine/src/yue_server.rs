@@ -8,7 +8,7 @@
 
 use std::{
     fs,
-    io::{Read, Write},
+    io::{BufRead, BufReader, Read, Seek, SeekFrom, Write},
     net::{IpAddr, SocketAddr, TcpStream},
     path::{Path, PathBuf},
     process::{Child, Command, Stdio},
@@ -453,6 +453,12 @@ pub enum StartOutcome {
     Started,
 }
 
+#[derive(Debug, Clone, Copy)]
+pub struct StartupWait {
+    pub stall: Duration,
+    pub cap: Duration,
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct StopOutcome {
     pub was_running: bool,
@@ -461,7 +467,13 @@ pub struct StopOutcome {
 
 pub struct YueServerSupervisor {
     config: YueServerLaunchConfig,
-    child: Option<Child>,
+    child: Option<YueServerChild>,
+}
+
+struct YueServerChild {
+    process: Child,
+    log: fs::File,
+    output_start: u64,
 }
 
 impl YueServerLocation {
@@ -574,7 +586,7 @@ impl YueServerSupervisor {
 
     /// The engine process this supervisor started, while it has one.
     pub fn pid(&self) -> Option<u32> {
-        self.child.as_ref().map(Child::id)
+        self.child.as_ref().map(|child| child.process.id())
     }
 
     pub fn is_healthy(&self, timeout: Duration) -> bool {
@@ -584,14 +596,13 @@ impl YueServerSupervisor {
     /// Starts one owned server unless a healthy one already answers on the
     /// loopback endpoint. A live owned child still initialising is waited for,
     /// never duplicated.
-    pub fn ensure_started(&mut self, readiness_timeout: Duration) -> Result<StartOutcome> {
+    pub fn ensure_started(&mut self, startup_wait: StartupWait) -> Result<StartOutcome> {
         if self.is_healthy(Duration::from_millis(300)) {
             return Ok(StartOutcome::ReusedHealthyServer);
         }
         self.clear_exited_child()?;
         if self.child.is_some() {
-            self.wait_until_healthy(readiness_timeout)?;
-            return Ok(StartOutcome::Started);
+            return self.finish_startup(startup_wait);
         }
 
         let mut command = Command::new(&self.config.executable);
@@ -619,39 +630,39 @@ impl YueServerSupervisor {
         if let Some(directory) = self.config.executable.parent() {
             command.current_dir(directory);
         }
+        let log_path = startup_log_path();
+        trim_log_if_huge(&log_path);
+        self.start_child(command, &log_path, startup_wait)
+    }
+
+    fn start_child(&mut self, mut command: Command, log_path: &Path, startup_wait: StartupWait) -> Result<StartOutcome> {
         command.stdin(Stdio::null());
         // Appended, never truncated: the reason a run failed is in the last
         // lines of the process that failed, so they must outlive it.
-        trim_log_if_huge();
-        note_in_log(&format!("---- starting {} ----", self.config.executable.display()));
-        match fs::OpenOptions::new().create(true).append(true).open(startup_log_path()) {
-            Ok(log) => {
-                let err = log.try_clone().ok();
-                command.stdout(Stdio::from(log));
-                match err {
-                    Some(handle) => {
-                        command.stderr(Stdio::from(handle));
-                    }
-                    None => {
-                        command.stderr(Stdio::null());
-                    }
-                }
-            }
-            Err(_) => {
-                command.stdout(Stdio::null());
-                command.stderr(Stdio::null());
-            }
-        }
+        let mut output = fs::OpenOptions::new().create(true).append(true).open(log_path)
+            .with_context(|| format!("open yue-server startup log {} for output", log_path.display()))?;
+        writeln!(output, "[studio] ---- starting {} ----", self.config.executable.display())
+            .context("write yue-server startup log marker")?;
+        let log = fs::File::open(log_path)
+            .with_context(|| format!("open yue-server startup log {} for reading", log_path.display()))?;
+        // Both diagnostics and progress start after the marker, even when the log is reused.
+        let output_start = log.metadata().context("locate yue-server startup log marker")?.len();
+        command.stderr(Stdio::from(output.try_clone().context("capture yue-server stderr")?));
+        command.stdout(Stdio::from(output));
         #[cfg(windows)]
         configure_child_process(&mut command);
         // Through `spawn_dying_with_parent`, not `Command::spawn`: the engine must
         // not outlive a studio that is killed rather than closed.
-        let child = music_core::process::spawn_dying_with_parent(command)
+        let process = music_core::process::spawn_dying_with_parent(command)
             .with_context(|| format!("start yue-server {}", self.config.executable.display()))?;
         // The engine must not outlive the studio, however the studio ends.
-        music_core::process::adopt(&child);
-        self.child = Some(child);
-        if let Err(error) = self.wait_until_healthy(readiness_timeout) {
+        music_core::process::adopt(&process);
+        self.child = Some(YueServerChild { process, log, output_start });
+        self.finish_startup(startup_wait)
+    }
+
+    fn finish_startup(&mut self, startup_wait: StartupWait) -> Result<StartOutcome> {
+        if let Err(error) = self.wait_until_healthy(startup_wait) {
             let _ = self.stop(Duration::from_secs(1));
             return Err(error);
         }
@@ -661,7 +672,7 @@ impl YueServerSupervisor {
     /// Asks for the upstream graceful shutdown, then forces the process down
     /// after the grace period so no engine is left holding the card.
     pub fn stop(&mut self, grace_period: Duration) -> Result<StopOutcome> {
-        let Some(child) = self.child.as_mut() else {
+        let Some(YueServerChild { process: child, .. }) = self.child.as_mut() else {
             return Ok(StopOutcome { was_running: false, graceful: true });
         };
         if let Some(status) = child.try_wait().context("inspect yue-server child")? {
@@ -691,11 +702,11 @@ impl YueServerSupervisor {
     /// Whether the engine this supervisor started is still a running process: one inside a long step can miss a
     /// health probe and still be at work.
     pub fn process_alive(&mut self) -> bool {
-        self.child.as_mut().is_some_and(|child| matches!(child.try_wait(), Ok(None)))
+        self.child.as_mut().is_some_and(|child| matches!(child.process.try_wait(), Ok(None)))
     }
 
     fn clear_exited_child(&mut self) -> Result<()> {
-        if let Some(child) = self.child.as_mut() {
+        if let Some(YueServerChild { process: child, .. }) = self.child.as_mut() {
             if let Some(status) = child.try_wait().context("inspect yue-server child")? {
                 note_child_exit("the previous engine had exited", child.id(), status);
                 self.child = None;
@@ -704,43 +715,57 @@ impl YueServerSupervisor {
         Ok(())
     }
 
-    fn wait_until_healthy(&mut self, timeout: Duration) -> Result<()> {
-        let deadline = Instant::now() + timeout;
+    fn wait_until_healthy(&mut self, startup_wait: StartupWait) -> Result<()> {
+        let host = &self.config.host;
+        let port = self.config.port;
+        let YueServerChild { process: child, log, output_start } = self.child.as_mut().context("no starting yue-server child")?;
+        let started = Instant::now();
+        let deadline = started + startup_wait.cap;
+        let mut last_output = started;
+        let mut log_len = *output_start;
         loop {
-            if self.is_healthy(Duration::from_millis(300)) {
+            let probe_timeout = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(300));
+            if !probe_timeout.is_zero() && health_check(host, port, probe_timeout) && Instant::now() < deadline {
                 return Ok(());
             }
-            if let Some(child) = self.child.as_mut() {
-                if let Some(status) = child.try_wait().context("inspect starting yue-server")? {
-                    if music_core::process::blocked_by_app_control(status.code(), None) {
-                        note_in_log(music_core::process::APP_CONTROL_BLOCKED);
-                        bail!("yue-server exited during startup with status {status}; {}", music_core::process::APP_CONTROL_BLOCKED);
+            if let Some(status) = child.try_wait().context("inspect starting yue-server")? {
+                if music_core::process::blocked_by_app_control(status.code(), None) {
+                    note_in_log(music_core::process::APP_CONTROL_BLOCKED);
+                    bail!("yue-server exited during startup with status {status}; {}", music_core::process::APP_CONTROL_BLOCKED);
+                }
+                // a crash says nothing of where: Windows' record of it names the module
+                let fault = music_core::process::exited_on_exception(status.code()).then(|| music_core::process::fault_of(child.id(), Duration::from_secs(5))).flatten();
+                if let Some(diagnostic) = illegal_instruction_diagnostic(status.code(), fault.as_ref()) {
+                    note_in_log(&diagnostic);
+                }
+                match fault {
+                    Some(fault) => {
+                        note_in_log(&format!("the engine crashed during startup: {fault}"));
+                        bail!("yue-server exited during startup with status {status}; {fault}");
                     }
-                    // a crash says nothing of where: Windows' record of it names the module
-                    let fault = music_core::process::exited_on_exception(status.code()).then(|| music_core::process::fault_of(child.id(), Duration::from_secs(5))).flatten();
-                    if let Some(diagnostic) = illegal_instruction_diagnostic(status.code(), fault.as_ref()) {
-                        note_in_log(&diagnostic);
-                    }
-                    match fault {
-                        Some(fault) => {
-                            note_in_log(&format!("the engine crashed during startup: {fault}"));
-                            bail!("yue-server exited during startup with status {status}; {fault}");
-                        }
-                        None => match fatal_of_this_start() {
-                            Some(fatal) => bail!("yue-server exited during startup with status {status}; {fatal}"),
-                            None => bail!("yue-server exited during startup with status {status}"),
-                        },
-                    }
+                    None => match fatal_of_this_start(log, *output_start) {
+                        Some(fatal) => bail!("yue-server exited during startup with status {status}; {fatal}"),
+                        None => bail!("yue-server exited during startup with status {status}"),
+                    },
                 }
             }
-            if Instant::now() >= deadline {
-                bail!(
-                    "yue-server did not pass GET /health on {}:{} before the startup timeout",
-                    self.config.host,
-                    self.config.port
-                );
+            let current_len = log.metadata().context("inspect yue-server startup log progress")?.len();
+            let now = Instant::now();
+            if current_len > log_len {
+                log_len = current_len;
+                last_output = now;
             }
-            thread::sleep(Duration::from_millis(100));
+            let silent_for = now.duration_since(last_output);
+            let reason = if now >= deadline {
+                format!("did not finish starting within {} s", startup_wait.cap.as_secs())
+            } else if silent_for >= startup_wait.stall {
+                format!("stopped producing output for {} s during startup", startup_wait.stall.as_secs())
+            } else {
+                thread::sleep(Duration::from_millis(100).min(deadline - now).min(startup_wait.stall - silent_for));
+                continue;
+            };
+            let last_line = last_startup_line(log, *output_start)?;
+            bail!("yue-server {reason} (did not pass GET /health on {host}:{port}); last line: {last_line}");
         }
     }
 }
@@ -902,13 +927,32 @@ fn request_graceful_shutdown(child: &Child) -> Result<()> {
 
 /// The engine's own last word of the start under way: the last FATAL line its log holds after the line this start
 /// wrote, its paths left out so that one cause reads the same on every computer.
-fn fatal_of_this_start() -> Option<String> {
-    let bytes = fs::read(startup_log_path()).ok()?;
-    let tail = String::from_utf8_lossy(&bytes[bytes.len().saturating_sub(64 * 1024)..]).into_owned();
-    let since = tail.rfind("---- starting ").map_or(tail.as_str(), |at| &tail[at..]);
-    let line = since.lines().rev().find(|line| line.contains("FATAL"))?;
+fn fatal_of_this_start(log: &mut fs::File, output_start: u64) -> Option<String> {
+    let end = log.metadata().ok()?.len();
+    let start = output_start.max(end.saturating_sub(64 * 1024));
+    log.seek(SeekFrom::Start(start)).ok()?;
+    let mut bytes = Vec::new();
+    log.take(end.saturating_sub(start)).read_to_end(&mut bytes).ok()?;
+    let tail = String::from_utf8_lossy(&bytes);
+    let line = tail.lines().rev().find(|line| line.contains("FATAL"))?;
     let words: Vec<&str> = line.split_whitespace().map(|word| if word.contains('\\') || word.contains('/') { "<path>" } else { word }).collect();
     Some(words.join(" "))
+}
+
+fn last_startup_line(log: &mut fs::File, output_start: u64) -> Result<String> {
+    let end = log.metadata().context("inspect yue-server startup log for the last line")?.len();
+    log.seek(SeekFrom::Start(output_start)).context("seek to yue-server startup output")?;
+    let mut last_line = "<no startup output>".to_string();
+    // Read a snapshot: the process may still be appending when it reaches the time cap.
+    for bytes in BufReader::new(log.take(end.saturating_sub(output_start))).split(b'\n') {
+        let bytes = bytes.context("read yue-server startup output")?;
+        let text = String::from_utf8_lossy(&bytes);
+        let line = text.trim();
+        if !line.is_empty() {
+            last_line = line.to_string();
+        }
+    }
+    Ok(last_line)
 }
 
 /// Keep the processor capabilities even if Windows never supplies an Event 1000.
@@ -955,17 +999,16 @@ pub fn note_in_log(line: &str) {
 }
 
 /// Past eight megabytes the older half of the log goes.
-fn trim_log_if_huge() {
+fn trim_log_if_huge(path: &Path) {
     const LIMIT: u64 = 8 * 1024 * 1024;
-    let path = startup_log_path();
-    let Ok(meta) = fs::metadata(&path) else { return };
+    let Ok(meta) = fs::metadata(path) else { return };
     if meta.len() < LIMIT {
         return;
     }
-    let Ok(text) = fs::read_to_string(&path) else { return };
+    let Ok(text) = fs::read_to_string(path) else { return };
     let keep = text.split_at(text.len() / 2).1;
     let start = keep.find('\n').map(|index| index + 1).unwrap_or(0);
-    let _ = fs::write(&path, &keep[start..]);
+    let _ = fs::write(path, &keep[start..]);
 }
 
 /// The engine log lives beside the studio's data, so the first-run screen can
@@ -1041,6 +1084,110 @@ mod tests {
         let _ = fs::remove_dir_all(&path);
         fs::create_dir_all(&path).unwrap();
         path
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture for the startup tests"]
+    fn startup_test_child() {
+        let Ok(mode) = std::env::var("YUE_STARTUP_TEST_CHILD") else { return };
+        match mode.as_str() {
+            "ready" => {
+                for stage in 1..=3 {
+                    thread::sleep(Duration::from_secs(2));
+                    eprintln!("loading step {stage}");
+                }
+                let port = std::env::var("YUE_STARTUP_TEST_PORT").unwrap().parse::<u16>().unwrap();
+                let listener = std::net::TcpListener::bind((DEFAULT_HOST, port)).unwrap();
+                for connection in listener.incoming() {
+                    let mut stream = connection.unwrap();
+                    let mut request = [0; 256];
+                    let count = stream.read(&mut request).unwrap();
+                    assert!(request[..count].starts_with(b"GET /health "));
+                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+                }
+            }
+            "silent" => {
+                println!("loading backbone\n\t");
+                thread::sleep(Duration::from_secs(30));
+            }
+            "busy" => {
+                eprint!("loading VAE");
+                for _ in 0..300 {
+                    thread::sleep(Duration::from_millis(100));
+                    eprint!(".");
+                }
+            }
+            "exit" => {
+                eprintln!("FATAL test engine failure");
+                std::process::exit(7);
+            }
+            _ => panic!("unknown startup test child mode: {mode}"),
+        }
+    }
+
+    fn run_startup_test_child(mode: &str, startup_wait: StartupWait) -> Result<StartOutcome> {
+        let root = fresh_directory(mode);
+        let log_path = root.join("engine.log");
+        fs::write(&log_path, "[studio] ---- starting previous server ----\nFATAL previous start\n").unwrap();
+        let reserved = std::net::TcpListener::bind((DEFAULT_HOST, 0)).unwrap();
+        let port = reserved.local_addr().unwrap().port();
+        let executable = std::env::current_exe().unwrap();
+        let mut command = Command::new(&executable);
+        command.args(["--ignored", "--exact", "yue_server::tests::startup_test_child", "--nocapture"])
+            .env("YUE_STARTUP_TEST_CHILD", mode)
+            .env("YUE_STARTUP_TEST_PORT", port.to_string());
+        let mut engine = YueServerSupervisor::new(YueServerLaunchConfig {
+            executable,
+            models: YueModelFiles {
+                backbone: root.join("b.gguf"),
+                vae: root.join("v.gguf"),
+                vae_decoder: None,
+                transcriber: None,
+                adapters: None,
+                companion: root.join("c.safetensors"),
+            },
+            host: DEFAULT_HOST.into(),
+            port,
+            options: YueServerOptions::default(),
+        }).unwrap();
+        drop(reserved);
+        let outcome = engine.start_child(command, &log_path, startup_wait);
+        assert_eq!(engine.pid().is_some(), outcome.is_ok());
+        drop(engine);
+        fs::remove_dir_all(root).unwrap();
+        outcome
+    }
+
+    #[test]
+    fn engine_start_can_outlast_the_stall_limit_while_logging_progress() {
+        let wait = StartupWait { stall: Duration::from_secs(3), cap: Duration::from_secs(30) };
+        assert_eq!(run_startup_test_child("ready", wait).unwrap(), StartOutcome::Started);
+    }
+
+    #[test]
+    fn engine_start_stalls_and_reports_the_last_nonempty_line() {
+        let wait = StartupWait { stall: Duration::from_secs(1), cap: Duration::from_secs(30) };
+        let error = run_startup_test_child("silent", wait).unwrap_err().to_string();
+        assert!(error.contains("stopped producing output for 1 s during startup"), "{error}");
+        assert!(error.contains("did not pass GET /health"), "{error}");
+        assert!(error.ends_with("; last line: loading backbone"), "{error}");
+    }
+
+    #[test]
+    fn engine_start_hits_the_cap_even_when_partial_lines_keep_growing() {
+        let wait = StartupWait { stall: Duration::from_secs(2), cap: Duration::from_secs(3) };
+        let error = run_startup_test_child("busy", wait).unwrap_err().to_string();
+        assert!(error.contains("did not finish starting within 3 s"), "{error}");
+        assert!(error.contains("did not pass GET /health"), "{error}");
+        assert!(error.contains("; last line: loading VAE."), "{error}");
+    }
+
+    #[test]
+    fn engine_exit_during_startup_keeps_the_exit_error_and_fatal_line() {
+        let wait = StartupWait { stall: Duration::from_secs(3), cap: Duration::from_secs(30) };
+        let error = run_startup_test_child("exit", wait).unwrap_err().to_string();
+        assert!(error.starts_with("yue-server exited during startup with status "), "{error}");
+        assert!(error.ends_with("7; FATAL test engine failure"), "{error}");
     }
 
     #[test]
