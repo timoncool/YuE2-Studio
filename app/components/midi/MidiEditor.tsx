@@ -80,15 +80,22 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
     let opened = false;
     const frameErrors = new Set<string>();
     const startup = new AbortController();
-    const recordError = (event: ErrorEvent) => {
-      if (event.message) frameErrors.add(event.message);
+    const recordError = (event: Event) => {
+      if ('message' in event && typeof event.message === 'string' && event.message) {
+        frameErrors.add(event.message);
+        return;
+      }
+      const script = event.target as HTMLScriptElement | null;
+      if (script?.tagName === 'SCRIPT' && script.src) {
+        frameErrors.add(`Failed to load script: ${script.src}`);
+      }
     };
     const recordRejection = (event: PromiseRejectionEvent) => {
       frameErrors.add(`Unhandled rejection: ${String(event.reason)}`);
     };
     const watchFrame = () => {
       const target = element.contentDocument?.defaultView;
-      target?.addEventListener('error', recordError, { signal: startup.signal });
+      target?.addEventListener('error', recordError, { capture: true, signal: startup.signal });
       target?.addEventListener('unhandledrejection', recordRejection, { signal: startup.signal });
     };
     element.addEventListener('load', watchFrame, { signal: startup.signal });

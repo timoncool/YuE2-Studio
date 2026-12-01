@@ -171,17 +171,22 @@ it('keeps observed frame errors in timeout details and the console', async () =>
   bridge.readyOnListen = false;
   await renderScore();
   const { frame } = bridge.attempts[0];
-  const frameWindow = new EventTarget();
+  const frameWindow = document.createElement('div');
+  const script = document.createElement('script');
+  script.src = 'https://example.test/midi-editor/assets/missing.js';
+  frameWindow.append(script);
   Object.defineProperty(frame, 'contentDocument', { get: () => ({ defaultView: frameWindow }) });
   act(() => {
     frame.dispatchEvent(new Event('load'));
     frameWindow.dispatchEvent(new ErrorEvent('error', { message: 'Frame script error' }));
     frameWindow.dispatchEvent(Object.assign(new Event('unhandledrejection'), { reason: 'Frame promise rejected' }));
+    script.dispatchEvent(new Event('error', { bubbles: false }));
     vi.advanceTimersByTime(30_000);
   });
-  const detail = 'Frame script error\nUnhandled rejection: Frame promise rejected';
+  const detail = `Frame script error\nUnhandled rejection: Frame promise rejected\nFailed to load script: ${script.src}`;
   expect(log).toHaveBeenCalledExactlyOnceWith(`[MIDI editor] No ready message after 30000 ms.\n${detail}`);
   expect(document.querySelector('[role=alert]')?.textContent).not.toContain('Frame script error');
+  expect(document.querySelector('[role=alert]')?.textContent).not.toContain(script.src);
   await click('Details');
   expect(document.querySelector('[role=alert]')?.textContent).toContain(detail);
 });
