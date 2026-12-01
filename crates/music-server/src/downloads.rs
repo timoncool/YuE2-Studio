@@ -138,7 +138,7 @@ struct DownloadTurn {
 }
 
 impl DownloadTurn {
-    fn try_start(&mut self) -> Result<bool> {
+    fn try_start(&mut self, cancel: &AtomicBool) -> Result<bool> {
         let mut queue = self.queue.lock().expect("download queue poisoned");
         if self.request.cancelled.load(Ordering::Relaxed) {
             bail!("cancelled");
@@ -148,6 +148,8 @@ impl DownloadTurn {
         }
         queue.waiting.pop_front();
         queue.running = true;
+        // Reset under the queue lock so cancellation cannot be lost during a handoff.
+        cancel.store(false, Ordering::Relaxed);
         self.started = true;
         Ok(true)
     }
@@ -538,9 +540,14 @@ impl Downloader {
         let queue = self.queue.lock().expect("download queue poisoned");
         queue.waiting.front().map(|request| request.progress.clone()).or_else(|| active.clone())
     }
-    /// Stops the running download.
+    /// Stops the running download and cancels all requests waiting on this downloader.
     pub fn cancel(&self) {
+        let mut queue = self.queue.lock().expect("download queue poisoned");
         self.cancel.store(true, Ordering::Relaxed);
+        for request in queue.waiting.drain(..) {
+            request.cancelled.store(true, Ordering::Relaxed);
+            request.ready.notify_one();
+        }
     }
 
     /// The running or next queued download for this panel, or its last result.
@@ -575,7 +582,7 @@ impl Downloader {
         let mut active = self.progress.lock().await;
         let ours = active.as_ref().is_some_and(|progress| !progress.done && progress.scope.as_deref() == Some(scope));
         if ours {
-            self.cancel();
+            self.cancel.store(true, Ordering::Relaxed);
             return true;
         }
         let request = {
@@ -603,7 +610,11 @@ impl Downloader {
     /// reason as it shows a failed download.
     pub async fn fail(&self, scope: &str, error: String) {
         let mut progress = self.progress.lock().await;
-        let mut failed = progress.clone().filter(|active| active.scope.as_deref() == Some(scope)).unwrap_or(DownloadProgress {
+        let previous = match progress.as_ref().filter(|active| active.scope.as_deref() == Some(scope)) {
+            Some(active) => Some(active.clone()),
+            None => self.finished.lock().await.get(scope).cloned(),
+        };
+        let mut failed = previous.unwrap_or_else(|| DownloadProgress {
             asset_id: SET.to_string(),
             scope: Some(scope.to_string()),
             downloaded_bytes: 0,
@@ -660,7 +671,7 @@ impl Downloader {
             if cancelled.is_some_and(|check| check()) {
                 bail!("cancelled");
             }
-            if turn.try_start()? {
+            if turn.try_start(&self.cancel)? {
                 return Ok(progress);
             }
             drop(progress);
@@ -724,7 +735,7 @@ impl Downloader {
             return Ok(false);
         }
         let mut turn = self.enqueue(scope, pending.clone());
-        let total = if turn.try_start()? {
+        let total = if turn.try_start(&self.cancel)? {
             Some(self.register_set(scope, &turn.request, &pending, &mut progress).await?)
         } else {
             None
@@ -791,7 +802,6 @@ impl Downloader {
     async fn register_set(
         &self, scope: &str, request: &QueuedDownload, pending: &[&'static Asset], progress: &mut Option<DownloadProgress>,
     ) -> Result<u64> {
-        self.cancel.store(false, Ordering::Relaxed);
         let total = pending.iter().map(|asset| asset.bytes).sum();
         let validation = pending.iter().try_for_each(|asset| refuse_foreign_runtime(asset));
         let mut active = request.progress.clone();
@@ -2136,6 +2146,72 @@ mod tests {
         assert!(downloader.active_for("listen").await.unwrap().error.is_some());
         assert!(!downloader.cancel_for("listen").await);
         assert!(downloader.cancel_for("karaoke").await);
+    }
+
+    #[tokio::test]
+    async fn reporting_a_handed_off_error_preserves_manual_archive_instructions() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let archive = ManualArchive {
+            url: "https://example.invalid/onnxruntime.zip",
+            path: temp.path().join("onnxruntime.zip"),
+        };
+        let mut progress = downloader.progress.lock().await;
+        *progress = Some(DownloadProgress {
+            asset_id: "onnxruntime".into(), scope: Some("listen".into()), downloaded_bytes: 17,
+            total_bytes: 100, done: true, error: Some("network error".into()), manual_archive: Some(archive.clone()),
+        });
+        downloader.replace_progress("karaoke", &mut progress, DownloadProgress {
+            asset_id: "recogniser".into(), scope: Some("karaoke".into()), downloaded_bytes: 8,
+            total_bytes: 200, done: false, error: None, manual_archive: None,
+        }).await;
+        drop(progress);
+
+        downloader.fail("listen", "ONNX Runtime: network error".into()).await;
+
+        let failed = downloader.active_for("listen").await.unwrap();
+        assert!(failed.done);
+        assert_eq!(failed.error.as_deref(), Some("ONNX Runtime: network error"));
+        let hint = failed.manual_archive.expect("the cached failure should retain its manual archive");
+        assert_eq!(hint.url, archive.url);
+        assert_eq!(hint.path, archive.path);
+        assert_eq!(failed.asset_id, "onnxruntime");
+        assert_eq!(failed.downloaded_bytes, 17);
+        assert_eq!(failed.total_bytes, 100);
+        assert!(!downloader.active_for("karaoke").await.unwrap().done);
+    }
+
+    #[tokio::test]
+    async fn stopping_midi_cancels_the_active_install_and_queued_model_downloads() {
+        let temp = tempfile::tempdir().unwrap();
+        let downloader = Downloader::new(temp.path().to_owned());
+        let model = Box::leak(Box::new(asset()));
+        let assets: [&'static Asset; 1] = [model];
+        let mut manual_install = downloader.enqueue("midi", assets.to_vec());
+        let mut progress = downloader.wait_for_turn(&mut manual_install, None).await.unwrap();
+        downloader.register_set("midi", &manual_install.request, &assets, &mut progress).await.unwrap();
+        drop(progress);
+
+        let mut transcription_download = std::pin::pin!(downloader.install_all("midi", &assets));
+        let mut another_download = std::pin::pin!(downloader.install_all("midi", &assets));
+        assert!(futures_util::poll!(&mut transcription_download).is_pending());
+        assert!(futures_util::poll!(&mut another_download).is_pending());
+
+        downloader.cancel();
+
+        assert!(downloader.cancel.load(Ordering::Relaxed));
+        for queued in [transcription_download.as_mut(), another_download.as_mut()] {
+            let outcome = tokio::time::timeout(std::time::Duration::from_secs(1), queued).await
+                .expect("a cancelled queued download should return before the active install releases its turn");
+            assert_eq!(outcome.unwrap_err().to_string(), "cancelled");
+        }
+        assert!(downloader.queue.lock().expect("download queue poisoned").waiting.is_empty());
+        drop(manual_install);
+
+        let mut retry = downloader.enqueue("midi", assets.to_vec());
+        let mut progress = downloader.wait_for_turn(&mut retry, None).await.unwrap();
+        downloader.register_set("midi", &retry.request, &assets, &mut progress).await.unwrap();
+        assert!(!downloader.cancel.load(Ordering::Relaxed));
     }
 
     async fn concurrent_downloads(cancel_queued: bool) {
