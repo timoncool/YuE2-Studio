@@ -483,11 +483,12 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     });
   }, [queueError]);
 
-  const reportRejection = useCallback((status: number, job: JobResponse | null) => {
+  const reportRejection = useCallback((operation: 'submit' | 'retry', status: number, job: JobResponse | null) => {
     const words = serviceErrorStrings[language];
     const summary = words.engineRejectedRequest.replace('{status}', String(status));
     const message = songErrorText(job, language, summary);
     const detail = job?.error || job?.message;
+    console.error('[ERROR] Generation request rejected:', { operation, status, detail });
     if (!detail || detail === message) {
       notify(message, 'error');
       return;
@@ -513,7 +514,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       if (!response.ok || !job || job.status === 'failed') {
         remove(id);
         generationFailed();
-        reportRejection(response.status, job);
+        reportRejection('submit', response.status, job);
         return;
       }
       follow(id, job);
@@ -573,7 +574,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       const response = await fetch(`/v1/music/jobs/${encodeURIComponent(jobId)}/${how}`, { method: 'POST' });
       const body = (await response.json().catch(() => null)) as JobResponse | null;
       if (!response.ok || body?.status === 'failed') {
-        reportRejection(response.status, body);
+        reportRejection('retry', response.status, body);
         return;
       }
       await removeEnded(jobId);
