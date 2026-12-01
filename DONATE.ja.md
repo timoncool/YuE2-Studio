@@ -5,7 +5,7 @@
 お使いのパソコンで動く無料アプリを作っています。音楽、吹き替え、音声など、分野はさまざまです。ソースコードはすべて公開されていて、GitHub にあります。
 
 <p>
-<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-fef98ce5.svg" alt="中国を含むどの国からでも. 一回限りの寄付 · 毎月の支援. Visa、Mastercard、Apple Pay、PayPal、SBP など" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-10248e2f.svg" alt="ロシア・ベラルーシ・CIS から. 毎月のサブスク. Visa / Mastercard（USD、EUR）、Mir、SBP、SberPay" width="370"></a>
+<a href="https://app.lava.top/timoncool"><img src=".github/donate/ja-lava-button-26d74202.svg" alt="中国を含むどの国からでも. 一回限りの寄付 · 毎月の支援. Visa、Mastercard、Apple Pay、PayPal、SBP など" width="450"></a>&nbsp;&nbsp;<a href="https://boosty.to/neuro_art"><img src=".github/donate/ja-boosty-button-6a7146d9.svg" alt="ロシア・ベラルーシ・CIS から. 毎月のサブスク. Visa / Mastercard（USD、EUR）、Mir、SBP、SberPay" width="370"></a>
 </p>
 
 ## なぜ大切か
