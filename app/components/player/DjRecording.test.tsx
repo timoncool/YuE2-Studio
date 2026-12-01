@@ -48,6 +48,7 @@ describe('DJ deck requests', () => {
     <I18nProvider><DjMode library={library} playlists={[]} initialSong={initialSong} onClose={() => {}} /></I18nProvider>
   );
   let root: Root;
+  let host: HTMLDivElement;
 
   beforeEach(() => {
     for (const deck of deckSpies) {
@@ -55,7 +56,8 @@ describe('DJ deck requests', () => {
       deck.attachNativeStems.mockClear();
     }
     vi.stubGlobal('fetch', vi.fn(async () => Response.json({ stems: ['vocals'] })));
-    root = createRoot(document.createElement('div'));
+    host = document.createElement('div');
+    root = createRoot(host);
   });
 
   afterEach(() => {
@@ -93,10 +95,11 @@ describe('DJ deck requests', () => {
     expect(otherDeck.load).not.toHaveBeenCalled();
   });
 
-  it('loads the latest temporary native stem while open', async () => {
-    const library = [currentSong];
+  it('loads a temporary native stem while open after the player advances', async () => {
+    const library = [currentSong, requestedSong];
     await act(async () => root.render(view(library)));
     await act(async () => root.render(view(library, nativeStem)));
+    await act(async () => root.render(view(library, requestedSong)));
     await act(async () => queueDjLoad(nativeStem.id, 'B'));
 
     expect(deckA.load).toHaveBeenCalledTimes(1);
@@ -129,13 +132,15 @@ describe('DJ deck requests', () => {
   it.each([
     { state: 'disappeared', library: [currentSong] },
     { state: 'no longer playable', library: [currentSong, { ...requestedSong, stage: 'failed' }] },
-  ])('leaves both decks alone when the queued song is $state', async ({ library }) => {
+  ])('reports the queued song is $state without changing either deck', async ({ library }) => {
     queueDjLoad(requestedSong.id, 'B');
     await act(async () => root.render(view(library)));
 
     expect(deckA.load).not.toHaveBeenCalled();
     expect(deckB.load).not.toHaveBeenCalled();
     expect(takeDjLoad()).toBeUndefined();
+    expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')?.textContent)
+      .toContain('DJ deck B: This song is no longer available.');
   });
 
   it.each([
@@ -147,6 +152,27 @@ describe('DJ deck requests', () => {
 
     expect(deckA.load).not.toHaveBeenCalled();
     expect(deckB.load).not.toHaveBeenCalled();
+    expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')?.textContent)
+      .toContain('DJ deck B: This song is no longer available.');
+  });
+
+  it('keeps the contents of deck B when a native stem source is trashed, then clears its alert on a successful load', async () => {
+    const library = [currentSong, requestedSong];
+    await act(async () => root.render(view(library)));
+    await act(async () => queueDjLoad(requestedSong.id, 'B'));
+    await act(async () => root.render(view([requestedSong], nativeStem)));
+    await act(async () => queueDjLoad(nativeStem.id, 'B'));
+
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(currentSong, library);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+    expect(host.querySelector('[aria-label="DJ deck A"] [role="alert"]')).toBeNull();
+    expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')?.textContent)
+      .toContain('DJ deck B: This song is no longer available.');
+
+    await act(async () => queueDjLoad(requestedSong.id, 'B'));
+
+    expect(deckB.load).toHaveBeenCalledTimes(2);
+    expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')).toBeNull();
   });
 });
 

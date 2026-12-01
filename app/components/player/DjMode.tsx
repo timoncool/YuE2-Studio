@@ -194,12 +194,14 @@ const DjDeckPanel: React.FC<{
   separation: DjSeparationStatus | null;
   installingEngine: DjSeparationEngine | null;
   actionBusy: boolean;
+  requestedTrackUnavailable?: boolean;
   stemError: DjStemError | null;
   onInstall: (engine: DjSeparationEngine) => void;
   onSeparate: (index: DeckIndex, engine: DjSeparationEngine) => void;
   onCancel: (songId: string) => void;
-}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, stemError, onInstall, onSeparate, onCancel }) => {
+}> = ({ mixer, index, library, onSelect, onLoad, onTap, separation, installingEngine, actionBusy, requestedTrackUnavailable, stemError, onInstall, onSeparate, onCancel }) => {
   const s = useDj();
+  const { t } = useI18n();
   const deck = mixer.decks[index];
   const state: DjDeckSnapshot = deck.state;
   const side = index === 0 ? 'A' : 'B';
@@ -232,6 +234,9 @@ const DjDeckPanel: React.FC<{
         </div>
         <span className="font-mono text-xs tabular-nums text-zinc-300">{TIME(state.time)} / {TIME(state.duration)}</span>
       </div>
+      {requestedTrackUnavailable && <div className="mb-3">
+        <ErrorNote compact text={`${s.deck(side)}: ${t('songNotAvailable')}`} />
+      </div>}
       <MixerMeter deck={deck} color={color} />
       <div onClick={jumpToPercent} role="slider" tabIndex={0} aria-label={s.seekDeck(side)}
         aria-valuemin={0} aria-valuemax={Math.max(1, state.duration)} aria-valuenow={Math.min(state.time, state.duration || 1)}
@@ -328,6 +333,7 @@ export const DjMode: React.FC<{
   const [source, setSource] = useState<BrowserSource>('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Song | null>(initialSong);
+  const [unavailableDecks, setUnavailableDecks] = useState<Partial<Record<DeckIndex, boolean>>>({});
   const [expandedStems, setExpandedStems] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
   const [exitPrompt, setExitPrompt] = useState(false);
@@ -370,6 +376,7 @@ export const DjMode: React.FC<{
   const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[]) => {
     const deck = target.decks[index];
     deck.load(song, tracks);
+    setUnavailableDecks(decks => decks[index] ? { ...decks, [index]: false } : decks);
     setSelected(song);
     if (stemOf(song) === null) void attachStems(deck, index, song.id);
   };
@@ -381,27 +388,25 @@ export const DjMode: React.FC<{
     }
 
     const index = request.deck === 'A' ? 0 : 1;
-    const song = libraryPlayable.find(candidate => candidate.id === request.songId);
-    if (song) {
-      loadDeck(target, index, song, libraryPlayable);
-      return;
+    let song = libraryPlayable.find(candidate => candidate.id === request.songId);
+    // The player identifies its temporary native stems as sourceId#stem.
+    const separator = request.songId.lastIndexOf('#');
+    if (!song && separator > 0 && !library.some(candidate => candidate.id === request.songId)) {
+      const sourceId = request.songId.slice(0, separator);
+      const stem = request.songId.slice(separator + 1);
+      const source = library.find(candidate => candidate.id === sourceId);
+      if (source && stem) {
+        song = {
+          ...source,
+          id: request.songId,
+          title: `${source.title} · ${stem}`,
+          audioUrl: apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`),
+          derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
+        };
+      }
     }
-
-    // Native stems played directly are temporary player tracks, not library rows.
-    if (initialSong?.id !== request.songId) return;
-    const separator = initialSong.id.lastIndexOf('#');
-    if (separator < 1) return;
-    const sourceId = initialSong.id.slice(0, separator);
-    const stem = initialSong.id.slice(separator + 1);
-    const stemUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
-    if (!stem || initialSong.audioUrl !== stemUrl) return;
-    const source = library.find(candidate => candidate.id === sourceId);
-    if (!source) return;
-
-    loadDeck(target, index, {
-      ...initialSong,
-      derived: { from: source.id, fromTitle: source.title, tool: 'stems', settings: { stem } },
-    }, libraryPlayable);
+    if (song) loadDeck(target, index, song, libraryPlayable);
+    else setUnavailableDecks(decks => ({ ...decks, [index]: true }));
   });
 
   useEffect(() => {
@@ -704,6 +709,7 @@ export const DjMode: React.FC<{
             <div className="flex items-stretch gap-3 overflow-x-auto">
               <DjDeckPanel mixer={mixer} index={0} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(0)}
+                requestedTrackUnavailable={unavailableDecks[0]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
               <div className="flex w-24 shrink-0 flex-col items-center justify-center gap-5 rounded-xl border border-white/10 bg-zinc-900 px-2">
                 <Headphones className="text-zinc-400" size={24} aria-hidden />
@@ -713,6 +719,7 @@ export const DjMode: React.FC<{
               </div>
               <DjDeckPanel mixer={mixer} index={1} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(1)}
+                requestedTrackUnavailable={unavailableDecks[1]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
             </div>
             </div>
