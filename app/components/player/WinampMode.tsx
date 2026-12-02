@@ -657,6 +657,11 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
     };
   }, []); // eslint-disable-line react-hooks/exhaustive-deps
 
+  const visibleProblem = problem && {
+    ...problem,
+    title: problem.key === 'winampStartFailed' ? ruFixPlayerDj[language].winampStartFailed : t(problem.key),
+  };
+
   return (
     <div className="fixed inset-0 z-300 overflow-hidden bg-black">
       <div ref={host} className="absolute inset-0" />
@@ -696,13 +701,15 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
           }}
         />
       )}
-      {problem && (
+      {visibleProblem && (
         <div
           ref={problemOverlay}
           data-winamp-shape
-          className="absolute bottom-3 left-1/2 z-2000 flex max-h-[calc(100%_-_1.5rem)] w-max max-w-[min(var(--container-lg),calc(100%_-_1.5rem))] -translate-x-1/2 flex-col rounded-lg bg-[var(--color-surface)]
-            [&>[role=alert]]:flex [&>[role=alert]]:min-h-0 [&>[role=alert]]:flex-col [&>[role=alert]>div]:shrink-0
-            [&>[role=alert]>p]:min-h-0 [&>[role=alert]>p]:overflow-y-auto [&>[role=alert]>p]:[overflow-wrap:anywhere]"
+          role="region"
+          aria-label={visibleProblem.title}
+          tabIndex={0}
+          className="absolute bottom-3 left-1/2 z-2000 max-h-[calc(100%_-_1.5rem)] w-max max-w-[min(var(--container-lg),calc(100%_-_1.5rem))] -translate-x-1/2 overflow-y-auto rounded-lg bg-[var(--color-surface)]
+            focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-[var(--color-text)] [&>[role=alert]>p]:[overflow-wrap:anywhere]"
           onKeyDown={(event) => {
             if (['ArrowUp', 'ArrowDown', 'PageUp', 'PageDown', 'Home', 'End', ' '].includes(event.key)) {
               event.stopPropagation();
@@ -710,10 +717,10 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
           }}
         >
           <ErrorNote
-            key={problem.id}
+            key={visibleProblem.id}
             compact
-            text={problem.key === 'winampStartFailed' ? ruFixPlayerDj[language].winampStartFailed : t(problem.key)}
-            detail={problem.detail}
+            text={visibleProblem.title}
+            detail={visibleProblem.detail}
             action={{
               label: t('winampLeave'),
               run: () => onExit({ songId: null, seconds: 0, playing: false, volume, shuffle, repeat }),
