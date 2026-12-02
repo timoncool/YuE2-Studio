@@ -24,8 +24,7 @@ it('refreshes instead of waiting for progress when setup starts no download', as
   const dataset = { id: 'dataset', name: 'Voice', trigger: '', created_at: '0', items: [] };
   const onError = vi.fn();
   try {
-    await act(async () => root.render(<RvcBurnTraining dataset={dataset} busy={false} card="" control=""
-      primary="" onStarted={vi.fn()} onError={onError} />));
+    await act(async () => root.render(<RvcBurnTraining dataset={dataset} busy={false} onStarted={vi.fn()} onError={onError} />));
     const install = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('80'))!;
     await act(async () => install.click());
     expect(host.textContent).not.toContain('Installing');
@@ -50,8 +49,7 @@ it('starts with 200 epochs, a slider held to what the server takes and the voice
   const dataset = { id: 'dataset', name: 'Anna', trigger: '', created_at: '0', items: [item] } as never;
   const started = vi.fn();
   try {
-    await act(async () => root.render(<RvcBurnTraining dataset={dataset} busy={false} card="" control=""
-      primary="" onStarted={started} onError={vi.fn()} />));
+    await act(async () => root.render(<RvcBurnTraining dataset={dataset} busy={false} onStarted={started} onError={vi.fn()} />));
     const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
     expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['20', '500', '10', '200']);
     expect(host.querySelector('input[type="number"]')).toBeNull();
@@ -89,8 +87,7 @@ it('downloads from the configured runtime source, shows progress after mounting,
   const root = createRoot(host);
   const dataset = { id: 'dataset', name: 'Voice', trigger: '', created_at: '0', items: [] };
   const onError = vi.fn();
-  const render = () => root.render(<RvcBurnTraining dataset={dataset} busy={false} card="" control=""
-    primary="" onStarted={vi.fn()} onError={onError} />);
+  const render = () => root.render(<RvcBurnTraining dataset={dataset} busy={false} onStarted={vi.fn()} onError={onError} />);
   try {
     await act(async () => render());
     const download = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('900'))!;

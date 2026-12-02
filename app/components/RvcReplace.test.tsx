@@ -115,3 +115,21 @@ it('answers a version that already exists with an Open action instead of a new t
   expect(host.textContent).toContain('This version already exists');
   expect(button('Open')).toBeDefined();
 });
+
+it('says a voice is training before the button is pressed, and not otherwise', async () => {
+  const request = studio({});
+  act(() => root.render(<RvcReplace voices={[voice]} onOpenPick={vi.fn()} trainingActive />));
+  await flush();
+  expect(host.querySelector('[role="status"]')?.textContent).toContain('A voice is training now');
+  expect(request.mock.calls.some(([, options]) => options?.method === 'POST')).toBe(false);
+  act(() => root.render(<RvcReplace voices={[voice]} onOpenPick={vi.fn()} />));
+  await flush();
+  expect(host.textContent).not.toContain('A voice is training now');
+});
+
+it('opens on the sample choice when sent there from the training tab', async () => {
+  studio({});
+  act(() => root.render(<RvcReplace voices={[voice]} onOpenPick={vi.fn()} initialKind="sample" />));
+  await flush();
+  expect(host.querySelector('[role="radio"][data-value="sample"]')?.getAttribute('aria-checked')).toBe('true');
+});

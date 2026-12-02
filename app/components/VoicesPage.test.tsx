@@ -4,8 +4,11 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { VoicesPage } from './VoicesPage';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
-vi.mock('./TrainingPanel', () => ({ TrainingPanel: () => <div>training</div> }));
-vi.mock('./RvcReplace', () => ({ RvcReplace: ({ onOpenPick }: { onOpenPick: () => void }) => <button type="button" onClick={onOpenPick}>open-pick</button> }));
+vi.mock('./VoiceTraining', () => ({ VoiceTraining: ({ onSample }: { onSample: () => void }) => <button type="button" onClick={onSample}>training</button> }));
+vi.mock('./RvcReplace', () => ({
+  RvcReplace: ({ onOpenPick, initialKind, trainingActive }: { onOpenPick: () => void; initialKind: string; trainingActive: boolean }) =>
+    <><button type="button" onClick={onOpenPick}>open-pick</button><p>{`kind:${initialKind} training:${trainingActive}`}</p></>,
+}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -205,6 +208,36 @@ it('keeps the voice on a failed delete and offers it again in the catalogue afte
   expect(host.textContent).toContain('Singer');
   expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => url))
     .toEqual(['/v1/rvc/voices/local-id', '/v1/rvc/voices/local-id']);
+});
+
+it('tells the first tab about a running training from the one read of the training state', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/training' ? { datasets: [], runs: [], active: 'run' } : [])));
+  await render();
+  expect(host.textContent).toContain('kind:voice training:true');
+  expect(vi.mocked(fetch).mock.calls.filter(([url]) => url === '/v1/training')).toHaveLength(1);
+});
+
+it('names a failed read of the training state and reads it again on retry', async () => {
+  let reads = 0;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url !== '/v1/training') return Response.json([]);
+    return ++reads === 1 ? Response.json({ error: 'Training is away' }, { status: 503 }) : Response.json({ datasets: [], runs: [], active: null });
+  }));
+  await render();
+  expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not open training.');
+  click(buttonNamed('Retry')!);
+  await flush();
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.textContent).toContain('training:false');
+});
+
+it('sends a machine without NVIDIA from the training tab to singing by a sample', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/training' ? { datasets: [], runs: [], active: null } : [])));
+  await render();
+  openTab('Train your voice');
+  click(buttonNamed('training')!);
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
+  expect(host.textContent).toContain('kind:sample');
 });
 
 it('shows installation progress at the catalogue voice being installed', async () => {

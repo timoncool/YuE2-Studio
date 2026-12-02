@@ -25,6 +25,7 @@ const ru = {
   trainPast: 'Прошлые обучения', trainNoNvidia: 'Свой голос обучается только на видеокарте NVIDIA.', trainSingBySample: 'Спеть по образцу',
   trainDownload: 'Скачать компоненты обучения', trainGathered: 'Набрано {time}', trainGatheredGood: 'Набрано {time} · лучше 15–40 минут',
   trainClean: 'Поёт один человек — без музыки, эха и бэк-вокала.', trainReadyShort: 'Голос готов', trainFailedShort: 'Обучение остановилось',
+  trainSet: 'Набор записей', trainNewSet: 'Новый набор', trainRemove: 'Убрать запись', trainRecordings: 'Записи', trainPastNone: 'Прошлых обучений нет.',
 };
 
 type Words = typeof ru;
@@ -54,6 +55,7 @@ const en: Words = {
   trainPast: 'Past trainings', trainNoNvidia: 'Your own voice trains only on an NVIDIA graphics card.', trainSingBySample: 'Sing from a sample',
   trainDownload: 'Download the training components', trainGathered: 'Collected {time}', trainGatheredGood: 'Collected {time} · 15–40 minutes is better',
   trainClean: 'One person singing — no music, echo or backing vocals.', trainReadyShort: 'Voice ready', trainFailedShort: 'Training stopped',
+  trainSet: 'Set of recordings', trainNewSet: 'New set', trainRemove: 'Remove the recording', trainRecordings: 'Recordings', trainPastNone: 'No past trainings.',
 };
 
 const ja: Words = {
@@ -81,6 +83,7 @@ const ja: Words = {
   trainPast: '過去の学習', trainNoNvidia: '自分の声の学習は NVIDIA グラフィックスカードでのみ行えます。', trainSingBySample: 'サンプルで歌う',
   trainDownload: '学習コンポーネントをダウンロード', trainGathered: '{time} 集まりました', trainGatheredGood: '{time} 集まりました · 15〜40 分がおすすめ',
   trainClean: '一人が歌った録音——音楽・エコー・バックボーカルなし。', trainReadyShort: '声ができました', trainFailedShort: '学習が止まりました',
+  trainSet: '録音セット', trainNewSet: '新しいセット', trainRemove: '録音を外す', trainRecordings: '録音', trainPastNone: '過去の学習はありません。',
 };
 
 const ko: Words = {
@@ -108,6 +111,7 @@ const ko: Words = {
   trainPast: '지난 학습', trainNoNvidia: '내 목소리는 NVIDIA 그래픽카드에서만 학습할 수 있습니다.', trainSingBySample: '샘플로 부르기',
   trainDownload: '학습 구성 요소 다운로드', trainGathered: '{time} 모았습니다', trainGatheredGood: '{time} 모았습니다 · 15–40분이 더 좋습니다',
   trainClean: '한 사람이 부른 녹음 — 음악, 에코, 백보컬 없이.', trainReadyShort: '목소리 준비됨', trainFailedShort: '학습이 멈췄습니다',
+  trainSet: '녹음 세트', trainNewSet: '새 세트', trainRemove: '녹음 빼기', trainRecordings: '녹음', trainPastNone: '지난 학습이 없습니다.',
 };
 
 const zh: Words = {
@@ -135,6 +139,7 @@ const zh: Words = {
   trainPast: '以往的训练', trainNoNvidia: '自己的声音只能在 NVIDIA 显卡上训练。', trainSingBySample: '按样本演唱',
   trainDownload: '下载训练组件', trainGathered: '已收集 {time}', trainGatheredGood: '已收集 {time} · 15–40 分钟更好',
   trainClean: '一个人演唱——没有音乐、回声和和声。', trainReadyShort: '声音已就绪', trainFailedShort: '训练已停止',
+  trainSet: '录音集', trainNewSet: '新建录音集', trainRemove: '移除录音', trainRecordings: '录音', trainPastNone: '没有以往的训练。',
 };
 
 const pt: Words = {
@@ -162,6 +167,7 @@ const pt: Words = {
   trainPast: 'Treinos anteriores', trainNoNvidia: 'A sua própria voz só treina numa placa de vídeo NVIDIA.', trainSingBySample: 'Cantar por amostra',
   trainDownload: 'Baixar os componentes de treino', trainGathered: 'Reunido {time}', trainGatheredGood: 'Reunido {time} · 15–40 minutos é melhor',
   trainClean: 'Uma pessoa cantando — sem música, eco nem backing vocal.', trainReadyShort: 'Voz pronta', trainFailedShort: 'O treino parou',
+  trainSet: 'Conjunto de gravações', trainNewSet: 'Novo conjunto', trainRemove: 'Remover a gravação', trainRecordings: 'Gravações', trainPastNone: 'Não há treinos anteriores.',
 };
 
 export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt };

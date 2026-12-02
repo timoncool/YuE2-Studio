@@ -52,9 +52,12 @@ const waitingKey = (waiting: QuickWaiting) => ({
 } as const)[waiting];
 
 /** The first tab of the page: a song, a voice (a ready one, or one taken from a sample) and one button; the work runs in the queue. */
-export function RvcReplace({ voices, initialSongId, onPlaySong, onOpenPick, onSaved }: {
+export function RvcReplace({ voices, initialSongId, initialKind = 'voice', trainingActive = false, onPlaySong, onOpenPick, onSaved }: {
   voices: Voice[] | null;
   initialSongId?: string;
+  initialKind?: 'voice' | 'sample';
+  /** A voice is training: the replacement would wait for it, which is said before the button is pressed. */
+  trainingActive?: boolean;
   onPlaySong?: (songId: string) => void;
   onOpenPick: () => void;
   onSaved?: () => void;
@@ -68,7 +71,7 @@ export function RvcReplace({ voices, initialSongId, onPlaySong, onOpenPick, onSa
   const burn = voice?.format === 'burn_safetensors';
 
   const [pick, setPick] = useState<SoundPick | null>(null);
-  const [kind, setKind] = useState<'voice' | 'sample'>('voice');
+  const [kind, setKind] = useState<'voice' | 'sample'>(initialKind);
   const [shift, setShift] = useState(0);
   const [blend, setBlend] = useState(0);
   const [backend, setBackend] = useState<RvcBackend>(readRvcBackend);
@@ -370,6 +373,8 @@ export function RvcReplace({ voices, initialSongId, onPlaySong, onOpenPick, onSa
 
       {failure && <RvcCodedNote failure={failure} general={text.failedGeneric} onClose={() => setFailure(null)}
         action={noteAction(failure, job?.request ?? request() ?? undefined)} />}
+
+      {trainingActive && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-300">{text.trainingNow}</p>}
 
       <div className="flex flex-wrap items-center justify-end gap-2">
         {kind === 'voice' && voice && pick && (

@@ -153,13 +153,14 @@ export interface TrainingState {
 
 import type { RuntimeArchive } from '../components/ManualDownloads';
 import { formatSize } from './fileSize';
+import { ApiError } from './rvcVoices';
 import { SELF_READ } from './studioQueries';
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error || `Training: HTTP ${response.status}`);
+  if (!response.ok) throw new ApiError(body?.error || `Training: HTTP ${response.status}`, typeof body?.code === 'string' ? body.code : null, response.status);
   return body as T;
 }
 

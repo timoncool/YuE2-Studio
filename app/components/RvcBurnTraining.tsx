@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useState, type ReactNode } from 'react';
 import { FailureNote, failureOf } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcCodeText } from '../i18n/rvcCodes';
@@ -8,7 +8,8 @@ import { poll } from '../services/poll';
 import { ApiError } from '../services/rvcVoices';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { Disclosure } from './kit/Disclosure';
-import { FieldHint, FieldLabel } from './kit/FieldLabel';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
 import { SliderField } from './kit/SliderField';
 
 const copy: Record<string, [string, string, string]> = {
@@ -26,8 +27,12 @@ export const EPOCHS = { min: 20, max: 500, step: 10, initial: 200 } as const;
 const BATCH_SIZE = 4;
 const LEARNING_RATE = 0.0001;
 
-export function RvcBurnTraining({ dataset, busy, card, control, primary, onStarted, onError }: {
-  dataset: Dataset; busy: boolean; card: string; control: string; primary: string;
+const CARD = 'rounded-2xl border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-white/[0.03]';
+
+export function RvcBurnTraining({ dataset, busy, records, onStarted, onError }: {
+  dataset: Dataset; busy: boolean;
+  /** The recordings, shown between the components and the voice's name. */
+  records?: ReactNode;
   onStarted: () => void; onError: (error: string) => void;
 }) {
   const { t, language } = useI18n();
@@ -86,7 +91,7 @@ export function RvcBurnTraining({ dataset, busy, card, control, primary, onStart
   const download = status?.download;
   const downloadSize = new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 })
     .format((status?.missing_bytes ?? 0) / 1_000_000);
-  return <section className={card}>
+  return <section className={CARD}>
     {!songs && <p role="status">{needsAudio}</p>}
     {status?.cuda === false && <p role="status">{needsCuda}</p>}
     {status && !status.ready && status.missing.length > 0 && <p className="break-words text-xs" role="status">
@@ -97,15 +102,15 @@ export function RvcBurnTraining({ dataset, busy, card, control, primary, onStart
         <p role="status">{labels.installing}</p>
         {download && !download.done && download.total_bytes > 0 && <progress className="w-full accent-pink-500"
           value={Math.min(download.downloaded_bytes, download.total_bytes)} max={download.total_bytes} aria-label={labels.installing} />}
-        {download && !download.done && <button type="button" className={control}
-          onClick={() => void cancelRuntime()}>{t('cancel')}</button>}
+        {download && !download.done && <SecondaryButton onClick={() => void cancelRuntime()}>{t('cancel')}</SecondaryButton>}
       </div>
-    ) : <button type="button" className={control + ' mt-3'} disabled={busy || starting}
-      onClick={() => void installRuntime()}>{words.trainDownload} · {downloadSize}</button>)}
+    ) : <SecondaryButton className="mt-3" disabled={busy || starting}
+      onClick={() => void installRuntime()}>{words.trainDownload} · {downloadSize}</SecondaryButton>)}
     {download?.error && <FailureNote failure={failureOf('component', download.error)} />}
+    {records && <div className="mt-3">{records}</div>}
     <div className="mt-3 grid gap-1 text-xs">
       <FieldLabel>{words.trainName}</FieldLabel>
-      <input type="text" className={control} value={name} maxLength={120} placeholder={dataset.name} aria-label={words.trainName}
+      <input type="text" className={FIELD_CONTROL} value={name} maxLength={120} placeholder={dataset.name} aria-label={words.trainName}
         onChange={event => setName(event.target.value)} />
     </div>
     <div className="mt-3">
@@ -117,8 +122,8 @@ export function RvcBurnTraining({ dataset, busy, card, control, primary, onStart
         </div>
       </Disclosure>
     </div>
-    <button type="button" className={primary + ' mt-4'} disabled={busy || working || !status?.ready || !songs || !valid}
-      onClick={() => void start()}>{words.trainStart}</button>
+    <PrimaryButton className="mt-4" disabled={busy || working || !status?.ready || !songs || !valid}
+      onClick={() => void start()}>{words.trainStart}</PrimaryButton>
     <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{words.trainCloseNote}</p>
   </section>;
 }

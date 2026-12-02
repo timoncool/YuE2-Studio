@@ -6,9 +6,13 @@ import { voicesPageStrings } from '../i18n/voicesPage';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import { responseJson, type Voice, voiceName } from '../services/rvcVoices';
 import { chooseLastRvcVoice } from '../services/rvcQuick';
+import { poll } from '../services/poll';
+import { fetchTraining, type TrainingState } from '../services/training';
+import { trainingPanelStrings } from '../i18n/training';
+import { ErrorNote } from './kit/ErrorNote';
 import { Tabs } from './kit/Tabs';
 import { RvcReplace } from './RvcReplace';
-import { TrainingPanel } from './TrainingPanel';
+import { VoiceTraining } from './VoiceTraining';
 import { VoicesMine } from './VoicesMine';
 
 const URL = '/v1/rvc/voices';
@@ -29,6 +33,21 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong }: {
   const [voices, setVoices] = useState<Voice[] | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [reload, setReload] = useState(0);
+  const [replaceKind, setReplaceKind] = useState<'voice' | 'sample'>('voice');
+  const [training, setTraining] = useState<TrainingState | null>(null);
+  const [trainingFailure, setTrainingFailure] = useState<string | null>(null);
+  const [trainingReload, setTrainingReload] = useState(0);
+  const trainingActive = Boolean(training?.active);
+
+  // one read of the training state serves the warning on the first tab and the whole third tab
+  useEffect(() => poll(async () => {
+    try {
+      setTraining(await fetchTraining());
+      setTrainingFailure(null);
+    } catch (failure) {
+      setTrainingFailure(failure instanceof Error ? failure.message : String(failure));
+    }
+  }, 2500), [trainingReload]);
 
   useEffect(() => {
     const controller = new AbortController();
@@ -46,6 +65,11 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong }: {
   const singWith = (id: string) => {
     chooseLastRvcVoice(id);
     if (!voices?.some(item => item.id === id)) setReload(count => count + 1);
+    setReplaceKind('voice');
+    setTab('replace');
+  };
+  const singFromSample = () => {
+    setReplaceKind('sample');
     setTab('replace');
   };
 
@@ -63,14 +87,18 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong }: {
         {error && <FailureNote compact failure={error} action={!voices ? { label: labels.retry, run: () => setReload(count => count + 1) } : undefined}
           onClose={voices ? () => setError(null) : undefined} />}
 
+        {trainingFailure && <ErrorNote compact text={trainingPanelStrings[language].loadFailed} detail={trainingFailure}
+          action={{ label: trainingPanelStrings[language].retry, run: () => setTrainingReload(count => count + 1) }} />}
+
         {tab === 'replace' && <RvcReplace voices={voices} initialSongId={initialSongId} onSaved={onSaved} onPlaySong={onPlaySong}
-          onOpenPick={() => setTab('pick')} />}
+          initialKind={replaceKind} trainingActive={trainingActive} onOpenPick={() => setTab('pick')} />}
 
         {tab === 'pick' && <VoicesMine voices={voices} onChoose={singWith} onInstalled={acceptVoice}
           onRemoved={id => setVoices(current => current?.filter(item => item.id !== id) ?? null)}
           onOpenTraining={() => setTab('train')} />}
 
-        {tab === 'train' && <TrainingPanel voices onSingWith={singWith} />}
+        {tab === 'train' && <VoiceTraining training={training} onSingWith={singWith} onSample={singFromSample}
+          onRefresh={() => setTrainingReload(count => count + 1)} />}
       </div>
     </div>
   );

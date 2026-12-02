@@ -10,7 +10,7 @@ import { VoicesPage } from './VoicesPage';
 import { MidiTool } from './midi/MidiTool';
 import { toolDevicesFixture } from './toolDevicesFixture';
 
-vi.mock('./TrainingPanel', () => ({ TrainingPanel: () => null }));
+vi.mock('./VoiceTraining', () => ({ VoiceTraining: () => null }));
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
