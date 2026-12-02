@@ -3,6 +3,7 @@ import { useQuery } from '@tanstack/react-query';
 import { useI18n } from '../context/I18nContext';
 import type { ToastAction } from '../components/Toast';
 import { failureStrings } from '../i18n/failures';
+import type { TranslationKey } from '../i18n/translations';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { songErrorText } from '../i18n/songErrors';
 import type { Song, YueJob, YueProgress, YueRequest } from '../types';
@@ -341,7 +342,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     }
     onFinished(finished.id, made);
     if (made.length > 1) {
-      notify(`${made.length} ${language === 'ru' ? 'треков готовы' : t('tracksReady')}`, 'success');
+      notify(t(`tracksReady_${new Intl.PluralRules(language).select(made.length)}` as TranslationKey).replace('{count}', String(made.length)), 'success');
     } else if (!wasAnnounced) {
       notify(t('trackReady'), 'success');
     }

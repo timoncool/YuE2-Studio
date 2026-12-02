@@ -8,10 +8,18 @@ import { useGenerations, followsLocalProgress, keepingDeleted, rowsFor, rowTaken
 import { librarySongsNow, queryClient } from './studioQueries';
 
 it.each([
-  { name: 'a single track handed over early', count: 1, earlyCounts: [1], notices: ['Трек готов'] },
-  { name: 'a single track handed over at completion', count: 1, earlyCounts: [], notices: ['Трек готов'] },
-  { name: 'several tracks handed over across polls', count: 3, earlyCounts: [1, 2], notices: ['Трек готов', '3 треков готовы'] },
-])('announces readiness for $name', async ({ count, earlyCounts, notices }) => {
+  { name: 'a single track handed over early', language: 'ru', count: 1, earlyCounts: [1], notices: ['Трек готов'] },
+  { name: 'a single track handed over at completion', language: 'ru', count: 1, earlyCounts: [], notices: ['Трек готов'] },
+  { name: 'two tracks handed over across polls', language: 'ru', count: 2, earlyCounts: [1], notices: ['Трек готов', '2 трека готовы'] },
+  { name: 'three tracks handed over across polls', language: 'ru', count: 3, earlyCounts: [1, 2], notices: ['Трек готов', '3 трека готовы'] },
+  { name: 'five tracks handed over across polls', language: 'ru', count: 5, earlyCounts: [1, 2, 3], notices: ['Трек готов', '5 треков готовы'] },
+  { name: 'twenty-one tracks handed over at completion', language: 'ru', count: 21, earlyCounts: [], notices: ['21 трек готов'] },
+  { name: 'three tracks in English', language: 'en', count: 3, earlyCounts: [1], notices: ['Track ready', '3 tracks ready'] },
+  { name: 'three tracks in Portuguese', language: 'pt', count: 3, earlyCounts: [1], notices: ['Faixa pronta', '3 faixas prontas'] },
+  { name: 'three tracks in Chinese', language: 'zh', count: 3, earlyCounts: [1], notices: ['曲目已完成', '3 首曲目已完成'] },
+  { name: 'three tracks in Japanese', language: 'ja', count: 3, earlyCounts: [1], notices: ['トラック完成', '3 トラック完成'] },
+  { name: 'three tracks in Korean', language: 'ko', count: 3, earlyCounts: [1], notices: ['트랙 완료', '3개 트랙 완료'] },
+])('announces readiness for $name', async ({ language, count, earlyCounts, notices }) => {
   const root = createRoot(document.createElement('div'));
   const notify = vi.fn();
   const onFinished = vi.fn();
@@ -35,7 +43,7 @@ it.each([
   });
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const previousLanguage = localStorage.getItem('language');
-  localStorage.setItem('language', 'ru');
+  localStorage.setItem('language', language);
 
   function Editor() {
     useGenerations({ enabled: true, notify, onFinished });
@@ -58,7 +66,7 @@ it.each([
       listed = [{ ...job, songs: made }];
       await refetchJobs();
       expect(librarySongsNow()?.map(song => song.id)).toEqual(made.map(track => track.id).reverse());
-      expect(notify.mock.calls).toEqual([['Трек готов', 'success']]);
+      expect(notify.mock.calls).toEqual([[notices[0], 'success']]);
       expect(onFinished).not.toHaveBeenCalled();
     }
 
