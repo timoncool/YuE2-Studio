@@ -1,4 +1,5 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChoiceTabs } from './DevicePicker';
 import { BarChart3, Bell, Boxes, Bug, Cloud, Gauge, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useAuth } from '../context/AuthContext';
@@ -267,20 +268,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
 
                 <div className="space-y-3">
                   <span className="text-sm font-semibold text-zinc-900 dark:text-white">{t('appearance')}</span>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={theme === 'dark' ? onToggleTheme : undefined}
-                      className={`flex-1 rounded-lg border-2 px-4 py-3 font-medium transition-colors ${theme === 'light' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-zinc-300 dark:border-zinc-700'}`}
-                    >
-                      {t('light')}
-                    </button>
-                    <button
-                      onClick={theme === 'light' ? onToggleTheme : undefined}
-                      className={`flex-1 rounded-lg border-2 px-4 py-3 font-medium transition-colors ${theme === 'dark' ? 'border-indigo-500 bg-indigo-950 text-indigo-300' : 'border-zinc-300 dark:border-zinc-700'}`}
-                    >
-                      {t('dark')}
-                    </button>
-                  </div>
+                  <ChoiceTabs<'light' | 'dark'> columns={2} value={theme === 'dark' ? 'dark' : 'light'}
+                    onChange={next => { if (next !== theme) onToggleTheme(); }}
+                    options={[{ id: 'light', label: t('light') }, { id: 'dark', label: t('dark') }]} />
                 </div>
 
                 <UiScaleSetting />
