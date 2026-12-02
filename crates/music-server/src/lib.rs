@@ -3952,18 +3952,7 @@ async fn import_adapter_folder(State(state): State<AppState>, body: axum::body::
     }
     let library = state.adapters.clone();
     let searched = folder.clone();
-    let imported = tokio::task::spawn_blocking(move || -> anyhow::Result<Vec<Value>> {
-        let mut imported = Vec::new();
-        for (name, files) in adapters::found_in(&searched, 2) {
-            if let Some(meta) = library.imported_from(&files) {
-                imported.push(serde_json::json!({ "id": meta.id, "name": name, "copied": false, "already": true }));
-                continue;
-            }
-            let (meta, copied) = library.import_linked(&name, &files, adapters::Origin::Imported)?;
-            imported.push(serde_json::json!({ "id": meta.id, "name": name, "copied": copied }));
-        }
-        Ok(imported)
-    })
+    let imported = tokio::task::spawn_blocking(move || library.import_folder(&searched))
     .await
     .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
     .map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;

@@ -12,6 +12,7 @@
 //! user asks for it, through the same resumable downloader as every other extra.
 
 use std::collections::BTreeMap;
+use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
@@ -24,6 +25,7 @@ use futures_util::StreamExt;
 use std::sync::Arc;
 
 use crate::downloads::{Asset, AssetKind, Downloader};
+use music_core::adapter_weights::{adapter_format, input_width, tensor_names};
 use music_engine::model::AdapterWeights;
 
 /// The downloader scope the adapters page reads its progress under.
@@ -262,6 +264,7 @@ pub struct AdapterLibrary {
     /// set, the way the model screen fetches its components: one progress,
     /// one cancel, the files four at a time.
     installing: std::sync::Mutex<Vec<String>>,
+    importing_folders: std::sync::Mutex<()>,
 }
 
 impl AdapterLibrary {
@@ -271,7 +274,13 @@ impl AdapterLibrary {
     }
 
     pub(crate) fn at(root: PathBuf, engine: &str) -> Self {
-        Self { downloader: Downloader::new(root.clone()), root, engine: engine.to_string(), installing: std::sync::Mutex::new(Vec::new()) }
+        Self {
+            downloader: Downloader::new(root.clone()),
+            root,
+            engine: engine.to_string(),
+            installing: std::sync::Mutex::new(Vec::new()),
+            importing_folders: std::sync::Mutex::new(()),
+        }
     }
 
     fn installing_now(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
@@ -548,7 +557,7 @@ impl AdapterLibrary {
 
     /// Recognize the same linked files without re-reading weights. For independent
     /// copies, matching size and contents distinguish them from a different checkpoint.
-    pub fn imported_from(&self, files: &[PathBuf]) -> Option<AdapterMeta> {
+    fn imported_from(&self, files: &[PathBuf], target: &FolderTarget) -> Option<AdapterMeta> {
         let same = |a: &Path, b: &Path| {
             if same_file::is_same_file(a, b).unwrap_or(false) { return true; }
             let (Ok(left), Ok(right)) = (fs::metadata(a), fs::metadata(b)) else { return false };
@@ -556,25 +565,32 @@ impl AdapterLibrary {
             matches!((crate::install_record::sha256_of(a), crate::install_record::sha256_of(b)),
                      (Ok(left), Ok(right)) if left == right)
         };
-        let weights: Vec<&PathBuf> = files.iter().filter(|file| file.file_name().is_some_and(|name| name != "lora.json")).collect();
+        let weights: Vec<&PathBuf> = files.iter().filter(|file| {
+            file.file_name().is_some_and(|name| name != "lora.json" && name != META)
+        }).collect();
         if weights.is_empty() { return None; }
         let entries = fs::read_dir(&self.root).ok()?;
         entries.flatten().find_map(|entry| {
             let id = entry.file_name().to_str()?.to_owned();
             let meta = self.read_meta(&id).filter(|meta| meta.engine == self.engine)?;
+            if target.engine != crate::model_manager::ENGINE_ID
+                && (meta.model != target.model || !target.slots.iter().all(|slot| meta.slots.contains(slot)))
+            {
+                return None;
+            }
             let components = fs::read_dir(entry.path()).ok()?.flatten().filter(|file| {
                 let path = file.path();
                 path.extension().is_some_and(|ext| ext == "safetensors") || file.file_name() == "adapter_config.json"
             }).count();
             if components != weights.len() { return None; }
-            weights.iter().all(|file| file.file_name().is_some_and(|name| same(file, &entry.path().join(name)))).then_some(meta)
+            weights.iter().all(|file| target.linked_name(file).is_some_and(|name| same(file, &entry.path().join(name)))).then_some(meta)
         })
     }
 
     /// Installs a LoRA from files on this computer without a second copy: each
     /// file is hard-linked into the adapter's folder, and copied only where the
     /// drive cannot link it. Says whether a copy was taken.
-    pub fn import_linked(&self, name: &str, files: &[PathBuf], origin: Origin) -> Result<(AdapterMeta, bool)> {
+    fn import_linked(&self, name: &str, files: &[PathBuf], target: &FolderTarget) -> Result<(AdapterMeta, bool)> {
         if !files.iter().any(|file| file.extension().is_some_and(|extension| extension == "safetensors")) {
             bail!("an adapter needs at least one .safetensors file");
         }
@@ -583,7 +599,10 @@ impl AdapterLibrary {
         let mut copied = false;
         let mut trigger = None;
         for file in files {
-            let file_name = file.file_name().and_then(|value| value.to_str()).context("a file without a name")?;
+            let file_name = target.linked_name(file).context("a file without a name")?;
+            if file_name == META {
+                continue;
+            }
             if file_name == "lora.json" {
                 trigger = fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).and_then(|value| value.get("trigger").and_then(Value::as_str).map(str::to_owned));
                 continue;
@@ -608,14 +627,48 @@ impl AdapterLibrary {
             page: None,
             scales: BTreeMap::new(),
             range: None,
-            model: None,
-            slots: Vec::new(),
-            origin,
+            model: target.model.clone(),
+            slots: target.slots.clone(),
+            origin: Origin::Imported,
             created_at: now(),
         };
         self.write_meta(&meta)?;
         reserved.keep();
         Ok((meta, copied))
+    }
+
+    pub(crate) fn import_folder(&self, folder: &Path) -> Result<Vec<FolderImport>> {
+        let candidates = found_in(folder, 2)?;
+        if candidates.is_empty() {
+            bail!("no LoRA adapter weights (.safetensors) in {}", folder.display());
+        }
+        let planned = candidates.into_iter()
+            .map(|(name, files)| {
+                let target = FolderTarget::detect(&files)
+                    .with_context(|| format!("cannot import LoRA {name}"))?;
+                Ok((name, files, target))
+            })
+            .collect::<Result<Vec<_>>>()?;
+        let ace = Self::at(self.root.join(crate::ace::ENGINE_ID), crate::ace::ENGINE_ID);
+        let minimax = Self::at(self.root.join(crate::native_minimax::ENGINE_ID), crate::native_minimax::ENGINE_ID);
+        let _importing = self.importing_folders.lock()
+            .map_err(|_| anyhow::anyhow!("the LoRA folder import lock is poisoned"))?;
+        let mut imported = Vec::new();
+        for (name, files, target) in planned {
+            let library = match target.engine {
+                crate::ace::ENGINE_ID => &ace,
+                crate::native_minimax::ENGINE_ID => &minimax,
+                crate::model_manager::ENGINE_ID => self,
+                engine => bail!("unsupported LoRA engine {engine}"),
+            };
+            if let Some(meta) = library.imported_from(&files, &target) {
+                imported.push(FolderImport { id: meta.id, name, copied: false, already: Some(true) });
+            } else {
+                let (meta, copied) = library.import_linked(&name, &files, &target)?;
+                imported.push(FolderImport { id: meta.id, name, copied, already: None });
+            }
+        }
+        Ok(imported)
     }
 
     pub fn update(&self, id: &str, patch: Patch) -> Result<AdapterMeta> {
@@ -1103,15 +1156,184 @@ fn slug(name: &str) -> String {
     if slug.is_empty() { "adapter".into() } else { slug.chars().take(40).collect() }
 }
 
-/// The LoRAs in a folder and its subfolders, `depth` levels down: a folder with
-/// an `adapter_config.json` is one LoRA with its weights and configs, anywhere
-/// else every `.safetensors` is one LoRA named after its file.
-pub fn found_in(folder: &Path, depth: usize) -> Vec<(String, Vec<PathBuf>)> {
-    let Ok(entries) = fs::read_dir(folder) else { return Vec::new() };
+#[derive(Debug, Serialize)]
+pub(crate) struct FolderImport {
+    id: String,
+    name: String,
+    copied: bool,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    already: Option<bool>,
+}
+
+#[derive(PartialEq)]
+struct FolderTarget {
+    engine: &'static str,
+    model: Option<String>,
+    slots: Vec<String>,
+    weight_name: Option<&'static str>,
+}
+
+impl FolderTarget {
+    const YUE: Self = Self {
+        engine: crate::model_manager::ENGINE_ID,
+        model: None,
+        slots: Vec::new(),
+        weight_name: None,
+    };
+
+    fn linked_name<'a>(&self, path: &'a Path) -> Option<&'a OsStr> {
+        if let Some(name) = self.weight_name.filter(|_| path.extension() == Some(OsStr::new("safetensors"))) {
+            return Some(OsStr::new(name));
+        }
+        path.file_name()
+    }
+
+    fn detect(files: &[PathBuf]) -> Result<Self> {
+        use crate::{ace, model_manager, native_minimax};
+
+        let read_metadata = |name: &str| -> Result<Option<Value>> {
+            files.iter()
+                .find(|file| file.file_name() == Some(OsStr::new(name)))
+                .map(|file| {
+                    let contents = fs::read(file).with_context(|| format!("read {}", file.display()))?;
+                    let metadata: Value = serde_json::from_slice(&contents)
+                        .with_context(|| format!("invalid JSON in {}", file.display()))?;
+                    anyhow::ensure!(metadata.is_object(), "{} is not a JSON object", file.display());
+                    Ok(metadata)
+                })
+                .transpose()
+        };
+        let manifest = read_metadata(META)?;
+        let declared_engine = manifest.as_ref().and_then(|meta| meta["engine"].as_str());
+        let declared_model = manifest.as_ref().and_then(|meta| meta["model"].as_str());
+        let declared_slots = manifest.as_ref().and_then(|meta| meta["slots"].as_array());
+        let declares_dit = declared_slots.is_some_and(|slots| slots.iter().any(|slot| slot == "dit"));
+        let has_file = |name| files.iter().any(|file| file.file_name() == Some(OsStr::new(name)));
+        let weights: Vec<_> = files.iter()
+            .filter(|file| file.extension() == Some(OsStr::new("safetensors")))
+            .collect();
+        let has_loader_name = has_file("adapter_model.safetensors") || has_file("lokr_weights.safetensors");
+        let ace_layout = has_loader_name || (has_file("adapter_config.json") && weights.len() == 1);
+        let ace_target = |model: &str, weight_name| Self {
+            engine: ace::ENGINE_ID,
+            model: Some(model.to_owned()),
+            slots: vec!["dit".to_owned()],
+            weight_name,
+        };
+        match declared_engine {
+            Some(model_manager::ENGINE_ID) | None => {}
+            Some(ace::ENGINE_ID) => {
+                if declared_model == Some("lm")
+                    || (declared_slots.is_some_and(|slots| !slots.is_empty()) && !declares_dit)
+                {
+                    bail!("the ACE-Step adapter manifest has no DiT slot");
+                }
+                if let Some(model @ ("2b" | "xl")) = declared_model.filter(|_| ace_layout) {
+                    return Ok(ace_target(model, None));
+                }
+            }
+            Some(native_minimax::ENGINE_ID) => {
+                let slots: Vec<String> = ["lm", "dit"].into_iter().filter(|slot| {
+                    declared_slots.is_some_and(|slots| slots.iter().any(|value| value.as_str() == Some(*slot)))
+                }).map(str::to_owned).collect();
+                if slots.is_empty() {
+                    bail!("the MiniMax adapter manifest needs an LM or DiT slot");
+                }
+                return Ok(Self { engine: native_minimax::ENGINE_ID, model: declared_model.map(str::to_owned), slots, weight_name: None });
+            }
+            Some(engine) => bail!("unsupported LoRA engine {engine}"),
+        }
+
+        let config = read_metadata("adapter_config.json")?;
+        let config_base = config.as_ref().and_then(|config| config["base_model_name_or_path"].as_str());
+        let mut detected: Option<Self> = None;
+        for file in weights {
+            let header = local_header(file).with_context(|| format!("unreadable LoRA weights: {}", file.display()))?;
+            let format = adapter_format(&header).map_err(|problem| anyhow::anyhow!("{}: {problem}", file.display()))?;
+            let names = tensor_names(&header);
+            let base = config_base.or_else(|| {
+                header.get("__metadata__").and_then(|metadata| metadata["base_model"].as_str())
+            }).map(str::to_ascii_lowercase);
+            let ace_base = base.as_deref().filter(|base| base.contains("acestep") || base.contains("ace-step"));
+            let has = |part| names.iter().any(|name| name.contains(part));
+            let yue = names.iter().all(|name| name.starts_with("yue2.blk."))
+                || base.as_deref().is_some_and(|base| base.contains("yue2"));
+            let minimax = base.as_deref().is_some_and(|base| base.contains("minimax"));
+            let minimax_dit = has("diffusion_transformer.")
+                || (minimax && has("transformer_blocks."));
+            let ace_dit = has("cross_attn") || has("decoder.") || has("diffusion_model.")
+                || ace_base.is_some_and(|base| !base.contains("5hz-lm") && base.contains("acestep-v15-"))
+                || (declared_engine == Some(ace::ENGINE_ID)
+                    && (declares_dit || matches!(declared_model, Some("2b" | "xl"))));
+            let target = if yue && declared_engine != Some(ace::ENGINE_ID) {
+                Self::YUE
+            } else if minimax || minimax_dit {
+                let mut slots = Vec::new();
+                if has("model.layers.") || has("lycoris_layers_") {
+                    slots.push("lm".to_owned());
+                }
+                if minimax_dit {
+                    slots.push("dit".to_owned());
+                }
+                if slots.is_empty() {
+                    bail!("no MiniMax LM or DiT tensors in {}", file.display());
+                }
+                Self { engine: native_minimax::ENGINE_ID, model: None, slots, weight_name: None }
+            } else if ace_dit {
+                if has("lyric_encoder.") || has("transformer_blocks.") {
+                    bail!("unsupported ACE-Step v1 weights in {}", file.display());
+                }
+                let model = match declared_model {
+                    Some(model @ ("2b" | "xl")) => model,
+                    _ => match input_width(&header) {
+                        Some(2048) => "2b",
+                        Some(2560) => "xl",
+                        _ => match ace_base {
+                            Some(base) if base.contains("-xl") => "xl",
+                            Some(base) if base.contains("-2b") || base.contains("acestep-v15-") => "2b",
+                            _ => bail!("cannot identify the ACE-Step DiT model (2B or XL) in {}", file.display()),
+                        },
+                    },
+                };
+                let weight_name = (!ace_layout).then_some(if format == "lokr" {
+                    "lokr_weights.safetensors"
+                } else {
+                    "adapter_model.safetensors"
+                });
+                ace_target(model, weight_name)
+            } else if declared_engine == Some(ace::ENGINE_ID) || ace_base.is_some() {
+                bail!("cannot identify ACE-Step DiT tensors in {}", file.display());
+            } else if declared_engine == Some(model_manager::ENGINE_ID) {
+                Self::YUE
+            } else {
+                bail!("unrecognized LoRA model in {}; expected ACE-Step, YuE2 or MiniMax", file.display());
+            };
+            if let Some(previous) = &mut detected {
+                if previous.engine == native_minimax::ENGINE_ID && target.engine == previous.engine {
+                    previous.slots.extend(target.slots);
+                    previous.slots.sort();
+                    previous.slots.dedup();
+                } else if previous != &target {
+                    bail!("adapter folder contains weights for different models");
+                } else if target.weight_name.is_some() {
+                    bail!("ACE-Step needs a single weight file or an adapter_model.safetensors / lokr_weights.safetensors file");
+                }
+            } else {
+                detected = Some(target);
+            }
+        }
+        detected.context("no LoRA weights in adapter folder")
+    }
+}
+
+/// A folder with an adapter manifest or PEFT config is one LoRA. Otherwise
+/// each weight file is a separate candidate.
+fn found_in(folder: &Path, depth: usize) -> Result<Vec<(String, Vec<PathBuf>)>> {
+    let entries = fs::read_dir(folder).with_context(|| format!("read {}", folder.display()))?;
     let mut files = Vec::new();
     let mut folders = Vec::new();
-    for entry in entries.flatten() {
-        let path = entry.path();
+    for entry in entries {
+        let path = entry?.path();
         if path.is_dir() {
             folders.push(path);
         } else {
@@ -1122,8 +1344,8 @@ pub fn found_in(folder: &Path, depth: usize) -> Vec<(String, Vec<PathBuf>)> {
     folders.sort();
     let named = |path: &Path| path.file_name().and_then(|name| name.to_str()).map(str::to_owned).unwrap_or_default();
     let mut found = Vec::new();
-    if files.iter().any(|file| named(file) == "adapter_config.json") {
-        let kept: Vec<PathBuf> = files.iter().filter(|file| matches!(named(file).as_str(), "adapter_config.json" | "lora.json") || named(file).ends_with(".safetensors")).cloned().collect();
+    if files.iter().any(|file| matches!(named(file).as_str(), META | "adapter_config.json")) {
+        let kept: Vec<PathBuf> = files.iter().filter(|file| matches!(named(file).as_str(), META | "adapter_config.json" | "lora.json") || named(file).ends_with(".safetensors")).cloned().collect();
         if kept.iter().any(|file| named(file).ends_with(".safetensors")) {
             found.push((named(folder), kept));
         }
@@ -1136,10 +1358,10 @@ pub fn found_in(folder: &Path, depth: usize) -> Vec<(String, Vec<PathBuf>)> {
     }
     if depth > 0 {
         for child in folders {
-            found.extend(found_in(&child, depth - 1));
+            found.extend(found_in(&child, depth - 1)?);
         }
     }
-    found
+    Ok(found)
 }
 
 fn now() -> String {
@@ -1198,22 +1420,111 @@ mod tests {
         fs::write(kept.join("notes.txt"), b"not a lora").unwrap();
         fs::write(peft.join("adapter_config.json"), b"{}").unwrap();
         fs::write(peft.join("adapter_model.safetensors"), b"peft weights").unwrap();
-        let found = found_in(&kept, 2);
+        let found = found_in(&kept, 2).unwrap();
         let names: Vec<&str> = found.iter().map(|(name, _)| name.as_str()).collect();
         assert_eq!(names, ["metal", "checkpoint"], "a loose file is one LoRA, a folder with adapter_config.json is one");
         assert_eq!(found[1].1.len(), 2, "the PEFT folder brings its config with its weights");
-        assert!(found_in(&kept, 0).iter().all(|(name, _)| name == "metal"), "subfolders are searched only as deep as asked");
+        assert!(found_in(&kept, 0).unwrap().iter().all(|(name, _)| name == "metal"), "subfolders are searched only as deep as asked");
 
         let library = AdapterLibrary::new(&root.join("data"), "yue2");
-        let (meta, copied) = library.import_linked("metal", &found[0].1, Origin::Imported).unwrap();
+        let (meta, copied) = library.import_linked("metal", &found[0].1, &FolderTarget::YUE).unwrap();
         assert!(!copied, "the same drive takes a hard link");
         let linked = root.join("data").join("adapters").join(&meta.id).join("metal.safetensors");
         assert_eq!(fs::read(&linked).unwrap(), b"weights");
         fs::write(kept.join("metal.safetensors"), b"WEIGHTS").unwrap();
         assert_eq!(fs::read(&linked).unwrap(), b"WEIGHTS", "a link, not a copy: both names are one file");
-        assert_eq!(library.imported_from(&found[0].1).map(|known| known.id), Some(meta.id), "the same folder taken again finds what it gave");
-        assert!(library.imported_from(&found[1].1).is_none());
+        assert_eq!(library.imported_from(&found[0].1, &FolderTarget::YUE).map(|known| known.id), Some(meta.id), "the same folder taken again finds what it gave");
+        assert!(library.imported_from(&found[1].1, &FolderTarget::YUE).is_none());
         fs::remove_dir_all(&root).ok();
+    }
+
+    #[test]
+    fn folder_import_routes_manifests_and_tensor_names_to_the_right_library() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("source");
+        let legacy = source.join("saved-lora");
+        let peft = source.join("ace-peft");
+        let minimax = source.join("minimax");
+        fs::create_dir_all(&legacy).unwrap();
+        fs::create_dir(&peft).unwrap();
+        fs::create_dir(&minimax).unwrap();
+        fs::write(legacy.join("adapter_config.json"), b"{}").unwrap();
+        fs::write(legacy.join("saved-lora.safetensors"), b"fixture").unwrap();
+        fs::write(legacy.join(META), serde_json::json!({
+            "id": "saved-lora", "engine": crate::ace::ENGINE_ID, "name": "saved-lora", "model": "2b",
+            "slots": ["dit"], "origin": {"type": "imported"}
+        }).to_string()).unwrap();
+        fs::write(minimax.join("model.safetensors"), b"fixture").unwrap();
+        fs::write(minimax.join(META), serde_json::json!({
+            "engine": crate::native_minimax::ENGINE_ID, "slots": ["lm"]
+        }).to_string()).unwrap();
+        fs::write(peft.join("adapter_config.json"),
+            br#"{"base_model_name_or_path":"ACE-Step/acestep-v15-turbo"}"#).unwrap();
+        let write_lora = |path: &Path, module: &str, width: usize| {
+            crate::comfy_export::write(path, &BTreeMap::from([
+                (format!("{module}.lora_A.weight"), crate::comfy_export::Tensor { shape: vec![1, width], data: vec![0.0; width] }),
+                (format!("{module}.lora_B.weight"), crate::comfy_export::Tensor { shape: vec![width, 1], data: vec![0.0; width] }),
+            ]), &BTreeMap::new()).unwrap();
+        };
+        write_lora(&source.join("planner.safetensors"), "yue2.blk.0.attn_q", 2048);
+        write_lora(&source.join("xl.safetensors"), "base_model.model.layers.0.cross_attn.q_proj", 2560);
+        write_lora(&peft.join("adapter_model.safetensors"), "base_model.model.layers.0.self_attn.q_proj", 2048);
+
+        let library = AdapterLibrary::new(&root.path().join("data"), crate::model_manager::ENGINE_ID);
+        let imported = library.import_folder(&source).unwrap();
+        assert_eq!(imported.len(), 5);
+        let entry = |name: &str| imported.iter().find(|entry| entry.name == name).unwrap();
+        let yue = library.read_meta(&entry("planner").id).unwrap();
+        assert_eq!(yue.engine, crate::model_manager::ENGINE_ID);
+        assert!(yue.model.is_none());
+        assert!(yue.slots.is_empty());
+        assert!(!library.exists(&entry("saved-lora").id));
+
+        let ace = AdapterLibrary::at(library.root().join(crate::ace::ENGINE_ID), crate::ace::ENGINE_ID);
+        let base = ace.read_meta(&entry("saved-lora").id).unwrap();
+        assert_eq!(base.engine, crate::ace::ENGINE_ID);
+        assert_eq!(base.model.as_deref(), Some("2b"));
+        assert_eq!(base.slots, ["dit"]);
+        assert!(matches!(base.origin, Origin::Imported));
+        assert!(ace.folder(&base.id).unwrap().join("saved-lora.safetensors").is_file());
+        let xl = ace.read_meta(&entry("xl").id).unwrap();
+        assert_eq!(xl.model.as_deref(), Some("xl"));
+        assert_eq!(xl.slots, ["dit"]);
+        assert!(ace.folder(&xl.id).unwrap().join("adapter_model.safetensors").is_file());
+        let peft = ace.read_meta(&entry("ace-peft").id).unwrap();
+        assert_eq!(peft.model.as_deref(), Some("2b"));
+        assert_eq!(peft.slots, ["dit"]);
+        assert_eq!(ace.installed(None).len(), 3);
+
+        let minimax = AdapterLibrary::at(library.root().join(crate::native_minimax::ENGINE_ID), crate::native_minimax::ENGINE_ID);
+        assert_eq!(minimax.read_meta(&entry("minimax").id).unwrap().slots, ["lm"]);
+        for repeated in library.import_folder(&source).unwrap() {
+            assert_eq!(repeated.id, entry(&repeated.name).id);
+            assert_eq!(repeated.already, Some(true));
+        }
+    }
+
+    #[test]
+    fn folder_import_rejects_unrecognized_weights_instead_of_recording_yue2() {
+        let root = tempfile::tempdir().unwrap();
+        let source = root.path().join("unrecognized");
+        fs::create_dir(&source).unwrap();
+        let library = AdapterLibrary::new(root.path(), crate::model_manager::ENGINE_ID);
+        assert!(library.import_folder(&source).unwrap_err().to_string().contains("no LoRA adapter weights"));
+
+        fs::write(source.join("junk.safetensors"), b"not a safetensors file").unwrap();
+        let error = library.import_folder(&source).unwrap_err();
+        assert!(format!("{error:#}").contains("unreadable LoRA weights"));
+
+        let foreign = BTreeMap::from([(
+            "foreign.layers.0.q_proj.lora_A.weight".to_owned(),
+            crate::comfy_export::Tensor { shape: vec![1, 1], data: vec![0.0] },
+        )]);
+        crate::comfy_export::write(&source.join("other.safetensors"), &foreign, &BTreeMap::new()).unwrap();
+        fs::remove_file(source.join("junk.safetensors")).unwrap();
+        let error = library.import_folder(&source).unwrap_err();
+        assert!(format!("{error:#}").contains("unrecognized LoRA model"));
+        assert!(!library.root().exists());
     }
 
     fn library(label: &str) -> AdapterLibrary {
@@ -1279,9 +1590,9 @@ mod tests {
         fs::write(&b, [2]).unwrap();
         let stamp = a.metadata().unwrap().modified().unwrap();
         fs::File::options().write(true).open(&b).unwrap().set_modified(stamp).unwrap();
-        library.import_linked("voice", std::slice::from_ref(&a), Origin::Imported).unwrap();
-        assert!(library.imported_from(std::slice::from_ref(&b)).is_none());
-        assert!(library.import_linked("collision", &[a.clone(), b.clone()], Origin::Imported).is_err());
+        library.import_linked("voice", std::slice::from_ref(&a), &FolderTarget::YUE).unwrap();
+        assert!(library.imported_from(std::slice::from_ref(&b), &FolderTarget::YUE).is_none());
+        assert!(library.import_linked("collision", &[a.clone(), b.clone()], &FolderTarget::YUE).is_err());
         assert_eq!(fs::read(&a).unwrap(), [1]);
         assert_eq!(fs::read(&b).unwrap(), [2]);
         assert_eq!(fs::read_dir(library.root()).unwrap().count(), 1);
