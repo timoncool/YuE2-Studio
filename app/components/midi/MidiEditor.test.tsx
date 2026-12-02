@@ -8,6 +8,7 @@ const bridge = vi.hoisted(() => ({
   readyOnListen: true,
   attempts: [] as { frame: HTMLIFrameElement; receive: (event: EditorEvent) => void; stop: () => void }[],
   newSong: vi.fn(),
+  open: vi.fn(),
   midi: vi.fn(async () => ({ data: new Uint8Array([1, 2, 3]).buffer, name: 'Song' })),
   saved: vi.fn(),
 }));
@@ -31,6 +32,7 @@ vi.mock('../../services/midiEditor', async importOriginal => {
         return stop;
       }
       newSong = bridge.newSong;
+      open = bridge.open;
       look() {}
       midi = bridge.midi;
       saved = bridge.saved;
@@ -73,17 +75,25 @@ function convertedScore(unusedTracks: string[]) {
   };
 }
 
-async function renderScore() {
-  const onApply = vi.fn();
+async function renderScore(midi: ArrayBuffer | null = null, onApply = vi.fn(async (_abc: string, _lyrics: string | null, _midi: ArrayBuffer) => {})) {
   const onClose = vi.fn();
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
   await act(async () => root.render(<MidiEditor
-    source={{ kind: 'score', title: 'Song', abc: '', chords: false, onApply }}
+    source={{ kind: 'score', title: 'Song', abc: '', midi, chords: false, onApply }}
     onClose={onClose}
   />));
   return { onApply, onClose };
+}
+
+async function renderTrack(songId = 'song-a') {
+  const onClose = vi.fn();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(<MidiEditor source={{ kind: 'track', songId, title: 'Track' }} onClose={onClose} />));
+  return { onClose };
 }
 
 async function applyScore(reply: object) {
@@ -194,16 +204,17 @@ it('keeps observed frame errors in timeout details and the console', async () =>
 it('warns about unused tracks before applying the returned score on confirmation', async () => {
   const { onApply, onClose, fetcher } = await applyScore(convertedScore(['Strings', 'Track 6']));
   expect(document.querySelector('[role=alert]')?.textContent).toContain(
-    'Tracks “Strings”, “Track 6” will not go into the score: the model sings one voice and one instrument.',
+    'Tracks “Strings”, “Track 6” stay in the editable MIDI. The score uses the engine’s existing parts: the model sings one voice and one instrument.',
   );
   expect(onApply).not.toHaveBeenCalled();
   expect(bridge.saved).not.toHaveBeenCalled();
   expect(onClose).not.toHaveBeenCalled();
 
-  await click('Apply without them');
+  await click('Apply and keep MIDI');
   expect(fetcher).toHaveBeenCalledTimes(1);
   expect(bridge.midi).toHaveBeenCalledTimes(1);
-  expect(onApply).toHaveBeenCalledExactlyOnceWith('edited ABC', '[Verse]');
+  expect(onApply).toHaveBeenCalledExactlyOnceWith('edited ABC', '[Verse]', expect.any(ArrayBuffer));
+  expect(Array.from(new Uint8Array(onApply.mock.calls[0][2]))).toEqual([1, 2, 3]);
   expect(bridge.saved).toHaveBeenCalledTimes(1);
   expect(onClose).toHaveBeenCalledTimes(1);
 });
@@ -221,8 +232,88 @@ it('dismisses the notice without applying or closing the editor', async () => {
 it('applies immediately when no tracks are unused', async () => {
   const { onApply, onClose } = await applyScore(convertedScore([]));
   expect(document.querySelector('[role=alert]')).toBeNull();
-  expect(onApply).toHaveBeenCalledExactlyOnceWith('edited ABC', '[Verse]');
+  expect(onApply).toHaveBeenCalledExactlyOnceWith('edited ABC', '[Verse]', expect.any(ArrayBuffer));
   expect(onClose).toHaveBeenCalledTimes(1);
+});
+
+it('opens the complete MIDI the form kept, as a copy, without drawing the ABC again', async () => {
+  const fetcher = vi.fn(async () => Response.json({}));
+  vi.stubGlobal('fetch', fetcher);
+  const kept = new Uint8Array([9, 8, 7]).buffer;
+  await renderScore(kept);
+  expect(bridge.open).toHaveBeenCalledTimes(1);
+  const [sent, title] = bridge.open.mock.calls[0] as unknown as [ArrayBuffer, string];
+  expect(sent).not.toBe(kept);
+  expect(Array.from(new Uint8Array(sent))).toEqual([9, 8, 7]);
+  expect(title).toBe('Song');
+  expect(kept.byteLength).toBe(3);
+  expect(fetcher).not.toHaveBeenCalled();
+});
+
+it('keeps the window open on its edits when the score changed after it was opened', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(convertedScore([]))));
+  const { DraftConflict } = await import('../../services/scoreEditorDraft');
+  const { onApply, onClose } = await renderScore(null, vi.fn(async () => { throw new DraftConflict(); }));
+  await click('Apply');
+  expect(onApply).toHaveBeenCalledTimes(1);
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('This changed somewhere else after you opened it');
+  expect(bridge.saved).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+  expect(document.querySelector('iframe')).not.toBeNull();
+  expect(findButton('Apply').disabled).toBe(false);
+});
+
+it('names a draft store failure and keeps the window open', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json(convertedScore([]))));
+  const { DraftStoreError } = await import('../../services/scoreEditorDraft');
+  const { onClose } = await renderScore(null, vi.fn(async () => { throw new DraftStoreError('open the score draft: IndexedDB is not available in this window.'); }));
+  await click('Apply');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('The browser would not store the score draft');
+  await click('Details');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('IndexedDB is not available');
+  expect(bridge.saved).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+});
+
+function trackFetch(options: { saves: (init: RequestInit) => Response }) {
+  return vi.fn(async (url: string, init?: RequestInit) => {
+    if (init?.method === 'PUT') return options.saves(init);
+    expect(url).toMatch(/\/v1\/library\/songs\/song-[ab]\/midi\/file$/);
+    return new Response(new Uint8Array([1]), { headers: { ETag: url.includes('song-a') ? '"rev-a1"' : '"rev-b1"' } });
+  });
+}
+
+it('saves a track over the revision it opened on and moves on to the one it got back', async () => {
+  const sent: Record<string, string>[] = [];
+  vi.stubGlobal('fetch', trackFetch({ saves: init => {
+    sent.push(init.headers as Record<string, string>);
+    return Response.json({}, { headers: { ETag: `"rev-a${sent.length + 1}"` } });
+  } }));
+  await renderTrack('song-a');
+  await click('Save MIDI');
+  await click('Save MIDI');
+  expect(sent.map(headers => headers['If-Match'])).toEqual(['"rev-a1"', '"rev-a2"']);
+  expect(bridge.saved).toHaveBeenCalledTimes(2);
+});
+
+it('refuses to overwrite a track that changed, keeps the edits unsaved and never retries', async () => {
+  const fetcher = trackFetch({ saves: () => Response.json({ error: 'changed' }, { status: 412 }) });
+  vi.stubGlobal('fetch', fetcher);
+  await renderTrack('song-b');
+  await click('Save MIDI');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('This changed somewhere else after you opened it');
+  expect(bridge.saved).not.toHaveBeenCalled();
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  expect((fetcher.mock.calls.find(([, init]) => init?.method === 'PUT')?.[1]?.headers as Record<string, string>)['If-Match']).toBe('"rev-b1"');
+  expect(findButton('Save MIDI').disabled).toBe(false);
+});
+
+it('does not open a track the studio sent without a revision', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))));
+  await renderTrack('song-a');
+  await click('Details');
+  expect(document.querySelector('[role=alert]')?.textContent).toContain('without a revision');
+  expect(bridge.open).not.toHaveBeenCalled();
 });
 
 it('explains an unreadable chord without saving, applying, or closing', async () => {

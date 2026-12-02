@@ -160,11 +160,27 @@ export function base64Of(data: ArrayBuffer): string {
   return btoa(raw);
 }
 
-/** A library track's MIDI file. */
-export async function trackMidi(songId: string): Promise<ArrayBuffer> {
+/** The MIDI of a track changed after it was read: the write was refused and nothing was overwritten. */
+export class StaleTrackMidi extends Error {
+  readonly code = 'stale_revision';
+  constructor() {
+    super("The track's MIDI changed after it was opened.");
+    this.name = 'StaleTrackMidi';
+  }
+}
+
+/** A library track's MIDI file with the revision (a strong ETag) of that very snapshot. */
+export async function trackMidiSnapshot(songId: string): Promise<{ data: ArrayBuffer; revision: string }> {
   const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi/file`);
   if (!response.ok) await answer(response);
-  return response.arrayBuffer();
+  const revision = response.headers.get('ETag');
+  if (!revision) throw new Error("The studio sent this track's MIDI without a revision.");
+  return { data: await response.arrayBuffer(), revision };
+}
+
+/** A library track's MIDI file. */
+export async function trackMidi(songId: string): Promise<ArrayBuffer> {
+  return (await trackMidiSnapshot(songId)).data;
 }
 
 /** A library track's MIDI file as base64, the way the score import reads it. */
@@ -172,13 +188,24 @@ export async function trackMidiBase64(songId: string): Promise<string> {
   return base64Of(await trackMidi(songId));
 }
 
-/** The edited MIDI kept as the track's MIDI, in place of the one it had. */
-export async function keepTrackMidi(songId: string, data: ArrayBuffer): Promise<void> {
-  await answer(await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, {
+/** What a write of a track's MIDI must find on disk: the snapshot it read, or no MIDI at all. */
+export type TrackMidiCondition = { ifMatch: string } | { ifNoneMatch: true };
+
+/** The edited MIDI kept as the track's MIDI, in place of the one it had; the revision of what was written. */
+export async function keepTrackMidi(songId: string, data: ArrayBuffer, condition: TrackMidiCondition): Promise<string> {
+  const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+  if ('ifMatch' in condition) headers['If-Match'] = condition.ifMatch;
+  else headers['If-None-Match'] = '*';
+  const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, {
     method: 'PUT',
-    headers: { 'Content-Type': 'application/json' },
+    headers,
     body: JSON.stringify({ data: base64Of(data) }),
-  }));
+  });
+  if (response.status === 412) throw new StaleTrackMidi();
+  await answer(response);
+  const revision = response.headers.get('ETag');
+  if (!revision) throw new Error("The studio saved this track's MIDI without sending its revision.");
+  return revision;
 }
 
 /** A new library track: the song's audio as the editor rendered it, with its MIDI kept beside it. */
@@ -188,7 +215,7 @@ export async function addMidiTrack(title: string, wav: ArrayBuffer, midi: ArrayB
   form.append('audio', new Blob([wav], { type: 'audio/wav' }), `${name.replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'MIDI'}.wav`);
   form.append('title', name);
   const song = await answer<NativeLibrarySong>(await fetch('/v1/library/import', { method: 'POST', body: form }));
-  await keepTrackMidi(song.id, midi);
+  await keepTrackMidi(song.id, midi, { ifNoneMatch: true });
   libraryChanged();
   return mapNativeLibrarySong(song);
 }
@@ -200,7 +227,8 @@ export type ScoreMidiError = { ok: false } & (
   | { code: 'chords_overlap'; bar: number; beat: number }
   | { code: 'sections_overlap'; bar: number }
   | { code: 'invalid_data' | 'midi_too_large' | 'midi_unreadable' | 'timing_unreadable' | 'score_unwritable' }
-  | { code: 'apply_failed'; detail: string }
+  | { code: 'apply_failed' | 'draft_store_failed'; detail: string }
+  | { code: 'stale_revision' }
 );
 
 /** The editor's named parts, chords and section markers read back into a score. */

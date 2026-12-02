@@ -14,6 +14,7 @@ import { rvcQuickStrings } from '../i18n/rvcQuick';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { yue2 } from '../i18n/yue2';
 import { toolDevicesFixture } from './toolDevicesFixture';
+import { DraftConflict, DraftStoreError, setDraftStoreForTests, type DraftStore, type ScoreDraft } from '../services/scoreEditorDraft';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
@@ -94,8 +95,17 @@ vi.mock('./WindowAudioCapture', () => ({
   WindowAudioCapture: ({ disabled, onRecording }: { disabled: boolean; onRecording: (file: File) => void }) =>
     <button disabled={disabled} onClick={() => onRecording(new File(['RIFF'], 'window-audio.wav', { type: 'audio/wav' }))}>Finish fixture recording</button>,
 }));
+type EditorSource = {
+  abc: string;
+  midi: ArrayBuffer | null;
+  onApply: (abc: string, lyrics: string | null, midi: ArrayBuffer) => Promise<void>;
+};
+const editorSources: EditorSource[] = [];
 vi.mock('./midi/MidiEditor', () => ({
-  MidiEditor: ({ source }: { source: { abc: string } }) => <div role="dialog" aria-label="MIDI editor">{source.abc}</div>,
+  MidiEditor: ({ source, onClose }: { source: EditorSource; onClose: () => void }) => {
+    editorSources.push(source);
+    return <><div role="dialog" aria-label="MIDI editor">{source.abc}</div><button onClick={onClose}>close editor</button></>;
+  },
 }));
 vi.mock('./MidiImportDialog', () => ({
   MidiImportDialog: ({ initial, initialFile, onOpen }: React.ComponentProps<typeof import('./MidiImportDialog')['MidiImportDialog']>) =>
@@ -132,8 +142,31 @@ let root: Root;
 let host: HTMLDivElement;
 const sent: YueRequest[] = [];
 
+/** The draft record behind the same compare-and-set as the browser's transaction. */
+const draftRecord: { current: ScoreDraft | null; refuse: Error | null; unreadable: Error | null } = { current: null, refuse: null, unreadable: null };
+const memoryDraftStore: DraftStore = {
+  async read() {
+    if (draftRecord.unreadable) throw draftRecord.unreadable;
+    return draftRecord.current;
+  },
+  async replace(expected, next) {
+    if (draftRecord.refuse) throw draftRecord.refuse;
+    if ((draftRecord.current?.revision ?? null) !== expected) throw new DraftConflict();
+    draftRecord.current = { ...next, revision: crypto.randomUUID() };
+    return draftRecord.current;
+  },
+};
+const lastEditor = () => editorSources[editorSources.length - 1];
+const smf = (...values: number[]) => new Uint8Array(values).buffer;
+const bytesOf = (buffer: ArrayBuffer | null | undefined) => (buffer ? Array.from(new Uint8Array(buffer)) : null);
+
 beforeEach(() => {
   sent.length = 0;
+  editorSources.length = 0;
+  draftRecord.current = null;
+  draftRecord.refuse = null;
+  draftRecord.unreadable = null;
+  setDraftStoreForTests(memoryDraftStore);
   bridgeCommands.clear();
   ready = true;
   enginePaused = false;
@@ -162,6 +195,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   vi.unstubAllGlobals();
+  setDraftStoreForTests(null);
 });
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -1086,6 +1120,7 @@ describe('Create score card', () => {
       }
       expect(scoreIssue()?.textContent).toContain('scoreNoVoiceBars');
       click(buttonNamed('scoreOpenEditor')!);
+      await act(async () => { await vi.advanceTimersByTimeAsync(0); });
       expect(host.querySelector('[aria-label="MIDI editor"]')?.textContent).toBe(opening);
       expect(sent).toHaveLength(0);
     });
@@ -1515,6 +1550,7 @@ describe('Create score card', () => {
     expect(notation()).toBe(opening);
     expect(abcField()?.closest('details')?.open).toBe(false);
     click(buttonNamed('scoreEdit')!);
+    await flush();
     expect(host.querySelector('[aria-label="MIDI editor"]')?.textContent).toBe(opening);
 
     const melody = buttonNamed('cotMelody')!;
@@ -1547,6 +1583,126 @@ describe('Create score card', () => {
     expect(notation()).toBe(completed);
     expect(host.textContent).not.toContain('scoreReplaced');
     expect(buttonNamed('scoreUndo')).toBeUndefined();
+  });
+
+  describe('complete MIDI of the score editor (#614)', () => {
+    const applied = `${opening}GABc|`;
+    const openEditor = async () => {
+      click(buttonNamed('scoreEdit')!);
+      await flush();
+      return lastEditor();
+    };
+    const applyFromEditor = async (midi: ArrayBuffer, abc = applied) => {
+      const editor = await openEditor();
+      await act(async () => { await editor.onApply(abc, null, midi); });
+      click(buttonNamed('close editor')!);
+    };
+
+    it('keeps the complete MIDI beside the ABC across Apply and reopening, and sends only the ABC to the engine', async () => {
+      draft();
+      act(() => root.render(panel({})));
+      await flush();
+      expect(draftRecord.current).toMatchObject({ abc: opening, midi: null });
+      expect((await openEditor()).midi).toBeNull();
+      click(buttonNamed('close editor')!);
+
+      await applyFromEditor(smf(1, 2, 3, 4));
+      expect(notation()).toBe(applied);
+      expect(draftRecord.current).toMatchObject({ abc: applied });
+      expect(bytesOf(draftRecord.current!.midi)).toEqual([1, 2, 3, 4]);
+      expect(Object.keys(JSON.parse(localStorage.getItem('studio.createDraft')!)).filter(key => /midi/i.test(key))).toEqual([]);
+
+      expect(bytesOf((await openEditor()).midi)).toEqual([1, 2, 3, 4]);
+      click(buttonNamed('close editor')!);
+      click(buttonNamed('create')!);
+      expect(sent[0].abc).toBe(applied);
+      expect(Object.keys(sent[0]).filter(key => /midi/i.test(key))).toEqual([]);
+      expect(JSON.stringify(sent[0])).not.toContain('AQIDBA');
+    });
+
+    it('follows the record after a restart: its ABC and complete MIDI, not the older localStorage copy', async () => {
+      draft();
+      draftRecord.current = { draftId: 'd9', revision: 'r9', abc: applied, midi: smf(5, 6) };
+      act(() => root.render(panel({})));
+      await flush();
+      expect(notation()).toBe(applied);
+      expect(bytesOf((await openEditor()).midi)).toEqual([5, 6]);
+      expect(draftRecord.current!.revision).toBe('r9');
+    });
+
+    it('returns the earlier ABC with its MIDI when a replacement is undone, under a new revision', async () => {
+      draft();
+      composeScore.mockResolvedValueOnce(`${applied}ABCD|`);
+      act(() => root.render(panel({})));
+      await flush();
+      await applyFromEditor(smf(9, 9));
+      const kept = draftRecord.current!;
+      click(buttonNamed('composeContinue')!);
+      await flush();
+      expect(draftRecord.current).toMatchObject({ abc: `${applied}ABCD|`, midi: null });
+      expect(draftRecord.current!.draftId).not.toBe(kept.draftId);
+      click(buttonNamed('scoreUndo')!);
+      await flush();
+      expect(draftRecord.current).toMatchObject({ draftId: kept.draftId, abc: applied });
+      expect(bytesOf(draftRecord.current!.midi)).toEqual([9, 9]);
+      expect(draftRecord.current!.revision).not.toBe(kept.revision);
+      expect(bytesOf((await openEditor()).midi)).toEqual([9, 9]);
+    });
+
+    it('refuses an Apply from an editor opened before the score was replaced, and writes nothing', async () => {
+      draft();
+      composeScore.mockResolvedValueOnce(`${applied}ABCD|`);
+      act(() => root.render(panel({})));
+      await flush();
+      const editor = await openEditor();
+      click(buttonNamed('composeContinue')!);
+      await flush();
+      const record = draftRecord.current!;
+      await expect(editor.onApply(applied, null, smf(1))).rejects.toBeInstanceOf(DraftConflict);
+      expect(draftRecord.current).toBe(record);
+      expect(notation()).toBe(`${applied}ABCD|`);
+    });
+
+    it('names a refused write and keeps the ABC the form had', async () => {
+      draft();
+      act(() => root.render(panel({})));
+      await flush();
+      const editor = await openEditor();
+      draftRecord.refuse = new DraftStoreError('write the score draft: QuotaExceededError');
+      await expect(editor.onApply(applied, null, smf(1))).rejects.toBe(draftRecord.refuse);
+      expect(notation()).toBe(opening);
+      expect(draftRecord.current).toMatchObject({ abc: opening, midi: null });
+    });
+
+    it('says the draft could not be read, still opens the editor on the ABC and refuses to apply', async () => {
+      draft();
+      const unreadable = new DraftStoreError('open the score draft: IndexedDB is not available in this window.');
+      draftRecord.unreadable = unreadable;
+      act(() => root.render(panel({})));
+      await flush();
+      expect(host.textContent).toContain('midiEdDraftStoreFailed');
+      const editor = await openEditor();
+      expect(editor.midi).toBeNull();
+      expect(editor.abc).toBe(opening);
+      await expect(editor.onApply(applied, null, smf(1))).rejects.toBe(unreadable);
+      expect(notation()).toBe(opening);
+    });
+
+    it('lets the other window win and offers to reload the score', async () => {
+      draft();
+      act(() => root.render(panel({})));
+      await flush();
+      draftRecord.current = { draftId: 'other', revision: 'other-rev', abc: applied, midi: smf(3) };
+      type(abcField()!, `${opening}x`);
+      await flush();
+      expect(host.textContent).toContain('midiEdDraftConflict');
+      expect(draftRecord.current).toMatchObject({ revision: 'other-rev', abc: applied });
+      click(buttonNamed('midiEdDraftReload')!);
+      await flush();
+      expect(notation()).toBe(applied);
+      expect(host.textContent).not.toContain('midiEdDraftConflict');
+      expect(bytesOf((await openEditor()).midi)).toEqual([3]);
+    });
   });
 
   it('starts queued composition exactly once when the song finishes with Create hidden', async () => {
@@ -1776,7 +1932,7 @@ it.each(['midi', 'score'] as const)('opens the YuE2 %s editor when the library a
   const abc = 'X:1\nK:C\nC D E F|';
   const midiUrl = '/v1/library/songs/piece/midi/file';
   const fetcher = vi.fn(async (url: string) => url === midiUrl
-    ? new Response(new Uint8Array([77, 84, 104, 100]))
+    ? new Response(new Uint8Array([77, 84, 104, 100]), { headers: { ETag: '"revision"' } })
     : Response.json({}));
   vi.stubGlobal('fetch', fetcher);
   const request: NonNullable<React.ComponentProps<typeof CreatePanel>['request']> =

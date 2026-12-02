@@ -5,8 +5,9 @@ import { useI18n } from '../../context/I18nContext';
 import { errorNoteStrings } from '../../i18n/errorNote';
 import { ruFixEditorStrings } from '../../i18n/ruFixEditors';
 import type { TranslationKey } from '../../i18n/translations';
-import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, trackMidi, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
+import { addMidiTrack, base64Of, keepTrackMidi, MIDI_EDITOR_PAGE, MidiEditorLink, scoreFromMidi, StaleTrackMidi, trackMidiSnapshot, type EditorEvent, type ScoreMidiEdit, type ScoreMidiError } from '../../services/midiEditor';
 import { mapNativeLibrarySong } from '../../services/nativeLibrary';
+import { DraftConflict, DraftStoreError } from '../../services/scoreEditorDraft';
 import { failed, markScore, scoreMidi } from '../../services/scoreApi';
 import type { Song } from '../../types';
 import { ConfirmDialog } from '../ConfirmDialog';
@@ -17,15 +18,19 @@ import { Notice } from '../kit/Notice';
  * What the editor opens and where it goes back to: a new song, kept as a
  * library track; a library track's MIDI, kept on the track; or the create
  * form's score, read into the editor as MIDI and put back into the form as a
- * score by "Apply".
+ * score by "Apply". The score window opens on the complete MIDI the form kept
+ * beside its ABC (or, without one, on the ABC drawn as MIDI) and hands the
+ * complete MIDI back with the ABC it projects to; `onApply` commits both or
+ * rejects, and a rejection leaves the window open on its edits.
  */
 export type MidiEditorSource =
   | { kind: 'new' }
   | { kind: 'track'; songId: string; title: string }
-  | { kind: 'score'; abc: string; title: string; chords: boolean; style?: string; lyrics?: string; cot?: string; onApply: (abc: string, lyrics: string | null) => void };
+  | { kind: 'score'; abc: string; midi: ArrayBuffer | null; title: string; chords: boolean; style?: string; lyrics?: string; cot?: string; onApply: (abc: string, lyrics: string | null, midi: ArrayBuffer) => Promise<void> };
 
 type EditorFailure = keyof typeof ruFixEditorStrings.en;
 type EditorStatus = { text: string } | { error: EditorFailure; detail: string };
+type PendingApply = { edit: ScoreMidiEdit; data: ArrayBuffer };
 
 const theme = (): 'dark' | 'light' => (document.documentElement.classList.contains('dark') ? 'dark' : 'light');
 
@@ -44,6 +49,8 @@ const APPLY_ERRORS: Record<ScoreMidiError['code'], TranslationKey> = {
   timing_unreadable: 'midiEdTimingUnreadable',
   score_unwritable: 'midiEdScoreUnwritable',
   apply_failed: 'midiEdApplyFailed',
+  draft_store_failed: 'midiEdDraftStoreFailed',
+  stale_revision: 'midiEdStaleRevision',
 };
 
 /**
@@ -63,8 +70,11 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   const [made, setMade] = useState<Song | null>(null);
   const [busy, setBusy] = useState<'save' | 'cover' | 'apply' | null>(null);
   const [status, setStatus] = useState<EditorStatus | null>(null);
-  const [pendingApply, setPendingApply] = useState<ScoreMidiEdit | null>(null);
+  const [pendingApply, setPendingApply] = useState<PendingApply | null>(null);
   const [applyError, setApplyError] = useState<ScoreMidiError | null>(null);
+  const [staleTrack, setStaleTrack] = useState(false);
+  // The snapshot of the track this window opened on: its id and the revision the next Save must find.
+  const trackSnapshot = useRef<{ songId: string; revision: string } | null>(null);
   const [asking, setAsking] = useState(false);
   // Signal ignores unsupported launch locales without replacing its saved language.
   const [page] = useState(() => `${MIDI_EDITOR_PAGE}?studio=1&lang=${language}&theme=${theme()}`);
@@ -133,8 +143,12 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       setReady(true);
       try {
         if (opening.kind === 'track') {
-          const data = await trackMidi(opening.songId);
-          if (!disposed) editor.open(data, opening.title);
+          const { data, revision } = await trackMidiSnapshot(opening.songId);
+          if (disposed) return;
+          trackSnapshot.current = { songId: opening.songId, revision };
+          editor.open(data, opening.title);
+        } else if (opening.kind === 'score' && opening.midi) {
+          editor.open(opening.midi.slice(0), opening.title);
         } else if (opening.kind === 'score' && opening.abc.trim()) {
           const answer = await scoreMidi(opening.abc);
           if (disposed) return;
@@ -182,15 +196,17 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
   };
 
   /** The song read back into a score and put into the form. */
-  const apply = async (confirmed: ScoreMidiEdit | null) => {
+  const apply = async (confirmed: PendingApply | null) => {
     if (source.kind !== 'score') return;
-    const answer = confirmed ?? await scoreFromMidi(base64Of((await editor().midi()).data));
+    // One snapshot of the editor serves the check, the confirmation and the commit.
+    const data = confirmed?.data ?? (await editor().midi()).data;
+    const answer = confirmed?.edit ?? await scoreFromMidi(base64Of(data));
     if (answer.ok === false) {
       setApplyError(answer);
       return;
     }
     if (!confirmed && answer.unusedTracks.length > 0) {
-      setPendingApply(answer);
+      setPendingApply({ edit: answer, data });
       return;
     }
     let abc = answer.abc;
@@ -199,15 +215,16 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       if (failed(marked)) throw new Error(marked.error);
       abc = marked.abc;
     }
-    source.onApply(abc, answer.lyrics);
+    await source.onApply(abc, answer.lyrics, data);
     editor().saved();
     onClose();
   };
 
-  const run = async (what: 'save' | 'cover' | 'apply', confirmed: ScoreMidiEdit | null = null) => {
+  const run = async (what: 'save' | 'cover' | 'apply', confirmed: PendingApply | null = null) => {
     setBusy(what);
     setStatus(null);
     setApplyError(null);
+    setStaleTrack(false);
     let failure: EditorFailure = 'midiEdSaveFailed';
     try {
       if (what === 'apply') {
@@ -217,9 +234,12 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       let song: Song;
       if (source.kind === 'track') {
         const { data } = await editor().midi();
-        await keepTrackMidi(source.songId, data);
+        const snapshot = trackSnapshot.current;
+        if (!snapshot) throw new Error("The track's MIDI was not read, so there is no revision to save over.");
+        const revision = await keepTrackMidi(snapshot.songId, data, { ifMatch: snapshot.revision });
+        if (trackSnapshot.current === snapshot) trackSnapshot.current = { songId: snapshot.songId, revision };
         editor().saved();
-        window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: source.songId } }));
+        window.dispatchEvent(new CustomEvent('yue:midi-changed', { detail: { songId: snapshot.songId } }));
         setStatus({ text: say('midiEdSavedTrack', { title: source.title }) });
         if (what === 'save') return;
 
@@ -236,8 +256,15 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
       }
     } catch (problem) {
       const detail = problem instanceof Error ? problem.message : String(problem);
-      if (what === 'apply') setApplyError({ ok: false, code: 'apply_failed', detail });
-      else setStatus({ error: failure, detail });
+      if (what === 'apply') {
+        if (problem instanceof DraftConflict) setApplyError({ ok: false, code: 'stale_revision' });
+        else if (problem instanceof DraftStoreError) setApplyError({ ok: false, code: 'draft_store_failed', detail });
+        else setApplyError({ ok: false, code: 'apply_failed', detail });
+      } else if (problem instanceof StaleTrackMidi) {
+        setStaleTrack(true);
+      } else {
+        setStatus({ error: failure, detail });
+      }
     } finally {
       setBusy(null);
     }
@@ -333,9 +360,14 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
           )}
           {applyError && (
             <div className="px-4 py-2 sm:px-5">
-              {applyError.code === 'apply_failed'
+              {'detail' in applyError
                 ? <ErrorNote compact text={say(APPLY_ERRORS[applyError.code])} detail={applyError.detail} onClose={() => setApplyError(null)} />
                 : <Notice role="alert" text={say(APPLY_ERRORS[applyError.code], errorValues)} />}
+            </div>
+          )}
+          {staleTrack && (
+            <div className="px-4 py-2 sm:px-5">
+              <Notice role="alert" text={say('midiEdStaleRevision')} />
             </div>
           )}
           {pendingApply && (
@@ -343,7 +375,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
               <Notice
                 role="alert"
                 text={say('midiEdUnusedTracks', {
-                  names: pendingApply.unusedTracks.map(name => say('midiEdQuotedTrack', { name })).join(', '),
+                  names: pendingApply.edit.unusedTracks.map(name => say('midiEdQuotedTrack', { name })).join(', '),
                 })}
                 action={{ label: say('midiEdApplyWithoutTracks'), primary: true, disabled: busy !== null, run: () => void run('apply', pendingApply) }}
                 second={{ label: say('midiEdBackToEditing'), disabled: busy !== null, run: backToEditing }}

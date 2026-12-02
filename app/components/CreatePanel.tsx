@@ -9,7 +9,7 @@ import { responseJson, type Voice, voiceName } from '../services/rvcVoices';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
-import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
 import { hasSungLines, karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -36,6 +36,7 @@ import { MidiImportDialog } from './MidiImportDialog';
 import { midiImportOptions } from '../i18n/midiImportOptions';
 import { isMidiFile, MIDI_EXTENSIONS } from '../services/midiFiles';
 import { trackMidiBase64 } from '../services/midiEditor';
+import { draftStore, ScoreDraftSession, type EditorBase, type SessionView } from '../services/scoreEditorDraft';
 import { composePlans, composeScore, transcribe, type ScorePlan } from '../services/transcription';
 import { bedLine, checkScore, chordBed, failed, fixScore, instrumentalScore, matchSections, type BedSection, type ScoreProblem, type SectionProposal } from '../services/scoreApi';
 import { BackingTempo } from './BackingTempo';
@@ -297,6 +298,8 @@ type ScoreUndo = {
   plans: ScoreVariant[];
   selectedPlan: number;
   origin: ScoreOrigin | null;
+  /** The complete MIDI that went with the replaced ABC, and the draft it belonged to. */
+  attachment: { draftId: string; midi: ArrayBuffer | null };
   fix?: { abc: string; removed?: number; added?: string[] };
 };
 
@@ -858,6 +861,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const promptCheck = miniMaxEngine ? promptQuery.data : undefined;
   const overBudget = promptCheck?.issues.some(issue => issue.code === 'prompt_too_long') === true;
   const [abc, setAbcState] = useState(() => keptText(draft, 'abc'));
+  const abcRef = useRef(abc);
+  // The ABC is what the engine reads; the complete MIDI of the score editor lives beside it in one record of the draft store.
+  const [scoreSession] = useState(() => new ScoreDraftSession(draftStore(), abc));
+  const scoreDoc = useSyncExternalStore(scoreSession.subscribe, scoreSession.getView);
+  const followScoreRecord = useCallback((view: SessionView) => {
+    if (view.status !== 'ready' || view.abc === abcRef.current) return;
+    abcRef.current = view.abc;
+    setAbcState(view.abc);
+  }, []);
+  useEffect(() => {
+    let alive = true;
+    void scoreSession.load().then(view => { if (alive) followScoreRecord(view); });
+    return () => { alive = false; };
+  }, [scoreSession, followScoreRecord]);
   const [cot, setCotState] = useState<YueCot | ''>(() =>
     draft.cot === 'off' || draft.cot === 'melody' || draft.cot === 'full' ? draft.cot : '');
   const [scoreOpening, setScoreOpening] = useState(() => draft.scoreOpening === true || draft.continueScore === '1' || draft.abc_continue === true);
@@ -1107,10 +1124,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setPanelId(++melodyPanel.current);
     setMelodyPick(null);
   }, []);
-  const setAbc = useCallback((value: string) => {
+  // Any change of the ABC that is not the editor's Apply takes the MIDI of the old ABC with it, unless the caller
+  // hands back the attachment that goes with the new text.
+  const setAbc = useCallback((value: string, attachment?: { draftId: string; midi: ArrayBuffer | null }) => {
     invalidateMelodyPick();
+    abcRef.current = value;
     setAbcState(value);
-  }, [invalidateMelodyPick]);
+    if (attachment) scoreSession.mutate({ ...attachment, abc: value });
+    else scoreSession.replaceAbc(value);
+  }, [invalidateMelodyPick, scoreSession]);
   const setCot = useCallback((value: YueCot | '') => {
     invalidateMelodyPick();
     if (value === 'off') cancelQueuedComposition();
@@ -1495,8 +1517,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setEditingEmptyAbc(false);
   }, [cancelQueuedComposition]);
 
-  const editScore = (value: string) => {
-    setAbc(value);
+  const editScore = (value: string, keepsNotes = false) => {
+    if (keepsNotes) setAbc(value, { draftId: scoreDoc.draftId, midi: scoreDoc.midi });
+    else setAbc(value);
     if (value !== abc) {
       setPlans(current => current.map((plan, index) => index === selectedPlan ? { ...plan, abc: value, edited: true } : plan));
     }
@@ -1504,7 +1527,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const replaceScore = (value: string, keepOrigin = false, fix?: { removed?: number; added?: string[] }) => {
     setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin,
-      fix: fix && { abc: value, ...fix } });
+      attachment: { draftId: scoreDoc.draftId, midi: scoreDoc.midi }, fix: fix && { abc: value, ...fix } });
     setAbc(value);
     if (!keepOrigin) setScoreCover(null);
     setScoreOpening(keepOrigin && scoreOpening);
@@ -1519,7 +1542,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const undoScore = () => {
     if (!scoreUndo) return;
     cancelCoverRead();
-    setAbc(scoreUndo.abc);
+    setAbc(scoreUndo.abc, scoreUndo.attachment);
     setScoreOpening(scoreUndo.opening);
     setScoreCover(scoreUndo.cover);
     setSemanticTokens(scoreUndo.semanticTokens);
@@ -1531,9 +1554,16 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setScoreUndo(null);
   };
 
+  // What the editor opens on, taken once the draft record is read and every earlier write of this tab has landed:
+  // Apply only goes through while the score still has this identity.
+  const [editorBase, setEditorBase] = useState<(EditorBase & { midi: ArrayBuffer | null }) | null>(null);
   const openScoreEditor = () => {
     cancelCoverRead();
-    setEditorOpen(true);
+    void (async () => {
+      const base = await scoreSession.base();
+      setEditorBase({ ...base, midi: scoreSession.getView().midi });
+      setEditorOpen(true);
+    })();
   };
 
   const repairScore = async () => {
@@ -1773,7 +1803,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setMode('studio');
       if (request.edit) {
         if (!yue) chooseRoute('local');
-        setEditorOpen(true);
+        openScoreEditor();
       }
     }
     // The request uses the form state and actions from the render that received it.
@@ -3051,6 +3081,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             {fileProblem?.field === 'score' && <div className="mt-2">
               <ErrorNote compact text={fileProblem.text} action={{ label: tt('scoreChooseAnother'), run: () => openMelodySource('abc'), disabled: scoreEditsDisabled }} />
             </div>}
+            {scoreDoc.status === 'conflict' && <div className="mt-3">
+              <Notice role="alert" text={t('midiEdDraftConflict')}
+                action={{ label: t('midiEdDraftReload'), run: () => void scoreSession.reload().then(followScoreRecord) }} />
+            </div>}
+            {scoreDoc.status === 'failed' && scoreDoc.error && <div className="mt-3">
+              <ErrorNote compact text={t('midiEdDraftStoreFailed')} detail={scoreDoc.error.message} />
+            </div>}
             {scoreUndo && <div className="mt-3">
               <Notice tone="info" text={tt('scoreReplaced')} action={{ label: tt('scoreUndo'), run: undoScore, disabled: scoreBusy }} />
               {scoreUndo.fix?.abc === abc && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
@@ -3136,6 +3173,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </div>} />}
             {(hasScore || editingEmptyAbc) && <Disclosure title={tt('scoreAbcText')} open={editingEmptyAbc ? true : undefined}
               className={hasScore ? 'mt-3' : '[&>summary]:hidden'}>
+              {scoreDoc.midi && <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">{t('midiEdTextDetaches')}</p>}
               <AutoTextarea
                 value={abc}
                 minRows={5}
@@ -3156,7 +3194,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)}
                 onChange={event => {
                   cancelCoverRead();
-                  editScore(abc.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`));
+                  editScore(abc.replace(/(%yue2-words [a-f0-9]{16})(?: keep)?/g, `$1${event.target.checked ? ' keep' : ''}`), true);
                 }} />
               {midiImportOptions[language].keep}
             </label>}
@@ -4416,17 +4454,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </p>}
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
       </footer>
-      {(yue || packedYue) && editorOpen && !compositionLocked && (
+      {(yue || packedYue) && editorOpen && editorBase && !compositionLocked && (
         <MidiEditor
           source={{
             kind: 'score',
             abc,
+            midi: editorBase.midi,
             title: name,
             chords: effectiveCot === 'full',
             style: finishedStyle(style),
             lyrics: lyrics.trim(),
             cot: effectiveCot,
-            onApply: (value, words) => {
+            onApply: async (value, words, midi) => {
+              await scoreSession.commit(editorBase, { abc: value, midi });
               cancelCoverRead();
               editScore(value);
               if (words !== null) setLyrics(current => (current.trim() ? current : words));
