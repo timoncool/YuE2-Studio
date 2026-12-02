@@ -508,7 +508,7 @@ impl Reference {
                 }
                 Ok(Some((start, end)))
             }
-            (None, None) if self.upload_id.is_some() => Ok(None),
+            (None, None) => Ok(None),
             _ => Err(invalid("Both sample bounds must be valid seconds.")),
         }
     }
@@ -923,19 +923,10 @@ async fn prepare_reference(
         }
         source
     };
-    let (start, end) = bounds.ok_or_else(|| invalid("Missing sample bounds"))?;
     let workspace = crate::processing::workspace(state.library.media_dir());
     tokio::task::spawn_blocking(move || {
         let whole = crate::audio_pcm::decode_stereo(&source).map_err(conversion_failed)?;
-        let rate = f64::from(whole.rate);
-        let first = ((start * rate) as usize).min(whole.frames());
-        let last = ((end * rate) as usize).min(whole.frames());
-        if (last - first) as f64 / rate < 1.0 {
-            return Err(sample_too_short());
-        }
-        let sample = audio_post::Stereo::new(
-            whole.left[first..last].to_vec(), whole.right[first..last].to_vec(), whole.rate,
-        );
+        let sample = clip_reference(whole, bounds)?;
         std::fs::create_dir_all(&workspace).map_err(internal)?;
         let file = tempfile::Builder::new().prefix("reference-").suffix(".wav")
             .tempfile_in(&workspace).map_err(internal)?;
@@ -946,6 +937,25 @@ async fn prepare_reference(
             .ok_or_else(|| internal("Invalid sample filename"))?.to_owned();
         Ok(Sample::Clip { _path: path, id })
     }).await.map_err(internal)?
+}
+
+fn clip_reference(
+    whole: audio_post::Stereo, bounds: Option<(f64, f64)>,
+) -> Result<audio_post::Stereo, Failure> {
+    let sample = if let Some((start, end)) = bounds {
+        let rate = f64::from(whole.rate);
+        let first = ((start * rate) as usize).min(whole.frames());
+        let last = ((end * rate) as usize).min(whole.frames());
+        audio_post::Stereo::new(
+            whole.left[first..last].to_vec(), whole.right[first..last].to_vec(), whole.rate,
+        )
+    } else {
+        crate::seed_vc::loudest_window(whole, crate::seed_vc::LONGEST_SAMPLE)
+    };
+    if (sample.frames() as f64) < f64::from(sample.rate) {
+        return Err(sample_too_short());
+    }
+    Ok(sample)
 }
 
 fn conversion_failed(error: impl std::fmt::Display) -> Failure {
@@ -1338,6 +1348,27 @@ mod tests {
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
         request.kind = Kind::Take;
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
+    }
+
+    #[test]
+    fn an_untrimmed_vocal_sample_uses_the_loudest_window_after_a_silent_intro() {
+        let rate = 1_000;
+        let mut vocal = vec![0.0; 60_000];
+        vocal[30_000..55_000].fill(0.25);
+        let stem = audio_post::Stereo::new(vocal.clone(), vocal, rate);
+        let mut reference: Reference = serde_json::from_value(json!({
+            "song_id": "sample", "separate": true, "model": "seed_vc",
+        })).unwrap();
+
+        let automatically_selected = clip_reference(stem.clone(), reference.bounds().unwrap()).unwrap();
+        assert_eq!(automatically_selected.frames(), 25_000);
+        assert_eq!(automatically_selected.left, vec![0.25; 25_000]);
+
+        reference.start_seconds = Some(10.0);
+        assert_eq!(reference.bounds().unwrap_err().1.0["code"], "invalid_request");
+        reference.end_seconds = Some(30.0);
+        let manually_selected = clip_reference(stem, reference.bounds().unwrap()).unwrap();
+        assert_eq!(manually_selected.left, vec![0.0; 20_000]);
     }
 
     #[test]
