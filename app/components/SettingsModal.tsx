@@ -22,6 +22,7 @@ import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/
 import { ProblemReportDialog } from './ProblemReportDialog';
 import { ABOUT_HEADING, ABOUT_LINK, AuthorLinks } from './AuthorLinks';
 import { FIELD_HINT_TEXT } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { LINK_CHOICE_TITLE } from './kit/LinkChoice';
 import { SupportAuthor } from './SupportAuthor';
 import { useSetupStatus, useStudioHealth } from '../services/studioQueries';
@@ -465,7 +466,7 @@ const NetworkAccessSetting: React.FC = () => {
         <input type="checkbox" checked={status.enabled} onChange={event => void change({ enabled: event.target.checked })} className="accent-pink-500" />
         {t('networkAccess')}
       </label>
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('networkAccessHint')}</p>
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('networkAccessHint')}{' '}<Hint text={t('networkAccessHintMore')} /></p>
       {restart && <Notice variant="plain" role={null} text={t('networkAccessRestart')} />}
       {status.enabled && status.key && (
         <div className="space-y-1.5 rounded-lg border border-zinc-200 p-2 text-xs dark:border-white/10">

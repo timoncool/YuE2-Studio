@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { SecondaryButton } from './kit/Buttons';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { readJson } from '../services/studioQueries';
 import {
   initializeCloudModels, loadOpenRouterCatalog, readCoverSelection, saveOpenRouterKey, saveProviderSelection,
@@ -88,7 +89,7 @@ export const ProviderSettings: React.FC = () => {
               <Cloud size={16} className="text-pink-500" /> OpenRouter
             </h4>
             <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              {t('openRouterIntro')}
+              {t('openRouterIntro')}{' '}<Hint text={t('openRouterIntroMore')} />
             </p>
           </div>
           <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${cloudReady ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'bg-zinc-500/10 text-zinc-500'}`}>

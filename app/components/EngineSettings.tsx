@@ -521,7 +521,7 @@ export const EngineSettings: React.FC = () => {
       </label>
 
       <div className="grid gap-3 sm:grid-cols-2">
-        {numberField('max_batch', t('maxBatchLabel'), '1', t('maxBatchHint'), 1, 8, 1)}
+        {numberField('max_batch', t('maxBatchLabel'), '1', t('maxBatchHint'), 1, 8, 1, t('maxBatchHintMore'))}
         {numberField('max_seq', t('maxSeqLabel'), tt('maxSeqAuto'), t('maxSeqHintYue'), 8192, 24576, 1024)}
         {numberField('chunk_overlap_seconds', t('chunkOverlapLabel'), '30', t('chunkOverlapHint'), 0, 45, 1, t('chunkOverlapHintMore'))}
       </div>

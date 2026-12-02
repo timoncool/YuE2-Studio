@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { SecondaryButton } from './kit/Buttons';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { Select } from './kit/Select';
@@ -145,7 +146,7 @@ export const ProxySettings: React.FC = () => {
           options={[{ value: 'official', label: t('modelDownloadOfficial') }, { value: 'mirror', label: 'HF-Mirror · hf-mirror.com' }]}
         />
       </label>
-      <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('modelDownloadSourceHint')}</p>
+      <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('modelDownloadSourceHint')}{' '}<Hint text={t('modelDownloadSourceHintMore')} /></p>
 
       <div className="mt-3 flex w-fit rounded-lg border border-zinc-200 p-0.5 dark:border-white/10">
         {modes.map(choice => (
@@ -198,7 +199,7 @@ export const ProxySettings: React.FC = () => {
                 {reveal ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
-            <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('proxyAddressHint')}</p>
+            <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('proxyAddressHint')}{' '}<Hint text={t('proxyAddressHintMore')} /></p>
           </div>
         </div>
       )}
@@ -226,7 +227,7 @@ export const ProxySettings: React.FC = () => {
       {error && (
         <div className="mt-3"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>
       )}
-      <p className="mt-3 text-[11px] leading-4 text-zinc-500">{t('proxyWindowNote')}</p>
+      <p className="mt-3 text-[11px] leading-4 text-zinc-500">{t('proxyWindowNote')}{' '}<Hint text={t('proxyWindowNoteMore')} /></p>
     </section>
   );
 };
