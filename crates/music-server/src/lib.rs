@@ -14351,7 +14351,7 @@ async fn setup_update_apply(State(state): State<AppState>) -> Result<Json<Value>
         if job.as_ref().is_some_and(|job| job.status == update_screen::JobStatus::Running) {
             return Err(api_error(StatusCode::CONFLICT, "the update is already running".into()));
         }
-        job.replace(update_screen::Job { status: update_screen::JobStatus::Running, error: None, manual_archive: None, updated: Vec::new(), added: Vec::new() })
+        job.replace(update_screen::Job { status: update_screen::JobStatus::Running, error: None, manual_archive: None, active_native_runtime: None, updated: Vec::new(), added: Vec::new() })
     };
     let plan = match update_plan(&state).await {
         Ok(plan) => plan,
@@ -14365,7 +14365,7 @@ async fn setup_update_apply(State(state): State<AppState>) -> Result<Json<Value>
     }
     let rows: Vec<update_screen::Row> = plan.updated.iter().chain(&plan.added).cloned().collect();
     *state.update_job.write().await =
-        Some(update_screen::Job { status: update_screen::JobStatus::Running, error: None, manual_archive: None, updated: plan.updated.clone(), added: plan.added.clone() });
+        Some(update_screen::Job { status: update_screen::JobStatus::Running, error: None, manual_archive: None, active_native_runtime: None, updated: plan.updated.clone(), added: plan.added.clone() });
     let background = state.clone();
     tokio::spawn(async move {
         let mut manual_archive = None;
@@ -14401,7 +14401,7 @@ async fn run_update(state: &AppState, rows: &[update_screen::Row], hint: &mut Op
         match (part, update_downloader(state, part)) {
             (update_screen::Part::NativeMusicRuntime, _) => {
                 for row in rows.iter().filter(|row| row.part == part) {
-                    native_music_runtime::apply_update(state, &row.id, &row.to).await?;
+                    native_music_runtime::apply_update(state, &row.id, &row.to, hint).await?;
                 }
             }
             (update_screen::Part::Models, _) => {

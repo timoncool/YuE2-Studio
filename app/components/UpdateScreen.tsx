@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
+import { SecondaryButton } from './kit/Buttons';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { apiUrl } from '../services/apiBase';
 import { formatSize } from '../services/fileSize';
 import { ArrowRight, Check, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -17,7 +19,10 @@ import type { TranslationKey } from '../i18n/translations';
 type Row = { id: string; part: string; ids: string[]; name: string; from: string | null; to: string; bytes: number; download: number; reason_code: string; reason: string };
 type Gone = { what: string; name: string; paths: string[]; size: number; reason_code: string; reason: string };
 export type UpdatePlan = { version: string; updated: Row[]; added: Row[]; retired: Gone[]; download: number; freed: number; show: boolean };
-type UpdateJob = { status: 'running' | 'done' | 'failed'; error: string | null; manual_archive?: RuntimeArchive | null; updated: Row[]; added: Row[] };
+type UpdateJob = {
+  status: 'running' | 'done' | 'failed'; error: string | null; manual_archive?: RuntimeArchive | null;
+  active_native_runtime?: { engine: string } | null; updated: Row[]; added: Row[];
+};
 type UpdateAnswer = { plan: UpdatePlan; job: UpdateJob | null; restart_to_apply?: boolean };
 type ActionFailure = Failure & { conflictedPlan?: UpdatePlan };
 export type UpdatePlanHandle = { reload: () => Promise<void> };
@@ -70,6 +75,7 @@ export const UpdatePlanView: React.FC<{
   const [actionError, setActionError] = useState<ActionFailure | null>(null);
   const [starting, setStarting] = useState(false);
   const [reloading, setReloading] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const windowConnection = connection === 'window';
   const plan = state?.plan ?? null;
   const readGeneration = useRef(0);
@@ -169,6 +175,21 @@ export const UpdatePlanView: React.FC<{
       .then((response) => (response.ok ? onLater?.() : response.json().then((body) => setActionError(failureOf('updateLater', body?.error ?? `HTTP ${response.status}`)))))
       .catch((problem: unknown) => setActionError(failureOf('updateLater', problem)));
   };
+  const cancelRuntime = async (engine: string) => {
+    setActionError(null);
+    setCancelling(true);
+    try {
+      const response = await fetch(apiUrl(`/v1/music/native/${engine}/runtime`), { method: 'DELETE' });
+      const body = await response.json();
+      if (!response.ok || typeof body?.cancelled !== 'boolean') {
+        throw new Error(body?.error ?? `HTTP ${response.status}`);
+      }
+    } catch (problem) {
+      setActionError(failureOf('componentCancel', problem));
+    } finally {
+      setCancelling(false);
+    }
+  };
 
   const job = state?.job ?? null;
   const reason = (code: string) => (WHY[code] ? t(WHY[code]) : ruFixSettings[language].updateWhyUnknown);
@@ -189,12 +210,17 @@ export const UpdatePlanView: React.FC<{
       <div className="space-y-2.5">{rows}</div>
     </div>
   );
-  const line = (key: string, name: string, version: React.ReactNode, size: string, why: string, done: number | null) => (
+  const line = (key: string, name: string, version: React.ReactNode, size: string, why: string, done: number | null, cancelEngine?: string) => (
     <div key={key}>
       <div className="flex items-center gap-2">
         <span className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{name}</span>
         {version}
         <span className="ml-auto shrink-0 text-xs tabular-nums text-zinc-500">{size}</span>
+        {cancelEngine && (
+          <SecondaryButton className="shrink-0" onClick={() => void cancelRuntime(cancelEngine)} disabled={cancelling}>
+            {t('cancelDownload')}
+          </SecondaryButton>
+        )}
       </div>
       <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{why}</p>
       {done != null && (
@@ -210,6 +236,8 @@ export const UpdatePlanView: React.FC<{
   );
   const name = (row: Row) => row.part === 'native_music_runtime' && (row.id === 'acestep-cpp' || row.id === 'minimaxmusic-cpp')
     ? updateRuntimeLabel[language].replace('{engine}', nativeEngines[row.id]) : row.name;
+  const cancelEngine = (row: Row) => running && row.part === 'native_music_runtime' && row.id === job?.active_native_runtime?.engine
+    ? row.id : undefined;
 
   return (
     <div className="space-y-3">
@@ -238,8 +266,8 @@ export const UpdatePlanView: React.FC<{
       )}
       {!plan && !planError && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
-      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row))))}
-      {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row))))}
+      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
+      {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
       {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
       {showApply && (
         <div className="flex flex-wrap items-center gap-3 pt-1">

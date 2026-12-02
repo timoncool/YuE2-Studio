@@ -278,9 +278,18 @@ pub struct Job {
     pub status: JobStatus,
     pub manual_archive: Option<crate::downloads::ManualArchive>,
     pub error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub active_native_runtime: Option<ActiveNativeRuntime>,
     /// The plan's rows as they were when the button was pressed, with what is still to download.
     pub updated: Vec<Row>,
     pub added: Vec<Row>,
+}
+
+#[derive(Clone, Debug, Serialize)]
+pub struct ActiveNativeRuntime {
+    pub engine: String,
+    #[serde(skip)]
+    pub cancelled: std::sync::Arc<std::sync::atomic::AtomicBool>,
 }
 
 impl Job {

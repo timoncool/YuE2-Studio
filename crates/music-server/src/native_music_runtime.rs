@@ -15,8 +15,8 @@ use serde_json::{Value, json};
 
 use crate::{
     AppState, api_error, coded_error,
-    downloads::{Asset, AssetKind, Downloader, RequestId},
-    install_record, native_music_models, update_screen,
+    downloads::{Asset, AssetKind, Downloader, ManualArchive, RequestId},
+    engine_runtime::EngineRuntime, hardware::CudaBuild, install_record, native_music_models, update_screen,
 };
 
 pub(super) type SetJobs = BTreeMap<String, SetJob>;
@@ -387,7 +387,8 @@ pub(super) async fn start(
     tokio::spawn(async move {
         let _guard = guard;
         let _pin = pin;
-        let _ = install_standalone(&state, &engine, runtime).await;
+        let cuda = cuda_build().map(|build| (state.engine_runtime.as_ref(), build));
+        let _ = install_standalone(&state.native_music_downloads, cuda, runtime, None, &mut None).await;
     });
     (
         StatusCode::ACCEPTED,
@@ -396,11 +397,23 @@ pub(super) async fn start(
         .into_response()
 }
 
-pub(super) async fn apply_update(state: &AppState, engine: &str, revision: &str) -> Result<()> {
+pub(super) async fn apply_update(state: &AppState, engine: &str, revision: &str, hint: &mut Option<ManualArchive>) -> Result<()> {
     let runtime = selected(engine).filter(|runtime| runtime.pin.revision == revision)
         .with_context(|| format!("The runtime pin for {engine} changed; reload the update plan."))?;
     let (_guard, _pin) = prepare_runtime(state, engine, runtime).await?;
-    install_standalone(state, engine, runtime).await
+    let cancelled = Arc::new(AtomicBool::new(false));
+    state.update_job.write().await.as_mut().expect("running update job").active_native_runtime =
+        Some(update_screen::ActiveNativeRuntime { engine: engine.to_owned(), cancelled: cancelled.clone() });
+    let is_cancelled = || cancelled.load(Ordering::Relaxed);
+    let cuda = cuda_build().map(|build| (state.engine_runtime.as_ref(), build));
+    let result = install_standalone(&state.native_music_downloads, cuda, runtime, Some(&is_cancelled), hint).await;
+    let mut job = state.update_job.write().await;
+    job.as_mut().expect("running update job").active_native_runtime = None;
+    if is_cancelled() {
+        *hint = None;
+        anyhow::bail!("cancelled");
+    }
+    result
 }
 
 async fn prepare_runtime(
@@ -414,28 +427,29 @@ async fn prepare_runtime(
     Ok((guard, pin))
 }
 
-async fn install_standalone(state: &AppState, engine: &str, runtime: &'static Runtime) -> Result<()> {
-    let downloader = &state.native_music_downloads;
+async fn install_standalone(
+    downloader: &Downloader, cuda: Option<(&EngineRuntime, CudaBuild)>, runtime: &'static Runtime,
+    cancelled: Option<&(dyn Fn() -> bool + Sync)>, hint: &mut Option<ManualArchive>,
+) -> Result<()> {
+    let engine = runtime.pin.engine;
     let request_id = downloader.reserve_attempt();
-    let result = install(state, engine, runtime, request_id, None).await;
+    let result = install(downloader, cuda, runtime, request_id, cancelled).await;
     if let Err(error) = &result {
         downloader.fail_attempt(engine, request_id, format!("{error:#}"));
+        *hint = downloader.active_for(engine).await.and_then(|download| download.manual_archive);
     }
     result
 }
 
 async fn install(
-    state: &AppState, engine: &str, runtime: &'static Runtime, request_id: RequestId,
+    downloader: &Downloader, cuda: Option<(&EngineRuntime, CudaBuild)>, runtime: &'static Runtime, request_id: RequestId,
     cancelled: Option<&(dyn Fn() -> bool + Sync)>,
 ) -> Result<()> {
-    if let Some(cuda) = cuda_build() {
-        state
-            .engine_runtime
-            .install_missing_with_cancel(Some(cuda), engine, cancelled)
-            .await?;
+    let engine = runtime.pin.engine;
+    if let Some((shared_runtime, build)) = cuda {
+        shared_runtime.install_missing_with_cancel(Some(build), engine, cancelled).await?;
     }
     ensure!(!cancelled.is_some_and(|check| check()), "cancelled");
-    let downloader = &state.native_music_downloads;
     let cache = std::env::var_os("STUDIO_NATIVE_RUNTIME_CACHE")
         .map(PathBuf::from)
         .map(|dir| dir.join(runtime.pin.archive))
@@ -510,7 +524,8 @@ pub(super) async fn start_set(
     tokio::spawn(async move {
         let request_id = state.native_music_downloads.reserve_attempt();
         let is_cancelled = || cancelled.load(Ordering::Relaxed);
-        let result = install(&state, &engine, runtime, request_id, Some(&is_cancelled)).await;
+        let cuda = cuda_build().map(|build| (state.engine_runtime.as_ref(), build));
+        let result = install(&state.native_music_downloads, cuda, runtime, request_id, Some(&is_cancelled)).await;
         let mut jobs = state.native_music_set_jobs.lock().await;
         let result = if is_cancelled() { Err(anyhow::anyhow!("cancelled")) } else { result };
         if let Err(error) = result {
@@ -627,8 +642,17 @@ pub(super) async fn cancel(
     } else {
         false
     };
+    let update = state.update_job.read().await;
+    let update_cancelled = if let Some(runtime) = update.as_ref().and_then(|job| job.active_native_runtime.as_ref())
+        .filter(|runtime| runtime.engine == engine)
+    {
+        runtime.cancelled.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    };
     let cancelled = cancel_runtime_transfers(&state, &engine).await;
-    Json(json!({ "cancelled": cancelled || set_cancelled }))
+    Json(json!({ "cancelled": cancelled || set_cancelled || update_cancelled }))
 }
 
 async fn cancel_runtime_transfers(state: &AppState, engine: &str) -> bool {
@@ -641,6 +665,56 @@ async fn cancel_runtime_transfers(state: &AppState, engine: &str) -> bool {
 mod tests {
     use super::*;
     use std::io::Write;
+
+    #[tokio::test]
+    async fn native_runtime_network_failure_returns_the_manual_archive_to_the_updater() {
+        let root = tempfile::tempdir().unwrap();
+        let proxy = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let http = reqwest::Client::builder()
+            .proxy(reqwest::Proxy::all(format!("http://{}", proxy.local_addr().unwrap())).unwrap())
+            .timeout(std::time::Duration::from_millis(250))
+            .build().unwrap();
+        let downloader = downloader(root.path()).with_test_http(http);
+        let url = "https://example.invalid/native-runtime-updater-fixture.zip";
+        let archive = "native-runtime-updater-fixture.zip";
+        let runtime = Box::leak(Box::new(Runtime {
+            pin: Pin {
+                engine: "minimaxmusic-cpp",
+                platform: "fixture",
+                revision: "fixture",
+                directory: "updater-fixture",
+                archive,
+                url,
+                bytes: 100,
+                sha256: "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad",
+                executable: "fixture-engine",
+                broken_windows_adapter_paths: false,
+                required: BTreeMap::new(),
+            },
+            asset: Asset {
+                id: "minimaxmusic-cpp",
+                label: "Fixture runtime",
+                kind: AssetKind::Runtime,
+                url,
+                relative_path: archive,
+                bytes: 100,
+                unzip_into: Some("updater-fixture"),
+                marker: "fixture-engine",
+                pick: &[],
+                vram_gb: None,
+                note: "Fixture runtime",
+            },
+        }));
+        let _pin = InstallPin::register(runtime).unwrap();
+        let mut hint = None;
+        install_standalone(&downloader, None, runtime, None, &mut hint).await.unwrap_err();
+
+        let download = downloader.active_for(runtime.pin.engine).await.unwrap();
+        assert!(download.done && download.error.is_some());
+        assert!(download.manual_archive.is_some(), "the downloader should record the recovery archive");
+        let hint = serde_json::to_value(hint.expect("the updater should receive the recorded archive")).unwrap();
+        assert_eq!(hint, json!({ "url": url, "path": downloader.path_of(&runtime.asset) }));
+    }
 
     #[tokio::test]
     async fn native_music_install_keeps_verifying_a_pin_removed_by_catalogue_refresh() {

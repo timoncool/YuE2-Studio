@@ -38,6 +38,48 @@ describe('UpdatePlanView', () => {
     expect(revision?.textContent).toBe('b79d37f446c4c90b');
   });
 
+  it.each(['acestep-cpp', 'minimaxmusic-cpp'])('cancels only the active %s runtime from the updater', async engine => {
+    vi.useFakeTimers();
+    const rows = [['acestep-cpp', 'ACE-Step runtime'], ['minimaxmusic-cpp', 'MiniMax Music3 runtime'], ['decoder', 'Decoder']].map(([id, name]) => ({
+      id, part: id === 'decoder' ? 'engine' : 'native_music_runtime', ids: [id], name,
+      from: null, to: '1', bytes: 100, download: 100, reason_code: 'newer', reason: '',
+    }));
+    const plan = { version: '5.5.0', updated: rows.slice(0, 1), added: rows.slice(1), retired: [], download: 300, freed: 0, show: true };
+    const running = { status: 'running', error: null, active_native_runtime: { engine }, updated: plan.updated, added: plan.added };
+    const stopped = { ...running, status: 'failed', error: 'cancelled', active_native_runtime: null };
+    let job: typeof running | typeof stopped | null = null;
+    const cancelUrl = `/v1/music/native/${engine}/runtime`;
+    const request = vi.fn(async (url: string) => {
+      if (url === '/setup/update/apply') job = running;
+      if (url === cancelUrl) {
+        job = stopped;
+        return Response.json({ cancelled: true });
+      }
+      return Response.json({ plan, job });
+    });
+    vi.stubGlobal('fetch', request);
+    host = document.createElement('div');
+    root = createRoot(host);
+    const onDone = vi.fn();
+    const onLater = vi.fn();
+    const buttons = (label: string) => [...host.querySelectorAll('button')].filter(button => button.textContent === label);
+    await act(async () => root.render(<UpdatePlanView onDone={onDone} onLater={onLater} />));
+    expect(buttons('cancelDownload')).toHaveLength(0);
+
+    await act(async () => buttons('updateApply')[0].click());
+    const cancel = buttons('cancelDownload');
+    expect(cancel).toHaveLength(1);
+    expect(cancel[0].parentElement?.textContent).toContain(rows.find(row => row.id === engine)!.name);
+    await act(async () => cancel[0].click());
+    expect(request).toHaveBeenCalledWith(cancelUrl, { method: 'DELETE' });
+
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    expect(buttons('cancelDownload')).toHaveLength(0);
+    expect(buttons('updateApply')[0].disabled).toBe(false);
+    expect(onDone).not.toHaveBeenCalled();
+    expect(onLater).not.toHaveBeenCalled();
+  });
+
   it.each([undefined, 'window'] as const)('only shows its own network failure outside the models window (%s)', async connection => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     host = document.createElement('div');
