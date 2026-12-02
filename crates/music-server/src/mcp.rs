@@ -4622,6 +4622,7 @@ mod tests {
             "dataset_reveal",
             "models_own_reveal",
             "studio_open_data_folder",
+            "training_own_base_reveal",
             "vst_open_editor",
             // answers that store nothing
             "openrouter_complete",
