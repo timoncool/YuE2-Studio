@@ -1880,11 +1880,10 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     state.acpp.register(acpp_server::ModelEntry::htdemucs(acpp::HTDEMUCS, &state.separator.model_path()));
     state.acpp.register(restore::entry(&state.separator.restore_model_path()));
     for size in &midi::SIZES {
-        state.acpp.register(if size.every_instrument() {
-            acpp_server::ModelEntry::muscriptor(&acpp::muscriptor_id(size.id), &state.midi.model_dir(size))
-        } else {
-            midi::sung_entry(&state.midi.model_file(size))
-        });
+        match state.midi.model_entry(size, &midi::weight_assets(size)) {
+            Ok(entry) => state.acpp.register(entry),
+            Err(error) => studio_log!("[ERROR] could not register MIDI model {}: {error:#}", size.id),
+        }
     }
     prepare::resume(&state);
     tokio::spawn(resume_unfinished_jobs(state.clone()));
@@ -12466,8 +12465,11 @@ struct MidiSizeRequest {
 async fn install_midi(State(state): State<AppState>, Json(input): Json<MidiSizeRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let size = midi_size(input.size.as_deref())?;
     let build = tool_build(&state, "midi").await.map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
+    let weights = midi::weight_assets(size);
+    state.midi.model_entry(size, &weights)
+        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     let installer = &state.midi.install;
-    let Some((mut slot, missing)) = installer.lock_for_install(|| missing_midi_assets(&state, size, build)).await
+    let Some((mut slot, missing)) = installer.lock_for_install(|| missing_midi_assets(&state, &weights, build)).await
         .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
     else {
         return Ok(Json(serde_json::json!({ "installed": true, "size": size.id })));
@@ -12482,9 +12484,9 @@ async fn install_midi(State(state): State<AppState>, Json(input): Json<MidiSizeR
     Ok(Json(serde_json::json!({ "started": true, "size": size.id })))
 }
 
-fn missing_midi_assets(state: &AppState, size: &'static midi::Size, build: acpp_server::asset::Build) -> Option<Vec<&'static downloads::Asset>> {
-    let weights = state.midi.missing(size);
-    (!weights.is_empty() || !state.acpp.installed(build)).then_some(weights)
+fn missing_midi_assets(state: &AppState, assets: &[&'static downloads::Asset], build: acpp_server::asset::Build) -> Option<Vec<&'static downloads::Asset>> {
+    let missing = state.midi.missing(assets);
+    (!missing.is_empty() || !state.acpp.installed(build)).then_some(missing)
 }
 
 async fn install_midi_assets(state: &AppState, weights: &[&'static downloads::Asset], build: acpp_server::asset::Build, stop: &AtomicBool) -> anyhow::Result<()> {
@@ -12718,17 +12720,19 @@ async fn midi_tempo(state: &AppState, song_id: Option<&str>, audio: &std::path::
 
 async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id: Option<&str>, audio: &std::path::Path, output: &std::path::Path) -> anyhow::Result<usize> {
     let build = tool_build(&state, "midi").await?;
-    if missing_midi_assets(state, size, build).is_some() {
+    let weights = midi::weight_assets(size);
+    let model = state.midi.model_entry(size, &weights)?;
+    if missing_midi_assets(state, &weights, build).is_some() {
         // the first use fetches what the tool needs, as the karaoke recogniser does
         set_midi_stage(state, "downloading").await;
         let installer = &state.midi.install;
-        let download = installer.lock_for_install(|| missing_midi_assets(state, size, build));
+        let download = installer.lock_for_install(|| missing_midi_assets(state, &weights, build));
         if let Some((mut slot, missing)) = cancellable_tool_install(&state.midi_stop.0, &state.midi_stop.1, download).await? {
             let stop = installer.start(&mut slot, size.id, state.midi.downloader(), &missing, Some(&state.midi_stop.0)).await;
             drop(slot);
             install_midi_assets(state, &missing, build, &stop).await.context("download the MIDI model and runtime")?;
         }
-        if midi_stopped(state) || missing_midi_assets(state, size, build).is_some() {
+        if midi_stopped(state) || missing_midi_assets(state, &weights, build).is_some() {
             anyhow::bail!("stopped before everything the transcriber needs had arrived");
         }
     }
@@ -12756,14 +12760,11 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
         std::fs::create_dir_all(folder).with_context(|| format!("create {}", folder.display()))?;
     }
     let input = decoded.clone().unwrap_or_else(|| audio.to_path_buf());
-    let model = state.midi.model_dir(size);
-    let id = acpp::muscriptor_id(size.id);
     let background = state.clone();
     let sung = !size.every_instrument();
-    let sung_model = state.midi.model_file(size);
     let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
         if sung {
-            return acpp::run(&background.acpp, build, midi::sung_entry(&sung_model), serde_json::json!({ "audio": input }), &|| midi_stopped(&background));
+            return acpp::run(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background));
         }
         // the notes and the chunks as the server streams them; the file and the count come from the answer
         let mut live = midi::Events::default();
@@ -12792,7 +12793,7 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
                 shown = std::time::Instant::now();
             }
         };
-        acpp::run_stream(&background.acpp, build, acpp_server::ModelEntry::muscriptor(&id, &model), serde_json::json!({ "audio": input }), &|| midi_stopped(&background), &mut on_event)
+        acpp::run_stream(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background), &mut on_event)
     })
     .await
     .context("the transcriber stopped")?;
@@ -18363,7 +18364,7 @@ mod tests {
         let installer = &midi.install;
         let weights = midi.downloader();
         let chosen = midi_size(Some("small")).unwrap();
-        let model = &midi::weight_assets(chosen)[0];
+        let model = midi::weight_assets(chosen)[0];
         let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
         installer.start(&mut slot, chosen.id, weights, &[model], None).await;
         drop(slot);

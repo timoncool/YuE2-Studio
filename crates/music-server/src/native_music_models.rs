@@ -207,9 +207,16 @@ pub(crate) struct DitRequest {
 }
 
 pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<Value>, Failure> {
+    static INSTALL: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let asset = dit_assets().into_iter().find(|asset| asset.id == request.file)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("The catalogue has no ACE-Step DiT {}.", request.file)))?;
+    let scope = dit_scope(asset.id);
+    let _install = INSTALL.lock().await;
+    if downloader.active_for(&scope).await.is_some_and(|download| !download.done) {
+        return Ok(Json(serde_json::json!({"installing": true})));
+    }
     let installed = tokio::task::spawn_blocking({
         let downloader = downloader.clone();
         move || downloader.is_installed(asset)
@@ -218,16 +225,10 @@ pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<
     if installed {
         return Ok(Json(serde_json::json!({"ready": true})));
     }
-    let scope = dit_scope(asset.id);
-    if downloader.active_for(&scope).await.is_some_and(|download| !download.done) {
-        return Ok(Json(serde_json::json!({"installing": true})));
-    }
     downloader.clear_finished(&scope).await;
+    let download = downloader.queue_set(scope, vec![asset]);
     tokio::spawn(async move {
-        let request_id = downloader.reserve_attempt();
-        if let Err(error) = downloader.install_all_for_attempt(&scope, request_id, &[asset], None).await {
-            downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
-        }
+        download.await;
         crate::mcp::announce("music_pair");
     });
     Ok(Json(serde_json::json!({"installing": true})))
@@ -240,6 +241,37 @@ pub(crate) async fn cancel_dit(Json(request): Json<DitRequest>) -> Result<Json<V
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn dit_acknowledges_one_cancellable_download_for_concurrent_requests() {
+        use super::*;
+
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Arc::new(Downloader::new(root.path().to_owned()));
+        let asset = dit_assets()[0];
+        let blocker = downloader.hold_test_download("other-model", asset).await;
+        let scope = dit_scope(asset.id);
+        let request = || Json(DitRequest { file: asset.id.into() });
+
+        TEST_DOWNLOADER.scope(downloader.clone(), async {
+            let (first, second) = tokio::join!(install_dit(request()), install_dit(request()));
+            for response in [first, second] {
+                assert_eq!(response.unwrap().0, serde_json::json!({"installing": true}));
+            }
+            let progress = downloader.active_for(&scope).await.unwrap();
+            assert_eq!(progress.asset_id, asset.id);
+            assert!(!progress.done);
+
+            assert_eq!(cancel_dit(request()).await.unwrap().0, serde_json::json!({"cancelled": true}));
+            assert_eq!(cancel_dit(request()).await.unwrap().0, serde_json::json!({"cancelled": false}));
+            let result = downloader.active_for(&scope).await.unwrap();
+            assert!(result.done);
+            assert_eq!(result.error.as_deref(), Some("cancelled"));
+        }).await;
+
+        drop(blocker);
+        assert!(!root.path().join("models").exists());
+    }
+
     #[tokio::test]
     async fn deleting_immediately_after_start_cancels_the_native_model_before_transfer() {
         use super::*;

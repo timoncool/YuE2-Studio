@@ -9,7 +9,7 @@
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, OnceLock};
+use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
@@ -72,24 +72,23 @@ fn leak(text: String) -> &'static str {
     Box::leak(text.into_boxed_str())
 }
 
-/// A size's two files, from the open mirror at a fixed revision.
-pub(crate) fn weight_assets(size: &'static Size) -> &'static [Asset] {
-    static ASSETS: OnceLock<HashMap<&'static str, Vec<Asset>>> = OnceLock::new();
-    ASSETS.get_or_init(|| {
-        SIZES
-            .iter()
-            .map(|size| {
-                if !size.every_instrument() {
-                    return (size.id, vec![*crate::components::required(size.family)]);
-                }
-                let file = |part: &str| *crate::components::required(&format!("muscriptor-{}-{part}", size.id));
-                (size.id, vec![file("config"), file("model")])
-            })
-            .collect()
-    })[size.id]
-        .as_slice()
+pub(crate) fn weight_assets(size: &'static Size) -> Vec<&'static Asset> {
+    loop {
+        let sequence = crate::components::sequence();
+        let assets = weight_assets_from(size, crate::components::required);
+        if crate::components::sequence() == sequence {
+            return assets;
+        }
+    }
 }
 
+fn weight_assets_from<'a>(size: &Size, asset: impl Fn(&str) -> &'a Asset) -> Vec<&'a Asset> {
+    if !size.every_instrument() {
+        return vec![asset(size.family)];
+    }
+    let file = |part| asset(&format!("muscriptor-{}-{part}", size.id));
+    vec![file("config"), file("model")]
+}
 
 /// Microseconds per quarter of a file with no Set Tempo: 120 BPM.
 const DEFAULT_MICROS: u32 = 500_000;
@@ -245,13 +244,19 @@ impl Transcriber {
         self.acpp.installed(build)
     }
 
-    pub fn model_dir(&self, size: &Size) -> PathBuf {
-        self.downloader.root().join("models").join(format!("muscriptor-{}", size.id))
-    }
-
-    /// The file audio.cpp's server loads for a model of one file (ROSVOT's GGUF).
-    pub fn model_file(&self, size: &'static Size) -> PathBuf {
-        self.downloader.root().join(weight_assets(size)[0].relative_path)
+    pub fn model_entry(&self, size: &Size, assets: &[&Asset]) -> anyhow::Result<acpp_server::ModelEntry> {
+        match assets {
+            [config, model] if size.every_instrument() => {
+                let config_path = self.downloader.path_of(config);
+                let model_path = self.downloader.path_of(model);
+                let directory = model_path.parent().ok_or_else(|| anyhow::anyhow!("MuScriptor {} has no model directory", size.id))?;
+                anyhow::ensure!(config_path == directory.join("config.json") && model_path == directory.join("model.safetensors"),
+                    "MuScriptor {} requires config.json and model.safetensors in the same directory", size.id);
+                Ok(acpp_server::ModelEntry::muscriptor(&crate::acpp::muscriptor_id(size.id), directory))
+            }
+            [model] if !size.every_instrument() => Ok(sung_entry(&self.downloader.path_of(model))),
+            _ => anyhow::bail!("the component catalogue has the wrong number of files for MIDI model {}", size.id),
+        }
     }
 
     pub fn model_installed(&self, size: &'static Size) -> bool {
@@ -259,13 +264,13 @@ impl Transcriber {
     }
 
     /// The weights of a size not downloaded yet.
-    pub fn missing(&self, size: &'static Size) -> Vec<&'static Asset> {
-        weight_assets(size).iter().filter(|asset| !self.downloader.is_installed(asset)).collect()
+    pub fn missing(&self, assets: &[&'static Asset]) -> Vec<&'static Asset> {
+        assets.iter().copied().filter(|asset| !self.downloader.is_installed(asset)).collect()
     }
 
     /// The weights of a size still to download.
     pub fn missing_bytes(&self, size: &'static Size) -> u64 {
-        self.missing(size).iter().map(|asset| asset.bytes.saturating_sub(self.downloader.partial_bytes(asset))).sum()
+        self.missing(&weight_assets(size)).iter().map(|asset| asset.bytes.saturating_sub(self.downloader.partial_bytes(asset))).sum()
     }
 
     /// Deletes a size's weights; the transcriber stays.
@@ -512,6 +517,34 @@ mod tests {
             }
         }
         assert!(size(DEFAULT_SIZE).is_some_and(Size::every_instrument));
+    }
+
+    #[test]
+    fn replacement_catalogue_weights_change_the_downloads_and_server_model_path() {
+        let root = tempfile::tempdir().unwrap();
+        let transcriber = Transcriber::new(root.path(), Arc::new(crate::acpp::Acpp::new(root.path())));
+        let small = size("small").unwrap();
+        let vocal = size("vocal").unwrap();
+        let config = *weight_assets(small)[0];
+        let model = *weight_assets(small)[1];
+        let sung = *weight_assets(vocal)[0];
+        let original = [config, model, sung];
+        let replacement = [
+            Asset { relative_path: "models/muscriptor-v2/config.json", url: "https://example.test/v2/config.json", ..config },
+            Asset { relative_path: "models/muscriptor-v2/model.safetensors", url: "https://example.test/v2/model.safetensors", ..model },
+            Asset { relative_path: "models/rosvot/v2.gguf", url: "https://example.test/v2/rosvot.gguf", ..sung },
+        ];
+
+        for (size, path) in [(small, "models/muscriptor-v2"), (vocal, "models/rosvot/v2.gguf")] {
+            let before = weight_assets_from(size, |id| original.iter().find(|asset| asset.id == id).unwrap());
+            let after = weight_assets_from(size, |id| replacement.iter().find(|asset| asset.id == id).unwrap());
+            assert!(after.iter().all(|asset| asset.url.starts_with("https://example.test/v2/")));
+            let old_entry = transcriber.model_entry(size, &before).unwrap();
+            let new_entry = transcriber.model_entry(size, &after).unwrap();
+            assert_eq!(old_entry.id, new_entry.id);
+            assert_ne!(old_entry.path, new_entry.path);
+            assert_eq!(new_entry.path, transcriber.downloader().root().join(path));
+        }
     }
 
     #[test]
