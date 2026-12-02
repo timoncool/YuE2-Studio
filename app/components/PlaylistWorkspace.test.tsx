@@ -32,6 +32,79 @@ const { SongActionsProvider } = await import('../context/SongActionsContext');
 
 vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 
+it.each(['playlist', 'album'] as const)('moves a song up and down in a %s without losing hidden tracks', async (kind) => {
+  const { encodeCollectionDescription, loadNativePlaylists } = await import('../services/nativeLibrary');
+  const collection: Playlist = { id: 'work', kind, name: 'Reorder workspace', songIds: ['A', 'X', 'B', 'C'] };
+  const description = encodeCollectionDescription(collection);
+  let stored = { id: collection.id, name: collection.name, description, song_ids: collection.songIds };
+  reads.playlists = [collection];
+  reads.songs = ['A', 'B', 'C'].map(title => ({
+    id: title, title, style: '', lyrics: '', coverUrl: '', duration: '0:10', createdAt: new Date(0), tags: [],
+  }));
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/playlists/work' && init?.method === 'PUT') {
+      stored = { ...stored, ...JSON.parse(String(init.body)) };
+      return Response.json(stored);
+    }
+    if (url === '/v1/library/playlists' && !init?.method) return Response.json([stored]);
+    throw new Error(`Unexpected playlist request: ${init?.method} ${url}`);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const noOp = () => {};
+  const play = vi.fn();
+  const select = vi.fn();
+  const onError = vi.fn();
+  const render = (key: string) => act(() => root.render(
+    <PlaylistDetail key={key} playlistId={collection.id} onBack={noOp} onPlaySong={play} onCreateHere={noOp}
+      onReuseHere={noOp} onSelect={select} onOpenLibraryTake={noOp} currentSong={null} isPlaying={false} notify={noOp} onError={onError} />,
+  ));
+  const button = (direction: 'up' | 'down', title: string) =>
+    host.querySelector<HTMLButtonElement>(`button[aria-label="Move ${direction}: ${title}"]`);
+  const expectOrder = (titles: string[]) => {
+    expect([...host.querySelectorAll('li[data-mcp-context]')].map(row => row.getAttribute('data-mcp-context')))
+      .toEqual(titles.map(title => `song ${title}: ${title}`));
+    expect(button('up', titles[0])).toBeNull();
+    expect(button('down', titles[titles.length - 1])).toBeNull();
+  };
+
+  try {
+    render('before');
+    expectOrder(['A', 'B', 'C']);
+    const up = button('up', 'B')!;
+    await act(async () => {
+      up.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      up.click();
+    });
+    reads.playlists = await loadNativePlaylists();
+    render('after-up');
+    expect(reads.playlists[0].songIds).toEqual(['B', 'X', 'A', 'C']);
+    expectOrder(['B', 'A', 'C']);
+
+    await act(async () => button('down', 'B')!.click());
+    reads.playlists = await loadNativePlaylists();
+    render('after-down');
+    expect(reads.playlists[0].songIds).toEqual(['A', 'X', 'B', 'C']);
+    expectOrder(['A', 'B', 'C']);
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toEqual([
+      ['/v1/library/playlists/work', expect.objectContaining({
+        method: 'PUT', body: JSON.stringify({ name: collection.name, description, song_ids: ['B', 'X', 'A', 'C'] }),
+      })],
+      ['/v1/library/playlists/work', expect.objectContaining({
+        method: 'PUT', body: JSON.stringify({ name: collection.name, description, song_ids: ['A', 'X', 'B', 'C'] }),
+      })],
+    ]);
+    expect(play).not.toHaveBeenCalled();
+    expect(select).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('marks the better word match only on request and restores the badge from the library read', async () => {
   const first = { id: 'first', title: 'Same title', tags: [], createdAt: new Date(0), style: '', lyrics: 'Come back home', duration: '0:10', audioUrl: '/v1/library/media/one.wav' } as Song;
   const second = { ...first, id: 'second', audioUrl: '/v1/library/media/two.wav' };
