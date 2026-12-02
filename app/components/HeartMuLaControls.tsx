@@ -115,15 +115,16 @@ export function useAudioInstallDevice(url: string, refreshCatalogue?: () => Prom
 
   function onDeviceSavePhase(phase: ToolDeviceSavePhase, deviceConfirmed?: boolean) {
     const current = verifyingDevices.get(url);
+    const filter = { queryKey: ['catalogue', url], exact: true };
     if (phase === 'start') {
       current?.stopWatching?.();
       verifyingDevices.set(url, {});
       verificationListeners.forEach(notify => notify());
+      void queryClient.cancelQueries(filter);
       return;
     }
     if (!current || (phase === 'failure' && !deviceConfirmed)) return;
 
-    const filter = { queryKey: ['catalogue', url], exact: true };
     void (async () => {
       await queryClient.cancelQueries(filter);
       if (verifyingDevices.get(url) !== current) return;
@@ -209,9 +210,12 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const row = windowRow ? windowRow.model : statusRow;
   const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
   useEffect(() => {
-    if (pending && updates > pending.updates && catalogue.isSuccess && statusRow &&
-      (statusRow.installing || statusRow.ready || statusRow.download?.done || statusRow.download?.error ||
-        pending.cancelled || (managedByWindow && !statusRow.download))) {
+    if (!pending) return;
+    const latest = queryClient.getQueryState<NonNullable<typeof catalogue.data>>(['catalogue', pending.url]);
+    if (latest?.status !== 'success' || latest.dataUpdateCount <= pending.updates) return;
+    const confirmed = latest.data?.models.find(item => item.id === pending.model);
+    if (confirmed && (confirmed.installing || confirmed.ready || confirmed.download?.done || confirmed.download?.error ||
+      pending.cancelled || (managedByWindow && !confirmed.download))) {
       setAttempt(current => current === pending ? null : current);
     }
   }, [catalogue.isSuccess, managedByWindow, pending, setAttempt, statusRow, updates]);

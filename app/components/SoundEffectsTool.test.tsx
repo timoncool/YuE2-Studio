@@ -366,6 +366,55 @@ it('retries a failed device refresh after reopening with a cached selection', as
   expect(button('Retry')).toBeUndefined();
 });
 
+it('rejects verification for a device that is superseded before its catalogue returns', async () => {
+  vi.useFakeTimers();
+  const runtime = { ...model, missing: ['audio.cpp runtime'], missing_bytes: 0 };
+  const saves: Array<{ device: string; finish: (response: Response) => void }> = [];
+  const reads: Array<{ signal: AbortSignal; finish: (response: Response) => void }> = [];
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url === '/v1/tools/devices/effects' && options?.method === 'PUT') {
+      const { device } = JSON.parse(String(options.body));
+      return new Promise<Response>(finish => { saves.push({ device, finish }); });
+    }
+    if (url === installUrl && options?.method === 'POST') return Response.json({ installing: true });
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    if (saves.length === 0) return Response.json(runtime);
+    if (!options?.signal) throw new Error('Expected a catalogue abort signal');
+    const signal = options.signal;
+    return new Promise<Response>(finish => { reads.push({ signal, finish }); });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await renderTool();
+  const flush = async () => { await vi.advanceTimersByTimeAsync(20); };
+  const install = () => button('Install MOSS-SoundEffect v2');
+  await act(flush);
+
+  act(() => button('separationRuntimeCpu').click());
+  await act(async () => {
+    saves[0].finish(Response.json({ tools: { effects: { ...devices.effects, device: 'cpu', build: 'cpu' } } }));
+    await flush();
+  });
+  expect(reads).toHaveLength(1);
+  expect(install().disabled).toBe(true);
+
+  act(() => button('separationRuntimeAuto').click());
+  expect(saves.map(save => save.device)).toEqual(['cpu', 'auto']);
+  expect(reads[0].signal.aborted).toBe(true);
+  await act(async () => { reads[0].finish(Response.json({ ...runtime, ready: true })); await flush(); });
+  expect(install().disabled).toBe(true);
+  act(() => install().click());
+  expect(fetcher.mock.calls.some(([url]) => url === installUrl)).toBe(false);
+
+  await act(async () => { saves[1].finish(Response.json({ tools: devices })); await flush(); });
+  expect(reads).toHaveLength(2);
+  expect(install().disabled).toBe(true);
+  await act(async () => { reads[1].finish(Response.json(runtime)); await flush(); });
+  expect(install().disabled).toBe(false);
+  await act(async () => { install().click(); await flush(); });
+  expect(fetcher.mock.calls.filter(([url]) => url === installUrl)).toHaveLength(1);
+});
+
 it('times out a stalled device save and read-back without unlocking Install', async () => {
   vi.useFakeTimers();
   const runtime = { ...model, missing: ['audio.cpp runtime'], missing_bytes: 0 };

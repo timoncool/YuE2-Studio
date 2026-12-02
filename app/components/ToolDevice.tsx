@@ -99,12 +99,15 @@ export const ToolDevice: React.FC<{
   }, [load]);
 
   const readBackDevice = async () => {
-    updateView({ saving: true });
+    const request = ++latest.current;
+    if (tracked) updateView({ saving: true });
     try {
       // A failed PUT may still change the service's in-memory selection.
       const next = await readDevice('/v1/tools/devices', tool, tracked);
+      if (!tracked && request !== latest.current) return;
       updateView({ state: next, readBackError: null, saving: false });
     } catch (problem) {
+      if (!tracked && request !== latest.current) return;
       updateView({ readBackError: statusFailure('componentStatus', problem), saving: false });
       onSavePhase?.('failure', false);
       return;
