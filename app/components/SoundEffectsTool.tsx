@@ -12,6 +12,7 @@ const strings = {
   ja: { heading: '効果音', description: '音の説明（英語または中国語）', create: '効果音を生成', checking: 'MOSS-SoundEffect を確認しています…', unavailable: 'MOSS-SoundEffect は利用できません。', saved: '効果音はライブラリに保存されます。' },
   ko: { heading: '효과음', description: '소리 설명(영어 또는 중국어)', create: '효과음 생성', checking: 'MOSS-SoundEffect를 확인하는 중…', unavailable: 'MOSS-SoundEffect를 사용할 수 없습니다.', saved: '효과음은 라이브러리에 저장됩니다.' },
   pt: { heading: 'Efeitos sonoros', description: 'Descrição do som (inglês ou chinês)', create: 'Gerar efeito sonoro', checking: 'Verificando MOSS-SoundEffect…', unavailable: 'MOSS-SoundEffect está indisponível.', saved: 'Os efeitos são salvos na biblioteca.' },
+  de: { heading: 'Soundeffekte', description: 'Klangbeschreibung (Englisch oder Chinesisch)', create: 'Soundeffekt erzeugen', checking: 'MOSS-SoundEffect wird geprüft …', unavailable: 'MOSS-SoundEffect ist nicht verfügbar.', saved: 'Soundeffekte werden in der Bibliothek gespeichert.' },
 };
 
 type Status = {

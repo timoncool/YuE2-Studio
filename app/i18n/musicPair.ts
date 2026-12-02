@@ -1,4 +1,22 @@
 export const musicPairStrings = {
+  de: {
+    cancelSong: 'Aktuellen Song abbrechen',
+    idle: 'Bereit',
+    waiting_for_generation: 'Wartet auf den aktuellen Song',
+    checking_files: 'Dateien werden geprüft',
+    needs_install: 'Installation erforderlich',
+    unloading: 'Vorheriges Modell wird entladen',
+    starting_engine: 'Engine wird gestartet',
+    loading_model: 'Modell wird initialisiert',
+    ready: 'Bereit',
+    error: 'Das Paar konnte nicht gewechselt werden',
+    loadOnCreate: 'Bereit zum Erstellen. Gewichte werden bei Bedarf geladen',
+    active: 'Aktives Paar',
+    requested: 'Angefordertes Paar',
+    retry: 'Erneut versuchen',
+    back: 'Zurück zum aktiven Paar',
+    loraKept: 'Im YuE2-Entwurf für YuE2 behaltene LoRAs:',
+  },
   en: {
     cancelSong: "Cancel the active song",
     idle: "Idle",

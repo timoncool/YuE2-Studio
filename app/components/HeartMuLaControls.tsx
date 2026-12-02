@@ -30,6 +30,7 @@ const labels: Record<string, readonly string[]> = {
   ja: ['温度', 'Top-k', 'コーデックの区間長（秒）', 'コーデックのガイダンス'],
   ko: ['온도', 'Top-k', '코덱 구간 길이(초)', '코덱 가이던스'],
   pt: ['Temperatura', 'Top-k', 'Duração do trecho do codec (s)', 'Orientação do codec'],
+  de: ['Temperatur', 'Top-k', 'Codec-Blocklänge (s)', 'Codec-Guidance'],
 };
 
 export function heartMuLaOptions(draft: HeartMuLaDraft): HeartMuLaOptions | undefined {
@@ -81,6 +82,7 @@ const installLabels: Record<string, readonly [string, string, string]> = {
   ja: ['HeartMuLa をインストール', 'HeartMuLa をインストール中…', 'HeartMuLa をインストールできませんでした。'],
   ko: ['HeartMuLa 설치', 'HeartMuLa 설치 중…', 'HeartMuLa를 설치하지 못했습니다.'],
   pt: ['Instalar HeartMuLa', 'Instalando HeartMuLa…', 'Não foi possível instalar HeartMuLa.'],
+  de: ['HeartMuLa installieren', 'HeartMuLa wird installiert …', 'Installation von HeartMuLa fehlgeschlagen.'],
 };
 
 type LegacyManagedModel = 'heartmula' | 'stable_audio' | 'stable-audio-3-medium' | 'heartmula-3b-q8_0'

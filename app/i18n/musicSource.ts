@@ -1,4 +1,12 @@
 export const musicSourceStrings = {
+  de: {
+    updateModel: 'Aktualisieren', transferStages: { verifying: 'Wird geprüft …', downloading: 'Wird heruntergeladen …', activating: 'Wird aktiviert …' },
+    modelFamily: 'Modell', refreshPackages: 'Installierbare Modelle aktualisieren', installModel: 'Installieren', installing: 'Wird installiert …', engine: 'Musik-Engine', local: 'Lokales YuE2', model: 'OpenRouter-Musikmodell', choose: 'Modell wählen',
+    loading: 'OpenRouter-Modelle werden geladen …', empty: 'Keine OpenRouter-Musikmodelle verfügbar.',
+    catalogError: 'OpenRouter-Musikmodelle konnten nicht geladen werden.', refresh: 'Modelle aktualisieren',
+    keyMissing: 'Trag einen OpenRouter-API-Schlüssel ein, um Musik zu generieren.', openCloudSettings: 'Cloud-Einstellungen öffnen',
+    openResources: 'Lokale Modelle installieren',
+  },
   en: {
     updateModel: 'Update', transferStages: { verifying: 'Verifying…', downloading: 'Downloading…', activating: 'Activating…' },
     modelFamily: 'Model', refreshPackages: 'Refresh installable models', installModel: 'Install', installing: 'Installing…', engine: 'Music engine', local: 'Local YuE2', model: 'OpenRouter music model', choose: 'Select a model',
@@ -50,6 +58,7 @@ export const musicSourceStrings = {
 };
 
 export const miDashengDurationStrings = {
+  de: { limit: 'Längengrenze (Sekunden)', hint: 'Das Modell rundet die Grenze auf Audioblöcke und kann früher fertig sein.', requested: 'Angefragte Längengrenze', effective: 'Audiodauer', default: 'Modellstandard' },
   en: { limit: 'Duration limit (seconds)', hint: 'The model rounds the limit to audio blocks and can finish sooner.', requested: 'Requested duration limit', effective: 'Audio duration', default: 'Model default' },
   ru: { limit: 'Предельная длительность, с', hint: 'Модель округляет предел до целого аудиоблока и может завершить генерацию раньше.', requested: 'Запрошенный предел', effective: 'Длительность аудио', default: 'По умолчанию в модели' },
   zh: { limit: '时长上限（秒）', hint: '模型会按音频块取整，也可能提前结束。', requested: '请求的时长上限', effective: '音频时长', default: '模型默认值' },
@@ -59,6 +68,16 @@ export const miDashengDurationStrings = {
 };
 
 export const nativeMusicSourceStrings = {
+  de: {
+    model: 'Lokales Modell', loading: 'Verfügbarkeit des Modells wird geprüft …', error: 'Die Verfügbarkeit des Modells konnte nicht geprüft werden.',
+    engineMissing: 'Diese Engine ist nicht installiert.', empty: 'Keine Profile verfügbar.', unavailable: 'Nicht verfügbar',
+    chooseLegacyProfile: 'Wähle ein Profil, um eine neue Aufnahme zu erstellen. Dieser Song hat diese Modelldateien verwendet.',
+    styleAndLyricsRequired: 'Gib für MiniMax Music3 sowohl Stil als auch Songtext ein.',
+    experimental: 'Experimentell', manualWeights: 'Fehlende Gewichte von Hand herunterladen', modelDirectory: 'Leg die Dateien im Datenordner des Studios ab unter', weightFiles: 'Gewichtsdateien', modelLicense: 'Modelllizenz',
+    h3PromptRequired: 'Gib für MiniMax-H3 einen Prompt für Instrumentalmusik ein.',
+    settings: 'Generierungseinstellungen', default: 'Engine-Standard', duration: 'Dauer (Sekunden)', steps: 'Schritte',
+    seed: 'Seed', lmSeed: 'Seed des Sprachmodells', scoreKept: 'Der Entwurf behält deine ABC-Partitur. Dieses Modell verwendet sie nicht.',
+  },
   en: {
     model: 'Local model', loading: 'Checking model availability…', error: 'Could not check model availability.',
     engineMissing: 'This engine is not installed.', empty: 'No profiles are available.', unavailable: 'Unavailable',

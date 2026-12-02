@@ -16,6 +16,10 @@ export function miDashengPromptReady(prompt: MiDashengPrompt): boolean {
 }
 
 const labels = {
+  de: {
+    caption: 'Szenenbeschreibung', music: 'Musik', speech_text: 'Gesprochene Worte', speech_style: 'Stimme und Vortrag',
+    effects: 'Soundeffekte', environment: 'Atmosphäre', speechOmitted: 'Lass die gesprochenen Worte leer, um Sprache wegzulassen.',
+  },
   en: {
     caption: 'Scene summary', music: 'Music', speech_text: 'Spoken words', speech_style: 'Voice and delivery',
     effects: 'Sound effects', environment: 'Ambience', speechOmitted: 'Leave spoken words empty to omit speech.',

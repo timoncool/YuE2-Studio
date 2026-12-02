@@ -41,6 +41,7 @@ const labels = {
   ja: ['ネガティブプロンプト', 'サンプラー', 'APG スケール', '追加の長さ（秒）', '既定値', '音楽のプロンプトを入力してください。'],
   ko: ['네거티브 프롬프트', '샘플러', 'APG 스케일', '추가 길이(초)', '기본값', '음악 프롬프트를 입력하세요.'],
   pt: ['Prompt negativo', 'Amostrador', 'Escala APG', 'Duração adicional (s)', 'Padrão', 'Digite um prompt musical.'],
+  de: ['Negativ-Prompt', 'Sampler', 'APG-Skala', 'Längenpuffer (s)', 'Standard', 'Gib einen Musik-Prompt ein.'],
 } as const;
 
 function text(language: string) {

@@ -9,6 +9,7 @@ const strings = {
   ja: { original: '原曲', choose: 'ライブラリから選択', install: 'リサンプラーをインストール', installing: 'リサンプラーをインストール中…', error: 'MuLaCover のリサンプラーをインストールできませんでした。', license: '重みと出力の非商用利用条件' },
   ko: { original: '원곡', choose: '라이브러리에서 선택', install: '리샘플러 설치', installing: '리샘플러 설치 중…', error: 'MuLaCover 리샘플러를 설치하지 못했습니다.', license: '가중치와 출력의 비상업적 사용 조건' },
   pt: { original: 'Canção original', choose: 'Escolha na biblioteca', install: 'Instalar reamostrador', installing: 'Instalando reamostrador…', error: 'Não foi possível instalar o reamostrador do MuLaCover.', license: 'Termos de uso não comercial dos pesos e das saídas' },
+  de: { original: 'Originalsong', choose: 'Aus der Bibliothek wählen', install: 'Resampler installieren', installing: 'Resampler wird installiert …', error: 'Der MuLaCover-Resampler konnte nicht installiert werden.', license: 'Nicht-kommerzielle Bedingungen für Gewichte und Ergebnisse' },
 };
 
 type Props = {

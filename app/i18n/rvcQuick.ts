@@ -1,4 +1,5 @@
 export const rvcQuickStrings = {
+  de: { quick: 'Letzte RVC-Stimme anwenden', after: 'Nach der Generierung eine RVC-Aufnahme erstellen', jobs: 'RVC-Aufnahmen', queued: 'In der Warteschlange', separating: 'Gesang wird getrennt', converting: 'Gesang wird umgewandelt', completed: 'Neue Aufnahme gespeichert', cancelled: 'Abgebrochen', failed: 'RVC konnte nicht fertig werden' },
   en: { quick: 'Apply last RVC voice', after: 'Make an RVC take after generation', jobs: 'RVC takes', queued: 'Queued', separating: 'Separating vocals', converting: 'Converting vocals', completed: 'New take saved', cancelled: 'Cancelled', failed: 'RVC could not finish' },
   ru: { quick: 'Применить последний голос RVC', after: 'Создать дубль RVC после генерации', jobs: 'Дубли RVC', queued: 'В очереди', separating: 'Отделяем вокал', converting: 'Заменяем голос', completed: 'Новый дубль сохранён', cancelled: 'Отменено', failed: 'Не удалось создать дубль RVC' },
   zh: { quick: '应用上次使用的 RVC 音色', after: '生成后制作 RVC 版本', jobs: 'RVC 版本', queued: '等待中', separating: '正在分离人声', converting: '正在转换人声', completed: '新版本已保存', cancelled: '已取消', failed: '无法完成 RVC 转换' },

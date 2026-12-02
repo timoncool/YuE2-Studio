@@ -13,6 +13,7 @@ const strings = {
   ja: { heading: '動画の効果音', source: '元の動画', prompt: '音の説明（任意）', limit: '動画の先頭からの秒数', create: '音声を生成', error: '動画をインポートできませんでした。', ffmpeg: 'Studio が動くコンピューターで FFmpeg をインストールし、PATH に追加してください。' },
   ko: { heading: '동영상 효과음', source: '원본 동영상', prompt: '소리 설명(선택)', limit: '동영상 시작부터의 초', create: '소리 생성', error: '동영상을 가져오지 못했습니다.', ffmpeg: 'Studio 컴퓨터에 FFmpeg를 설치하고 PATH에 추가하세요.' },
   pt: { heading: 'Som para vídeo', source: 'Vídeo original', prompt: 'Descrição do som (opcional)', limit: 'Segundos desde o início do vídeo', create: 'Gerar som', error: 'Não foi possível importar o vídeo.', ffmpeg: 'Instale o FFmpeg e adicione-o ao PATH do computador do Studio.' },
+  de: { heading: 'Ton zum Video', source: 'Originalvideo', prompt: 'Klangbeschreibung (optional)', limit: 'Sekunden ab Beginn des Videos', create: 'Ton erzeugen', error: 'Das Video konnte nicht importiert werden.', ffmpeg: 'Installiere FFmpeg und mach es im PATH des Studio-Computers verfügbar.' },
 };
 
 type Model = {

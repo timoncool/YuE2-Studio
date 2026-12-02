@@ -6,6 +6,7 @@ const labels = {
   en: ['Analyze backing harmony', 'Use key {key}', 'Suggested chords', 'Repeated sections', 'Uncertain time ranges are omitted. Review the results against the recording.'],
   ru: ['Разобрать гармонию аккомпанемента', 'Использовать тональность {key}', 'Предполагаемые аккорды', 'Повторяющиеся секции', 'Неуверенные интервалы пропущены. Сверьте результат с записью.'],
   pt: ['Analisar a harmonia do acompanhamento', 'Usar a tonalidade {key}', 'Acordes sugeridos', 'Secções repetidas', 'Os intervalos incertos foram omitidos. Confirme o resultado com a gravação.'],
+  de: ['Harmonie der Begleitung analysieren', 'Tonart {key} verwenden', 'Vorgeschlagene Akkorde', 'Wiederholte Abschnitte', 'Unsichere Zeitbereiche werden ausgelassen. Prüf das Ergebnis gegen die Aufnahme.'],
   zh: ['分析伴奏和声', '使用调性 {key}', '建议和弦', '重复段落', '已省略不确定的时间段。请对照录音确认结果。'],
   ja: ['伴奏の和声を分析', '調 {key} を使う', '推定コード', '繰り返し区間', '不確かな区間は省略しています。録音と照らし合わせて確認してください。'],
   ko: ['반주 화성 분석', '{key} 조성 사용', '추천 코드', '반복 구간', '불확실한 구간은 생략했습니다. 녹음과 결과를 비교하세요.'],

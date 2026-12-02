@@ -12,6 +12,7 @@ export const vevo2SingingStrings = {
   ja: { voice: '声の参照音源', melody: 'メロディーの参照音源（任意）', choose: 'ライブラリから選択', none: 'メロディーの参照なし', empty: '声の録音をライブラリにインポートしてください。', required: '歌うテキストを入力して声の参照音源を選択してください。' },
   ko: { voice: '음성 참조', melody: '멜로디 참조(선택)', choose: '라이브러리에서 선택', none: '멜로디 참조 없음', empty: '음성 녹음을 라이브러리로 가져오세요.', required: '노래할 텍스트를 입력하고 음성 참조를 선택하세요.' },
   pt: { voice: 'Referência de voz', melody: 'Referência de melodia (opcional)', choose: 'Escolha na biblioteca', none: 'Sem referência de melodia', empty: 'Importe uma gravação de voz para a biblioteca.', required: 'Digite o texto para cantar e selecione uma referência de voz.' },
+  de: { voice: 'Stimmreferenz', melody: 'Melodiereferenz (optional)', choose: 'Aus der Bibliothek wählen', none: 'Keine Melodiereferenz', empty: 'Importiere eine Gesangsaufnahme in die Bibliothek.', required: 'Gib einen zu singenden Text ein und wähle eine Stimmreferenz.' },
 };
 
 const modelStrings = {
@@ -21,6 +22,7 @@ const modelStrings = {
   ja: { folder: '既存の Vevo2 重みがあるフォルダー', set: 'このフォルダーを使う', reset: 'Studio のフォルダーを使う', defaultFolder: 'Studio データフォルダーからの既定の相対パス', terms: '元のモデルの利用条件', failure: 'Vevo2 フォルダーを保存できませんでした。' },
   ko: { folder: '기존 Vevo2 가중치가 있는 폴더', set: '이 폴더 사용', reset: 'Studio 폴더 사용', defaultFolder: 'Studio 데이터 폴더 기준 기본 경로', terms: '원본 모델 이용 조건', failure: 'Vevo2 폴더를 저장하지 못했습니다.' },
   pt: { folder: 'Pasta com seus pesos do Vevo2', set: 'Usar esta pasta', reset: 'Usar a pasta do Studio', defaultFolder: 'Caminho padrão relativo à pasta de dados do Studio', terms: 'Termos do modelo original', failure: 'Não foi possível salvar a pasta do Vevo2.' },
+  de: { folder: 'Ordner mit deinen Vevo2-Gewichten', set: 'Diesen Ordner verwenden', reset: 'Studio-Ordner verwenden', defaultFolder: 'Standard relativ zum Datenordner des Studios', terms: 'Bedingungen des Originalmodells', failure: 'Der Vevo2-Ordner konnte nicht gespeichert werden.' },
 };
 
 export function Vevo2ModelDirectory({ directory, defaultDirectory, licenseUrl, controlClassName, onChanged }: {

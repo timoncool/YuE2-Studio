@@ -8,6 +8,7 @@ export const sa3TrainingText: Record<string, [string, string, string, string, st
   ja: ['学習エンジン', 'スタイルを記述したインスト曲が必要です。', 'NVIDIA CUDA 対応 GPU が必要です。', 'HOT-Step CUDA 学習エンジンを利用できません。', '学習パックをインストール', '学習パックをインストール中…', '区間の長さ（秒）'],
   ko: ['학습 엔진', '스타일 설명이 있는 연주곡이 필요합니다.', 'NVIDIA CUDA 그래픽 카드가 필요합니다.', 'HOT-Step CUDA 학습 엔진을 사용할 수 없습니다.', '학습 팩 설치', '학습 팩 설치 중…', '구간 길이(초)'],
   pt: ['Motor de treinamento', 'São necessárias faixas instrumentais com descrição de estilo.', 'É necessária uma GPU NVIDIA com CUDA.', 'O treinador HOT-Step CUDA está indisponível.', 'Instalar pacote de treinamento', 'Instalando pacote de treinamento…', 'Duração do trecho (s)'],
+  de: ['Trainings-Engine', 'Instrumentale Songs mit Stilbeschreibung sind erforderlich.', 'Eine NVIDIA-CUDA-Karte ist erforderlich.', 'Der HOT-Step-CUDA-Trainer ist nicht verfügbar.', 'Trainingspaket installieren', 'Trainingspaket wird installiert …', 'Ausschnittlänge (s)'],
 };
 
 const heartSamples: Record<string, string> = {
@@ -17,6 +18,7 @@ const heartSamples: Record<string, string> = {
   ja: '各曲のスタイルを記述し、歌入りの曲には歌詞を追加してください。',
   ko: '모든 곡의 스타일을 설명하고 보컬 곡에는 가사를 추가하세요.',
   pt: 'Descreva o estilo de cada faixa e adicione letras às faixas vocais.',
+  de: 'Beschreib den Stil jedes Tracks und füg Gesangstracks einen Songtext hinzu.',
 };
 
 const fields = [

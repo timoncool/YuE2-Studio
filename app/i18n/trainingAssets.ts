@@ -16,6 +16,18 @@ const assets = {
 type AssetTitle = typeof assets[keyof typeof assets];
 
 const labels: Record<Language, Record<AssetTitle, string>> = {
+  de: {
+    trainer: 'Trainer',
+    captioner: 'Musikbeschreiber',
+    base: 'YuE2-Basis fürs Training (INT8 ConvRot)',
+    vae: 'YuE2-VAE mit Encoder',
+    tokenizer: 'Semantischer Tokenizer',
+    score: 'SheetSage2-Partiturtranskription',
+    aligner: 'MMS-Forced-Aligner (Songtext-Timing)',
+    moss: 'MOSS-Music-Audio-Encoder (F16)',
+    tempo: 'Beat This! (Tempo)',
+    separator: 'HT-Demucs, 6 Stems',
+  },
   en: {
     trainer: 'Trainer',
     captioner: 'Captioner',

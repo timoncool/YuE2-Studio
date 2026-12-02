@@ -369,8 +369,8 @@ mod tests {
         for error in one_of_each() {
             let Some(code) = error.code() else { continue };
             let found = dictionary.matches(&format!("\n  {code}:")).count();
-            if found != 6 {
-                missing.push(format!("{code}: {found} of 6"));
+            if found != 7 {
+                missing.push(format!("{code}: {found} of 7"));
             }
             for key in error.params().keys() {
                 let named = dictionary.matches(&format!("{{{key}}}")).count();

@@ -1,4 +1,22 @@
 export const signedUpdateStrings = {
+  de: {
+    notice: 'Updates für signierte Komponenten sind verfügbar.',
+    openUpdates: 'Updates ansehen',
+    title: 'Updates für signierte Komponenten',
+    mode: 'Update-Richtlinie',
+    manual: 'Manuell prüfen',
+    notify: 'Über Updates benachrichtigen',
+    auto: 'Updates automatisch installieren',
+    refresh: 'Nach Updates suchen',
+    empty: 'Die installierten Pakete sind aktuell.',
+    engine: 'Engine',
+    model: 'Modell',
+    update: 'Aktualisieren',
+    installed: 'Installiertes Paket',
+    choose: 'Paket wählen',
+    rollback: 'Vorherige Version wiederherstellen',
+    paused: 'Automatische Updates für dieses Paket pausiert',
+  },
   en: {
     notice: 'Signed component updates are available.',
     openUpdates: 'View updates',

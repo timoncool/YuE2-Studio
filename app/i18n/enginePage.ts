@@ -9,6 +9,7 @@ export const runtimeSourceStrings: Record<Language, readonly [string, string]> =
   ja: ['管理パッケージ', '選択したローカル実行ファイル'],
   ko: ['관리 패키지', '선택한 로컬 실행 파일'],
   pt: ['Pacote gerido', 'Executável local selecionado'],
+  de: ['Verwaltetes Paket', 'Gewählte lokale Programmdatei'],
 };
 
 export const showUnsupportedEngines: Record<Language, string> = {
@@ -18,6 +19,7 @@ export const showUnsupportedEngines: Record<Language, string> = {
   ja: '非対応のエンジンを表示',
   ko: '지원되지 않는 엔진 표시',
   pt: 'Mostrar motores incompatíveis',
+  de: 'Nicht unterstützte Engines anzeigen',
 };
 
 export const enginePageStrings: Record<Language, readonly [string, string, string, string, string, string, string, string]> = {
@@ -27,4 +29,5 @@ export const enginePageStrings: Record<Language, readonly [string, string, strin
   ja: ['エンジンと更新', '稼働中', 'インストール済み', '未インストール', '確認中…', '状態を確認できません', 'モデルを管理', 'エンジン設定'],
   ko: ['엔진 및 업데이트', '활성', '설치됨', '미설치', '확인 중…', '상태를 확인할 수 없음', '모델 관리', '엔진 설정'],
   pt: ['Motores e atualizações', 'Ativo', 'Instalado', 'Não instalado', 'A verificar…', 'Estado indisponível', 'Gerir modelos', 'Definições do motor'],
+  de: ['Engines und Updates', 'Aktiv', 'Installiert', 'Nicht installiert', 'Wird geprüft …', 'Status nicht verfügbar', 'Modelle verwalten', 'Engine-Einstellungen'],
 };

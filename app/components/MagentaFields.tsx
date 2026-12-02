@@ -20,6 +20,7 @@ const labels = {
   ja: ['スタイル参照音源', 'テキストでスタイルを指定', '参照音源を利用できません', '選んだ曲のスタイルを使います。'],
   ko: ['스타일 참조 오디오', '텍스트 스타일 사용', '참조 오디오를 사용할 수 없음', '선택한 곡의 스타일을 사용합니다.'],
   pt: ['Referência de estilo', 'Usar descrição de estilo', 'Referência indisponível', 'Usar o estilo da faixa selecionada.'],
+  de: ['Stilreferenz', 'Textstil verwenden', 'Referenz nicht verfügbar', 'Den gewählten Track als musikalischen Stil verwenden.'],
 };
 
 export function MagentaFields({ value, onChange, tracks, controlClassName }: {

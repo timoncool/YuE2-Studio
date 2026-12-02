@@ -864,6 +864,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const backingLabel = {
     en: 'Sing over a library backing track', ru: 'Спеть поверх аккомпанемента из библиотеки',
     pt: 'Cantar sobre um acompanhamento da biblioteca', zh: '在曲库伴奏上演唱',
+    de: 'Über eine Begleitspur aus der Bibliothek singen',
     ja: 'ライブラリの伴奏に歌を重ねる', ko: '라이브러리 반주에 노래 얹기',
   }[language];
   const [bedBpm, setBedBpm] = useState('100');

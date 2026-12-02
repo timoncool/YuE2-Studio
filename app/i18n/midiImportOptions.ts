@@ -1,6 +1,7 @@
 import { ptMidiImportOptions } from './ptExtra';
 
 export const midiImportOptions = {
+  de: { grid: 'Zeitraster', auto: 'Automatisch', voice: 'Stimme: zusätzliche Oktaven', instrument: 'Instrument: zusätzliche Oktaven', hint: 'Jede Partiturlinie behält bei überlappenden Noten den obersten Ton. Die Oktaven werden nach der automatischen Lagenanpassung angewendet.', keep: 'Bearbeitete Partitur für neuen Text behalten', keepHint: 'Diese Melodie darf auch nach einer Änderung von Stil oder Songtext gesungen werden.' },
   en: { grid: 'Timing grid', auto: 'Automatic', voice: 'Voice: additional octaves', instrument: 'Instrument: additional octaves', hint: 'Each score line keeps the top note of overlapping notes. Octaves are applied after automatic range fitting.', keep: 'Keep the edited score for new words', keepHint: 'Allow this tune to be sung after the style or lyrics change.' },
   ru: { grid: 'Сетка времени', auto: 'Автоматически', voice: 'Голос: дополнительные октавы', instrument: 'Инструмент: дополнительные октавы', hint: 'Каждая линия партитуры сохраняет верхнюю ноту наложенных нот. Октавы добавляются после автоматической подгонки диапазона.', keep: 'Сохранить изменённую партитуру для новых слов', keepHint: 'Разрешить петь эту мелодию после изменения стиля или текста.' },
   zh: { grid: '时间网格', auto: '自动', voice: '人声：额外八度', instrument: '乐器：额外八度', hint: '每条乐谱线保留重叠音符中最高的音。额外八度在自动音域调整后应用。', keep: '将编辑的乐谱用于新歌词', keepHint: '允许在更改风格或歌词后继续演唱这段旋律。' },

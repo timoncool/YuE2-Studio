@@ -14,6 +14,7 @@ const strings = {
   zh: ['声音样本（1–25 秒）', '先将歌曲分离为人声和伴奏。', '获取 Seed-VC 模型', '将下载的文件放到此处', '在分离设置中安装 audio.cpp。', '使用 Seed-VC 转换', '正在转换人声…', '试听新版本', '检查可用性'],
   ja: ['音声サンプル（1～25 秒）', '先に曲をボーカルと伴奏に分離してください。', 'Seed-VC モデルを取得', 'ダウンロードしたファイルをここに置いてください', '分離設定で audio.cpp をインストールしてください。', 'Seed-VC で変換', 'ボーカルを変換中…', '新しいテイクを試聴', '利用可否を確認'],
   pt: ['Amostra de voz (1–25 segundos)', 'Separe primeiro a voz do acompanhamento.', 'Obter o modelo Seed-VC', 'Coloque aqui o ficheiro descarregado', 'Instale o audio.cpp nas definições de separação.', 'Converter com Seed-VC', 'A converter a voz…', 'Ouvir a nova versão', 'Verificar disponibilidade'],
+  de: ['Stimmprobe (1–25 Sekunden)', 'Trenne den Song zuerst in Gesang und Begleitung.', 'Seed-VC-Modell holen', 'Leg die heruntergeladene Datei hier ab', 'Installiere audio.cpp in den Trennungseinstellungen.', 'Mit Seed-VC umwandeln', 'Gesang wird umgewandelt …', 'Neue Aufnahme anhören', 'Verfügbarkeit prüfen'],
 };
 
 interface Setup {

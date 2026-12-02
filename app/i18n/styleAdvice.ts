@@ -2,6 +2,15 @@ import type { StyleRule } from '../services/songWriting';
 import type { Language } from './translations';
 
 export const styleAdvice: Record<Language, Record<StyleRule | 'title', string>> = {
+  de: {
+    title: 'Tipps zum Stil', language: 'Beginne mit der Sprache des Gesangs oder „instrumental“.',
+    tempo: 'Für ein bestimmtes Tempo ende mit einem Tag wie „120 BPM“.', length: 'Versuch 12–50 Wörter für einen vollständigen Stil.',
+    numbers: 'Beschreib den Klang von Maßen oder Zahlen in musikalischen Begriffen.', negative: 'Nenn den Klang, den du willst, etwa „solo piano“.',
+    instruction: 'Mach aus Anweisungen kurze musikalische Beschreibungen.', artist: 'Beschreib den Klang oder Vortrag des Künstlers.',
+    genres: 'Wähle ein Hauptgenre, damit das Arrangement eine klare Richtung hat.', quality: 'Nenn das Instrument oder die Textur, die diesen Klang erzeugt.',
+    instruments: 'Wähle vier bis sechs Instrumente, die im Vordergrund stehen.', voice: 'Beschreib Lage, Klangfarbe oder Vortrag der Stimme.',
+    lyrics: 'Verschieb Textzeilen und Abschnittsmarken in den Songtext.',
+  },
   en: {
     title: 'Style suggestions', language: 'Start with the language of the vocals, or “instrumental”.',
     tempo: 'For a specific tempo, end with a tag such as “120 BPM”.', length: 'Try 12–50 words for a complete style.',

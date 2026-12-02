@@ -4,6 +4,7 @@ import { ja } from './ja';
 import { ko } from './ko';
 import { ru } from './ru';
 import { pt } from './pt';
+import { de } from './de';
 import { yue2 } from './yue2';
 import { adapterStrings } from './adapters';
 import { processingStrings } from './processing';
@@ -17,7 +18,7 @@ import { exportStrings } from './exportDialog';
 import { stemMixerStrings } from './stemMixer';
 import { modelStorageStrings } from './modelStorage';
 
-export type Language = 'en' | 'zh' | 'ja' | 'ko' | 'ru' | 'pt';
+export type Language = 'en' | 'zh' | 'ja' | 'ko' | 'ru' | 'pt' | 'de';
 
 /** Each window language by its own name, the same in every language, so a reader finds theirs in any window. */
 export const LANGUAGE_NAMES: Record<Language, string> = {
@@ -27,6 +28,7 @@ export const LANGUAGE_NAMES: Record<Language, string> = {
   ja: '日本語',
   ko: '한국어',
   pt: 'Português',
+  de: 'Deutsch',
 };
 
 const enAll = { ...en, ...yue2.en, ...adapterStrings.en, ...processingStrings.en, ...trainingStrings.en, ...hubStrings.en, ...scoreStrings.en, ...midiEditorStrings.en, ...noticeStrings.en, ...shellStrings.en, ...exportStrings.en, ...stemMixerStrings.en, ...modelStorageStrings.en };
@@ -41,4 +43,6 @@ export const translations: Record<Language, Partial<Record<TranslationKey, strin
   ru: { ...ru, ...yue2.ru, ...adapterStrings.ru, ...processingStrings.ru, ...trainingStrings.ru, ...hubStrings.ru, ...scoreStrings.ru, ...midiEditorStrings.ru, ...noticeStrings.ru, ...shellStrings.ru, ...exportStrings.ru, ...stemMixerStrings.ru, ...modelStorageStrings.ru },
   // one file for the whole language: what it lacks is read in English, never as a bare key
   pt: { ...enAll, ...pt, ...exportStrings.pt, ...stemMixerStrings.pt, ...modelStorageStrings.pt },
+  // German: one file like Portuguese; what it lacks is read in English
+  de: { ...enAll, ...de },
 };
