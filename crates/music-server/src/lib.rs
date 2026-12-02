@@ -951,7 +951,7 @@ struct ReplayMusicJobRequest {
     client_ref: Option<String>,
 }
 
-#[derive(Debug, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct PersistedStudioSettings {
     #[serde(default)]
     engine_options: EngineOptions,
@@ -1882,8 +1882,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         state.training.on_run_ended(Box::new(move |ended, stopped| count_work_ended(&hub, "training", ended.as_ref().map(|_| ()).map_err(String::as_str), stopped)));
     }
     if network_keyed {
-        if let Err(error) = persist_studio_settings(&state).await {
-            eprintln!("[ERROR] the key made for access from the network was not saved and changes at the next start: {error:#}");
+        if let Err((_, Json(error))) = persist_studio_settings(&state, |_| Ok(())).await {
+            eprintln!("[ERROR] the key made for access from the network was not saved and changes at the next start: {}", error.error);
         }
     }
     state.lyrics_sync.set_cuda_libraries(vec![state.engine_runtime.library_dir(), engine_bundle_root()]);
@@ -3454,21 +3454,16 @@ async fn write_tool_device(
         return Err(api_error(StatusCode::NOT_FOUND, format!("unknown tool {tool}")));
     }
     tool_device::build(&tool, request.device).map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-    let previous = if tool == "stems" {
-        tool_device::Previous::Runtime(std::mem::replace(&mut state.separation_config.write().await.runtime, request.device.runtime()))
-    } else if tool == "recognise" {
-        tool_device::Previous::Runtime(std::mem::replace(&mut state.lyrics_sync_config.write().await.runtime, request.device.runtime()))
-    } else {
-        tool_device::Previous::Own(state.tool_devices.write().await.insert(tool.clone(), request.device))
-    };
-    if let Err(error) = persist_studio_settings(&state).await {
-        match previous {
-            tool_device::Previous::Runtime(runtime) if tool == "stems" => state.separation_config.write().await.runtime = runtime,
-            tool_device::Previous::Runtime(runtime) => state.lyrics_sync_config.write().await.runtime = runtime,
-            tool_device::Previous::Own(device) => tool_device::put_back(&mut *state.tool_devices.write().await, &tool, device),
+    persist_studio_settings(&state, |settings| {
+        match tool.as_str() {
+            "stems" => settings.separation.as_mut().expect("live settings include separation").runtime = request.device.runtime(),
+            "recognise" => settings.lyrics_sync.runtime = request.device.runtime(),
+            _ => {
+                settings.tool_devices.as_mut().expect("live settings include tool devices").insert(tool, request.device);
+            }
         }
-        return Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()));
-    }
+        Ok(())
+    }).await?;
     Ok(read_tool_devices(State(state)).await)
 }
 
@@ -3656,17 +3651,17 @@ async fn assistant_runtime_remove(
     } else {
         vec![request.asset_id.clone()]
     };
+    ensure_settings_file_not_corrupt(&state)?;
     for id in &ids {
         state
             .assistant_runtime
             .remove(id)
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     }
-    {
-        let mut assistant = state.assistant.write().await;
-        assistant.managed_model = None;
-    }
-    let _ = persist_studio_settings(&state).await;
+    persist_studio_settings(&state, |settings| {
+        settings.assistant.managed_model = None;
+        Ok(())
+    }).await?;
     Ok(Json(state.assistant_runtime.status().await))
 }
 
@@ -3788,10 +3783,10 @@ async fn write_separation_settings(
     let stems: Vec<String> = config.stems.iter().filter(|stem| offered.contains(&stem.as_str())).cloned().collect();
     let stems = if stems.is_empty() { offered.iter().map(|stem| (*stem).to_string()).collect() } else { stems };
     let stored = separation::SeparationConfig { runtime: config.runtime, stems, engine: config.engine };
-    *state.separation_config.write().await = stored.clone();
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    persist_studio_settings(&state, |settings| {
+        settings.separation = Some(stored.clone());
+        Ok(())
+    }).await?;
     Ok(Json(stored))
 }
 
@@ -6516,22 +6511,22 @@ async fn write_cover_templates(
     Json(request): Json<CoverTemplatesRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let templates = if request.templates.is_empty() { cover_prompt::default_templates() } else { request.templates };
-    *state.cover_templates.write().await = templates.clone();
     // A default that names a template nobody kept is worse than none.
     let default_id = request
         .default_id
         .filter(|id| !id.trim().is_empty() && templates.iter().any(|entry| entry.id == *id));
-    *state.cover_template_default.write().await = default_id.clone();
-    if let Some(auto) = request.auto {
-        *state.cover_auto.write().await = auto;
-    }
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let auto = persist_studio_settings(&state, |settings| {
+        settings.cover_templates = Some(templates.clone());
+        settings.cover_template_default = default_id.clone();
+        if let Some(auto) = request.auto {
+            settings.cover_auto = Some(auto);
+        }
+        Ok(settings.cover_auto.expect("live settings include cover auto"))
+    }).await?;
     Ok(Json(serde_json::json!({
         "templates": templates,
         "default_id": default_id,
-        "auto": *state.cover_auto.read().await,
+        "auto": auto,
     })))
 }
 
@@ -6547,10 +6542,9 @@ async fn read_file_tags(State(state): State<AppState>) -> Json<Value> {
 
 /// Turns the note, style and settings in the tracks' files on or off; every stored track is tagged again.
 async fn write_file_tags(State(state): State<AppState>, Json(request): Json<FileTagsRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let changed = std::mem::replace(&mut *state.file_tags_settings.write().await, request.settings) != request.settings;
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    let changed = persist_studio_settings(&state, |settings| {
+        Ok(settings.file_tags_settings.replace(request.settings) != Some(request.settings))
+    }).await?;
     if changed {
         let state = state.clone();
         tokio::spawn(async move {
@@ -6759,8 +6753,8 @@ async fn write_cover_look(
     if let Some(pattern) = request.pattern.as_deref().filter(|pattern| !cover_art::PATTERNS.contains(pattern)) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("there is no cover pattern '{pattern}'")));
     }
-    {
-        let mut look = state.cover_look.write().await;
+    persist_studio_settings(&state, |settings| {
+        let look = settings.cover_look.as_mut().expect("live settings include cover look");
         if let Some(photo) = request.photo {
             look.photo = photo;
         }
@@ -6773,10 +6767,8 @@ async fn write_cover_look(
         if let Some(keep) = request.keep {
             look.keep = keep;
         }
-    }
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        Ok(())
+    }).await?;
     // the placeholders drawn for the old look are never shown again
     let drawn = state.library.media_dir().join("cover-placeholders");
     match tokio::fs::remove_dir_all(&drawn).await {
@@ -7512,10 +7504,10 @@ async fn update_proxy(
     Json(settings): Json<net::ProxySettings>,
 ) -> Result<Json<net::ProxySettings>, (StatusCode, Json<ApiError>)> {
     let settings = settings.validated().map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-    net::set(settings.clone());
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the proxy is in use but was not saved: {error:#}")))?;
+    persist_studio_settings(&state, |stored| {
+        stored.proxy = Some(settings.clone());
+        Ok(())
+    }).await?;
     Ok(Json(settings))
 }
 
@@ -7561,13 +7553,24 @@ async fn configuration(State(state): State<AppState>) -> Json<StudioConfiguratio
 async fn update_configuration(
     State(state): State<AppState>,
     Json(update): Json<StudioConfiguration>,
-) -> Json<StudioConfiguration> {
+) -> SettingsResult<Json<StudioConfiguration>> {
+    let configuration = persist_studio_settings(&state, |settings| {
+        Ok(apply_provider_settings(settings, update, &state.lyrics_sync))
+    }).await?;
+    Ok(Json(configuration))
+}
+
+fn apply_provider_settings(
+    settings: &mut PersistedStudioSettings,
+    update: StudioConfiguration,
+    lyrics_sync: &lyrics_sync::LyricsSync,
+) -> StudioConfiguration {
     // A page that changes one capability sends one selection. Storing the
     // request verbatim then erased every other choice - which is how a studio
     // with a downloaded engine started answering "the local music engine is not
     // configured" after the assistant was pointed at a local model.
     let mut changed = Vec::new();
-    let mut stored = state.configuration.write().await;
+    let stored = &mut settings.configuration;
     for selection in update.selections {
         match stored.selections.iter_mut().find(|existing| existing.capability == selection.capability) {
             Some(existing) => {
@@ -7590,20 +7593,20 @@ async fn update_configuration(
     for selection in stored.selections.iter().filter(|selection| changed.contains(&selection.capability)) {
         match selection.capability {
             Capability::SpeechToText => {
-                let mut sync = state.lyrics_sync_config.write().await;
-                let installed_parakeet = state.lyrics_sync.installed_parakeet(sync.runtime);
+                let sync = &mut settings.lyrics_sync;
+                let installed_parakeet = lyrics_sync.installed_parakeet(sync.runtime);
                 sync.provider = match selection.mode {
                     ExecutionMode::OpenRouter => lyrics_sync::AsrProvider::OpenRouter,
                     ExecutionMode::Local => match selection.local_engine.as_deref() {
                         Some("whisper") => lyrics_sync::AsrProvider::Whisper,
                         Some("parakeet") => lyrics_sync::AsrProvider::Parakeet,
                         _ if installed_parakeet.is_some() => lyrics_sync::AsrProvider::Parakeet,
-                        _ if state.lyrics_sync.crisper_model_ready() => lyrics_sync::AsrProvider::Whisper,
+                        _ if lyrics_sync.crisper_model_ready() => lyrics_sync::AsrProvider::Whisper,
                         _ => sync.provider,
                     },
                 };
                 // picked because some Parakeet is there: the one named must be that one
-                if sync.provider == lyrics_sync::AsrProvider::Parakeet && selection.local_engine.is_none() && !state.lyrics_sync.parakeet_ready(sync.runtime, sync.whisper_model.as_deref()) {
+                if sync.provider == lyrics_sync::AsrProvider::Parakeet && selection.local_engine.is_none() && !lyrics_sync.parakeet_ready(sync.runtime, sync.whisper_model.as_deref()) {
                     sync.whisper_model = installed_parakeet.map(String::from);
                 }
                 if selection.mode == ExecutionMode::OpenRouter {
@@ -7611,7 +7614,7 @@ async fn update_configuration(
                 }
             }
             Capability::PromptEnhancement => {
-                let mut assistant = state.assistant.write().await;
+                let assistant = &mut settings.assistant;
                 match selection.mode {
                     ExecutionMode::OpenRouter => {
                         assistant.provider = AssistantProvider::OpenRouter;
@@ -7635,10 +7638,7 @@ async fn update_configuration(
         }
     }
 
-    let configuration = stored.clone();
-    drop(stored);
-    let _ = persist_studio_settings(&state).await;
-    Json(configuration)
+    stored.clone()
 }
 
 async fn engine_options(State(state): State<AppState>) -> Json<Value> {
@@ -7788,8 +7788,9 @@ async fn update_engine_options(
             *identity = VulkanIdentity::parse(identity).expect("Vulkan identity was validated").canonical();
         }
     }
-    let (changed, _) = write_studio_settings(&state, None, Some(&mut request), None, None).await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the settings could not be saved: {error}")))?;
+    let (request, changed) = write_studio_settings(&state, Some(request), |settings| {
+        Ok((settings.engine_options.clone(), true))
+    }).await?;
 
     let restarted = changed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
     Ok(Json(serde_json::json!({
@@ -7803,11 +7804,10 @@ async fn update_engine_options(
 /// model's full context again; the engine is restarted with it when it is running.
 async fn reset_fitted_max_seq(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let models = selected_engine_models(&state).await.map_err(|error| api_error(StatusCode::CONFLICT, error))?;
-    let removed = {
-        let mut options = state.engine_options.write().await;
-        options.fitted_key(&models.backbone).and_then(|key| options.fitted_max_seq.remove(&key)).is_some()
-    };
-    persist_studio_settings(&state).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the settings could not be saved: {error}")))?;
+    let removed = persist_studio_settings(&state, |settings| {
+        let options = &mut settings.engine_options;
+        Ok(options.fitted_key(&models.backbone).and_then(|key| options.fitted_max_seq.remove(&key)).is_some())
+    }).await?;
     let restarted = removed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
     Ok(Json(serde_json::json!({ "reset": removed, "engine_restarted": restarted })))
 }
@@ -9104,16 +9104,16 @@ async fn openrouter_catalog(State(state): State<AppState>) -> Result<Json<Value>
     })))
 }
 
-async fn openrouter_defaults(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+async fn openrouter_defaults(State(state): State<AppState>) -> SettingsResult<Json<Value>> {
     let cached = state.openrouter_catalog.read().await.catalog.clone();
     let catalog = cached.or_else(load_cached_catalog).ok_or_else(|| {
-        (StatusCode::CONFLICT, Json(serde_json::json!({
-            "code": "openrouter_catalog_missing",
-            "error": "Refresh the OpenRouter catalog before filling model defaults",
-        })))
+        typed_coded_error(StatusCode::CONFLICT, "openrouter_catalog_missing", "Refresh the OpenRouter catalog before filling model defaults")
     })?;
-    let (_, changed) = write_studio_settings(&state, None, None, None, Some(&catalog)).await
-        .map_err(|error| coded_error(StatusCode::INTERNAL_SERVER_ERROR, "settings_save_failed", error.to_string()))?;
+    let (changed, _) = write_studio_settings(&state, None, |settings| {
+        let changed = fill_openrouter_defaults(&catalog, &mut settings.configuration, &mut settings.lyrics_sync, &mut settings.assistant);
+        let write = !changed.is_empty();
+        Ok((changed, write))
+    }).await?;
     Ok(Json(serde_json::json!({ "changed": changed })))
 }
 
@@ -10236,68 +10236,49 @@ fn replace_studio_settings_file(path: &std::path::Path, settings: &impl Serializ
     Ok(())
 }
 
-async fn persist_studio_settings(state: &AppState) -> anyhow::Result<()> {
-    write_studio_settings(state, None, None, None, None).await?;
-    Ok(())
-}
-
-async fn remember_vulkan_song_loss(state: &AppState, identity: &str) -> Result<(), String> {
-    if !state.engine_options.read().await.cautious_vulkan_gpus.contains(identity) {
-        write_studio_settings(state, None, None, Some(identity), None).await
-            .map_err(|error| format!("The cautious Vulkan mode for this card could not be saved: {error:#}"))?;
-    }
-    Ok(())
-}
+type SettingsResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
 
 async fn snapshot_setting<T: Clone>(setting: &RwLock<T>) -> T {
     setting.read().await.clone()
 }
 
-// All saves share the same temporary file. Serialize the snapshot and rename together.
-async fn write_studio_settings(
+async fn persist_studio_settings<T>(
     state: &AppState,
-    selection: Option<SetupSelectRequest>,
-    engine_options: Option<&mut EngineOptions>,
-    cautious_vulkan_gpu: Option<&str>,
-    openrouter_catalog: Option<&providers::openrouter::CapabilityCatalog>,
-) -> anyhow::Result<(bool, Vec<Capability>)> {
+    edit: impl FnOnce(&mut PersistedStudioSettings) -> SettingsResult<T>,
+) -> SettingsResult<T> {
+    let (result, _) = write_studio_settings(state, None, |settings| edit(settings).map(|result| (result, true))).await?;
+    Ok(result)
+}
+
+async fn remember_vulkan_song_loss(state: &AppState, identity: &str) -> Result<(), String> {
+    write_studio_settings(state, None, |settings| {
+        Ok(((), settings.engine_options.cautious_vulkan_gpus.insert(identity.to_owned())))
+    })
+    .await
+    .map_err(|(_, Json(error))| format!("The cautious Vulkan mode for this card could not be saved: {}", error.error))?;
+    Ok(())
+}
+
+async fn write_studio_settings<T>(
+    state: &AppState,
+    engine_options: Option<EngineOptions>,
+    edit: impl FnOnce(&mut PersistedStudioSettings) -> SettingsResult<(T, bool)>,
+) -> SettingsResult<(T, bool)> {
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
-    let _writing = WRITING.lock().await;
-    // The card probe runs before the settings lock is taken: readers never wait for nvidia-smi.
-    // Every writer of the card choice holds WRITING, so the choice read here is the one replaced below.
-    let (saved_backend, saved_gpu) = {
-        let saved = state.engine_options.read().await;
-        (saved.backend, saved.gpu.clone())
+    let writing = WRITING.lock().await;
+    let current_options = snapshot_setting(&state.engine_options).await;
+    let gpu_plan = match &engine_options {
+        Some(request) if current_options.backend != request.backend || current_options.gpu != request.gpu => {
+            Some(build_engine_gpu_cache(request).await.map_err(|error| {
+                settings_save_error(state.settings_problem.as_deref(), error)
+            })?)
+        }
+        _ => None,
     };
-    let (wanted_backend, wanted_gpu) = match &engine_options {
-        Some(request) => (request.backend, request.gpu.clone()),
-        None => (saved_backend, saved_gpu.clone()),
-    };
-    let gpu_plan = if saved_backend != wanted_backend || saved_gpu != wanted_gpu {
-        let wanted = EngineOptions { backend: wanted_backend, gpu: wanted_gpu, ..Default::default() };
-        Some(build_engine_gpu_cache(&wanted).await.map_err(anyhow::Error::msg)?)
-    } else {
-        None
-    };
-    let provider_updates = if let Some(catalog) = openrouter_catalog {
-        // Configuration writers acquire this guard before updating the provider settings.
-        Some((catalog, state.configuration.write().await, state.lyrics_sync_config.write().await, state.assistant.write().await))
-    } else {
-        None
-    };
-    let (configuration, lyrics_sync, assistant) = match &provider_updates {
-        Some((_, configuration, lyrics_sync, assistant)) => ((**configuration).clone(), (**lyrics_sync).clone(), (**assistant).clone()),
-        None => (
-            snapshot_setting(&state.configuration).await,
-            snapshot_setting(&state.lyrics_sync_config).await,
-            snapshot_setting(&state.assistant).await,
-        ),
-    };
-    let mut current_options;
     let mut settings = PersistedStudioSettings {
-        assistant,
-        lyrics_sync,
-        configuration,
+        assistant: snapshot_setting(&state.assistant).await,
+        lyrics_sync: snapshot_setting(&state.lyrics_sync_config).await,
+        configuration: snapshot_setting(&state.configuration).await,
         selected_profile_id: snapshot_setting(&state.selected_profile_id).await,
         selected_component_ids: snapshot_setting(&state.selected_component_ids).await,
         own_backbone: snapshot_setting(&state.own_backbone).await,
@@ -10311,60 +10292,82 @@ async fn write_studio_settings(
         proxy: Some(net::current()),
         network: Some(remote::current()),
         gpu_reselect: gpu_plan.is_none() && state.gpu_reselect.load(std::sync::atomic::Ordering::Relaxed),
-        engine_options: {
-            current_options = state.engine_options.write().await;
-            match engine_options {
-                Some(request) => {
-                    *request = request.clone().keeping_runtime_tuning(&current_options);
-                    request.clone()
-                }
-                None => current_options.clone(),
-            }
+        engine_options: match engine_options {
+            Some(request) => request.keeping_runtime_tuning(&current_options),
+            None => current_options.clone(),
         },
     };
-    if let Some(identity) = cautious_vulkan_gpu {
-        settings.engine_options.cautious_vulkan_gpus.insert(identity.to_owned());
-    }
-    if let Some(choice) = &selection {
-        settings.selected_profile_id.clone_from(&choice.profile_id);
-        settings.selected_component_ids.clone_from(&choice.component_ids);
-    }
-    let save = |settings: &PersistedStudioSettings| {
-        save_studio_settings_file(&state.settings_path, state.settings_problem.as_deref(), settings)
-    };
-    let changed_providers = match provider_updates {
-        Some((catalog, mut configuration, mut karaoke, mut assistant)) => {
-            let changed = save_openrouter_defaults(catalog, &mut settings, &mut configuration, &mut karaoke, &mut assistant, save)?;
-            if changed.is_empty() {
-                return Ok((false, changed));
-            }
-            changed
-        }
-        None => {
-            save(&settings)?;
-            Vec::new()
-        }
-    };
-    if let Some(plan) = gpu_plan {
-        *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(plan);
-        state.failed_devices.write().await.clear();
-        state.gpu_reselect.store(false, std::sync::atomic::Ordering::Relaxed);
+    let (result, write) = edit(&mut settings)?;
+    if !write {
+        return Ok((result, false));
     }
     let options_changed = EngineOptions {
         backend: settings.engine_options.backend,
         gpu: settings.engine_options.gpu.clone(),
-        ..current_options.clone()
+        ..current_options
     } != settings.engine_options;
-    *current_options = settings.engine_options;
-    drop(current_options);
-    if let Some(choice) = selection {
-        let mut profile = state.selected_profile_id.write().await;
-        let mut components = state.selected_component_ids.write().await;
-        *profile = choice.profile_id;
-        *components = choice.component_ids;
+    let live = state.clone();
+    // Finish publishing once the file is replaced, even if the request is cancelled.
+    tokio::task::spawn_blocking(move || {
+        let _writing = writing;
+        save_studio_settings_update(&live.settings_path, live.settings_problem.as_deref(), settings, |settings| {
+            {
+                let mut options = live.engine_options.blocking_write();
+                if let Some(plan) = gpu_plan {
+                    *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(plan);
+                    live.failed_devices.blocking_write().clear();
+                }
+                *options = settings.engine_options;
+                live.gpu_reselect.store(settings.gpu_reselect, std::sync::atomic::Ordering::Relaxed);
+            }
+            *live.selected_profile_id.blocking_write() = settings.selected_profile_id;
+            *live.selected_component_ids.blocking_write() = settings.selected_component_ids;
+            *live.own_backbone.blocking_write() = settings.own_backbone;
+            *live.configuration.blocking_write() = settings.configuration;
+            *live.lyrics_sync_config.blocking_write() = settings.lyrics_sync;
+            *live.assistant.blocking_write() = settings.assistant;
+            *live.cover_auto.blocking_write() = settings.cover_auto.expect("live settings include cover auto");
+            *live.cover_templates.blocking_write() = settings.cover_templates.expect("live settings include cover templates");
+            *live.cover_template_default.blocking_write() = settings.cover_template_default;
+            *live.separation_config.blocking_write() = settings.separation.expect("live settings include separation");
+            *live.tool_devices.blocking_write() = settings.tool_devices.expect("live settings include tool devices");
+            *live.file_tags_settings.blocking_write() = settings.file_tags_settings.expect("live settings include file tags");
+            *live.cover_look.blocking_write() = settings.cover_look.expect("live settings include cover look");
+            let proxy = settings.proxy.expect("live settings include the proxy");
+            if proxy != net::current() {
+                net::set(proxy);
+            }
+            let network = settings.network.expect("live settings include network access");
+            if network != remote::current() {
+                remote::set(network);
+            }
+            mcp::announce("settings");
+        })
+    }).await.map_err(|error| settings_save_error(state.settings_problem.as_deref(), error))??;
+    Ok((result, options_changed))
+}
+
+fn settings_save_error(problem: Option<&StudioSettingsProblem>, error: impl std::fmt::Display) -> (StatusCode, Json<ApiError>) {
+    let code = problem.map_or("settings_save_failed", |problem| problem.code);
+    typed_coded_error(StatusCode::INTERNAL_SERVER_ERROR, code, format!("{error:#}"))
+}
+
+fn ensure_settings_file_not_corrupt(state: &AppState) -> SettingsResult<()> {
+    if let Some(problem) = state.settings_problem.as_deref() {
+        return Err(settings_save_error(Some(problem), &problem.error));
     }
-    mcp::announce("settings");
-    Ok((options_changed, changed_providers))
+    Ok(())
+}
+
+fn save_studio_settings_update(
+    path: &std::path::Path,
+    problem: Option<&StudioSettingsProblem>,
+    staged: PersistedStudioSettings,
+    publish: impl FnOnce(PersistedStudioSettings),
+) -> SettingsResult<()> {
+    save_studio_settings_file(path, problem, &staged).map_err(|error| settings_save_error(problem, error))?;
+    publish(staged);
+    Ok(())
 }
 
 fn save_studio_settings_file(
@@ -10377,24 +10380,6 @@ fn save_studio_settings_file(
     }
     let _lock = lock_studio_settings_file(path)?;
     replace_studio_settings_file(path, settings)
-}
-
-fn save_openrouter_defaults(
-    catalog: &providers::openrouter::CapabilityCatalog,
-    settings: &mut PersistedStudioSettings,
-    configuration: &mut StudioConfiguration,
-    karaoke: &mut lyrics_sync::LyricsSyncConfig,
-    assistant: &mut AssistantConfig,
-    save: impl FnOnce(&PersistedStudioSettings) -> anyhow::Result<()>,
-) -> anyhow::Result<Vec<Capability>> {
-    let changed = fill_openrouter_defaults(catalog, &mut settings.configuration, &mut settings.lyrics_sync, &mut settings.assistant);
-    if !changed.is_empty() {
-        save(settings)?;
-        configuration.clone_from(&settings.configuration);
-        karaoke.clone_from(&settings.lyrics_sync);
-        assistant.clone_from(&settings.assistant);
-    }
-    Ok(changed)
 }
 
 /// The set Studio will actually load. `None` means nothing has been selected
@@ -10845,10 +10830,16 @@ async fn update_assistant_settings(
     State(state): State<AppState>,
     Json(incoming): Json<AssistantSettingsRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let mut configuration = state.configuration.write().await;
-    let mut assistant = state.assistant.write().await;
+    let request = persist_studio_settings(&state, |settings| apply_assistant_settings(settings, incoming)).await?;
+    Ok(Json(serde_json::json!({ "available": request.available(), "provider": request.provider })))
+}
+
+fn apply_assistant_settings(
+    settings: &mut PersistedStudioSettings,
+    incoming: AssistantSettingsRequest,
+) -> SettingsResult<AssistantConfig> {
     let request = {
-        let current = assistant.clone();
+        let current = settings.assistant.clone();
         AssistantConfig {
             provider: incoming.provider.unwrap_or(current.provider),
             local_base_url: incoming.local_base_url.unwrap_or(current.local_base_url),
@@ -10877,9 +10868,9 @@ async fn update_assistant_settings(
             return Err(api_error(StatusCode::BAD_REQUEST, "the assistant URL must be http or https".into()));
         }
     }
-    *assistant = request.clone();
+    settings.assistant = request.clone();
     // The providers page stores its own copy of this choice and replays it on every save of any role.
-    if let Some(selection) = configuration.selections.iter_mut().find(|selection| selection.capability == Capability::PromptEnhancement) {
+    if let Some(selection) = settings.configuration.selections.iter_mut().find(|selection| selection.capability == Capability::PromptEnhancement) {
         if request.provider == AssistantProvider::OpenRouter {
             selection.mode = ExecutionMode::OpenRouter;
             selection.cloud_model = request.openrouter_model.clone();
@@ -10887,10 +10878,7 @@ async fn update_assistant_settings(
             selection.mode = ExecutionMode::Local;
         }
     }
-    drop(assistant);
-    drop(configuration);
-    let _ = persist_studio_settings(&state).await;
-    Ok(Json(serde_json::json!({ "available": request.available(), "provider": request.provider })))
+    Ok(request)
 }
 
 #[derive(Debug, Deserialize)]
@@ -10964,14 +10952,15 @@ async fn assistant_runtime_install(
         // Downloading a model is choosing it. Nothing else recorded which one,
         // so a freshly installed Gemma left the studio reporting that no
         // assistant was set up - with the model sitting on the disk.
-        if let Some(model) = request.model_id.clone() {
-            let mut assistant = state.assistant.write().await;
-            assistant.managed_model = Some(model);
-            if assistant.provider == AssistantProvider::None {
-                assistant.provider = AssistantProvider::Managed;
+        persist_studio_settings(&state, |settings| {
+            if let Some(model) = request.model_id.clone() {
+                settings.assistant.managed_model = Some(model);
+                if settings.assistant.provider == AssistantProvider::None {
+                    settings.assistant.provider = AssistantProvider::Managed;
+                }
             }
-        }
-        let _ = persist_studio_settings(&state).await;
+            Ok(())
+        }).await?;
         let runtime = state.assistant_runtime.clone();
         // The whole thing - runtime, CUDA libraries, model - as one download.
         // Starting them one after another only looked like a queue: each call
@@ -11119,17 +11108,18 @@ async fn update_karaoke_settings(
     State(state): State<AppState>,
     Json(request): Json<KaraokeSettingsRequest>,
 ) -> Result<Json<lyrics_sync::SyncStatus>, (StatusCode, Json<ApiError>)> {
-    let merged = {
-        let mut config = state.lyrics_sync_config.write().await;
-        if let Some(enabled) = request.enabled { config.enabled = enabled; }
-        if let Some(provider) = request.provider { config.provider = provider; }
-        if let Some(model) = request.whisper_model { config.whisper_model = model; }
-        if let Some(model) = request.openrouter_model { config.openrouter_model = model; }
-        if let Some(runtime) = request.runtime { config.runtime = runtime; }
-        config.clone()
-    };
-    let _ = persist_studio_settings(&state).await;
+    let merged = persist_studio_settings(&state, |settings| Ok(apply_karaoke_settings(settings, request))).await?;
     Ok(Json(state.lyrics_sync.status(&merged).await))
+}
+
+fn apply_karaoke_settings(settings: &mut PersistedStudioSettings, request: KaraokeSettingsRequest) -> lyrics_sync::LyricsSyncConfig {
+    let config = &mut settings.lyrics_sync;
+    if let Some(enabled) = request.enabled { config.enabled = enabled; }
+    if let Some(provider) = request.provider { config.provider = provider; }
+    if let Some(model) = request.whisper_model { config.whisper_model = model; }
+    if let Some(model) = request.openrouter_model { config.openrouter_model = model; }
+    if let Some(runtime) = request.runtime { config.runtime = runtime; }
+    config.clone()
 }
 
 /// Frees the disk a karaoke recogniser takes.
@@ -11208,6 +11198,9 @@ async fn karaoke_install(
             "whisper" => Some(lyrics_sync::AsrProvider::Whisper),
             _ => None,
         };
+        if recogniser.is_some() {
+            ensure_settings_file_not_corrupt(&state)?;
+        }
         // CrisperWhisper runs in audio.cpp's server, which the tools share and download into their own folder
         let server = if recogniser == Some(lyrics_sync::AsrProvider::Whisper) {
             Some(acpp::build_for_runtime(config.runtime).map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?)
@@ -11233,14 +11226,16 @@ async fn karaoke_install(
                 // appears once it is on disk, without a second trip to Settings.
                 Ok(_) => {
                     if let Some(provider) = recogniser {
-                        {
-                            let mut config = installed_state.lyrics_sync_config.write().await;
+                        if let Err((_, Json(error))) = persist_studio_settings(&installed_state, |settings| {
+                            let config = &mut settings.lyrics_sync;
                             if config.provider == lyrics_sync::AsrProvider::None {
                                 config.provider = provider;
                             }
                             config.enabled = true;
+                            Ok(())
+                        }).await {
+                            eprintln!("[ERROR] the installed karaoke recogniser could not be selected: {}", error.error);
                         }
-                        let _ = persist_studio_settings(&installed_state).await;
                     }
                 }
             }
@@ -13615,6 +13610,7 @@ async fn setup_download(
     State(state): State<AppState>,
     Json(request): Json<SetupDownloadRequest>,
 ) -> Result<(StatusCode, Json<model_manager::DownloadJob>), (StatusCode, Json<ApiError>)> {
+    ensure_settings_file_not_corrupt(&state)?;
     let job = state
         .model_manager
         .install(InstallRequest {
@@ -13634,14 +13630,19 @@ async fn persist_completed_download_profile(state: AppState, job_id: String) {
         let Some(job) = state.model_manager.download_job(&job_id).await else { return; };
         match job.status {
             model_manager::DownloadStatus::Completed => {
-                if let Some(profile_id) = job.profile_id.or_else(|| model_manager::profile_matching(&job.component_ids).map(str::to_owned)) {
-                    *state.selected_profile_id.write().await = Some(profile_id);
-                    *state.selected_component_ids.write().await = None;
-                } else if state.model_manager.installed_component_files(&job.component_ids).is_ok() {
-                    *state.selected_profile_id.write().await = None;
-                    *state.selected_component_ids.write().await = Some(job.component_ids);
+                if let Err((_, Json(error))) = persist_studio_settings(&state, |settings| {
+                    if let Some(profile_id) = job.profile_id.or_else(|| model_manager::profile_matching(&job.component_ids).map(str::to_owned)) {
+                        settings.selected_profile_id = Some(profile_id);
+                        settings.selected_component_ids = None;
+                    } else if state.model_manager.installed_component_files(&job.component_ids).is_ok() {
+                        settings.selected_profile_id = None;
+                        settings.selected_component_ids = Some(job.component_ids);
+                    }
+                    Ok(())
+                }).await {
+                    studio_log!("[ERROR] the downloaded set was not saved as selected: {}", error.error);
+                    return;
                 }
-                let _ = persist_studio_settings(&state).await;
                 reload_engine_if_models_changed(&state).await;
                 return;
             }
@@ -13681,8 +13682,11 @@ async fn setup_select(
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
         SetupSelectRequest { profile_id: None, component_ids: Some(ids) }
     };
-    write_studio_settings(&state, Some(selection), None, None, None).await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")))?;
+    persist_studio_settings(&state, |settings| {
+        settings.selected_profile_id = selection.profile_id;
+        settings.selected_component_ids = selection.component_ids;
+        Ok(())
+    }).await?;
     // the songs already sent are finished on the set they were sent to first
     {
         let state = state.clone();
@@ -13730,30 +13734,25 @@ async fn setup_preset(State(state): State<AppState>, Json(request): Json<SetupPr
     if set_downloading || state.community_downloads.active().await.is_some_and(|progress| !progress.done) {
         return Err(api_error(StatusCode::CONFLICT, "a model is downloading; wait for it or cancel it, then choose the preset".into()));
     }
-    // the fine-tune first: it is the step that can be refused, and nothing else has changed yet
-    let _ = own_model_select(State(state.clone()), Json(OwnModelRequest { file: None, community: Some(model_manager::PRESET_MODEL.into()), quant: None })).await?;
-    let before = (state.selected_profile_id.read().await.clone(), state.selected_component_ids.read().await.clone());
-    *state.selected_profile_id.write().await = None;
-    *state.selected_component_ids.write().await = Some(ids.clone());
-    let mut applied = persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")));
-    if applied.is_ok() && state.model_manager.decoder_to_fetch(None, Some(&ids)).is_some() {
-        applied = state
-            .model_manager
-            .install(model_manager::InstallRequest { profile_id: None, component_ids: ids })
-            .await
-            .map(|_| ())
-            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()));
+    let (chosen, download) = own_model_choice(&state, OwnModelRequest {
+        file: None, community: Some(model_manager::PRESET_MODEL.into()), quant: None,
+    }).await?;
+    ensure_settings_file_not_corrupt(&state)?;
+    if state.model_manager.decoder_to_fetch(None, Some(&ids)).is_some() {
+        state.model_manager.install(model_manager::InstallRequest {
+            profile_id: None, component_ids: ids.clone(),
+        }).await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     }
-    if let Err(refused) = applied {
-        // the set goes back as it was: the decoder is taken with the set or not at all
-        *state.selected_profile_id.write().await = before.0;
-        *state.selected_component_ids.write().await = before.1;
-        if let Err(error) = persist_studio_settings(&state).await {
-            studio_log!("[ERROR] the set chosen before the preset was not saved back: {error:#}");
+    persist_studio_settings(&state, |settings| {
+        settings.selected_profile_id = None;
+        settings.selected_component_ids = Some(ids);
+        if download.is_none() {
+            settings.own_backbone = chosen;
         }
-        return Err(refused);
+        Ok(())
+    }).await?;
+    if let Some(file) = download {
+        download_own_model(&state, file);
     }
     {
         let state = state.clone();
@@ -13822,7 +13821,23 @@ struct OwnModelRequest {
 /// card's) already in the folder is chosen as its file; one not there yet is downloaded into it first and chosen
 /// once its digest matches the pin.
 async fn own_model_select(State(state): State<AppState>, Json(request): Json<OwnModelRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let folder = own_models_folder(&state);
+    let (chosen, download) = own_model_choice(&state, request).await?;
+    if let Some(file) = download {
+        ensure_settings_file_not_corrupt(&state)?;
+        download_own_model(&state, file);
+    } else {
+        persist_studio_settings(&state, |settings| {
+            settings.own_backbone = chosen;
+            Ok(())
+        }).await?;
+        let background = state.clone();
+        tokio::spawn(async move { reload_engine_if_models_changed(&background).await });
+    }
+    Ok(own_model_status(State(state)).await)
+}
+
+async fn own_model_choice(state: &AppState, request: OwnModelRequest) -> SettingsResult<(Option<String>, Option<&'static community::File>)> {
+    let folder = own_models_folder(state);
     let chosen = if let Some(id) = request.community.as_deref().filter(|id| !id.trim().is_empty()) {
         let vram = hardware::hardware().total_vram_gb;
         let on_disk: Vec<String> = own_model_files(&folder).into_iter().map(|(name, _)| name).collect();
@@ -13838,20 +13853,7 @@ async fn own_model_select(State(state): State<AppState>, Json(request): Json<Own
             if state.community_downloads.active().await.is_some_and(|progress| !progress.done) {
                 return Err(api_error(StatusCode::CONFLICT, "a community model is downloading; wait for it or cancel it".into()));
             }
-            let background = state.clone();
-            tokio::spawn(async move {
-                match background.community_downloads.install_all("community", &[&file.asset]).await {
-                    Ok(()) => {
-                        *background.own_backbone.write().await = Some(file.asset.relative_path.to_string());
-                        if let Err(error) = persist_studio_settings(&background).await {
-                            studio_log!("[ERROR] the own model {} was downloaded but not saved as chosen: {error:#}", file.asset.relative_path);
-                        }
-                        reload_engine_if_models_changed(&background).await;
-                    }
-                    Err(error) => studio_log!("[ERROR] the community model {} did not download: {error:#}", file.asset.relative_path),
-                }
-            });
-            return Ok(own_model_status(State(state)).await);
+            return Ok((None, Some(file)));
         }
         Some(file.asset.relative_path.to_string())
     } else {
@@ -13862,15 +13864,26 @@ async fn own_model_select(State(state): State<AppState>, Json(request): Json<Own
             return Err(api_error(StatusCode::BAD_REQUEST, format!("{name} is not a GGUF file in {}", folder.display())));
         }
     }
-    *state.own_backbone.write().await = chosen;
-    persist_studio_settings(&state)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")))?;
-    {
-        let state = state.clone();
-        tokio::spawn(async move { reload_engine_if_models_changed(&state).await });
-    }
-    Ok(own_model_status(State(state)).await)
+    Ok((chosen, None))
+}
+
+fn download_own_model(state: &AppState, file: &'static community::File) {
+    let background = state.clone();
+    tokio::spawn(async move {
+        match background.community_downloads.install_all("community", &[&file.asset]).await {
+            Ok(()) => {
+                if let Err((_, Json(error))) = persist_studio_settings(&background, |settings| {
+                    settings.own_backbone = Some(file.asset.relative_path.to_string());
+                    Ok(())
+                }).await {
+                    studio_log!("[ERROR] the own model {} was downloaded but not saved as chosen: {}", file.asset.relative_path, error.error);
+                    return;
+                }
+                reload_engine_if_models_changed(&background).await;
+            }
+            Err(error) => studio_log!("[ERROR] the community model {} did not download: {error:#}", file.asset.relative_path),
+        }
+    });
 }
 
 /// Stops the download of a community model; the part already fetched resumes on the next choice.
@@ -13909,12 +13922,14 @@ async fn own_model_remove(State(state): State<AppState>, Json(request): Json<Own
     if !own_model_files(&folder).iter().any(|(file, _)| *file == name) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("{name} is not a GGUF file in {}", folder.display())));
     }
-    let was_chosen = state.own_backbone.read().await.as_deref() == Some(name.as_str());
+    let (was_chosen, _) = write_studio_settings(&state, None, |settings| {
+        let was_chosen = settings.own_backbone.as_deref() == Some(name.as_str());
+        if was_chosen {
+            settings.own_backbone = None;
+        }
+        Ok((was_chosen, was_chosen))
+    }).await?;
     if was_chosen {
-        *state.own_backbone.write().await = None;
-        persist_studio_settings(&state)
-            .await
-            .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")))?;
         reload_engine_if_models_changed(&state).await;
     }
     trash::delete(folder.join(&name)).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{name} did not go to the recycle bin: {error}")))?;
@@ -15608,9 +15623,12 @@ async fn retry_after_memory(state: &AppState, job_id: &str) {
     };
     if retry.lower {
         let Some(key) = key else { return };
-        state.engine_options.write().await.fitted_max_seq.insert(key, retry.max_seq);
-        if let Err(error) = persist_studio_settings(state).await {
-            eprintln!("[ERROR] the KV cache fitted to this card could not be kept: {error}");
+        if let Err((_, Json(error))) = persist_studio_settings(state, |settings| {
+            settings.engine_options.fitted_max_seq.insert(key, retry.max_seq);
+            Ok(())
+        }).await {
+            eprintln!("[ERROR] the KV cache fitted to this card could not be kept: {}", error.error);
+            return;
         }
         let _restart = state.engine_use.write().await;
         if let Err(error) = restart_engine(state).await {
@@ -17275,6 +17293,74 @@ mod tests {
     use axum::http::Method;
     use std::time::Duration;
 
+    fn assert_settings_write_refused(edit: impl Fn(&mut PersistedStudioSettings, &std::path::Path)) {
+        for expected in ["settings_corrupt", "settings_save_failed"] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("settings.json");
+            let mut current: PersistedStudioSettings = serde_json::from_value(serde_json::json!({
+                "configuration": initial_configuration(),
+                "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
+                "assistant": AssistantConfig::default(),
+            })).unwrap();
+            let before = serde_json::to_value(&current).unwrap();
+            let problem = if expected == "settings_corrupt" {
+                fs::write(&path, b"{").unwrap();
+                load_studio_settings(&path, || panic!("Corrupt settings cannot select a GPU")).unwrap().problem
+            } else {
+                replace_studio_settings_file(&path, &current).unwrap();
+                fs::create_dir(path.with_extension("json.part")).unwrap();
+                None
+            };
+            let original = fs::read(&path).unwrap();
+            let mut staged = current.clone();
+            edit(&mut staged, directory.path());
+            assert_ne!(serde_json::to_value(&staged).unwrap(), before);
+            let (status, Json(error)) = save_studio_settings_update(&path, problem.as_ref(), staged, |staged| current = staged)
+                .unwrap_err();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(error.code, Some(expected));
+            assert_eq!(serde_json::to_value(&current).unwrap(), before);
+            assert_eq!(fs::read(path).unwrap(), original);
+        }
+    }
+
+    #[test]
+    fn provider_settings_failure_keeps_the_provider_and_assistant_choices() {
+        assert_settings_write_refused(|settings, directory| {
+            let update = serde_json::from_value(serde_json::json!({ "selections": [
+                { "capability": "prompt_enhancement", "mode": "open_router", "cloud_model": "test/assistant" },
+                { "capability": "speech_to_text", "mode": "open_router", "cloud_model": "test/asr" },
+            ] })).unwrap();
+            apply_provider_settings(settings, update, &lyrics_sync::LyricsSync::new(directory));
+            assert_eq!(settings.assistant.openrouter_model.as_deref(), Some("test/assistant"));
+            assert_eq!(settings.lyrics_sync.openrouter_model.as_deref(), Some("test/asr"));
+        });
+    }
+
+    #[test]
+    fn assistant_settings_failure_keeps_the_assistant_and_provider_choices() {
+        assert_settings_write_refused(|settings, _| {
+            let request = serde_json::from_value(serde_json::json!({
+                "provider": "open_router", "openrouter_model": "test/assistant",
+            })).unwrap();
+            apply_assistant_settings(settings, request).unwrap();
+            let selection = settings.configuration.selections.iter()
+                .find(|selection| selection.capability == Capability::PromptEnhancement).unwrap();
+            assert_eq!(selection.cloud_model.as_deref(), Some("test/assistant"));
+        });
+    }
+
+    #[test]
+    fn karaoke_settings_failure_keeps_the_recogniser_choice() {
+        assert_settings_write_refused(|settings, _| {
+            let request = serde_json::from_value(serde_json::json!({
+                "enabled": true, "openrouter_model": "test/asr",
+            })).unwrap();
+            apply_karaoke_settings(settings, request);
+            assert_eq!(settings.lyrics_sync.openrouter_model.as_deref(), Some("test/asr"));
+        });
+    }
+
     #[tokio::test]
     async fn cover_retry_preserves_real_art_and_replaces_a_pinned_placeholder_only_manually() {
         use base64::{engine::general_purpose::STANDARD, Engine};
@@ -18165,36 +18251,34 @@ mod tests {
         let path = directory.path().join("settings.json");
         let blocked = path.with_extension("json.part");
         fs::create_dir(&blocked).unwrap();
-        let mut configuration = StudioConfiguration::default();
-        let mut karaoke = lyrics_sync::LyricsSyncConfig {
-            provider: lyrics_sync::AsrProvider::OpenRouter, ..Default::default()
+        let mut current: PersistedStudioSettings = serde_json::from_value(serde_json::json!({
+            "configuration": StudioConfiguration::default(),
+            "lyrics_sync": lyrics_sync::LyricsSyncConfig { provider: lyrics_sync::AsrProvider::OpenRouter, ..Default::default() },
+            "assistant": AssistantConfig { provider: AssistantProvider::OpenRouter, ..Default::default() },
+        })).unwrap();
+        let attempt = |current: &mut PersistedStudioSettings| {
+            let mut staged = current.clone();
+            let changed = fill_openrouter_defaults(&catalog, &mut staged.configuration, &mut staged.lyrics_sync, &mut staged.assistant);
+            if !changed.is_empty() {
+                save_studio_settings_update(&path, None, staged, |staged| *current = staged)?;
+            }
+            Ok::<_, (StatusCode, Json<ApiError>)>(changed)
         };
-        let mut assistant = AssistantConfig { provider: AssistantProvider::OpenRouter, ..Default::default() };
-        let attempt = |configuration: &mut StudioConfiguration, karaoke: &mut lyrics_sync::LyricsSyncConfig, assistant: &mut AssistantConfig| {
-            let mut settings = serde_json::from_value(serde_json::json!({
-                "configuration": configuration,
-                "lyrics_sync": karaoke,
-                "assistant": assistant,
-            })).unwrap();
-            save_openrouter_defaults(&catalog, &mut settings, configuration, karaoke, assistant, |settings| {
-                save_studio_settings_file(&path, None, settings)
-            })
-        };
-        assert!(attempt(&mut configuration, &mut karaoke, &mut assistant).is_err());
+        assert!(attempt(&mut current).is_err());
         assert!(!path.exists());
-        assert!(karaoke.openrouter_model.is_none());
-        assert!(assistant.openrouter_model.is_none());
-        assert!(configuration.selections.iter().all(|selection| selection.cloud_model.is_none()));
+        assert!(current.lyrics_sync.openrouter_model.is_none());
+        assert!(current.assistant.openrouter_model.is_none());
+        assert!(current.configuration.selections.iter().all(|selection| selection.cloud_model.is_none()));
 
         fs::remove_dir(blocked).unwrap();
-        let changed = attempt(&mut configuration, &mut karaoke, &mut assistant).unwrap();
+        let changed = attempt(&mut current).unwrap();
         assert_eq!(changed, [Capability::SpeechToText, Capability::PromptEnhancement, Capability::CoverArt]);
         let settings = load_studio_settings(&path, || panic!("No explicit GPU was saved")).unwrap().persisted.unwrap();
         assert_eq!(settings.lyrics_sync.openrouter_model.as_deref(), Some("catalog/asr"));
         assert_eq!(settings.assistant.openrouter_model.as_deref(), Some("catalog/assistant"));
         let cover = settings.configuration.selections.iter().find(|selection| selection.capability == Capability::CoverArt).unwrap();
         assert_eq!(cover.cloud_model.as_deref(), Some("catalog/cover"));
-        assert!(attempt(&mut configuration, &mut karaoke, &mut assistant).unwrap().is_empty());
+        assert!(attempt(&mut current).unwrap().is_empty());
     }
 
     #[test]
