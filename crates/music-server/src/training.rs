@@ -316,8 +316,8 @@ pub struct VoiceInstallError {
 
 pub(super) const BUILTIN_TRAINER: &str = "music-train-bundled";
 const YUE2_STATE_FORMAT: &str = "yue2-joint-state-v1";
-const PREVIOUS_BUILTIN_VERSION: &str = "75923e70036e3f36653e4d9f4d4e8c5e23c73dfb";
-const CURRENT_BUILTIN_VERSION: &str = "479cbeb8f5e7de98f85f2ac8c3da305cb73839e8";
+const PREVIOUS_BUILTIN_VERSION: &str = "479cbeb8f5e7de98f85f2ac8c3da305cb73839e8";
+const CURRENT_BUILTIN_VERSION: &str = "a67f6cbaa52b444457704118f7b8c01bf31df567";
 const STOCK_BASE: &str = "stock";
 const OWN_BASE_PREFIX: &str = "own:";
 pub(super) const BASE_SCOPE: &str = "training-base";
@@ -545,13 +545,27 @@ fn trainer_folder() -> &'static str {
 // built-in archive's record and runtime independent during the current upgrade.
 const PREVIOUS_TRAINER: Asset = Asset {
     id: "music-train",
-    label: "Trainer (HOT-Step 75923e70)",
+    label: "Trainer (HOT-Step 479cbeb8)",
     kind: AssetKind::Runtime,
-    url: "https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70-xcr0/hotstep-tools-xcr0-cuda-windows-x64.zip",
-    relative_path: "hotstep-tools-xcr0-cuda-windows-x64.zip",
-    bytes: 125_410_660,
-    unzip_into: Some("hotstep-tools-75923e70-xcr0"),
+    url: "https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-479cbeb8-xcr0/hotstep-tools-479cbeb8-xcr0-cuda-windows-x64.zip",
+    relative_path: "hotstep-tools-479cbeb8-xcr0-cuda-windows-x64.zip",
+    bytes: 125_490_974,
+    unzip_into: Some("hotstep-tools-479cbeb8-xcr0"),
     marker: "music-train.exe",
+    pick: &[],
+    vram_gb: None,
+    note: "",
+};
+
+const PREVIOUS_CUDA12_BACKEND: Asset = Asset {
+    id: "music-train-cuda12",
+    label: "HOT-Step CUDA 12 (479cbeb8 trainer)",
+    kind: AssetKind::Runtime,
+    url: "https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-trainer-75923e70-cuda12/hotstep-trainer-cuda12-backend-windows-x64.zip",
+    relative_path: "hotstep-trainer-cuda12-backend-windows-x64.zip",
+    bytes: 116_410_071,
+    unzip_into: Some("hotstep-trainer-75923e70-cuda12"),
+    marker: "ggml-cuda.dll",
     pick: &[],
     vram_gb: None,
     note: "",
@@ -566,7 +580,7 @@ pub(super) fn cuda12_backend() -> &'static Asset {
             label: "HOT-Step CUDA 12",
             kind: AssetKind::Runtime,
             url: Box::leak(format!("https://github.com/timoncool/YuE2-Studio/releases/download/{}/{}", source.cuda12_backend_tag, source.cuda12_backend_asset).into_boxed_str()),
-            relative_path: &source.cuda12_backend_asset,
+            relative_path: Box::leak(format!("{}/{}", source.cuda12_backend_tag, source.cuda12_backend_asset).into_boxed_str()),
             bytes: source.cuda12_backend_bytes,
             unzip_into: Some(&source.cuda12_backend_tag),
             marker: "ggml-cuda.dll",
@@ -2194,12 +2208,12 @@ impl Training {
                     || trainer == self.previous_trainer())
                 && crate::trainer_build_for(card.build, Some(card.compute), cfg!(windows)) == Some(crate::hardware::CudaBuild::Cuda12))
                 .then(|| -> Result<_> {
-                    let asset = cuda12_backend();
-                    if !self.downloader.is_installed(asset) {
+                    let asset = if trainer == self.previous_trainer() { &PREVIOUS_CUDA12_BACKEND } else { cuda12_backend() };
+                    if !self.downloader.is_verified_install(asset) {
                         bail!("Install the HOT-Step CUDA 12 backend from the training pack");
                     }
                     let directory = tempfile::Builder::new().prefix("cuda12-trainer-").tempdir_in(run_dir)?;
-                    let backend = self.downloader.runtime_dir(&trainer_source().cuda12_backend_tag).join(asset.marker);
+                    let backend = self.downloader.picked_into(asset).join(asset.marker);
                     let executable = stage_cuda12_trainer(trainer, &backend, directory.path())?;
                     Ok((directory, executable))
                 }).transpose()?;
@@ -2698,8 +2712,15 @@ mod tests {
     async fn upgrading_an_already_installed_trainer_preserves_training_inputs() {
         let data = tempfile::tempdir().unwrap();
         let training = Training::new(data.path(), "yue2");
-        let old = tools_root(data.path()).join("hotstep-tools-2ef93a1c");
-        std::fs::create_dir_all(&old).unwrap();
+        let obsolete = tools_root(data.path()).join("hotstep-tools-75923e70-xcr0");
+        std::fs::create_dir_all(&obsolete).unwrap();
+        let previous = training.previous_trainer();
+        std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
+        std::fs::write(&previous, b"previous trainer").unwrap();
+        crate::install_record::write(
+            &training.downloader.record_of(&PREVIOUS_TRAINER), PREVIOUS_TRAINER.url,
+            crate::pin_sha::sha256(PREVIOUS_TRAINER.url).unwrap(), std::slice::from_ref(&previous), training.downloader.root(),
+        ).unwrap();
         let checkpoint = training.runs_dir().join("previous-run/checkpoints/step-42.safetensors");
         std::fs::create_dir_all(checkpoint.parent().unwrap()).unwrap();
         std::fs::write(&checkpoint, b"resume from step 42").unwrap();
@@ -2710,20 +2731,24 @@ mod tests {
             std::fs::write(file, b"existing weights").unwrap();
         }
         let managed = training.downloader.runtime_dir(trainer_folder()).join(trainer.marker);
+        assert!(!training.pack_ready());
         std::fs::create_dir_all(managed.parent().unwrap()).unwrap();
         std::fs::write(&managed, b"current trainer").unwrap();
         training.remove_older_trainers();
-        assert!(old.exists(), "an unpacked marker alone cannot retire the previous runtime");
+        assert!(obsolete.exists(), "an unpacked marker alone cannot retire older runtimes");
         crate::install_record::write(
-            &training.downloader.record_of(trainer), trainer.url, "", &[managed.clone()], training.downloader.root(),
+            &training.downloader.record_of(trainer), trainer.url, crate::pin_sha::sha256(trainer.url).unwrap(),
+            std::slice::from_ref(&managed), training.downloader.root(),
         ).unwrap();
 
         let restarted = Training::new(data.path(), "yue2");
-        assert!(!old.exists(), "a verified replacement retires the old runtime at startup");
+        assert!(!obsolete.exists(), "a verified replacement retires obsolete runtimes at startup");
         assert!(restarted.pack_ready());
-        std::fs::create_dir_all(&old).unwrap();
+        std::fs::create_dir_all(&obsolete).unwrap();
         restarted.install_pack().await.unwrap();
-        assert!(!old.exists(), "repeat install takes the local ready path and retires old files");
+        assert!(!obsolete.exists(), "repeat install takes the local ready path and retires obsolete files");
+        assert!(restarted.downloader.is_verified_install(&PREVIOUS_TRAINER));
+        assert_eq!(std::fs::read(previous).unwrap(), b"previous trainer");
         assert_eq!(std::fs::read(managed).unwrap(), b"current trainer");
         assert_eq!(std::fs::read(checkpoint).unwrap(), b"resume from step 42");
         for asset in pack().iter().filter(|asset| asset.kind == AssetKind::Model) {
@@ -2733,6 +2758,7 @@ mod tests {
 
     #[test]
     fn the_builtin_trainer_resumes_the_previous_native_release() {
+        assert_eq!(trainer_source().commit, CURRENT_BUILTIN_VERSION);
         let current = TrainerIdentity {
             id: BUILTIN_TRAINER.into(),
             version: CURRENT_BUILTIN_VERSION.into(),
@@ -2763,6 +2789,7 @@ mod tests {
         let record = downloader.record_of(current);
         let previous_record = downloader.record_of(&PREVIOUS_TRAINER);
         assert_ne!(record, previous_record);
+        assert_ne!(downloader.record_of(cuda12_backend()), downloader.record_of(&PREVIOUS_CUDA12_BACKEND));
         let previous = downloader.picked_into(&PREVIOUS_TRAINER).join(PREVIOUS_TRAINER.marker);
         std::fs::create_dir_all(previous.parent().unwrap()).unwrap();
         std::fs::write(&previous, b"previous trainer").unwrap();
@@ -2824,7 +2851,7 @@ mod tests {
     async fn upgrading_the_captioner_does_not_download_moss_again() {
         let root = tempfile::tempdir().unwrap();
         let training = Training::new(root.path(), "yue2");
-        let old_engine = tools_root(root.path()).join("hotstep-tools-2ef93a1c");
+        let old_engine = training.previous_trainer().parent().unwrap().to_path_buf();
         std::fs::create_dir_all(&old_engine).unwrap();
         std::fs::write(old_engine.join(CAPTIONER), b"previous captioner").unwrap();
         // The fixed model paths outlive the versioned captioner. A nonempty

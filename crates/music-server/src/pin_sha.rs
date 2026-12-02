@@ -31,7 +31,10 @@ const PINNED: &[(&str, &str)] = &[
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70-xcr0/hotstep-tools-xcr0-cuda-windows-x64.zip", "c7fd3d093a1ed769d7d6159cd4c8fadf70105d360470597cc96067cbcba9893b"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-479cbeb8-xcr0/hotstep-tools-479cbeb8-xcr0-cuda-windows-x64.zip", "892e370c877232edf0bb0228eac3ed54eec8c264d49f2457d3534cca5d2ab0ff"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-479cbeb8-xcr0/ace-caption-479cbeb8-xcr0-windows-x64.zip", "6423f74c630f0e240983748ea16d8670e241bcc834f73d9db9399a45d118b33c"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/hotstep-tools-a67f6cba-xcr0-cuda-windows-x64.zip", "edf74915aab86894388f3cd79c183389e844b4e2480ac44f338747feb2eb8f6c"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/ace-caption-a67f6cba-xcr0-windows-x64.zip", "efa507760b10f9e290244ab23a204636d96224f9ca2f6aaada251a450e878a3f"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-trainer-75923e70-cuda12/hotstep-trainer-cuda12-backend-windows-x64.zip", "63bb122cb2634146a578be1635f4456a218679a3b500532a30d0c04d0e54383f"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-trainer-a67f6cba-cuda12/hotstep-trainer-cuda12-backend-windows-x64.zip", "90bae10f83535445b14fc09469216f0ff382812ecf9353723f48376d5f223cbd"),
 ];
 
 /// The SHA-256 the pin at `url` names: this table, then the transcribe.cpp builds and models of the shared binding,
