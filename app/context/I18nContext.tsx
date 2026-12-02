@@ -17,17 +17,32 @@ const I18nContext: React.Context<I18nContextType | undefined> =
   import.meta.hot?.data.i18nContext ?? createContext<I18nContextType | undefined>(undefined);
 if (import.meta.hot) import.meta.hot.data.i18nContext = I18nContext;
 
+const languageStorageKey = 'language';
+
+function readLanguage(): Language {
+  const stored = localStorage.getItem(languageStorageKey);
+  if (stored && Object.prototype.hasOwnProperty.call(LANGUAGE_NAMES, stored)) return stored as Language;
+  if (typeof navigator !== 'undefined' && navigator.language?.startsWith('ru')) return 'ru';
+  if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
+  return 'en';
+}
+
 export const I18nProvider: React.FC<{
   children: ReactNode;
   documentTitleKey?: 'studioWindowTitle' | 'vizTitle';
 }> = ({ children, documentTitleKey = 'studioWindowTitle' }) => {
-  const [language, setLanguage] = useState<Language>(() => {
-    const stored = localStorage.getItem('language') as Language;
-    if (stored && stored in LANGUAGE_NAMES) return stored;
-    if (typeof navigator !== 'undefined' && navigator.language?.startsWith('ru')) return 'ru';
-    if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
-    return 'en';
-  });
+  const [language, setLanguage] = useState(readLanguage);
+
+  useEffect(() => {
+    const syncLanguage = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === languageStorageKey || event.key === null)) {
+        setLanguage(readLanguage());
+      }
+    };
+    window.addEventListener('storage', syncLanguage);
+    setLanguage(readLanguage());
+    return () => window.removeEventListener('storage', syncLanguage);
+  }, []);
 
   useEffect(() => {
     document.title = documentTitleKey === 'studioWindowTitle'
@@ -38,7 +53,7 @@ export const I18nProvider: React.FC<{
 
   const handleSetLanguage = (lang: Language) => {
     setLanguage(lang);
-    localStorage.setItem('language', lang);
+    localStorage.setItem(languageStorageKey, lang);
   };
 
   const t = (key: TranslationKey): string => {

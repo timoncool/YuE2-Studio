@@ -72,3 +72,23 @@ it('updates the title when the title key changes without a language change', () 
   expect(document.title).toBe('Визуализатор');
   expect(document.documentElement.lang).toBe('ru');
 });
+
+it('updates the open visualizer when another window changes the saved language', () => {
+  localStorage.setItem('language', 'en');
+  act(() => root.render(<I18nProvider documentTitleKey="vizTitle">{null}</I18nProvider>));
+  expect(document.title).toBe('Visualizer');
+  expect(document.documentElement.lang).toBe('en');
+
+  act(() => {
+    localStorage.setItem('language', 'ru');
+    window.dispatchEvent(new StorageEvent('storage', {
+      key: 'language',
+      oldValue: 'en',
+      newValue: 'ru',
+      storageArea: localStorage,
+    }));
+  });
+
+  expect(document.title).toBe('Визуализатор');
+  expect(document.documentElement.lang).toBe('ru');
+});
