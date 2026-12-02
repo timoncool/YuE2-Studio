@@ -762,6 +762,220 @@ describe('pauses between repeated generations (#261)', () => {
   });
 });
 
+describe('automatic Create submissions', () => {
+  const enableContinuous = () => {
+    click(host.querySelector('button[aria-label="More: create without stopping"]')!);
+    click(document.querySelector('[role="switch"][aria-label="Create without stopping"]')!);
+  };
+
+  it('repeats a MiniMax Music3 audio.cpp request with a new seed and no LM seed', async () => {
+    vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/v1/music/audio-cpp/models' ? {
+      engine: 'audio.cpp', engine_installed: true, models: [{ id: 'minimax_music3', ready: true, missing: [] }],
+    } : {}));
+    const render = (activeJobCount: number) => act(() => root.render(panel({ musicEngine: 'audio.cpp', activeJobCount })));
+    render(2);
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'Soft piano');
+    type(field('textarea[aria-label="lyrics"]')!, 'Stay until morning');
+    enableContinuous();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).not.toHaveProperty('lm_seed');
+
+    render(0);
+    expect(sent).toHaveLength(2);
+    expect(sent[1]).toMatchObject({
+      music_source: { kind: 'audio_cpp', model: 'minimax_music3' },
+      style: 'Soft piano', lyrics: 'Stay until morning', seed: expect.any(Number),
+    });
+    expect(sent[1]).not.toHaveProperty('lm_seed');
+  });
+
+  it('waits for a non-queueing backend to be idle, including before a job is accepted', async () => {
+    vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/v1/music/native/minimaxmusic-cpp/profiles' ? {
+      engine: 'minimaxmusic-cpp', engine_installed: true,
+      profiles: [{ id: 'quality-q8', label: 'Quality', ready: true, missing: [], recommended: true }],
+    } : {}));
+    const render = (activeJobCount: number, queueBusy: boolean) =>
+      act(() => root.render(panel({ musicEngine: 'minimaxmusic-cpp', activeJobCount, queueBusy })));
+    render(2, true);
+    await flush();
+    type(field('textarea[aria-label="Global metadata"]')!, 'Quiet folk');
+    type(field('textarea[aria-label="lyrics"]')!, 'Stay until morning');
+    enableContinuous();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+
+    render(1, true);
+    expect(sent).toHaveLength(1);
+    render(0, true);
+    expect(sent).toHaveLength(1);
+    render(0, false);
+    expect(sent).toHaveLength(2);
+    expect(sent[1].music_source).toEqual({ kind: 'native', engine: 'minimaxmusic-cpp', model: 'quality-q8' });
+  });
+
+  it.each([
+    { wait: 'a pause', pause: true, selection: 'changes', switchProfile: true },
+    { wait: 'a pause', pause: true, selection: 'stays', switchProfile: false },
+    { wait: 'a busy engine', pause: false, selection: 'changes', switchProfile: true },
+    { wait: 'a busy engine', pause: false, selection: 'stays', switchProfile: false },
+  ])('repeats after $wait only if the native profile stays selected ($selection)', async ({ pause, switchProfile }) => {
+    vi.mocked(fetch).mockImplementation(async url => Response.json(url === '/v1/music/native/acestep-cpp/profiles' ? {
+      engine: 'acestep-cpp', engine_installed: true,
+      profiles: [
+        { id: 'original', label: 'Original', ready: true, missing: [], recommended: true },
+        { id: 'alternate', label: 'Alternate', ready: true, missing: [] },
+      ],
+    } : {}));
+    const render = (activeJobCount: number) => act(() => root.render(panel({ musicEngine: 'acestep-cpp', activeJobCount })));
+    render(1);
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'Soft piano');
+    vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout', 'performance'] });
+    try {
+      enableContinuous();
+      if (pause) click(document.querySelector('[role="radiogroup"][aria-label="Pause"] [data-value="fixed"]')!);
+      click(buttonNamed('create')!);
+      const original = { kind: 'native', engine: 'acestep-cpp', model: 'original' };
+      expect(sent.map(request => request.music_source)).toEqual([original]);
+      if (pause) {
+        render(0);
+        expect(host.querySelector('[role="timer"]')).not.toBeNull();
+      }
+      if (switchProfile) {
+        chooseSet('alternate');
+        expect(chosenSet()).toBe('alternate');
+      }
+      if (pause) act(() => { vi.advanceTimersByTime(60_000); });
+      else render(0);
+
+      expect(sent.map(request => request.music_source)).toEqual(switchProfile ? [original] : [original, original]);
+      if (switchProfile) {
+        expect(host.querySelector('[role="timer"]')).toBeNull();
+        expect(buttonNamed('Stop')).toBeUndefined();
+      }
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('keeps a queued YuE2 request at a depth of one with fresh seeds', async () => {
+    const render = (activeJobCount: number) => act(() => root.render(panel({ activeJobCount })));
+    render(2);
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'Soft piano');
+    enableContinuous();
+    click(buttonNamed('create')!);
+    expect(sent).toHaveLength(1);
+
+    vi.spyOn(Math, 'random').mockReturnValue(0.5);
+    try {
+      render(1);
+      expect(sent).toHaveLength(2);
+      expect(sent[1]).toMatchObject({
+        music_source: { kind: 'local' }, style: 'Soft piano', seed: 0x80000000, lm_seed: 0x80000000,
+      });
+    } finally {
+      vi.restoreAllMocks();
+    }
+  });
+
+  const startAcePlan = async (button = 'aceInspireCreate') => {
+    let resolvePlan!: (response: Response) => void;
+    const pending = new Promise<Response>(resolve => { resolvePlan = resolve; });
+    const fetcher = vi.mocked(fetch).mockImplementation(async url => {
+      if (url === '/v1/ace/plan') return pending;
+      if (url === '/v1/music/native/acestep-cpp/profiles') return Response.json({
+        engine: 'acestep-cpp', engine_installed: true,
+        profiles: [
+          { id: 'original', label: 'Original', ready: true, missing: [], recommended: true },
+          { id: 'alternate', label: 'Alternate', ready: true, missing: [] },
+        ],
+      });
+      return Response.json({});
+    });
+    const render = (musicEngine: PanelProps['musicEngine']) => act(() => root.render(panel({ musicEngine })));
+    render('acestep-cpp');
+    await flush();
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'My style');
+    type(field('textarea[aria-label="aceSongIdea"]')!, 'An early morning train');
+    click(buttonNamed(button)!);
+    expect(fetcher).toHaveBeenCalledWith('/v1/ace/plan', expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ mode: 'inspire', profile: 'original', request: {
+        caption: 'An early morning train', lyrics: '', vocal_language: 'unknown',
+      } }),
+    }));
+    return {
+      render,
+      finish: async (response = Response.json({ plan: { caption: 'Written style', lyrics: 'Morning comes', duration: 42 } })) => {
+        resolvePlan(response);
+        await flush();
+      },
+    };
+  };
+
+  it('discards an ACE plan after selecting another engine', async () => {
+    const { render, finish } = await startAcePlan();
+    render('local');
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('My style');
+  });
+
+  it('discards an ACE plan even when the same engine is picked again before the answer', async () => {
+    const { render, finish } = await startAcePlan();
+    render('local');
+    render('acestep-cpp');
+    await flush();
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('My style');
+  });
+
+  it('discards an ACE plan after selecting another profile in the same engine', async () => {
+    const { finish } = await startAcePlan();
+    chooseSet('alternate');
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('My style');
+  });
+
+  it('does not create the song from a plan that finishes after Cancel all', async () => {
+    const { finish } = await startAcePlan();
+    act(() => window.dispatchEvent(new CustomEvent('yue:cancel-all')));
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('My style');
+  });
+
+  it('submits exactly one ACE request with the completed plan on the same selection', async () => {
+    const { finish } = await startAcePlan();
+    expect(sent).toHaveLength(0);
+    await finish();
+    await flush();
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      music_source: { kind: 'native', engine: 'acestep-cpp', model: 'original' },
+      style: 'Written style', lyrics: 'Morning comes', duration_seconds: 42,
+    });
+  });
+
+  it('writes the ACE plan to the form without submitting from Write the song', async () => {
+    const { finish } = await startAcePlan('aceInspire');
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('Written style');
+  });
+
+  it('does not create the song when planning fails', async () => {
+    const { finish } = await startAcePlan();
+    await finish(Response.json({ error: 'The planner failed' }, { status: 500 }));
+    expect(sent).toHaveLength(0);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not plan the song');
+  });
+});
+
 it('reads a captured window WAV through the existing cover transcription and score form', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: true } })));
   act(() => root.render(panel({})));

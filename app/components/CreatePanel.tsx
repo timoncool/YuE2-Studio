@@ -83,7 +83,7 @@ import { AceSongIdea, AceStudioFields, type AceStudioDraft, aceGenderLine, aceSt
 import { classifyCliFailure } from '../services/cliFailure';
 import { loadNativeOpenRouterCatalog, modelsForCapability, openRouterMusicFields, openRouterMusicParameters, refreshNativeOpenRouterCatalog, type NativeOpenRouterModel, type OpenRouterMusicOptions, type OpenRouterMusicParameter } from '../services/nativeOpenRouter';
 import { miDashengDurationStrings, musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
-import { useMusicPair, type PairSource } from '../services/musicPair';
+import { pairKey, useMusicPair, type PairSource } from '../services/musicPair';
 import { musicPairStrings } from '../i18n/musicPair';
 import { engineErrorText } from '../i18n/engineErrors';
 import { ErrorNote } from './kit/ErrorNote';
@@ -990,11 +990,24 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setError(classifyCliFailure(detail, t)?.title ?? createLocale.assistantRequestFailed, detail);
   };
   const [acePlanning, setAcePlanning] = useState<'inspire' | 'format' | null>(null);
+  const acePlanSelection = useRef(0);
+  // Invalidate the plan even if the person leaves this selection and then comes back to it.
+  useLayoutEffect(() => {
+    const invalidate = () => { acePlanSelection.current += 1; };
+    window.addEventListener('yue:cancel-all', invalidate);
+    return () => {
+      window.removeEventListener('yue:cancel-all', invalidate);
+      invalidate();
+    };
+  }, [musicEngine, native.selectedId, aceTask.task]);
   // what the planner replaced, for the undo link under the card it was asked from
   const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style: string; lyrics: string; draft: AceStudioDraft; duration: string } | null>(null);
-  const planAce = async (mode: 'inspire' | 'format', idea = ''): Promise<boolean> => {
-    if (!native.profile || acePlanning) return false;
-    setAceUndo({ mode, style, lyrics, draft: aceStudio, duration: native.settings.duration_seconds });
+  // Submit on the render that holds the written style and lyrics, if this is still their selection.
+  const [createAfterPlan, setCreateAfterPlan] = useState<number | null>(null);
+  const planAce = async (mode: 'inspire' | 'format', idea = '', create = false) => {
+    if (!native.profile || acePlanning) return;
+    const selection = acePlanSelection.current;
+    const undo = { mode, style, lyrics, draft: aceStudio, duration: native.settings.duration_seconds };
     setAcePlanning(mode);
     setError(null);
     const chosen = typeof aceStudio.vocal_language === 'string' ? aceStudio.vocal_language : '';
@@ -1009,23 +1022,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, profile: native.profile.id, request }),
       });
       const body = await response.json().catch(() => null) as { plan?: Record<string, unknown>; error?: string } | null;
+      if (selection !== acePlanSelection.current) return;
       if (!response.ok || !body?.plan) throw new Error(body?.error || String(response.status));
       const plan = body.plan;
+      setAceUndo(undo);
       if (typeof plan.caption === 'string' && plan.caption.trim()) setStyle(plan.caption.trim());
       if (typeof plan.lyrics === 'string' && plan.lyrics.trim()) setLyrics(plan.lyrics.trim());
       if (typeof plan.duration === 'number' && plan.duration > 0) native.set('duration_seconds', String(Math.round(plan.duration)));
       setAceStudio(current => ({ ...current, ...restoreAceStudio({ bpm: typeof plan.bpm === 'number' && plan.bpm > 0 ? plan.bpm : undefined, keyscale: plan.keyscale, timesignature: plan.timesignature, vocal_language: plan.vocal_language }) }));
-      return true;
+      if (create) setCreateAfterPlan(selection);
     } catch (reason) {
-      setError(failText.planAce, reason);
-      return false;
+      if (selection === acePlanSelection.current) setError(failText.planAce, reason);
     } finally {
       setAcePlanning(null);
     }
   };
   const [aceIdea, setAceIdea] = useState('');
-  // set when "Write and create" got its plan: the song is submitted on the render that holds the written style and lyrics
-  const [createAfterPlan, setCreateAfterPlan] = useState(false);
   const undoAcePlan = () => {
     if (!aceUndo) return;
     setStyle(aceUndo.style); setLyrics(aceUndo.lyrics); setAceStudio(aceUndo.draft); native.set('duration_seconds', aceUndo.duration); setAceUndo(null);
@@ -2501,6 +2513,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [stopForever]);
   const stopForeverOnChange = useEffectEvent(() => stopForever('changed'));
   useEffect(() => stopForeverOnChange(), [selectionKey, musicEngine]);
+  const currentPairKey = pairKey(pairSource);
+  const stopForeverOnPairChange = useEffectEvent(() => {
+    const snapshot = foreverRequest.current;
+    // The profile catalog can temporarily have no selection while it reloads.
+    if (snapshot && currentPairKey && pairKey(snapshot.music_source) !== currentPairKey) stopForever('changed');
+  });
+  useLayoutEffect(() => stopForeverOnPairChange(), [currentPairKey]);
 
   const generate = (request: YueRequest) => {
     cancelPause.current?.();
@@ -2515,13 +2534,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (nameFilled) { setName(''); setNameFilled(false); }
   };
   const repeat = useEffectEvent((snapshot: YueRequest) => {
-    onGenerate({ ...snapshot, lm_seed: Math.floor(Math.random() * 0x100000000), seed: Math.floor(Math.random() * 0x100000000) });
+    if (foreverRequest.current !== snapshot || pairKey(snapshot.music_source) !== currentPairKey) return;
+    const randomSeed = () => Math.floor(Math.random() * 0x100000000);
+    onGenerate({
+      ...snapshot,
+      seed: randomSeed(),
+      ...(snapshot.lm_seed === undefined ? {} : { lm_seed: randomSeed() }),
+    });
   });
+  const repeatWaitingForIdle = !yue && queueBusy;
   useEffect(() => {
     const snapshot = foreverRequest.current;
-    if (!forever || cloud || !modelReady || !snapshot || pauseMode !== 'none' || activeJobCount >= 2) return;
+    if (!forever || cloud || !modelReady || !snapshot || pauseMode !== 'none' || activeJobCount >= 2 || repeatWaitingForIdle) return;
     repeat(snapshot);
-  }, [forever, activeJobCount, modelReady, cloud, pauseMode]);
+  }, [forever, activeJobCount, modelReady, cloud, pauseMode, repeatWaitingForIdle]);
 
   const nextPause = useEffectEvent(() => generationPauseMs(pauseMode, pauseStart, pauseEnd));
   useEffect(() => {
@@ -2531,7 +2557,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (wait === null) return;
     const cancel = afterGenerationPause(wait, () => {
       setPauseSeconds(null);
-      if (foreverRequest.current === snapshot) repeat(snapshot);
+      repeat(snapshot);
     }, setPauseSeconds);
     cancelPause.current = cancel;
     return () => {
@@ -2595,9 +2621,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   useEffect(() => {
-    if (!createAfterPlan || acePlanning) return;
-    setCreateAfterPlan(false);
-    submit();
+    if (createAfterPlan === null || acePlanning) return;
+    setCreateAfterPlan(null);
+    if (createAfterPlan === acePlanSelection.current) submit();
   });
   const createText = createButtonStrings[language];
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
@@ -3430,7 +3456,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </div></Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
-                onCreate={idea => void planAce('inspire', idea).then(ok => { if (ok) setCreateAfterPlan(true); })}
+                onCreate={idea => void planAce('inspire', idea, true)}
                 card={(title, body, actions) => <Card title={title} actions={actions}>{body}</Card>} />}
               {mulaCover && <Card title={mulaCoverTitle(language)}>
                 <div data-create-field="cover"><MuLaCoverFields value={mulaCoverDraft.original}
