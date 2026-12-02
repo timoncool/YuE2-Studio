@@ -285,6 +285,12 @@ fn rvc_catalog_match(voice: &Value, args: &Value) -> bool {
         && args["has_sample"].as_bool().is_none_or(|requested| requested == voice["sample_audio_url"].is_string())
 }
 
+fn min_rating(args: &Value) -> Result<Option<u8>, &'static str> {
+    args.get("min_rating")
+        .map(|value| crate::rating_level(value).ok_or("min_rating must be an integer from 1 to 5"))
+        .transpose()
+}
+
 /// What an agent is answered: the parts it acts on, unless it asked for
 /// every field with response_format detailed.
 fn shape(name: &str, args: &Value, value: Value) -> Value {
@@ -313,7 +319,10 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
             value
         }
         "karaoke_settings_get" if !detailed => compact_karaoke(&value),
-        "library_liked" if !detailed => json!({ "songs": value.as_array().into_iter().flatten().map(|song| json!({ "id": song["id"], "title": song["title"], "made": song["created_at"], "liked_at": song["metadata"]["liked_at"] })).collect::<Vec<_>>() }),
+        "library_liked" if !detailed => json!({ "songs": value.as_array().into_iter().flatten().map(|song| json!({
+            "id": song["id"], "title": song["title"], "made": song["created_at"],
+            "liked_at": song["metadata"]["liked_at"], "rating": crate::rating_level(&song["metadata"]["rating"]),
+        })).collect::<Vec<_>>() }),
         // any other answer that is a whole library song
         _ if !detailed && value.get("audio_codes").is_some() && value.get("replay_request").is_some() => compact_song(&value),
         "training_checkpoint_install" | "lora_install_hf" | "lora_import_files" if value["slots"].as_array().is_some_and(Vec::is_empty) => {
@@ -323,6 +332,10 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
         }
         "library_songs_list" => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+            let min_rating = match min_rating(args) {
+                Ok(minimum) => minimum,
+                Err(problem) => return json!({ "error": problem }),
+            };
             let bound = |name: &str, end: bool| match args.get(name).and_then(Value::as_str) {
                 Some(text) => moment(text, end).map(Some),
                 None => Ok(None),
@@ -336,13 +349,17 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
                 (query.is_empty() || song["title"].as_str().unwrap_or_default().to_lowercase().contains(&query) || song["caption"].as_str().unwrap_or_default().to_lowercase().contains(&query))
                     && since.is_none_or(|since| made >= since)
                     && until.is_none_or(|until| made <= until)
+                    && min_rating.is_none_or(|minimum| crate::rating_level(&song["metadata"]["rating"]).is_some_and(|level| level >= minimum))
             });
             if detailed {
                 return Value::Array(songs.collect());
             }
             Value::Array(songs.map(|song| {
                 let style: String = song["caption"].as_str().unwrap_or_default().chars().take(90).collect();
-                let mut row = json!({ "id": song["id"], "title": song["title"], "made": song["created_at"], "style": style });
+                let mut row = json!({
+                    "id": song["id"], "title": song["title"], "made": song["created_at"], "style": style,
+                    "rating": crate::rating_level(&song["metadata"]["rating"]),
+                });
                 // a track a tool made names the one it was made from
                 if song["metadata"]["derived"].is_object() {
                     row["made_from"] = song["metadata"]["derived"]["from"].clone();
@@ -652,6 +669,13 @@ fn journal_facts(name: &str, args: &Value) -> Option<(&'static str, &'static str
         let taken_back = args.get("liked").and_then(Value::as_bool) == Some(false);
         return Some((if taken_back { "unliked" } else { "liked" }, "song"));
     }
+    if name == "library_song_rate" {
+        return match args.get("rating")? {
+            Value::Null => Some(("unrated", "song")),
+            value if crate::rating_level(value).is_some() => Some(("rated", "song")),
+            _ => None,
+        };
+    }
     JOURNAL.iter().find(|(tool, _, _)| *tool == name).map(|(_, verb, kind)| (*verb, *kind))
 }
 
@@ -758,7 +782,10 @@ async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
         "engine_resume" => "YuE2 engine resumed".into(),
         _ => change_target(kind, args, before, reply),
     };
-    let line = json!({ "source": "agent", "verb": verb, "kind": kind, "target": target });
+    let mut line = json!({ "source": "agent", "verb": verb, "kind": kind, "target": target });
+    if verb == "rated" {
+        line["text"] = Value::String(args["rating"].to_string());
+    }
     let written = match send(Method::POST, "/v1/journal".into(), line) {
         Ok(call) => call_route(call).await,
         Err(problem) => Err(problem),
@@ -2072,21 +2099,43 @@ fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- the library
             Tool {
                 name: "library_songs_list",
-                description: "The songs in the library, newest first: id, title, when made (unix seconds), made_from and made_by for a track a tool made from another (stems, processing, replay), and the start of the style. query filters by title or style; since and until (a date or date-time, or today / yesterday, in this computer's time zone) by when it was made. library_liked names the songs the user liked - the best ones; library_song_get gives one song whole. response_format detailed gives every field of every song.",
-                schema: || object(json!({ "query": { "type": "string" }, "since": { "type": "string" }, "until": { "type": "string" }, "response_format": { "type": "string", "enum": ["concise", "detailed"] } }), &[]),
-                call: |_| get("/v1/library/songs".into()),
+                description: "The songs in the library, newest first: id, title, when made (unix seconds), made_from and made_by for a track a tool made from another (stems, processing, replay), the start of the style, and the stored rating (1 to 5 or null). query filters by title or style; since and until (a date or date-time, or today / yesterday, in this computer's time zone) by when it was made. min_rating (1 to 5) excludes songs without a stored rating or below the minimum. library_liked names the songs the user liked; library_song_get gives one song whole. response_format detailed gives every field of every song.",
+                schema: || object(json!({
+                    "query": { "type": "string" },
+                    "since": { "type": "string" },
+                    "until": { "type": "string" },
+                    "min_rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+                    "response_format": { "type": "string", "enum": ["concise", "detailed"] },
+                }), &[]),
+                call: |args| {
+                    min_rating(args)?;
+                    get("/v1/library/songs".into())
+                },
             },
             Tool {
                 name: "library_liked",
-                description: "The songs the user liked (the thumbs-up in the library), the latest like first: the ones they count as the best. With library_songs_list since today it gives today's best. The like is kept with the song, so no window has to be open.",
+                description: "The songs the user liked, the latest like first, with their stored rating (1 to 5 or null). With library_songs_list since today it gives today's best. The like is kept with the song, so no window has to be open.",
                 schema: nothing,
                 call: |_| get("/v1/library/liked".into()),
             },
             Tool {
                 name: "library_song_like",
-                description: "Like a library song (liked true, the default) or take the like back (liked false), as the thumbs-up in the library does.",
+                description: "Like a library song (liked true, the default) without setting a rating, or take the like back (liked false), which also clears its rating and journals unliked.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "liked": { "type": "boolean" } }), &["song_id"]),
                 call: |args| send(Method::PUT, format!("/v1/library/songs/{}/liked", segment(&text(args, "song_id")?)), json!({ "liked": args.get("liked").and_then(Value::as_bool).unwrap_or(true) })),
+            },
+            Tool {
+                name: "library_song_rate",
+                description: "Rate a library song from 1 to 5, also liking it if needed. The journal records rated with the level as text. Explicit rating: null removes only the rating and journals unrated; use library_song_like to remove the like.",
+                schema: || object(json!({
+                    "song_id": { "type": "string" },
+                    "rating": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "null removes the rating but keeps the like" },
+                }), &["song_id", "rating"]),
+                call: |args| {
+                    let song_id = segment(&text(args, "song_id")?);
+                    let rating = args.get("rating").ok_or("'rating' is required")?;
+                    send(Method::PUT, format!("/v1/library/songs/{song_id}/rating"), json!({ "rating": rating }))
+                },
             },
             Tool {
                 name: "library_song_get",
@@ -4165,6 +4214,107 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn library_rating_tools_filter_compact_results_and_write_the_journal() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = crate::library::Library::open_at(":memory:".into(), folder.path().join("media")).unwrap();
+        let make_song = |title: &str| library.create_song(serde_json::from_value(json!({
+            "title": title, "engine_id": "test",
+        })).unwrap()).unwrap();
+        let high = make_song("Demo high");
+        let low = make_song("Demo low");
+        let without_rating = make_song("Demo liked");
+        let unrelated = make_song("Other track");
+        library.set_song_liked_at(&without_rating.id, true, Some("100")).unwrap().unwrap();
+        library.set_song_rating(&low.id, Some(3)).unwrap().unwrap();
+        library.set_song_rating(&unrelated.id, Some(5)).unwrap().unwrap();
+        let app = Router::new()
+            .route("/v1/library/songs", axum::routing::get(crate::library_songs))
+            .route("/v1/library/songs/{id}", axum::routing::get(crate::library_song))
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(crate::set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(crate::set_library_song_liked))
+            .route("/v1/library/liked", axum::routing::get(crate::library_liked))
+            .route("/v1/journal", axum::routing::post(crate::write_journal))
+            .with_state(library.clone());
+        assert!(API.set(app).is_ok(), "the test needs its own studio router");
+
+        let call = |name: &str, arguments: Value| {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+            async move {
+                let response = handle(HeaderMap::new(), axum::body::Bytes::from(body.to_string())).await;
+                let bytes = axum::body::to_bytes(response.into_body(), LIMIT).await.unwrap();
+                serde_json::from_slice::<Value>(&bytes).unwrap()["result"].clone()
+            }
+        };
+        let rate = tools().iter().find(|tool| tool.name == "library_song_rate").unwrap();
+        assert_eq!((rate.schema)()["required"], json!(["song_id", "rating"]));
+        assert_eq!((rate.schema)()["properties"]["rating"]["type"], json!(["integer", "null"]));
+        assert!(rate.description.contains("rating: null") && rate.description.contains("unrated"));
+        for hint in ["readOnlyHint", "destructiveHint", "idempotentHint", "openWorldHint"] {
+            assert_eq!(annotations(rate.name)[hint], annotations("library_song_like")[hint]);
+        }
+
+        let missing = call(rate.name, json!({ "song_id": high.id })).await;
+        assert_eq!(missing["isError"], true);
+        assert!(missing["content"][0]["text"].as_str().unwrap().contains("'rating' is required"));
+        let invalid = call(rate.name, json!({ "song_id": high.id, "rating": 2.5 })).await;
+        assert_eq!(invalid["isError"], true);
+        assert!(invalid["content"][0]["text"].as_str().unwrap().contains("invalid_rating"));
+        assert!(library.journal(10).unwrap().is_empty());
+
+        let rated = call(rate.name, json!({ "song_id": high.id, "rating": 4 })).await;
+        assert_eq!(rated["isError"], false, "{rated}");
+        assert_eq!(rated["structuredContent"]["metadata"]["rating"], 4);
+        let listed = call("library_songs_list", json!({ "query": "DEMO" })).await;
+        let rows = listed["structuredContent"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), [
+            without_rating.id.as_str(), low.id.as_str(), high.id.as_str(),
+        ]);
+        assert_eq!(rows[0].get("rating"), Some(&Value::Null));
+        assert_eq!(rows[1]["rating"], 3);
+        assert_eq!(rows[2]["rating"], 4);
+
+        let liked = call("library_liked", json!({})).await;
+        let rows = liked["structuredContent"]["songs"].as_array().unwrap();
+        let unrated = rows.last().unwrap();
+        assert_eq!(unrated["id"], without_rating.id);
+        assert_eq!(unrated["liked_at"], "100");
+        assert_eq!(unrated.get("rating"), Some(&Value::Null));
+        assert!(rows.iter().any(|row| row["id"] == high.id && row["rating"] == 4));
+
+        make_song(&format!("Demo {}", "x".repeat(LIMIT)));
+        for response_format in ["concise", "detailed"] {
+            let filtered = call("library_songs_list", json!({ "min_rating": 4, "query": "Demo", "response_format": response_format })).await;
+            let rows = filtered["structuredContent"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], high.id);
+        }
+        let filtered = call("library_songs_list", json!({ "min_rating": 1, "query": "Demo", "until": "2000-01-01" })).await;
+        assert_eq!(filtered["structuredContent"], json!([]));
+        for minimum in [Value::Null, json!("4"), json!(3.5), json!(0), json!(6)] {
+            let response = call("library_songs_list", json!({ "min_rating": minimum })).await;
+            assert_eq!(response["isError"], true);
+            assert!(response["content"][0]["text"].as_str().unwrap().contains("min_rating"));
+        }
+
+        let cleared = call(rate.name, json!({ "song_id": high.id, "rating": null })).await;
+        assert_eq!(cleared["isError"], false, "{cleared}");
+        assert_eq!(cleared["structuredContent"]["metadata"]["liked"], true);
+        assert!(cleared["structuredContent"]["metadata"].get("rating").is_none());
+        let unliked = call("library_song_like", json!({ "song_id": high.id, "liked": false })).await;
+        assert_eq!(unliked["isError"], false, "{unliked}");
+        assert!(unliked["structuredContent"]["metadata"].get("liked").is_none());
+        let journal = library.journal(10).unwrap();
+        assert_eq!(journal.len(), 3);
+        for (line, (verb, text)) in journal.iter().zip([("unliked", ""), ("unrated", ""), ("rated", "4")]) {
+            assert_eq!(line.source, "agent");
+            assert_eq!(line.kind, "song");
+            assert_eq!(line.target, high.title);
+            assert_eq!(line.verb, verb);
+            assert_eq!(line.text, text);
+        }
+    }
+
+    #[tokio::test]
     async fn long_midi_transcriptions_round_trip_through_structured_and_text_results() {
         let notes: Vec<_> = (0..4179).map(|index| json!({"start": index, "end": index + 1, "pitch": 60, "instrument": "acoustic_piano"})).collect();
         let song = json!({"song_id": "recording", "notes": notes});
@@ -4395,6 +4545,9 @@ mod tests {
         assert_eq!(journal_facts("song_create", &json!({})), Some(("started", "generation")), "the song is made later: the line says the job started");
         assert_eq!(journal_facts("library_song_like", &json!({ "liked": false })), Some(("unliked", "song")));
         assert_eq!(journal_facts("library_song_like", &json!({})), Some(("liked", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({ "rating": 4 })), Some(("rated", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({ "rating": null })), Some(("unrated", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({})), None);
         assert_eq!(journal_facts("library_songs_list", &json!({})), None, "a read leaves no line");
         assert_eq!(journal_facts("ui_click", &json!({})), None, "nor does moving the window around");
         assert_eq!(change_target("song", &json!({ "title": " Night " }), "", "{}"), "Night");
@@ -4462,7 +4615,10 @@ mod tests {
             .iter()
             .map(|tool| tool.name)
             .filter(|name| annotations(name)["readOnlyHint"] != true && !WINDOW.iter().any(|prefix| name.starts_with(prefix)) && !UNJOURNALED.contains(name))
-            .filter(|name| journal_facts(name, &json!({})).is_none())
+            .filter(|name| {
+                let args = if *name == "library_song_rate" { json!({ "rating": 1 }) } else { json!({}) };
+                journal_facts(name, &args).is_none()
+            })
             .collect();
         assert!(unwritten.is_empty(), "these change something: each goes into JOURNAL, or into this test's list with why it leaves no line: {unwritten:?}");
         for name in UNJOURNALED {

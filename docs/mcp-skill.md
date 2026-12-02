@@ -82,7 +82,15 @@ connected and the address to paste.
   over what was stored (a song or playlist edit, a dataset prepared again, stems made again,
   karaoke, MIDI, a cover) is marked destructive, so your client asks the user first.
 - **A like lives with the song**: `library_liked` (the latest like first) and
-  `library_song_like` work without the window open.
+  `library_song_like` work without the window open. A like alone has no rating.
+  `library_song_rate` takes `song_id` and a required `rating`: an integer from 1
+  to 5 also likes the song if needed and records `rated` in the journal, with the
+  level as text (for example, `"4"`). Explicit `rating: null` clears only the
+  rating and records `unrated`. To remove both the like and the rating, use
+  `library_song_like` with `liked: false` (journal: `unliked`).
+  Compact rows from `library_liked` and `library_songs_list` show the stored
+  `rating` or `null`. Use `library_songs_list` with `min_rating` (1–5) to exclude
+  songs below that level and songs without a rating.
 - **A stem belongs to its song**: the window shows it under the song it was separated
   from, `stems_split` on a song that has stems replaces the ones it makes again, and a stem
   itself is not split.
@@ -472,7 +480,7 @@ move around. Check the result with `ui_screenshot`.
 - `library_migration_sources_list` returns the installed ACE-Step and MiniMax Studio libraries known to the shared local registry, with the path and version of each source.
 - `library_migration_import` copies songs, media and ordered playlists from the previewed `path`. Repeating it for the same source directory skips imported records and preserves edits made in YuE2.
 - `library_migration_preview` takes the absolute `path` of an ACE-Step or MiniMax Studio folder (or its `data` directory). It opens the old library read-only and returns songs with available and missing media, plus each playlist’s ordered song IDs.
-- **library**: `library_songs_list` (since/until), `library_liked`, `library_song_like`, `library_song_get`, `library_song_rename` (set the title), `library_song_update`, `library_song_delete` (to the bin for 30 days, with its stems), `library_trash_list`, `library_trash_restore`, `library_trash_delete` (for good), `library_trash_empty`, `library_import_audio`, `library_file_tags_get`, `library_file_tags_set`, `library_song_files`, `library_version_select`, `library_version_delete`, `library_song_describe_style` (by ear, for a cover of a recording without one), `recording_describe_style` (the same for an audio file on disk), `library_song_note_set` (the song's note).
+- **library**: `library_songs_list` (since/until/min_rating), `library_liked`, `library_song_like`, `library_song_rate`, `library_song_get`, `library_song_rename` (set the title), `library_song_update`, `library_song_delete` (to the bin for 30 days, with its stems), `library_trash_list`, `library_trash_restore`, `library_trash_delete` (for good), `library_trash_empty`, `library_import_audio`, `library_file_tags_get`, `library_file_tags_set`, `library_song_files`, `library_version_select`, `library_version_delete`, `library_song_describe_style` (by ear, for a cover of a recording without one), `recording_describe_style` (the same for an audio file on disk), `library_song_note_set` (the song's note).
 - `album_reorder` saves the library album order. Pass `ids` containing every album ID exactly once. The track order within each album is preserved.
 - **playlist**: `playlist_list`, `playlist_create`, `playlist_update`, `playlist_delete`, `playlist_get`, `playlist_select_preferred_take` (records a member as `preferred_song_id`).
 - **cover**: `cover_draw`, `cover_templates_get`, `cover_templates_set`, `cover_set_from_file`, `cover_prompt_render`, `cover_look_get`, `cover_look_set` (the photo or pattern of tracks without a cover, unique: each track's pattern drawn from its words and music style, kept in the file or not), `cover_scenes`, `cover_photos_search`, `video_backgrounds_search`, `song_cover_photo_set`, `song_cover_pattern_set`.

@@ -2104,6 +2104,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/library/trash/{id}", axum::routing::delete(delete_trashed_song))
         .route("/v1/library/trash/{id}/restore", post(restore_library_song))
         .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+        .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
         .route("/v1/library/songs/{id}/note", axum::routing::put(set_library_song_note))
         .route("/v1/library/liked", get(library_liked))
         .route("/v1/journal", get(read_journal).post(write_journal).delete(clear_journal))
@@ -2324,8 +2325,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     Ok(())
 }
 
-async fn library_songs(State(state): State<AppState>) -> Result<Json<Vec<Value>>, (StatusCode, Json<ApiError>)> {
-    let songs = state.library.list_songs().map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
+async fn library_songs(State(library): State<library::Library>) -> Result<Json<Vec<Value>>, (StatusCode, Json<ApiError>)> {
+    let songs = library.list_songs().map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?;
     songs.iter().map(listed_song).collect::<Result<Vec<_>, _>>().map(Json).map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))
 }
 
@@ -2405,6 +2406,7 @@ fn kept(value: &Option<Value>) -> bool {
 #[derive(Deserialize)]
 struct LikeInput {
     liked: bool,
+    liked_at: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -2424,18 +2426,45 @@ async fn set_library_song_note(State(state): State<AppState>, Path(id): Path<Str
 }
 
 /// The thumbs-up: set or take back, kept with the song.
-async fn set_library_song_liked(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<LikeInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
-    state
-        .library
-        .set_song_liked(&id, input.liked)
+async fn set_library_song_liked(State(library): State<library::Library>, Path(id): Path<String>, Json(input): Json<LikeInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+    let liked_at = input.liked_at.as_deref();
+    if liked_at.is_some_and(|stamp| stamp.parse::<u64>().is_err()) {
+        return Err(typed_coded_error(StatusCode::BAD_REQUEST, "invalid_liked_at", "liked_at must be Unix epoch seconds"));
+    }
+    library
+        .set_song_liked_at(&id, input.liked, liked_at)
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .map(Json)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))
 }
 
+fn rating_level(value: &Value) -> Option<u8> {
+    let level = value.as_u64()?;
+    (1..=5).contains(&level).then_some(level as u8)
+}
+
+async fn set_library_song_rating(
+    State(library): State<library::Library>,
+    Path(id): Path<String>,
+    input: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
+) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+    let invalid_rating = || typed_coded_error(StatusCode::BAD_REQUEST, "invalid_rating", "rating must be an integer from 1 to 5 or null");
+    let Json(body) = input.map_err(|_| invalid_rating())?;
+    let rating = match body.get("rating") {
+        Some(Value::Null) => None,
+        Some(value) => Some(rating_level(value).ok_or_else(invalid_rating)?),
+        None => return Err(invalid_rating()),
+    };
+    library
+        .set_song_rating(&id, rating)
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map(Json)
+        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found"))
+}
+
 /// The liked songs, the latest like first.
-async fn library_liked(State(state): State<AppState>) -> Result<Json<Vec<library::Song>>, (StatusCode, Json<ApiError>)> {
-    state.library.liked_songs().map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+async fn library_liked(State(library): State<library::Library>) -> Result<Json<Vec<library::Song>>, (StatusCode, Json<ApiError>)> {
+    library.liked_songs().map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 /// The journal's latest lines, the newest first: what agents changed and what
@@ -2446,7 +2475,7 @@ async fn read_journal(State(state): State<AppState>) -> Result<Json<Vec<library:
 
 /// A line for the journal: an agent's change as facts (the studio's MCP writes
 /// those), or a message a window showed.
-async fn write_journal(State(state): State<AppState>, Json(entry): Json<library::JournalEntry>) -> Result<Json<library::JournalEntry>, (StatusCode, Json<ApiError>)> {
+async fn write_journal(State(library): State<library::Library>, Json(entry): Json<library::JournalEntry>) -> Result<Json<library::JournalEntry>, (StatusCode, Json<ApiError>)> {
     let complete = match entry.source.as_str() {
         "agent" => !entry.verb.is_empty() && !entry.kind.is_empty(),
         "studio" => !entry.text.trim().is_empty(),
@@ -2455,7 +2484,7 @@ async fn write_journal(State(state): State<AppState>, Json(entry): Json<library:
     if !complete {
         return Err(api_error(StatusCode::BAD_REQUEST, "a journal line is an agent's change (verb and kind) or a studio message (text)".into()));
     }
-    state.library.note_journal(&entry).map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
+    library.note_journal(&entry).map(Json).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
 
 async fn clear_journal(State(state): State<AppState>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
@@ -2469,7 +2498,10 @@ async fn remove_journal_entry(State(state): State<AppState>, Path(id): Path<i64>
         Err(error) => Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())),
     }
 }
-async fn library_song(State(state): State<AppState>,Path(id):Path<String>)->Result<Json<library::Song>,(StatusCode,Json<ApiError>)>{state.library.get_song(&id).map_err(|e|api_error(StatusCode::INTERNAL_SERVER_ERROR,e.to_string()))?.map(Json).ok_or_else(||api_error(StatusCode::NOT_FOUND,"Song not found".into()))}
+async fn library_song(State(library): State<library::Library>, Path(id): Path<String>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+    library.get_song(&id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map(Json).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))
+}
 /// Refuses new work on a song that is in the bin, by its name, until it is restored.
 fn refuse_trashed(song: &library::Song) -> Result<(), (StatusCode, Json<ApiError>)> {
     if library::is_trashed(song) {
@@ -2485,6 +2517,12 @@ fn trashed_song_message(song: &library::Song) -> String {
 impl axum::extract::FromRef<AppState> for library::Library {
     fn from_ref(state: &AppState) -> Self {
         state.library.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for Arc<RwLock<Option<processing::ProcessRun>>> {
+    fn from_ref(state: &AppState) -> Self {
+        state.processing_run.clone()
     }
 }
 
@@ -2632,12 +2670,16 @@ fn derived_from(song: &library::Song) -> Option<(&str, &str)> {
 /// Gives a track made by a tool the cover of the one it was made from: a
 /// placeholder stays a placeholder, a photograph keeps where it came from.
 fn cover_like(state: &AppState, from: &library::Song, to: &str) -> anyhow::Result<()> {
-    if let Some((path, media_type)) = state.library.cover_path_for_song(from) {
+    copy_library_cover(&state.library, from, to)
+}
+
+fn copy_library_cover(library: &library::Library, from: &library::Song, to: &str) -> anyhow::Result<()> {
+    if let Some((path, media_type)) = library.cover_path_for_song(from) {
         let image = std::fs::read(&path).with_context(|| format!("read the cover {}", path.display()))?;
         let source = from.metadata.get("cover_source").and_then(Value::as_str);
         match from.metadata.get("cover_placeholder").and_then(Value::as_str) {
-            Some(look) => state.library.store_placeholder_cover(to, &image, &media_type, look, source)?,
-            None => state.library.store_chosen_cover(to, &image, &media_type, source)?,
+            Some(look) => library.store_placeholder_cover(to, &image, &media_type, look, source)?,
+            None => library.store_chosen_cover(to, &image, &media_type, source)?,
         };
     }
     Ok(())
@@ -2648,10 +2690,9 @@ fn cover_like(state: &AppState, from: &library::Song, to: &str) -> anyhow::Resul
 /// wears the original's cover. Separating the song again replaces its stems
 /// in the library instead of adding more: the new ones are in before the old
 /// ones go, so a stem file held open by a player costs nothing but itself.
-fn stems_into_library(state: &AppState, song_id: &str, stems: &[String], model: &str) -> anyhow::Result<(Vec<String>, Option<String>)> {
-    let original = state.library.get_song(song_id)?.ok_or_else(|| anyhow::anyhow!("the song {song_id} is gone"))?;
-    let replaced: Vec<library::Song> = state
-        .library
+fn stems_into_library(library: &library::Library, song_id: &str, stems: &[String], model: &str) -> anyhow::Result<(Vec<String>, Option<String>)> {
+    let original = library.get_song(song_id)?.ok_or_else(|| anyhow::anyhow!("the song {song_id} is gone"))?;
+    let replaced: Vec<library::Song> = library
         .list_songs()?
         .into_iter()
         .filter(|old| {
@@ -2661,9 +2702,9 @@ fn stems_into_library(state: &AppState, song_id: &str, stems: &[String], model: 
         .collect();
     let mut added = Vec::new();
     for stem in stems {
-        let audio = std::fs::read(stem_path(state, song_id, stem)).with_context(|| format!("read the {stem} stem"))?;
+        let audio = std::fs::read(library_stem_path(library, song_id, stem)).with_context(|| format!("read the {stem} stem"))?;
         let duration = library::audio_duration_seconds(&audio, "wav", None);
-        let song = state.library.import_audio_song(library::AudioImportInput {
+        let song = library.import_audio_song(library::AudioImportInput {
             title: format!("{} · {stem}", original.title),
             caption: original.caption.clone(),
             // the words belong to the voice, not to the drums
@@ -2679,17 +2720,21 @@ fn stems_into_library(state: &AppState, song_id: &str, stems: &[String], model: 
             audio_extension: "wav".into(),
             audio,
         })?.song;
-        cover_like(state, &original, &song.id)?;
+        copy_library_cover(library, &original, &song.id)?;
         added.push(song.id);
     }
-    let kept = remove_replaced_tracks(state, &replaced)?;
+    let kept = remove_replaced_tracks(library, &replaced)?;
     let problem = (!kept.is_empty()).then(|| format!("the new stems are in the library, but files of the old ones could not be removed: {}", kept.join("; ")));
     Ok((added, problem))
 }
 
 /// Where a song's stems live: beside the track, named after it.
 fn stem_path(state: &AppState, song_id: &str, stem: &str) -> PathBuf {
-    state.library.media_dir().join(format!("{song_id}-{stem}.wav"))
+    library_stem_path(&state.library, song_id, stem)
+}
+
+fn library_stem_path(library: &library::Library, song_id: &str, stem: &str) -> PathBuf {
+    library.media_dir().join(format!("{song_id}-{stem}.wav"))
 }
 
 /// The stems a separator leaves.
@@ -3616,12 +3661,13 @@ struct KeepProcessingRequest {
 
 /// Keeps the preview as a version of its track, playing from now on.
 async fn keep_processing(
-    State(state): State<AppState>,
+    State(library): State<library::Library>,
+    State(processing_run): State<Arc<RwLock<Option<processing::ProcessRun>>>>,
     Json(input): Json<KeepProcessingRequest>,
 ) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
-    let run = state.processing_run.read().await.clone().filter(|run| run.preview_ready);
+    let run = processing_run.read().await.clone().filter(|run| run.preview_ready);
     let run = run.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "there is no processed preview to keep".into()))?;
-    let media = state.library.media_dir().to_path_buf();
+    let media = library.media_dir().to_path_buf();
     let preview = run
         .preview
         .as_deref()
@@ -3632,18 +3678,18 @@ async fn keep_processing(
     let stored = media.join(&filename);
     std::fs::rename(&preview, &stored).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("store the version: {error}")))?;
     let reference_title = match &run.request.master {
-        Some(processing::MasterSource::Song { song_id }) => state.library.get_song(song_id).ok().flatten().map(|song| song.title),
+        Some(processing::MasterSource::Song { song_id }) => library.get_song(song_id).ok().flatten().map(|song| song.title),
         _ => None,
     };
     let settings = processing::settings_record(&run.request, reference_title.as_deref());
     // the result is a track of its own, made from the one it processed
     let recorded = (|| -> anyhow::Result<library::Song> {
-        let original = state.library.get_song(&run.song_id)?.ok_or_else(|| anyhow::anyhow!("Song not found"))?;
+        let original = library.get_song(&run.song_id)?.ok_or_else(|| anyhow::anyhow!("Song not found"))?;
         let audio = std::fs::read(&stored).with_context(|| format!("read {}", stored.display()))?;
         let label = if input.label.trim().is_empty() { run.stages.join(" + ") } else { input.label.trim().to_string() };
         let mut settings = settings;
         settings["label"] = Value::from(label.clone());
-        let song = state.library.create_song(library::SongInput {
+        let song = library.create_song(library::SongInput {
             title: format!("{} · {label}", original.title),
             audio_path: Some(stored.display().to_string()),
             caption: original.caption.clone(),
@@ -3660,7 +3706,7 @@ async fn keep_processing(
             source: "processing".into(),
         })?;
         // The library has committed the audio path. Artwork is optional from this point on.
-        if let Err(error) = cover_like(&state, &original, &song.id) {
+        if let Err(error) = copy_library_cover(&library, &original, &song.id) {
             eprintln!("[WARN] processing: saved version {} without copying the cover from {}: {error:#}", song.id, original.id);
         }
         Ok(song)
@@ -3676,7 +3722,7 @@ async fn keep_processing(
             return Err(problem);
         }
     };
-    let mut current = state.processing_run.write().await;
+    let mut current = processing_run.write().await;
     if current.as_ref().is_some_and(|now| now.id == run.id) {
         for file in current.take().map(|run| run.leftovers(&media)).unwrap_or_default() {
             let _ = std::fs::remove_file(file);
@@ -4869,7 +4915,7 @@ async fn start_separation(
         let _guard = separation_guard;
         // still on this thread: the stems are hundreds of megabytes to copy
         let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
-        let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&background, &song_id, stems, model));
+        let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&background.library, &song_id, stems, model));
 
         let handle = tokio::runtime::Handle::current();
         handle.spawn(async move {
@@ -5348,7 +5394,7 @@ fn restored_into_library(state: &AppState, source: &RestoreSource, audio: Vec<u8
     };
     cover_like(state, original, &song.id)?;
     let replaced: Vec<library::Song> = state.library.list_songs()?.into_iter().filter(|old| old.id != song.id && derived_from(old) == Some((original.id.as_str(), "restore"))).collect();
-    let kept = remove_replaced_tracks(state, &replaced)?;
+    let kept = remove_replaced_tracks(&state.library, &replaced)?;
     let problem = (!kept.is_empty()).then(|| format!("the restored track is in the library, but files of the earlier one could not be removed: {}", kept.join("; ")));
     Ok((song.id, problem))
 }
@@ -6457,13 +6503,13 @@ fn delete_songs_for_good(
     library.purge_trashed_group(id, |songs, keep| recycle_unshared_files(songs, keep, files, recycle))
 }
 
-fn remove_replaced_tracks(state: &AppState, replaced: &[library::Song]) -> anyhow::Result<Vec<String>> {
+fn remove_replaced_tracks(library: &library::Library, replaced: &[library::Song]) -> anyhow::Result<Vec<String>> {
     if replaced.is_empty() {
         return Ok(Vec::new());
     }
     let mut kept = Vec::new();
-    state.library.delete_replaced_songs(replaced, |songs, survivors| {
-        for path in unshared_song_files(songs, survivors, |song| song_files(&state.library, song))? {
+    library.delete_replaced_songs(replaced, |songs, survivors| {
+        for path in unshared_song_files(songs, survivors, |song| song_files(library, song))? {
             if let Err(error) = std::fs::remove_file(&path) {
                 kept.push(format!("{}: {error}", path.display()));
             }
@@ -15840,6 +15886,160 @@ pub(crate) fn coded_error(status: StatusCode, code: &str, error: impl Into<Strin
 #[cfg(test)]
 mod tests {
     use super::*;
+    use axum::http::Method;
+
+    async fn library_json_request(app: &Router, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
+        let request = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json")
+            .body(Body::from(body.to_owned())).unwrap();
+        let response = app.clone().oneshot(request).await.unwrap();
+        let status = response.status();
+        let bytes = axum::body::to_bytes(response.into_body(), 8192).await.unwrap();
+        (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[tokio::test]
+    async fn library_rating_validates_requests_and_preserves_likes_and_undo_order() {
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let create_song = |title: &str| library.create_song(serde_json::from_value(json!({
+            "title": title, "engine_id": "test", "metadata": { "tags": ["demo"] },
+        })).unwrap()).unwrap();
+        let song = create_song("Rate this");
+        let other = create_song("Like only");
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+            .route("/v1/library/liked", get(library_liked))
+            .with_state(library.clone());
+        let rating = format!("/v1/library/songs/{}/rating", song.id);
+        let liked = format!("/v1/library/songs/{}/liked", song.id);
+        for input in [
+            "{}", "null", "[]", "4", r#"{"rating":"4"}"#, r#"{"rating":true}"#, r#"{"rating":{}}"#,
+            r#"{"rating":2.5}"#, r#"{"rating":2.0}"#, r#"{"rating":-1}"#, r#"{"rating":0}"#, r#"{"rating":6}"#, r#"{"rating": "#,
+        ] {
+            let (status, error) = library_json_request(&app, Method::PUT, &rating, input).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST, "{input}");
+            assert_eq!(error["code"], "invalid_rating");
+        }
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, song.metadata);
+        let (status, error) = library_json_request(&app, Method::PUT, "/v1/library/songs/missing/rating", r#"{"rating":null}"#).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(error["code"], "song_not_found");
+
+        let (status, rated) = library_json_request(&app, Method::PUT, &rating, r#"{"rating":1}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        let rated: library::Song = serde_json::from_value(rated).unwrap();
+        assert_eq!(rated.id, song.id);
+        assert_eq!(rated.title, song.title);
+        assert_eq!(rated.updated_at, song.updated_at);
+        assert_eq!(rated.metadata["liked"], true);
+        assert_eq!(rated.metadata["rating"], 1);
+        assert!(rated.metadata["liked_at"].as_str().unwrap().parse::<u64>().unwrap() > 0);
+        let (status, changed) = library_json_request(&app, Method::PUT, &rating, r#"{"rating":5}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(changed["metadata"]["rating"], 5);
+        assert_eq!(changed["metadata"]["liked_at"], rated.metadata["liked_at"]);
+        let (status, cleared) = library_json_request(&app, Method::PUT, &rating, r#"{"rating":null}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cleared["metadata"]["liked"], true);
+        assert_eq!(cleared["metadata"]["liked_at"], rated.metadata["liked_at"]);
+        assert!(cleared["metadata"].get("rating").is_none());
+        assert_eq!(library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await.0, StatusCode::OK);
+
+        let other_liked = format!("/v1/library/songs/{}/liked", other.id);
+        let (status, old_like) = library_json_request(&app, Method::PUT, &other_liked, r#"{"liked":true}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(old_like["metadata"]["liked"], true);
+        assert!(old_like["metadata"].get("rating").is_none());
+        for stamp in ["-1", "18446744073709551616", "2026-12-01T00:00:00Z"] {
+            let input = json!({"liked":true, "liked_at":stamp}).to_string();
+            let (status, error) = library_json_request(&app, Method::PUT, &liked, &input).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(error["code"], "invalid_liked_at");
+        }
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, song.metadata);
+
+        let (status, liked_earlier) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":true,"liked_at":"100"}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        let stamp = &liked_earlier["metadata"]["liked_at"];
+        assert_eq!(stamp, "100");
+        assert_eq!(library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await.0, StatusCode::OK);
+        let (status, before) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(before[0]["id"], other.id);
+        assert_eq!(before[1]["id"], song.id);
+
+        let (status, unliked) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(unliked["metadata"], song.metadata);
+        let input = json!({"liked":true, "liked_at":stamp}).to_string();
+        assert_eq!(library_json_request(&app, Method::PUT, &liked, &input).await.0, StatusCode::OK);
+        assert_eq!(library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await.0, StatusCode::OK);
+        let (status, after) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn library_stems_and_processed_tracks_do_not_inherit_reactions() {
+        #[derive(Clone)]
+        struct Fixture {
+            library: library::Library,
+            run: Arc<RwLock<Option<processing::ProcessRun>>>,
+        }
+        impl axum::extract::FromRef<Fixture> for library::Library {
+            fn from_ref(state: &Fixture) -> Self { state.library.clone() }
+        }
+        impl axum::extract::FromRef<Fixture> for Arc<RwLock<Option<processing::ProcessRun>>> {
+            fn from_ref(state: &Fixture) -> Self { state.run.clone() }
+        }
+
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        let workspace = processing::workspace(&media);
+        fs::create_dir_all(&workspace).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media).unwrap();
+        let source = library.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Source", "engine_id": "test",
+        })).unwrap()).unwrap();
+        library.set_song_rating(&source.id, Some(5)).unwrap().unwrap();
+
+        let stem_path = library_stem_path(&library, &source.id, "vocals");
+        let spec = hound::WavSpec { channels: 1, sample_rate: 16000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
+        let mut wav = hound::WavWriter::create(&stem_path, spec).unwrap();
+        wav.write_sample(10i16).unwrap();
+        wav.finalize().unwrap();
+        let (stems, problem) = stems_into_library(&library, &source.id, &["vocals".into()], "fixture").unwrap();
+        assert!(problem.is_none());
+        assert_eq!(stems.len(), 1);
+        let stem = library.get_song(&stems[0]).unwrap().unwrap();
+
+        let preview = "preview.wav";
+        fs::copy(&stem_path, workspace.join(preview)).unwrap();
+        let run = processing::ProcessRun {
+            id: "fixture".into(), song_id: source.id.clone(), stages: vec!["normalize"], stage: None,
+            done: true, error: None, preview: Some(preview.into()), preview_ready: true,
+            request: processing::ProcessRequest::default(),
+        };
+        let state = Fixture { library: library.clone(), run: Arc::new(RwLock::new(Some(run))) };
+        let app = Router::new().route("/v1/processing/keep", post(keep_processing)).with_state(state);
+        let (status, processed) = library_json_request(&app, Method::POST, "/v1/processing/keep", "{}").await;
+        assert_eq!(status, StatusCode::OK, "{processed}");
+        let processed: library::Song = serde_json::from_value(processed).unwrap();
+        let processed = library.get_song(&processed.id).unwrap().unwrap();
+        for (track, tool) in [(stem, "stems"), (processed, "processing")] {
+            assert_eq!(derived_from(&track), Some((source.id.as_str(), tool)));
+            for key in ["liked", "liked_at", "rating"] {
+                assert!(track.metadata.get(key).is_none(), "{tool} inherited {key}");
+            }
+        }
+        let liked = library.liked_songs().unwrap();
+        assert_eq!(liked.len(), 1);
+        assert_eq!(liked[0].id, source.id);
+        assert_eq!(liked[0].metadata["rating"], 5);
+    }
 
     #[tokio::test]
     async fn library_media_keeps_serving_the_requested_take_after_switching() {
