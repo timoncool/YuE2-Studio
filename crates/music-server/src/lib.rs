@@ -1886,13 +1886,16 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/rvc/voices", get(rvc_voices::list))
         .route("/v1/rvc/apply", post(rvc_apply::apply))
         .route("/v1/seed-vc", get(seed_vc::status).post(seed_vc::apply))
-        .route("/v1/seed-vc/install", post(seed_vc::install))
+        .route("/v1/seed-vc/install", post(seed_vc::install).delete(seed_vc::cancel_install))
         .route("/v1/rvc/preview", post(rvc_audition::preview))
         .route("/v1/rvc/preview/{id}/{side}", get(rvc_audition::audio))
         .route("/v1/rvc/selection", get(rvc_quick::selected).put(rvc_quick::select))
         .route("/v1/rvc/quick", get(list_quick_rvc).post(rvc_quick::start))
         .route("/v1/rvc/quick/{id}", get(rvc_quick::status).delete(rvc_quick::cancel))
-        .route("/v1/rvc/apply/setup", get(rvc_apply::setup).post(rvc_apply::install))
+        .route(
+            "/v1/rvc/apply/setup",
+            get(rvc_apply::setup).post(rvc_apply::install).delete(rvc_apply::cancel_install),
+        )
         .route("/v1/rvc/voices/{id}", axum::routing::delete(rvc_voices::remove))
         .route("/v1/components", get(components::status))
         .route("/v1/components/refresh", post(components::refresh_now))

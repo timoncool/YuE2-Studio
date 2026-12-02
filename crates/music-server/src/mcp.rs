@@ -575,6 +575,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("hotstep_heartmula_training_install", "started", "download"),
     ("hotstep_heartmula_install", "started", "download"),
     ("seed_vc_install", "started", "download"),
+    ("seed_vc_install_cancel", "cancelled", "download"),
     ("training_continue", "started", "training"),
     ("training_checkpoints_listen", "started", "training"),
     ("training_cancel", "cancelled", "training"),
@@ -590,6 +591,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("rvc_catalog_refresh", "refreshed", "rvc_catalog"),
     ("rvc_catalog_install", "installed", "rvc_voice"),
     ("rvc_apply_install", "installed", "model"),
+    ("rvc_apply_install_cancel", "cancelled", "download"),
     ("native_music_runtime_install", "started", "download"),
     ("native_music_runtime_cancel", "cancelled", "download"),
     ("native_music_model_install", "started", "download"),
@@ -3119,6 +3121,12 @@ fn tools() -> &'static [Tool] {
                 call: |_| post("/v1/rvc/apply/setup".into(), json!({})),
             },
             Tool {
+                name: "rvc_apply_install_cancel",
+                description: "Cancel the active download of the audio.cpp RVC conversion components.",
+                schema: nothing,
+                call: |_| send(Method::DELETE, "/v1/rvc/apply/setup".into(), json!({})),
+            },
+            Tool {
                 name: "rvc_native_runtime_status",
                 description: "Check host support, selected backend, remaining bytes and download progress for vocal-fast-rs without starting the worker.",
                 schema: rvc_runtime_schema,
@@ -3167,6 +3175,12 @@ fn tools() -> &'static [Tool] {
                 description: "Download the Seed-VC weights, and the audio.cpp runtime when it is missing. Progress is in seed_vc_status.",
                 schema: nothing,
                 call: |_| post("/v1/seed-vc/install".into(), json!({})),
+            },
+            Tool {
+                name: "seed_vc_install_cancel",
+                description: "Cancel the active installation of Seed-VC or SoulX-Singer voice conversion components.",
+                schema: nothing,
+                call: |_| send(Method::DELETE, "/v1/seed-vc/install".into(), json!({})),
             },
             Tool {
                 name: "seed_vc_apply",
@@ -4867,6 +4881,20 @@ mod tests {
         assert!(stale.is_empty(), "these routes of NOT_TOOLS are reached by a tool: drop them from NOT_TOOLS: {stale:?}");
         let missing: Vec<String> = routes.iter().zip(&covered).filter(|(_, done)| !**done).map(|((method, path), _)| format!("{method} {path}")).collect();
         assert!(missing.is_empty(), "these routes have no tool: give each one, or put it into NOT_TOOLS with why: {missing:?}");
+    }
+
+    #[test]
+    fn converter_install_cancel_tools_map_to_delete_routes() {
+        for (name, path) in [
+            ("rvc_apply_install_cancel", "/v1/rvc/apply/setup"),
+            ("seed_vc_install_cancel", "/v1/seed-vc/install"),
+        ] {
+            let tool = tools().iter().find(|tool| tool.name == name).expect(name);
+            assert_eq!((tool.schema)(), nothing());
+            let call = (tool.call)(&json!({})).unwrap();
+            assert_eq!(call.method, Method::DELETE);
+            assert_eq!(call.path, path);
+        }
     }
 
     #[tokio::test]
