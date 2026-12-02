@@ -1,4 +1,4 @@
-import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { failureStrings } from '../i18n/failures';
 import { formatSize } from '../services/fileSize';
@@ -23,10 +23,18 @@ export const FilesPanel: React.FC = () => {
   const [, redraw] = useState(0);
   const panel = useFloatable('files', { x: window.innerWidth - 360, y: 64 });
   const shown = useRef(0);
-  const dockButton = useRef<HTMLButtonElement>(null);
-  const minimizeButton = useRef<HTMLButtonElement>(null);
-  // Remember the control's ref because its DOM node remounts on docking.
-  const opener = useRef<React.RefObject<HTMLButtonElement | null> | null>(null);
+  const opener = useRef<HTMLButtonElement | null>(null);
+
+  const focusMinimizeButton = useCallback((button: HTMLButtonElement | null) => {
+    if (button && opener.current) button.focus();
+  }, []);
+
+  const restoreDockFocus = useCallback((button: HTMLButtonElement | null) => {
+    if (!button || !opener.current) return;
+    // The original dock button unmounts while the panel is floating.
+    opener.current = null;
+    button.focus();
+  }, []);
 
   useEffect(() => onSaving((change) => {
     if (change.state === 'error' && change.error) {
@@ -49,16 +57,6 @@ export const FilesPanel: React.FC = () => {
     shown.current = files.length;
   }, [files.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
-  useLayoutEffect(() => {
-    if (!opener.current) return;
-    if (panel.floating) {
-      minimizeButton.current?.focus();
-    } else {
-      opener.current.current?.focus();
-      opener.current = null;
-    }
-  }, [panel.floating]);
-
   if (!files.length) return null;
   const notice = error && createPortal(
     <Toast message={error.name ? `${error.name}: ${failureStrings[language].fileSave}` : failureStrings[language].fileSave} detail={error.detail} type="error" isVisible onClose={() => setError(undefined)} />,
@@ -71,9 +69,9 @@ export const FilesPanel: React.FC = () => {
     return <>{notice}{slot && createPortal(
       <button
         type="button"
-        ref={dockButton}
-        onClick={() => {
-          opener.current = dockButton;
+        ref={restoreDockFocus}
+        onClick={(event) => {
+          opener.current = event.currentTarget;
           panel.pop();
         }}
         title={t('filesTitle')}
@@ -110,7 +108,7 @@ export const FilesPanel: React.FC = () => {
             <Move size={12} />
             {t('filesTitle')}
           </span>
-          <button type="button" ref={minimizeButton} onClick={panel.dock} title={t('filesDock')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
+          <button type="button" ref={focusMinimizeButton} onClick={panel.dock} title={t('filesDock')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
             <Minimize2 size={14} />
           </button>
         </div>

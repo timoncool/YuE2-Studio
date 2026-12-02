@@ -99,6 +99,7 @@ it('cancels the ZIP save from the actual export dialog without uploading the arc
 });
 
 describe('files panel focus', () => {
+  const minimizeSelector = 'button[title="Back to the sidebar"]';
   let slot: HTMLDivElement;
   let outside: HTMLButtonElement;
   let minimize: HTMLButtonElement;
@@ -121,7 +122,7 @@ describe('files panel focus', () => {
     await act(async () => {
       expect(await saveFile(name, song)).toBe('saved');
     });
-    minimize = host.querySelector<HTMLButtonElement>('button[title]')!;
+    minimize = host.querySelector<HTMLButtonElement>(minimizeSelector)!;
     expect(minimize).not.toBeNull();
   });
 
@@ -138,7 +139,7 @@ describe('files panel focus', () => {
     opener.focus();
     act(() => opener.click());
     expect(slot.querySelector('button')).toBeNull();
-    const firstMinimize = host.querySelector<HTMLButtonElement>('button[title]')!;
+    const firstMinimize = host.querySelector<HTMLButtonElement>(minimizeSelector)!;
     expect(document.activeElement).toBe(firstMinimize);
 
     const escape = new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true });
@@ -150,11 +151,30 @@ describe('files panel focus', () => {
 
     act(() => restoredOpener.click());
     expect(slot.querySelector('button')).toBeNull();
-    const secondMinimize = host.querySelector<HTMLButtonElement>('button[title]')!;
+    const secondMinimize = host.querySelector<HTMLButtonElement>(minimizeSelector)!;
     expect(document.activeElement).toBe(secondMinimize);
     act(() => secondMinimize.click());
     expect(slot.querySelector('button')).not.toBeNull();
     expect(document.activeElement).toBe(slot.querySelector('button'));
+  });
+
+  it('restores focus when the dock button mounts after the panel is minimized', () => {
+    act(() => minimize.click());
+    const opener = slot.querySelector('button')!;
+    act(() => opener.click());
+    const floatingMinimize = host.querySelector<HTMLButtonElement>(minimizeSelector)!;
+    expect(document.activeElement).toBe(floatingMinimize);
+
+    slot.removeAttribute('id');
+    act(() => floatingMinimize.click());
+    expect(floatingMinimize.isConnected).toBe(false);
+    expect(slot.querySelector('button')).toBeNull();
+
+    slot.id = 'dock-slot';
+    act(() => { window.dispatchEvent(new Event('resize')); });
+    const restoredOpener = slot.querySelector('button');
+    expect(restoredOpener).not.toBeNull();
+    expect(document.activeElement).toBe(restoredOpener);
   });
 
   it('leaves Escape alone outside the panel and inside a child dialog', () => {
