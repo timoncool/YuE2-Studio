@@ -14,6 +14,7 @@ const EXTENSIONS = new Map<string, string>([
   ['application/ogg', 'ogg'],
   ['audio/opus', 'opus'],
   ['audio/mp4', 'm4a'],
+  ['audio/m4a', 'm4a'],
   ['audio/x-m4a', 'm4a'],
   ['video/mp4', 'mp4'],
   ['audio/aac', 'aac'],
