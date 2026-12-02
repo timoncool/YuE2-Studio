@@ -4,7 +4,7 @@ The tables are the reviewed data; this script assembles them and holds every ent
 full rules (the studio itself only leaves out what it cannot use). Publishing (signature,
 sequence, address checks) is publish-components.ps1.
 
-  build_catalogue.py [output]   # default docs/components/1/components.json
+  build_catalogue.py <output>   # the shipped catalogue is written only by the publisher
 """
 import json
 import re
@@ -36,7 +36,11 @@ def fail(message):
 
 def main():
     published = ROOT / "docs" / "components" / "1" / "components.json"
-    target = Path(sys.argv[1]) if len(sys.argv) > 1 else published
+    if len(sys.argv) != 2:
+        fail("usage: build_catalogue.py <output>; use publish-components.ps1 to update the signed catalogue")
+    target = Path(sys.argv[1])
+    if target.resolve() in (published.resolve(), published.with_suffix(".json.sig").resolve()):
+        fail("use publish-components.ps1 to update the signed catalogue")
     files = {}
     sets = {}
     voices = None
@@ -47,14 +51,31 @@ def main():
             if engines is not None:
                 fail(f"{table.name}: the engine builds are defined twice")
             engines = data["engines"]
-            for build in engines:
-                where = f"{table.name}: engine {build.get('engine')} {build.get('platform')} {build.get('revision', '')[:12]}"
-                if not build.get("url", "").startswith("https://") or MOVING.search(build["url"]):
+            if not isinstance(engines, list):
+                fail(f"{table.name}: engines must be an array")
+            for index, build in enumerate(engines):
+                where = f"{table.name}: engines[{index}]"
+                if not isinstance(build, dict):
+                    fail(f"{where} must be an object")
+                for field in ("engine", "platform", "revision", "directory", "archive", "url", "sha256", "executable"):
+                    if not isinstance(build.get(field), str):
+                        fail(f"{where}: {field} must be a string")
+                size = build.get("bytes")
+                if type(size) is not int or not 0 <= size < 2**64:
+                    fail(f"{where}: bytes must be an unsigned 64-bit integer")
+                if "broken_windows_adapter_paths" in build and not isinstance(build["broken_windows_adapter_paths"], bool):
+                    fail(f"{where}: broken_windows_adapter_paths must be a boolean")
+                required = build.get("required")
+                if not isinstance(required, dict):
+                    fail(f"{where}: required must be an object mapping paths to SHA-256 strings")
+                if not build["url"].startswith("https://") or MOVING.search(build["url"]):
                     fail(f"{where}: the archive address is not a pinned HTTPS release")
-                hashes = [build.get("sha256", ""), *build.get("required", {}).values()]
-                if not all(re.fullmatch(r"[0-9a-f]{64}", sha) for sha in hashes):
-                    fail(f"{where}: an archive or file has no SHA-256")
-                if build.get("executable") not in build.get("required", {}):
+                if not re.fullmatch(r"[0-9a-f]{64}", build["sha256"]):
+                    fail(f"{where}: sha256 must be a lowercase SHA-256 string")
+                for path, sha in required.items():
+                    if not isinstance(sha, str) or not re.fullmatch(r"[0-9a-f]{64}", sha):
+                        fail(f"{where}: required[{path!r}] must be a lowercase SHA-256 string")
+                if build["executable"] not in required:
                     fail(f"{where}: the executable is not among its required files")
         if "voices" in data:
             if voices is not None:

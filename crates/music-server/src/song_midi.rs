@@ -118,20 +118,35 @@ pub(crate) fn write_error(error: anyhow::Error) -> (StatusCode, Json<ApiError>) 
     api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
 }
 
+fn snapshot_validator(revision: Option<uuid::Uuid>, bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    match revision {
+        Some(revision) => format!("{revision}-{digest}"),
+        None => format!("legacy-{digest}"),
+    }
+}
+
 /// The strong validator of the snapshot on disk; the caller holds the lock.
 fn etag(file: &Path, bytes: &[u8]) -> anyhow::Result<String> {
-    use sha2::{Digest, Sha256};
     let sidecar = crate::midi_sidecar(file);
     let revision = match fs::read(&sidecar) {
-        Ok(text) => serde_json::from_slice::<Value>(&text).ok().and_then(|value| value.get("revision").and_then(Value::as_str).map(str::to_owned)),
+        Ok(text) => {
+            let metadata: Value = serde_json::from_slice(&text)
+                .with_context(|| format!("parse {}", sidecar.display()))?;
+            let metadata = metadata.as_object()
+                .with_context(|| format!("{} is not a JSON object", sidecar.display()))?;
+            match metadata.get("revision") {
+                None | Some(Value::Null) => None,
+                Some(revision) => Some(serde_json::from_value::<uuid::Uuid>(revision.clone())
+                    .with_context(|| format!("invalid MIDI revision in {}", sidecar.display()))?),
+            }
+        }
         Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
         Err(error) => return Err(error).with_context(|| format!("read {}", sidecar.display())),
     };
-    // A sidecar from before revisions has none: its bytes name the snapshot until the next write gives it one.
-    Ok(match revision {
-        Some(revision) => format!("\"{revision}\""),
-        None => format!("\"legacy-{}\"", Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>()),
-    })
+    let validator = snapshot_validator(revision, bytes);
+    Ok(format!("\"{validator}\""))
 }
 
 fn current_etag(file: &Path) -> anyhow::Result<Option<String>> {
@@ -167,9 +182,9 @@ pub(crate) fn publish_own_midi_if(
     file: &Path, bytes: &[u8], metadata: &[u8], precondition: &Precondition, stopped: impl FnOnce() -> bool,
 ) -> anyhow::Result<String> {
     let sidecar = crate::midi_sidecar(file);
-    let revision = uuid::Uuid::new_v4().to_string();
+    let revision = uuid::Uuid::new_v4();
     let mut metadata: Value = serde_json::from_slice(metadata).context("the MIDI's metadata is not JSON")?;
-    metadata.as_object_mut().context("the MIDI's metadata is not an object")?.insert("revision".into(), Value::String(revision.clone()));
+    metadata.as_object_mut().context("the MIDI's metadata is not an object")?.insert("revision".into(), Value::String(revision.to_string()));
     let staged_midi = stage(file, bytes)?;
     let staged_sidecar = stage(&sidecar, &serde_json::to_vec(&metadata)?)?;
     with_own_midi_write(|| {
@@ -192,7 +207,7 @@ pub(crate) fn publish_own_midi_if(
             }
             return Err(error);
         }
-        Ok(revision)
+        Ok(snapshot_validator(Some(revision), bytes))
     })
 }
 
@@ -624,6 +639,24 @@ mod tests {
     }
 
     #[test]
+    fn replacing_only_the_midi_bytes_invalidates_if_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        let sidecar = crate::midi_sidecar(&file);
+        let metadata = fs::read(&sidecar).unwrap();
+        let before = etag_of(&file).unwrap();
+
+        fs::write(&file, b"B").unwrap();
+        assert_ne!(etag_of(&file).unwrap(), before);
+        let held = preconditions(&headers(&[("if-match", &before)]), true).unwrap();
+        let refused = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &held, || false).unwrap_err();
+        assert_eq!(write_error(refused).0, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read(&file).unwrap(), b"B");
+        assert_eq!(fs::read(&sidecar).unwrap(), metadata);
+    }
+
+    #[test]
     fn a_legacy_snapshot_has_a_stable_validator_until_its_first_write() {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("track.mid");
@@ -643,10 +676,10 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("track.mid");
         let first = publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
-        publish_own_midi(&file, b"B", br#"{"size":"edited"}"#, || false).unwrap();
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
         let stale = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &Precondition::Match(format!("\"{first}\"")), || false).unwrap_err();
         assert!(stale.downcast_ref::<PreconditionFailed>().is_some());
-        assert_eq!(pair(&file), Some((b"B".to_vec(), "edited")));
+        assert_eq!(pair(&file), Some((b"A".to_vec(), "edited")));
     }
 
     #[test]
@@ -682,13 +715,12 @@ mod tests {
         let directory = tempfile::tempdir().unwrap();
         let file = directory.path().join("track.mid");
         let sidecar = crate::midi_sidecar(&file);
-        let first = publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
         let before = fs::read(&sidecar).unwrap();
         fs::remove_file(&file).unwrap();
         fs::create_dir(&file).unwrap();
         assert!(publish_own_midi_if(&file, b"B", br#"{"size":"edited"}"#, &Precondition::Any, || false).is_err());
         assert_eq!(fs::read(&sidecar).unwrap(), before);
-        assert!(String::from_utf8(before).unwrap().contains(&first));
     }
 
     #[test]

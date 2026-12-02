@@ -33,7 +33,7 @@ export const KaraokeAction: React.FC<{
     const [starting, setStarting] = useState(false);
     const [failure, setFailure] = useState<{ text: string; detail: string } | null>(null);
     const [trainingBusy, setTrainingBusy] = useState(false);
-    const [nothingHeard, setNothingHeard] = useState(false);
+    const [nothingHeardSongId, setNothingHeardSongId] = useState<string | null>(null);
     const [heard, setHeard] = useState<{ songId: string; lyrics: string; fromMix: boolean } | null>(null);
 
     const download = status?.active_download ?? null;
@@ -56,13 +56,13 @@ export const KaraokeAction: React.FC<{
         setStep(next);
         setFailure(null);
         setTrainingBusy(false);
-        setNothingHeard(false);
+        setNothingHeardSongId(null);
         try {
             await work();
         } catch (reason) {
             const message = reason instanceof Error ? reason.message : String(reason);
             if (message === 'card_busy_training') setTrainingBusy(true);
-            else if (next === 'words' && message === 'karaoke.no-words') setNothingHeard(true);
+            else if (next === 'words' && message === 'karaoke.no-words') setNothingHeardSongId(song.id);
             else setFailure({ text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
         } finally {
             setStep(null);
@@ -143,7 +143,7 @@ export const KaraokeAction: React.FC<{
         const recognise = () => attempt('words', async () => {
             const { text: words, source } = await recogniseLyricsFrom({ songId: song.id });
             if (!words.trim()) {
-                setNothingHeard(true);
+                setNothingHeardSongId(song.id);
                 return;
             }
             await saveSongLyrics(song.id, words);
@@ -153,7 +153,7 @@ export const KaraokeAction: React.FC<{
         });
         return (
             <div className="space-y-1">
-                {nothingHeard
+                {nothingHeardSongId === song.id
                     ? <Notice tone="info" variant="plain" text={t('karaokeNoWordsHeard')} />
                     : (
                         <SecondaryButton className="w-full" disabled={step !== null} onClick={() => void recognise()}>

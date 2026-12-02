@@ -153,7 +153,7 @@ it('names a song that does not open and offers another', () => {
   mount();
   act(() => compare!.onSideError('before', { position: 0, playing: false }));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('compareSongError');
-  expect(document.querySelector('[data-testid="compare"]')).toBeNull();
+  expect(document.querySelector('[data-testid="compare"]')).not.toBeNull();
   press('compareChooseAnother');
   expect(document.activeElement?.getAttribute('aria-label')).toBe('B');
 });

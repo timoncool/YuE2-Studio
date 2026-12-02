@@ -1,9 +1,9 @@
 <#
 Publish the component catalogue: assemble docs/components/1/components.json from
 distribution/components-src/*.json, check every new or changed file or engine archive address
-(size and SHA-256 of the bytes actually served), raise the sequence above both the
-committed and the published catalogue, sign it with the studio's updater key and verify it.
-The pair in docs/ is replaced only once the new one is signed and verified.
+(size and SHA-256 of the bytes actually served), raise the sequence above HEAD and
+both live sources, sign it with the studio's updater key and verify it.
+The new pair in docs/ is kept only if installation and verification both succeed.
 
   scripts/publish-components.ps1            # check, sign, leave the result for a commit
   scripts/publish-components.ps1 -SkipFetch # sign without downloading (data unchanged)
@@ -46,10 +46,22 @@ function Assert-Download([string]$Name, $Entry, $PreviousEntries, [string]$Temp)
     }
 }
 
+function Get-CatalogueSequence($Data, [string]$Source) {
+    $value = $Data.sequence
+    if (($value -isnot [int] -and $value -isnot [long]) -or $value -lt 0) {
+        throw "[ERROR] ${Source}: expected a non-negative integer sequence within the publisher's Int64 range"
+    }
+    return [long]$value
+}
+
 $root = Split-Path -Parent $PSScriptRoot
 $relative = 'docs/components/1/components.json'
 $catalogue = Join-Path $root $relative
-$publishedUrl = 'https://timoncool.github.io/YuE2-Studio/components/1/components.json'
+$catalogueDirectory = Split-Path -Parent $catalogue
+$publishedUrls = @(
+    'https://timoncool.github.io/YuE2-Studio/components/1/components.json'
+    "https://raw.githubusercontent.com/timoncool/YuE2-Studio/main/$relative"
+)
 
 $keyFile = Join-Path $env:USERPROFILE '.tauri\yue2-studio.key'
 if ([string]::IsNullOrWhiteSpace($env:TAURI_SIGNING_PRIVATE_KEY) -and (Test-Path $keyFile)) {
@@ -62,16 +74,28 @@ foreach ($name in 'TAURI_SIGNING_PRIVATE_KEY', 'TAURI_SIGNING_PRIVATE_KEY_PASSWO
     if ([string]::IsNullOrWhiteSpace([Environment]::GetEnvironmentVariable($name))) { throw "[ERROR] $name is empty" }
 }
 
-$committed = git -C $root ls-tree --name-only HEAD -- $relative
-$old = if ($committed) { git -C $root show "HEAD:$relative" | Out-String | ConvertFrom-Json } else { $null }
-$live = $null
-try { $live = Invoke-RestMethod -Uri $publishedUrl -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 30 } catch {
-    if ($_.Exception.Response.StatusCode.value__ -ne 404) { throw "[ERROR] the published catalogue could not be read: $($_.Exception.Message)" }
+New-Item -ItemType Directory -Force -Path $catalogueDirectory | Out-Null
+try {
+    $lock = [IO.FileStream]::new((Join-Path $catalogueDirectory '.publish.lock'), 'OpenOrCreate', 'ReadWrite', 'None', 4096, 'DeleteOnClose')
+} catch {
+    throw "[ERROR] could not lock ${catalogueDirectory} for publication: $($_.Exception.Message)"
 }
 
-$work = Join-Path ([IO.Path]::GetTempPath()) ("components-" + [guid]::NewGuid())
-New-Item -ItemType Directory -Path $work | Out-Null
+$work = Join-Path $catalogueDirectory ('.publish-' + [guid]::NewGuid())
+$preserveWork = $false
 try {
+    $committed = git -C $root ls-tree --name-only HEAD -- $relative
+    if ($LASTEXITCODE -ne 0) { throw '[ERROR] could not inspect the catalogue in HEAD' }
+    $old = $null
+    $sequence = 0L
+    if ($committed) {
+        $committedJson = git -C $root show "HEAD:$relative" | Out-String
+        if ($LASTEXITCODE -ne 0) { throw '[ERROR] could not read the catalogue in HEAD' }
+        $old = ConvertFrom-Json -InputObject $committedJson
+        $sequence = Get-CatalogueSequence $old 'HEAD'
+    }
+
+    New-Item -ItemType Directory -Path $work | Out-Null
     $next = Join-Path $work 'components.json'
     Invoke-Native 'the catalogue tables do not assemble' { python (Join-Path $root 'distribution\components-src\build_catalogue.py') $next }
 
@@ -91,27 +115,65 @@ try {
         }
     }
 
-    $sequence = 1 + (@(0, $(if ($old) { [int64]$old.sequence } else { 0 }), $(if ($live) { [int64]$live.sequence } else { 0 })) | Measure-Object -Maximum).Maximum
+    foreach ($url in $publishedUrls) {
+        try {
+            $response = Invoke-WebRequest -Uri $url -Headers @{ 'Cache-Control' = 'no-cache' } -TimeoutSec 30 -UseBasicParsing
+            $live = ConvertFrom-Json -InputObject $response.Content
+        } catch {
+            throw "[ERROR] the published catalogue at $url could not be read: $($_.Exception.Message)"
+        }
+        $sequence = [Math]::Max($sequence, (Get-CatalogueSequence $live $url))
+    }
+    if ($sequence -eq [long]::MaxValue) { throw '[ERROR] the catalogue sequence cannot be incremented' }
+    $sequence += 1L
     Invoke-Native 'could not stamp the sequence' { python -c "import json,sys,datetime;p=sys.argv[1];d=json.load(open(p,encoding='utf-8'));d['sequence']=int(sys.argv[2]);d['published']=datetime.date.today().isoformat();open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,ensure_ascii=False,indent=1)+'\n')" $next $sequence }
 
     Push-Location (Join-Path $root 'desktop')
     try { Invoke-Native 'signing failed' { npx tauri signer sign $next } } finally { Pop-Location }
     if (-not (Test-Path "$next.sig")) { throw '[ERROR] no signature was written' }
 
-    $backup = Join-Path $work 'previous'
-    New-Item -ItemType Directory -Path $backup | Out-Null
-    foreach ($name in 'components.json', 'components.json.sig') {
-        $current = Join-Path (Split-Path -Parent $catalogue) $name
-        if (Test-Path $current) { Copy-Item -LiteralPath $current -Destination $backup }
+    $names = 'components.json', 'components.json.sig'
+    $installed = @()
+    try {
+        foreach ($name in $names) {
+            $publicationStep = "installing $name"
+            $current = Join-Path $catalogueDirectory $name
+            $candidate = Join-Path $work $name
+            if (Test-Path -LiteralPath $current -PathType Leaf) {
+                [IO.File]::Move($current, (Join-Path $work "$name.previous"))
+            }
+            [IO.File]::Move($candidate, $current)
+            $installed += $name
+        }
+        $publicationStep = 'verifying the signed catalogue'
+        Push-Location (Join-Path $root 'crates\music-server')
+        try { Invoke-Native 'the signed catalogue does not verify' { cargo test --lib components:: --quiet } }
+        finally { Pop-Location }
+    } catch {
+        $failure = "[ERROR] ${publicationStep} failed: $($_.Exception.Message)"
+        $rollbackErrors = foreach ($name in $names) {
+            try {
+                $current = Join-Path $catalogueDirectory $name
+                $backup = Join-Path $work "$name.previous"
+                if ($name -in $installed) {
+                    Remove-Item -LiteralPath $current -Force
+                }
+                if (Test-Path -LiteralPath $backup) { [IO.File]::Move($backup, $current) }
+            } catch {
+                "${name}: $($_.Exception.Message)"
+            }
+        }
+        if ($rollbackErrors) {
+            $preserveWork = $true
+            throw "$failure; rollback failed, recovery files remain in ${work}: $($rollbackErrors -join '; ')"
+        }
+        throw $failure
     }
-    New-Item -ItemType Directory -Force -Path (Split-Path -Parent $catalogue) | Out-Null
-    Copy-Item -LiteralPath $next, "$next.sig" -Destination (Split-Path -Parent $catalogue) -Force
-    Push-Location (Join-Path $root 'crates\music-server')
-    try { Invoke-Native 'the signed catalogue does not verify' { cargo test --lib components:: --quiet } }
-    catch {
-        Get-ChildItem -LiteralPath $backup | Copy-Item -Destination (Split-Path -Parent $catalogue) -Force
-        throw
-    }
-    finally { Pop-Location }
-} finally { Remove-Item -LiteralPath $work -Recurse -Force -ErrorAction SilentlyContinue }
+} finally {
+    try {
+        if (-not $preserveWork -and (Test-Path -LiteralPath $work)) {
+            Remove-Item -LiteralPath $work -Recurse -Force
+        }
+    } finally { $lock.Dispose() }
+}
 Write-Output "[OK] components.json sequence $sequence signed; commit docs/components, and it is live once on main"

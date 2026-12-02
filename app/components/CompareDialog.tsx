@@ -151,7 +151,8 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
     <ErrorNote compact text={t('compareSongError').replace('{name}', () => song.title)}
       action={{ label: t('compareChooseAnother'), run: () => focus(side) }} />
   );
-  const canCompare = liveA?.audioUrl && liveB?.audioUrl && !brokenA && !brokenB;
+  const hasAudioPair = liveA?.audioUrl && liveB?.audioUrl;
+  const canCompare = hasAudioPair && !brokenA && !brokenB;
 
   const keys = useRef({ heardSide, liveA, liveB, canCompare, nextTake, onRate });
   useEffect(() => { keys.current = { heardSide, liveA, liveB, canCompare, nextTake, onRate }; });
@@ -191,18 +192,19 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
         {brokenB && songError('B', liveB ?? b)}
         {saveError && <ErrorNote compact text={t('compareSaveError')} detail={saveError.detail}
           action={{ label: t('compareRetry'), run: () => void save(saveError.action), disabled: !canCompare || saving }} />}
-        {canCompare ? (
+        {hasAudioPair ? (
           <AudioCompare
             original={liveB.audioUrl} processed={liveA.audioUrl} labels={['B', 'A']}
             onSideChange={side => setHeardSide(side === 'after' ? 'A' : 'B')}
-            note={<>
+            note={canCompare ? <>
               <p className="mt-2 text-[11px] text-zinc-500">{t('compareRatingHint')}</p>
               {listEnded && <p role="status" className="mt-1 text-[11px] text-zinc-500">{t('compareRatingEnd')}</p>}
-            </>}
+            </> : false}
             onSideError={side => setFailedAudio(previous => side === 'after'
               ? { ...previous, A: liveA.id }
               : { ...previous, B: liveB.id })}
             action={side => {
+              if (!canCompare) return <div className="mt-3 flex justify-end"><SecondaryButton onClick={onClose}>{t('close')}</SecondaryButton></div>;
               const [active, other, activeSide, otherSide] = side === 'after'
                 ? [liveA, liveB, 'A', 'B'] as const
                 : [liveB, liveA, 'B', 'A'] as const;
