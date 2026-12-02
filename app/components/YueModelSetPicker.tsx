@@ -39,9 +39,10 @@ async function responseError(response: Response): Promise<string> {
 }
 
 /** `manage` adds deleting a set and a half-finished download, for Settings; the create form only chooses. */
-export function YueModelSetPicker({ onChanged, manage = false, connectionShownByParent = false }: {
+export function YueModelSetPicker({ onChanged, manage = false, connectionShownByParent = false, revision }: {
   onChanged: () => void;
   manage?: boolean;
+  revision?: string;
   connectionShownByParent?: boolean;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
@@ -73,7 +74,14 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
       });
     }
   }, []);
-  useEffect(() => { if (!offline) void load(); }, [load, offline]);
+  const lastRead = useRef<{ offline: boolean; revision?: string }>(undefined);
+  useEffect(() => {
+    const previous = lastRead.current;
+    lastRead.current = { offline, revision };
+    if (!offline && (!previous || previous.offline || (previous.revision !== undefined && previous.revision !== revision))) {
+      void load();
+    }
+  }, [load, offline, revision]);
 
   const installed = new Set(status?.installed_components ?? []);
   const bytes = new Map((status?.components ?? []).map(component => [component.id, component.bytes]));
@@ -169,7 +177,7 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
   return (
     <fieldset disabled={offline || replacingIncompleteCustom} className="min-w-0">
-      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled connectionShownByParent={connectionShownByParent}
+      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled settings={manage} connectionShownByParent={connectionShownByParent}
         onSelect={id => {
           const selection = { profile_id: id };
           wanted.current = selection;

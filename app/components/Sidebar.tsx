@@ -4,7 +4,7 @@ import { useUnseenNews } from '../services/newsSeen';
 import { sidebarBadgeStrings } from '../i18n/sidebarBadges';
 import { useOpenRouterSettings, useSetupStatus } from '../services/studioQueries';
 import { Cpu, Disc, Layers, Library, Mic, Moon, Newspaper, ScrollText, Search, SlidersHorizontal, Sun } from 'lucide-react';
-import { enginePageStrings } from '../i18n/enginePage';
+import { enginePageStrings, modelPageLabels } from '../i18n/enginePage';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import { View } from '../types';
@@ -14,6 +14,7 @@ import { ResourceMonitor } from './ResourceMonitor';
 import { PlayerExtraButtons } from './player/PlayerExtraButtons';
 
 interface SidebarProps {
+  updateShown?: boolean;
   currentView: View;
   onNavigate: (view: View) => void;
   theme: 'light' | 'dark';
@@ -96,6 +97,7 @@ const SystemWidget: React.FC<{ isOpen?: boolean }> = ({ isOpen }) => {
 
 export const Sidebar: React.FC<SidebarProps> = ({
   currentView,
+  updateShown = false,
   onNavigate,
   theme,
   onToggleTheme,
@@ -109,6 +111,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   onToggleJournal,
 }) => {
   const { t, language } = useI18n();
+  const activeView = updateShown ? undefined : currentView;
   const updates = useUpdateCount();
   const unseenNews = useUnseenNews(language);
   const portable = useSetupStatus<{ portable?: boolean }>().data?.portable;
@@ -146,17 +149,17 @@ export const Sidebar: React.FC<SidebarProps> = ({
         </div>
 
         <nav className="flex min-h-0 w-full flex-1 flex-col gap-2 overflow-y-auto px-3">
-          <NavItem icon={<Disc size={20} />} label={t('create')} active={currentView === 'create'} onClick={() => onNavigate('create')} isExpanded={isOpen} />
-          <NavItem icon={<Library size={20} />} label={t('library')} active={currentView === 'library'} onClick={() => onNavigate('library')} isExpanded={isOpen} />
-          <NavItem icon={<Search size={20} />} label={t('search')} active={currentView === 'search'} onClick={() => onNavigate('search')} isExpanded={isOpen} />
-          <NavItem icon={<Layers size={20} />} label={t('adaptersNav')} active={currentView === 'adapters'} onClick={() => onNavigate('adapters')} isExpanded={isOpen} />
-          <NavItem icon={<Mic size={20} />} label={voicesPageStrings[language].nav} active={currentView === 'voices'} onClick={() => onNavigate('voices')} isExpanded={isOpen} />
-          <NavItem icon={<SlidersHorizontal size={20} />} label={t('studioTools')} active={currentView === 'tools'} onClick={() => onNavigate('tools')} isExpanded={isOpen} />
-          {onOpenEngines && <NavItem icon={<Cpu size={20} />} label={enginePageStrings[language][0]} active={false}
+          <NavItem icon={<Disc size={20} />} label={t('create')} active={activeView === 'create'} onClick={() => onNavigate('create')} isExpanded={isOpen} />
+          <NavItem icon={<Library size={20} />} label={t('library')} active={activeView === 'library'} onClick={() => onNavigate('library')} isExpanded={isOpen} />
+          <NavItem icon={<Search size={20} />} label={t('search')} active={activeView === 'search'} onClick={() => onNavigate('search')} isExpanded={isOpen} />
+          <NavItem icon={<Layers size={20} />} label={t('adaptersNav')} active={activeView === 'adapters'} onClick={() => onNavigate('adapters')} isExpanded={isOpen} />
+          <NavItem icon={<Mic size={20} />} label={voicesPageStrings[language].nav} active={activeView === 'voices'} onClick={() => onNavigate('voices')} isExpanded={isOpen} />
+          <NavItem icon={<SlidersHorizontal size={20} />} label={t('studioTools')} active={activeView === 'tools'} onClick={() => onNavigate('tools')} isExpanded={isOpen} />
+          {onOpenEngines && <NavItem icon={<Cpu size={20} />} label={enginePageStrings[language][0]} shortLabel={modelPageLabels[language].shortNav} active={updateShown}
             onClick={updates > 0 && onOpenUpdates ? onOpenUpdates : onOpenEngines} isExpanded={isOpen} badge={updates} badgeLabel={sidebarBadgeStrings[language].updates(updates)} />}
-          <NavItem icon={<Newspaper size={20} />} label={t('news')} active={currentView === 'news'} onClick={() => onNavigate('news')} isExpanded={isOpen}
+          <NavItem icon={<Newspaper size={20} />} label={t('news')} active={activeView === 'news'} onClick={() => onNavigate('news')} isExpanded={isOpen}
             badge={unseenNews} badgeLabel={sidebarBadgeStrings[language].news(unseenNews)} />
-          {onToggleJournal && <NavItem icon={<ScrollText size={20} />} label={t('journal')} active={journalOpen} opens={journalOpen} onClick={onToggleJournal} isExpanded={isOpen} />}
+          {onToggleJournal && <NavItem icon={<ScrollText size={20} />} label={t('journal')} active={journalOpen && !updateShown} opens={journalOpen} onClick={onToggleJournal} isExpanded={isOpen} />}
 
           <div className="mt-auto flex flex-col gap-2">
             {/* the files panel docks its chip here */}
@@ -194,16 +197,38 @@ interface NavItemProps {
   /** What waits there: updates to download, news not read yet. */
   badge?: number;
   badgeLabel?: string;
+  shortLabel?: string;
 }
 
-const NavItem: React.FC<NavItemProps> = ({ icon, label, active, onClick, isExpanded, opens, badge, badgeLabel }) => (
-  <button type="button" onClick={onClick} aria-expanded={opens} aria-label={badge ? `${label} · ${badgeLabel ?? badge}` : undefined} className={`group relative flex w-full shrink-0 items-center gap-3 overflow-hidden rounded-xl transition-all duration-200 ${isExpanded ? 'justify-start px-3 py-1.5' : 'aspect-square justify-center'} ${active ? 'bg-zinc-100 text-black dark:bg-white/10 dark:text-white' : 'text-zinc-500 hover:bg-zinc-100 hover:text-black dark:hover:bg-white/5 dark:hover:text-white'}`} title={label}>
-    {active && <span className="absolute left-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-r-full bg-pink-500" />}
-    <span className="relative shrink-0">
-      {icon}
-      {Boolean(badge) && !isExpanded && <span aria-hidden className="absolute -right-1.5 -top-1.5 grid min-w-4 place-items-center rounded-full bg-pink-600 px-1 text-[10px] leading-4 font-bold text-white">{badge! > 9 ? '9+' : badge}</span>}
-    </span>
-    {isExpanded && <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{label}</span>}
-    {Boolean(badge) && isExpanded && <span aria-hidden className="shrink-0 rounded-full bg-pink-600 px-1.5 text-[11px] leading-5 font-bold text-white">+{badge! > 99 ? '99' : badge}</span>}
-  </button>
-);
+const NavItem: React.FC<NavItemProps> = ({ icon, label, shortLabel, active, onClick, isExpanded, opens, badge, badgeLabel }) => {
+  const space = React.useRef<HTMLSpanElement>(null);
+  const measure = React.useRef<HTMLSpanElement>(null);
+  const [useShortLabel, setUseShortLabel] = React.useState(false);
+  React.useLayoutEffect(() => {
+    const available = space.current;
+    const fullLabel = measure.current;
+    if (!shortLabel || !available || !fullLabel) return;
+    const fit = () => setUseShortLabel(fullLabel.getBoundingClientRect().width > available.getBoundingClientRect().width);
+    fit();
+    if (typeof ResizeObserver === 'undefined') return;
+    const observer = new ResizeObserver(fit);
+    observer.observe(available);
+    observer.observe(fullLabel);
+    return () => observer.disconnect();
+  }, [isExpanded, label, shortLabel]);
+
+  return (
+    <button type="button" onClick={onClick} aria-expanded={opens} aria-current={active && opens === undefined ? 'page' : undefined} aria-label={badge ? `${label} · ${badgeLabel ?? badge}` : shortLabel ? label : undefined} className={`group relative flex w-full shrink-0 items-center ${shortLabel ? 'gap-1.5' : 'gap-3'} overflow-hidden rounded-xl transition-all duration-200 ${isExpanded ? 'justify-start px-3 py-1.5' : 'aspect-square justify-center'} ${active ? 'bg-zinc-100 text-black dark:bg-white/10 dark:text-white' : 'text-zinc-500 hover:bg-zinc-100 hover:text-black dark:hover:bg-white/5 dark:hover:text-white'}`} title={label}>
+      {active && <span className="absolute left-0 top-1/2 h-8 w-1 -translate-y-1/2 rounded-r-full bg-pink-500" />}
+      <span className="relative shrink-0">
+        {icon}
+        {Boolean(badge) && !isExpanded && <span aria-hidden className="absolute -right-1.5 -top-1.5 grid min-w-4 place-items-center rounded-full bg-pink-600 px-1 text-[10px] leading-4 font-bold text-white">{badge! > 9 ? '9+' : badge}</span>}
+      </span>
+      {isExpanded && <span ref={space} className={`relative min-w-0 flex-1 text-left text-sm font-medium ${shortLabel ? 'whitespace-nowrap' : 'truncate'}`}>
+        {shortLabel && <span ref={measure} aria-hidden className="invisible absolute w-max whitespace-nowrap">{label}</span>}
+        {useShortLabel ? shortLabel : label}
+      </span>}
+      {Boolean(badge) && isExpanded && <span aria-hidden className="shrink-0 rounded-full bg-pink-600 px-1.5 text-[11px] leading-5 font-bold text-white">+{badge! > 99 ? '99' : badge}</span>}
+    </button>
+  );
+};

@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { EnginesAndUpdates } from './EnginesAndUpdates';
+import type { PairStatus } from '../services/musicPair';
 import { queryClient } from '../services/studioQueries';
 
 vi.mock('../context/I18nContext', () => ({
@@ -19,9 +20,10 @@ afterEach(() => {
   queryClient.clear();
 });
 
-function serve(models: unknown[], connected: () => boolean = () => true) {
+function serve(models: unknown[], connected: () => boolean = () => true, activePair?: () => PairStatus['active']) {
   const request = vi.fn(async (url: string) => {
     if (!connected()) throw new TypeError('Failed to fetch');
+    if (url === '/v1/music/pair' && activePair) return Response.json({ active: activePair() });
     if (url === catalogue) return Response.json({ engine_installed: true, models });
     if (url === '/setup/update') return Response.json({ plan: { show: false, updated: [], added: [], retired: [] }, job: null });
     if (url.endsWith('/profiles')) return Response.json({ engine_installed: false, profiles: [] });
@@ -55,11 +57,35 @@ it('reads the audio.cpp models once in ten seconds while nothing downloads', asy
   await close();
 });
 
+it('moves the accent badge to the active card when the pair changes after the page opens', async () => {
+  let active: PairStatus['active'] = null;
+  serve([], () => true, () => active);
+  const { host, close } = await open();
+  const badge = (model: string) => [...host.querySelectorAll(`[data-model="${model}"] span`)]
+    .find(node => node.textContent === 'In use now');
+  try {
+    expect(badge('local')).toBeUndefined();
+    active = { kind: 'local' };
+    await advance(2_005);
+    expect(badge('local')?.className).toContain('bg-pink-500/10');
+
+    active = { kind: 'native', engine: 'minimaxmusic-cpp', model: 'quality' };
+    await advance(2_005);
+    expect(badge('local')).toBeUndefined();
+    expect(badge('minimaxmusic-cpp')?.className).toContain('bg-pink-500/10');
+  } finally {
+    await close();
+  }
+});
+
 it('reads them every second while a model downloads, from the one request of the window', async () => {
   const request = serve([{ id: 'heartmula', ready: false, installing: true, install_path: '/v1/music/audio-cpp/models/install',
     download: { done: false, downloaded_bytes: 1, total_bytes: 10 } }]);
-  const { close } = await open();
+  const { host, close } = await open();
   const first = reads(request);
+  const row = host.querySelector('[data-engine="audio.cpp"]');
+  expect(row?.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('10');
+  expect(row?.querySelector('button')?.textContent).toBe('cancelDownload');
   await advance(3_500);
   expect(reads(request)).toBe(first + 3);
   await close();

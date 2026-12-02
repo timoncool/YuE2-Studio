@@ -42,6 +42,24 @@ it('shows the CUDA 13 driver requirement only on sets that need it', async () =>
   }
 });
 
+it('folds advanced quality options and shows only the size in the Settings download', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const selected = { id: 'light', label: 'Light', total_bytes: 2 ** 30, ready: false, missing: ['backbone'], recommended: true, vram_gb: 7 };
+  const advanced = { ...selected, id: 'full', label: 'Full', recommended: false, advanced: true };
+  try {
+    await act(async () => root.render(<NativeModelSetPicker engine="acestep-cpp" name="ACE-Step" engineInstalled
+      profiles={[selected, advanced]} selected={selected} onSelect={vi.fn()} onChanged={vi.fn()} settings />));
+    const variants = host.querySelector('details')!;
+    expect(variants.open).toBe(false);
+    expect(variants.querySelector('summary')?.textContent).toBe('Show all variants');
+    expect(variants.querySelector('input[value="full"]')).not.toBeNull();
+    expect(host.querySelector('button')?.textContent).toBe('Download · 1.0 GB');
+  } finally {
+    await act(async () => root.unmount());
+  }
+});
+
 it.each([
   { network: false, parent: true },
   { network: true, parent: true },

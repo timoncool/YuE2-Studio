@@ -2088,7 +2088,7 @@ export const zh = {
     winampSaveNew: "新建播放列表",
     updateKicker: "更新",
     updateTitle: "本次发布的变化",
-    updateSubtitle: "此版本的工作室使用更新的引擎和模型。一个按钮即可下载它们，然后移除不再需要的内容；在此之前，工作室已有的一切都保持不变。",
+    updateSubtitle: "新版本使用更新后的引擎和模型。一键下载并移除不再需要的内容；在此之前，一切保持不变。",
     updateUpdated: "将更新",
     updateAdded: "新增",
     updateRetired: "不再需要",

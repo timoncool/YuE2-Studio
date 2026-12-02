@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
-import { SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { FieldLabel } from './kit/FieldLabel';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { apiUrl } from '../services/apiBase';
@@ -67,7 +68,8 @@ export function useUpdateCount(): number {
  * no longer needed. `onDone` follows a finished update; `onLater` is given where the screen can be put off. */
 export const UpdatePlanView: React.FC<{
   onDone?: () => void; onLater?: () => void; quietWhenEmpty?: boolean; connection?: 'own' | 'window'; ref?: React.Ref<UpdatePlanHandle>;
-}> = ({ onDone, onLater, quietWhenEmpty = false, connection = 'own', ref }) => {
+  offline?: boolean; windowTitle?: string; onPlan?: (plan: UpdatePlan | null) => void;
+}> = ({ onDone, onLater, quietWhenEmpty = false, connection = 'own', ref, offline = false, windowTitle, onPlan }) => {
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const [state, setState] = useState<UpdateAnswer | null>(null);
@@ -78,6 +80,7 @@ export const UpdatePlanView: React.FC<{
   const [cancelling, setCancelling] = useState(false);
   const windowConnection = connection === 'window';
   const plan = state?.plan ?? null;
+  useEffect(() => { onPlan?.(plan); }, [onPlan, plan]);
   const readGeneration = useRef(0);
   const pendingRead = useRef<{ generation: number; request: Promise<UpdateAnswer> } | null>(null);
   const pendingApply = useRef<Promise<void> | null>(null);
@@ -128,20 +131,25 @@ export const UpdatePlanView: React.FC<{
   }), [load]);
   useEffect(() => { if (!windowConnection) void load(); }, [load, windowConnection]);
   useEffect(() => {
-    if (windowConnection && !plan && !planError) return poll(load, 5_000);
-  }, [load, windowConnection, plan, planError]);
+    if (windowConnection && !offline && !plan && !planError) return poll(load, 5_000);
+  }, [load, windowConnection, offline, plan, planError]);
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline && (plan || planError) && state?.job?.status !== 'running') void load(true);
+    wasOffline.current = offline;
+  }, [load, offline, plan, planError, state?.job?.status]);
 
   const running = state?.job?.status === 'running';
   // a parent that renders every second hands a new onDone each time; the poll must not restart with it
   const onDoneRef = useRef(onDone);
   onDoneRef.current = onDone;
   useEffect(() => {
-    if (!running) return;
+    if (!running || offline) return;
     return poll(() => read(next => {
       setState(next);
       if (next.job?.status === 'done') onDoneRef.current?.();
     }), 1000);
-  }, [read, running]);
+  }, [read, running, offline]);
 
   const apply = () => {
     if (!plan || pendingApply.current) return;
@@ -205,8 +213,9 @@ export const UpdatePlanView: React.FC<{
   const busy = running || starting;
 
   const group = (label: string, rows: React.ReactNode[]) => rows.length > 0 && (
-    <div className="rounded-xl border border-zinc-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-suno-card">
-      <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</p>
+    <div className={windowTitle ? undefined : 'rounded-xl border border-zinc-200 bg-white px-4 py-3 dark:border-white/10 dark:bg-suno-card'}>
+      {windowTitle ? <FieldLabel>{label}</FieldLabel>
+        : <p className="mb-2 text-[11px] font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</p>}
       <div className="space-y-2.5">{rows}</div>
     </div>
   );
@@ -239,8 +248,13 @@ export const UpdatePlanView: React.FC<{
   const cancelEngine = (row: Row) => running && row.part === 'native_music_runtime' && row.id === job?.active_native_runtime?.engine
     ? row.id : undefined;
 
+  const hasFeedback = actionError || planError || job?.status === 'failed' || job?.status === 'done' || state?.restart_to_apply;
+  if (windowTitle && !showApply && !hasFeedback) return null;
+  const Frame = windowTitle && showApply ? 'section' : 'div';
   return (
-    <div className="space-y-3">
+    <Frame aria-label={Frame === 'section' ? windowTitle : undefined}
+      className={Frame === 'section' ? 'space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-white/10' : 'space-y-3'}>
+      {Frame === 'section' && <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{windowTitle}</h3>}
       {actionError && <FailureNote compact={windowConnection} failure={actionError} onClose={() => setActionError(null)} />}
       {planError && (
         <FailureNote
@@ -253,7 +267,7 @@ export const UpdatePlanView: React.FC<{
       {job?.status === 'failed' && (
         <div className="space-y-2">
           <FailureNote compact={windowConnection} failure={failureOf('appUpdate', job.error)} hint={showApply ? updateHintStrings[language].resume : undefined} />
-          <ManualRuntimeArchive archive={job.manual_archive} retryLabel={t('updateApply')} />
+          <ManualRuntimeArchive kit archive={job.manual_archive} retryLabel={t('updateApply')} />
         </div>
       )}
       {job?.status === 'done' && empty && (
@@ -264,33 +278,32 @@ export const UpdatePlanView: React.FC<{
       {state?.restart_to_apply && (
         <Notice text={t('updateRestartToApply')} />
       )}
-      {!plan && !planError && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
-      {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
-      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
-      {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
-      {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
-      {showApply && (
-        <div className="flex flex-wrap items-center gap-3 pt-1">
-          <button
-            type="button"
-            onClick={apply}
-            disabled={busy}
-            className="inline-flex items-center gap-2 rounded-lg bg-pink-600 px-4 py-2.5 text-sm font-semibold text-white hover:bg-pink-500 disabled:opacity-40"
-          >
-            {busy ? <Loader2 size={16} className="animate-spin" /> : plan.download > 0 ? <Download size={16} /> : <Check size={16} />}
-            {t('updateApply')}
-          </button>
-          <span className="text-xs tabular-nums text-zinc-500">
-            {[plan.download > 0 ? t('updateDownload').replace('{size}', bytes(plan.download)) : '', plan.freed > 0 ? t('updateFreed').replace('{size}', bytes(plan.freed)) : ''].filter(Boolean).join(' · ')}
-          </span>
-          {onLater && !busy && (
-            <button type="button" onClick={later} className="ml-auto rounded-lg border border-zinc-300 px-3 py-2.5 text-sm text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300">
-              {t('updateLater')}
-            </button>
-          )}
+      {!plan && !planError && !quietWhenEmpty && !windowTitle && <Loader2 size={18} className="animate-spin text-zinc-400" />}
+      {empty && job?.status !== 'done' && !quietWhenEmpty && !windowTitle && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
+      <div className={windowTitle && showApply ? 'flex flex-wrap items-start gap-3' : 'space-y-3'}>
+        <div className="min-w-0 flex-1 space-y-3">
+          {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
+          {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
+          {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
         </div>
-      )}
-    </div>
+        {showApply && (
+          <div className={`flex flex-wrap gap-3 ${windowTitle ? 'ml-auto flex-col items-end' : 'items-center pt-1'}`}>
+            <PrimaryButton onClick={apply} disabled={busy}>
+              {busy ? <Loader2 size={16} className="animate-spin" /> : plan.download > 0 ? <Download size={16} /> : <Check size={16} />}
+              {t('updateApply')}{windowTitle && plan.download > 0 && ` · ${bytes(plan.download)}`}
+            </PrimaryButton>
+            <span className="text-xs tabular-nums text-zinc-500">
+              {[!windowTitle && plan.download > 0 ? t('updateDownload').replace('{size}', bytes(plan.download)) : '', plan.freed > 0 ? t('updateFreed').replace('{size}', bytes(plan.freed)) : ''].filter(Boolean).join(' · ')}
+            </span>
+            {onLater && !busy && (
+              <SecondaryButton onClick={later} className="ml-auto">
+                {t('updateLater')}
+              </SecondaryButton>
+            )}
+          </div>
+        )}
+      </div>
+    </Frame>
   );
 };
 

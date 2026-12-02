@@ -1,3 +1,5 @@
+import { SecondaryButton, SECONDARY_BUTTON } from './kit/Buttons';
+import { FieldLabel } from './kit/FieldLabel';
 import React, { useCallback, useEffect, useState } from 'react';
 import { Hint } from './kit/Hint';
 import { formatSize } from '../services/fileSize';
@@ -129,15 +131,15 @@ export const OwnModelPanel: React.FC = () => {
 
   const communityFiles = new Set((status?.community ?? []).flatMap((model) => model.files.map((file) => file.file)));
   const ownFiles = (status?.files ?? []).filter((file) => !communityFiles.has(file.name));
-  const percent = status?.download && status.download.total_bytes > 0 ? Math.floor((status.download.downloaded_bytes / status.download.total_bytes) * 100) : 0;
+  const percent = status?.download && status.download.total_bytes> 0 ? Math.floor((status.download.downloaded_bytes / status.download.total_bytes) * 100) : 0;
   const removable = status?.files.find((file) => file.name === status.selected);
   // what stopped downloads left in the folder: each resumes, or goes
   const unfinished = (status?.community ?? []).flatMap((model) =>
-    model.files.filter((file) => !file.installed && (file.partial_bytes ?? 0) > 0).map((file) => ({ model, file })));
+    model.files.filter((file) => !file.installed && (file.partial_bytes ?? 0)> 0).map((file) => ({ model, file })));
 
   return (
     <div className="mt-4 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{tt('ownModelTitle')}</p>
+      <FieldLabel>{tt('ownModelTitle')}</FieldLabel>
       <p className="mt-1 text-[11px] leading-5 text-zinc-500 dark:text-zinc-400">{tt('ownModelHint')}{' '}<Hint text={tt('ownModelHintMore')} /></p>
       <Select<string>
         value={choiceOf(status)}
@@ -165,9 +167,9 @@ export const OwnModelPanel: React.FC = () => {
           <div className="mt-1 h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-black/30" role="progressbar" aria-valuemin={0} aria-valuemax={100} aria-valuenow={percent}>
             <div className="h-full bg-linear-to-r from-orange-500 to-pink-500 transition-[width]" style={{ width: `${percent}%` }} />
           </div>
-          <button type="button" onClick={() => void cancel()} className="mt-2 inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-300">
+          <SecondaryButton type="button" onClick={() => void cancel()} className="mt-2">
             <Square size={12} />{t('cancelDownload')}
-          </button>
+          </SecondaryButton>
         </div>
       )}
       {status?.download?.error && !downloading && <div className="mt-1"><FailureNote failure={{ key: 'modelDownload', detail: status.download.error }} /></div>}
@@ -177,12 +179,12 @@ export const OwnModelPanel: React.FC = () => {
             {(model.name[language] ?? model.name.en) + ` · ${file.quant} · `}
             {tt('partialOnDisk').replace('{done}', gigabytes(file.partial_bytes ?? 0)).replace('{total}', gigabytes(file.bytes))}
           </span>
-          <button type="button" onClick={() => void choose(`${COMMUNITY}${model.id}:${file.quant}`)} disabled={busy} className="inline-flex items-center gap-1 rounded-lg border border-pink-400 px-2 py-1 font-medium text-pink-600 hover:bg-pink-500/10 disabled:opacity-40 dark:text-pink-300">
+          <SecondaryButton type="button" onClick={() => void choose(`${COMMUNITY}${model.id}:${file.quant}`)} disabled={busy}>
             <Play size={12} />{tt('partialResume')}
-          </button>
-          <button type="button" onClick={() => void send('/setup/own-model/discard', 'POST', 'partialDiscard', { community: model.id, quant: file.quant })} disabled={busy} title={tt('partialDiscardHint')} className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300">
+          </SecondaryButton>
+          <SecondaryButton type="button" onClick={() => void send('/setup/own-model/discard', 'POST', 'partialDiscard', { community: model.id, quant: file.quant })} disabled={busy} title={tt('partialDiscardHint')}>
             <Trash2 size={12} />{tt('partialDiscard')}
-          </button>
+          </SecondaryButton>
         </div>
       ))}
       {status && status.files.length === 0 && <p className="mt-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{tt('ownModelEmpty')}</p>}
@@ -191,41 +193,38 @@ export const OwnModelPanel: React.FC = () => {
       )}
       {status?.folder && <p className="mt-1 break-all font-mono text-[11px] text-zinc-600 dark:text-zinc-300">{status.folder}</p>}
       <div className="mt-2 flex flex-wrap gap-2">
-        <button
+        <SecondaryButton
           type="button"
           onClick={() => void reveal()}
-          className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
-        >
+>
           <FolderOpen size={13} />
           {t('openFolder')}
-        </button>
-        <button
+        </SecondaryButton>
+        <SecondaryButton
           type="button"
           onClick={() => void load()}
           disabled={busy}
-          className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-300"
-        >
+>
           {busy ? <Loader2 size={13} className="animate-spin" /> : <RotateCw size={13} />}
           {tt('ownModelRefresh')}
-        </button>
+        </SecondaryButton>
         {removable && (
-          <button
+          <SecondaryButton
             type="button"
             onClick={() => void send('/setup/own-model/remove', 'POST', 'modelRemove', { file: removable.name })}
             disabled={busy || downloading}
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-rose-400 hover:text-rose-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-300"
-          >
+>
             <Trash2 size={13} />
             {t('remove')}
-          </button>
+          </SecondaryButton>
         )}
-        {(status?.community?.length ?? 0) > 0 && (
+        {(status?.community?.length ?? 0)> 0 && (
           <a
             href={status!.community![0].page}
             target="_blank"
             rel="noopener noreferrer"
-            className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
-          >
+            className={SECONDARY_BUTTON}
+>
             <ExternalLink size={13} />
             {tt('ownModelCommunityCard')}
           </a>

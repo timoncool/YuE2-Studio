@@ -18,7 +18,11 @@ import { KaraokeExtras } from './KaraokeSettings';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
-import { SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { CatalogBadge } from './kit/Catalog';
+import { FieldLabel } from './kit/FieldLabel';
+import { modelPageLabels } from '../i18n/enginePage';
+import { WorkProgress } from './WorkProgress';
 import { Disclosure } from './kit/Disclosure';
 import { Select } from './kit/Select';
 import { ErrorNote, failureOf } from './kit/ErrorNote';
@@ -27,8 +31,6 @@ import { ReasonDetails } from './kit/ReasonDetails';
 import { failureStrings, type FailureKey } from '../i18n/failures';
 import { setTelemetry } from '../services/studioHub';
 import { programName } from '../services/programs';
-import { engineCardText } from '../i18n/engineCards';
-import type { TranslationKey } from '../i18n/translations';
 import {
   componentKindLabel,
   componentPrecision,
@@ -167,6 +169,7 @@ export const OptionalGroup: React.FC<{
    * installed.
    */
   embedded?: boolean;
+  modelPage?: boolean;
   /**
    * Anything only this page has: a path to a file, a button to unload. Given
    * the chosen engine, because a field that belongs to OpenRouter has no
@@ -177,21 +180,24 @@ export const OptionalGroup: React.FC<{
   focused?: boolean;
   /** Why the page was sent here, shown on top when it was. */
   focusNote?: string;
-}> = ({ libraryRevision = 0, title, purpose, statusUrl, installUrl, removeUrl, engines, settingsUrl, serverField, cancelUrl, embedded, children, focused, focusNote }) => {
+}> = ({ libraryRevision = 0, title, purpose, statusUrl, installUrl, removeUrl, engines, settingsUrl, serverField, cancelUrl, embedded, modelPage, children, focused, focusNote }) => {
   const { t, language } = useI18n();
   const bytes = (value: number) => formatSize(value, language);
   const box = useRef<HTMLDivElement>(null);
   const [status, setStatus] = useState<OptionalStatus | null>(null);
   const [open, setOpen] = useState(Boolean(embedded || focused));
   const loaded = status !== null;
+  const hasCloudProvider = engines?.some(choice => choice.id === 'open_router');
   // Scrolled to once its own state is in: before that the page above it is
   // still growing, and the group ends up below the fold again.
   useEffect(() => {
     if (!focused || !loaded) return;
     setOpen(true);
+    const disclosure = modelPage && !hasCloudProvider ? box.current?.querySelector('details') : undefined;
+    if (disclosure) disclosure.open = true;
     const frame = window.requestAnimationFrame(() => box.current?.scrollIntoView({ block: 'start', behavior: 'smooth' }));
     return () => window.cancelAnimationFrame(frame);
-  }, [focused, loaded]);
+  }, [focused, loaded, modelPage, hasCloudProvider]);
   // A download starts in the background, so the server's progress cell appears
   // a moment after the request is answered. Until it does the row showed
   // nothing at all, which read as a button that does not work.
@@ -405,6 +411,382 @@ export const OptionalGroup: React.FC<{
   /// Engines that run here and therefore have something to download.
   const localEngines = (engines ?? []).filter((choice) => choice.device !== false);
 
+  const ActionButton = modelPage ? PrimaryButton : 'button';
+  const SideButton = modelPage ? SecondaryButton : 'button';
+  const content = open && (
+    <div className={embedded || modelPage ? 'space-y-2' : 'space-y-2 border-t border-zinc-100 p-3 dark:border-white/5'}>
+      {focused && focusNote && (
+        <p className="rounded-lg border border-pink-500/30 bg-pink-500/10 px-3 py-2 text-xs leading-5 text-zinc-700 dark:text-zinc-200">{focusNote}</p>
+      )}
+      {engines && engines.length > 0 && (
+        <div className="space-y-2 pb-1">
+          <div className="grid grid-cols-3 gap-1.5">
+            {engines.map((choice) => (
+              <SideButton
+                key={choice.id}
+                type="button"
+                onClick={() => void remember({ engine: choice.id })}
+                aria-pressed={modelPage ? engine === choice.id : undefined}
+                className={modelPage ? 'aria-pressed:border-pink-500 aria-pressed:bg-pink-500/10' : `rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
+                  engine === choice.id
+                    ? 'border-pink-500 bg-pink-500/10 text-zinc-900 dark:text-white'
+                    : 'border-zinc-200 text-zinc-500 hover:border-pink-300 hover:bg-pink-500/5 hover:text-zinc-900 dark:border-white/10 dark:hover:border-pink-500/40 dark:hover:text-white'
+                }`}
+              >
+                {choice.label}
+              </SideButton>
+            ))}
+          </div>
+          {engines.find((choice) => choice.id === engine)?.device !== false && engines.find((choice) => choice.id === engine)?.devicePicker !== false && (
+            <DevicePicker value={device} onChange={(next) => void remember({ device: next })} />
+          )}
+        </div>
+      )}
+      {engines && engines.length > 0 ? (
+        // One recogniser, one button. What it is made of - a runtime and
+        // five model files, or two files, depending on the card - is the
+        // studio's business, not a list to read.
+        (() => {
+          const chosen = engines.find((choice) => choice.id === engine);
+          // Off is a choice, not a thing to install: no files, no key, no
+          // server. Without it here the only way to switch the assistant
+          // off was the page this control replaced.
+          if (engine === 'none') return null;
+          if (chosen?.device === false) {
+            // The cloud recogniser downloads nothing and needs one thing:
+            // the key. Sending the user to another page to type it, and
+            // back here to use it, is two pages for one field.
+            // The local server's own fields - address and model - live in
+            // the slot below, saved as they are typed, so there is no second
+            // Save button and nothing to forget to press.
+            if (serverField && engine === 'local') {
+              return null;
+            }
+            // the connected agent and an agent CLI need neither a key nor a download
+            if (engine === 'agent' || engine === 'cli') {
+              return null;
+            }
+            return (
+              <div className="flex items-center gap-2">
+                <input
+                  type="password"
+                  value={apiKey}
+                  onChange={(event) => setApiKey(event.target.value)}
+                  placeholder={keyStored ? '••••••••' : 'sk-or-...'}
+                  className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-900 outline-hidden focus:border-pink-400 dark:border-white/10 dark:bg-black/20 dark:text-white"
+                />
+                <SideButton
+                  type="button"
+                  disabled={!apiKey.trim() || savingKey}
+                  onClick={() => {
+                    setFailed(null);
+                    setSavingKey(true);
+                    void saveOpenRouterKey(apiKey.trim(), settings => {
+                      setApiKey('');
+                      setKeyStored(settings.configured);
+                    }, (operation, reason) => setFailed(failureOf(operation, reason).detail, operation))
+                      .catch(reason => setFailed(failureOf('apiKey', reason).detail, 'apiKey'))
+                      .finally(() => setSavingKey(false));
+                  }}
+                  className={modelPage ? undefined : "shrink-0 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"}
+                >
+                  {t('save')}
+                </SideButton>
+              </div>
+            );
+          }
+          const running = status?.active_download && !status.active_download.done ? status.active_download : null;
+          const busy = Boolean(running) || starting;
+          const chosenAsset = models.find((asset) => asset.id === chosenModel);
+          const modelBytes = status?.set?.with_model ? 0 : chosenAsset?.variant_bytes ?? chosenAsset?.bytes ?? 0;
+          const setBytes = (status?.set?.bytes ?? 0) + modelBytes;
+          const haveBytes = (status?.set?.installed_bytes ?? 0) + (chosenAsset?.installed ? modelBytes : 0);
+          const missingBytes = Math.max(0, setBytes - haveBytes);
+          // While a download runs, progress is that download - the server
+          // reports a whole set as one figure. Between downloads it is what
+          // is on disk out of what this engine needs. Reading only the
+          // second is why a seven-gigabyte file sat at nought per cent from
+          // the first byte to the last.
+          const percent = running && running.total_bytes > 0
+            ? Math.min(100, Math.round((running.downloaded_bytes / running.total_bytes) * 100))
+            : setBytes > 0 ? Math.min(100, Math.round((haveBytes / setBytes) * 100)) : 0;
+          // The server includes the runtime and custom model paths in
+          // readiness; catalog bytes alone cannot establish either.
+          const ready = !savingModel && (status?.set?.ready ?? (setBytes > 0 && haveBytes >= setBytes));
+          return (
+            // One row, the way Dub Studio states it: what this is, what it
+            // weighs, whether it is here, which variant, and the two
+            // buttons that change that.
+            <div className="rounded-lg border border-zinc-200 px-2.5 py-2 dark:border-white/10">
+              <div className="flex items-center gap-2.5">
+                <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-pink-500' : 'bg-zinc-400'}`} />
+                <div className="min-w-0 flex-1">
+                  <div className="truncate text-xs font-medium text-zinc-900 dark:text-white">
+                    {engines.find((choice) => choice.id === engine)?.label}
+                  </div>
+                  <div className="truncate text-[10px] tabular-nums text-zinc-500 dark:text-zinc-400">
+                    {ready ? `${bytes(setBytes)} · ${t('installed')}`
+                      : haveBytes > 0 && missingBytes > 0 ? `${t('download')} · ${bytes(missingBytes)}`
+                        : `${bytes(setBytes)} · ${t('notInstalledSuffix')}`}
+                  </div>
+                </div>
+                {models.length > 1 && (
+                  <Select<string>
+                    label={engines.find((choice) => choice.id === engine)?.label ?? ''}
+                    value={chosenModel}
+                    disabled={savingModel}
+                    onChange={(picked) => {
+                      if (picked === chosenModel) return;
+                      setModel(picked);
+                      // Which model was picked is a setting, not a detail of
+                      // the download: the studio decides the assistant is
+                      // ready by reading it back. Saving it only for Whisper
+                      // is why a downloaded Gemma still counted as no
+                      // assistant at all.
+                      // Parakeet's two models are chosen through the same
+                      // field the recogniser reads for Whisper - which is
+                      // how the server decides which model to fetch.
+                      const field =
+                        engine === 'whisper' || engine === 'parakeet'
+                          ? 'whisper_model'
+                          : engine === 'managed'
+                            ? 'managed_model'
+                            : null;
+                      if (settingsUrl && field) {
+                        const nextModel = picked;
+                        setFailed(null);
+                        setSavingModel(true);
+                        // A poll for the old selection may still be pending.
+                        statusGeneration.current++;
+                        void (async () => {
+                          try {
+                            const response = await fetch(settingsUrl, {
+                              method: 'PUT',
+                              headers: { 'Content-Type': 'application/json' },
+                              body: JSON.stringify({ [field]: nextModel }),
+                            });
+                            if (!response.ok) throw new Error(await errorMessage(response));
+                          } catch (error) {
+                            setFailed((error as Error).message, 'componentSave');
+                            setModel(chosenModel);
+                          }
+                          // Invalidate polls started while the write was
+                          // pending too, before loading the saved choice.
+                          statusGeneration.current++;
+                          try {
+                            const refreshed = await load();
+                            // A rejected write may leave a different saved
+                            // model; align the picker with the server too.
+                            if (refreshed?.chosen_model) setModel(refreshed.chosen_model);
+                          } catch (error) {
+                            setFailed((error as Error).message, 'componentStatus');
+                            // The previous status describes the old choice.
+                            // A failed refresh cannot certify the new one.
+                            setStatus((current) => current && {
+                              ...current,
+                              set: { bytes: 0, installed_bytes: 0, files: 0, ...current.set, ready: false },
+                            });
+                          } finally {
+                            setSavingModel(false);
+                          }
+                        })();
+                      }
+                    }}
+                    className="shrink-0"
+                    options={models.map((asset) => ({ value: asset.id, label: `${asset.label}${asset.installed ? ' ✓' : ''} · ${bytes(asset.variant_bytes ?? asset.bytes)}` }))}
+                  />
+                )}
+                {busy ? (
+                  <>
+                    <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-pink-500">{percent}%</span>
+                    {cancelUrl && (
+                      <SideButton
+                        type="button"
+                        onClick={() => void cancelDownload()}
+                        title={t('cancelDownload')}
+                        className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"}
+                      >
+                        <Square size={13} />
+                      </SideButton>
+                    )}
+                  </>
+                ) : (
+                  <>
+                    <ActionButton
+                      type="button"
+                      onClick={() => {
+                        setFailed(null);
+                        setStarting(true);
+                        void fetch(installUrl, {
+                          method: 'POST',
+                          headers: { 'Content-Type': 'application/json' },
+                          body: JSON.stringify({ asset_id: localEngines.length === 1 ? device : engine, model_id: chosenModel || undefined }),
+                        })
+                          .then(async (response) => {
+                            if (!response.ok) { setStarting(false); setFailed(await errorMessage(response), 'component'); }
+                            const refreshed = await load();
+                            // A local archive check or TLS failure can finish before the first progress poll.
+                            if (refreshed?.active_download?.done) setStarting(false);
+                          })
+                          .catch((error: Error) => { setStarting(false); setFailed(error.message, 'component'); });
+                      }}
+                      title={t('download')}
+                      disabled={savingModel}
+                      className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-600 transition-colors hover:border-pink-400 hover:bg-pink-500/10 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"}
+                    >
+                      <Download size={13} />
+                    </ActionButton>
+                    {removeUrl && ready && (
+                      <SideButton
+                        type="button"
+                        onClick={() => {
+                          setFailed(null);
+                          void fetch(removeUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ asset_id: engine, model_id: chosenModel || undefined }),
+                          })
+                            .then(async (response) => {
+                              if (!response.ok) setFailed(await errorMessage(response), 'component');
+                              return load();
+                            })
+                            .catch((error: Error) => setFailed(error.message, 'component'));
+                        }}
+                        title={t('remove')}
+                        className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"}
+                      >
+                        <Trash2 size={13} />
+                      </SideButton>
+                    )}
+                  </>
+                )}
+              </div>
+              {busy && (
+                <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-black/30">
+                  <div className="h-full bg-linear-to-r from-orange-500 to-pink-500 transition-[width]" style={{ width: `${percent}%` }} />
+                </div>
+              )}
+            </div>
+          );
+        })()
+      ) : (
+        <>
+          {assets.map((asset) => {
+        const active = status?.active_download?.asset_id === asset.id && !status?.active_download?.done;
+        const percent = active && status?.active_download
+          ? Math.min(100, Math.round((status.active_download.downloaded_bytes / Math.max(1, status.active_download.total_bytes)) * 100))
+          : 0;
+        return (
+          <div key={asset.id} className="rounded-lg border border-zinc-200 p-3 dark:border-white/10">
+            <div className="flex items-center justify-between gap-3">
+              <span className="truncate text-sm text-zinc-800 dark:text-zinc-100">{trainingAssetLabel(language, asset)}</span>
+              <div className="flex shrink-0 items-center gap-2">
+                <span className="text-xs tabular-nums text-zinc-500">{bytes(asset.bytes)}</span>
+                {asset.installed ? (
+                  <>
+                    <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">{asset.taken_from ? t('takenFrom').replace('{app}', programName(asset.taken_from)) : t('installed')}</span>
+                    {removeUrl && (
+                      <SideButton
+                        type="button"
+                        onClick={() => {
+                          setFailed(null);
+                          void fetch(removeUrl, {
+                            method: 'POST',
+                            headers: { 'Content-Type': 'application/json' },
+                            body: JSON.stringify({ asset_id: asset.id }),
+                          })
+                            .then(async (response) => {
+                              if (!response.ok) setFailed(await errorMessage(response), 'componentRemove');
+                              return load();
+                            })
+                            .catch((error: Error) => setFailed(error.message, 'componentRemove'));
+                        }}
+                        disabled={Boolean(status?.active_download && !status.active_download.done)}
+                        title={t('removeDownloaded')}
+                        className={modelPage ? undefined : "inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"}
+                      >
+                        <Trash2 size={13} />
+                        {t('remove')}
+                      </SideButton>
+                    )}
+                  </>
+                ) : (
+                  <SideButton
+                    type="button"
+                    onClick={() => {
+                      setFailed(null);
+                      void fetch(installUrl, {
+                        method: 'POST',
+                        headers: { 'Content-Type': 'application/json' },
+                        body: JSON.stringify({ asset_id: asset.id }),
+                      })
+                        .then(async (response) => {
+                          if (!response.ok) setFailed(await errorMessage(response), 'component');
+                          return load();
+                        })
+                        .catch((error: Error) => setFailed(error.message, 'component'));
+                    }}
+                    disabled={Boolean(status?.active_download && !status.active_download.done)}
+                    className={modelPage ? undefined : "inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300"}
+                  >
+                    {active ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
+                    {active ? `${percent}%` : t('download')}
+                  </SideButton>
+                )}
+                {active && cancelUrl && (
+                  <SideButton type="button" onClick={() => void cancelDownload()} title={t('cancelDownload')} aria-label={t('cancelDownload')}
+                    className={modelPage ? undefined : "rounded-md border border-zinc-300 p-1.5 text-zinc-500 hover:text-rose-600 dark:border-white/15"}>
+                    <Square size={13} />
+                  </SideButton>
+                )}
+              </div>
+            </div>
+            <p className="mt-1 text-[11px] leading-4 text-zinc-500">{asset.note}</p>
+            {active && (
+              <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
+                <div className="h-full bg-pink-500 transition-[width]" style={{ width: `${percent}%` }} />
+              </div>
+            )}
+          </div>
+        );
+          })}
+        </>
+      )}
+      {typeof children === 'function' ? (children as (engine: string) => React.ReactNode)(engine) : children}
+      {failed && <ErrorNote text={failureStrings[language][failed.key]} detail={failed.detail} onClose={() => setFailed(null)} />}
+      {status?.active_download?.error && (
+        <>
+          <ErrorNote text={failureStrings[language].component} detail={status.active_download.error} />
+          <ManualRuntimeArchive kit={modelPage} archive={status.active_download.manual_archive} />
+        </>
+      )}
+    </div>
+  );
+  if (modelPage) {
+    const statusLabel = engines?.length ? (roleReady ? t('installed') : t('notInstalledSuffix')) : `${installed}/${assets.length}`;
+    const heading = <>{title} <CatalogBadge tone={roleReady ? 'good' : 'muted'}>{statusLabel}</CatalogBadge></>;
+    const panel = open && <>
+      <p className="mb-2 text-xs text-zinc-500 dark:text-zinc-400">{purpose}</p>
+      {content}
+    </>;
+    if (hasCloudProvider) {
+      return (
+        <div ref={box} className="scroll-mt-4 space-y-2">
+          <SecondaryButton aria-expanded={open} onClick={() => setOpen(value => !value)}>
+            {heading}<ChevronDown size={15} aria-hidden className={open ? 'rotate-180' : undefined} />
+          </SecondaryButton>
+          {panel}
+        </div>
+      );
+    }
+    return (
+      <div ref={box} className="scroll-mt-4" onToggle={event => {
+        if (event.target instanceof HTMLDetailsElement && event.target.parentElement === event.currentTarget) setOpen(event.target.open);
+      }}>
+        <Disclosure open={focused ? true : undefined} title={heading}>{panel}</Disclosure>
+      </div>
+    );
+  }
   return (
     <div ref={box} className={embedded ? '' : 'scroll-mt-4 overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-white/10 dark:bg-suno-card'}>
       {!embedded && (
@@ -426,354 +808,7 @@ export const OptionalGroup: React.FC<{
         </div>
       </button>
       )}
-      {open && (
-        <div className={embedded ? 'space-y-2' : 'space-y-2 border-t border-zinc-100 p-3 dark:border-white/5'}>
-          {focused && focusNote && (
-            <p className="rounded-lg border border-pink-500/30 bg-pink-500/10 px-3 py-2 text-xs leading-5 text-zinc-700 dark:text-zinc-200">{focusNote}</p>
-          )}
-          {engines && engines.length > 0 && (
-            <div className="space-y-2 pb-1">
-              <div className="grid grid-cols-3 gap-1.5">
-                {engines.map((choice) => (
-                  <button
-                    key={choice.id}
-                    type="button"
-                    onClick={() => void remember({ engine: choice.id })}
-                    className={`rounded-lg border px-2 py-1.5 text-xs font-medium transition-colors ${
-                      engine === choice.id
-                        ? 'border-pink-500 bg-pink-500/10 text-zinc-900 dark:text-white'
-                        : 'border-zinc-200 text-zinc-500 hover:border-pink-300 hover:bg-pink-500/5 hover:text-zinc-900 dark:border-white/10 dark:hover:border-pink-500/40 dark:hover:text-white'
-                    }`}
-                  >
-                    {choice.label}
-                  </button>
-                ))}
-              </div>
-              {engines.find((choice) => choice.id === engine)?.device !== false && engines.find((choice) => choice.id === engine)?.devicePicker !== false && (
-                <DevicePicker value={device} onChange={(next) => void remember({ device: next })} />
-              )}
-            </div>
-          )}
-          {engines && engines.length > 0 ? (
-            // One recogniser, one button. What it is made of - a runtime and
-            // five model files, or two files, depending on the card - is the
-            // studio's business, not a list to read.
-            (() => {
-              const chosen = engines.find((choice) => choice.id === engine);
-              // Off is a choice, not a thing to install: no files, no key, no
-              // server. Without it here the only way to switch the assistant
-              // off was the page this control replaced.
-              if (engine === 'none') return null;
-              if (chosen?.device === false) {
-                // The cloud recogniser downloads nothing and needs one thing:
-                // the key. Sending the user to another page to type it, and
-                // back here to use it, is two pages for one field.
-                // The local server's own fields - address and model - live in
-                // the slot below, saved as they are typed, so there is no second
-                // Save button and nothing to forget to press.
-                if (serverField && engine === 'local') {
-                  return null;
-                }
-                // the connected agent and an agent CLI need neither a key nor a download
-                if (engine === 'agent' || engine === 'cli') {
-                  return null;
-                }
-                return (
-                  <div className="flex items-center gap-2">
-                    <input
-                      type="password"
-                      value={apiKey}
-                      onChange={(event) => setApiKey(event.target.value)}
-                      placeholder={keyStored ? '••••••••' : 'sk-or-...'}
-                      className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2.5 py-2 text-xs text-zinc-900 outline-hidden focus:border-pink-400 dark:border-white/10 dark:bg-black/20 dark:text-white"
-                    />
-                    <button
-                      type="button"
-                      disabled={!apiKey.trim() || savingKey}
-                      onClick={() => {
-                        setFailed(null);
-                        setSavingKey(true);
-                        void saveOpenRouterKey(apiKey.trim(), settings => {
-                          setApiKey('');
-                          setKeyStored(settings.configured);
-                        }, (operation, reason) => setFailed(failureOf(operation, reason).detail, operation))
-                          .catch(reason => setFailed(failureOf('apiKey', reason).detail, 'apiKey'))
-                          .finally(() => setSavingKey(false));
-                      }}
-                      className="shrink-0 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-                    >
-                      {t('save')}
-                    </button>
-                  </div>
-                );
-              }
-              const running = status?.active_download && !status.active_download.done ? status.active_download : null;
-              const busy = Boolean(running) || starting;
-              const chosenAsset = models.find((asset) => asset.id === chosenModel);
-              const modelBytes = status?.set?.with_model ? 0 : chosenAsset?.variant_bytes ?? chosenAsset?.bytes ?? 0;
-              const setBytes = (status?.set?.bytes ?? 0) + modelBytes;
-              const haveBytes = (status?.set?.installed_bytes ?? 0) + (chosenAsset?.installed ? modelBytes : 0);
-              const missingBytes = Math.max(0, setBytes - haveBytes);
-              // While a download runs, progress is that download - the server
-              // reports a whole set as one figure. Between downloads it is what
-              // is on disk out of what this engine needs. Reading only the
-              // second is why a seven-gigabyte file sat at nought per cent from
-              // the first byte to the last.
-              const percent = running && running.total_bytes > 0
-                ? Math.min(100, Math.round((running.downloaded_bytes / running.total_bytes) * 100))
-                : setBytes > 0 ? Math.min(100, Math.round((haveBytes / setBytes) * 100)) : 0;
-              // The server includes the runtime and custom model paths in
-              // readiness; catalog bytes alone cannot establish either.
-              const ready = !savingModel && (status?.set?.ready ?? (setBytes > 0 && haveBytes >= setBytes));
-              return (
-                // One row, the way Dub Studio states it: what this is, what it
-                // weighs, whether it is here, which variant, and the two
-                // buttons that change that.
-                <div className="rounded-lg border border-zinc-200 px-2.5 py-2 dark:border-white/10">
-                  <div className="flex items-center gap-2.5">
-                    <span className={`h-1.5 w-1.5 shrink-0 rounded-full ${ready ? 'bg-pink-500' : 'bg-zinc-400'}`} />
-                    <div className="min-w-0 flex-1">
-                      <div className="truncate text-xs font-medium text-zinc-900 dark:text-white">
-                        {engines.find((choice) => choice.id === engine)?.label}
-                      </div>
-                      <div className="truncate text-[10px] tabular-nums text-zinc-500 dark:text-zinc-400">
-                        {ready ? `${bytes(setBytes)} · ${t('installed')}`
-                          : haveBytes > 0 && missingBytes > 0 ? `${t('download')} · ${bytes(missingBytes)}`
-                            : `${bytes(setBytes)} · ${t('notInstalledSuffix')}`}
-                      </div>
-                    </div>
-                    {models.length > 1 && (
-                      <Select<string>
-                        label={engines.find((choice) => choice.id === engine)?.label ?? ''}
-                        value={chosenModel}
-                        disabled={savingModel}
-                        onChange={(picked) => {
-                          if (picked === chosenModel) return;
-                          setModel(picked);
-                          // Which model was picked is a setting, not a detail of
-                          // the download: the studio decides the assistant is
-                          // ready by reading it back. Saving it only for Whisper
-                          // is why a downloaded Gemma still counted as no
-                          // assistant at all.
-                          // Parakeet's two models are chosen through the same
-                          // field the recogniser reads for Whisper - which is
-                          // how the server decides which model to fetch.
-                          const field =
-                            engine === 'whisper' || engine === 'parakeet'
-                              ? 'whisper_model'
-                              : engine === 'managed'
-                                ? 'managed_model'
-                                : null;
-                          if (settingsUrl && field) {
-                            const nextModel = picked;
-                            setFailed(null);
-                            setSavingModel(true);
-                            // A poll for the old selection may still be pending.
-                            statusGeneration.current++;
-                            void (async () => {
-                              try {
-                                const response = await fetch(settingsUrl, {
-                                  method: 'PUT',
-                                  headers: { 'Content-Type': 'application/json' },
-                                  body: JSON.stringify({ [field]: nextModel }),
-                                });
-                                if (!response.ok) throw new Error(await errorMessage(response));
-                              } catch (error) {
-                                setFailed((error as Error).message, 'componentSave');
-                                setModel(chosenModel);
-                              }
-                              // Invalidate polls started while the write was
-                              // pending too, before loading the saved choice.
-                              statusGeneration.current++;
-                              try {
-                                const refreshed = await load();
-                                // A rejected write may leave a different saved
-                                // model; align the picker with the server too.
-                                if (refreshed?.chosen_model) setModel(refreshed.chosen_model);
-                              } catch (error) {
-                                setFailed((error as Error).message, 'componentStatus');
-                                // The previous status describes the old choice.
-                                // A failed refresh cannot certify the new one.
-                                setStatus((current) => current && {
-                                  ...current,
-                                  set: { bytes: 0, installed_bytes: 0, files: 0, ...current.set, ready: false },
-                                });
-                              } finally {
-                                setSavingModel(false);
-                              }
-                            })();
-                          }
-                        }}
-                        className="shrink-0"
-                        options={models.map((asset) => ({ value: asset.id, label: `${asset.label}${asset.installed ? ' ✓' : ''} · ${bytes(asset.variant_bytes ?? asset.bytes)}` }))}
-                      />
-                    )}
-                    {busy ? (
-                      <>
-                        <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-pink-500">{percent}%</span>
-                        {cancelUrl && (
-                          <button
-                            type="button"
-                            onClick={() => void cancelDownload()}
-                            title={t('cancelDownload')}
-                            className="shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"
-                          >
-                            <Square size={13} />
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <>
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setFailed(null);
-                            setStarting(true);
-                            void fetch(installUrl, {
-                              method: 'POST',
-                              headers: { 'Content-Type': 'application/json' },
-                              body: JSON.stringify({ asset_id: localEngines.length === 1 ? device : engine, model_id: chosenModel || undefined }),
-                            })
-                              .then(async (response) => {
-                                if (!response.ok) { setStarting(false); setFailed(await errorMessage(response), 'component'); }
-                                const refreshed = await load();
-                                // A local archive check or TLS failure can finish before the first progress poll.
-                                if (refreshed?.active_download?.done) setStarting(false);
-                              })
-                              .catch((error: Error) => { setStarting(false); setFailed(error.message, 'component'); });
-                          }}
-                          title={t('download')}
-                          disabled={savingModel}
-                          className="shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-600 transition-colors hover:border-pink-400 hover:bg-pink-500/10 hover:text-pink-600 dark:border-white/15 dark:text-zinc-300"
-                        >
-                          <Download size={13} />
-                        </button>
-                        {removeUrl && ready && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFailed(null);
-                              void fetch(removeUrl, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ asset_id: engine, model_id: chosenModel || undefined }),
-                              })
-                                .then(async (response) => {
-                                  if (!response.ok) setFailed(await errorMessage(response), 'component');
-                                  return load();
-                                })
-                                .catch((error: Error) => setFailed(error.message, 'component'));
-                            }}
-                            title={t('remove')}
-                            className="shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"
-                          >
-                            <Trash2 size={13} />
-                          </button>
-                        )}
-                      </>
-                    )}
-                  </div>
-                  {busy && (
-                    <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-black/30">
-                      <div className="h-full bg-linear-to-r from-orange-500 to-pink-500 transition-[width]" style={{ width: `${percent}%` }} />
-                    </div>
-                  )}
-                </div>
-              );
-            })()
-          ) : (
-            <>
-              {assets.map((asset) => {
-            const active = status?.active_download?.asset_id === asset.id && !status?.active_download?.done;
-            const percent = active && status?.active_download
-              ? Math.min(100, Math.round((status.active_download.downloaded_bytes / Math.max(1, status.active_download.total_bytes)) * 100))
-              : 0;
-            return (
-              <div key={asset.id} className="rounded-lg border border-zinc-200 p-3 dark:border-white/10">
-                <div className="flex items-center justify-between gap-3">
-                  <span className="truncate text-sm text-zinc-800 dark:text-zinc-100">{trainingAssetLabel(language, asset)}</span>
-                  <div className="flex shrink-0 items-center gap-2">
-                    <span className="text-xs tabular-nums text-zinc-500">{bytes(asset.bytes)}</span>
-                    {asset.installed ? (
-                      <>
-                        <span className="rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">{asset.taken_from ? t('takenFrom').replace('{app}', programName(asset.taken_from)) : t('installed')}</span>
-                        {removeUrl && (
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setFailed(null);
-                              void fetch(removeUrl, {
-                                method: 'POST',
-                                headers: { 'Content-Type': 'application/json' },
-                                body: JSON.stringify({ asset_id: asset.id }),
-                              })
-                                .then(async (response) => {
-                                  if (!response.ok) setFailed(await errorMessage(response), 'componentRemove');
-                                  return load();
-                                })
-                                .catch((error: Error) => setFailed(error.message, 'componentRemove'));
-                            }}
-                            disabled={Boolean(status?.active_download && !status.active_download.done)}
-                            title={t('removeDownloaded')}
-                            className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"
-                          >
-                            <Trash2 size={13} />
-                            {t('remove')}
-                          </button>
-                        )}
-                      </>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() => {
-                          setFailed(null);
-                          void fetch(installUrl, {
-                            method: 'POST',
-                            headers: { 'Content-Type': 'application/json' },
-                            body: JSON.stringify({ asset_id: asset.id }),
-                          })
-                            .then(async (response) => {
-                              if (!response.ok) setFailed(await errorMessage(response), 'component');
-                              return load();
-                            })
-                            .catch((error: Error) => setFailed(error.message, 'component'));
-                        }}
-                        disabled={Boolean(status?.active_download && !status.active_download.done)}
-                        className="inline-flex items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-xs font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-300"
-                      >
-                        {active ? <Loader2 size={13} className="animate-spin" /> : <Download size={13} />}
-                        {active ? `${percent}%` : t('download')}
-                      </button>
-                    )}
-                    {active && cancelUrl && (
-                      <button type="button" onClick={() => void cancelDownload()} title={t('cancelDownload')} aria-label={t('cancelDownload')}
-                        className="rounded-md border border-zinc-300 p-1.5 text-zinc-500 hover:text-rose-600 dark:border-white/15">
-                        <Square size={13} />
-                      </button>
-                    )}
-                  </div>
-                </div>
-                <p className="mt-1 text-[11px] leading-4 text-zinc-500">{asset.note}</p>
-                {active && (
-                  <div className="mt-2 h-1 overflow-hidden rounded-full bg-zinc-200 dark:bg-zinc-700">
-                    <div className="h-full bg-pink-500 transition-[width]" style={{ width: `${percent}%` }} />
-                  </div>
-                )}
-              </div>
-            );
-              })}
-            </>
-          )}
-          {typeof children === 'function' ? (children as (engine: string) => React.ReactNode)(engine) : children}
-          {failed && <ErrorNote text={failureStrings[language][failed.key]} detail={failed.detail} onClose={() => setFailed(null)} />}
-          {status?.active_download?.error && (
-            <>
-              <ErrorNote text={failureStrings[language].component} detail={status.active_download.error} />
-              <ManualRuntimeArchive archive={status.active_download.manual_archive} />
-            </>
-          )}
-        </div>
-      )}
+      {content}
     </div>
   );
 };
@@ -783,75 +818,6 @@ export const OptionalGroup: React.FC<{
  * the studio cannot work yet, and the settings page, where the models are there
  * and the question is only which of them to use.
  */
-/** How a part of the studio computes on a kind of machine. */
-type Path = 'cuda' | 'vulkan' | 'cpu' | 'none';
-
-/**
- * What runs where in this studio, as the code decides it: the engine walks
- * CUDA, Vulkan and the processor, and so does transcribe.cpp; the ONNX tempo model runs on the processor;
- * the rest has a CUDA build and a processor one.
- */
-export const WHERE_IT_RUNS: { part: TranslationKey; name: string; nvidia: Path; other: Path; none: Path }[] = [
-  { part: 'hubPartSongs', name: 'yue2.cpp', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartTraining', name: 'HOT-Step', nvidia: 'cuda', other: 'none', none: 'none' },
-  { part: 'hubPartListen', name: 'MOSS-Music', nvidia: 'cuda', other: 'cpu', none: 'cpu' },
-  { part: 'hubPartTempo', name: 'Beat This!', nvidia: 'cpu', other: 'cpu', none: 'cpu' },
-  { part: 'hubPartStems', name: 'HT-Demucs', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartStems', name: 'Mel-Band RoFormer', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'restoreTitle', name: 'Apollo', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartKaraoke', name: 'Parakeet', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartKaraoke', name: 'CrisperWhisper', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartAssistant', name: 'llama.cpp', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartMidi', name: 'MuScriptor', nvidia: 'cuda', other: 'cpu', none: 'cpu' },
-];
-
-/** The page's reference: every part of the studio, by card. */
-const WhereItRuns: React.FC<{ trainingVram: number | null }> = ({ trainingVram }) => {
-  const { t } = useI18n();
-  const cell = (path: Path) =>
-    path === 'cpu' ? t('hubOnCpu') : path === 'none' ? t('hubNotHere') : path === 'cuda' ? 'CUDA' : 'Vulkan';
-  const tone = (path: Path) => (path === 'none' ? 'text-zinc-400 dark:text-zinc-500' : path === 'cpu' ? 'text-zinc-600 dark:text-zinc-300' : 'font-semibold text-zinc-900 dark:text-white');
-  return (
-    <details className="group mt-5 overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-white/10 dark:bg-suno-card">
-      <summary className="flex cursor-pointer list-none items-center justify-between gap-3 px-4 py-3 hover:bg-zinc-50 dark:hover:bg-white/5">
-        <span className="min-w-0">
-          <span className="block text-sm font-semibold text-zinc-900 dark:text-white">{t('hubRunsTitle')}</span>
-          <span className="mt-0.5 block text-xs text-zinc-500 dark:text-zinc-400">{t('hubRunsHint')}</span>
-        </span>
-        <ChevronDown size={15} className="shrink-0 text-zinc-500 transition-transform group-open:rotate-180" />
-      </summary>
-      <div className="space-y-2 border-t border-zinc-100 p-4 dark:border-white/5">
-        <table className="w-full text-left text-xs">
-          <thead>
-            <tr className="text-[11px] uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-              <th className="py-1 pr-2 font-semibold">{t('hubColPart')}</th>
-              <th className="py-1 pr-2 font-semibold">{t('hubColNvidia')}</th>
-              <th className="py-1 pr-2 font-semibold">{t('hubColOther')}</th>
-              <th className="py-1 font-semibold">{t('hubColNone')}</th>
-            </tr>
-          </thead>
-          <tbody className="divide-y divide-zinc-100 dark:divide-white/5">
-            {WHERE_IT_RUNS.map((row) => (
-              <tr key={row.name}>
-                <td className="py-1.5 pr-2 text-zinc-800 dark:text-zinc-100">
-                  {t(row.part)} <span className="text-zinc-500 dark:text-zinc-400">· {row.name}</span>
-                </td>
-                <td className={`py-1.5 pr-2 ${tone(row.nvidia)}`}>{cell(row.nvidia)}</td>
-                <td className={`py-1.5 pr-2 ${tone(row.other)}`}>{cell(row.other)}</td>
-                <td className={`py-1.5 ${tone(row.none)}`}>{cell(row.none)}</td>
-              </tr>
-            ))}
-          </tbody>
-        </table>
-        <Notice role={null} text={t('hubRunsExperimental')} />
-        {trainingVram !== null && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsTraining').replace('{vram}', String(trainingVram))}</p>}
-        <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsStems')}</p>
-        <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('hubRunsAuto')}</p>
-      </div>
-    </details>
-  );
-};
-
 // one list for the life of the module: a group's status poll is keyed on its engines, and a list made anew on every
 // render of the page would start the poll again each time
 const SEPARATION_ENGINES: EngineChoice[] = [{ id: 'htdemucs', label: 'HT-Demucs' }, { id: 'roformer', label: 'Mel-Band RoFormer' }];
@@ -867,12 +833,21 @@ const RESTORE_ENGINES: EngineChoice[] = [{ id: 'apollo', label: 'Apollo', device
 
 export type SetupSelection = { saveSelection: () => Promise<boolean> };
 
+type SettingsParts = {
+  ownStatus: React.ReactNode;
+  ownDetails: React.ReactNode;
+  storage: React.ReactNode;
+  extras: React.ReactNode;
+  modelRevision?: string;
+};
+
 export const SetupGate: React.FC<{
   onReady?: () => void;
-  mode?: 'first-run' | 'settings';
   focus?: string | null;
   selectionRef?: React.Ref<SetupSelection>;
-}> = ({ onReady, mode = 'first-run', focus = null, selectionRef }) => {
+} & ({ mode?: 'first-run'; renderSettings?: never } | { mode: 'settings'; renderSettings: (parts: SettingsParts) => React.ReactNode })> = ({
+  onReady, mode = 'first-run', focus = null, selectionRef, renderSettings,
+}) => {
   const { t, language } = useI18n();
   const connection = useStudioConnection();
   const settings = mode === 'settings';
@@ -904,7 +879,7 @@ export const SetupGate: React.FC<{
   const [adoptNote, setAdoptNote] = useState<string | null>(null);
   const [adoptRefused, setAdoptRefused] = useState<AdoptRefusal[]>([]);
   // the training page's packs are listed here too, with everything else the studio downloads
-  const [trainingInfo, setTrainingInfo] = useState<{ min_vram_gb: number; card_trains: boolean } | null>(null);
+  const [trainingInfo, setTrainingInfo] = useState<{ card_trains: boolean } | null>(null);
   useEffect(() => {
     if (mode !== 'settings') return;
     void fetch('/v1/training/pack/runtime')
@@ -1092,10 +1067,17 @@ export const SetupGate: React.FC<{
       {groups.map((group) => {
         const selectedId = choice[group.kind] || '';
         const isInstalled = selectedId ? installedIds.includes(selectedId) : false;
+        const statusLabel = isInstalled
+          ? selectedId && status?.taken_from?.[selectedId]
+            ? t('takenFrom').replace('{app}', programName(status.taken_from[selectedId].app))
+            : t('installed')
+          : t('missingBadge');
+        const RemoveButton = settings ? SecondaryButton : 'button';
         return (
           <div key={group.kind} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
             <label className="min-w-0">
-              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind, language)}</span>
+              {settings ? <FieldLabel>{componentKindLabel(group.kind, language)}</FieldLabel>
+                : <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind, language)}</span>}
               <Select<string>
                 label={componentKindLabel(group.kind, language)}
                 value={selectedId}
@@ -1126,15 +1108,15 @@ export const SetupGate: React.FC<{
                 </span>
               )}
               {isInstalled && (
-                <button
+                <RemoveButton
                   type="button"
                   onClick={() => void removeComponents([selectedId])}
                   disabled={active?.status === 'downloading'}
                   title={t('removeDownloaded')}
-                  className="inline-flex items-center rounded-lg border border-zinc-300 p-1 text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"
+                  className={settings ? undefined : "inline-flex items-center rounded-lg border border-zinc-300 p-1 text-zinc-500 hover:border-rose-400 hover:text-rose-600 disabled:opacity-40 dark:border-white/15 dark:text-zinc-400"}
                 >
                   <Trash2 size={13} />
-                </button>
+                </RemoveButton>
               )}
             </div>
           </div>
@@ -1143,6 +1125,226 @@ export const SetupGate: React.FC<{
       {!chosenIds && <Notice variant="plain" text={t('incompleteSet')} />}
     </>
   );
+
+  const setupFailure = (error || (active?.status === 'failed' && active.error)) && (
+    <div className={settings ? undefined : 'mt-5'}>
+      {error?.key ? <ErrorNote compact={settings} text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} />
+        : error ? <Notice text={error.detail} /> : <ErrorNote compact={settings} text={failureStrings[language].models} detail={active?.error} />}
+    </div>
+  );
+  const mirrorOffer = (mode === 'first-run' || active?.status === 'failed') && (
+    <MirrorOffer
+      recheck={status?.active?.status === 'failed' ? status.active.id : ''}
+      onSwitched={() => void refresh().catch(showReadFailure)}
+    />
+  );
+  const adoptAction = (
+    <SecondaryButton
+      className={settings ? undefined : "ml-2 mt-2"}
+      disabled={adopting}
+      aria-busy={adopting}
+      onClick={() => {
+        setAdopting(true);
+        setAdoptNote(null);
+        setAdoptRefused([]);
+        void fetch('/setup/adopt', { method: 'POST' })
+          .then(async (response) => (response.ok ? response.json() : Promise.reject(new Error(await errorMessage(response)))))
+          .then(async (body: { picked?: boolean; adopted?: string[]; verified_optional?: number; copied?: { id: string; bytes: number }[]; refused?: AdoptRefusal[] } | null) => {
+            if (!body?.picked) return;
+            setLibraryRevision((revision) => revision + 1);
+            setAdoptRefused(body.refused ?? []);
+            const next = await refresh();
+            const wanted = chosenIds ?? chosenValues;
+            const missing = (catalog?.components ?? []).filter((component) => wanted.includes(component.id) && !next.installed_components.includes(component.id));
+            const copiedBytes = (body.copied ?? []).reduce((sum, file) => sum + file.bytes, 0);
+            setAdoptNote([
+              t('adoptTaken').replace('{count}', String(body.adopted?.length ?? 0)),
+              body.verified_optional ? t('adoptVerifiedOptional').replace('{count}', String(body.verified_optional)) : '',
+              copiedBytes > 0 ? t('adoptCopied').replace('{size}', bytes(copiedBytes)) : '',
+              missing.length > 0 ? t('adoptMissing').replace('{files}', missing.map((component) => `${component.filename} (${bytes(component.bytes)})`).join(', ')) : '',
+            ].filter(Boolean).join(' '));
+          })
+          .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason), 'modelsAdopt'))
+          .finally(() => setAdopting(false));
+      }}
+    >
+      {adopting ? <Loader2 size={13} className="animate-spin" /> : <FolderDown size={13} />}
+      {t(adopting ? 'checkingExistingModels' : 'useExistingModels')}
+    </SecondaryButton>
+  );
+  const adoptFeedback = (
+    <>
+      {adoptNote && <p role="status" className="mt-2 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">{adoptNote}</p>}
+      {adoptRefused.map((refusal) => (
+        <div key={refusal.file} className="mt-1 break-all"><Notice variant="plain" text={<><span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
+            ? t('adoptRefusedSize')
+                .replace('{size}', (refusal.size ?? 0).toLocaleString())
+                .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
+                .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
+            : refusal.kind === 'copy'
+              ? t('adoptRefusedCopy')
+              : t('adoptRefusedUnknown')}</>}>{refusal.kind === 'copy' && refusal.error && <ReasonDetails text={refusal.error} />}</Notice></div>
+      ))}
+    </>
+  );
+  const manualDownloads = (
+    <ManualDownloads
+      kit={settings}
+      files={missing.flatMap((id) => catalog?.components.find((component) => component.id === id) ?? [])}
+      folder={status?.model_root}
+      mirror={status?.huggingface_mirror === true}
+    />
+  );
+  const takenNotice = status?.taken_from && Object.keys(status.taken_from).length > 0 && (
+    <div className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-[11px] leading-5 text-emerald-700 dark:text-emerald-300">
+      <p className="font-semibold">{t('takenNotice')}</p>
+      {Object.entries(status.taken_from).map(([id, taken]) => (
+        <p key={id} className="font-mono">
+          {taken.file} — {t('takenFrom').replace('{app}', programName(taken.app))}
+        </p>
+      ))}
+    </div>
+  );
+  const extras = (
+    <>
+      <OptionalGroup
+        modelPage={settings}
+        libraryRevision={libraryRevision}
+        focused={focus === 'assistant'}
+        focusNote={t('assistantWandNeedsIt')}
+        title={t('assistantSection')}
+        purpose={t('assistantOptionalPurpose')}
+        statusUrl="/v1/assistant/runtime"
+        installUrl="/v1/assistant/runtime/install"
+        engines={assistantEngines}
+        settingsUrl="/v1/assistant/status"
+        removeUrl="/v1/assistant/runtime/remove"
+        cancelUrl="/v1/assistant/runtime/cancel"
+        serverField
+      >
+        {(engine) => (
+          <>
+            <AssistantExtras engine={engine} />
+            {engine !== 'none' && <AssistantRules />}
+          </>
+        )}
+      </OptionalGroup>
+      <OptionalGroup
+        modelPage={settings}
+        libraryRevision={libraryRevision}
+        title={t('stemsTitle')}
+        purpose={t('separationSectionHint')}
+        statusUrl="/v1/separation/runtime"
+        installUrl="/v1/separation/runtime/install"
+        settingsUrl="/v1/separation/settings"
+        removeUrl="/v1/separation/remove"
+        cancelUrl="/v1/separation/runtime/cancel"
+        engines={SEPARATION_ENGINES}
+      />
+      <OptionalGroup
+        modelPage={settings}
+        libraryRevision={libraryRevision}
+        focused={focus === 'karaoke'}
+        title={t('karaokeSection')}
+        purpose={t('karaokeOptionalPurpose')}
+        statusUrl="/v1/karaoke/status"
+        installUrl="/v1/karaoke/install"
+        removeUrl="/v1/karaoke/remove"
+        settingsUrl="/v1/karaoke/status"
+        cancelUrl="/v1/karaoke/cancel"
+        engines={KARAOKE_ENGINES}
+      >
+        {(engine) => <KaraokeExtras engine={engine} />}
+      </OptionalGroup>
+      {/* The training page's two packs and the MIDI transcriber, set up
+          where they are used and listed here with the rest. */}
+      {mode === 'settings' && trainingInfo?.card_trains && (
+        <OptionalGroup
+          modelPage={settings}
+          libraryRevision={libraryRevision}
+          title={t('hubPartTraining')}
+          purpose={t('hubTrainingPurpose')}
+          statusUrl="/v1/training/pack/runtime"
+          installUrl="/v1/training/pack/install"
+          cancelUrl="/v1/training/pack/cancel"
+          engines={TRAINING_ENGINES}
+        />
+      )}
+      {mode === 'settings' && (
+        <OptionalGroup
+          modelPage={settings}
+          libraryRevision={libraryRevision}
+          title={t('hubPartListen')}
+          purpose={t('hubListenPurpose')}
+          statusUrl="/v1/training/listen/runtime"
+          installUrl="/v1/training/listen/install"
+          cancelUrl="/v1/training/listen/cancel"
+          engines={LISTEN_ENGINES}
+        />
+      )}
+      {mode === 'settings' && (
+        <OptionalGroup
+          modelPage={settings}
+          libraryRevision={libraryRevision}
+          title={t('midiTitle')}
+          purpose={t('hubMidiPurpose')}
+          statusUrl="/v1/midi/runtime"
+          installUrl="/v1/midi/install"
+          removeUrl="/v1/midi/remove"
+          cancelUrl="/v1/midi/cancel"
+          engines={MIDI_ENGINES}
+        />
+      )}
+      {mode === 'settings' && (
+        <OptionalGroup
+          modelPage={settings}
+          libraryRevision={libraryRevision}
+          title={t('restoreTitle')}
+          purpose={t('restorePurpose')}
+          statusUrl="/v1/restore/runtime"
+          installUrl="/v1/restore/install"
+          removeUrl="/v1/restore/remove"
+          cancelUrl="/v1/restore/cancel"
+          engines={RESTORE_ENGINES}
+        />
+      )}
+    </>
+  );
+
+  if (renderSettings) {
+    const customJob = active?.status === 'downloading' && !active.profile_id;
+    const ownDetails = <>
+      <Disclosure title={modelPageLabels[language].ownRoles}>
+        <div className="space-y-3">
+          {roleChoices}
+          {customJob ? <>
+            <WorkProgress label={`${t('downloading')} · ${bytes(active.downloaded_bytes)} / ${bytes(active.total_bytes)}`} percent={progress} />
+            <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>
+          </> : chosenIds && missing.length > 0 &&
+            <PrimaryButton disabled={starting || jobRunning} onClick={() => void download()}>
+              {starting && <Loader2 size={14} className="animate-spin" />}
+              {t('downloadSelectedProfile')} · {bytes(selectedComponentBytes(catalog?.components || [], missing))}
+            </PrimaryButton>}
+          {canApply && <SecondaryButton onClick={() => void apply()} disabled={savingSelection || jobRunning}>
+            <Check size={14} />{t('applySelection')}
+          </SecondaryButton>}
+          {chosenIds && missing.length === 0 && !canApply && <CatalogBadge tone="good">{t('selectionApplied')}</CatalogBadge>}
+          {manualDownloads}
+          {takenNotice}
+        </div>
+      </Disclosure>
+      <ModelPreset inUse={status?.preset === 'ruach'} disabled={jobRunning} onDone={() => void refresh().catch(showReadFailure)} />
+      <OwnModelPanel />
+    </>;
+    return renderSettings({
+      ownStatus: <>{error?.key !== 'modelsAdopt' && setupFailure}{mirrorOffer}</>,
+      ownDetails,
+      storage: <ModelStorageCard modelsPage offline={offline} dataDirectory={status?.data_directory} portable={status?.portable}
+        adoptAction={status?.data_directory && adoptAction} adoptFeedback={<>{adoptFeedback}{error?.key === 'modelsAdopt' && setupFailure}</>} />,
+      extras,
+      modelRevision: status ? JSON.stringify([status.selected_profile_id, status.selected_component_ids, status.installed_components, status.preset, status.ready]) : undefined,
+    });
+  }
 
   return (
     <div className="flex h-full w-full justify-center overflow-y-auto bg-white px-5 py-10 dark:bg-suno">
@@ -1153,27 +1355,13 @@ export const SetupGate: React.FC<{
             {t('firstRun')}
           </div>
         )}
-        {mode === 'first-run' ? <>
+        <>
           <h1 className="mt-4 text-3xl font-extrabold tracking-tight text-zinc-900 dark:text-white">{t('setupTitle')}</h1>
           <p className="mt-3 max-w-xl text-sm leading-6 text-zinc-500 dark:text-zinc-400">{t('setupSubtitle')}</p>
-        </> : <>
-          <h2 className="text-base font-bold text-zinc-900 dark:text-white">{engineCardText[language].sections.yueSet}</h2>
-          <p className="mt-1 max-w-xl text-xs leading-5 text-zinc-500 dark:text-zinc-400">{engineCardText[language].sections.yueSetHint}</p>
-        </>}
+        </>
 
-        {mode === 'settings' && <WhereItRuns trainingVram={trainingInfo?.min_vram_gb ?? null} />}
-
-        {(error || (active?.status === 'failed' && active.error)) && (
-          <div className="mt-5">{error?.key ? <ErrorNote compact={settings} text={failureStrings[language][error.key]} detail={error.detail} onClose={() => setError(null)} />
-            : error ? <Notice text={error.detail} /> : <ErrorNote compact={settings} text={failureStrings[language].models} detail={active?.error} />}</div>
-        )}
-
-        {(mode === 'first-run' || active?.status === 'failed') && (
-          <MirrorOffer
-            recheck={status?.active?.status === 'failed' ? status.active.id : ''}
-            onSwitched={() => void refresh().catch(showReadFailure)}
-          />
-        )}
+        {setupFailure}
+        {mirrorOffer}
 
         {mode === 'first-run' && <div className="mt-5 rounded-xl border border-pink-300/50 bg-pink-50 px-4 py-3 text-sm text-zinc-700 dark:border-pink-500/25 dark:bg-pink-500/10 dark:text-zinc-200">
           {recommended && <>
@@ -1217,24 +1405,30 @@ export const SetupGate: React.FC<{
                     const partialIds = missingHere.filter((id) => (catalog?.components.find((entry) => entry.id === id)?.partial_bytes ?? 0) > 0);
                     const active = chosenKey === [...profile.components].sort().join('|');
                     return (
-                      <button
+                      <div
                         key={profile.id}
-                        type="button"
-                        onClick={() => {
-                          const picked: Record<string, string> = {};
-                          for (const id of profile.components) {
-                            const component = catalog?.components.find((entry) => entry.id === id);
-                            if (component) picked[component.kind] = component.id;
-                          }
-                          choiceEdited.current = true;
-                          setError(null);
-                          setChoice(picked);
-                        }}
-                        disabled={savingSelection}
-                        className={`block w-full rounded-xl border p-3 text-left transition-colors ${
+                        className={`relative w-full rounded-xl border p-3 text-left transition-colors ${
                           active ? 'border-pink-400 bg-pink-500/10' : 'border-zinc-200 hover:border-pink-300 dark:border-white/10'
                         }`}
                       >
+                        <button
+                          type="button"
+                          onClick={() => {
+                            const picked: Record<string, string> = {};
+                            for (const id of profile.components) {
+                              const component = catalog?.components.find((entry) => entry.id === id);
+                              if (component) picked[component.kind] = component.id;
+                            }
+                            choiceEdited.current = true;
+                            setError(null);
+                            setChoice(picked);
+                          }}
+                          disabled={savingSelection}
+                          aria-pressed={active}
+                          className="absolute inset-0 rounded-xl"
+                        >
+                          <span className="sr-only">{profileLabel(t, profile)}</span>
+                        </button>
                         <div className="flex flex-wrap items-center gap-2">
                           <span className="text-sm font-semibold text-zinc-900 dark:text-white">{profileLabel(t, profile)}</span>
                           {profile.recommended && !exceedsRam(profile) && (
@@ -1258,62 +1452,28 @@ export const SetupGate: React.FC<{
                           </p>
                           {missingHere.length > 0 && partialHere.done > 0 && !jobRunning && (
                             <span className="flex shrink-0 items-center gap-1">
-                              <span
-                                role="button"
-                                tabIndex={0}
-                                onClick={(event) => { event.stopPropagation(); void download(profile.components); }}
-                                onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); void download(profile.components); } }}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-pink-400 px-2 py-1 text-[11px] font-medium text-pink-600 hover:bg-pink-500/10 dark:text-pink-300"
-                              >
-                                <Play size={12} />
-                                {tt('partialResume')}
-                              </span>
-                              <span
-                                role="button"
-                                tabIndex={0}
-                                onClick={(event) => { event.stopPropagation(); void removeComponents(partialIds); }}
-                                onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); void removeComponents(partialIds); } }}
-                                title={tt('partialDiscardHint')}
-                                className="inline-flex cursor-pointer items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-500 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"
-                              >
-                                <Trash2 size={12} />
-                                {tt('partialDiscard')}
-                              </span>
+                              <SecondaryButton className="relative z-10" onClick={() => void download(profile.components)}>
+                                <Play size={12} />{t('partialResume')}
+                              </SecondaryButton>
+                              <SecondaryButton className="relative z-10" onClick={() => void removeComponents(partialIds)} title={t('partialDiscardHint')}>
+                                <Trash2 size={12} />{t('partialDiscard')}
+                              </SecondaryButton>
                             </span>
                           )}
                           {missingHere.length === 0 && (
-                            <span
-                              role="button"
-                              tabIndex={0}
-                              onClick={(event) => { event.stopPropagation(); void removeComponents(profile.components); }}
-                              onKeyDown={(event) => { if (event.key === 'Enter') { event.stopPropagation(); void removeComponents(profile.components); } }}
-                              title={t('removeDownloaded')}
-                              className="inline-flex shrink-0 cursor-pointer items-center gap-1 rounded-lg border border-zinc-300 px-2 py-1 text-[11px] font-medium text-zinc-500 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"
-                            >
-                              <Trash2 size={12} />
-                              {t('remove')}
-                            </span>
+                            <SecondaryButton className="relative z-10 shrink-0" onClick={() => void removeComponents(profile.components)} title={t('removeDownloaded')}>
+                              <Trash2 size={12} />{t('remove')}
+                            </SecondaryButton>
                           )}
                         </div>
-                      </button>
+                      </div>
                     );
-                  })}                </div>
+                  })}
+                </div>
               </div>
             )}
 
-            {settings ? (
-              <Disclosure title={settingsTails[language].ownSet}>
-                <div className="space-y-3">
-                  {roleChoices}
-                  <ModelPreset
-                    inUse={status?.preset === 'ruach'}
-                    disabled={active?.status === 'downloading'}
-                    onDone={() => void refresh().catch(() => undefined)}
-                  />
-                  <OwnModelPanel />
-                </div>
-              </Disclosure>
-            ) : roleChoices}
+            {roleChoices}
             <section aria-label={settingsTails[language].storage} className="flex flex-col gap-3 rounded-lg border border-zinc-200 p-3 dark:border-white/10 [&>section]:m-0 [&>section]:border-0 [&>section]:p-0">
               <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{settingsTails[language].storage}</h3>
               <ModelStorageCard />
@@ -1332,67 +1492,13 @@ export const SetupGate: React.FC<{
                   {/* Anyone who has run yue2.cpp by hand already has these files.
                       Downloading ten gigabytes again to get them is a waste of a
                       line and a disk. */}
-                  <SecondaryButton
-                    className="ml-2 mt-2"
-                    disabled={adopting}
-                    aria-busy={adopting}
-                    onClick={() => {
-                      setAdopting(true);
-                      setAdoptNote(null);
-                      setAdoptRefused([]);
-                      void fetch('/setup/adopt', { method: 'POST' })
-                        .then(async (response) => (response.ok ? response.json() : Promise.reject(new Error(await errorMessage(response)))))
-                        .then(async (body: { picked?: boolean; adopted?: string[]; verified_optional?: number; copied?: { id: string; bytes: number }[]; refused?: AdoptRefusal[] } | null) => {
-                          if (!body?.picked) return;
-                          setLibraryRevision((revision) => revision + 1);
-                          setAdoptRefused(body.refused ?? []);
-                          const next = await refresh();
-                          const wanted = chosenIds ?? chosenValues;
-                          const missing = (catalog?.components ?? []).filter((component) => wanted.includes(component.id) && !next.installed_components.includes(component.id));
-                          const copiedBytes = (body.copied ?? []).reduce((sum, file) => sum + file.bytes, 0);
-                          setAdoptNote([
-                            t('adoptTaken').replace('{count}', String(body.adopted?.length ?? 0)),
-                            body.verified_optional ? t('adoptVerifiedOptional').replace('{count}', String(body.verified_optional)) : '',
-                            copiedBytes > 0 ? t('adoptCopied').replace('{size}', bytes(copiedBytes)) : '',
-                            missing.length > 0 ? t('adoptMissing').replace('{files}', missing.map((component) => `${component.filename} (${bytes(component.bytes)})`).join(', ')) : '',
-                          ].filter(Boolean).join(' '));
-                        })
-                        .catch((reason) => setError(reason instanceof Error ? reason.message : String(reason), 'modelsAdopt'))
-                        .finally(() => setAdopting(false));
-                    }}
-                  >
-                    {adopting ? <Loader2 size={13} className="animate-spin" /> : <FolderDown size={13} />}
-                    {t(adopting ? 'checkingExistingModels' : 'useExistingModels')}
-                  </SecondaryButton>
-                  {adoptNote && <p role="status" className="mt-2 text-[11px] leading-4 text-zinc-600 dark:text-zinc-300">{adoptNote}</p>}
-                  {adoptRefused.map((refusal) => (
-                    <div key={refusal.file} className="mt-1 break-all"><Notice variant="plain" text={<><span className="font-mono">{refusal.file}</span> — {refusal.kind === 'size'
-                        ? t('adoptRefusedSize')
-                            .replace('{size}', (refusal.size ?? 0).toLocaleString())
-                            .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
-                            .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
-                        : refusal.kind === 'copy'
-                          ? t('adoptRefusedCopy')
-                          : t('adoptRefusedUnknown')}</>}>{refusal.kind === 'copy' && refusal.error && <ReasonDetails text={refusal.error} />}</Notice></div>
-                  ))}
+                  {adoptAction}
+                  {adoptFeedback}
                 </div>
               )}
             </section>
-            <ManualDownloads
-              files={missing.flatMap((id) => catalog?.components.find((component) => component.id === id) ?? [])}
-              folder={status?.model_root}
-              mirror={status?.huggingface_mirror === true}
-            />
-            {status?.taken_from && Object.keys(status.taken_from).length > 0 && (
-              <div className="mt-2 rounded-lg border border-emerald-500/30 bg-emerald-500/5 p-3 text-[11px] leading-5 text-emerald-700 dark:text-emerald-300">
-                <p className="font-semibold">{t('takenNotice')}</p>
-                {Object.entries(status.taken_from).map(([id, taken]) => (
-                  <p key={id} className="font-mono">
-                    {taken.file} — {t('takenFrom').replace('{app}', programName(taken.app))}
-                  </p>
-                ))}
-              </div>
-            )}
+            {manualDownloads}
+            {takenNotice}
           </div>
         </div>
 
@@ -1470,100 +1576,7 @@ export const SetupGate: React.FC<{
           <div className="text-xs font-bold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{t('optionalExtras')}</div>
           <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('optionalExtrasHint')}</p>
           <div className="mt-3 space-y-3">
-            <OptionalGroup
-              libraryRevision={libraryRevision}
-              focused={focus === 'assistant'}
-              focusNote={t('assistantWandNeedsIt')}
-              title={t('assistantSection')}
-              purpose={t('assistantOptionalPurpose')}
-              statusUrl="/v1/assistant/runtime"
-              installUrl="/v1/assistant/runtime/install"
-              engines={assistantEngines}
-              settingsUrl="/v1/assistant/status"
-              removeUrl="/v1/assistant/runtime/remove"
-              cancelUrl="/v1/assistant/runtime/cancel"
-              serverField
-            >
-              {(engine) => (
-                <>
-                  <AssistantExtras engine={engine} />
-                  {engine !== 'none' && <AssistantRules />}
-                </>
-              )}
-            </OptionalGroup>
-            <OptionalGroup
-              libraryRevision={libraryRevision}
-              title={t('stemsTitle')}
-              purpose={t('separationSectionHint')}
-              statusUrl="/v1/separation/runtime"
-              installUrl="/v1/separation/runtime/install"
-              settingsUrl="/v1/separation/settings"
-              removeUrl="/v1/separation/remove"
-              cancelUrl="/v1/separation/runtime/cancel"
-              engines={SEPARATION_ENGINES}
-            />
-            <OptionalGroup
-              libraryRevision={libraryRevision}
-              focused={focus === 'karaoke'}
-              title={t('karaokeSection')}
-              purpose={t('karaokeOptionalPurpose')}
-              statusUrl="/v1/karaoke/status"
-              installUrl="/v1/karaoke/install"
-              removeUrl="/v1/karaoke/remove"
-              settingsUrl="/v1/karaoke/status"
-              cancelUrl="/v1/karaoke/cancel"
-              engines={KARAOKE_ENGINES}
-            >
-              {(engine) => <KaraokeExtras engine={engine} />}
-            </OptionalGroup>
-            {/* The training page's two packs and the MIDI transcriber, set up
-                where they are used and listed here with the rest. */}
-            {mode === 'settings' && trainingInfo?.card_trains && (
-              <OptionalGroup
-                libraryRevision={libraryRevision}
-                title={t('hubPartTraining')}
-                purpose={t('hubTrainingPurpose')}
-                statusUrl="/v1/training/pack/runtime"
-                installUrl="/v1/training/pack/install"
-                cancelUrl="/v1/training/pack/cancel"
-                engines={TRAINING_ENGINES}
-              />
-            )}
-            {mode === 'settings' && (
-              <OptionalGroup
-                libraryRevision={libraryRevision}
-                title={t('hubPartListen')}
-                purpose={t('hubListenPurpose')}
-                statusUrl="/v1/training/listen/runtime"
-                installUrl="/v1/training/listen/install"
-                cancelUrl="/v1/training/listen/cancel"
-                engines={LISTEN_ENGINES}
-              />
-            )}
-            {mode === 'settings' && (
-              <OptionalGroup
-                libraryRevision={libraryRevision}
-                title={t('midiTitle')}
-                purpose={t('hubMidiPurpose')}
-                statusUrl="/v1/midi/runtime"
-                installUrl="/v1/midi/install"
-                removeUrl="/v1/midi/remove"
-                cancelUrl="/v1/midi/cancel"
-                engines={MIDI_ENGINES}
-              />
-            )}
-            {mode === 'settings' && (
-              <OptionalGroup
-                libraryRevision={libraryRevision}
-                title={t('restoreTitle')}
-                purpose={t('restorePurpose')}
-                statusUrl="/v1/restore/runtime"
-                installUrl="/v1/restore/install"
-                removeUrl="/v1/restore/remove"
-                cancelUrl="/v1/restore/cancel"
-                engines={RESTORE_ENGINES}
-              />
-            )}
+            {extras}
           </div>
         </div>
       </fieldset>

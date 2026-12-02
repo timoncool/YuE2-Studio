@@ -13,6 +13,11 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => queryClient.clear());
 
+const tab = (host: HTMLElement, value: 'models' | 'engines' | 'storage') =>
+  host.querySelector<HTMLButtonElement>(`[role="radio"][data-value="${value}"]`)!;
+
+const enginePanel = (host: HTMLElement) => host.querySelector<HTMLElement>('section[aria-label="Engines"]')!;
+
 it.each([false, true])('checks the release plan after the catalogue refresh (older read pending: %s)', async (pendingPlan) => {
   let refreshed = 0;
   let finishRefresh!: () => void;
@@ -51,16 +56,17 @@ it.each([false, true])('checks the release plan after the catalogue refresh (old
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(host.textContent).toContain('Download list no. 12');
+    expect(host.textContent).toContain('Component catalogue no. 12');
     expect(host.textContent).toContain('the one built into this version');
     expect(host.textContent).toContain(engineCardText.en.catalogueUnreachable);
     expect(host.querySelector('[role="status"] button')?.textContent).toBe('Try again');
     expect(host.textContent).not.toContain('no answer.');
     expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('d058cd86564a');
     const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!;
-    expect(host.textContent).toContain('Component catalogue: Download list no. 12');
+    expect(refresh.closest('section')?.getAttribute('aria-label')).toBe('Engines');
+    expect(host.querySelector('section[aria-label="Updates"]')).toBeNull();
     expect(host.textContent).not.toContain('OpenRouter');
     expect(host.textContent).not.toContain('Old engine');
     await act(async () => refresh.click());
@@ -107,7 +113,7 @@ it.each([false, true])('shows an unreachable warning if the failed refresh leave
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
@@ -145,9 +151,9 @@ it.each([
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(host.textContent).toContain('Download list no. 12');
+    expect(host.textContent).toContain('Component catalogue no. 12');
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(checked).toBe(true);
@@ -189,7 +195,7 @@ it('keeps a manual rejection through a failed catalogue status read and clears i
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -213,7 +219,7 @@ it('keeps a manual rejection through a failed catalogue status read and clears i
       await client.refetchQueries({ queryKey: ['engine-page'] });
       await new Promise(resolve => setTimeout(resolve, 0));
     });
-    expect(host.textContent).toContain('Download list no. 13');
+    expect(host.textContent).toContain('Component catalogue no. 13');
     expect(host.textContent).not.toContain(engineCardText.en.catalogueRejected);
     expect(host.textContent).not.toContain('signature rejected');
   } finally {
@@ -235,12 +241,12 @@ it('puts a failed components read on the catalogue line without dropping the eng
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.querySelector('[data-engine="local"]')?.textContent).toContain('/engines/yue-server');
-    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('ACE-Step');
+    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('acestep.cpp');
     expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
-    const note = host.querySelector('section > [role="alert"]')!;
+    const note = enginePanel(host).querySelector('[role="alert"]')!;
     expect(note.textContent).toContain('Could not read the engine state');
     expect(note.textContent).not.toContain('Diagnostics');
     await act(async () => [...note.querySelectorAll('button')].find(button => button.textContent === 'Details')!.click());
@@ -272,7 +278,7 @@ it('shows one offline note, offers retry after three failed reads, and restores 
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-  const download = () => host.querySelector<HTMLButtonElement>('[data-engine="audio.cpp"] button');
+  const download = () => host.querySelector<HTMLButtonElement>('section[aria-label="Models"] [data-engine="audio.cpp"] button');
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
     await advance(5);
@@ -293,14 +299,17 @@ it('shows one offline note, offers retry after three failed reads, and restores 
     await advance(2_000);
     await advance(5);
     expect(host.textContent).not.toContain('serviceUnavailable');
-    expect(download()?.disabled).toBe(false);
-    expect(host.textContent).toContain(engineCardText.en.catalogueUnreachable);
+    expect(download()?.matches(':disabled')).toBe(false);
+    await act(async () => tab(host, 'engines').click());
+    expect(enginePanel(host).hidden).toBe(false);
+    expect(enginePanel(host).textContent).toContain(engineCardText.en.catalogueUnreachable);
+    await act(async () => tab(host, 'models').click());
 
     reachable = false;
     await advance(2_000);
     expect(host.querySelectorAll('[role="status"]')).toHaveLength(1);
     expect(host.querySelector('[role="status"] button')).toBeNull();
-    expect(download()?.disabled).toBe(true);
+    expect(download()?.matches(':disabled')).toBe(true);
     expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
   } finally {
     await act(async () => root.unmount());
@@ -309,56 +318,162 @@ it('shows one offline note, offers retry after three failed reads, and restores 
   }
 });
 
-it.each(['acestep-cpp', 'minimaxmusic-cpp'])('offers and starts a non-blocking runtime update for %s', async engine => {
+it.each(['acestep-cpp', 'minimaxmusic-cpp'])('updates the %s runtime only from the plan', async engine => {
   vi.useFakeTimers();
   const path = `/v1/music/native/${engine}`;
+  const row = { part: 'native_music_runtime', id: engine, ids: [engine], name: 'Runtime',
+    from: 'previous', to: 'current', bytes: 8 * 1024 ** 2, download: 8 * 1024 ** 2, reason_code: 'newer', reason: '' };
   let started = false;
   let installed = false;
   const request = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === `${path}/profiles`) return Response.json({
-      engine, engine_installed: true, runtime_update_available: !installed, adapter_runtime_update: false,
+      engine, engine_installed: true, runtime_update_available: !installed,
       profiles: [{ id: 'default', label: 'Default', ready: true, missing: [], total_bytes: 100 }],
     });
-    if (url === `${path}/runtime`) {
-      if (options?.method === 'POST') {
-        started = true;
-        return Response.json({ started: true }, { status: 202 });
-      }
-      return Response.json({ supported: true, installed, bytes: installed ? 0 : 8 * 1024 ** 2,
-        revision: 'current', installed_revision: installed ? 'current' : 'previous',
-        download: started ? { downloaded_bytes: 2, total_bytes: 8, done: installed } : null,
-      });
-    }
-    if (url === '/setup/update') return Response.json({
-      plan: { version: '5.5.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: false }, job: null,
+    if (url === `${path}/runtime`) return Response.json({
+      supported: true, installed: true, revision: 'current', installed_revision: installed ? 'current' : 'previous',
     });
+    if (url === '/setup/update/apply' && options?.method === 'POST') started = true;
+    if (url === '/setup/update' || url === '/setup/update/apply') {
+      const plan = { version: '5.5.0', updated: installed ? [] : [row], added: [], retired: [], download: installed ? 0 : row.download, freed: 0, show: !installed };
+      const job = started ? { status: installed ? 'done' : 'running', error: null, updated: [row], added: [], active_native_runtime: { engine } } : null;
+      return Response.json({ plan, job });
+    }
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [] });
+    if (url.endsWith('/profiles')) return Response.json({ profiles: [] });
     return Response.json({});
   });
   vi.stubGlobal('fetch', request);
   const host = document.createElement('div');
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
-  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-  const card = () => host.querySelector(`[data-engine="${engine}"]`)!;
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const card = () => host.querySelector(`[data-model="${engine}"]`)!;
+  const updates = () => host.querySelector('section[aria-label="Updates"]')!;
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
     await advance(5);
     expect(card().textContent).toContain(engineCardText.en.ready);
-    expect(card().textContent).toContain(engineCardText.en.runtimeUpdateAvailable);
-    const update = [...card().querySelectorAll('button')].find(button => button.textContent?.startsWith('Update'))!;
-    expect(update.textContent).toContain('8 MB');
-    await act(async () => update.click());
-    expect(request).toHaveBeenCalledWith(`${path}/runtime`, { method: 'POST' });
-    await advance(1_000);
-    expect(card().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25');
+    expect(card().textContent).not.toContain(engineCardText.en.runtimeUpdateAvailable);
+    expect(card().textContent).not.toContain('previous');
+    expect(card().textContent).not.toContain('current');
+    expect(tab(host, 'models').getAttribute('aria-checked')).toBe('true');
+    expect(tab(host, 'engines').textContent).toBe('Engines · 1');
+    expect(updates().nextElementSibling?.getAttribute('role')).toBe('radiogroup');
+    await act(async () => tab(host, 'engines').click());
+    const runtime = enginePanel(host).querySelector(`[data-engine="${engine}"]`)!;
+    expect(runtime.textContent).toContain('Engine version: previous');
+    expect(runtime.textContent).toContain('Available version: current');
+    expect(enginePanel(host).textContent).toContain('Check for updates');
+    expect(updates().closest('[hidden]')).toBeNull();
+    await act(async () => tab(host, 'storage').click());
+    expect(updates().closest('[hidden]')).toBeNull();
+    expect([...card().querySelectorAll('button')].some(button => button.textContent?.startsWith('updateApply'))).toBe(false);
+    expect(updates().textContent).toContain('previouscurrent');
+    const apply = [...updates().querySelectorAll('button')].filter(button => button.textContent?.startsWith('updateApply'));
+    expect(apply.map(button => button.textContent)).toEqual(['updateApply · 8 MB']);
+    expect(updates().textContent).not.toContain('Check for updates');
+    await act(async () => apply[0].click());
+    expect(request).toHaveBeenCalledWith('/setup/update/apply', expect.objectContaining({ method: 'POST' }));
+    expect(request.mock.calls.some(([url, options]) => url === `${path}/runtime` && options?.method === 'POST')).toBe(false);
+    expect(apply[0].disabled).toBe(true);
+    expect(updates().textContent).toContain('cancelDownload');
 
     installed = true;
-    await advance(1_000);
-    await advance(5);
-    expect(card().textContent).not.toContain(engineCardText.en.runtimeUpdateAvailable);
+    await advance(1_005);
+    expect(updates()).toBeNull();
+    expect(tab(host, 'engines').textContent).toBe('Engines');
+    await act(async () => tab(host, 'engines').click());
+    expect(enginePanel(host).textContent).toContain('Up to date');
+    expect(enginePanel(host).textContent).toContain('Check for updates');
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('groups catalogue variants by family and retains unknown models under their task or the default', async () => {
+  const request = vi.fn(async (url: string) => {
+    if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [
+      { id: 'stable_audio', name: 'Stable Audio 3 Small', ready: true, description: 'Generate a soundscape' },
+      { id: 'new-svc', name: 'New singing voice', ready: false, task: 'voice_conversion', install_path: '/v1/music/audio-cpp/models/install' },
+      { id: 'new-sound', name: 'New sound', ready: false },
+    ] });
+    if (url === '/v1/music/native/hotstep/profiles') return Response.json({ profiles: [
+      { id: 'stable-audio-3-medium', label: 'Stable Audio 3 Medium · HOT-Step · BF16', ready: false, install_path: '/v1/music/native/hotstep/stable-audio-3/install' },
+      { id: 'heartmula-mulacover', label: 'MuLaCover · HOT-Step · BF16', ready: false, install_path: null },
+    ] });
+    if (url.endsWith('/profiles') || url === '/setup/catalog') return Response.json({ profiles: [] });
+    return Response.json({});
+  });
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const instrumental = host.querySelector('section[aria-label="Instrumentals and sound"]')!;
+    const covers = host.querySelector('section[aria-label="Covers and voice"]')!;
+    const family = instrumental.querySelectorAll('ul[aria-label="Stable Audio 3"]');
+    expect(family).toHaveLength(1);
+    expect(family[0].previousElementSibling?.textContent).toBe('Stable Audio 3');
+    expect([...family[0].children].map(row => row.getAttribute('data-engine'))).toEqual(['audio.cpp', 'hotstep']);
+    expect(family[0].textContent).toContain('Generate a soundscape');
+    const hotstep = family[0].querySelector('[data-engine="hotstep"]')!;
+    expect(hotstep.textContent).toContain('BF16');
+    expect([...hotstep.querySelectorAll('span')].some(badge => badge.textContent === 'HOT-Step' && badge.className.includes('bg-zinc-500/10'))).toBe(true);
+    expect(instrumental.textContent).toContain('New sound');
+    expect([...instrumental.querySelectorAll('h4')].some(heading => heading.textContent === 'New sound')).toBe(false);
+    expect(covers.textContent).toContain('New singing voice');
+    expect(covers.textContent).not.toContain('MuLaCover');
+    expect(enginePanel(host).hidden).toBe(true);
+    await act(async () => tab(host, 'engines').click());
+    const toggle = enginePanel(host).querySelector<HTMLButtonElement>('[role="switch"]')!;
+    expect(toggle.getAttribute('aria-label')).toContain('(1)');
+    await act(async () => toggle.click());
+    await act(async () => tab(host, 'models').click());
+    expect(covers.closest('[hidden]')).toBeNull();
+    expect(covers.textContent).toContain('MuLaCover');
+    expect(covers.textContent).toContain('Unavailable on this computer');
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('opens the engine targeted by Settings and keeps the same RVC install control in both tabs', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
+    if (url === '/v1/rvc/native/runtime') return Response.json({ supported: true, installed: false, missing_bytes: 100_000_000 });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [] });
+    if (url.endsWith('/profiles') || url === '/setup/catalog') return Response.json({ profiles: [] });
+    return Response.json({});
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const render = (focus?: string) => act(async () => root.render(
+    <QueryClientProvider client={client}><EnginesAndUpdates focus={focus} /></QueryClientProvider>,
+  ));
+  try {
+    await render();
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    const model = host.querySelector('section[aria-label="Models"] [data-engine="rvc"]')!;
+    expect([...model.querySelectorAll('span')].filter(node => node.textContent === 'RVC')).toHaveLength(1);
+    const install = model.querySelector('button');
+    expect(install?.textContent).toContain('100 MB');
+    await render('rvc');
+    expect(tab(host, 'engines').getAttribute('aria-checked')).toBe('true');
+    const rvc = enginePanel(host).querySelector('[data-engine="rvc"]')!;
+    expect(rvc.querySelector('details button')).toBe(install);
+    expect(model.querySelector('button')).toBeNull();
+    await act(async () => tab(host, 'models').click());
+    expect(model.querySelector('button')).toBe(install);
+  } finally {
+    await act(async () => root.unmount());
     vi.unstubAllGlobals();
   }
 });
@@ -392,7 +507,7 @@ it('keeps the native runtime download mounted while reconnect reloads profiles a
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
-  const ace = () => host.querySelector(`[data-engine="${engine}"]`)!;
+  const ace = () => host.querySelector(`[data-model="${engine}"]`)!;
   try {
     await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
     await advance(5);

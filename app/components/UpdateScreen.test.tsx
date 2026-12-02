@@ -1,12 +1,25 @@
 import React, { act, createRef } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { UpdatePlanHandle } from './UpdateScreen';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
-vi.mock('../services/studioQueries', () => ({ SELF_READ: { 'x-hub-skip': '1' } }));
+vi.mock('../services/studioQueries', async () => {
+  const { QueryClient } = await import('@tanstack/react-query');
+  return {
+    SELF_READ: { 'x-hub-skip': '1' },
+    queryClient: new QueryClient({ defaultOptions: { queries: { retry: false } } }),
+    useSetupStatus: () => ({}),
+    useOpenRouterSettings: () => ({}),
+  };
+});
+vi.mock('../services/newsSeen', () => ({ useUnseenNews: () => 0 }));
+vi.mock('./ResourceMonitor', () => ({ ResourceMonitor: () => null }));
+vi.mock('./player/PlayerExtraButtons', () => ({ PlayerExtraButtons: () => null }));
 
 const { UpdatePlanView } = await import('./UpdateScreen');
+const { Sidebar } = await import('./Sidebar');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -336,4 +349,28 @@ describe('UpdatePlanView', () => {
     await act(async () => { await vi.advanceTimersByTimeAsync(5000); });
     expect(asked).toBe(2);
   });
+});
+
+it('highlights only Models and engines in the sidebar while the update screen is shown', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ plan: { updated: [{ id: 'runtime' }], added: [], retired: [] } })));
+  vi.stubGlobal('__APP_VERSION__', '5.5.0');
+  host = document.createElement('div');
+  root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const props = { currentView: 'tools' as const, theme: 'light' as const, onNavigate: vi.fn(), onToggleTheme: vi.fn(),
+    onOpenEngines: vi.fn(), journalOpen: true, onToggleJournal: vi.fn() };
+  const render = (updateShown: boolean) => act(async () => root.render(
+    <QueryClientProvider client={client}><Sidebar {...props} updateShown={updateShown} /></QueryClientProvider>,
+  ));
+  await render(false);
+  expect(host.querySelector('[aria-current="page"]')?.getAttribute('title')).toBe('studioTools');
+  const journal = host.querySelector('[title="journal"]')!;
+  expect(journal.className).toContain('bg-zinc-100 text-black');
+  await render(true);
+  await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const active = [...host.querySelectorAll('[aria-current="page"]')];
+  expect(active.map(item => item.getAttribute('title'))).toEqual(['Models and engines']);
+  expect(journal.className).not.toContain('bg-zinc-100 text-black');
+  expect(active[0].textContent).toContain('Models and engines');
+  expect(active[0].textContent).toContain('+1');
 });

@@ -39,6 +39,7 @@ it('deletes a downloaded YuE2 set and a half-finished one from Settings', async 
   act(() => root.render(<YueModelSetPicker manage onChanged={vi.fn()} />));
   await flush();
   expect(host.textContent).toContain('partly downloaded');
+  expect([...host.querySelectorAll('button')].some(button => button.textContent === 'partialResume')).toBe(true);
   await act(async () => host.querySelector<HTMLButtonElement>('button[aria-label="Delete the Light set"]')!.click());
   expect(document.body.textContent).toContain('including ones it shares with other sets');
   expect(vi.mocked(fetch).mock.calls.some(([url]) => String(url).endsWith('/setup/remove'))).toBe(false);
@@ -52,6 +53,15 @@ it('only chooses in the create form', async () => {
   act(() => root.render(<YueModelSetPicker onChanged={vi.fn()} />));
   await flush();
   expect(host.querySelector('button[aria-label^="Delete"]')).toBeNull();
+});
+
+it('continues the partially downloaded set from its row in Settings', async () => {
+  await act(async () => root.render(<YueModelSetPicker manage onChanged={vi.fn()} />));
+  const resume = [...host.querySelectorAll('button')].find(button => button.textContent === 'partialResume')!;
+  await act(async () => resume.click());
+  const downloads = vi.mocked(fetch).mock.calls.filter(([url]) => String(url).endsWith('/setup/download'));
+  expect(downloads).toHaveLength(1);
+  expect(JSON.parse(String(downloads[0][1]?.body))).toEqual({ profile_id: 'max' });
 });
 
 it('resumes progress only for the set named by the running setup job', async () => {

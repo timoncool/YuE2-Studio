@@ -14,6 +14,7 @@ import { Notice } from './kit/Notice';
 import { ReasonDetails } from './kit/ReasonDetails';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import { SecondaryButton } from './kit/Buttons';
+import { WhereItRuns } from './WhereItRuns';
 
 /**
  * Launch options for the local engine.
@@ -145,6 +146,23 @@ const Toggle: React.FC<{ label: string; hint: string; checked: boolean; onChange
 );
 
 export const EngineSettings: React.FC = () => {
+  const [trainingVram, setTrainingVram] = useState<number | null>(null);
+  const [trainingFailure, setTrainingFailure] = useState<Failure>();
+  useEffect(() => {
+    const controller = new AbortController();
+    void (async () => {
+      try {
+        const response = await fetch('/v1/training/pack/runtime', { headers: SELF_READ, signal: controller.signal });
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        const training: { min_vram_gb: number } = await response.json();
+        if (!Number.isFinite(training.min_vram_gb)) throw new Error('Invalid training runtime status');
+        if (!controller.signal.aborted) setTrainingVram(training.min_vram_gb);
+      } catch (error) {
+        if (!controller.signal.aborted) setTrainingFailure(failureOf('engineStatus', error));
+      }
+    })();
+    return () => controller.abort();
+  }, []);
   const { t, language } = useI18n();
   const cardText = engineCardText[language];
   const tt = t as unknown as (key: string) => string;
@@ -434,6 +452,8 @@ export const EngineSettings: React.FC = () => {
         )}
         {setup?.engine_on_processor && <span className="mt-2 block"><Notice variant="plain" role={null} text={tt('engineOnProcessorHint')} /></span>}
       </div>
+
+      <WhereItRuns trainingVram={trainingVram} failure={trainingFailure} />
 
       {!macHost && (options.gpu != null || (gpuBackend && Boolean(cards?.cards?.length))) && (
         <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">

@@ -1974,7 +1974,7 @@ export const pt = {
     winampSaveNew: 'Nova lista',
     updateKicker: 'ATUALIZAÇÃO',
     updateTitle: 'O que mudou nesta versão',
-    updateSubtitle: 'Esta versão do estúdio usa motores e modelos mais recentes. Um botão descarrega-os e depois remove o que já não é preciso; até lá, tudo o que o estúdio tem fica no lugar.',
+    updateSubtitle: 'A nova versão usa motores e modelos atualizados. Um botão descarrega-os e remove o que já não é preciso; até lá, tudo fica no lugar.',
     updateUpdated: 'Atualizado',
     updateAdded: 'Novo',
     updateRetired: 'Já não é preciso',

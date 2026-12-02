@@ -4,7 +4,7 @@ import { expect, it, vi } from 'vitest';
 import { EngineSettings } from './EngineSettings';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
-  t: (key: string) => key === 'gpuChoiceMissing' || key === 'gpuChoiceGone' ? `${key} {index}` : key,
+  t: (key: string) => key === 'hubRunsTraining' ? 'Training from {vram} GB' : key === 'gpuChoiceMissing' || key === 'gpuChoiceGone' ? `${key} {index}` : key,
   language: 'en',
 }) }));
 vi.mock('../services/studioQueries', () => ({ useSetupStatus: () => ({}), SELF_READ: {} }));
@@ -14,6 +14,7 @@ it('lists even one Vulkan card after a backend switch and drops a late CUDA resp
   const cuda = new Promise<Response>(resolve => { replyCuda = resolve; });
   const fetch = vi.fn(async (url: string) => {
     if (url === '/engine/options') return Response.json({ options: { backend: 'auto' }, platform: 'windows' });
+    if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
     if (url === '/v1/system/gpus?backend=cuda') return (await cuda).clone();
     if (url === '/v1/system/gpus?backend=vulkan') return Response.json({ cards: [{ index: 0, uuid: 'vulkan:1002:Radeon', name: 'Radeon', memory_gb: 8 }] });
     return Response.json({});
@@ -25,6 +26,10 @@ it('lists even one Vulkan card after a backend switch and drops a late CUDA resp
   const root = createRoot(host);
   try {
     await act(async () => root.render(<EngineSettings />));
+    const compute = host.querySelector('[role="radiogroup"][aria-label="computeBackendLabel"]')!;
+    const runs = compute.parentElement?.nextElementSibling;
+    expect(runs?.querySelector('summary')?.textContent).toBe('hubRunsTitle');
+    expect(runs?.textContent).toContain('Training from 8 GB');
     const vulkan = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(button => button.textContent === 'computeBackend_vulkan')!;
     await act(async () => vulkan.click());
     await act(async () => replyCuda(Response.json({ cards: [{ index: 0, uuid: 'GPU-cuda', name: 'CUDA card', memory_gb: 16 }] })));

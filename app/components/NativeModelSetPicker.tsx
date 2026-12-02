@@ -10,6 +10,9 @@ import { useStudioConnection } from '../services/studioQueries';
 import type { NativeProfile, SetDownload } from '../services/nativeMusicProfiles';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { CatalogBadge } from './kit/Catalog';
+import { Disclosure } from './kit/Disclosure';
+import { FieldLabel } from './kit/FieldLabel';
 
 type Engine = 'acestep-cpp' | 'minimaxmusic-cpp' | 'yue2-cpp';
 type PickerProfile = NativeProfile & { requires?: string[]; requires_cuda13?: boolean; install_stage?: 'engine' | 'model' };
@@ -30,7 +33,7 @@ async function answer(response: Response): Promise<Record<string, unknown>> {
  * set's weights, with one bar for both. The main sets are offered with the one this card holds best marked; the
  * variants for particular cards wait under "all variants".
  */
-export function NativeModelSetPicker({ engine, name, profiles, selected, customSet, engineInstalled, onSelect, onChanged, onReady, onRemove, partial, onDiscardPartial, connectionShownByParent = false }: {
+export function NativeModelSetPicker({ engine, name, profiles, selected, customSet, engineInstalled, onSelect, onChanged, onReady, onRemove, partial, onDiscardPartial, connectionShownByParent = false, settings = false }: {
   engine: Engine;
   name: string;
   profiles: PickerProfile[];
@@ -42,12 +45,13 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
   customSet?: { label: string; missingMessage: string | null; onSelect: () => void };
   engineInstalled: boolean;
   connectionShownByParent?: boolean;
+  settings?: boolean;
   onSelect: (id: string) => void;
   onChanged: () => void;
   /** The chosen set has every file now: the pair it belongs to can be asked for again. */
   onReady?: () => void;
 }) {
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const { offline } = useStudioConnection();
   const text = nativeModelSetStrings[language];
   const [showAll, setShowAll] = useState(() => Boolean(selected?.advanced));
@@ -143,8 +147,8 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [phase, starting, offline, engine, runtimeUrl, selected?.id]);
 
-  async function begin() {
-    if (!selected) return;
+  async function begin(profile = selected) {
+    if (!profile || busy || starting) return;
     setStarting(true);
     setError(null);
     setDownload(undefined);
@@ -152,7 +156,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
     try {
       const body = await answer(await fetch(setup ? apiUrl('/setup/download') : installUrl, {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(setup ? { profile_id: selected.id } : { model: selected.id }),
+        body: JSON.stringify(setup ? { profile_id: profile.id } : { model: profile.id }),
       }));
       if (!setup && body.ready === true) {
         setPhase('idle');
@@ -187,7 +191,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
 
   const main = profiles.filter(profile => !profile.advanced);
   const advanced = profiles.filter(profile => profile.advanced);
-  const shown = showAll ? profiles : main;
+  const shown = !settings && showAll ? profiles : main;
   const options = customSet ? [customSet, ...shown] : shown;
   const selectedCustom = selected ? undefined : customSet;
   const ready = engineInstalled && (selected?.ready === true || selectedCustom?.missingMessage === null);
@@ -196,58 +200,67 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
   const percent = download?.total_bytes ? Math.min(100, Math.floor(100 * download.downloaded_bytes / download.total_bytes)) : null;
   const busy = phase !== 'idle';
 
+  const renderOption = (option: (typeof options)[number]) => {
+    const profile = 'id' in option ? option : undefined;
+    const optionLabel = profile ? label(profile) : option.label;
+    const checked = profile ? profile.id === selected?.id : Boolean(selectedCustom);
+    const optionReady = 'ready' in option ? option.ready : option.missingMessage === null;
+    const hasPartial = profile && !profile.ready && partial?.(profile.id);
+    return (
+      <div key={profile ? `profile:${profile.id}` : 'custom'} className="flex items-center gap-1">
+        <label className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
+          checked ? 'border-pink-500 bg-pink-500/5' : 'border-zinc-200 hover:border-pink-300 dark:border-white/10'}`}>
+          <input type="radio" name={`${engine}-set`} value={profile?.id ?? 'custom'} className="accent-pink-600" checked={checked}
+            disabled={busy} onChange={() => {
+              if ('id' in option) onSelect(option.id);
+              else option.onSelect();
+            }} />
+          <span className="min-w-0 flex-1">
+            <span className="font-medium">{optionLabel}</span>
+            {profile?.vram_gb ? <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">{text.fromVram(new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(profile.vram_gb))}</span> : null}
+            {(profile?.requires?.includes('cuda13') || profile?.requires_cuda13) && (
+              <span className="block text-xs text-zinc-500 dark:text-zinc-400">{settingsTails[language].needsCuda13}</span>
+            )}
+          </span>
+          {profile?.recommended && (settings ? <CatalogBadge tone="accent">{text.recommended[0].toLocaleUpperCase(language) + text.recommended.slice(1)}</CatalogBadge> : <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">{text.recommended}</span>)}
+          {hasPartial && <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-300">{text.partial}</span>}
+          {optionReady && (settings || engineInstalled) && <CheckCircle2 size={14} className="shrink-0 text-emerald-500" role={settings ? 'img' : undefined} aria-label={settings ? t('installed') : undefined} aria-hidden={!settings || undefined} />}
+        </label>
+        {onRemove && profile?.ready && !busy && (
+          <SecondaryButton onClick={() => onRemove(profile.id)} aria-label={text.removeSet(optionLabel)} title={text.removeSet(optionLabel)}>
+            <Trash2 size={15} aria-hidden />
+          </SecondaryButton>
+        )}
+        {settings && profile && hasPartial && !busy && (
+          <SecondaryButton onClick={() => {
+            if (!checked) onSelect(profile.id);
+            void begin(profile);
+          }}>{t('partialResume')}</SecondaryButton>
+        )}
+        {onDiscardPartial && profile && hasPartial && !busy && (
+          <SecondaryButton onClick={() => onDiscardPartial(profile.id)} aria-label={text.discardPartial} title={text.discardPartial}>
+            <Trash2 size={15} aria-hidden />{settings && t('partialDiscard')}
+          </SecondaryButton>
+        )}
+      </div>
+    );
+  };
   return (
     <fieldset disabled={offline} className={`min-w-0 space-y-2 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
-      <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{text.quality}</legend>
+      {settings ? <legend><FieldLabel>{text.quality}</FieldLabel></legend>
+        : <legend className="mb-1.5 text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{text.quality}</legend>}
       <div role="radiogroup" aria-label={text.quality} className="space-y-1">
-        {options.map(option => {
-          const profile = 'id' in option ? option : undefined;
-          const optionLabel = profile ? label(profile) : option.label;
-          const checked = profile ? profile.id === selected?.id : Boolean(selectedCustom);
-          const optionReady = 'ready' in option ? option.ready : option.missingMessage === null;
-          const hasPartial = profile && !profile.ready && partial?.(profile.id);
-          return (
-            <div key={profile ? `profile:${profile.id}` : 'custom'} className="flex items-center gap-1">
-              <label className={`flex min-w-0 flex-1 cursor-pointer items-center gap-2 rounded-lg border px-3 py-2 text-sm transition-colors ${
-                checked ? 'border-pink-500 bg-pink-500/5' : 'border-zinc-200 hover:border-pink-300 dark:border-white/10'}`}>
-                <input type="radio" name={`${engine}-set`} value={profile?.id ?? 'custom'} className="accent-pink-600" checked={checked}
-                  disabled={busy} onChange={() => {
-                    if ('id' in option) onSelect(option.id);
-                    else option.onSelect();
-                  }} />
-                <span className="min-w-0 flex-1">
-                  <span className="font-medium">{optionLabel}</span>
-                  {profile?.vram_gb ? <span className="ml-1.5 text-xs text-zinc-500 dark:text-zinc-400">{text.fromVram(new Intl.NumberFormat(language, { maximumFractionDigits: 1 }).format(profile.vram_gb))}</span> : null}
-                  {(profile?.requires?.includes('cuda13') || profile?.requires_cuda13) && (
-                    <span className="block text-xs text-zinc-500 dark:text-zinc-400">{settingsTails[language].needsCuda13}</span>
-                  )}
-                </span>
-                {profile?.recommended && <span className="shrink-0 rounded-full bg-emerald-500/10 px-2 py-0.5 text-[10px] font-semibold text-emerald-600 dark:text-emerald-300">{text.recommended}</span>}
-                {hasPartial && <span className="shrink-0 text-[10px] font-semibold text-amber-600 dark:text-amber-300">{text.partial}</span>}
-                {optionReady && engineInstalled && <CheckCircle2 size={14} className="shrink-0 text-emerald-500" aria-hidden />}
-              </label>
-              {onRemove && profile?.ready && !busy && (
-                <button type="button" onClick={() => onRemove(profile.id)} aria-label={text.removeSet(optionLabel)} title={text.removeSet(optionLabel)}
-                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-rose-500/10 hover:text-rose-600 dark:text-zinc-400">
-                  <Trash2 size={15} aria-hidden />
-                </button>
-              )}
-              {onDiscardPartial && profile && hasPartial && !busy && (
-                <button type="button" onClick={() => onDiscardPartial(profile.id)} aria-label={text.discardPartial} title={text.discardPartial}
-                  className="inline-flex size-9 shrink-0 items-center justify-center rounded-lg text-zinc-500 hover:bg-rose-500/10 hover:text-rose-600 dark:text-zinc-400">
-                  <Trash2 size={15} aria-hidden />
-                </button>
-              )}
-            </div>
-          );
-        })}
+        {options.map(renderOption)}
+        {settings && advanced.length > 0 && <Disclosure title={text.allVariants} open={selected?.advanced ? true : undefined}>
+          <div className="space-y-1">{advanced.map(renderOption)}</div>
+        </Disclosure>}
       </div>
-      {advanced.length > 0 && !showAll && (
+      {!settings && advanced.length > 0 && !showAll && (
         <button type="button" className="min-h-6 text-xs font-medium text-zinc-500 hover:text-pink-600 dark:text-zinc-400" onClick={() => setShowAll(true)}>
           {text.allVariants}
         </button>
       )}
-      {ready ? (
+      {ready ? !settings && (
         <p role="status" className="flex items-center gap-1.5 text-xs font-medium text-emerald-600 dark:text-emerald-300">
           <CheckCircle2 size={14} aria-hidden />{text.ready}
         </p>
@@ -259,8 +272,8 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
           <SecondaryButton className="mt-2" disabled={starting} onClick={() => void cancel()}>{text.cancel}</SecondaryButton>
         </div>
       ) : (
-        <PrimaryButton className="w-full" onClick={() => void begin()}>
-          {text.download(name, gb(total))}
+        <PrimaryButton className={settings ? undefined : 'w-full'} onClick={() => void begin()}>
+          {settings ? text.downloadSize(gb(total)) : text.download(name, gb(total))}
         </PrimaryButton>
       ))}
       {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}

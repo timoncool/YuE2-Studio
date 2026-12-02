@@ -1912,7 +1912,7 @@ export const de = {
   winampSaveNew: "Neue Playlist",
   updateKicker: "UPDATE",
   updateTitle: "Was sich in dieser Version geändert hat",
-  updateSubtitle: "Diese Version des Studios läuft mit neueren Engines und Modellen. Ein Knopf lädt sie herunter und entfernt danach, was nicht mehr gebraucht wird; bis dahin bleibt alles, was das Studio hat, an seinem Platz.",
+  updateSubtitle: "Die neue Version nutzt aktualisierte Engines und Modelle. Ein Knopf lädt sie herunter und entfernt, was nicht mehr gebraucht wird; bis dahin bleibt alles unverändert.",
   updateUpdated: "Aktualisiert",
   updateAdded: "Neu",
   updateRetired: "Nicht mehr benötigt",

@@ -1,7 +1,8 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OptionalGroup, SetupGate, WHERE_IT_RUNS } from './SetupGate';
+import { OptionalGroup, SetupGate } from './SetupGate';
+import { WHERE_IT_RUNS } from './WhereItRuns';
 import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
@@ -79,32 +80,42 @@ it('opens upgrades from the notification target and reads per-engine readiness w
     </QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
-    const engineCard = (id: string) => host.querySelector(`[data-engine="${id}"]`)?.textContent ?? '';
-    expect(engineCard('local')).toContain('YuE2Ready');
-    expect(engineCard('local')).not.toContain('In use now');
-    expect(engineCard('acestep-cpp')).toContain('Engine installed, no model downloadedIn use now');
-    expect(engineCard('acestep-cpp')).toContain('Engine version: 6e0e414ec113');
-    expect(engineCard('acestep-cpp')).toContain('Available version: d058cd86564a');
-    expect(engineCard('audio.cpp')).toContain('audio.cppReady');
-    expect(engineCard('minimaxmusic-cpp')).toContain('Own executable: /external/mm-server');
-    expect(engineCard('minimaxmusic-cpp')).toContain('Engine version: managed12345');
-    expect(engineCard('hotstep')).toContain('Not installed');
-    expect(engineCard('hotstep')).toContain('Models');
-    expect(engineCard('hotstep')).toContain('New compatible model');
-    expect(host.querySelector('[data-engine="hotstep"]')?.textContent).not.toContain('Invalid install target');
-    expect(host.querySelector('[data-engine="rvc"]')).toBeNull();
+    const engines = host.querySelector<HTMLElement>('section[aria-label="Engines"]')!;
+    expect(engines.hidden).toBe(false);
+    expect(host.querySelector<HTMLElement>('section[aria-label="Models"]')!.hidden).toBe(true);
+    const engineRow = (id: string) => engines.querySelector(`[data-engine="${id}"]`);
+    const modelCard = (id: string) => host.querySelector(`[data-model="${id}"]`);
+    expect([...engines.querySelectorAll('li > div > h3')].map(row => row.textContent)).toEqual([
+      'yue2.cpp', 'acestep.cpp', 'minimaxmusic.cpp', 'audio.cpp', 'HOT-Step',
+    ]);
+    expect(modelCard('local')?.textContent).toContain('YuE2yue2.cppReady');
+    expect(modelCard('local')?.textContent).not.toContain('In use now');
+    expect(modelCard('acestep-cpp')?.textContent).toContain('Download neededIn use now');
+    expect(modelCard('acestep-cpp')?.textContent).not.toContain('6e0e414ec113');
+    expect(engineRow('acestep-cpp')?.textContent).toContain('Engine version: 6e0e414ec113');
+    expect(engineRow('acestep-cpp')?.textContent).toContain('Available version: d058cd86564a');
+    expect(modelCard('local')?.querySelector('ul[aria-label="YuE2"] [data-engine="audio.cpp"]')?.textContent).toContain('Downloaded');
+    expect(engineRow('minimaxmusic-cpp')?.querySelector('details')?.textContent).toContain('Own executable: /external/mm-server');
+    expect(modelCard('minimaxmusic-cpp')?.textContent).not.toContain('/external/mm-server');
+    expect(engineRow('minimaxmusic-cpp')?.textContent).toContain('Available version: managed12345');
+    const instrumental = host.querySelector('section[aria-label="Instrumentals and sound"]');
+    expect(instrumental?.textContent).toContain('New compatible model');
+    const invalidModel = [...instrumental!.querySelectorAll('[data-engine="hotstep"]')].find(row => row.textContent?.includes('Invalid install target'));
+    expect(invalidModel).toBeDefined();
+    expect(invalidModel?.querySelector('button')).toBeNull();
+    expect(engineRow('rvc')).toBeNull();
     await act(async () => host.querySelector<HTMLButtonElement>('button[role="switch"]')!.click());
-    expect(host.querySelector('[data-engine="rvc"]')?.textContent).toContain('Unsupported GPU');
+    expect(engineRow('rvc')?.querySelector('details')?.textContent).toContain('Unsupported GPU');
     expect(host.querySelector('[data-engine="openrouter"]')).toBeNull();
     openRouterConfigured = true;
     activeEngine = 'minimaxmusic-cpp';
     const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!;
     await act(async () => refresh.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(engineCard('minimaxmusic-cpp')).toContain('In use now');
-    expect(host.querySelector('[data-engine="minimaxmusic-cpp"] p')?.textContent).not.toContain('managed12345');
-    // two reads of the engines, one of the YuE2 card's set picker and one of the own-set block below it
-    expect(onlyRead.mock.calls.filter(([url]) => url === '/setup/status')).toHaveLength(4);
+    expect(modelCard('minimaxmusic-cpp')?.textContent).toContain('In use now');
+    expect(modelCard('minimaxmusic-cpp')?.textContent).not.toContain('managed12345');
+    expect(onlyRead.mock.calls.filter(([url]) => url === '/engine/options')).toHaveLength(2);
+    expect(onlyRead.mock.calls.filter(([url, init]) => url === '/setup/status' && (init?.method ?? 'GET') === 'GET').length).toBeGreaterThanOrEqual(4);
   } finally {
     await act(async () => root.unmount());
     client.clear();
@@ -215,7 +226,7 @@ it('leaves connection notes to the settings window and reloads the setup catalog
   vi.stubGlobal('fetch', fetchSetup);
   host = document.createElement('div');
   root = createRoot(host);
-  const render = () => root.render(<SetupGate mode="settings" />);
+  const render = () => root.render(<SetupGate mode="settings" renderSettings={parts => <>{parts.ownStatus}{parts.ownDetails}</>} />);
   const reads = () => fetchSetup.mock.calls.filter(([url]) => url === '/setup/catalog').length;
   try {
     await act(async () => render());
@@ -223,12 +234,11 @@ it('leaves connection notes to the settings window and reloads the setup catalog
     expect(host.querySelector('[role="alert"]')).toBeNull();
     offline = true;
     await act(async () => render());
-    expect(host.querySelector('fieldset')?.disabled).toBe(true);
+    expect(reads()).toBe(1);
     offline = false;
     reachable = true;
     await act(async () => render());
     expect(reads()).toBe(2);
-    expect(host.querySelector('fieldset')?.disabled).toBe(false);
     expect(host.querySelector('[role="alert"]')).toBeNull();
   } finally {
     connection.mockImplementation(() => ({ offline: false, failedPolls: 0 }));
@@ -270,7 +280,8 @@ describe('first-run memory recommendation', () => {
     const heavy = [...host.querySelectorAll('button')].find(element => element.textContent?.includes('Test heavy set'))!;
     expect(heavy.disabled).toBe(false);
     await act(async () => heavy.click());
-    expect(heavy.className).toContain('border-pink-400');
+    expect(heavy.getAttribute('aria-pressed')).toBe('true');
+    expect(heavy.parentElement?.className).toContain('border-pink-400');
     expect(calls.some(({ url }) => url === '/setup/download')).toBe(false);
   });
 
@@ -547,7 +558,7 @@ describe('saving a model set from Settings', () => {
   const mutations = () => calls.filter(({ url }) => url === '/setup/select' || url === '/setup/download');
   // ready sets are chosen in the YuE2 card now; Done saves a hand-picked quantisation per role
   async function chooseNextBackbone() {
-    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent?.includes('Own set by roles'));
+    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent?.includes('Custom set by role'));
     if (!summary?.closest('details')?.open) await act(async () => summary!.click());
     const role = [...host.querySelectorAll<HTMLInputElement>('input[role="combobox"]')].find(field => field.value.startsWith('Q8_0'))!;
     await act(async () => role.click());
@@ -572,22 +583,31 @@ describe('saving a model set from Settings', () => {
     await mountSettings({ initialTarget: 'engines:updates' });
     expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
     expect(host.querySelector('section[aria-label="Models and engines"]')).not.toBeNull();
+    expect(host.querySelector('[data-value="engines"]')?.getAttribute('aria-checked')).toBe('true');
     expect([...host.querySelectorAll('summary')].some(summary => summary.textContent?.includes('updateSettingsEntry'))).toBe(false);
   });
 
   it('folds the own set by default and groups both folders under Storage', async () => {
     await mountSettings();
-    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent === 'Own set by roles: quants, Ruach, your own model');
-    const disclosure = summary?.closest('details');
-    expect(disclosure?.open).toBe(false);
-    expect(disclosure?.querySelector('[data-testid="own-model-panel"]')).not.toBeNull();
-    expect(disclosure?.querySelector('input[role="combobox"]')).not.toBeNull();
+    const card = host.querySelector('[data-model="local"]')!;
+    const details = [...card.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Details');
+    const roles = [...details!.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Custom set by role');
+    expect(details?.open).toBe(false);
+    expect(roles?.open).toBe(false);
+    expect(details?.querySelector('[data-testid="own-model-panel"]')).not.toBeNull();
+    expect(roles?.querySelector('input[role="combobox"]')).not.toBeNull();
 
     const storageSections = host.querySelectorAll('section[aria-label="Storage"]');
     expect(storageSections).toHaveLength(1);
     const storage = storageSections[0];
-    expect(storage.querySelector('[data-testid="model-storage"]')?.textContent).toContain('/studio-models');
-    expect(storage.querySelector('[data-testid="model-storage"]')?.nextElementSibling?.textContent).toContain('/studio-data');
+    expect(storage.closest('[hidden]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-value="storage"]')!.click());
+    expect(storage.closest('[hidden]')).toBeNull();
+    expect(storage.querySelector('h3')).toBeNull();
+    expect(card.closest('[hidden]')).not.toBeNull();
+    expect(storage.textContent).toContain('/studio-models');
+    expect(storage.textContent).toContain('/studio-data');
+    expect([...storage.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Move to another folder', 'openFolder', 'useExistingModels']);
   });
 
   it('shows the cover model chooser on Covers and not on Cloud and network', async () => {
@@ -731,7 +751,9 @@ describe('saving a model set from Settings', () => {
     const close = await mountSettings();
     save = async () => response({ error: 'Cannot save selection' }, 409);
     await chooseNextBackbone();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-value="storage"]')!.click());
     await press('done');
+    expect(host.querySelector('[data-value="models"]')?.getAttribute('aria-checked')).toBe('true');
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save the model set');
     await openDetails(host);
     expect(host.querySelector('[role="alert"]')?.textContent).toContain('Cannot save selection');

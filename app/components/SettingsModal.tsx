@@ -9,7 +9,7 @@ import { Select } from './kit/Select';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { EngineSettings } from './EngineSettings';
-import { EnginesAndUpdates } from './EnginesAndUpdates';
+import { EnginesAndUpdates, type ModelsPageHandle } from './EnginesAndUpdates';
 import { engineCardText } from '../i18n/engineCards';
 import { SetupGate, type SetupSelection } from './SetupGate';
 import { CoverTemplateSettings } from './CoverTemplateSettings';
@@ -83,6 +83,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
   const sectionText = engineCardText[language].sections;
   const [modelsVisited, setModelsVisited] = useState(false);
   const modelSelection = useRef<SetupSelection>(null);
+  const modelsPage = useRef<ModelsPageHandle>(null);
   const [savingModels, setSavingModels] = useState(false);
   useLayoutEffect(() => {
     if (isOpen) window.dispatchEvent(new Event('yue:settings-opened'));
@@ -143,7 +144,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
     setSavingModels(true);
     try {
       if (!modelSelection.current || await modelSelection.current.saveSelection()) onClose();
-      else onNavigate('models');
+      else {
+        modelsPage.current?.showModels();
+        onNavigate('models');
+      }
     } finally {
       setSavingModels(false);
     }
@@ -221,13 +225,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
               </div>
             )}
 
-            {/* The same chooser as the first run, because it is the same
-                decision - only now nothing is waiting on it. */}
             {section === 'covers' && <CoverTemplateSettings />}
             {(section === 'models' || modelsVisited) && (
-              <div className="-m-6" hidden={section !== 'models'}>
-                <div className="mx-auto max-w-2xl px-5 pt-6"><EnginesAndUpdates focus={focus} /></div>
-                <SetupGate mode="settings" focus={focus} selectionRef={modelSelection} />
+              <div className="mx-auto max-w-2xl" hidden={section !== 'models'}>
+                <SetupGate mode="settings" focus={focus} selectionRef={modelSelection}
+                  renderSettings={parts => <EnginesAndUpdates ref={modelsPage} focus={focus} {...parts} />} />
               </div>
             )}
             {section === 'engine' && <EngineSettings />}

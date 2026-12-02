@@ -2077,7 +2077,7 @@ export const ko = {
     winampSaveNew: "새 재생목록",
     updateKicker: "업데이트",
     updateTitle: "이번 릴리스에서 바뀐 점",
-    updateSubtitle: "이 버전의 스튜디오는 새 엔진과 모델로 동작합니다. 버튼 하나로 이를 내려받은 뒤 더 이상 필요 없는 것을 지웁니다. 그 전까지 스튜디오에 있는 모든 것은 그대로 남습니다.",
+    updateSubtitle: "새 버전은 업데이트된 엔진과 모델로 동작합니다. 버튼 하나로 내려받고 더 이상 필요 없는 것을 지웁니다. 그 전까지는 모든 것이 그대로입니다.",
     updateUpdated: "업데이트됨",
     updateAdded: "새로 추가",
     updateRetired: "더 이상 필요 없음",

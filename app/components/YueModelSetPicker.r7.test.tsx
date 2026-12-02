@@ -63,7 +63,8 @@ it.each([
     expect([...host.querySelectorAll('button')].some(button => button.textContent?.startsWith('Download'))).toBe(false);
     if (customReady) {
       expect(host.querySelector('[role="alert"]')).toBeNull();
-      expect(host.querySelector('[role="status"]')?.textContent).toBe('Ready to create');
+      expect(customLabel.querySelector('[aria-label="installed"]')).not.toBeNull();
+      expect(host.querySelector('[role="status"]')).toBeNull();
     } else {
       expect(host.querySelector('[role="alert"]')?.textContent).toBe('Custom compatible set: not downloaded');
       expect(host.querySelector('[role="status"]')).toBeNull();

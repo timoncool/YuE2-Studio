@@ -2026,7 +2026,7 @@ export const hu = {
     winampSaveNew: 'Új lejátszási lista',
     updateKicker: 'FRISSÍTÉS',
     updateTitle: 'Mi változott ebben a kiadásban',
-    updateSubtitle: 'A stúdió új verziója újabb motorokon és modelleken fut. Egyetlen gomb letölti őket, majd eltávolítja a már feleslegeseket; addig minden meglévő elem a helyén marad.',
+    updateSubtitle: 'Az új verzió frissített motorokon és modelleken fut. Egy gomb letölti őket, és eltávolítja a feleslegeseket; addig minden a helyén marad.',
     updateUpdated: 'Frissítve',
     updateAdded: 'Új',
     updateRetired: 'Már nem szükséges',

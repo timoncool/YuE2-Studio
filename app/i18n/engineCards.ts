@@ -66,7 +66,7 @@ export const engineCardText: Record<Language, typeof en> = {
     ready: 'Готов',
     noModel: 'Движок есть, модель не скачана',
     notInstalled: 'Не установлен',
-    inUse: 'Используется сейчас',
+    inUse: 'Используется',
     versionAndFiles: 'Версия и файлы',
     checkUpdates: 'Проверить обновления',
     models: 'Модели',
