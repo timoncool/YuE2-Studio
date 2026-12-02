@@ -16,7 +16,11 @@ export const AudioCompare: React.FC<{
   labels?: [string, string];
   action?: (side: Side) => React.ReactNode;
   onSideError?: (side: Side, transport: { position: number; playing: boolean }) => void;
-}> = ({ original, processed, labels, action, onSideError }) => {
+  /** Told which side is heard, at once and at every switch. */
+  onSideChange?: (side: Side) => void;
+  /** Replaces the usual hint under the player. */
+  note?: React.ReactNode;
+}> = ({ original, processed, labels, action, onSideError, onSideChange, note }) => {
   const { language, t } = useI18n();
   const words = toolResultStrings[language];
   const sideLabels = { before: labels?.[0] ?? t('processBefore'), after: labels?.[1] ?? t('processAfter') };
@@ -33,6 +37,21 @@ export const AudioCompare: React.FC<{
 
   useEffect(() => setBeforeFailure(null), [original]);
   useEffect(() => setAfterFailure(null), [processed]);
+
+  const notifySide = useRef(onSideChange);
+  useEffect(() => { notifySide.current = onSideChange; }, [onSideChange]);
+  useEffect(() => notifySide.current?.(side), [side]);
+
+  // a side given another recording keeps the place and the playing it had
+  const clockNow = useRef({ time, playing });
+  useEffect(() => { clockNow.current = { time, playing }; }, [time, playing]);
+  const heard = useRef({ before: original, after: processed });
+  const carried = useRef<Record<Side, { time: number; playing: boolean } | null>>({ before: null, after: null });
+  useEffect(() => {
+    if (heard.current.before !== original) carried.current.before = clockNow.current;
+    if (heard.current.after !== processed) carried.current.after = clockNow.current;
+    heard.current = { before: original, after: processed };
+  }, [original, processed]);
 
   useEffect(() => {
     if (before.current) before.current.muted = side !== 'before';
@@ -144,8 +163,15 @@ export const AudioCompare: React.FC<{
       onSideError?.(value, { position, playing: continuePlaying });
     },
     onLoadedMetadata: (event: React.SyntheticEvent<HTMLAudioElement>) => {
-      const length = event.currentTarget.duration;
+      const element = event.currentTarget;
+      const length = element.duration;
       setDurations(previous => ({ ...previous, [value]: Number.isFinite(length) ? length : 0 }));
+      const carry = carried.current[value];
+      if (carry) {
+        carried.current[value] = null;
+        element.currentTime = Number.isFinite(length) ? Math.min(carry.time, length) : carry.time;
+        if (carry.playing) playTrack(element);
+      }
     },
     onEnded: (event: React.SyntheticEvent<HTMLAudioElement>) => {
       if (side !== value) return;
@@ -186,7 +212,7 @@ export const AudioCompare: React.FC<{
         </div>
         <span>{clock(duration)}</span>
       </div>
-      <p className="mt-2 text-[11px] text-zinc-500">{t('processCompareHint')}</p>
+      {note ?? <p className="mt-2 text-[11px] text-zinc-500">{t('processCompareHint')}</p>}
       {(['before', 'after'] as const).map(value => {
         const failure = failures[value];
         return failure && (

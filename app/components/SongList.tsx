@@ -1,4 +1,5 @@
-import React, { useState, useMemo, useRef, useEffect } from 'react';
+import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
+import { SongHeart } from './SongHeart';
 import { Playlist, Song } from '../types';
 import { Play, MoreHorizontal, Heart, ListPlus, Pause, Search, Filter, Check, Loader2, Share2, Video, Info, Clock, Timer, ImagePlus, Pencil, Clapperboard, ListMusic, Trash2, Piano, Download, ListStart, ListEnd, Rows3, Rows4, Sparkles, FileAudio, GitBranch, Mic2, Layers } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -75,7 +76,7 @@ interface SongListProps {
 
 
 // Define Filter Types
-type FilterType = 'liked' | 'made' | 'imported' | 'derived' | 'karaoke' | 'versions' | 'generating' | 'unassigned';
+type FilterType = 'liked' | 'rating4' | 'made' | 'imported' | 'derived' | 'karaoke' | 'versions' | 'generating' | 'unassigned';
 /** Where a song came from: these filters add up, the others narrow. */
 const SOURCE_FILTERS: FilterType[] = ['made', 'imported', 'derived'];
 const isImported = (song: Song) => song.ditModel === 'imported-audio';
@@ -211,6 +212,7 @@ export const SongList: React.FC<SongListProps> = ({
         { id: 'imported', label: t('filterImported'), icon: <FileAudio size={16} /> },
         { id: 'derived', label: t('filterDerived'), icon: <GitBranch size={16} /> },
         { id: 'liked', label: t('liked'), icon: <Heart size={16} /> },
+        { id: 'rating4', label: t('filterRating4'), icon: <Heart size={16} fill="currentColor" /> },
         { id: 'karaoke', label: t('filterKaraoke'), icon: <Mic2 size={16} /> },
         { id: 'versions', label: t('filterVersions'), icon: <Layers size={16} /> },
         { id: 'generating', label: t('generatingStatus'), icon: <Loader2 size={16} /> },
@@ -254,6 +256,8 @@ export const SongList: React.FC<SongListProps> = ({
                 newFilters.delete(filterId);
             } else {
                 newFilters.add(filterId);
+                if (filterId === 'liked') newFilters.delete('rating4');
+                if (filterId === 'rating4') newFilters.delete('liked');
             }
             return newFilters;
         });
@@ -292,6 +296,7 @@ export const SongList: React.FC<SongListProps> = ({
                 if (!sources.includes(source)) return false;
             }
             if (activeFilters.has('liked') && !likedSongIds.has(song.id)) return false;
+            if (activeFilters.has('rating4') && !(song.rating !== undefined && song.rating >= 4)) return false;
             if (activeFilters.has('karaoke') && !song.lrcContent) return false;
             if (activeFilters.has('versions') && !(song.audioVersions?.length)) return false;
             if (activeFilters.has('generating') && !song.isGenerating) return false;
@@ -319,7 +324,7 @@ export const SongList: React.FC<SongListProps> = ({
         [filteredSongs, librarySongs, songs],
     );
 
-    const listItems = useMemo(() => {
+    const liveItems = useMemo(() => {
         const newestFirst = (a: { createdAt: Date }, b: { createdAt: Date }) => b.createdAt.getTime() - a.createdAt.getTime();
         const songItem = (song: Song) => ({ type: 'song' as const, id: song.id, createdAt: song.createdAt, song });
         const cards = listedSongs.filter(isCard).map(songItem).sort(newestFirst);
@@ -340,6 +345,17 @@ export const SongList: React.FC<SongListProps> = ({
         ));
         return [...cards, ...finished];
     }, [listedSongs, filteredUploads, order, language, order === 'recentlyPlayed' ? playedTick : 0]); // eslint-disable-line react-hooks/exhaustive-deps
+
+    // while a heart's menu is open the list keeps the rows and their order it had when the menu opened
+    const latestItems = useRef(liveItems);
+    latestItems.current = liveItems;
+    const openHeartMenus = useRef(0);
+    const [heldItems, setHeldItems] = useState<typeof liveItems | null>(null);
+    const holdListWhileMenuOpen = useCallback((open: boolean) => {
+        openHeartMenus.current = Math.max(0, openHeartMenus.current + (open ? 1 : -1));
+        setHeldItems(held => (openHeartMenus.current > 0 ? held ?? latestItems.current : null));
+    }, []);
+    const listItems = heldItems ?? liveItems;
 
     // what plays after a song: the list's songs in the order shown
     const queue = useMemo(
@@ -441,6 +457,7 @@ export const SongList: React.FC<SongListProps> = ({
             })()}
             onToggleSelect={(range) => toggleSelected(song, range)}
             onToggleLike={() => onToggleLike(song.id)}
+            onHeartMenuOpenChange={holdListWhileMenuOpen}
             onAddToPlaylist={() => onAddToPlaylist(song)}
             onOpenCoverRegen={() => onOpenCoverRegen && onOpenCoverRegen(song)}
             onShowDetails={onShowDetails ? () => onShowDetails(song) : undefined}
@@ -653,7 +670,10 @@ export const SongList: React.FC<SongListProps> = ({
                                     </>
                                 )}
                                 <button
-                                    onClick={() => selectedSongs.filter(song => likedSongIds.has(song.id) === allSelectedLiked).forEach(song => onToggleLike(song.id))}
+                                    onClick={() => {
+                                        if (allSelectedLiked) songActions.unlikeSongs?.(selectedSongs.map(song => song.id));
+                                        else selectedSongs.filter(song => !likedSongIds.has(song.id)).forEach(song => onToggleLike(song.id));
+                                    }}
                                     disabled={!selectedSongs.length}
                                     aria-pressed={allSelectedLiked}
                                     className="flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:bg-zinc-100 disabled:cursor-not-allowed disabled:opacity-40 disabled:border-zinc-200 disabled:text-zinc-400 dark:border-white/20 dark:text-zinc-200 dark:hover:bg-white/10 dark:disabled:border-white/10"
@@ -818,6 +838,8 @@ interface SongItemProps {
     onRowClick?: (range: boolean) => void;
     onToggleSelect: (range: boolean) => void;
     onToggleLike: () => void;
+    /** Told when the heart's menu opens or closes, so the list can hold still while it is open. */
+    onHeartMenuOpenChange?: (open: boolean) => void;
     onAddToPlaylist: () => void;
     onOpenCoverRegen?: () => void;
     onShowDetails?: () => void;
@@ -849,6 +871,7 @@ export const SongItem: React.FC<SongItemProps> = ({
     onRowClick,
     onToggleSelect,
     onToggleLike,
+    onHeartMenuOpenChange,
     onAddToPlaylist,
     onOpenCoverRegen,
     onShowDetails,
@@ -1136,17 +1159,17 @@ export const SongItem: React.FC<SongItemProps> = ({
                     </div>
                 ) : (
                     <div className={compact ? 'flex shrink-0 items-center gap-0.5' : 'flex h-10 items-center gap-1 pt-2'}>
-                        <button
-                            className={`flex items-center gap-1 ${compact ? 'p-2' : 'px-3 py-1.5'} rounded-full hover:bg-white/5 transition-colors ${isLiked ? 'text-pink-600 dark:text-pink-500 bg-pink-100 dark:bg-pink-500/10' : 'text-zinc-400 hover:text-black dark:hover:text-white'}`}
-                            onClick={(e) => { e.stopPropagation(); onToggleLike(); }}
-                            {...named(t('like'))}
-                            aria-pressed={isLiked}
-                        >
-                            <Heart size={16} fill={isLiked ? "currentColor" : "none"} />
-                            {(song.likeCount || 0) > 0 && (
-                                <span className="text-xs font-bold">{song.likeCount}</span>
-                            )}
-                        </button>
+                        {!song.id.startsWith('upload_') && (
+                            <SongHeart
+                                liked={isLiked}
+                                rating={song.rating}
+                                onLike={onToggleLike}
+                                onUnlike={() => songActions.unlikeSongs?.([song.id])}
+                                onRate={rating => songActions.rateSong?.(song.id, rating)}
+                                onOpenChange={onHeartMenuOpenChange}
+                                className={`${compact ? 'p-2' : 'px-3 py-1.5'} rounded-full hover:bg-white/5 transition-colors ${isLiked ? 'text-pink-600 dark:text-pink-500 bg-pink-100 dark:bg-pink-500/10' : 'text-zinc-400 hover:text-black dark:hover:text-white'}`}
+                            />
+                        )}
 
                         {/* Manual cover regeneration — opens CoverRegenModal where the user can
                             pick a model + prompt and either generate via Pollinations or
@@ -1216,6 +1239,8 @@ export const SongItem: React.FC<SongItemProps> = ({
                             <SongDropdownMenu
                                 song={song}
                                 isOpen={showDropdown}
+                                liked={isLiked}
+                                onOpenChange={onHeartMenuOpenChange}
                                 onClose={() => setShowDropdown(false)}
                             />
                             {menuAt && (
@@ -1223,6 +1248,8 @@ export const SongItem: React.FC<SongItemProps> = ({
                                     song={song}
                                     isOpen
                                     at={menuAt}
+                                    liked={isLiked}
+                                    onOpenChange={onHeartMenuOpenChange}
                                     onClose={() => setMenuAt(null)}
                                 />
                             )}

@@ -92,7 +92,7 @@ describe('saved model requirements in replay', () => {
 
     try {
       await act(async () => root.render(<I18nProvider><LibraryReplay /></I18nProvider>));
-      const menu = [...mount.querySelectorAll('button')].find(button => /re-render/i.test(button.textContent ?? ''));
+      const menu = [...document.body.querySelectorAll<HTMLButtonElement>('[role="menu"] button')].find(button => /re-render/i.test(button.textContent ?? ''));
       expect(menu).toBeDefined();
       await act(async () => menu!.click());
       expect(mount.textContent).toContain('YuE2 · audio.cpp');

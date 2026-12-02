@@ -36,7 +36,7 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
       return t(`journalService_${line.verb}` as TranslationKey).replace('{name}', () => line.target).replace('{n}', () => line.text);
     }
     if (line.source !== 'agent') return line.text;
-    const verb = t(`journalVerb_${line.verb}` as TranslationKey);
+    const verb = t(`journalVerb_${line.verb}` as TranslationKey).replace('{n}', () => line.text);
     const kind = t(`journalKind_${line.kind}` as TranslationKey);
     return (line.target ? t('journalLine') : t('journalLineNoName'))
       .replace('{verb}', () => verb)

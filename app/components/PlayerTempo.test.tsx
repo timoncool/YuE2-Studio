@@ -39,7 +39,7 @@ it('applies presets and slider to the transport, keeps same-track rate, and rese
       volume={1} onVolumeChange={noAction} playbackRate={rate} audioRef={ref}
       onPlaybackRateChange={next => { setLibraryPlaybackRate(audio, next); setRate(next); }}
       isShuffle={false} onToggleShuffle={noAction} repeatMode="none" onToggleRepeat={noAction}
-      isLiked={false} onToggleLike={noAction} />;
+      isLiked={false} onToggleLike={noAction} onUnlike={noAction} onRate={noAction} />;
   }
   const trigger = () => host.querySelector<HTMLButtonElement>('[aria-haspopup="dialog"][aria-label="speedPitchTitle"]')!;
   const speedPanel = () => host.querySelector('[role="dialog"][aria-label="speedPitchTitle"]')!;

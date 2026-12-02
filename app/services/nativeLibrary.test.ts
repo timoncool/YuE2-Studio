@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { useSongReactions } from '../App';
+import { translations } from '../i18n/translations';
 import { API_BASE } from './apiBase';
 import type { NativeLibrarySong } from '../types';
 import { mapNativeLibrarySong, setNativeSongLiked, setNativeSongRating, trashNativeSongs } from './nativeLibrary';
@@ -28,7 +29,7 @@ describe('song reactions in the library cache', () => {
     let actions!: ReturnType<typeof useSongReactions>;
     function Reactions() {
       useLibrarySongs();
-      actions = useSongReactions('en', notify);
+      actions = useSongReactions(key => translations.en[key] ?? key, notify);
       return null;
     }
     root = createRoot(document.createElement('div'));

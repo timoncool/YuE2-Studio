@@ -126,7 +126,7 @@ it('opens the selected take’s songbook in its workspace and only removes its m
         <PlaylistDetail playlistId="work" onBack={() => {}} onPlaySong={() => {}} onSelect={select} onOpenLibraryTake={select}
           onCreateHere={create} onReuseHere={reuseHere} currentSong={null} isPlaying={false}
           notify={() => {}} onError={onError} />
-        <RightSidebar song={selected} />
+        <RightSidebar song={selected} onUnlike={() => undefined} onRate={() => undefined} />
       </SongActionsProvider>
     );
   }

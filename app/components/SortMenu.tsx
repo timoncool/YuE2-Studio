@@ -14,6 +14,7 @@ const LABELS: Record<SongOrder, TranslationKey> = {
   longest: 'sortLongest',
   shortest: 'sortShortest',
   likedNewest: 'sortLikedNewest',
+  ratingHigh: 'sortRatingHigh',
 };
 
 /** "Sort: newest first", opening the orders a list can be read in. */

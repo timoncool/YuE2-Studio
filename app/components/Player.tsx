@@ -2,10 +2,11 @@ import React, { useCallback, useMemo, useRef, useState, useEffect, useLayoutEffe
 import { useKaraokeStatus } from '../services/studioQueries';
 import { TRACK_ARTIST } from '../services/studio';
 import { Song } from '../types';
-import { Play, Pause, SkipBack, SkipForward, Repeat, Shuffle, Download, Heart, MoreVertical, Volume2, VolumeX, Maximize2, Repeat1, CircleStop, ChevronDown, ChevronUp, Mic2 } from 'lucide-react';
+import { Play, Pause, SkipBack, SkipForward, Repeat, Shuffle, Download, MoreVertical, Volume2, VolumeX, Maximize2, Repeat1, CircleStop, ChevronDown, ChevronUp, Mic2 } from 'lucide-react';
 import { useResponsive } from '../context/ResponsiveContext';
 import { useI18n } from '../context/I18nContext';
 import { SongDropdownMenu } from './SongDropdownMenu';
+import { SongHeart } from './SongHeart';
 import { SongCover } from './AlbumCover';
 import { PlayerExtraButtons } from './player/PlayerExtraButtons';
 import { downloadSongAudio } from '../services/songDownload';
@@ -34,7 +35,10 @@ interface PlayerProps {
     repeatMode: 'none' | 'all' | 'one' | 'stop';
     onToggleRepeat: () => void;
     isLiked: boolean;
+    rating?: number;
     onToggleLike: () => void;
+    onUnlike: () => void;
+    onRate: (rating: number | null) => void;
     onPlayFirst?: () => void;
 }
 
@@ -128,7 +132,10 @@ export const Player: React.FC<PlayerProps> = ({
     repeatMode,
     onToggleRepeat,
     isLiked,
+    rating,
     onToggleLike,
+    onUnlike,
+    onRate,
     onPlayFirst,
 }) => {
     const { isMobile } = useResponsive();
@@ -370,13 +377,15 @@ export const Player: React.FC<PlayerProps> = ({
                                 </p>
                                 {lyricsControl}
                             </div>
-                            <button
-                                onClick={onToggleLike}
-                                {...named(t('like'))} aria-pressed={isLiked}
+                            <SongHeart
+                                liked={isLiked}
+                                rating={rating}
+                                onLike={onToggleLike}
+                                onUnlike={onUnlike}
+                                onRate={onRate}
+                                iconSize={24}
                                 className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 dark:text-white/50'}`}
-                            >
-                                <Heart size={24} fill={isLiked ? "currentColor" : "none"} />
-                            </button>
+                            />
                         </div>
                     </div>
 
@@ -489,8 +498,8 @@ export const Player: React.FC<PlayerProps> = ({
                                 song={currentSong}
                                 isOpen={showDropdown}
                                 onClose={() => setShowDropdown(false)}
-                                position="center"
-                                direction="up"
+                                liked={isLiked}
+                                rating={rating}
                             />
                         </div>
                     )}
@@ -539,13 +548,15 @@ export const Player: React.FC<PlayerProps> = ({
 
                     {/* Mobile Controls - compact */}
                     <div className="flex items-center gap-1 shrink-0">
-                        <button
-                            onClick={onToggleLike}
-                            {...named(t('like'))} aria-pressed={isLiked}
+                        <SongHeart
+                            liked={isLiked}
+                            rating={rating}
+                            onLike={onToggleLike}
+                            onUnlike={onUnlike}
+                            onRate={onRate}
+                            iconSize={20}
                             className={`p-2 tap-highlight-none ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'}`}
-                        >
-                            <Heart size={20} fill={isLiked ? "currentColor" : "none"} />
-                        </button>
+                        />
                         <button
                             onClick={onPrevious}
                             {...named(t('previous'))}
@@ -716,13 +727,15 @@ export const Player: React.FC<PlayerProps> = ({
 
                             {/* Extra Actions */}
                             <div className="flex items-center justify-center gap-4 text-zinc-400 dark:text-white/50">
-                                <button
-                                    onClick={onToggleLike}
-                                    {...named(t('like'))} aria-pressed={isLiked}
+                                <SongHeart
+                                    liked={isLiked}
+                                    rating={rating}
+                                    onLike={onToggleLike}
+                                    onUnlike={onUnlike}
+                                    onRate={onRate}
+                                    iconSize={22}
                                     className={`p-3 rounded-full hover:bg-zinc-200 dark:hover:bg-white/10 transition-colors ${isLiked ? 'text-pink-600 dark:text-pink-500' : ''}`}
-                                >
-                                    <Heart size={22} fill={isLiked ? "currentColor" : "none"} />
-                                </button>
+                                />
                                 <button
                                     onClick={handleDownload}
                                     className="p-3 rounded-full hover:bg-zinc-200 dark:hover:bg-white/10 transition-colors"
@@ -743,8 +756,8 @@ export const Player: React.FC<PlayerProps> = ({
                                             song={currentSong}
                                             isOpen={showDropdown}
                                             onClose={() => setShowDropdown(false)}
-                                            position="center"
-                                            direction="up"
+                                            liked={isLiked}
+                                            rating={rating}
                                         />
                                     )}
                                 </div>
@@ -792,13 +805,15 @@ export const Player: React.FC<PlayerProps> = ({
                             </p>
                         )}
                     </div>
-                    <button
-                        onClick={onToggleLike}
-                        {...named(t('like'))} aria-pressed={isLiked}
-                        className={`ml-1 sm:ml-2 transition-colors shrink-0 hidden sm:block ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`}
-                    >
-                        <Heart size={18} fill={isLiked ? "currentColor" : "none"} />
-                    </button>
+                    <SongHeart
+                        liked={isLiked}
+                        rating={rating}
+                        onLike={onToggleLike}
+                        onUnlike={onUnlike}
+                        onRate={onRate}
+                        iconSize={18}
+                        className={`ml-1 sm:ml-2 transition-colors shrink-0 hidden sm:inline-flex ${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white'}`}
+                    />
                 </div>
 
                 {/* Controls */}
@@ -925,8 +940,8 @@ export const Player: React.FC<PlayerProps> = ({
                             song={currentSong}
                             isOpen={showDropdown}
                             onClose={() => setShowDropdown(false)}
-                            position="right"
-                            direction="up"
+                            liked={isLiked}
+                            rating={rating}
                         />
                     </div>
                 </div>

@@ -10,6 +10,7 @@ import Combobox, { type ComboOption } from './kit/Combobox';
 import { Dialog } from './kit/Dialog';
 import { ErrorNote } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { SongHeart } from './SongHeart';
 
 export interface CompareRequest {
   a: Song;
@@ -22,6 +23,8 @@ interface CompareDialogProps {
   songs: Song[];
   playlists: Playlist[];
   onLike: (id: string) => Promise<void>;
+  onUnlike: (id: string) => void;
+  onRate: (id: string, rating: number | null) => void;
   onTrash: (song: Song) => Promise<void>;
   onOpenLibrary: (song: Song) => void;
   onClose: () => void;
@@ -30,7 +33,7 @@ interface CompareDialogProps {
 type Side = 'A' | 'B';
 type Save = { kind: 'keep' | 'trash'; run: () => Promise<void> };
 
-export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOpenLibrary, onClose }: CompareDialogProps) {
+export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onRate, onTrash, onOpenLibrary, onClose }: CompareDialogProps) {
   const { t, language } = useI18n();
   const newest = useMemo(() => orderSongs(songs.filter(song => song.audioUrl), 'newest', language), [songs, language]);
   const playable = useMemo(() => new Map(newest.map(song => [song.id, song])), [newest]);
@@ -38,7 +41,8 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
   const [b, setB] = useState(() => request.b ?? (request.a.madeByJob
     ? newest.find(song => song.id !== request.a.id && song.madeByJob === request.a.madeByJob)
     : undefined));
-  const [bQuery, setBQuery] = useState('');
+  const [heardSide, setHeardSide] = useState<Side>('A');
+  const [listEnded, setListEnded] = useState(false);
   const [failedAudio, setFailedAudio] = useState<Partial<Record<Side, string>>>({});
   const [saveError, setSaveError] = useState<{ action: Save; detail: string } | null>(null);
   const [saving, setSaving] = useState(false);
@@ -69,11 +73,11 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
     if (song && id !== a.id) addSuggestion(song);
   });
   alternatives.slice(0, 20).forEach(addSuggestion);
+  alternatives.forEach(addSuggestion);
   if (b) addSuggestion(liveB ?? b);
   addSuggestion(liveA ?? a);
-
-  const query = bQuery.trim().toLowerCase();
-  if (query) alternatives.forEach(addSuggestion);
+  const takes = [...suggestions.values()].filter(song => song.id !== a.id);
+  const nextTake = b ? takes[takes.findIndex(song => song.id === b.id) + 1] : undefined;
 
   const option = (song: Song, other?: Song): ComboOption => ({
     value: song.id,
@@ -83,16 +87,14 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
   });
   const aOptions = newest.map(song => option(song, b));
   if (!liveA) aOptions.unshift(option(a, b));
-  const bOptions = [...suggestions.values()]
-    .filter(song => !query || song.id === b?.id || song.title.toLowerCase().includes(query))
-    .map(song => option(song, a));
+  const bOptions = takes.map(song => option(song, a));
 
   const choose = (side: Side, id: string) => {
     const song = playable.get(id);
     if (!song) return;
     if (side === 'A') setA(song);
     else setB(song);
-    setBQuery('');
+    setListEnded(false);
     setFailedAudio(previous => ({ ...previous, [side]: undefined }));
     setSaveError(null);
   };
@@ -126,14 +128,22 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
   };
 
   const sideField = (side: Side, song: Song | undefined, options: ComboOption[]) => (
-    <div ref={element => { fields.current[side] = element; }}
-      onInput={side === 'B' ? event => setBQuery((event.target as HTMLInputElement).value) : undefined}
-      onBlur={side === 'B' ? () => setBQuery('') : undefined}
-      className="flex min-w-0 items-center gap-2 text-sm">
+    <div ref={element => { fields.current[side] = element; }} className="flex min-w-0 items-center gap-2 text-sm">
       <span aria-hidden className="font-semibold">{side}</span>
       <Combobox className="min-w-0 flex-1" label={side} value={song?.id ?? ''} options={options}
         inputClassName={FIELD_CONTROL} disabled={saving} onChange={id => choose(side, id)}
         noResults={side === 'B' ? t('compareNeedsSecond') : undefined} />
+      {song && playable.has(song.id) && (
+        <SongHeart
+          liked={Boolean(playable.get(song.id)?.liked)}
+          rating={playable.get(song.id)?.rating}
+          onLike={() => void save({ kind: 'keep', run: () => onLike(song.id) })}
+          onUnlike={() => onUnlike(song.id)}
+          onRate={rating => onRate(song.id, rating)}
+          portal={false}
+          className="shrink-0 text-zinc-500 hover:text-pink-600 dark:text-zinc-400"
+        />
+      )}
     </div>
   );
 
@@ -142,6 +152,34 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
       action={{ label: t('compareChooseAnother'), run: () => focus(side) }} />
   );
   const canCompare = liveA?.audioUrl && liveB?.audioUrl && !brokenA && !brokenB;
+
+  const keys = useRef({ heardSide, liveA, liveB, canCompare, nextTake, onRate });
+  useEffect(() => { keys.current = { heardSide, liveA, liveB, canCompare, nextTake, onRate }; });
+  useEffect(() => {
+    const onKeyDown = (event: KeyboardEvent) => {
+      if (!/^[0-5]$/.test(event.key) || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
+      const target = event.target;
+      if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
+      if (document.querySelector('[role="menu"], [role="listbox"]')) return;
+      const now = keys.current;
+      const song = now.heardSide === 'A' ? now.liveA : now.liveB;
+      if (!now.canCompare || !song) return;
+      const level = Number(event.key);
+      event.preventDefault();
+      if (level === 0) {
+        if (song.rating !== undefined) now.onRate(song.id, null);
+        return;
+      }
+      now.onRate(song.id, level);
+      if (now.heardSide === 'B') {
+        if (now.nextTake) setB(now.nextTake);
+        else setListEnded(true);
+        setFailedAudio(previous => ({ ...previous, B: undefined }));
+      }
+    };
+    document.addEventListener('keydown', onKeyDown);
+    return () => document.removeEventListener('keydown', onKeyDown);
+  }, []);
 
   return (
     <Dialog title={t('compareTitle')} closeLabel={t('close')} onClose={onClose}>
@@ -154,8 +192,13 @@ export function CompareDialog({ request, songs, playlists, onLike, onTrash, onOp
         {saveError && <ErrorNote compact text={t('compareSaveError')} detail={saveError.detail}
           action={{ label: t('compareRetry'), run: () => void save(saveError.action), disabled: !canCompare || saving }} />}
         {canCompare ? (
-          <AudioCompare key={JSON.stringify([liveA.id, liveA.audioUrl, liveB.id, liveB.audioUrl])}
+          <AudioCompare
             original={liveB.audioUrl} processed={liveA.audioUrl} labels={['B', 'A']}
+            onSideChange={side => setHeardSide(side === 'after' ? 'A' : 'B')}
+            note={<>
+              <p className="mt-2 text-[11px] text-zinc-500">{t('compareRatingHint')}</p>
+              {listEnded && <p role="status" className="mt-1 text-[11px] text-zinc-500">{t('compareRatingEnd')}</p>}
+            </>}
             onSideError={side => setFailedAudio(previous => side === 'after'
               ? { ...previous, A: liveA.id }
               : { ...previous, B: liveB.id })}

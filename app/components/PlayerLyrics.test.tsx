@@ -54,7 +54,7 @@ function renderPlayer(displayedSong = song, currentTime = 3.5) {
       currentTime={currentTime} duration={currentTime ? 10 : 0} onSeek={seek} onNext={noAction} onPrevious={noAction}
       volume={1} onVolumeChange={noAction} playbackRate={1} onPlaybackRateChange={noAction}
       audioRef={{ current: audio }} isShuffle={false} onToggleShuffle={noAction}
-      repeatMode="none" onToggleRepeat={noAction} isLiked={false} onToggleLike={noAction} />,
+      repeatMode="none" onToggleRepeat={noAction} isLiked={false} onToggleLike={noAction} onUnlike={noAction} onRate={noAction} />,
   ));
 }
 

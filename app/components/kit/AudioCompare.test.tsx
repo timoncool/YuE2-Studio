@@ -90,6 +90,59 @@ it('reports an after-side load failure and keeps the before side playing', async
   }
 });
 
+it('labels the sides, names the heard one at once and at each switch, and keeps one shared position', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onSideChange = vi.fn();
+  try {
+    await act(async () => root.render(<AudioCompare original="a.wav" processed="b.wav" labels={['B', 'A']} onSideChange={onSideChange} />));
+    expect(Array.from(host.querySelectorAll('[role="tab"]')).map(tab => tab.textContent)).toEqual(['B', 'A']);
+    expect(host.querySelector('[aria-selected="true"]')?.textContent).toBe('A');
+    expect(onSideChange).toHaveBeenLastCalledWith('after');
+
+    const [before, after] = host.querySelectorAll('audio');
+    for (const audio of [before, after]) Object.defineProperties(audio, { duration: { value: 60 }, readyState: { value: 1 } });
+    await act(async () => before.dispatchEvent(new Event('loadedmetadata')));
+    await act(async () => after.dispatchEvent(new Event('loadedmetadata')));
+    after.currentTime = 21;
+    await act(async () => Array.from(host.querySelectorAll<HTMLButtonElement>('[role="tab"]')).find(tab => tab.textContent === 'B')!.click());
+    expect(onSideChange).toHaveBeenLastCalledWith('before');
+    expect(before.currentTime).toBe(21);
+    expect(before.muted).toBe(false);
+    expect(after.muted).toBe(true);
+  } finally {
+    act(() => root.unmount());
+  }
+});
+
+it('lets the other recording take the place and the playing of the one it replaces', async () => {
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (original: string) => act(async () => root.render(<AudioCompare original={original} processed="b.wav" labels={['B', 'A']} />));
+  try {
+    await render('first.wav');
+    const [before, after] = host.querySelectorAll('audio');
+    const playBefore = vi.spyOn(before, 'play').mockResolvedValue();
+    vi.spyOn(after, 'play').mockResolvedValue();
+    await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${play}"]`)!.click());
+    after.currentTime = 12;
+    await act(async () => { vi.advanceTimersByTime(250); });
+    playBefore.mockClear();
+
+    await render('second.wav');
+    expect(before.getAttribute('src')).toContain('second.wav');
+    Object.defineProperties(before, { duration: { value: 40 } });
+    await act(async () => before.dispatchEvent(new Event('loadedmetadata')));
+    expect(before.currentTime).toBe(12);
+    expect(playBefore).toHaveBeenCalledOnce();
+    expect(host.querySelector(`button[aria-label="${pause}"]`)).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
 it('selects an ended survivor without restarting it when the heard side fails', async () => {
   const host = document.createElement('div');
   const root = createRoot(host);

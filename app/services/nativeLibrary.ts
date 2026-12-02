@@ -349,7 +349,13 @@ export async function setNativeSongRating(id: string, rating: number | null): Pr
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ rating }),
   });
-  if (!response.ok) throw new Error(`Native rating failed (${response.status})`);
+  if (!response.ok) {
+    const body: { error?: string; code?: string } = response.headers.get('content-type')?.includes('application/json')
+      ? await response.json()
+      : {};
+    const detail = body.error || `Native rating failed (${response.status})`;
+    throw new Error(body.code ? `[${body.code}] ${detail}` : detail);
+  }
   return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
 }
 

@@ -115,6 +115,7 @@ import { getAudioUrl } from './services/api';
 import { useAuth } from './context/AuthContext';
 import { useResponsive } from './context/ResponsiveContext';
 import { I18nProvider, useI18n } from './context/I18nContext';
+import type { TranslationKey } from './i18n/translations';
 import { List, Menu } from 'lucide-react';
 import { PlaylistDetail } from './components/PlaylistDetail';
 import { Toast, ToastType } from './components/Toast';
@@ -164,64 +165,6 @@ const NO_SONGS: Song[] = [];
 const NO_PLAYLISTS: Playlist[] = [];
 const librarySongQuery = { queryKey: ['library', 'songs'], exact: true } as const;
 
-const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
-  saveFailed: string;
-  retry: string;
-  unliked: string;
-  unlikeFailed: string;
-  undo: string;
-  undoFailed: string;
-}> = {
-  ru: {
-    saveFailed: 'Не получилось сохранить оценку.',
-    retry: 'Повторить',
-    unliked: 'Убрано из понравившихся: {N}',
-    unlikeFailed: 'Не получилось убрать некоторые песни из понравившихся.',
-    undo: 'Отменить',
-    undoFailed: 'Не удалось полностью восстановить песни в понравившихся: {N}.',
-  },
-  en: {
-    saveFailed: 'Could not save the rating.',
-    retry: 'Retry',
-    unliked: 'Removed from liked songs: {N}',
-    unlikeFailed: 'Could not remove some songs from liked songs.',
-    undo: 'Undo',
-    undoFailed: 'Could not fully restore to liked songs: {N}.',
-  },
-  zh: {
-    saveFailed: '无法保存评分。',
-    retry: '重试',
-    unliked: '已从喜欢的歌曲中移除：{N} 首',
-    unlikeFailed: '无法移除部分喜欢的歌曲。',
-    undo: '撤销',
-    undoFailed: '未能完整恢复到喜欢的歌曲：{N} 首。',
-  },
-  ja: {
-    saveFailed: '評価を保存できませんでした。',
-    retry: '再試行',
-    unliked: 'お気に入りから削除：{N} 曲',
-    unlikeFailed: '一部の曲をお気に入りから削除できませんでした。',
-    undo: '元に戻す',
-    undoFailed: 'お気に入りへの復元が完了しなかった曲：{N} 曲。',
-  },
-  ko: {
-    saveFailed: '평점을 저장하지 못했습니다.',
-    retry: '다시 시도',
-    unliked: '좋아요에서 삭제한 곡: {N}곡',
-    unlikeFailed: '일부 곡의 좋아요를 취소하지 못했습니다.',
-    undo: '실행 취소',
-    undoFailed: '좋아요에 완전히 복원하지 못한 곡: {N}곡.',
-  },
-  pt: {
-    saveFailed: 'Não foi possível salvar a avaliação.',
-    retry: 'Tentar novamente',
-    unliked: 'Removidas das músicas curtidas: {N}',
-    unlikeFailed: 'Não foi possível remover algumas músicas das curtidas.',
-    undo: 'Desfazer',
-    undoFailed: 'Não foi possível restaurar por completo às músicas curtidas: {N}.',
-  },
-};
-
 type SongReaction = Pick<Song, 'liked' | 'likedAt' | 'rating'>;
 type SongReactionResult =
   | { status: 'saved'; previous: SongReaction }
@@ -253,7 +196,7 @@ function sameSongReaction(left: SongReaction, right: SongReaction): boolean {
 }
 
 export function useSongReactions(
-  language: ReturnType<typeof useI18n>['language'],
+  t: (key: TranslationKey) => string,
   showToast: (message: string, type?: ToastType, action?: { label: string; onClick: () => void }) => void,
 ) {
   const songReactionQueues = useRef(new Map<string, SongReactionQueue>());
@@ -350,9 +293,8 @@ export function useSongReactions(
   };
 
   const showRatingFailure = (error: unknown, retry: () => void) => {
-    const text = ratingToastText[language];
     console.error('Failed to save song rating:', error);
-    showToast(text.saveFailed, 'error', { label: text.retry, onClick: retry });
+    showToast(t('ratingSaveFailed'), 'error', { label: t('ratingRetry'), onClick: retry });
   };
 
   const setSongRating = (id: string, rating: number | null): void => {
@@ -395,9 +337,8 @@ export function useSongReactions(
     for (const { id, result } of failed) {
       if (result.status === 'failed') console.error('Failed to restore song reaction:', id, result.error);
     }
-    const text = ratingToastText[language];
-    showToast(text.undoFailed.replace('{N}', String(failed.length)), 'error', {
-      label: text.retry,
+    showToast(t('ratingUndoFailed').replace('{N}', String(failed.length)), 'error', {
+      label: t('ratingRetry'),
       onClick: () => { void restoreSongReactions(failed); },
     });
   };
@@ -415,14 +356,13 @@ export function useSongReactions(
         ? [{ id, isLatest, original: result.previous, expected: unlikedReaction, restoreLike: true }]
         : []);
       const failed = latest.some(({ result }) => result.status === 'failed');
-      const text = ratingToastText[language];
       if (removed.length === 0) {
-        if (failed) showToast(text.unlikeFailed, 'error');
+        if (failed) showToast(t('ratingUnlikeFailed'), 'error');
         return;
       }
-      const count = text.unliked.replace('{N}', String(removed.length));
-      showToast(failed ? `${count}. ${text.unlikeFailed}` : count, failed ? 'error' : 'success', {
-        label: text.undo,
+      const count = t('ratingUnliked').replace('{N}', String(removed.length));
+      showToast(failed ? `${count}. ${t('ratingUnlikeFailed')}` : count, failed ? 'error' : 'success', {
+        label: t('ratingUndo'),
         onClick: () => { void restoreSongReactions(removed); },
       });
     });
@@ -1612,7 +1552,7 @@ function AppContent() {
     setCurrentTime(time);
   };
 
-  const { setSongLiked, toggleLike, setSongRating, unlikeSongs } = useSongReactions(language, showToast);
+  const { setSongLiked, toggleLike, setSongRating, unlikeSongs } = useSongReactions(t, showToast);
 
   const handleDeleteSong = (song: Song) => {
     handleDeleteSongs([song]);
@@ -1884,6 +1824,8 @@ function AppContent() {
         onSongUpdate={handleSongUpdate}
         isLiked={selectedSong ? likedSongIds.has(selectedSong.id) : false}
         onToggleLike={toggleLike}
+        onUnlike={id => unlikeSongs([id])}
+        onRate={setSongRating}
         onPlay={playSong}
         isPlaying={isPlaying}
         currentSong={currentSong}
@@ -2234,7 +2176,10 @@ function AppContent() {
         repeatMode={repeatMode}
         onToggleRepeat={() => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none')}
         isLiked={currentSong ? likedSongIds.has(currentSong.id) : false}
+        rating={currentSong ? librarySongs.find(song => song.id === currentSong.id)?.rating : undefined}
         onToggleLike={() => currentSong && toggleLike(currentSong.id)}
+        onUnlike={() => currentSong && unlikeSongs([currentSong.id])}
+        onRate={rating => currentSong && setSongRating(currentSong.id, rating)}
         onPlayFirst={playFirst}
       />}
 
@@ -2323,7 +2268,7 @@ function AppContent() {
       />
       {comparison && (
         <CompareDialog key={comparison.sequence} request={comparison.request} songs={librarySongs} playlists={playlists}
-          onLike={id => setSongLiked(id, true)} onTrash={song => moveSongsToTrash([song], true)}
+          onLike={id => setSongLiked(id, true)} onUnlike={id => unlikeSongs([id])} onRate={setSongRating} onTrash={song => moveSongsToTrash([song], true)}
           onOpenLibrary={song => { handleOpenLibraryTake(song); setLibraryReveal({ songId: song.id }); }}
           onClose={() => setComparison(current => current === comparison ? null : current)} />
       )}
@@ -2386,6 +2331,8 @@ function AppContent() {
               onSongUpdate={handleSongUpdate}
               isLiked={selectedSong ? likedSongIds.has(selectedSong.id) : false}
               onToggleLike={toggleLike}
+              onUnlike={id => unlikeSongs([id])}
+              onRate={setSongRating}
               onPlay={playSong}
               isPlaying={isPlaying}
               currentSong={currentSong}

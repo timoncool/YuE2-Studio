@@ -3,7 +3,7 @@ import React, { useState, useEffect } from 'react';
 import { useKaraokeStatus } from '../services/studioQueries';
 import { TRACK_ARTIST } from '../services/studio';
 import { Song } from '../types';
-import { Heart, Share2, Play, Pause, MoreHorizontal, X, Copy, Wand2, MoreVertical, Download, Repeat, Video, Music, Link as LinkIcon, Sparkles, Globe, Lock, Trash2, Edit3, Layers, ChevronDown, ClipboardCopy, Braces, ImagePlus, Loader2, Mic2, FileMusic, Clapperboard } from 'lucide-react';
+import { Share2, Play, Pause, MoreHorizontal, X, Copy, Wand2, MoreVertical, Download, Repeat, Video, Music, Link as LinkIcon, Sparkles, Globe, Lock, Trash2, Edit3, Layers, ChevronDown, ClipboardCopy, Braces, ImagePlus, Loader2, Mic2, FileMusic, Clapperboard } from 'lucide-react';
 import { miDashengDurationStrings, musicSourceStrings } from '../i18n/musicSource';
 import { miDashengModel } from './MiDashengFields';
 import { cloudMusicModel, cloudMusicModelName, mapNativeLibrarySong, setNativeSongNote, renameNativeSong } from '../services/nativeLibrary';
@@ -12,6 +12,7 @@ import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import { openAudioEditor } from '../services/audioEditor';
 import { SongDropdownMenu } from './SongDropdownMenu';
+import { SongHeart } from './SongHeart';
 import { KaraokeAction } from './KaraokeAction';
 import { KaraokeFile } from './KaraokeFile';
 import { SongCover } from './AlbumCover';
@@ -35,6 +36,8 @@ interface RightSidebarProps {
     onNavigateToProfile?: (username: string) => void;
     isLiked?: boolean;
     onToggleLike?: (songId: string) => void;
+    onUnlike: (songId: string) => void;
+    onRate: (songId: string, rating: number | null) => void;
     onPlay?: (song: Song) => void;
     isPlaying?: boolean;
     currentSong?: Song | null;
@@ -105,7 +108,7 @@ const SongVersions: React.FC<{ song: Song; onChanged: (song: Song) => void }> = 
 
 const PARAM_BUTTON = 'flex items-center justify-center gap-2 px-3 py-1.5 rounded-lg bg-zinc-200 dark:bg-white/5 hover:bg-zinc-300 dark:hover:bg-white/10 text-zinc-600 dark:text-zinc-400 text-[11px] font-medium transition-colors';
 
-export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpenCoverRegen, onReuse, onSongUpdate, onNavigateToProfile, isLiked, onToggleLike, onPlay, isPlaying, currentSong }) => {
+export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpenCoverRegen, onReuse, onSongUpdate, onNavigateToProfile, isLiked, onToggleLike, onUnlike, onRate, onPlay, isPlaying, currentSong }) => {
     const { user } = useAuth();
     const { t, language } = useI18n();
     const adapterLibrary = useAdapterLibrary();
@@ -371,6 +374,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                                     song={song}
                                     isOpen={showMenu}
                                     onClose={() => setShowMenu(false)}
+                                    liked={isLiked}
                                 />
                             </div>
                         </div>
@@ -440,11 +444,14 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     {/* Icon Actions Row */}
                     <div className="flex items-center justify-between px-2 py-2">
                         <div className="flex items-center gap-6">
-                            <ActionButton
-                                icon={<Heart size={22} fill={isLiked ? 'currentColor' : 'none'} />}
-                                label={String(song.likeCount || 0)}
-                                active={isLiked}
-                                onClick={() => onToggleLike?.(song.id)}
+                            <SongHeart
+                                liked={Boolean(isLiked)}
+                                rating={song.rating}
+                                onLike={() => onToggleLike?.(song.id)}
+                                onUnlike={() => onUnlike(song.id)}
+                                onRate={rating => onRate(song.id, rating)}
+                                iconSize={22}
+                                className={`${isLiked ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'} hover:text-black dark:hover:text-white transition-colors`}
                             />
                         </div>
                         <div className="flex items-center gap-2">
@@ -834,16 +841,6 @@ const PanelBlock: React.FC<{ id: string; title: string; actions?: React.ReactNod
         </div>
     );
 };
-
-const ActionButton: React.FC<{ icon: React.ReactNode; label?: string; active?: boolean; onClick?: () => void }> = ({ icon, label, active, onClick }) => (
-    <button
-        onClick={onClick}
-        className={`flex items-center gap-1.5 ${active ? 'text-pink-600 dark:text-pink-500' : 'text-zinc-400'} hover:text-black dark:hover:text-white transition-colors`}
-    >
-        {icon}
-        {label && <span className="text-xs font-semibold">{label}</span>}
-    </button>
-);
 
 /** The ABC score a track was performed from, engraved, with the way back into the form. */
 const SongScore: React.FC<{ song: Song }> = ({ song }) => {
