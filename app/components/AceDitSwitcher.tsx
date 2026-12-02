@@ -52,6 +52,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
   const [open, setOpen] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
+  const selectionVersion = useRef(0);
   const box = useRef<HTMLDivElement | null>(null);
 
   const load = useCallback(async () => {
@@ -105,6 +106,8 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
   const name = (variant: string) => tt(`aceVariant_${variant}`);
 
   const pick = async (dit: Dit) => {
+    const version = ++selectionVersion.current;
+    setWanted(null);
     setError(null);
     setOpen(false);
     if (dit.installed) {
@@ -118,7 +121,7 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
         setError(failureOf('modelDownload', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
         return;
       }
-      setWanted(dit.file);
+      if (version === selectionVersion.current) setWanted(dit.file);
       await load();
     } catch (reason) {
       setError(failureOf('modelDownload', reason));
