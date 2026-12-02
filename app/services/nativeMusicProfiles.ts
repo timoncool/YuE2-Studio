@@ -165,10 +165,12 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
   const profiles = result?.data?.profiles ?? [];
   const remembered = engine ? preferences.selected[engine] ?? (engine === 'audio.cpp' ? audioCppMiniMax : engine === 'hotstep' ? 'heartmula-mulacover' : undefined) : undefined;
   const pending = engine === 'acestep-cpp' ? legacyAce : undefined;
-  // nothing chosen yet: a set that is already downloaded works now, the recommended one would ask for a download first
   const profile = pending ? undefined : profiles.find(entry => entry.id === remembered)
     ?? (engine && !preferences.selected[engine]
-      ? profiles.find(entry => entry.ready && !entry.advanced) ?? profiles.find(entry => entry.ready) ?? profiles.find(entry => entry.recommended)
+      ? profiles.find(entry => entry.ready && entry.recommended)
+        ?? profiles.find(entry => entry.ready && !entry.advanced)
+        ?? profiles.find(entry => entry.ready)
+        ?? profiles.find(entry => entry.recommended)
       : undefined);
   const pair = profile && engine ? JSON.stringify([engine, profile.id]) : undefined;
   const update = (next: Preferences) => {
