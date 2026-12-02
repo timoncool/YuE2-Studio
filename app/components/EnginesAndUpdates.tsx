@@ -25,6 +25,8 @@ import { CatalogBadge } from './kit/Catalog';
 import { SecondaryButton } from './kit/Buttons';
 import { FieldHint, FieldLabel } from './kit/FieldLabel';
 import { Switch } from './kit/Switch';
+import { ReasonDetails } from './kit/ReasonDetails';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 
 const audioCppCatalogue = '/v1/music/audio-cpp/models';
 const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
@@ -367,7 +369,9 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
           <EngineCard id="rvc" name="RVC" about={text.about.rvc} focused={focus === 'rvc'} detailsLabel={text.versionAndFiles}
             status={state(rvc?.installed, undefined, rvc?.supported === false)}>
             {rvcFailure && <FailureNote compact failure={rvcFailure} />}
-            {rvc?.supported === false && rvc.reason && <p className="text-xs text-zinc-500 dark:text-zinc-400">{rvc.reason}</p>}
+            {rvc?.supported === false && rvc.reason && <Notice variant="plain" tone="info" role={null} text={ruFixSettings[language].rvcUnsupported}>
+              <ReasonDetails text={rvc.reason} />
+            </Notice>}
             {rvc?.supported && !rvc.installed && <RvcNativeRuntime onInstalled={refresh} disabled={offline} />}
           </EngineCard>}
       </ul>

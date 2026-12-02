@@ -229,24 +229,25 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     const revision = settingsRevision.current;
     const separation = await readStatus<SeparationStatus>('/v1/separation/status');
     if (revision !== settingsRevision.current) return;
+    setStatus(separation);
     if (songId) {
       const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
       if (revision !== settingsRevision.current) return;
       setStems(body.stems);
     }
-    setStatus(separation);
   }, [songId]);
 
-  useEffect(() => {
-    return poll(async () => {
-      try {
-        await refresh();
-        setStatusError(null);
-      } catch (problem) {
-        setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
-      }
-    }, 1000);
+  // a read that fails is shown beside the tool, and the next one that works takes it away
+  const readState = useCallback(async () => {
+    try {
+      await refresh();
+      setStatusError(null);
+    } catch (problem) {
+      setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
+    }
   }, [refresh]);
+
+  useEffect(() => poll(readState, 1000), [readState]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
     setBusy(true);
@@ -258,12 +259,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
         body: JSON.stringify(next),
       }));
       settingsRevision.current += 1;
-      await refresh();
     } catch (problem) {
       setError(statusFailure('componentSave', problem));
-    } finally {
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
   const changeStemDownload = async (action: 'install' | 'cancel') => {
@@ -272,12 +274,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     try {
       const path = action === 'install' ? '/v1/separation/install' : '/v1/separation/runtime/cancel';
       await readOk(await fetch(path, { method: 'POST' }));
-      await refresh();
     } catch (problem) {
       setError(statusFailure(action === 'install' ? 'component' : 'componentCancel', problem));
-    } finally {
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
   // a stem is a part of a song already: there is nothing in it to separate
@@ -292,12 +295,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     setError(null);
     try {
       await readOk(await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' }));
-      await refresh();
     } catch (problem) {
       setError(statusFailure('separate', problem));
-    } finally {
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
   const transcribe = async () => {
@@ -473,16 +477,18 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
               ] as const).map(model => {
-                if (!status || model.id !== status.engine) return { ...model, installed: status?.engines?.[model.id]?.ready };
+                if (!status || model.id !== status.engine) {
+                  // HT-Demucs on a card that cannot run it is unavailable here, not a download the person could make
+                  const ready = status?.engines?.[model.id]?.ready;
+                  const unavailableHere = model.id === 'htdemucs' && settings.runtime === 'cuda' && status?.card === null;
+                  return { ...model, installed: ready === false && unavailableHere ? undefined : ready };
+                }
                 if (status.ready) return { ...model, installed: true };
                 if (downloadingSelected || serverMissing) return model;
                 return { ...model, installed: false, bytes: status.missing_bytes || undefined };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
-              onDeviceChange={() => {
-                settingsRevision.current += 1;
-                void refresh().catch(problem => setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem))));
-              }} />
+              onDeviceChange={() => { settingsRevision.current += 1; void readState(); }} />
 {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
               <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}

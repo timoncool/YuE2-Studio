@@ -10,6 +10,7 @@ import { useQuery } from '@tanstack/react-query';
 import { queryClient, SELF_READ } from '../services/studioQueries';
 import { errorNoteStrings } from '../i18n/errorNote';
 import { updateHintStrings } from '../i18n/updateHints';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 import type { TranslationKey } from '../i18n/translations';
 
 type Row = { id: string; part: string; ids: string[]; name: string; from: string | null; to: string; bytes: number; download: number; reason_code: string; reason: string };
@@ -169,7 +170,7 @@ export const UpdatePlanView: React.FC<{
   };
 
   const job = state?.job ?? null;
-  const reason = (code: string, english: string) => (WHY[code] ? t(WHY[code]) : english);
+  const reason = (code: string) => (WHY[code] ? t(WHY[code]) : ruFixSettings[language].updateWhyUnknown);
   const progress = (row: Row): number | null => (running && row.bytes > 0 && row.download > 0 && row.download < row.bytes
     ? ((row.bytes - row.download) / row.bytes) * 100 : null);
   const size = (row: Row) => (row.download === 0 ? t('updateRowDone')
@@ -233,9 +234,9 @@ export const UpdatePlanView: React.FC<{
       )}
       {!plan && !planError && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
-      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, row.name, version(row.from, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}
-      {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code, row.reason), progress(row))))}
-      {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code, gone.reason), null)))}
+      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, row.name, version(row.from, row.to), size(row), reason(row.reason_code), progress(row))))}
+      {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row))))}
+      {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
       {showApply && (
         <div className="flex flex-wrap items-center gap-3 pt-1">
           <button

@@ -10,6 +10,8 @@ import { engineCardText } from '../i18n/engineCards';
 import { Select } from './kit/Select';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { ReasonDetails } from './kit/ReasonDetails';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 import { SecondaryButton } from './kit/Buttons';
 
 /**
@@ -408,7 +410,7 @@ export const EngineSettings: React.FC = () => {
         {!macHost && (hip?.platform_supported || options.backend === 'hip') && hip && (
           <div className="mt-2 space-y-1 text-xs text-zinc-600 dark:text-zinc-300">
             <div>{[hip.gfx, hip.driver].filter(Boolean).join(' · ')}</div>
-            {hip.reason && <p role="status">{hip.reason}</p>}
+            {hip.reason && <Notice variant="plain" tone="info" text={ruFixSettings[language].hipUnavailable}><ReasonDetails text={hip.reason} /></Notice>}
             {hip.download?.error && <FailureNote failure={{ key: 'hipDownload', detail: hip.download.error }} action={{ label: tt('hipInstall'), run: () => void controlHip('POST') }} />}
             {hip.installing ? (
               <div>

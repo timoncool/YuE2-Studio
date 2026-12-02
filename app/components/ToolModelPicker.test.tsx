@@ -241,7 +241,7 @@ describe('Model download status from the tool APIs', () => {
         card: null,
         missing_bytes: engine === 'htdemucs' && !weightsInstalled ? 63 * mib : 0,
     }));
-    expect(htdemucs.lastElementChild?.textContent).toBe('Needs a download');
+    expect(htdemucs.lastElementChild?.textContent).toContain('HT-Demucs');
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
 
     await act(async () => htdemucs.click());
@@ -250,6 +250,34 @@ describe('Model download status from the tool APIs', () => {
     expect(host.textContent).not.toContain('Needs a download');
     expect(htdemucs.lastElementChild?.textContent).toContain('HT-Demucs');
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
+  });
+
+  it('says an unselected separator needs a download when this computer can run it', async () => {
+    const [htdemucs, roformer] = await renderSeparators(engine => ({
+      engine,
+      engines: { roformer: { ready: true }, htdemucs: { ready: false } },
+      model: { installed: true, label: engine, bytes: 63 * mib },
+      settings: { engine, runtime: 'auto', stems: [] },
+      ready: true,
+      card: 'cuda',
+      missing_bytes: 0,
+    }));
+    expect(htdemucs.lastElementChild?.textContent).toBe('Needs a download');
+    expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
+  });
+
+  it('says an unselected separator is ready only when the service says so', async () => {
+    const [htdemucs, roformer] = await renderSeparators(engine => ({
+      engine: 'htdemucs',
+      engines: { roformer: { ready: false }, htdemucs: { ready: true } },
+      model: { installed: true, label: engine, bytes: 63 * mib },
+      settings: { engine: 'htdemucs', runtime: 'auto', stems: [] },
+      ready: true,
+      card: 'cuda',
+      missing_bytes: 0,
+    }));
+    expect(htdemucs.lastElementChild?.textContent).toBe('Downloaded');
+    expect(roformer.lastElementChild?.textContent).toBe('Needs a download');
   });
 
   it.each(['roformer', 'set'])('keeps the selected separator download size when a transfer reports %s', async assetId => {

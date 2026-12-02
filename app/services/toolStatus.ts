@@ -13,7 +13,7 @@ export class HttpFailure extends Error {
 /** The body of a successful answer; any other answer is an `HttpFailure` carrying the service's own words. */
 export async function readOk<T>(response: Response): Promise<T> {
   if (!response.ok) {
-    const text = await response.text().catch(() => '');
+    const text = await response.text();
     let said = text;
     try {
       const body = JSON.parse(text);
