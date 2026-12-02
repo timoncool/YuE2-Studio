@@ -431,6 +431,44 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_gets_the_planned_card_and_its_backend() {
+        use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
+        use crate::hardware::CudaBuild;
+        use std::ffi::OsStr;
+        let folder = tempfile::tempdir().unwrap();
+        let library = if cfg!(windows) { "ggml-cuda.dll" } else { "libggml-cuda.so" };
+        fs::create_dir(folder.path().join("cuda12")).unwrap();
+        fs::write(folder.path().join("cuda12").join(library), b"backend").unwrap();
+
+        let mut command = Command::new("minimax");
+        apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), Some(CudaBuild::Cuda12))).unwrap();
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+        assert_eq!(env(&command, "MM3_CUDA_BACKEND"), Some(folder.path().join("cuda12").join(library).as_os_str()));
+        assert_eq!(args(&command), ["--device", "CUDA0"]);
+
+        let mut command = Command::new("minimax");
+        apply_gpu_plan(&mut command, folder.path(), &cuda((7, 5), Some(CudaBuild::Cuda12))).unwrap();
+        assert_eq!(args(&command), ["--device", "CUDA0", "--clamp-fp16"]);
+
+        let mut command = Command::new("minimax");
+        let error = apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), Some(CudaBuild::Cuda13))).unwrap_err();
+        assert!(error.to_string().contains("cuda13 backend is missing"), "{error}");
+        let error = apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), None)).unwrap_err();
+        assert!(error.to_string().contains("no CUDA build"), "{error}");
+
+        let mut command = Command::new("minimax");
+        apply_gpu_plan(&mut command, folder.path(), &vulkan()).unwrap();
+        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
+
+        let mut command = Command::new("minimax");
+        apply_gpu_plan(&mut command, folder.path(), &crate::EngineOptions::default()).unwrap();
+        assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
+    }
+
     use axum::{
         Json, Router,
         extract::Query,
@@ -1102,6 +1140,40 @@ fn override_path(primary: &str, legacy: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
+/// The engine runs on the card the plan chose: the CUDA card with the build folder's backend, else the Vulkan device,
+/// else the processor.
+fn apply_gpu_plan(command: &mut Command, folder: &Path, plan: &crate::EngineOptions) -> Result<()> {
+    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+    if let Some(card) = &plan.resolved_cuda_gpu {
+        let build = card.build.context("MiniMax has no CUDA build for the selected card")?;
+        let library = if cfg!(windows) {
+            "ggml-cuda.dll"
+        } else {
+            "libggml-cuda.so"
+        };
+        let backend = folder.join(build.folder()).join(library);
+        if backend.is_file() {
+            command.env("MM3_CUDA_BACKEND", backend);
+        } else if !folder.join(library).is_file() {
+            bail!(
+                "MiniMax {} backend is missing from {}",
+                build.folder(),
+                folder.display()
+            );
+        }
+        apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
+        command.args(["--device", "CUDA0"]);
+        if card.compute < (8, 0) {
+            command.arg("--clamp-fp16");
+        }
+    } else if let Some(card) = &plan.resolved_vulkan_gpu {
+        apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+    } else if !cfg!(target_os = "macos") {
+        command.args(["--device", "CPU"]);
+    }
+    Ok(())
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Launch {
     executable: PathBuf,
@@ -1134,35 +1206,8 @@ impl Launch {
         if let Some(root) = &self.adapters_root {
             command.arg("--adapters").arg(root);
         }
-        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
         let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
-        if let Some(card) = &plan.resolved_cuda_gpu {
-            let build = card.build.context("MiniMax has no CUDA build for the selected card")?;
-            let library = if cfg!(windows) {
-                "ggml-cuda.dll"
-            } else {
-                "libggml-cuda.so"
-            };
-            let backend = folder.join(build.folder()).join(library);
-            if backend.is_file() {
-                command.env("MM3_CUDA_BACKEND", backend);
-            } else if !folder.join(library).is_file() {
-                bail!(
-                    "MiniMax {} backend is missing from {}",
-                    build.folder(),
-                    folder.display()
-                );
-            }
-            apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
-            command.args(["--device", "CUDA0"]);
-            if card.compute < (8, 0) {
-                command.arg("--clamp-fp16");
-            }
-        } else if let Some(card) = &plan.resolved_vulkan_gpu {
-            apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
-        } else if !cfg!(target_os = "macos") {
-            command.args(["--device", "CPU"]);
-        }
+        apply_gpu_plan(&mut command, folder, &plan)?;
 
         // Use the engine bundle and its installed runtime before inherited
         // search paths, without borrowing the YuE2 AppImage libraries.

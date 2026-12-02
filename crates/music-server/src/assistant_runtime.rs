@@ -675,16 +675,8 @@ impl AssistantRuntime {
         music_core::process::runtime_beside(&binary);
         let mut command = Command::new(&binary);
         if !cfg!(target_os = "macos") && binary.parent().and_then(Path::file_name).is_none_or(|folder| folder != "cpu") {
-            use music_engine::yue_server::{ChildGpu, apply_child_gpu};
             let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
-            if binary.parent().and_then(Path::file_name).is_some_and(|folder| folder == "vulkan") || plan.uses_vulkan() {
-                let card = plan.resolved_vulkan_gpu.context("The selected GPU has no Vulkan device for llama-server")?;
-                apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
-            } else if let Some(card) = plan.resolved_cuda_gpu {
-                apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
-            } else {
-                command.args(["--device", "none"]);
-            }
+            apply_gpu_plan(&mut command, &binary, &plan)?;
         }
         if let Some(path) = music_core::process::own_libraries_first(&binary) {
             command.env("LD_LIBRARY_PATH", path);
@@ -887,6 +879,21 @@ fn free_port() -> Result<u16> {
     Ok(listener.local_addr()?.port())
 }
 
+/// llama-server runs on the card the plan chose: its Vulkan device when the plan or the runtime folder is Vulkan, else
+/// the CUDA card, else on none.
+fn apply_gpu_plan(command: &mut Command, binary: &Path, plan: &crate::EngineOptions) -> Result<()> {
+    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+    if binary.parent().and_then(Path::file_name).is_some_and(|folder| folder == "vulkan") || plan.uses_vulkan() {
+        let card = plan.resolved_vulkan_gpu.as_ref().context("The selected GPU has no Vulkan device for llama-server")?;
+        apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+    } else if let Some(card) = &plan.resolved_cuda_gpu {
+        apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
+    } else {
+        command.args(["--device", "none"]);
+    }
+    Ok(())
+}
+
 #[cfg(windows)]
 fn hide_console(command: &mut Command) {
     use std::os::windows::process::CommandExt;
@@ -899,6 +906,36 @@ fn hide_console(command: &mut Command) {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn llama_server_gets_the_planned_card_of_its_runtime() {
+        use crate::EngineOptions;
+        use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
+        use std::ffi::OsStr;
+        if cfg!(target_os = "macos") {
+            return;
+        }
+        let server = |folder: &str| Path::new("runtime").join(folder).join("llama-server");
+
+        let mut command = Command::new("llama-server");
+        apply_gpu_plan(&mut command, &server("cuda12"), &cuda((8, 9), Some(crate::hardware::CudaBuild::Cuda12))).unwrap();
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+        assert!(args(&command).is_empty());
+
+        let mut command = Command::new("llama-server");
+        apply_gpu_plan(&mut command, &server("vulkan"), &vulkan()).unwrap();
+        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
+
+        let mut command = Command::new("llama-server");
+        let error = apply_gpu_plan(&mut command, &server("vulkan"), &cuda((8, 9), None)).unwrap_err();
+        assert!(error.to_string().contains("no Vulkan device"), "{error}");
+
+        let mut command = Command::new("llama-server");
+        apply_gpu_plan(&mut command, &server("cpu"), &EngineOptions::default()).unwrap();
+        assert_eq!(args(&command), ["--device", "none"]);
+    }
 
     #[test]
     fn a_cuda_card_runs_vulkan_where_glibc_is_older_than_the_cuda_build_needs() {

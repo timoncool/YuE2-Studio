@@ -7608,6 +7608,41 @@ impl EngineGpuCache {
 
 static ENGINE_GPU_CACHE: std::sync::RwLock<Option<EngineGpuCache>> = std::sync::RwLock::new(None);
 
+/// Plans and readers of a spawned command's device choice, for the tests of every spawn site.
+#[cfg(test)]
+pub(crate) mod gpu_plan_fixtures {
+    use super::{CudaLaunchGpu, EngineOptions, VulkanGpu};
+    use std::ffi::OsStr;
+
+    pub const UUID: &str = "GPU-00000000-0000-0000-0000-000000000002";
+
+    pub fn cuda(compute: (u32, u32), build: Option<crate::hardware::CudaBuild>) -> EngineOptions {
+        EngineOptions {
+            resolved_cuda_gpu: Some(CudaLaunchGpu {
+                uuid: UUID.into(), name: "NVIDIA".into(), compute, driver: 590, build, memory_mib: 8192, free_mib: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn vulkan() -> EngineOptions {
+        EngineOptions {
+            resolved_vulkan_gpu: Some(VulkanGpu {
+                index: 1, identity: "vulkan:1002:Radeon".into(), vendor: 0x1002, name: "Radeon".into(), memory_bytes: 8 << 30, free_memory_bytes: None,
+            }),
+            ..Default::default()
+        }
+    }
+
+    pub fn args(command: &std::process::Command) -> Vec<String> {
+        command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
+    }
+
+    pub fn env<'a>(command: &'a std::process::Command, key: &str) -> Option<&'a OsStr> {
+        command.get_envs().find(|(name, _)| *name == OsStr::new(key)).and_then(|(_, value)| value)
+    }
+}
+
 fn cached_engine_gpu() -> Result<EngineOptions, String> {
     ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned").as_ref()
         .ok_or("GPU plan has not been initialized")?.resolved.clone()

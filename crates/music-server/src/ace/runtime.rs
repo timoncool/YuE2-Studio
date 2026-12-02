@@ -128,6 +128,23 @@ impl Runtime {
     }
 }
 
+/// Puts the engine on the card the plan chose: the CUDA card, else the Vulkan device, else the processor. Answers
+/// whether it runs on CUDA, which is the only case the CUDA backend library is for.
+fn apply_gpu_plan(command: &mut Command, plan: &crate::EngineOptions) -> bool {
+    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+    if let Some(card) = &plan.resolved_cuda_gpu {
+        apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
+        command.args(["--device", "CUDA0"]);
+        return true;
+    }
+    if let Some(card) = &plan.resolved_vulkan_gpu {
+        apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
+    } else if !cfg!(target_os = "macos") {
+        command.args(["--device", "CPU"]);
+    }
+    false
+}
+
 impl Launch {
     fn spawn(self) -> Result<Running> {
         let executable = self
@@ -173,22 +190,13 @@ impl Launch {
             }
             command.arg("--adapters").arg(adapters);
         }
-        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
         let mut cuda_backend = cuda_backend;
         if self.device.as_deref() == Some("CPU") {
             command.args(["--device", "CPU"]);
         } else {
             let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
-            if let Some(card) = &plan.resolved_cuda_gpu {
-                apply_child_gpu(&mut command, ChildGpu::Cuda(&card.uuid));
-                command.args(["--device", "CUDA0"]);
-            } else {
+            if !apply_gpu_plan(&mut command, &plan) {
                 cuda_backend = None;
-                if let Some(card) = &plan.resolved_vulkan_gpu {
-                    apply_child_gpu(&mut command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
-                } else if !cfg!(target_os = "macos") {
-                    command.args(["--device", "CPU"]);
-                }
             }
         }
         if let Some(path) = music_core::process::own_libraries_first(&executable) {
@@ -244,6 +252,26 @@ impl Launch {
 mod tests {
     use super::*;
     use axum::{routing::get, Router};
+
+    #[test]
+    fn the_engine_gets_the_planned_card_and_only_cuda_keeps_its_backend_library() {
+        use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
+        use std::ffi::OsStr;
+        let mut command = Command::new("ace");
+        assert!(apply_gpu_plan(&mut command, &cuda((8, 9), None)));
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+        assert_eq!(args(&command), ["--device", "CUDA0"]);
+
+        let mut command = Command::new("ace");
+        assert!(!apply_gpu_plan(&mut command, &vulkan()));
+        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
+
+        let mut command = Command::new("ace");
+        assert!(!apply_gpu_plan(&mut command, &crate::EngineOptions::default()));
+        assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
+    }
 
     #[tokio::test]
     async fn same_launch_reuses_process_and_profile_change_waits_for_job() {
