@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from 'react';
+import { useCallback, useEffect, useId, useState } from 'react';
 import { Library, Loader2, Play } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { rvcApplyStrings } from '../i18n/rvcApply';
@@ -65,6 +65,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   const { language, t } = useI18n();
   const text = voiceReplaceStrings[language];
   const apply = rvcApplyStrings[language];
+  const replaceHintId = useId();
   const library = useLibrarySongs();
   const selected = useLastRvcVoice();
   const voice = voices?.find(item => item.id === selected);
@@ -83,12 +84,17 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   const [setup, setSetup] = useState<Setup>();
   const [seed, setSeed] = useState<SeedSetup>();
   const [setupRequest, setSetupRequest] = useState(0);
+  const [setupFailed, setSetupFailed] = useState(false);
   const [job, setJob] = useState<QuickJob | null>(null);
   const [preview, setPreview] = useState<QuickJob | null>(null);
   const [failure, setFailure] = useState<Coded | null>(null);
   const [starting, setStarting] = useState(false);
   const [cancelling, setCancelling] = useState(false);
-  const reloadSetup = useCallback(() => setSetupRequest(request => request + 1), []);
+  const reloadSetup = useCallback(() => {
+    setSetupFailed(false);
+    setFailure(current => current?.code === 'engines_unavailable' ? null : current);
+    setSetupRequest(request => request + 1);
+  }, []);
 
   useEffect(() => {
     if (!initialSongId || pick) return;
@@ -110,7 +116,10 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
         setSetup(rvc);
         setSeed(seedStatus);
       } catch (error) {
-        if (!controller.signal.aborted) setFailure({ code: 'engines_unavailable', detail: codedOf(error).detail });
+        if (!controller.signal.aborted) {
+          setSetupFailed(true);
+          setFailure({ code: 'engines_unavailable', detail: codedOf(error).detail });
+        }
       }
     };
     void load();
@@ -229,7 +238,23 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   const songTitle = pick?.title ?? '';
   const mediaUrl = pick ? apiUrl(`/v1/library/media/${encodeURIComponent(pick.songId)}`) : '';
   const busy = starting || Boolean(job && quickActive(job));
-  const canReplace = Boolean(request()) && engineReady && !busy;
+  const blockedReason = (() => {
+    if (busy) return 'blockedBusy';
+    if (!pick) return 'blockedSong';
+    if (kind === 'sample' && !refPick) return 'blockedSample';
+    if (kind === 'voice' && !voice) {
+      if (!voices) return 'blockedVoiceList';
+      if (selected) return 'blockedVoiceUnavailable';
+      return voices.length === 0 ? 'blockedNoVoices' : 'blockedVoice';
+    }
+    if (!engineReady) {
+      if (!(kind === 'voice' ? setup : seed)) return setupFailed ? 'blockedEngineStatus' : 'checking';
+      return kind === 'voice' ? 'blockedVoiceEngine' : 'blockedSampleEngine';
+    }
+    return null;
+  })();
+  const canReplace = blockedReason === null;
+  const offerVoiceDownload = blockedReason === 'blockedNoVoices' || blockedReason === 'blockedVoiceUnavailable';
   const mb = (bytes: number) => new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 }).format(bytes / 1_000_000);
 
   const stageText = (item: QuickJob) => item.status === 'queued' && item.waiting ? text[waitingKey(item.waiting)]
@@ -309,10 +334,10 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
             <Combobox label={text.voice} value={voice?.id ?? ''} placeholder={voices && voices.length === 0 ? text.noVoices : text.chooseVoice}
               onChange={id => chooseLastRvcVoice(id)}
               options={(voices ?? []).map(item => ({ value: item.id, label: voiceName(item), cover: null }))} />
-            <button type="button" onClick={onOpenPick}
+            {!offerVoiceDownload && <button type="button" onClick={onOpenPick}
               className="mt-1.5 justify-self-start text-xs font-semibold text-pink-600 hover:underline dark:text-pink-300">
               {voices && voices.length === 0 ? text.pickVoice : `＋ ${text.pickMore}`}
-            </button>
+            </button>}
           </div>
         ) : (
           <div className="grid gap-2">
@@ -378,17 +403,22 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
 
       {trainingActive && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-300">{text.trainingNow}</p>}
 
-      <div className="flex flex-wrap items-center justify-end gap-2">
-        {kind === 'voice' && voice && pick && (
-          <SecondaryButton disabled={busy || !voiceReady || starting} aria-expanded={previewOpen} onClick={() => setPreviewOpen(open => !open)}>{text.preview}</SecondaryButton>
-        )}
-        {downloadControl ?? (
-          <PrimaryButton disabled={!canReplace} onClick={replace}>
+      <div>
+        <div id={replaceHintId} role="status">
+          {blockedReason && <p className="mb-2 text-right text-xs text-zinc-600 dark:text-zinc-300">{apply[blockedReason]}</p>}
+        </div>
+        <div className="flex flex-wrap items-center justify-end gap-2">
+          {kind === 'voice' && voice && pick && (
+            <SecondaryButton disabled={busy || !voiceReady || starting} aria-expanded={previewOpen} onClick={() => setPreviewOpen(open => !open)}>{text.preview}</SecondaryButton>
+          )}
+          {offerVoiceDownload && <SecondaryButton onClick={onOpenPick}>{apply.openVoiceCatalog}</SecondaryButton>}
+          {blockedReason === 'blockedEngineStatus' && <SecondaryButton onClick={reloadSetup}>{apply.retry}</SecondaryButton>}
+          {downloadControl}
+          <PrimaryButton disabled={!canReplace} aria-describedby={blockedReason ? replaceHintId : undefined} onClick={replace}>
             {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : null}{text.replace}
           </PrimaryButton>
-        )}
+        </div>
       </div>
-      {kind === 'sample' && !seed && <p role="status" className="text-xs">{apply.checking}</p>}
 
       {previewOpen && pick && (
         <div className="grid gap-2 border-t border-zinc-200 pt-3 dark:border-white/10">
