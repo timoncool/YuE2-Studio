@@ -1844,7 +1844,7 @@ export const pt = {
     interfaceSectionHint: 'Língua e aspeto',
     aboutSectionHint: 'Versão, autoria e créditos',
     supportTheAuthor: 'Apoiar o autor',
-    supportLine: 'Não tenho outro emprego: todo o meu tempo vai para isso. Então cada dólar ajuda de verdade. Se puder, dê uma força.',
+    supportLine: 'Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apagando aos poucos: menos atualizações, bugs que demoram a ser corrigidos, modelos novos chegando com atraso. Com apoio, acontece o contrário. Obrigado. Cada estrela, cada compartilhamento e cada dólar mantêm tudo isso vivo.',
     supportAnyCountry: 'Todo o mundo, incluindo a China',
     supportAnyCountryDetail: 'Uma vez ou mensalmente',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

@@ -1951,7 +1951,7 @@ export const ru = {
     interfaceSectionHint: 'Язык и оформление',
     aboutSectionHint: 'Версия, автор и как поддержать',
     supportTheAuthor: 'Поддержать автора',
-    supportLine: 'Другой работы у меня нет: всё время уходит на это. Так что каждый доллар правда помогает. Если есть возможность — поддержите.',
+    supportLine: 'Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот. Спасибо. Каждая звезда, каждый репост и каждый доллар помогают этому продолжаться.',
     supportAnyCountry: 'Весь мир, включая Китай',
     supportAnyCountryDetail: 'Разово или ежемесячно',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · «Мир» · СБП',

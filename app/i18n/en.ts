@@ -1941,7 +1941,7 @@ export const en = {
     interfaceSectionHint: 'Language and appearance',
     aboutSectionHint: 'Version, author, and how to help',
     supportTheAuthor: 'Support the author',
-    supportLine: 'I have no other job: all my time goes into this. So every dollar really helps. If you can, please chip in.',
+    supportLine: 'Without support, the apps won\'t vanish overnight, but they\'ll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it\'s the other way round. Thank you. Every star, every share and every dollar keeps this going.',
     supportAnyCountry: 'Worldwide, including China',
     supportAnyCountryDetail: 'One-time or monthly',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

@@ -1948,7 +1948,7 @@ export const ja = {
     aboutSectionHint: 'バージョン、作者、支援方法',
     vramError: 'VRAM を読み取れません',
     supportTheAuthor: '作者を支援する',
-    supportLine: 'ほかに仕事はしておらず、すべての時間をこの活動に注いでいます。だからこそ、1 ドルでも本当に助かります。もし余裕があれば、ご支援をお願いします。',
+    supportLine: '支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。ありがとうございます。一つひとつのスター、シェア、そして 1 ドルが、この活動を続ける力になっています。',
     supportAnyCountry: '全世界（中国を含む）',
     supportAnyCountryDetail: '1回または毎月',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

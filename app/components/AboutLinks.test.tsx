@@ -85,14 +85,14 @@ describe('About: the author and support', () => {
     }
   });
 
-  // cost_life from studio-hub/site/donate/body.html.
+  // The “Why it matters” and thank-you copy from the studio donation page.
   it.each([
-    [en, 'I have no other job: all my time goes into this. So every dollar really helps. If you can, please chip in.'],
-    [ru, 'Другой работы у меня нет: всё время уходит на это. Так что каждый доллар правда помогает. Если есть возможность — поддержите.'],
-    [zh, '我没有别的工作，所有时间都投入在这里。所以每一美元都真的有帮助。如果你方便的话，请支持一下。'],
-    [ja, 'ほかに仕事はしておらず、すべての時間をこの活動に注いでいます。だからこそ、1 ドルでも本当に助かります。もし余裕があれば、ご支援をお願いします。'],
-    [ko, '저는 다른 직업이 없고, 모든 시간을 여기에 쏟고 있습니다. 그래서 1달러 하나하나가 정말 큰 도움이 됩니다. 여유가 되신다면 조금이라도 보태 주세요.'],
-    [pt, 'Não tenho outro emprego: todo o meu tempo vai para isso. Então cada dólar ajuda de verdade. Se puder, dê uma força.'],
+    [en, 'Without support, the apps won\'t vanish overnight, but they\'ll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it\'s the other way round. Thank you. Every star, every share and every dollar keeps this going.'],
+    [ru, 'Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот. Спасибо. Каждая звезда, каждый репост и каждый доллар помогают этому продолжаться.'],
+    [zh, '没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。谢谢。每一个 star、每一次分享、每一美元，都让这一切得以继续。'],
+    [ja, '支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。ありがとうございます。一つひとつのスター、シェア、そして 1 ドルが、この活動を続ける力になっています。'],
+    [ko, '후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다. 감사합니다. 스타 하나, 공유 한 번, 1달러 하나하나가 이 일을 계속 이어 가게 합니다.'],
+    [pt, 'Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apagando aos poucos: menos atualizações, bugs que demoram a ser corrigidos, modelos novos chegando com atraso. Com apoio, acontece o contrário. Obrigado. Cada estrela, cada compartilhamento e cada dólar mantêm tudo isso vivo.'],
   ] as const)('renders the donation-page paragraph and both payment method lists', async (strings, expected) => {
     windowLanguage.strings = strings;
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);

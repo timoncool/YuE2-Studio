@@ -1948,7 +1948,7 @@ export const zh = {
     aboutSectionHint: '版本、作者与支持方式',
     vramError: '无法读取显存',
     supportTheAuthor: '支持作者',
-    supportLine: '我没有别的工作，所有时间都投入在这里。所以每一美元都真的有帮助。如果你方便的话，请支持一下。',
+    supportLine: '没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。谢谢。每一个 star、每一次分享、每一美元，都让这一切得以继续。',
     supportAnyCountry: '全球（包括中国）',
     supportAnyCountryDetail: '单次或按月支持',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

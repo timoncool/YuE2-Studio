@@ -1948,7 +1948,7 @@ export const ko = {
     aboutSectionHint: '버전, 제작자, 후원 방법',
     vramError: 'VRAM 을 읽을 수 없습니다',
     supportTheAuthor: '제작자 후원',
-    supportLine: '저는 다른 직업이 없고, 모든 시간을 여기에 쏟고 있습니다. 그래서 1달러 하나하나가 정말 큰 도움이 됩니다. 여유가 되신다면 조금이라도 보태 주세요.',
+    supportLine: '후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다. 감사합니다. 스타 하나, 공유 한 번, 1달러 하나하나가 이 일을 계속 이어 가게 합니다.',
     supportAnyCountry: '전 세계(중국 포함)',
     supportAnyCountryDetail: '일회성 또는 매월',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',
