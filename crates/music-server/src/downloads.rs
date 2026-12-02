@@ -733,6 +733,20 @@ impl Downloader {
         self.install_set(scope, assets, Some(request_id), None, &mut None, cancelled).await
     }
 
+    pub(crate) fn queue_set(
+        &self, scope: String, assets: Vec<&'static Asset>,
+    ) -> impl std::future::Future<Output = ()> + use<> {
+        let assets: Vec<_> = assets.into_iter().map(DownloadAsset::select).collect();
+        let turn = self.enqueue(&scope, assets.clone(), None);
+        let request_id = turn.request.id;
+        let downloader = self.clone();
+        async move {
+            if let Err(error) = downloader.install_queued_set(turn, assets, None, &mut None, None).await {
+                downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
+            }
+        }
+    }
+
     pub(crate) async fn install_with_hint(&self, scope: &str, assets: &[&'static Asset], hint: &mut Option<ManualArchive>) -> Result<()> {
         self.install_set(scope, assets, None, None, hint, None).await
     }
@@ -829,7 +843,14 @@ impl Downloader {
             }
             return Ok(());
         }
-        let mut turn = self.enqueue(scope, pending, request_id);
+        let turn = self.enqueue(scope, pending, request_id);
+        self.install_queued_set(turn, assets, source, hint, cancelled).await
+    }
+
+    async fn install_queued_set(
+        &self, mut turn: DownloadTurn, assets: Vec<DownloadAsset<'static>>, source: Option<&Path>,
+        hint: &mut Option<ManualArchive>, cancelled: Option<&(dyn Fn() -> bool + Sync)>,
+    ) -> Result<()> {
         let mut progress = self.wait_for_turn(&mut turn, cancelled).await?;
         let pending = self.missing_in_set(&turn.request.assets, Self::is_selected_installed).await?;
         let total = self.register_set(&turn.request, &pending, &mut progress)?;

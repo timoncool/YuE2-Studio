@@ -15,11 +15,20 @@ fn native(engine: &str) -> bool {
     engine == crate::ace::ENGINE_ID || engine == crate::native_minimax::ENGINE_ID
 }
 
-fn downloader() -> Option<&'static Arc<Downloader>> {
+#[cfg(test)]
+tokio::task_local! {
+    static TEST_DOWNLOADER: Arc<Downloader>;
+}
+
+fn downloader() -> Option<Arc<Downloader>> {
+    #[cfg(test)]
+    if let Ok(downloader) = TEST_DOWNLOADER.try_with(Arc::clone) {
+        return Some(downloader);
+    }
     static DOWNLOADER: OnceLock<Option<Arc<Downloader>>> = OnceLock::new();
     DOWNLOADER
         .get_or_init(|| crate::studio_data_root().map(|root| Arc::new(Downloader::new(root))))
-        .as_ref()
+        .clone()
 }
 
 fn active_set(engine: &str) -> Option<&'static tokio::sync::Mutex<Weak<String>>> {
@@ -144,15 +153,13 @@ pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<Inst
     }
     let scope = scope(&engine, &request.model);
     downloader.clear_finished(&scope).await;
+    let download = downloader.queue_set(scope, assets);
     let model = Arc::new(request.model);
     *active = Arc::downgrade(&model);
     drop(active);
     tokio::spawn(async move {
         let _active_set = model;
-        let request_id = downloader.reserve_attempt();
-        if let Err(error) = downloader.install_all_for_attempt(&scope, request_id, &assets, None).await {
-            downloader.fail_attempt(&scope, request_id, format!("{error:#}"));
-        }
+        download.await;
         crate::mcp::announce("music_pair");
     });
     Ok(Json(serde_json::json!({"installing": true})))
@@ -183,8 +190,9 @@ fn dit_scope(file: &str) -> String {
 pub(crate) async fn dits() -> Result<Json<Value>, Failure> {
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let mut rows = Vec::new();
-    let installed_dits = tokio::task::spawn_blocking(move || {
-        dit_assets().into_iter().map(|asset| (asset, downloader.is_installed(asset))).collect::<Vec<_>>()
+    let installed_dits = tokio::task::spawn_blocking({
+        let downloader = downloader.clone();
+        move || dit_assets().into_iter().map(|asset| (asset, downloader.is_installed(asset))).collect::<Vec<_>>()
     }).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("The ACE-Step DiT check stopped: {error}")))?;
     for (asset, installed) in installed_dits {
         let download = downloader.active_for(&dit_scope(asset.id)).await;
@@ -202,7 +210,10 @@ pub(crate) async fn install_dit(Json(request): Json<DitRequest>) -> Result<Json<
     let downloader = downloader().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
     let asset = dit_assets().into_iter().find(|asset| asset.id == request.file)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("The catalogue has no ACE-Step DiT {}.", request.file)))?;
-    let installed = tokio::task::spawn_blocking(move || downloader.is_installed(asset)).await
+    let installed = tokio::task::spawn_blocking({
+        let downloader = downloader.clone();
+        move || downloader.is_installed(asset)
+    }).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("The ACE-Step DiT check stopped: {error}")))?;
     if installed {
         return Ok(Json(serde_json::json!({"ready": true})));
@@ -229,6 +240,52 @@ pub(crate) async fn cancel_dit(Json(request): Json<DitRequest>) -> Result<Json<V
 
 #[cfg(test)]
 mod tests {
+    #[tokio::test]
+    async fn deleting_immediately_after_start_cancels_the_native_model_before_transfer() {
+        use super::*;
+        use axum::{Router, body::{Body, to_bytes}, http::{Method, Request}, routing::post};
+        use std::time::Duration;
+        use tower::ServiceExt;
+
+        let root = tempfile::tempdir().unwrap();
+        let downloader = Arc::new(Downloader::new(root.path().to_owned()));
+        let engine = crate::native_minimax::ENGINE_ID;
+        let model = "quality-q8";
+        let scope = scope(engine, model);
+        let path = format!("/v1/music/native/{engine}/profiles/install");
+        let app = Router::new().route("/v1/music/native/{engine}/profiles/install", post(install).delete(cancel));
+        let request = |method| {
+            Request::builder()
+                .method(method)
+                .uri(path.as_str())
+                .header("content-type", "application/json")
+                .body(Body::from(serde_json::json!({"model": model}).to_string()))
+                .unwrap()
+        };
+
+        TEST_DOWNLOADER.scope(downloader.clone(), async {
+            let started = app.clone().oneshot(request(Method::POST)).await.unwrap();
+            assert_eq!(started.status(), StatusCode::OK);
+            let body = to_bytes(started.into_body(), 4096).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::json!({"installing": true}));
+
+            let cancelled = app.oneshot(request(Method::DELETE)).await.unwrap();
+            assert_eq!(cancelled.status(), StatusCode::OK);
+            let body = to_bytes(cancelled.into_body(), 4096).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap(), serde_json::json!({"cancelled": true}));
+
+            tokio::time::timeout(Duration::from_secs(5), async {
+                while active_set(engine).unwrap().lock().await.upgrade().is_some() {
+                    tokio::task::yield_now().await;
+                }
+            }).await.expect("the cancelled worker must exit");
+            let result = downloader.active_for(&scope).await.unwrap();
+            assert!(result.done);
+            assert_eq!(result.error.as_deref(), Some("cancelled"));
+            assert!(!root.path().join("models").exists(), "the cancelled worker must not reach the transfer");
+        }).await;
+    }
+
     #[tokio::test]
     async fn a_native_music_request_for_a_different_set_conflicts_with_the_active_set() {
         use super::*;
