@@ -66,6 +66,10 @@ describe('AudioMass translations', () => {
   it('substitutes values into translated messages', () => {
     const { tr } = loadI18n('?lang=ru');
     expect(tr('audioMass.draft.range', { start: '0:01', end: '0:03' })).toBe('с 0:01 до 0:03');
+    expect(tr('audioMass.effects.silence.atCursor', { position: '1.25s' }))
+      .toBe('Вставить тишину в позиции курсора (1.25s)');
+    expect(tr('audioMass.error.loadRemote', { status: 'Not Found' }))
+      .toMatch(/^Не удалось загрузить аудио по URL\..+<br \/>Not Found$/);
   });
 
   it.each(['index.html', 'eq.html', 'sp.html', 'about.html'])('localizes the title and content of %s', (name) => {

@@ -161,6 +161,24 @@ const audioMassMessages = {
   "audioMass.draft.mono": ["mono", "моно", "单声道", "モノラル", "모노", "mono"],
   "audioMass.draft.stereo": ["stereo", "стерео", "立体声", "ステレオ", "스테레오", "estéreo"],
   "audioMass.error.noRecordingDevice": ["No recording device found", "Устройство записи не найдено", "未找到录音设备", "録音デバイスが見つかりません", "녹음 장치를 찾을 수 없습니다", "Nenhum dispositivo de gravação encontrado"],
+  "audioMass.error.readFile": ["Error reading file", "Не удалось прочитать файл", "无法读取文件", "ファイルを読み取れませんでした", "파일을 읽지 못했습니다", "Não foi possível ler o arquivo"],
+  "audioMass.error.loadMedia": ["Error loading media element", "Не удалось загрузить медиа", "无法加载媒体元素", "メディアを読み込めませんでした", "미디어를 불러오지 못했습니다", "Não foi possível carregar a mídia"],
+  "audioMass.error.decodeAudio": [
+    "Error decoding audiobuffer. Did you make sure to supply a valid audio file? ",
+    "Не удалось декодировать аудио. Убедитесь, что выбран корректный аудиофайл.",
+    "音频解码失败。请确认所选文件是有效的音频文件。",
+    "音声をデコードできませんでした。有効な音声ファイルか確認してください。",
+    "오디오를 디코딩하지 못했습니다. 올바른 오디오 파일인지 확인하세요.",
+    "Não foi possível decodificar o áudio. Confira se o arquivo de áudio é válido."
+  ],
+  "audioMass.error.loadRemote": [
+    "Could not load remote URL. Make sure the url exists, is a valid audio file,<br />  or that is supports Cross Origin requests (Access-Control-Allow-Origin header) <br />{status}",
+    "Не удалось загрузить аудио по URL. Проверьте адрес, аудиофайл и разрешение на междоменные запросы (заголовок Access-Control-Allow-Origin).<br />{status}",
+    "无法从网址加载音频。请检查网址和音频文件是否有效，以及服务器是否允许跨域请求（Access-Control-Allow-Origin 标头）。<br />{status}",
+    "URL から音声を読み込めませんでした。URL と音声ファイルが有効か、オリジン間リクエストが許可されているか（Access-Control-Allow-Origin ヘッダー）を確認してください。<br />{status}",
+    "URL에서 오디오를 불러오지 못했습니다. URL과 오디오 파일이 유효한지, 교차 출처 요청이 허용되는지(Access-Control-Allow-Origin 헤더) 확인하세요.<br />{status}",
+    "Não foi possível carregar o áudio pelo URL. Confira o endereço, se o arquivo de áudio é válido e se o servidor permite solicitações entre origens (cabeçalho Access-Control-Allow-Origin).<br />{status}"
+  ],
   "audioMass.effects.gain.title": ["Apply Gain to selected range", "Усиление выделенного участка", "对选区应用增益", "選択範囲にゲインを適用", "선택 영역에 게인 적용", "Aplicar ganho à seleção"],
   "audioMass.effects.gain.apply": ["Apply Gain", "Применить усиление", "应用增益", "ゲインを適用", "게인 적용", "Aplicar ganho"],
   "audioMass.effects.gain.percent": ["Gain percentage", "Усиление в процентах", "增益百分比", "ゲイン（%）", "게인 백분율", "Ganho em porcentagem"],
@@ -174,6 +192,14 @@ const audioMassMessages = {
   "audioMass.effects.channels.flip": ["Flip Channels", "Поменять каналы местами", "交换声道", "チャンネルを入れ替える", "채널 바꾸기", "Trocar canais"],
   "audioMass.effects.channels.makeStereo": ["Make Stereo", "Преобразовать в стерео", "转为立体声", "ステレオに変換", "스테레오로 변환", "Converter para estéreo"],
   "audioMass.effects.silence.atStart": ["Insert silence at beginning", "Вставить тишину в начало", "在开头插入静音", "先頭に無音を挿入", "시작 부분에 무음 삽입", "Inserir silêncio no início"],
+  "audioMass.effects.silence.atCursor": [
+    "Insert silence at current cursor ({position})",
+    "Вставить тишину в позиции курсора ({position})",
+    "在当前光标处插入静音（{position}）",
+    "カーソル位置に無音を挿入（{position}）",
+    "현재 커서 위치({position})에 무음 삽입",
+    "Inserir silêncio na posição atual do cursor ({position})"
+  ],
   "audioMass.effects.silence.seconds": ["Silence in seconds", "Длительность тишины (с)", "静音时长（秒）", "無音の長さ（秒）", "무음 길이 (초)", "Silêncio em segundos"],
   "audioMass.effects.compressor.title": ["Apply Compression to selected range", "Компрессия выделенного участка", "对选区应用压缩", "選択範囲に圧縮を適用", "선택 영역에 압축 적용", "Aplicar compressão à seleção"],
   "audioMass.dialog.apply": ["Apply", "Применить", "应用", "適用", "적용", "Aplicar"],

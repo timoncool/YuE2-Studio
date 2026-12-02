@@ -1760,7 +1760,7 @@
 					'<div id="pk_tmp_tap3">'+
 					'<span style="position:absolute;top:50%;display:block;width:80%;left:10%;font-size:12px;'+
 					'margin-top:-20px;user-select:none;text-align:center;pointer-events:none;color:#ccc">'+
-					'Tap in this area, or hit [SPACE] rhythmically, to measure BPM.'+
+					tr ('audioMass.tempo.tapHint')+
 					'</span>'+
 					'</div>';
 

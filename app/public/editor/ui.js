@@ -93,7 +93,25 @@
 		};
 
 		app.listenFor ('ShowError', function( message ) {
-			if (message === 'No recording device found') message = tr ('audioMass.error.noRecordingDevice');
+			switch (message) {
+				case 'No recording device found':
+					message = tr ('audioMass.error.noRecordingDevice');
+					break;
+				case 'Error reading file':
+					message = tr ('audioMass.error.readFile');
+					break;
+				case 'Error loading media element':
+					message = tr ('audioMass.error.loadMedia');
+					break;
+				case 'Error decoding audiobuffer. Did you make sure to supply a valid audio file? ':
+					message = tr ('audioMass.error.decodeAudio');
+					break;
+				default:
+					if (typeof message === 'string' && message.startsWith ('Could not load remote URL.')) {
+						var status = message.slice (message.lastIndexOf ('<br />') + '<br />'.length);
+						message = tr ('audioMass.error.loadRemote', {status: status});
+					}
+			}
 			new PKSimpleModal ({
 				title : tr ('audioMass.error.title'),
 				clss:'pk_modal_anim',

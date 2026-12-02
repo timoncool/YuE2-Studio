@@ -530,7 +530,9 @@
 			  body:'<div class="pk_row"><input type="radio" class="pk_check" id="ifeq" name="rdslnc" value="beginning">'+ 
 				'<label  for="ifeq">' + tr ('audioMass.effects.silence.atStart') + '</label><br/>' +
 				'<input type="radio" class="pk_check"  id="vgdja" name="rdslnc" checked value="cursor">'+
-				'<label for="vgdja">Insert silence at current cursor (<span class="pkcdpk"></span>)</label></div>'+
+				'<label for="vgdja">' + tr ('audioMass.effects.silence.atCursor', {
+					position: '<span class="pkcdpk"></span>'
+				}) + '</label></div>'+
 				'<div class="pk_row"><label>' + tr ('audioMass.effects.silence.seconds') + '</label>'+
 				'<input type="range" min="0.0" max="30.0" class="pk_horiz" step="0.01" value="5.0" />'+
 				'<span class="pk_val">5s</span></div>',
