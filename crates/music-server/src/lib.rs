@@ -3441,20 +3441,34 @@ fn tool_build_name(tool: &str, device: tool_device::Device, whisper: bool) -> an
     tool_device::build(tool, device).map(tool_device::build_name)
 }
 
+fn tool_device_status(
+    device: tool_device::Device,
+    build: anyhow::Result<&'static str>,
+    auto: anyhow::Result<&'static str>,
+    card: anyhow::Result<&'static str>,
+) -> Value {
+    serde_json::json!({
+        "device": device,
+        "build": build.as_ref().ok(),
+        "error": build.as_ref().err().map(|error| format!("{error:#}")),
+        "auto": auto.ok(),
+        "card": card.as_ref().ok(),
+        "card_error": card.as_ref().err().map(|error| format!("{error:#}")),
+    })
+}
+
 /// Every tool's device, the build it becomes on this computer, and what the card is here.
 async fn read_tool_devices(State(state): State<AppState>) -> Json<Value> {
     let whisper = karaoke_on_whisper(&*state.lyrics_sync_config.read().await);
     let mut tools = serde_json::Map::new();
     for tool in tool_device::TOOLS {
         let device = tool_device_of(&state, tool).await;
-        let build = tool_build_name(tool, device, whisper);
-        tools.insert(tool.into(), serde_json::json!({
-            "device": device,
-            "build": build.as_ref().ok(),
-            "error": build.as_ref().err().map(|error| format!("{error:#}")),
-            "auto": tool_build_name(tool, tool_device::Device::Auto, whisper).ok(),
-            "card": tool_build_name(tool, tool_device::Device::Card, whisper).ok(),
-        }));
+        tools.insert(tool.into(), tool_device_status(
+            device,
+            tool_build_name(tool, device, whisper),
+            tool_build_name(tool, tool_device::Device::Auto, whisper),
+            tool_build_name(tool, tool_device::Device::Card, whisper),
+        ));
     }
     Json(serde_json::json!({ "tools": tools }))
 }
@@ -17436,6 +17450,39 @@ mod tests {
     use super::*;
     use axum::http::Method;
     use std::time::Duration;
+
+    #[test]
+    fn tool_device_status_keeps_card_probe_error_separate_from_selected_device_error() {
+        let status = tool_device_status(
+            tool_device::Device::Auto,
+            Ok("cpu"),
+            Ok("cpu"),
+            Err(anyhow::anyhow!("driver not found").context("graphics card unavailable")),
+        );
+        assert_eq!(status, serde_json::json!({
+            "device": "auto",
+            "build": "cpu",
+            "error": null,
+            "auto": "cpu",
+            "card": null,
+            "card_error": "graphics card unavailable: driver not found",
+        }));
+
+        let status = tool_device_status(
+            tool_device::Device::Cpu,
+            Ok("cpu"),
+            Ok("CUDA 12"),
+            Ok("CUDA 12"),
+        );
+        assert_eq!(status, serde_json::json!({
+            "device": "cpu",
+            "build": "cpu",
+            "error": null,
+            "auto": "CUDA 12",
+            "card": "CUDA 12",
+            "card_error": null,
+        }));
+    }
 
     fn settings_for_save_test() -> PersistedStudioSettings {
         serde_json::from_value(serde_json::json!({
