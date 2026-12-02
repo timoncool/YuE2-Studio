@@ -132,7 +132,7 @@ describe('Menu', () => {
     }
     act(() => root.render(<Example />));
     const dialog = host.querySelector('[role="dialog"]')!;
-    const trigger = dialog.querySelectorAll('button')[1];
+    const [closeButton, trigger] = dialog.querySelectorAll('button');
     act(() => trigger.click());
     const item = dialog.querySelector('[role="menuitem"]')!;
     expect(document.activeElement).toBe(item);
@@ -149,8 +149,13 @@ describe('Menu', () => {
 
     expect(press(trigger, 'Escape', true).defaultPrevented).toBe(true);
     expect(dialogClose).not.toHaveBeenCalled();
-    trigger.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
-    expect(press(trigger, 'Escape').defaultPrevented).toBe(true);
+
+    press(trigger, 'Tab');
+    expect(document.activeElement).toBe(closeButton);
+    expect(press(closeButton, 'Escape', true).defaultPrevented).toBe(true);
+    expect(dialogClose).not.toHaveBeenCalled();
+    closeButton.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+    expect(press(closeButton, 'Escape').defaultPrevented).toBe(true);
     expect(dialogClose).toHaveBeenCalledTimes(1);
   });
 
@@ -218,7 +223,7 @@ describe('Menu', () => {
     }
   });
 
-  it('caps a tall menu on the roomier side of the trigger in a short, zoomed viewport', () => {
+  it('caps a tall menu on the roomier side and preserves its scroll offset when repositioned', () => {
     vi.stubGlobal('innerHeight', 300);
     let anchorBox = new DOMRect(280, 140, 40, 40);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
@@ -226,6 +231,7 @@ describe('Menu', () => {
       if (this.getAttribute('role') !== 'menu') return new DOMRect();
       const top = Number.parseFloat(this.style.top || '0') * 1.5;
       const height = Math.min(240, Number.parseFloat(this.style.maxHeight) * 1.5);
+      this.scrollTop = Math.min(this.scrollTop, (240 - height) / 1.5);
       return new DOMRect(0, top, 200, height);
     });
     const rootStyle = document.documentElement.style;
@@ -241,12 +247,14 @@ describe('Menu', () => {
       expect(menu.getBoundingClientRect().top).toBeCloseTo(12);
       expect(menu.getBoundingClientRect().bottom).toBeCloseTo(anchorBox.top - 12);
 
+      menu.scrollTop = 42;
       anchorBox = new DOMRect(280, 70, 40, 40);
       act(() => { window.dispatchEvent(new Event('resize')); });
       expect(menu.dataset.side).toBe('below');
       expect(Number.parseFloat(menu.style.maxHeight)).toBeCloseTo(166 / 1.5);
       expect(menu.getBoundingClientRect().top).toBeCloseTo(anchorBox.bottom + 12);
       expect(menu.getBoundingClientRect().bottom).toBeCloseTo(window.innerHeight - 12);
+      expect(menu.scrollTop).toBe(42);
     } finally {
       rootStyle.zoom = previousZoom;
     }

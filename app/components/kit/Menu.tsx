@@ -60,6 +60,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       const gap = MENU_GAP * zoom;
       const rightEdge = window.innerWidth - gap;
       const bottomEdge = window.innerHeight - gap;
+      const scrollTop = menu.scrollTop;
       menu.style.maxWidth = `${Math.max(0, rightEdge - gap) / zoom}px`;
       menu.style.maxHeight = `${Math.max(0, bottomEdge - gap) / zoom}px`;
       const { width, height } = menu.getBoundingClientRect();
@@ -80,6 +81,8 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       menu.style.left = `${(left - (origin?.left ?? 0)) / zoom}px`;
       menu.style.top = `${(top - (origin?.top ?? 0)) / zoom}px`;
       menu.dataset.side = opensAbove ? 'above' : 'below';
+      // Measuring at the viewport cap can clamp the scroll offset before the final cap is set.
+      if (scrollTop && menu.scrollTop !== scrollTop) menu.scrollTop = scrollTop;
     };
 
     const place = () => align(trackedAnchor?.getBoundingClientRect(), originRef.current?.getBoundingClientRect());
@@ -169,7 +172,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       event.stopPropagation();
       if (event.repeat || closing.current) return;
 
-      // The opener keeps this press after the menu unmounts, but not a fresh Escape.
+      // The held press still belongs to the menu after it unmounts or focus moves.
       const heldEscape = new AbortController();
       const options = { capture: true, signal: heldEscape.signal };
       window.addEventListener('keydown', next => {
@@ -178,7 +181,6 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
           heldEscape.abort();
           return;
         }
-        if (next.composedPath()[0] !== opener) return;
         next.preventDefault();
         next.stopPropagation();
       }, options);
