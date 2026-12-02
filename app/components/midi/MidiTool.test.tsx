@@ -84,7 +84,7 @@ it('names the initiating MIDI size through weights, shared runtime, and a change
     await act(async () => large!.click());
     expect(large?.getAttribute('aria-checked')).toBe('true');
     expectProgress('MuScriptor (fast)', runtime);
-    expect(large?.textContent).toContain(page.needsDownload(formatSize(7000, 'en')));
+    expect(large?.textContent).not.toContain(page.needsDownload(formatSize(7000, 'en')));
 
     await act(async () => button(en.cancelDownload)!.click());
     expect(cancel).toHaveBeenCalledOnce();

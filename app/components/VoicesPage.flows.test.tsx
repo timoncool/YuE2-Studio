@@ -253,12 +253,12 @@ it.each([
 ])('keeps saved MIDI and offers a retry after transcription hits $failure on refresh', async ({ read }) => {
   const midi = { file: 'notes.mid', size: null, instruments: ['piano'] };
   const note = { pitch: 60, start: 0, end: 1, instrument: 'piano' };
-  let run: { song_id: string; stage: 'reading' | 'done'; done: boolean } | null = null;
+  let run: { song_id: string; started_ms: number; stage: 'reading' | 'done'; done: boolean } | null = null;
   let readMidi = async () => Response.json({ ...midi, notes: [note, { ...note, pitch: 64 }] });
   const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run, sizes: [] });
     if (url === '/v1/midi/transcribe' && request?.method === 'POST') {
-      run = { song_id: 'source-song', stage: 'reading', done: false };
+      run = { song_id: 'source-song', started_ms: 1, stage: 'reading', done: false };
       return Response.json({});
     }
     if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
@@ -285,7 +285,7 @@ it.each([
     expect(button('Make MIDI again')?.disabled).toBe(true);
 
     readMidi = read;
-    run = { song_id: 'source-song', stage: 'done', done: true };
+    run = { song_id: 'source-song', started_ms: 1, stage: 'done', done: true };
     await poll();
     const alert = host.querySelector('[role="alert"]');
     expect(alert).toHaveProperty('textContent', expect.stringContaining('Could not read the MIDI files'));

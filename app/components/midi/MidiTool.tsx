@@ -362,7 +362,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           models={status ? status.sizes.map(entry => {
             const present = status.tool_installed && entry.installed;
             const missing = present ? 0 : entry.missing_bytes;
-            const installed = entry.id === downloadingSize || !runtimeAvailable ? undefined : present;
+            const installed = present ? true : !runtimeAvailable || download ? undefined : false;
             return {
               id: entry.id,
               name: tt(`midiSize_${entry.id}`),
