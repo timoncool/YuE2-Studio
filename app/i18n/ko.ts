@@ -1696,7 +1696,7 @@ export const ko = {
     assistantAgent: '에이전트 (MCP)',
     assistantCli: '에이전트 (CLI)',
     cliIntro: '본인의 CLI 에이전트(Claude Code, Codex, opencode, agy, Muse Code)가 로컬 모델 대신 씁니다. 실행 비용은 해당 CLI의 본인 계정에 청구됩니다.',
-    cliIntroMore: '쓰기 버튼을 누르면 어떤 CLI를 쓸지 한 번만 묻습니다. 실행은 화면에 표시되지 않으며 도구를 쓰지 않습니다. 스튜디오가 대신 설치하는 것은 없습니다.',
+    cliIntroMore: '쓰기 버튼은 여기서 선택한 CLI에 요청을 한 번 보냅니다. 실행은 화면에 표시되지 않으며 도구를 쓰지 않습니다. 스튜디오가 대신 설치하는 것은 없습니다.',
     cliNone: '에이전트 CLI가 없습니다. 하나를 설치한 뒤 이 패널을 다시 여세요.',
     cliSignin: '처음 사용하기 전에',
     cliModel: '모델(비워 두면 설정된 모델 사용)',

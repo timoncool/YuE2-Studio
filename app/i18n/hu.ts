@@ -1649,7 +1649,7 @@ export const hu = {
     assistantAgent: 'Ügynök (MCP)',
     assistantCli: 'Ügynök (CLI)',
     cliIntro: 'Saját CLI-ügynökeid — Claude Code, Codex, opencode, agy, Muse Code — írnak a helyi modell helyett. A futtatások a saját CLI-fiókod terhére mennek.',
-    cliIntroMore: 'Az írás gombjai egyszer kérdeznek rá, melyik CLI-t használják. A futtatás rejtve, eszközök nélkül zajlik. A stúdió nem telepít semmit helyetted.',
+    cliIntroMore: 'Az írás gombjai egyetlen kérést küldenek az itt kiválasztott CLI-nek. A futtatás rejtve, eszközök nélkül zajlik. A stúdió nem telepít semmit helyetted.',
     cliNone: 'Nem észlelhető ügynök CLI. Telepíts egyet, majd nyisd meg újra ezt a panelt.',
     cliSignin: 'Első használat előtt',
     cliModel: 'Modell (üresen a konfigurált modellt használja)',

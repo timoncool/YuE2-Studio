@@ -1696,7 +1696,7 @@ export const ja = {
     assistantAgent: 'エージェント (MCP)',
     assistantCli: 'エージェント (CLI)',
     cliIntro: 'お手持ちの CLI エージェント（Claude Code、Codex、opencode、agy、Muse Code）がローカルモデルの代わりに執筆します。実行料金はご自身の CLI アカウントに請求されます。',
-    cliIntroMore: '執筆ボタンを使うと、どの CLI を使うか一度だけ確認します。CLI は画面に表示せず、ツールなしで実行します。スタジオはインストールを代行しません。',
+    cliIntroMore: '執筆ボタンは、ここで選択した CLI にリクエストを 1 件送信します。CLI は画面に表示せず、ツールなしで実行します。スタジオはインストールを代行しません。',
     cliNone: 'エージェントCLIが見つかりません。1つインストールして、このパネルを開き直してください。',
     cliSignin: '初回利用の前に',
     cliModel: 'モデル（空欄で設定済みのモデルを使用）',

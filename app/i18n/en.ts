@@ -1690,7 +1690,7 @@ export const en = {
     assistantAgent: 'Agent (MCP)',
     assistantCli: 'Agent (CLI)',
     cliIntro: 'Your own agent CLIs — Claude Code, Codex, opencode, agy, Muse Code — write instead of the local model. Runs are billed to your own account with that CLI.',
-    cliIntroMore: 'The write buttons ask once which CLI to use. It runs headless and without tools. The studio does not install anything for you.',
+    cliIntroMore: 'The write buttons send a single request to the CLI selected here. It runs headless and without tools. The studio does not install anything for you.',
     cliNone: 'No agent CLI detected. Install one, then reopen this panel.',
     cliSignin: 'Before first use',
     cliModel: 'Model (empty runs its configured model)',

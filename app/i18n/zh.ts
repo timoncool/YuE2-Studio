@@ -1696,7 +1696,7 @@ export const zh = {
     assistantAgent: '智能体 (MCP)',
     assistantCli: '智能体 (CLI)',
     cliIntro: '用您自己的 CLI 智能体代替本地模型写作：Claude Code、Codex、opencode、agy、Muse Code。运行费用计入您在该 CLI 的账户。',
-    cliIntroMore: '写作按钮只会询问一次要用哪个 CLI；运行时不显示窗口，也不调用工具。工作室不会为您安装任何东西。',
+    cliIntroMore: '写作按钮向此处选定的 CLI 发送一次请求；运行时不显示窗口，也不调用工具。工作室不会为您安装任何东西。',
     cliNone: '未检测到智能体 CLI。请安装一个，然后重新打开此面板。',
     cliSignin: '首次使用前',
     cliModel: '模型（留空则使用其配置的模型）',
