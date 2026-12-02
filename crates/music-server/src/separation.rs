@@ -138,11 +138,15 @@ pub fn roformer_cuda_libraries(build: RoformerBuild) -> &'static [&'static str] 
 /// Owns the separation model's directory and the runs that use it.
 pub struct Separator {
     downloader: Downloader,
+    pub(super) install: super::ToolInstaller<Engine>,
 }
 
 impl Separator {
     pub fn new(data_root: &Path) -> Self {
-        Self { downloader: Downloader::new(data_root.join("separation")) }
+        Self {
+            downloader: Downloader::new(data_root.join("separation")),
+            install: super::ToolInstaller::new("separation", "engine"),
+        }
     }
 
     pub fn downloader(&self) -> &Downloader {

@@ -224,11 +224,16 @@ fn retimed_track(body: &[u8], factor: f64, tempo: Option<u32>) -> anyhow::Result
 pub struct Transcriber {
     downloader: Downloader,
     acpp: Arc<crate::acpp::Acpp>,
+    pub(super) install: super::ToolInstaller<&'static str>,
 }
 
 impl Transcriber {
     pub fn new(data_root: &Path, acpp: Arc<crate::acpp::Acpp>) -> Self {
-        Self { downloader: Downloader::new(data_root.join("midi")), acpp }
+        Self {
+            downloader: Downloader::new(data_root.join("midi")),
+            acpp,
+            install: super::ToolInstaller::new("midi", "model_id"),
+        }
     }
 
     pub fn downloader(&self) -> &Downloader {

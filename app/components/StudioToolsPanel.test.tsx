@@ -11,6 +11,7 @@ import { toolResultStrings } from '../i18n/toolResult';
 import { en } from '../i18n/en';
 import { restoreToolStrings } from '../i18n/restoreTool';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
+import { formatSize } from '../services/fileSize';
 import { libraryChanged, queryClient } from '../services/studioQueries';
 import type { NativeLibrarySong } from '../types';
 import { StudioToolsPanel } from './StudioToolsPanel';
@@ -18,6 +19,121 @@ import { toolDevicesFixture } from './toolDevicesFixture';
 
 vi.mock('./NewsPage', () => ({ NewsPage: () => null }));
 vi.mock('./CreatePanel', () => ({ CreatePanel: () => null }));
+
+it('keeps the initiating separator in the header across the audio.cpp handoff and a selection change', async () => {
+  const page = toolsPageStrings.en;
+  const weights = { asset_id: 'htdemucs-6s', scope: 'separation', engine: 'htdemucs', downloaded_bytes: 250,
+    total_bytes: 1000, done: false, error: null };
+  const runtime = { ...weights, asset_id: 'set', downloaded_bytes: 1000, total_bytes: 4000 };
+  let download: (Omit<typeof weights, 'error' | 'engine'> & { error: string | null; engine?: string }) | null = null;
+  let engine = 'htdemucs';
+  let weightsInstalled = false;
+  const song: NativeLibrarySong = { id: 'stems-test', title: 'Test track', audio_path: 'test.wav', caption: '', lyrics: '',
+    engine_id: 'imported-audio', created_at: '2026-01-01', updated_at: '2026-01-01' };
+  const separating = { song_id: song.id, progress: 0.38, started_ms: 1000, elapsed_ms: 2000, done: false, error: null, stems: [] };
+  let run: typeof separating | null = null;
+  const pendingStatus: { pause: boolean; release?: () => void } = { pause: false };
+  const separatorStatus = () => ({
+    model: engine === 'htdemucs'
+      ? { id: 'htdemucs-6s', label: 'HT-Demucs 6 stems', bytes: 1000, note: '', installed: weightsInstalled }
+      : { id: 'roformer', label: 'Mel-Band RoFormer voc_fv6 (Q8_0)', bytes: 2000, note: '', installed: Boolean(run) },
+    runtime_installed: Boolean(run), card: null, card_runtime_installed: false, card_missing_bytes: 0,
+    missing_bytes: engine === 'htdemucs' ? 4000 + (weightsInstalled ? 0 : 1000) : 5000,
+    ready: Boolean(run), engines: { htdemucs: { ready: false }, roformer: { ready: Boolean(run) } }, engine,
+    stems: engine === 'htdemucs' ? ['vocals', 'bass', 'drums', 'other', 'guitar', 'piano'] : ['vocals', 'instrumental'],
+    download, settings: { engine, stems: ['vocals'], runtime: 'cpu' }, run,
+  });
+  const cancel = vi.fn(() => {
+    download = { ...runtime, done: true, error: 'cancelled' };
+    return Response.json({ cancelled: true });
+  });
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([song]);
+    if (url === `/v1/library/songs/${song.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/separation/status') {
+      const response = Response.json(separatorStatus());
+      if (!pendingStatus.pause) return response;
+      pendingStatus.pause = false;
+      return new Promise<Response>(resolve => { pendingStatus.release = () => resolve(response); });
+    }
+    if (url === '/v1/separation/install' && init?.method === 'POST') {
+      download = weights;
+      return Response.json({ started: true });
+    }
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') {
+      engine = JSON.parse(String(init.body)).engine;
+      return Response.json(separatorStatus().settings);
+    }
+    if (url === '/v1/separation/runtime/cancel' && init?.method === 'POST') return cancel();
+    return new Response(null, { status: 404 });
+  });
+
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const button = (label: string) => [...host.querySelectorAll('button')].find(item => item.textContent?.trim() === label);
+  const header = () => [...host.querySelectorAll('section > header')].find(item => item.querySelector('h2')?.textContent === en.stemsTitle);
+  const expectProgress = (progress: typeof weights) => {
+    expect(header()?.textContent).toContain(page.downloading('HT-Demucs 6 stems', formatSize(progress.downloaded_bytes, 'en'), formatSize(progress.total_bytes, 'en')));
+  };
+  const { engine: _, ...directWeights } = weights;
+  try {
+    localStorage.setItem('language', 'en');
+    await act(async () => root.render(<QueryClientProvider client={queryClient}><I18nProvider>
+      <StudioToolsPanel initialTool="stems" initialSongId={song.id} />
+    </I18nProvider></QueryClientProvider>));
+    download = directWeights;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expectProgress(weights);
+    download = null;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    await act(async () => button(page.download('HT-Demucs 6 stems', formatSize(5000, 'en')))!.click());
+    expectProgress(weights);
+
+    weightsInstalled = true;
+    download = runtime;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expectProgress(runtime);
+    expect(header()?.textContent).not.toContain(page.unavailable);
+
+    const roformer = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(item => item.textContent?.startsWith(page.sepVocal));
+    await act(async () => roformer!.click());
+    expect(roformer?.getAttribute('aria-checked')).toBe('true');
+    expectProgress(runtime);
+    expect(header()?.textContent).not.toContain('RoFormer');
+
+    pendingStatus.pause = true;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(pendingStatus.release).toBeDefined();
+    await act(async () => button(en.cancelDownload)!.click());
+    expect(cancel).toHaveBeenCalledOnce();
+    await act(async () => pendingStatus.release!());
+    expect(header()?.textContent).toContain(page.needsDownload(formatSize(5000, 'en')));
+    expect(button(en.cancelDownload)).toBeUndefined();
+
+    run = separating;
+    download = runtime;
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expectProgress(runtime);
+    expect(button(en.cancelDownload)).toBeDefined();
+    const runProgress = host.querySelector(`[role="progressbar"][aria-label="${en.stemsRunning}"]`);
+    expect(runProgress?.getAttribute('aria-valuenow')).toBe('38');
+  } finally {
+    await act(async () => {
+      pendingStatus.release?.();
+      root.unmount();
+    });
+    host.remove();
+    queryClient.clear();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
 
 it('restores each Recognise entry’s last picked track and transcript with Back and Forward', async () => {
   const tracks = ['First recording', 'Second recording'].map((title, index): NativeLibrarySong => ({

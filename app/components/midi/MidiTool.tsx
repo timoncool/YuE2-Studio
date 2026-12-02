@@ -63,7 +63,7 @@ interface MidiStatus {
   tool_installed: boolean;
   sizes: MidiSize[];
   default_size: MidiSize['id'];
-  download: { model_id?: MidiSize['id']; downloaded_bytes: number; total_bytes: number; done: boolean; error: string | null; manual_archive?: RuntimeArchive | null } | null;
+  download: { asset_id: string; model_id?: MidiSize['id']; downloaded_bytes: number; total_bytes: number; done: boolean; waiting_for_runtime?: boolean; error: string | null; manual_archive?: RuntimeArchive | null } | null;
   run: MidiRun | null;
   license: string;
 }
@@ -81,6 +81,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [confirmDelete, setConfirmDelete] = useState(false);
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<MidiStatus | null>(null);
+  const statusRevision = useRef(0);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
   const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
   const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
@@ -155,20 +156,23 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   // the state, and while a run of this track is at work, the notes it has heard
   useEffect(() => {
     let alive = true;
-    let wasRunning = false;
+    let lastCompletedRun: number | undefined;
     const stop = poll(async () => {
+      const revision = statusRevision.current;
       try {
         const next = await readStatus<MidiStatus>('/v1/midi');
-        if (!alive) return;
+        if (!alive || revision !== statusRevision.current) return;
         setStatus(next);
         const mine = next.run?.song_id === songId ? next.run : null;
+        if (mine?.done && mine.started_ms !== lastCompletedRun) {
+          lastCompletedRun = mine.started_ms;
+          void loadSongMidi();
+        }
         if (mine && !mine.done && mine.stage === 'transcribing') {
           const body = await readStatus<{ notes: HeardNote[] }>('/v1/midi/notes');
           if (alive) setLiveNotes(body.notes);
         }
         if (alive) setStatusError(null);
-        if (wasRunning && mine?.done) void loadSongMidi();
-        wasRunning = Boolean(mine && !mine.done);
       } catch (problem) {
         if (alive) setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
       }
@@ -188,6 +192,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
         const problem = await response.json().catch(() => null);
         throw new Error(problem?.error || `HTTP ${response.status}`);
       }
+      statusRevision.current += 1;
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -239,9 +244,10 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   };
 
   const download = status?.download && !status.download.done ? status.download : null;
-  const downloadingSize = status?.sizes.find(entry => entry.id === download?.model_id)?.id;
-  const percent = run?.stage === 'downloading' && download
-    ? Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)
+  const downloadingSize = download?.model_id;
+  const downloadPercent = download && download.total_bytes > 0 ? Math.round(download.downloaded_bytes / download.total_bytes * 100) : null;
+  const percent = run?.stage === 'downloading' && (!downloadingSize || downloadingSize === run.size)
+    ? downloadPercent
     : run && run.chunks_total > 0
       ? Math.round(run.progress * 100)
       : null;
@@ -256,29 +262,29 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const modelName = sung ? 'ROSVOT' : `MuScriptor (${sizeName.toLowerCase()})`;
   const bytesText = (bytes: number) => formatSize(bytes, language);
   const reason = !songId ? page.chooseTrack : null;
-  const failure = run?.error || error || (needsInstall ? status?.download?.error : null);
+  const installFailure = needsInstall && status?.download?.error && status.download.error !== 'cancelled' &&
+    (!status.download.model_id || status.download.model_id === chosen) ? status.download : null;
+  const failure = run?.error || error || installFailure?.error;
   const installLabel = missingSize ? page.download(modelName, missingSize) : t('download');
-  const progressLabel = download && (downloadingSize
-    ? page.downloading(
-      downloadingSize === 'vocal' ? 'ROSVOT' : `MuScriptor (${tt(`midiSize_${downloadingSize}`).toLowerCase()})`,
-      bytesText(download.downloaded_bytes),
-      bytesText(download.total_bytes),
-    )
+  const downloadingModel = downloadingSize && (downloadingSize === 'vocal' ? 'ROSVOT' : `MuScriptor (${tt(`midiSize_${downloadingSize}`).toLowerCase()})`);
+  const progressLabel = download && (download.waiting_for_runtime
+    ? [downloadingModel, t('midiStage_waiting_for_runtime')].filter(Boolean).join(' · ')
+    : downloadingModel
+    ? page.downloading(downloadingModel, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))
     : `${musicSourceStrings[language].transferStages.downloading} · ${bytesText(download.downloaded_bytes)} / ${bytesText(download.total_bytes)}`);
 
-  const action = needsInstall && !running ? (download && progressLabel ? (
+  const action = !running && download && progressLabel && (downloadingSize || needsInstall) ? (
     <div className="flex items-end gap-2">
       <div className="min-w-0 flex-1">
-        <WorkProgress label={progressLabel}
-          percent={Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)} />
+        <WorkProgress label={progressLabel} percent={downloadPercent} />
       </div>
       <SecondaryButton disabled={busy} onClick={() => void post('/v1/midi/cancel', {})}>{t('cancelDownload')}</SecondaryButton>
     </div>
-  ) : (
+  ) : needsInstall && !running ? (
     <PrimaryButton disabled={busy} onClick={() => void post('/v1/midi/install', { size: chosen })}>
       <Download size={14} />{installLabel}
     </PrimaryButton>
-  )) : (
+  ) : (
     <>
       <div className="flex flex-wrap gap-2">
         <PrimaryButton onClick={transcribe} disabled={!runtimeAvailable || Boolean(reason) || running || busy || batchActive}>
@@ -295,10 +301,10 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   return (
     <div ref={cardRef}>
       <ToolCard icon={<Piano size={17} />} title={t('midiTitle')}
-        state={status && (!runtimeAvailable ? <ToolState tone="blocked">{page.unavailable}</ToolState>
+        state={status && (progressLabel && (downloadingSize || needsInstall) ? <ToolState tone="busy">{progressLabel}</ToolState>
+          : !runtimeAvailable ? <ToolState tone="blocked">{page.unavailable}</ToolState>
           : chosenSize && (chosenInstalled ? <ToolState tone="ready">{page.ready}</ToolState>
-            : progressLabel && (!downloadingSize || downloadingSize === chosen) ? <ToolState tone="busy">{progressLabel}</ToolState>
-              : <ToolState tone="missing">{missingSize ? page.needsDownload(missingSize) : page.needsDownloadShort}</ToolState>))}
+            : <ToolState tone="missing">{missingSize ? page.needsDownload(missingSize) : page.needsDownloadShort}</ToolState>))}
         description={sung ? tt('midiHint_vocal') : t('midiHint')}
         action={action}
         result={<>
@@ -348,7 +354,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           {removeError && <FailureNote compact failure={removeError} onClose={() => setRemoveError(null)} />}
           {midiReadError && <FailureNote compact failure={midiReadError}
             action={{ label: errorNoteStrings[language].retry, run: () => void loadSongMidi() }} />}
-          {needsInstall && status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={installLabel} />}
+          {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} retryLabel={installLabel} />}
         </>}
         footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>
           : <>{page.model}: MuScriptor (Kyutai, Mirelo) · {page.license} CC BY-NC 4.0 — <span className="text-zinc-700 dark:text-zinc-200">{page.nonCommercial}</span></>}>
@@ -356,7 +362,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           models={status ? status.sizes.map(entry => {
             const present = status.tool_installed && entry.installed;
             const missing = present ? 0 : entry.missing_bytes;
-            const installed = present ? true : !runtimeAvailable || download ? undefined : false;
+            const installed = entry.id === downloadingSize || !runtimeAvailable ? undefined : present;
             return {
               id: entry.id,
               name: tt(`midiSize_${entry.id}`),

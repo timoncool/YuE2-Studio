@@ -131,7 +131,7 @@ mod agent_use;
 
 use song_errors::SongError;
 
-use std::{collections::HashMap, env, fs, net::SocketAddr, path::PathBuf, sync::Arc};
+use std::{collections::HashMap, env, fs, net::SocketAddr, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use anyhow::Context;
 use futures_util::StreamExt;
 
@@ -233,6 +233,7 @@ struct AppState {
     tool_devices: Arc<RwLock<tool_device::ToolDevices>>,
     /// audio.cpp's server: HT-Demucs, MuScriptor and SheetSage2.
     acpp: Arc<acpp::Acpp>,
+    acpp_install_builds: Arc<RuntimeInstallBuilds>,
     /// Draw a cover as soon as a track is finished.
     cover_auto: Arc<RwLock<bool>>,
     /// Write a track's note, style and generation settings into its file.
@@ -1750,6 +1751,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
             &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")),
         )),
         acpp: acpp.clone(),
+        acpp_install_builds: Arc::default(),
         separation_run: Arc::new(RwLock::new(None)),
         separation_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         memory_retries: Arc::new(RwLock::new(HashMap::new())),
@@ -2955,7 +2957,7 @@ async fn separation_assets(State(state): State<AppState>) -> Json<Value> {
             "settings": { "runtime": config.runtime, "engine": config.engine },
             // a platform without a BSRoformer.cpp build has no set to install
             "set": { "bytes": bytes, "installed_bytes": installed_bytes, "ready": set.len() > 1 && installed_bytes == bytes, "files": set.len() },
-            "active_download": downloader.active_for("separation").await,
+            "active_download": state.separator.install.progress(&state, downloader).await,
             "waiting_for_server": crate::chunked::waiting_for_server(),
         }));
     }
@@ -2986,10 +2988,7 @@ async fn separation_assets(State(state): State<AppState>) -> Json<Value> {
             "files": server.len() + 1,
         },
         "error": build.err().map(|error| error.to_string()),
-        "active_download": separation_download_progress(
-            state.separator.downloader().active_for("separation").await,
-            acpp_download(&state, "separation").await,
-        ),
+        "active_download": state.separator.install.progress(&state, state.separator.downloader()).await,
         // Not an error and not a stall: the file server is asking us to wait.
         "waiting_for_server": crate::chunked::waiting_for_server(),
     }))
@@ -3026,6 +3025,243 @@ fn separation_download_progress(
     if model.as_ref().is_some_and(|active| active.error.is_some()) { return model; }
     if runtime.as_ref().is_some_and(|active| active.error.is_some()) { return runtime; }
     runtime.or(model)
+}
+
+struct ToolInstaller<T> {
+    scope: &'static str,
+    target_key: &'static str,
+    download_scope: String,
+    state: tokio::sync::Mutex<ToolInstallState<T>>,
+    finished: tokio::sync::Notify,
+}
+
+struct ToolInstallState<T> {
+    attempt: Option<ToolInstall<T>>,
+    latest: ToolDownloadSource,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum ToolDownloadSource {
+    Tracked,
+    Weights,
+    RuntimeAsset,
+    Runtime,
+}
+
+type UntrackedToolDownloads = [(ToolDownloadSource, Option<ToolDownloadProgress>); 3];
+
+struct ToolDownloadProgress {
+    transfer: downloads::DownloadProgress,
+    waiting_for_runtime: bool,
+}
+
+impl From<downloads::DownloadProgress> for ToolDownloadProgress {
+    fn from(transfer: downloads::DownloadProgress) -> Self {
+        Self { transfer, waiting_for_runtime: false }
+    }
+}
+
+impl<T: Serialize> ToolInstallState<T> {
+    fn source(&self, untracked: &UntrackedToolDownloads) -> ToolDownloadSource {
+        if self.attempt.as_ref().is_some_and(|attempt| !attempt.finished()) {
+            return ToolDownloadSource::Tracked;
+        }
+        untracked.iter()
+            .filter(|(_, progress)| progress.as_ref().is_some_and(|progress| !progress.transfer.done))
+            .max_by_key(|(source, _)| *source == self.latest)
+            .map_or(self.latest, |(source, _)| *source)
+    }
+}
+
+const SEPARATION_RUNTIME_ASSET_SCOPE: &str = "separation-runtime-asset";
+
+struct ToolInstall<T> {
+    target: T,
+    stop: Arc<AtomicBool>,
+    phase: ToolInstallPhase,
+}
+
+enum ToolInstallPhase {
+    Weights(downloads::DownloadProgress),
+    Runtime,
+    Finished(downloads::DownloadProgress),
+}
+
+impl<T: Serialize> ToolInstall<T> {
+    fn finished(&self) -> bool {
+        matches!(self.phase, ToolInstallPhase::Finished(_))
+    }
+
+    fn complete(&mut self, mut progress: downloads::DownloadProgress, outcome: &anyhow::Result<()>) {
+        progress.done = true;
+        if self.stop.load(Ordering::Relaxed) {
+            progress.error = Some("cancelled".into());
+            progress.manual_archive = None;
+        } else {
+            progress.error = outcome.as_ref().err().map(|error| format!("{error:#}"));
+        }
+        self.phase = ToolInstallPhase::Finished(progress);
+    }
+
+    fn report(&self, mut progress: downloads::DownloadProgress, scope: &str, target_key: &str) -> Value {
+        progress.scope = Some(scope.into());
+        progress.done = self.finished();
+        if !progress.done {
+            progress.error = None;
+            progress.manual_archive = None;
+        }
+        let mut value = serde_json::json!(progress);
+        value[target_key] = serde_json::json!(self.target);
+        value
+    }
+}
+
+impl<T: Serialize> ToolInstaller<T> {
+    fn new(scope: &'static str, target_key: &'static str) -> Self {
+        // Bare scopes are also used by asset-by-asset installs and release updates.
+        Self {
+            scope, target_key, download_scope: format!("{scope}-install"),
+            state: tokio::sync::Mutex::new(ToolInstallState { attempt: None, latest: ToolDownloadSource::Tracked }),
+            finished: tokio::sync::Notify::new(),
+        }
+    }
+
+    async fn begin(&self, target: T, weights: &downloads::Downloader, assets: &[&downloads::Asset]) -> anyhow::Result<Arc<AtomicBool>> {
+        let mut current = self.lock_idle(None).await?;
+        Ok(self.start(&mut current, target, weights, assets).await)
+    }
+
+    async fn lock_idle(&self, cancellation: Option<&(AtomicBool, tokio::sync::Notify)>) -> anyhow::Result<tokio::sync::MutexGuard<'_, ToolInstallState<T>>> {
+        loop {
+            let finished = self.finished.notified();
+            let cancelled = cancellation.map(|(_, signal)| signal.notified());
+            let current = self.state.lock().await;
+            anyhow::ensure!(!cancellation.is_some_and(|(stop, _)| stop.load(Ordering::Relaxed)), "cancelled");
+            if current.attempt.as_ref().is_none_or(ToolInstall::finished) {
+                return Ok(current);
+            }
+            drop(current);
+            let Some(cancelled) = cancelled else { anyhow::bail!("another {} download is already running", self.scope) };
+            tokio::select! { _ = finished => {}, _ = cancelled => anyhow::bail!("cancelled") }
+        }
+    }
+
+    async fn start(&self, current: &mut ToolInstallState<T>, target: T, weights: &downloads::Downloader, assets: &[&downloads::Asset]) -> Arc<AtomicBool> {
+        weights.clear_finished(&self.download_scope).await;
+        let (asset_id, total_bytes) = if let [asset] = assets { (asset.id, asset.bytes) }
+            else { (downloads::SET, assets.iter().map(|asset| asset.bytes).sum()) };
+        let stop = Arc::new(AtomicBool::new(false));
+        current.attempt = Some(ToolInstall { target, stop: stop.clone(), phase: ToolInstallPhase::Weights(self.pending(asset_id, total_bytes)) });
+        current.latest = ToolDownloadSource::Tracked;
+        stop
+    }
+
+    async fn start_untracked(&self, source: ToolDownloadSource, downloader: &downloads::Downloader) {
+        let mut current = self.state.lock().await;
+        downloader.clear_finished(self.scope).await;
+        current.latest = source;
+    }
+
+    async fn install_asset(&self, source: ToolDownloadSource, downloader: &downloads::Downloader, asset: &'static downloads::Asset) -> anyhow::Result<()> {
+        let mut current = self.state.lock().await;
+        let scope = if source == ToolDownloadSource::RuntimeAsset { SEPARATION_RUNTIME_ASSET_SCOPE } else { self.scope };
+        downloader.install(scope, asset).await?;
+        current.latest = source;
+        Ok(())
+    }
+
+    fn pending(&self, asset_id: &str, total_bytes: u64) -> downloads::DownloadProgress {
+        downloads::DownloadProgress {
+            asset_id: asset_id.into(), scope: Some(self.scope.into()), downloaded_bytes: 0,
+            total_bytes, done: false, error: None, manual_archive: None,
+        }
+    }
+
+    async fn weights(&self, downloader: &downloads::Downloader, assets: &[&'static downloads::Asset], stop: &AtomicBool) -> anyhow::Result<()> {
+        anyhow::ensure!(!stop.load(Ordering::Relaxed), "cancelled");
+        downloader.install_all_for_attempt(&self.download_scope, downloader.reserve_attempt(), assets, Some(&|| stop.load(Ordering::Relaxed))).await
+    }
+
+    async fn runtime(&self, state: &AppState, build: acpp_server::asset::Build, stop: &AtomicBool) -> anyhow::Result<()> {
+        let mut current = self.state.lock().await;
+        anyhow::ensure!(!stop.load(Ordering::Relaxed), "cancelled");
+        state.engine_runtime.downloader().clear_finished(&self.download_scope).await;
+        current.attempt.as_mut().expect("install has not started").phase = ToolInstallPhase::Runtime;
+        // Register with the shared installer before cancel can observe the new phase.
+        let mut install = std::pin::pin!(install_acpp(state, build, &self.download_scope));
+        let first = futures_util::poll!(&mut install);
+        drop(current);
+        match first {
+            std::task::Poll::Ready(result) => result,
+            std::task::Poll::Pending => install.await,
+        }
+    }
+
+    async fn phase_progress(&self, state: &AppState, weights: &downloads::Downloader, phase: &ToolInstallPhase) -> ToolDownloadProgress {
+        match phase {
+            ToolInstallPhase::Weights(pending) => weights.active_for(&self.download_scope).await.unwrap_or_else(|| pending.clone()).into(),
+            ToolInstallPhase::Runtime => acpp_download_progress(state, &self.download_scope, false).await
+                .unwrap_or_else(|| self.pending("audio.cpp", 0).into()),
+            ToolInstallPhase::Finished(progress) => progress.clone().into(),
+        }
+    }
+
+    async fn finish(&self, state: &AppState, weights: &downloads::Downloader, outcome: &anyhow::Result<()>) {
+        let mut current = self.state.lock().await;
+        let attempt = current.attempt.as_mut().expect("install has not started");
+        let progress = self.phase_progress(state, weights, &attempt.phase).await;
+        attempt.complete(progress.transfer, outcome);
+        self.finished.notify_waiters();
+    }
+
+    async fn untracked(&self, state: &AppState, weights: &downloads::Downloader) -> UntrackedToolDownloads {
+        let runtime_asset = if self.scope == "separation" {
+            state.acpp.downloader().active_for(SEPARATION_RUNTIME_ASSET_SCOPE).await.map(|mut transfer| {
+                transfer.scope = Some(self.scope.into());
+                transfer.into()
+            })
+        } else {
+            None
+        };
+        [
+            (ToolDownloadSource::RuntimeAsset, runtime_asset),
+            (ToolDownloadSource::Runtime, acpp_download_progress(state, self.scope, true).await),
+            (ToolDownloadSource::Weights, weights.active_for(self.scope).await.map(Into::into)),
+        ]
+    }
+
+    async fn progress(&self, state: &AppState, weights: &downloads::Downloader) -> Option<Value> {
+        let current = self.state.lock().await;
+        let untracked = self.untracked(state, weights).await;
+        let source = current.source(&untracked);
+        let (mut value, waiting) = if source == ToolDownloadSource::Tracked {
+            let attempt = current.attempt.as_ref()?;
+            let progress = self.phase_progress(state, weights, &attempt.phase).await;
+            (attempt.report(progress.transfer, self.scope, self.target_key), progress.waiting_for_runtime)
+        } else {
+            let progress = untracked.into_iter().find_map(|(kind, progress)| (kind == source).then_some(progress).flatten())?;
+            (serde_json::json!(progress.transfer), progress.waiting_for_runtime)
+        };
+        if waiting {
+            value["waiting_for_runtime"] = Value::Bool(true);
+        }
+        Some(value)
+    }
+
+    async fn cancel(&self, state: &AppState, weights: &downloads::Downloader) {
+        let current = self.state.lock().await;
+        let untracked = self.untracked(state, weights).await;
+        match current.source(&untracked) {
+            ToolDownloadSource::Tracked => if let Some(attempt) = current.attempt.as_ref().filter(|attempt| !attempt.finished()) {
+                attempt.stop.store(true, Ordering::Relaxed);
+                weights.cancel_for(&self.download_scope).await;
+                cancel_acpp_download(state, &self.download_scope).await;
+            },
+            ToolDownloadSource::Weights => { weights.cancel_for(self.scope).await; }
+            ToolDownloadSource::Runtime => { cancel_acpp_download(state, self.scope).await; }
+            ToolDownloadSource::RuntimeAsset => { state.acpp.downloader().cancel_for(SEPARATION_RUNTIME_ASSET_SCOPE).await; }
+        }
+    }
 }
 
 /// The audio.cpp build HT-Demucs separates on for the separation settings' device: the processor, the card (CUDA, or
@@ -3137,9 +3373,44 @@ async fn install_acpp(state: &AppState, build: acpp_server::asset::Build, scope:
     install_acpp_for_attempt(state, build, scope, request_id).await
 }
 
+#[derive(Default)]
+struct RuntimeInstallBuilds(std::sync::Mutex<Vec<(String, downloads::RequestId, acpp_server::asset::Build)>>);
+
+struct RuntimeInstallBuildGuard<'a> {
+    installs: &'a RuntimeInstallBuilds,
+    request_id: downloads::RequestId,
+}
+
+impl Drop for RuntimeInstallBuildGuard<'_> {
+    fn drop(&mut self) {
+        self.installs.0.lock().unwrap().retain(|(_, id, _)| *id != self.request_id);
+    }
+}
+
+impl RuntimeInstallBuilds {
+    fn register(&self, scope: &str, request_id: downloads::RequestId, build: acpp_server::asset::Build) -> RuntimeInstallBuildGuard<'_> {
+        self.0.lock().unwrap().push((scope.into(), request_id, build));
+        RuntimeInstallBuildGuard { installs: self, request_id }
+    }
+
+    fn matching(&self, scope: &str, owner: &str) -> Option<(downloads::RequestId, downloads::RequestId)> {
+        let installs = self.0.lock().unwrap();
+        let request = |scope: &str| {
+            let mut matching = installs.iter().filter(|(name, _, _)| name == scope);
+            let (_, id, build) = matching.next()?;
+            // The coordinator reports scopes, not request IDs. Do not credit an ambiguous scope.
+            matching.next().is_none().then_some((*id, *build))
+        };
+        let (id, build) = request(scope)?;
+        let (owner_id, owner_build) = request(owner)?;
+        (build == owner_build).then_some((id, owner_id))
+    }
+}
+
 async fn install_acpp_for_attempt(
     state: &AppState, build: acpp_server::asset::Build, scope: &str, request_id: downloads::RequestId,
 ) -> anyhow::Result<()> {
+    let _registered = state.acpp_install_builds.register(scope, request_id, build);
     state.acpp.installs.run(build, scope, |request| async move {
         let cancelled = || request.cancelled();
         state.acpp.downloader().install_all_for_attempt(scope, request_id, &state.acpp.missing(build), Some(&cancelled)).await?;
@@ -3149,21 +3420,33 @@ async fn install_acpp_for_attempt(
         }
         request.check_cancelled()
     }, || async {
-        if scope == "midi" {
+        if matches!(scope, "midi" | "midi-install") {
             set_midi_stage(state, "waiting_for_runtime").await;
         }
     }).await
 }
 
 async fn acpp_download(state: &AppState, scope: &str) -> Option<downloads::DownloadProgress> {
+    acpp_download_progress(state, scope, true).await.map(|progress| progress.transfer)
+}
+
+async fn acpp_download_progress(state: &AppState, scope: &str, include_error: bool) -> Option<ToolDownloadProgress> {
     if let Some(owner) = state.acpp.installs.waiting_on(scope) {
-        let shared = separation_download_progress(
-            state.acpp.downloader().active_for(&owner).await,
-            state.engine_runtime.downloader().active_for(&owner).await,
-        );
-        let (downloaded_bytes, total_bytes) = shared.filter(|progress| !progress.done)
+        let mut shared = None;
+        if let Some(requests) = state.acpp_install_builds.matching(scope, &owner) {
+            let progress = separation_download_progress(
+                state.acpp.downloader().active_for(&owner).await,
+                state.engine_runtime.downloader().active_for(&owner).await,
+            );
+            if state.acpp.installs.waiting_on(scope).as_deref() == Some(owner.as_str())
+                && state.acpp_install_builds.matching(scope, &owner) == Some(requests)
+            {
+                shared = progress.filter(|progress| !progress.done && progress.total_bytes > 0);
+            }
+        }
+        let (downloaded_bytes, total_bytes) = shared.as_ref()
             .map_or((0, 0), |progress| (progress.downloaded_bytes, progress.total_bytes));
-        return Some(downloads::DownloadProgress {
+        let transfer = downloads::DownloadProgress {
             asset_id: "audio.cpp".into(),
             scope: Some(scope.into()),
             downloaded_bytes,
@@ -3171,13 +3454,16 @@ async fn acpp_download(state: &AppState, scope: &str) -> Option<downloads::Downl
             done: false,
             error: None,
             manual_archive: None,
-        });
+        };
+        return Some(ToolDownloadProgress { transfer, waiting_for_runtime: shared.is_none() });
     }
     let progress = separation_download_progress(
         state.acpp.downloader().active_for(scope).await,
         state.engine_runtime.downloader().active_for(scope).await,
     );
-    if let Some(error) = state.acpp.installs.error_for(scope) {
+    if include_error && !progress.as_ref().is_some_and(|item| !item.done)
+        && let Some(error) = state.acpp.installs.error_for(scope)
+    {
         return Some(downloads::DownloadProgress {
             asset_id: "audio.cpp".into(),
             scope: Some(scope.into()),
@@ -3186,9 +3472,9 @@ async fn acpp_download(state: &AppState, scope: &str) -> Option<downloads::Downl
             done: true,
             error: Some(error),
             manual_archive: progress.and_then(|item| item.manual_archive),
-        });
+        }.into());
     }
-    progress
+    progress.map(Into::into)
 }
 
 async fn cancel_acpp_download(state: &AppState, scope: &str) -> bool {
@@ -3225,8 +3511,7 @@ fn htdemucs_installed(state: &AppState, runtime: lyrics_sync::OnnxFlavour) -> bo
 /// Two panels can be downloading at once, and until this existed the only way
 /// to stop one of them was to close the studio.
 async fn cancel_separation_download(State(state): State<AppState>) -> Json<Value> {
-    state.separator.downloader().cancel_for("separation").await;
-    cancel_acpp_download(&state, "separation").await;
+    state.separator.install.cancel(&state, state.separator.downloader()).await;
     Json(serde_json::json!({ "cancelled": true }))
 }
 
@@ -3288,20 +3573,22 @@ async fn install_separation_asset(
         if set.len() < 2 {
             return Err(api_error(StatusCode::BAD_REQUEST, "Mel-Band RoFormer has no build for this platform; HT-Demucs separates here".into()));
         }
-        let separator = state.separator.clone();
+        let stop = state.separator.install.begin(separation::Engine::Roformer, state.separator.downloader(), &set).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
         let libraries = roformer_library_sources(&state);
         tokio::spawn(async move {
-            let downloader = separator.downloader();
-            let request_id = downloader.reserve_attempt();
-            match downloader.install_all_for_attempt("separation", request_id, &set, None).await {
-                Ok(()) if gpu => {
-                    if let Err(error) = separator.link_cuda_libraries(&libraries) {
-                        eprintln!("[ERROR] BSRoformer.cpp has no cuBLAS beside it: {error:#}");
-                        downloader.fail_attempt("separation", request_id, format!("BSRoformer.cpp has no cuBLAS beside it: {error:#}"));
-                    }
+            let separator = &state.separator;
+            let outcome = async {
+                separator.install.weights(separator.downloader(), &set, &stop).await?;
+                anyhow::ensure!(!stop.load(Ordering::Relaxed), "cancelled");
+                if gpu {
+                    separator.link_cuda_libraries(&libraries).context("BSRoformer.cpp has no cuBLAS beside it")?;
                 }
-                Ok(()) => {}
-                Err(error) => eprintln!("[ERROR] Mel-Band RoFormer could not be installed: {error:#}"),
+                Ok(())
+            }.await;
+            separator.install.finish(&state, separator.downloader(), &outcome).await;
+            if let Err(error) = outcome {
+                eprintln!("[ERROR] Mel-Band RoFormer could not be installed: {error:#}");
             }
         });
         return Ok(Json(serde_json::json!({ "started": true })));
@@ -3313,14 +3600,18 @@ async fn install_separation_asset(
     };
     if let Some(wanted) = htdemucs {
         let build = separation_build(wanted).map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-        let background = state.clone();
+        let assets = [separation::model()];
+        let stop = state.separator.install.begin(separation::Engine::Htdemucs, state.separator.downloader(), &assets).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
         tokio::spawn(async move {
-            if let Err(error) = background.separator.downloader().install_all("separation", &[separation::model()]).await {
-                eprintln!("[ERROR] the separator model could not be installed: {error:#}");
-                return;
-            }
-            if let Err(error) = install_acpp(&background, build, "separation").await {
-                eprintln!("[ERROR] audio.cpp's server could not be installed for the separator: {error:#}");
+            let separator = &state.separator;
+            let outcome = async {
+                separator.install.weights(separator.downloader(), &assets, &stop).await?;
+                separator.install.runtime(&state, build, &stop).await
+            }.await;
+            separator.install.finish(&state, separator.downloader(), &outcome).await;
+            if let Err(error) = outcome {
+                eprintln!("[ERROR] HT-Demucs could not be installed: {error:#}");
             }
         });
         return Ok(Json(serde_json::json!({ "started": true })));
@@ -3335,10 +3626,7 @@ async fn install_separation_asset(
     // successful reply, and no amount of error handling in the interface could
     // have shown it.
     if request.asset_id == separation::model().id {
-        state
-            .separator
-            .downloader()
-            .install("separation", separation::model())
+        state.separator.install.install_asset(ToolDownloadSource::Weights, state.separator.downloader(), separation::model())
             .await
             .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     } else if let Some(asset) = [acpp_server::asset::Build::Cuda13, acpp_server::asset::Build::Cuda12, acpp_server::asset::Build::Vulkan, acpp_server::asset::Build::Cpu, acpp_server::asset::Build::Metal]
@@ -3346,7 +3634,8 @@ async fn install_separation_asset(
         .flat_map(acpp::assets)
         .find(|asset| asset.id == request.asset_id)
     {
-        state.acpp.downloader().install("separation", asset).await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+        state.separator.install.install_asset(ToolDownloadSource::RuntimeAsset, state.acpp.downloader(), asset)
+            .await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     } else {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown asset {}", request.asset_id)));
     }
@@ -3432,11 +3721,7 @@ async fn separation_status(State(state): State<AppState>) -> Json<Value> {
         },
         "engine": engine,
         "stems": engine_stems(engine),
-        // Either downloader may be the busy one: the model has its own, audio.cpp's server comes through its own.
-        "download": separation_download_progress(
-            state.separator.downloader().active_for("separation").await,
-            acpp_download(&state, "separation").await,
-        ),
+        "download": state.separator.install.progress(&state, state.separator.downloader()).await,
         "settings": config,
         "run": with_elapsed(serde_json::to_value(state.separation_run.read().await.clone()).unwrap_or(Value::Null)),
     }))
@@ -4315,7 +4600,7 @@ async fn midi_runtime(State(state): State<AppState>) -> Json<Value> {
             "files": server.len(),
         },
         "error": build.err().map(|error| error.to_string()),
-        "active_download": separation_download_progress(state.midi.downloader().active().await, acpp_download(&state, "midi").await),
+        "active_download": state.midi.install.progress(&state, state.midi.downloader()).await,
         "chosen_model": preferred_midi_size(&state),
     }))
 }
@@ -11608,7 +11893,7 @@ async fn midi_status(State(state): State<AppState>) -> Json<Value> {
         "tool_installed": build.as_ref().is_ok_and(|build| state.midi.server_installed(*build)),
         "sizes": sizes,
         "default_size": preferred_midi_size(&state),
-        "download": separation_download_progress(state.midi.downloader().active().await, acpp_download(&state, "midi").await),
+        "download": state.midi.install.progress(&state, state.midi.downloader()).await,
         "run": run,
         "error": build.err().map(|error| error.to_string()),
         "license": "MuScriptor by Kyutai & Mirelo (arXiv:2607.08168): code MIT, weights CC BY-NC 4.0 - non-commercial use. Run by audio.cpp.",
@@ -11635,17 +11920,25 @@ async fn install_midi(State(state): State<AppState>, Json(input): Json<MidiSizeR
     if missing.is_empty() && state.acpp.installed(build) {
         return Ok(Json(serde_json::json!({ "installed": true, "size": size.id })));
     }
-    let background = state.clone();
+    let stop = state.midi.install.begin(size.id, state.midi.downloader(), &missing).await
+        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     tokio::spawn(async move {
-        if let Err(error) = background.midi.downloader().install_all("midi", &missing).await {
-            eprintln!("[ERROR] midi: download failed: {error:#}");
-            return;
-        }
-        if let Err(error) = install_acpp(&background, build, "midi").await {
-            eprintln!("[ERROR] midi: audio.cpp's server: {error:#}");
+        if let Err(error) = install_midi_assets(&state, &missing, build, &stop).await {
+            eprintln!("[ERROR] midi: install failed: {error:#}");
         }
     });
     Ok(Json(serde_json::json!({ "started": true, "size": size.id })))
+}
+
+async fn install_midi_assets(state: &AppState, weights: &[&'static downloads::Asset], build: acpp_server::asset::Build, stop: &AtomicBool) -> anyhow::Result<()> {
+    let installer = &state.midi.install;
+    let downloader = state.midi.downloader();
+    let outcome = async {
+        installer.weights(downloader, weights, stop).await?;
+        installer.runtime(state, build, stop).await
+    }.await;
+    installer.finish(state, downloader, &outcome).await;
+    outcome
 }
 
 async fn remove_midi_model(State(state): State<AppState>, Json(input): Json<MidiSizeRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
@@ -11658,8 +11951,7 @@ async fn remove_midi_model(State(state): State<AppState>, Json(input): Json<Midi
 async fn cancel_midi(State(state): State<AppState>) -> Json<Value> {
     state.midi_stop.0.store(true, std::sync::atomic::Ordering::Relaxed);
     state.midi_stop.1.notify_waiters();
-    state.midi.downloader().cancel();
-    cancel_acpp_download(&state, "midi").await;
+    state.midi.install.cancel(&state, state.midi.downloader()).await;
     Json(serde_json::json!({ "cancelled": true }))
 }
 
@@ -11864,15 +12156,16 @@ async fn midi_tempo(state: &AppState, song_id: Option<&str>, audio: &std::path::
 
 async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id: Option<&str>, audio: &std::path::Path, output: &std::path::Path) -> anyhow::Result<usize> {
     let build = tool_build(&state, "midi").await?;
-    let missing = state.midi.missing(size);
-    if !missing.is_empty() || !state.acpp.installed(build) {
+    if !state.midi.missing(size).is_empty() || !state.acpp.installed(build) {
         // the first use fetches what the tool needs, as the karaoke recogniser does
         set_midi_stage(state, "downloading").await;
-        state.midi.downloader().install_all("midi", &missing).await.context("download MuScriptor")?;
-        if midi_stopped(state) {
-            anyhow::bail!("cancelled");
+        let mut slot = state.midi.install.lock_idle(Some(&state.midi_stop)).await?;
+        let missing = state.midi.missing(size);
+        if !missing.is_empty() || !state.acpp.installed(build) {
+            let stop = state.midi.install.start(&mut slot, size.id, state.midi.downloader(), &missing).await;
+            drop(slot);
+            install_midi_assets(state, &missing, build, &stop).await.context("download the MIDI model and runtime")?;
         }
-        install_acpp(state, build, "midi").await.context("download audio.cpp's server")?;
         if midi_stopped(state) || !state.midi.missing(size).is_empty() || !state.acpp.installed(build) {
             anyhow::bail!("stopped before everything the transcriber needs had arrived");
         }
@@ -12351,6 +12644,7 @@ impl LibraryArchive {
             Self::Component(part, asset) => {
                 let (downloader, scope) = update_downloader(state, part).ok_or_else(|| anyhow::anyhow!("missing installer for {}", asset.id))?;
                 if downloader.is_installed(asset) { return Ok(false); }
+                note_tool_weights_update(state, scope, downloader).await;
                 downloader.install_local_archive(scope, asset, source).await?;
             }
         }
@@ -12971,6 +13265,14 @@ fn update_downloader(state: &AppState, part: update_screen::Part) -> Option<(&do
     }
 }
 
+async fn note_tool_weights_update(state: &AppState, scope: &str, downloader: &downloads::Downloader) {
+    match scope {
+        "separation" => state.separator.install.start_untracked(ToolDownloadSource::Weights, downloader).await,
+        "midi" => state.midi.install.start_untracked(ToolDownloadSource::Weights, downloader).await,
+        _ => {}
+    }
+}
+
 /// The data folder, where the update screen notes the release it has shown and the leftovers lie.
 fn update_data_root(state: &AppState) -> &std::path::Path {
     state.settings_path.parent().expect("the settings file lies in the data folder")
@@ -13219,11 +13521,18 @@ async fn run_update(state: &AppState, rows: &[update_screen::Row], hint: &mut Op
                 state.acpp.downloader().install_with_hint("audiocpp", &assets, hint).await?;
                 // the CUDA 13 build runs on the engine's cuBLAS 13, which the engine's downloader keeps
                 for (build, scope) in update_acpp_builds(state, &retired::leftovers(&data_root), separation, midi, &karaoke) {
+                    let downloader = state.engine_runtime.downloader();
+                    match scope {
+                        "separation" => state.separator.install.start_untracked(ToolDownloadSource::Runtime, downloader).await,
+                        "midi" => state.midi.install.start_untracked(ToolDownloadSource::Runtime, downloader).await,
+                        _ => {}
+                    }
                     install_acpp(state, build, scope).await?;
                 }
             }
             (_, Some((downloader, scope))) => {
                 let assets: Vec<&'static downloads::Asset> = update_catalogue(part).into_iter().filter(|asset| ids.contains(&asset.id)).collect();
+                note_tool_weights_update(state, scope, downloader).await;
                 downloader.install_with_hint(scope, &assets, hint).await?;
             }
             (_, None) => state.assistant_runtime.install_all(&ids.iter().map(|id| id.to_string()).collect::<Vec<_>>()).await?,
@@ -17088,6 +17397,160 @@ mod tests {
         assert!(separation_download_progress(None, None).is_none());
         let runtime = separation_download_progress(None, Some(separation_test_download("onnxruntime", true, None))).unwrap();
         assert_eq!(runtime.asset_id, "onnxruntime");
+    }
+
+    #[tokio::test]
+    async fn separation_install_target_survives_runtime_handoff_and_cancel() {
+        use separation::Engine::{Htdemucs, Roformer};
+
+        let root = tempfile::tempdir().unwrap();
+        let separator = separation::Separator::new(root.path());
+        let installer = &separator.install;
+        let weights = separator.downloader();
+        let assets = [separation::model()];
+        let stop = installer.begin(Htdemucs, weights, &assets).await.unwrap();
+        assert!(installer.begin(Roformer, weights, &assets).await.is_err());
+        {
+            let mut slot = installer.state.lock().await;
+            let attempt = slot.attempt.as_mut().unwrap();
+            let ToolInstallPhase::Weights(queued) = &attempt.phase else { panic!("weights not queued") };
+            let report = attempt.report(queued.clone(), installer.scope, installer.target_key);
+            assert_eq!(report["engine"], "htdemucs");
+            assert_eq!(report["asset_id"], "htdemucs-6s");
+            attempt.phase = ToolInstallPhase::Runtime;
+            let runtime = separation_test_download("audio.cpp", true, None);
+            let report = attempt.report(runtime.clone(), installer.scope, installer.target_key);
+            assert_eq!(report["engine"], "htdemucs");
+            assert_eq!(report["asset_id"], "audio.cpp");
+            assert_eq!(report["done"], false);
+            stop.store(true, Ordering::Relaxed);
+            attempt.complete(runtime, &Ok(()));
+            let ToolInstallPhase::Finished(done) = &attempt.phase else { panic!("cancel did not finish") };
+            let report = attempt.report(done.clone(), installer.scope, installer.target_key);
+            assert_eq!(report["engine"], "htdemucs");
+            assert_eq!(report["done"], true);
+            assert_eq!(report["error"], "cancelled");
+        }
+        installer.begin(Roformer, weights, &[separation::roformer_model()]).await.unwrap();
+        assert_eq!(installer.state.lock().await.attempt.as_ref().unwrap().target, Roformer);
+    }
+
+    #[tokio::test]
+    async fn midi_install_restart_clears_old_progress_without_claiming_other_runtime_work() {
+        let root = tempfile::tempdir().unwrap();
+        let installer = ToolInstaller::new("midi", "model_id");
+        let weights = downloads::Downloader::new(root.path().to_path_buf());
+        let runtime = separation_test_download("audio.cpp", false, None);
+        installer.begin("small", &weights, &[]).await.unwrap();
+        {
+            let mut slot = installer.state.lock().await;
+            let attempt = slot.attempt.as_mut().unwrap();
+            attempt.phase = ToolInstallPhase::Runtime;
+            let report = attempt.report(runtime.clone(), installer.scope, installer.target_key);
+            assert_eq!(report["scope"], "midi");
+            assert_eq!(report["model_id"], "small");
+            attempt.complete(runtime, &Err(anyhow::anyhow!("disk full")));
+        }
+        weights.fail_attempt(&installer.download_scope, weights.reserve_attempt(), "earlier weight failure".into());
+        weights.fail_attempt("midi", weights.reserve_attempt(), "untracked update failure".into());
+        installer.begin("large", &weights, &[]).await.unwrap();
+        assert!(weights.active_for(&installer.download_scope).await.is_none());
+        assert_eq!(weights.active_for("midi").await.unwrap().error.as_deref(), Some("untracked update failure"));
+        let slot = installer.state.lock().await;
+        let attempt = slot.attempt.as_ref().unwrap();
+        let ToolInstallPhase::Weights(queued) = &attempt.phase else { panic!("retry did not start with weights") };
+        let report = attempt.report(queued.clone(), installer.scope, installer.target_key);
+        assert_eq!(report["model_id"], "large");
+        assert_eq!(report["done"], false);
+        assert!(report["error"].is_null());
+    }
+
+    #[tokio::test]
+    async fn midi_transcription_waits_for_install_slot_and_can_be_cancelled() {
+        let root = tempfile::tempdir().unwrap();
+        let installer = ToolInstaller::new("midi", "model_id");
+        let weights = downloads::Downloader::new(root.path().to_path_buf());
+        installer.begin("small", &weights, &[]).await.unwrap();
+        let cancellation = (AtomicBool::new(false), tokio::sync::Notify::new());
+        let mut waiting = std::pin::pin!(installer.lock_idle(Some(&cancellation)));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        cancellation.0.store(true, Ordering::Relaxed);
+        cancellation.1.notify_waiters();
+        assert_eq!(waiting.await.err().unwrap().to_string(), "cancelled");
+
+        cancellation.0.store(false, Ordering::Relaxed);
+        let mut waiting = std::pin::pin!(installer.lock_idle(Some(&cancellation)));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        installer.state.lock().await.attempt.as_mut().unwrap().complete(installer.pending("set", 0), &Ok(()));
+        installer.finished.notify_waiters();
+        let mut slot = waiting.await.unwrap();
+        installer.start(&mut slot, "large", &weights, &[]).await;
+        assert_eq!(slot.attempt.as_ref().unwrap().target, "large");
+    }
+
+    #[tokio::test]
+    async fn separation_newer_untracked_download_supersedes_a_tracked_terminal_result() {
+        let root = tempfile::tempdir().unwrap();
+        let weights = downloads::Downloader::new(root.path().to_path_buf());
+        let installer = ToolInstaller::new("separation", "engine");
+        installer.begin(separation::Engine::Htdemucs, &weights, &[]).await.unwrap();
+        installer.start_untracked(ToolDownloadSource::Weights, &weights).await;
+        let mut untracked = [
+            (ToolDownloadSource::Weights, None), (ToolDownloadSource::RuntimeAsset, None), (ToolDownloadSource::Runtime, None),
+        ];
+        {
+            let mut slot = installer.state.lock().await;
+            assert!(slot.source(&untracked) == ToolDownloadSource::Tracked);
+            slot.attempt.as_mut().unwrap().complete(installer.pending("audio.cpp", 0), &Err(anyhow::anyhow!("old failure")));
+        }
+        weights.fail_attempt("separation", weights.reserve_attempt(), "new failure".into());
+        assert_eq!(weights.active_for("separation").await.unwrap().error.as_deref(), Some("new failure"));
+        untracked[0].1 = weights.active_for("separation").await.map(Into::into);
+        assert!(installer.state.lock().await.source(&untracked) == ToolDownloadSource::Weights);
+
+        installer.start_untracked(ToolDownloadSource::Weights, &weights).await;
+        weights.install_all_for_attempt("separation", weights.reserve_attempt(), &[], None).await.unwrap();
+        let retry = weights.active_for("separation").await.unwrap();
+        assert!(retry.done && retry.error.is_none());
+        untracked[0].1 = Some(retry.into());
+        assert!(installer.state.lock().await.source(&untracked) == ToolDownloadSource::Weights);
+    }
+
+    #[test]
+    fn separation_live_weights_take_over_when_the_newer_runtime_asset_finishes() {
+        use ToolDownloadSource::{Runtime, RuntimeAsset, Weights};
+        let slot = ToolInstallState::<separation::Engine> { attempt: None, latest: RuntimeAsset };
+        let mut untracked = [
+            (RuntimeAsset, Some(separation_test_download("runtime-asset", false, None).into())),
+            (Runtime, None),
+            (Weights, Some(separation_test_download("htdemucs-6s", false, None).into())),
+        ];
+        assert!(slot.source(&untracked) == RuntimeAsset);
+        untracked[0].1.as_mut().unwrap().transfer.done = true;
+        assert!(slot.source(&untracked) == Weights);
+        untracked[2].1.as_mut().unwrap().transfer.done = true;
+        assert!(slot.source(&untracked) == RuntimeAsset);
+    }
+
+    #[test]
+    fn midi_runtime_only_credits_an_unambiguous_matching_build() {
+        use acpp_server::asset::Build::{Cpu, Cuda13};
+        let root = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(root.path().to_path_buf());
+        let builds = RuntimeInstallBuilds::default();
+        let midi_id = downloader.reserve_attempt();
+        let _midi = builds.register("midi-install", midi_id, Cpu);
+        let cuda_owner = builds.register("separation-install", downloader.reserve_attempt(), Cuda13);
+        assert!(builds.matching("midi-install", "separation-install").is_none());
+        drop(cuda_owner);
+        let cpu_id = downloader.reserve_attempt();
+        let cpu_owner = builds.register("separation-install", cpu_id, Cpu);
+        assert!(builds.matching("midi-install", "separation-install") == Some((midi_id, cpu_id)));
+        let second = builds.register("separation-install", downloader.reserve_attempt(), Cuda13);
+        assert!(builds.matching("midi-install", "separation-install").is_none());
+        drop(second);
+        drop(cpu_owner);
+        assert!(builds.matching("midi-install", "separation-install").is_none());
     }
 
     #[test]
