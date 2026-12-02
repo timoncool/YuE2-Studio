@@ -11,7 +11,7 @@ import { voicesPageStrings } from '../i18n/voicesPage';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
-import { hasSungLines, karaokeReason, recogniseLyrics } from '../services/karaoke';
+import { hasSungLines, karaokeReason, recogniseLyricsFrom } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
 import { enginePauseStrings } from '../i18n/enginePause';
 import { toolResultStrings } from '../i18n/toolResult';
@@ -2368,11 +2368,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [hearingLyrics, setHearingLyrics] = useState(false);
   const [confirmHearLyrics, setConfirmHearLyrics] = useState(false);
   const recognitionRun = useRef<symbol | null>(null);
+  // the words taken from the source's full mix say so beside the button until another source is chosen
+  const [heardFromMix, setHeardFromMix] = useState(false);
   React.useLayoutEffect(() => {
     setHearingLyrics(false);
     setConfirmHearLyrics(false);
     return () => { recognitionRun.current = null; };
   }, [coverSongId, coverFile, lyrics, mode, musicEngine]);
+  React.useLayoutEffect(() => { setHeardFromMix(false); }, [coverSongId, coverFile, mode, musicEngine]);
   /** The karaoke recogniser hears what the cover's source sings; the lyrics take it, to be edited. */
   const hearLyrics = async () => {
     if ((!coverSongId && !coverFile) || recognitionRun.current) return;
@@ -2381,8 +2384,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setHearingLyrics(true);
     setError(null);
     try {
-      const words = await recogniseLyrics(coverSongId ? { songId: coverSongId } : { file: coverFile! });
-      if (recognitionRun.current === run) setLyrics(words);
+      const heard = await recogniseLyricsFrom(coverSongId ? { songId: coverSongId } : { file: coverFile! });
+      if (recognitionRun.current === run) {
+        setLyrics(heard.text);
+        setHeardFromMix(heard.source === 'mix');
+      }
     } catch (reason) {
       if (recognitionRun.current !== run) return;
       const message = reason instanceof Error ? reason.message : String(reason);
@@ -3794,6 +3800,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   {t('recogniseFromSource')}
                 </button>
               )}
+              {heardFromMix && <div className="mt-2"><Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} /></div>}
               <ConfirmDialog
                 isOpen={confirmHearLyrics}
                 title={t('recogniseFromSource')}

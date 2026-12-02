@@ -3,7 +3,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
 import { readOk, readStatus, sameFailure, statusFailure } from '../services/toolStatus';
 import { stemNameKey } from '../services/stemName';
-import { karaokeReason, recogniseLyrics } from '../services/karaoke';
+import { karaokeReason, recogniseLyricsFrom, type LyricsHeardFrom } from '../services/karaoke';
 import { AudioWaveform, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, FileAudio, KeyboardMusic, Loader2, Piano, Play, Scissors, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
@@ -40,6 +40,7 @@ import { libraryTrackFile } from '../services/libraryFile';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { musicSourceStrings } from '../i18n/musicSource';
 import { toolResultStrings } from '../i18n/toolResult';
+import { Notice } from './kit/Notice';
 import { formatSize } from '../services/fileSize';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
@@ -88,6 +89,7 @@ export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'ed
 export type ToolId = typeof TOOL_IDS[number];
 const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
+const transcriptSources = new Map<string, LyricsHeardFrom>();
 const recognitionRuns = new Map<string, number>();
 const restoreLibraryKey = ['library', 'restore-sources'] as const;
 
@@ -313,10 +315,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     setAsrError(null);
     try {
       const language = asrLanguage || undefined;
-      const text = asrWay === 'karaoke'
-        ? await recogniseLyrics({ songId }, language)
-        : await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language);
-      if (recognitionRuns.get(songId) === run) transcripts.set(songId, text);
+      const heard = asrWay === 'karaoke'
+        ? await recogniseLyricsFrom({ songId }, language)
+        : { text: await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language), source: undefined };
+      if (recognitionRuns.get(songId) === run) {
+        transcripts.set(songId, heard.text);
+        if (heard.source) transcriptSources.set(songId, heard.source);
+        else transcriptSources.delete(songId);
+      }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
       setAsrError(karaokeReason(t, message) ?? message);
@@ -557,6 +563,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
           </>}
           result={asrText && (
             <div className="grid gap-2">
+              {transcriptSources.get(songId) === 'mix' && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
               <textarea readOnly value={asrText} rows={8} className={`${CONTROL} resize-y font-mono text-[13px] leading-5`} />
               <div className="flex flex-wrap gap-2">
                 <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', { detail: { songId, text: asrText } }))}>

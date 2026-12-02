@@ -6,7 +6,8 @@ import { SecondaryButton } from './kit/Buttons';
 import { WorkProgress } from './WorkProgress';
 import { failureStrings } from '../i18n/failures';
 import { karaokeStatusChanged, useKaraokeStatus } from '../services/studioQueries';
-import { hasSungLines, knownKaraokeReason, recogniseLyrics, refusalReason, saveSongLyrics } from '../services/karaoke';
+import { hasSungLines, knownKaraokeReason, recogniseLyricsFrom, refusalReason, saveSongLyrics } from '../services/karaoke';
+import { toolResultStrings } from '../i18n/toolResult';
 import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
 import { Song } from '../types';
@@ -33,7 +34,7 @@ export const KaraokeAction: React.FC<{
     const [failure, setFailure] = useState<{ text: string; detail: string } | null>(null);
     const [trainingBusy, setTrainingBusy] = useState(false);
     const [nothingHeard, setNothingHeard] = useState(false);
-    const [heard, setHeard] = useState<{ songId: string; lyrics: string } | null>(null);
+    const [heard, setHeard] = useState<{ songId: string; lyrics: string; fromMix: boolean } | null>(null);
 
     const download = status?.active_download ?? null;
     const downloading = Boolean(download && !download.done && !download.error);
@@ -140,13 +141,13 @@ export const KaraokeAction: React.FC<{
 
     if (!lyrics.trim()) {
         const recognise = () => attempt('words', async () => {
-            const words = await recogniseLyrics({ songId: song.id });
+            const { text: words, source } = await recogniseLyricsFrom({ songId: song.id });
             if (!words.trim()) {
                 setNothingHeard(true);
                 return;
             }
             await saveSongLyrics(song.id, words);
-            setHeard({ songId: song.id, lyrics: words });
+            setHeard({ songId: song.id, lyrics: words, fromMix: source === 'mix' });
             onSongChange?.({ ...song, lyrics: words });
             window.dispatchEvent(new CustomEvent('yue:library-changed'));
         });
@@ -178,6 +179,7 @@ export const KaraokeAction: React.FC<{
                 {step === 'make' ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
                 {step === 'make' ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
             </SecondaryButton>
+            {heard?.songId === song.id && heard.fromMix && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
             {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
             {note}
         </div>

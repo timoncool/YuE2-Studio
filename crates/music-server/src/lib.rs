@@ -2119,6 +2119,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
         .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
         .route("/v1/library/songs/{id}/note", axum::routing::put(set_library_song_note))
+        .route("/v1/library/songs/{id}/lyrics", axum::routing::put(set_library_song_lyrics))
         .route("/v1/library/liked", get(library_liked))
         .route("/v1/journal", get(read_journal).post(write_journal).delete(clear_journal))
         .route("/v1/journal/{id}", axum::routing::delete(remove_journal_entry))
@@ -2436,6 +2437,29 @@ async fn set_library_song_note(State(state): State<AppState>, Path(id): Path<Str
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     tag_stored_song(&state, &id).await;
     Ok(Json(song))
+}
+
+#[derive(Deserialize)]
+struct LyricsInput {
+    lyrics: String,
+}
+
+/// The words of a song, written alone: the song is read and stored in one step, so a title or style saved at the same moment stays.
+async fn set_library_song_lyrics(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<LyricsInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+    let (song, changed) = store_song_lyrics(&state.library, &id, &input.lyrics)?;
+    after_song_edit(&state, &id, changed).await;
+    Ok(Json(song))
+}
+
+/// The song with its new words, and whether they differ from the ones it had.
+fn store_song_lyrics(library: &library::Library, id: &str, lyrics: &str) -> Result<(library::Song, bool), (StatusCode, Json<ApiError>)> {
+    let before = library.get_song(id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.map(|song| song.lyrics);
+    let song = library
+        .set_song_lyrics(id, lyrics)
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found"))?;
+    let changed = before.as_deref() != Some(song.lyrics.as_str());
+    Ok((song, changed))
 }
 
 /// The thumbs-up: set or take back, kept with the song.

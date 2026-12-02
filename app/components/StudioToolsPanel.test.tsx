@@ -7,6 +7,7 @@ import { AuthProvider } from '../context/AuthContext';
 import { I18nProvider } from '../context/I18nContext';
 import { ResponsiveProvider } from '../context/ResponsiveContext';
 import { toolsPageStrings } from '../i18n/toolsPage';
+import { toolResultStrings } from '../i18n/toolResult';
 import { en } from '../i18n/en';
 import { restoreToolStrings } from '../i18n/restoreTool';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
@@ -30,7 +31,8 @@ it('restores each Recognise entry’s last picked track and transcript with Back
     updated_at: '2026-01-01',
   }));
   const [first, second] = tracks;
-  const recognise = vi.fn((id: string) => Response.json({ text: `Transcript for ${id}` }));
+  const recognise = vi.fn((id: string) => Response.json({ text: `Transcript for ${id}`, source: id === first.id ? 'mix' : 'vocals' }));
+  const mixNotice = (track: typeof first) => expect(host.textContent?.includes(toolResultStrings.en.heardFromMix)).toBe(track === first);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/library/songs') return Response.json(tracks);
@@ -67,6 +69,7 @@ it('restores each Recognise entry’s last picked track and transcript with Back
     expect(button?.disabled).toBe(false);
     await act(async () => button!.click());
     expect(host.querySelector('textarea')?.value).toBe(`Transcript for ${track.id}`);
+    mixNotice(track);
   };
   const traverse = (direction: 'back' | 'forward') => act(async () => {
     const popped = new Promise<void>(resolve => window.addEventListener('popstate', () => resolve(), { once: true }));
@@ -76,6 +79,7 @@ it('restores each Recognise entry’s last picked track and transcript with Back
   const expectTrack = (track: typeof first) => {
     expect(trackInput()?.value).toBe(track.title);
     expect(host.querySelector('textarea')?.value).toBe(`Transcript for ${track.id}`);
+    mixNotice(track);
   };
 
   try {

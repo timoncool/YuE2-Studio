@@ -17,6 +17,7 @@ const en = {
   saveFile: 'Save {ext}',
   selectLyricsProfile: 'Select a model profile that supports lyrics, then use the text again.',
   needsLyricsModel: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
+  heardFromMix: 'Recognised from the full mix: this song has no vocal stem.',
 };
 
 export const toolResultStrings: Record<Language, typeof en> = {
@@ -38,6 +39,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     saveFile: 'Сохранить {ext}',
     selectLyricsProfile: 'Выберите профиль модели с поддержкой текста и вставьте слова снова.',
     needsLyricsModel: 'Выбранная модель не поёт слова — выберите модель с текстом и вставьте снова.',
+    heardFromMix: 'Распознано по полному миксу: у песни нет стема вокала.',
   },
   zh: {
     result: '结果',
@@ -56,6 +58,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     saveFile: '保存 {ext}',
     selectLyricsProfile: '请选择支持歌词的模型配置，然后再次使用这段文字。',
     needsLyricsModel: '所选模型不会演唱歌词，请选择支持歌词的模型后再粘贴。',
+    heardFromMix: '已根据完整混音识别：这首歌没有人声分轨。',
   },
   ja: {
     result: '結果',
@@ -74,6 +77,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     saveFile: '{ext} を保存',
     selectLyricsProfile: '歌詞に対応するモデルのプロファイルを選んでから、もう一度テキストを挿入してください。',
     needsLyricsModel: '選択したモデルは歌詞を歌いません。歌詞に対応するモデルを選んでから、もう一度挿入してください。',
+    heardFromMix: 'ミックス全体から認識しました。この曲にはボーカルステムがありません。',
   },
   ko: {
     result: '결과',
@@ -92,6 +96,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     saveFile: '{ext} 저장',
     selectLyricsProfile: '가사를 지원하는 모델 프로필을 선택한 뒤 텍스트를 다시 삽입하세요.',
     needsLyricsModel: '선택한 모델은 가사를 노래하지 않습니다. 가사를 지원하는 모델을 선택한 뒤 다시 삽입하세요.',
+    heardFromMix: '전체 믹스에서 인식했습니다. 이 곡에는 보컬 스템이 없습니다.',
   },
   pt: {
     result: 'Resultado',
@@ -110,5 +115,6 @@ export const toolResultStrings: Record<Language, typeof en> = {
     saveFile: 'Salvar {ext}',
     selectLyricsProfile: 'Escolha um perfil de modelo compatível com letras e insira o texto de novo.',
     needsLyricsModel: 'O modelo escolhido não canta palavras. Escolha um modelo com suporte a letras e insira o texto de novo.',
+    heardFromMix: 'Reconhecido a partir da mixagem completa: esta música não tem pista de voz.',
   },
 };

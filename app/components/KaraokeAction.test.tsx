@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { I18nProvider } from '../context/I18nContext';
+import { toolResultStrings } from '../i18n/toolResult';
 import type { Song } from '../types';
 import { KaraokeAction } from './KaraokeAction';
 
@@ -130,16 +131,25 @@ describe('the karaoke action for the song', () => {
 
   it('recognises the words of a song that has none, stores them and then offers the karaoke', async () => {
     const stored = { id: 's1', title: 'Harbour', engine_id: 'yue2', lyrics: '' };
-    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: 'Hello harbour' });
-    answers['GET /v1/library/songs/s1'] = () => Response.json(stored);
-    answers['PUT /v1/library/songs/s1'] = () => Response.json({ ...stored, lyrics: 'Hello harbour' });
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: 'Hello harbour', source: 'vocals' });
+    answers['PUT /v1/library/songs/s1/lyrics'] = () => Response.json({ ...stored, lyrics: 'Hello harbour' });
     const changed = vi.fn();
     await show({ ...song, lyrics: '' }, { onSongChange: changed });
     expect(buttons()).toEqual(['Recognise the words']);
     await press('Recognise the words');
     expect(sent('/v1/lyrics/recognise')[0].body).toEqual({ song_id: 's1' });
-    expect(sent('/v1/library/songs/s1', 'PUT')[0].body).toEqual({ ...stored, lyrics: 'Hello harbour' });
+    expect(sent('/v1/library/songs/s1', 'GET')).toHaveLength(0);
+    expect(sent('/v1/library/songs/s1/lyrics', 'PUT')[0].body).toEqual({ lyrics: 'Hello harbour' });
     expect(changed).toHaveBeenCalledWith(expect.objectContaining({ id: 's1', lyrics: 'Hello harbour' }));
+    expect(buttons()).toEqual(['Make karaoke']);
+  });
+
+  it('says the words were heard from the full mix when the song has no vocal stem', async () => {
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: 'Hello harbour', source: 'mix' });
+    answers['PUT /v1/library/songs/s1/lyrics'] = () => Response.json({ id: 's1', lyrics: 'Hello harbour' });
+    await show({ ...song, lyrics: '' });
+    await press('Recognise the words');
+    expect(host.textContent).toContain(toolResultStrings.en.heardFromMix);
     expect(buttons()).toEqual(['Make karaoke']);
   });
 
@@ -152,7 +162,7 @@ describe('the karaoke action for the song', () => {
   });
 
   it('says no words were heard when the recogniser returns an empty text', async () => {
-    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: '  ' });
+    answers['POST /v1/lyrics/recognise'] = () => Response.json({ text: '  ', source: 'vocals' });
     await show({ ...song, lyrics: '' });
     await press('Recognise the words');
     expect(host.textContent).toBe('No words heard.');

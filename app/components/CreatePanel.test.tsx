@@ -11,6 +11,7 @@ import { ResponsiveProvider } from '../context/ResponsiveContext';
 import { librarySongsNow, queryClient, useLibrarySongs } from '../services/studioQueries';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
+import { toolResultStrings } from '../i18n/toolResult';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { yue2 } from '../i18n/yue2';
 import { toolDevicesFixture } from './toolDevicesFixture';
@@ -3290,7 +3291,7 @@ describe('tool result navigation', () => {
       if (url === '/v1/library/songs') return Response.json([other, source]);
       if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
       if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
-      if (url === '/v1/lyrics/recognise') return Response.json({ text: transcript });
+      if (url === '/v1/lyrics/recognise') return Response.json({ text: transcript, source: 'vocals' });
     });
     const navigate = (view: 'create' | 'tools') => act(() => { bridgeCommands.get('navigate')!({ view }); });
     const recogniseTool = () => [...host.querySelectorAll('nav button')].find(button => button.textContent?.includes('Recognise text'))!;
@@ -3346,7 +3347,7 @@ describe('tool result navigation', () => {
     const other = song('other-track');
     const source = song('recognised-track');
     const transcript = 'Words from the recognised track';
-    const recognise = vi.fn(() => Response.json({ text: transcript }));
+    const recognise = vi.fn(() => Response.json({ text: transcript, source: 'vocals' }));
     await openStudio(url => {
       if (url === '/v1/library/songs') return Response.json([other, source]);
       if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
@@ -3389,7 +3390,7 @@ describe('tool result navigation', () => {
       if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
       if (url === '/v1/separation/status') return Response.json({ engine: 'roformer', model: { installed: true }, ready: true, stems: [] });
       if (url === '/v1/lyrics/recognise') {
-        return Response.json({ text: `Lyrics of ${JSON.parse(options!.body as string).song_id}` });
+        return Response.json({ text: `Lyrics of ${JSON.parse(options!.body as string).song_id}`, source: 'vocals' });
       }
     });
     const openRecognise = () => click([...host.querySelectorAll('nav button')].find(button => button.textContent?.includes('Recognise text'))!);
@@ -3501,7 +3502,7 @@ describe('tool result navigation', () => {
     const source = song('recognition-race-track');
     let finishOlder!: (response: Response) => void;
     const pending = new Promise<Response>(resolve => { finishOlder = resolve; });
-    const recognise = vi.fn().mockReturnValueOnce(pending).mockReturnValueOnce(Response.json({ text: 'Newer words' }));
+    const recognise = vi.fn().mockReturnValueOnce(pending).mockReturnValueOnce(Response.json({ text: 'Newer words', source: 'vocals' }));
     await openStudio(url => {
       if (url === '/v1/library/songs') return Response.json([source]);
       if (url === '/v1/karaoke/status') return Response.json({ provider: 'parakeet' });
@@ -3525,7 +3526,7 @@ describe('tool result navigation', () => {
     expect(recognise).toHaveBeenCalledTimes(2);
     expect(field('textarea[readonly]')?.value).toBe('Newer words');
 
-    await act(async () => finishOlder(Response.json({ text: 'Older words' })));
+    await act(async () => finishOlder(Response.json({ text: 'Older words', source: 'vocals' })));
     leaveTools();
     await openRecognise();
     expect(field('textarea[readonly]')?.value).toBe('Newer words');
@@ -3567,11 +3568,33 @@ describe('lyrics from a cover recording', () => {
     expect(lyricsBox().value).toBe('Words already in the form');
     expect(host.textContent).toContain('karaokeNoRecogniser');
 
-    respond(async () => Response.json({ text: 'Words from the library recording' }));
+    respond(async () => Response.json({ text: 'Words from the library recording', source: 'vocals' }));
     click(sourceButton());
     confirm();
     await flush();
     expect(lyricsBox().value).toBe('Words from the library recording');
+    expect(host.textContent).not.toContain(toolResultStrings.en.heardFromMix);
+  });
+
+  it('says beside the button that the words were heard from the full mix, until another source is chosen', async () => {
+    await cover(21, 'mixed');
+    respond(async () => Response.json({ text: 'Words from the mix', source: 'mix' }));
+    click(sourceButton());
+    await flush();
+    expect(lyricsBox().value).toBe('Words from the mix');
+    expect(host.textContent).toContain(toolResultStrings.en.heardFromMix);
+
+    await cover(22, 'another');
+    expect(host.textContent).not.toContain(toolResultStrings.en.heardFromMix);
+  });
+
+  it('reports a recogniser answer that does not say what it heard the words from', async () => {
+    await cover(23, 'nameless');
+    respond(async () => Response.json({ text: 'Words of unknown origin' }));
+    click(sourceButton());
+    await flush();
+    expect(lyricsBox().value).toBe('');
+    expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('dismisses a pending replacement confirmation when the source changes', async () => {
@@ -3589,7 +3612,7 @@ describe('lyrics from a cover recording', () => {
     await cover(8);
     vi.mocked(fetch).mockImplementation(async url => {
       if (url === '/v1/library/import') return Response.json({ id: 'imported', title: 'singing' });
-      if (url === '/v1/lyrics/recognise') return Response.json({ text: 'Words from the file' });
+      if (url === '/v1/lyrics/recognise') return Response.json({ text: 'Words from the file', source: 'vocals' });
       return Response.json({});
     });
     click(host.querySelector<HTMLButtonElement>('[role="radiogroup"] button[data-value="file"]')!);
@@ -3621,7 +3644,7 @@ describe('lyrics from a cover recording', () => {
     await act(async () => replies[0](Response.json({ error: 'karaoke.no-recogniser' }, { status: 409 })));
     expect(host.textContent).not.toContain('karaokeNoRecogniser');
     expect(sourceButton().disabled).toBe(true);
-    await act(async () => replies[1](Response.json({ text: 'Second recording' })));
+    await act(async () => replies[1](Response.json({ text: 'Second recording', source: 'vocals' })));
     expect(lyricsBox().value).toBe('Second recording');
   });
 
@@ -3633,7 +3656,7 @@ describe('lyrics from a cover recording', () => {
     expect(requests()).toEqual([{ song_id: 'cover' }]);
     type(lyricsBox(), 'my newer lyrics');
     expect(sourceButton().disabled).toBe(false);
-    await act(async () => finish(Response.json({ text: 'older recognition result' })));
+    await act(async () => finish(Response.json({ text: 'older recognition result', source: 'vocals' })));
     expect(lyricsBox().value).toBe('my newer lyrics');
     expect(sourceButton().disabled).toBe(false);
   });

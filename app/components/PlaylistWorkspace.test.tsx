@@ -40,7 +40,7 @@ it('marks the better word match only on request and restores the badge from the 
   reads.playlists = [{ id: 'work', name: 'Drafts', songIds: stored.song_ids }];
   const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/v1/lyrics/recognise') {
-      return Response.json({ text: JSON.parse(String(init?.body)).song_id === 'first' ? 'come back home' : 'come home' });
+      return Response.json({ text: JSON.parse(String(init?.body)).song_id === 'first' ? 'come back home' : 'come home', source: 'vocals' });
     }
     if (init?.method === 'PUT') return Response.json({ preferred_song_id: 'first', changed: true });
     return Response.json([{ ...stored, preferred_song_id: 'first' }]);

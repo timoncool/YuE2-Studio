@@ -571,6 +571,14 @@ impl Library {
         Ok(())
     })
  }
+ /// Replaces the words of a song and nothing else, in one transaction, so an edit of another field made at the same time is not lost.
+ pub fn set_song_lyrics(&self, id: &str, lyrics: &str) -> Result<Option<Song>> {
+    self.edit_song(id, |song| {
+        song.lyrics = lyrics.to_owned();
+        song.updated_at = now();
+        Ok(())
+    })
+ }
  /// The liked songs, the latest like first.
  pub fn liked_songs(&self)->Result<Vec<Song>>{
   let liked_at=|song:&Song|song.metadata.get("liked_at").and_then(serde_json::Value::as_str).and_then(|at|at.parse::<u64>().ok()).unwrap_or(0);
@@ -1157,6 +1165,47 @@ mod edit_tests {
         assert_eq!(stored.metadata["liked_at"], "100");
         assert_eq!(stored.metadata["note"], "A note");
         assert_eq!(stored.metadata["lrc"], "[00:01.00] One");
+    }
+
+    #[test]
+    fn library_lyrics_edit_keeps_a_title_and_a_note_committed_by_another_writer() {
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("library.sqlite");
+        let db = Library::open_at(path.clone(), root.path().join("media")).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Track", "engine_id": "manual", "caption": "style", "lyrics": "old words", "metadata": { "note": "mine" }
+        })).unwrap()).unwrap();
+
+        commit_edit_on_library_write(&db, &path, |connection| {
+            connection.execute("UPDATE songs SET title='Renamed' WHERE id=?", params![song.id]).unwrap();
+        });
+        let edited = db.set_song_lyrics(&song.id, "new words").unwrap().unwrap();
+        assert_eq!(edited.lyrics, "new words");
+        let stored = db.get_song(&song.id).unwrap().unwrap();
+        assert_eq!((stored.title.as_str(), stored.caption.as_str(), stored.lyrics.as_str()), ("Renamed", "style", "new words"));
+        assert_eq!(stored.metadata["note"], "mine");
+        assert!(db.set_song_lyrics("missing", "words").unwrap().is_none());
+        assert_eq!(db.set_song_lyrics(&song.id, "").unwrap().unwrap().lyrics, "");
+    }
+
+    #[test]
+    fn the_words_route_stores_the_words_alone_and_refuses_a_missing_song_with_its_code() {
+        use axum::Json;
+        let root = tempfile::tempdir().unwrap();
+        let db = Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Harbour", "engine_id": "test", "caption": "style", "lyrics": "old", "metadata": { "note": "mine" },
+        })).unwrap()).unwrap();
+
+        let (stored, changed) = crate::store_song_lyrics(&db, &song.id, "new words").unwrap();
+        assert!(changed);
+        assert_eq!((stored.title.as_str(), stored.caption.as_str(), stored.lyrics.as_str()), ("Harbour", "style", "new words"));
+        assert_eq!(stored.metadata["note"], "mine");
+        assert!(!crate::store_song_lyrics(&db, &song.id, "new words").unwrap().1, "the same words are not a change");
+
+        let (status, Json(error)) = crate::store_song_lyrics(&db, "missing", "words").unwrap_err();
+        assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
+        assert_eq!(error.code, Some("song_not_found"));
     }
 
     #[test]
