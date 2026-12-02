@@ -6588,7 +6588,9 @@ fn delete_songs_for_good(
     files: impl Fn(&library::Song) -> Vec<std::path::PathBuf>,
     recycle: impl Fn(&std::path::Path) -> Result<(), String>,
 ) -> anyhow::Result<()> {
-    library.purge_trashed_group(id, |songs, keep| recycle_unshared_files(songs, keep, files, recycle))
+    library.purge_trashed_group(id, |songs, keep| {
+        song_midi::with_own_midi_write(|| recycle_unshared_files(songs, keep, files, recycle))
+    })
 }
 
 fn remove_replaced_tracks(library: &library::Library, replaced: &[library::Song]) -> anyhow::Result<Vec<String>> {
@@ -6596,14 +6598,17 @@ fn remove_replaced_tracks(library: &library::Library, replaced: &[library::Song]
         return Ok(Vec::new());
     }
     let mut kept = Vec::new();
-    library.delete_replaced_songs(replaced, |songs, survivors| {
+    library.delete_replaced_songs(replaced, |songs, survivors| song_midi::with_own_midi_write(|| {
         for path in unshared_song_files(songs, survivors, |song| song_files(library, song))? {
+            if midi_sidecar_still_in_use(&path) {
+                continue;
+            }
             if let Err(error) = std::fs::remove_file(&path) {
                 kept.push(format!("{}: {error}", path.display()));
             }
         }
         Ok(())
-    })?;
+    }))?;
     Ok(kept)
 }
 
@@ -6615,6 +6620,9 @@ fn recycle_unshared_files(
 ) -> anyhow::Result<()> {
     let (mut recycled, mut refused) = (Vec::new(), Vec::new());
     for path in unshared_song_files(songs, keep, files)? {
+        if midi_sidecar_still_in_use(&path) {
+            continue;
+        }
         match recycle(&path) {
             Ok(()) => recycled.push(plain_path(&path)),
             Err(error) => refused.push(format!("{}: {error}", plain_path(&path))),
@@ -11432,6 +11440,15 @@ fn midi_sidecar(midi: &std::path::Path) -> PathBuf {
     PathBuf::from(format!("{}.json", midi.display()))
 }
 
+// A failed MIDI recycle/removal must leave its origin for the next reader.
+fn midi_sidecar_still_in_use(path: &std::path::Path) -> bool {
+    path.extension().is_some_and(|extension| extension == "json")
+        && {
+            let midi = path.with_extension("");
+            midi.extension().is_some_and(|extension| extension == "mid") && midi.is_file()
+        }
+}
+
 /// The size offered first: the largest one downloaded, as the one picked for its quality, else the default.
 fn preferred_midi_size(state: &AppState) -> &'static str {
     midi::SIZES.iter().rev().find(|size| size.every_instrument() && state.midi.model_installed(size)).map_or(midi::DEFAULT_SIZE, |size| size.id)
@@ -11807,9 +11824,11 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
     let mut events = midi::Events::default();
     let text = result.get("text").and_then(Value::as_str).unwrap_or_default();
     if sung { events.take_sung(text) } else { events.take_all(text) }.map_err(|error| anyhow::anyhow!(error))?;
-    let bpm = publish_transcribed_midi(output, &midi.payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state)).await?;
-    let sidecar = midi::Sidecar { size: size.id.to_string(), bpm, made_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default(), instruments: events.instruments(), notes: events.notes.clone() };
-    std::fs::write(midi_sidecar(output), serde_json::to_vec(&sidecar)?).with_context(|| format!("write {}", midi_sidecar(output).display()))?;
+    publish_transcribed_midi(output, &midi.payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state), |bpm| midi::Sidecar {
+        size: size.id.to_string(), bpm,
+        made_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default(),
+        instruments: events.instruments(), notes: events.notes.clone(), revision: None,
+    }).await?;
     let heard = events.notes.len();
     if let Some(run) = state.midi_run.write().await.as_mut() {
         run.notes = heard;
@@ -11824,7 +11843,8 @@ async fn publish_transcribed_midi(
     name: &str,
     tempo: impl std::future::Future<Output = Option<u32>>,
     stopped: impl Fn() -> bool,
-) -> anyhow::Result<Option<u32>> {
+    sidecar: impl FnOnce(Option<u32>) -> midi::Sidecar,
+) -> anyhow::Result<()> {
     let bpm = tempo.await;
     anyhow::ensure!(!stopped(), "cancelled");
     let retimed;
@@ -11834,23 +11854,18 @@ async fn publish_transcribed_midi(
     } else {
         payload
     };
-    let partial = PathBuf::from(format!("{}.part", output.display()));
-    std::fs::write(&partial, payload).with_context(|| format!("write {}", partial.display()))?;
-    if stopped() {
-        std::fs::remove_file(&partial).with_context(|| format!("remove {}", partial.display()))?;
-        anyhow::bail!("cancelled");
-    }
-    std::fs::rename(&partial, output).with_context(|| format!("keep {}", output.display()))?;
-    Ok(bpm)
+    song_midi::publish_own_midi(output, payload, &serde_json::to_vec(&sidecar(bpm))?, stopped).map(drop)
 }
 
 /// A library song's MIDI: where it is, the model, its instruments and notes.
 async fn read_song_midi(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let file = midi_path(&state, &id);
-    if !file.is_file() {
-        return Err(api_error(StatusCode::NOT_FOUND, "this track has no MIDI yet".into()));
-    }
-    let sidecar: Option<midi::Sidecar> = std::fs::read(midi_sidecar(&file)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok());
+    let sidecar: Option<midi::Sidecar> = song_midi::with_own_midi_read(|| {
+        if !file.is_file() {
+            return Err(api_error(StatusCode::NOT_FOUND, "this track has no MIDI yet".into()));
+        }
+        Ok(std::fs::read(midi_sidecar(&file)).ok().and_then(|bytes| serde_json::from_slice(&bytes).ok()))
+    })?;
     Ok(Json(serde_json::json!({
         "song_id": id,
         "file": plain_path(&file),
@@ -11864,13 +11879,15 @@ async fn read_song_midi(State(state): State<AppState>, Path(id): Path<String>) -
 /// The .mid itself, named after the song, to save or open elsewhere.
 async fn song_midi_file(State(state): State<AppState>, Path(id): Path<String>) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
     let file = midi_path(&state, &id);
-    let bytes = tokio::fs::read(&file).await.map_err(|_| api_error(StatusCode::NOT_FOUND, "this track has no MIDI yet".into()))?;
+    let (bytes, origin, etag) = song_midi::own_snapshot(file).await?.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "this track has no MIDI yet".into()))?;
     let title = state.library.get_song(&id).ok().flatten().map(|song| song.title).unwrap_or_else(|| id.clone());
     let name: String = title.chars().map(|c| if "\\/:*?\"<>|".contains(c) || c.is_control() { '_' } else { c }).collect();
     let disposition = format!("attachment; filename=\"midi.mid\"; filename*=UTF-8''{}", mcp::segment(&format!("{name}.mid")));
     Ok(axum::response::Response::builder()
         .header(header::CONTENT_TYPE, "audio/midi")
         .header(header::CONTENT_DISPOSITION, disposition)
+        .header(header::ETAG, etag)
+        .header(song_midi::ORIGIN_HEADER, origin)
         .body(axum::body::Body::from(bytes))
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?)
 }
@@ -11881,8 +11898,10 @@ struct MidiUpload {
 }
 
 /// A .mid from the MIDI editor kept as a library track's MIDI: the file as it came, and the notes the player reads from it.
-async fn write_song_midi(State(state): State<AppState>, Path(id): Path<String>, Json(body): Json<MidiUpload>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+/// `If-Match: "<revision>"` writes only over that snapshot, `If-None-Match: *` only creates; neither is the old unconditional write. The reply's ETag names the new snapshot.
+async fn write_song_midi(State(state): State<AppState>, Path(id): Path<String>, headers: axum::http::HeaderMap, Json(body): Json<MidiUpload>) -> Result<([(header::HeaderName, String); 1], Json<Value>), (StatusCode, Json<ApiError>)> {
     use base64::Engine as _;
+    let precondition = song_midi::preconditions(&headers, true)?;
     if state.library.get_song(&id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.is_none() {
         return Err(api_error(StatusCode::NOT_FOUND, format!("no library track {id}")));
     }
@@ -11894,29 +11913,31 @@ async fn write_song_midi(State(state): State<AppState>, Path(id): Path<String>, 
     let file = midi_path(&state, &id);
     let made_at = std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default();
     let bpm = score::smf::read(&data).ok().and_then(|song| song.tempos.first().copied()).filter(|(_, micros)| *micros > 0).map(|(_, micros)| (60_000_000.0 / f64::from(micros)).round() as u32);
-    let sidecar = midi::Sidecar { size: "edited".into(), bpm, made_at, instruments: midi_edit::instruments(&notes), notes };
+    let sidecar = midi::Sidecar { size: "edited".into(), bpm, made_at, instruments: midi_edit::instruments(&notes), notes, revision: None };
     let sidecar_bytes = serde_json::to_vec(&sidecar).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
-    tokio::fs::write(&file, data).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("write {}: {error}", file.display())))?;
-    tokio::fs::write(midi_sidecar(&file), sidecar_bytes).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("write {}: {error}", midi_sidecar(&file).display())))?;
-    Ok(Json(serde_json::json!({
+    let output = file.clone();
+    let revision = tokio::task::spawn_blocking(move || song_midi::publish_own_midi_if(&output, &data, &sidecar_bytes, &precondition, || false))
+        .await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(song_midi::write_error)?;
+    Ok(([(header::ETAG, format!("\"{revision}\""))], Json(serde_json::json!({
         "song_id": id,
         "file": plain_path(&file),
         "size": sidecar.size,
         "made_at": sidecar.made_at,
+        "revision": revision,
         "instruments": sidecar.instruments,
         "notes": sidecar.notes,
-    })))
+    }))))
 }
 
-async fn delete_song_midi(State(state): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+async fn delete_song_midi(State(state): State<AppState>, Path(id): Path<String>, headers: axum::http::HeaderMap) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+    let precondition = song_midi::preconditions(&headers, false)?;
     let file = midi_path(&state, &id);
-    if !file.is_file() {
+    let removed = tokio::task::spawn_blocking(move || song_midi::delete_own_midi(&file, &precondition))
+        .await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(song_midi::write_error)?;
+    if !removed {
         return Err(api_error(StatusCode::NOT_FOUND, "this track has no MIDI".into()));
-    }
-    for path in [file.clone(), midi_sidecar(&file)] {
-        if path.is_file() {
-            std::fs::remove_file(&path).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("remove {}: {error}", path.display())))?;
-        }
     }
     Ok(StatusCode::NO_CONTENT)
 }
@@ -16481,7 +16502,7 @@ mod tests {
         };
         fs::write(&output, b"existing transcription").unwrap();
         let (result, ()) = tokio::join!(
-            publish_transcribed_midi(&output, b"new transcription", "test engine", tempo, || stopped.load(Ordering::Relaxed)),
+            publish_transcribed_midi(&output, b"new transcription", "test engine", tempo, || stopped.load(Ordering::Relaxed), |_| panic!("cancelled before preparing metadata")),
             async {
                 measuring.await.unwrap();
                 stopped.store(true, Ordering::Relaxed);

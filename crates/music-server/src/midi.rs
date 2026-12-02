@@ -350,6 +350,9 @@ pub struct Sidecar {
     pub made_at: String,
     pub instruments: Vec<String>,
     pub notes: Vec<Note>,
+    /// Names the published snapshot; the publisher stamps it, and sidecars from before it have none.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub revision: Option<String>,
 }
 
 /// Collects the transcriber's events into notes.
