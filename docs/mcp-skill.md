@@ -518,7 +518,9 @@ SoulX-Singer (a voice from a sample, no training; `seed_vc_apply` with `model` `
 Use `seed_vc_status` to find the model file and audio.cpp runtime status (`soulx` for SoulX-Singer); when
 Seed-VC is missing, `seed_vc_install` downloads it; SoulX-Singer installs as the audio.cpp model
 `soulx_singer_svc`. Use `seed_vc_install_cancel` without arguments to cancel an active installation
-of either converter started through `/v1/seed-vc/install`. With an already separated song, send your target voice sample through
+started through `POST /v1/seed-vc/install`. If you started SoulX-Singer with
+`audio_cpp_music_model_install`, use `audio_cpp_music_model_install_cancel` with `model: "soulx_singer_svc"`.
+With an already separated song, send your target voice sample through
 `processing_set_reference` (a file), or take it from a library song with `processing_reference_from_song` (its vocal
 stem when it has one); a sample longer than 25 seconds is held to its most sounding 25. The microphone is the
 person's: a recording reaches you as a library song, never by a tool. Pass its `upload_id` and the library song ID

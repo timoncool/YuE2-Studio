@@ -778,6 +778,7 @@ async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
     let outcome_field = match name {
         "rvc_voice_remove" => Some("removed"),
         "playlist_select_preferred_take" => Some("changed"),
+        "rvc_apply_install_cancel" | "seed_vc_install_cancel" => Some("cancelled"),
         _ => None,
     };
     if outcome_field.is_some_and(|field| serde_json::from_str::<Value>(reply).is_ok_and(|result| result[field] == false)) {
@@ -3178,7 +3179,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "seed_vc_install_cancel",
-                description: "Cancel the active installation of Seed-VC or SoulX-Singer voice conversion components.",
+                description: "Cancel an active Seed-VC or SoulX-Singer installation started through POST /v1/seed-vc/install. For managed audio.cpp model installs, use audio_cpp_music_model_install_cancel instead.",
                 schema: nothing,
                 call: |_| send(Method::DELETE, "/v1/seed-vc/install".into(), json!({})),
             },
@@ -4339,6 +4340,16 @@ mod tests {
             assert_eq!(line.target, high.title);
             assert_eq!(line.verb, verb);
             assert_eq!(line.text, text);
+        }
+
+        for (index, tool) in ["rvc_apply_install_cancel", "seed_vc_install_cancel"].into_iter().enumerate() {
+            journal_change(tool, &json!({}), "", r#"{"cancelled":false}"#).await;
+            assert_eq!(library.journal(10).unwrap().len(), journal.len() + index, "{tool}");
+            journal_change(tool, &json!({}), "", r#"{"cancelled":true}"#).await;
+            let entries = library.journal(10).unwrap();
+            assert_eq!(entries.len(), journal.len() + index + 1, "{tool}");
+            assert_eq!(entries[0].verb, "cancelled");
+            assert_eq!(entries[0].kind, "download");
         }
     }
 
