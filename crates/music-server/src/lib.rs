@@ -250,6 +250,7 @@ struct AppState {
     /// The separation run in progress, if any. One at a time: the model wants
     /// the whole machine for a minute, and two runs would only make both slow.
     separation_run: Arc<RwLock<Option<SeparationRun>>>,
+    separation_stop: Arc<std::sync::atomic::AtomicBool>,
     /// Songs made again after the card ran out of memory, by job, with the KV cache they were made again with.
     memory_retries: Arc<RwLock<HashMap<String, u32>>>,
     /// Tracks of a lost attempt that went to the library while it ran, by the job that makes the songs again: that job
@@ -1750,6 +1751,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         )),
         acpp: acpp.clone(),
         separation_run: Arc::new(RwLock::new(None)),
+        separation_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         memory_retries: Arc::new(RwLock::new(HashMap::new())),
         tracks_kept: Arc::new(RwLock::new(HashMap::new())),
         running_cache_fit: Arc::new(RwLock::new(CacheFit { max_seq: MODEL_CONTEXT, key: None })),
@@ -2081,7 +2083,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/training/runs/{id}", axum::routing::delete(delete_training_run))
         .route("/v1/training/runs/{id}/checkpoints/{step}/install", post(install_training_checkpoint))
         .route("/v1/training/runs/{id}/checkpoints/listen", post(checkpoint_listening::listen))
-        .route("/v1/library/songs/{id}/stems", get(read_stems).post(start_separation))
+        .route("/v1/library/songs/{id}/stems", get(read_stems).post(start_separation).delete(cancel_separation))
         .route("/v1/library/songs/{id}/stems/{stem}", get(read_stem_audio))
         .route("/v1/library/songs/{id}/cover/auto", post(draw_cover_now))
         .route("/v1/activity", get(read_activity))
@@ -2639,17 +2641,69 @@ async fn editor_asset(Path(path): Path<String>) -> Result<axum::response::Respon
 #[derive(Debug, Clone, Serialize)]
 struct SeparationRun {
     song_id: String,
+    /// queued (accepted, the separator not started), separating, done, stopped.
+    stage: &'static str,
     /// Between 0 and 1.
     progress: f64,
     /// When the run began, in milliseconds since the Unix epoch.
     started_ms: u64,
     done: bool,
     error: Option<String>,
+    /// Why the run failed or stopped: cancelled, separation_failed, stems_not_in_library.
+    code: Option<&'static str>,
     stems: Vec<String>,
     /// Whether the graphics card did the work, once the run is over.
     used_gpu: Option<bool>,
     /// The library tracks the stems became.
     library_songs: Vec<String>,
+}
+
+impl SeparationRun {
+    fn queued(song_id: &str) -> Self {
+        Self { song_id: song_id.into(), stage: "queued", progress: 0.0, started_ms: unix_millis(), done: false, error: None, code: None, stems: vec![], used_gpu: None, library_songs: vec![] }
+    }
+
+    /// Records how the separator ended. `library` is what bringing the stems into the library answered.
+    fn finish(&mut self, outcome: anyhow::Result<(Vec<String>, bool)>, library: Option<anyhow::Result<(Vec<String>, Option<String>)>>, stopped: bool) {
+        self.done = true;
+        match outcome {
+            Ok((stems, ran_on_gpu)) => {
+                self.stage = "done";
+                self.progress = 1.0;
+                self.used_gpu = Some(ran_on_gpu);
+                match library {
+                    Some(Ok((songs, problem))) => {
+                        self.library_songs = songs;
+                        if problem.is_some() {
+                            self.code = Some("stems_not_in_library");
+                        }
+                        self.error = problem;
+                    }
+                    Some(Err(error)) => {
+                        self.code = Some("stems_not_in_library");
+                        self.error = Some(format!("the stems are separated but did not reach the library: {error:#}"));
+                    }
+                    None => {}
+                }
+                self.stems = stems;
+            }
+            Err(error) if stopped => {
+                self.stage = "stopped";
+                self.code = Some("cancelled");
+                self.error = Some(format!("{error:#}"));
+            }
+            Err(error) => {
+                self.stage = "done";
+                self.code = Some("separation_failed");
+                self.error = Some(format!("{error:#}"));
+            }
+        }
+    }
+
+    /// Whether a run for this song is in progress and can be stopped.
+    fn stoppable(run: &Option<SeparationRun>, song_id: &str) -> bool {
+        run.as_ref().is_some_and(|run| !run.done && run.song_id == song_id)
+    }
 }
 
 /// What a track made by a tool says about where it came from: the track it
@@ -4929,14 +4983,20 @@ async fn start_separation(
         if run.as_ref().is_some_and(|run| !run.done) {
             return Err(api_error(StatusCode::CONFLICT, "a track is already being separated".into()));
         }
-        *run = Some(SeparationRun { song_id: id.clone(), progress: 0.0, started_ms: unix_millis(), done: false, error: None, stems: vec![], used_gpu: None, library_songs: vec![] });
+        state.separation_stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        *run = Some(SeparationRun::queued(&id));
     }
 
     let wanted = config.stems.clone();
     let background = state.clone();
     let song_id = id.clone();
     tokio::task::spawn_blocking(move || {
-        let outcome = separate_song_audio(&background, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &|| false);
+        let stop = || background.separation_stop.load(std::sync::atomic::Ordering::Relaxed);
+        if let Some(run) = background.separation_run.blocking_write().as_mut() {
+            run.stage = "separating";
+        }
+        let outcome = separate_song_audio(&background, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &stop);
+        let stopped = stop();
         let _guard = separation_guard;
         // still on this thread: the stems are hundreds of megabytes to copy
         let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
@@ -4946,31 +5006,24 @@ async fn start_separation(
         handle.spawn(async move {
             match &outcome {
                 Ok(_) => work_ended(&background, "stems", Ok(()), false),
-                Err(error) => work_ended(&background, "stems", Err(&format!("{error:#}")), false),
+                Err(error) => work_ended(&background, "stems", Err(&format!("{error:#}")), stopped),
             }
             if let Some(run) = background.separation_run.write().await.as_mut() {
-                run.done = true;
-                match outcome {
-                    Ok((stems, ran_on_gpu)) => {
-                        run.progress = 1.0;
-                        run.used_gpu = Some(ran_on_gpu);
-                        match library {
-                            Some(Ok((songs, problem))) => {
-                                run.library_songs = songs;
-                                run.error = problem;
-                            }
-                            Some(Err(error)) => run.error = Some(format!("the stems are separated but did not reach the library: {error:#}")),
-                            None => {}
-                        }
-                        run.stems = stems;
-                    }
-                    Err(error) => run.error = Some(format!("{error:#}")),
-                }
+                run.finish(outcome, library, stopped);
             }
         });
     });
 
     Ok(Json(serde_json::json!({ "started": true, "song_id": id })))
+}
+
+/// Stops the separation of this song at work.
+async fn cancel_separation(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if !SeparationRun::stoppable(&*state.separation_run.read().await, &id) {
+        return Err(typed_coded_error(StatusCode::CONFLICT, "no_separation_running", "this song is not being separated"));
+    }
+    state.separation_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    Ok(Json(serde_json::json!({ "cancelled": true, "song_id": id })))
 }
 
 
@@ -15966,6 +16019,52 @@ mod tests {
         let status = response.status();
         let bytes = axum::body::to_bytes(response.into_body(), 8192).await.unwrap();
         (status, serde_json::from_slice(&bytes).unwrap())
+    }
+
+    #[test]
+    fn stems_run_reports_a_stage_while_it_works_and_a_code_when_it_ends_badly() {
+        let queued = SeparationRun::queued("s1");
+        let shown = serde_json::to_value(&queued).unwrap();
+        assert_eq!(shown["stage"], "queued");
+        assert_eq!(shown["done"], false);
+        assert!(shown["code"].is_null());
+
+        let mut run = SeparationRun::queued("s1");
+        run.stage = "separating";
+        assert_eq!(serde_json::to_value(&run).unwrap()["stage"], "separating");
+
+        let mut done = SeparationRun::queued("s1");
+        done.finish(Ok((vec!["vocals".into()], true)), Some(Ok((vec!["l1".into()], None))), false);
+        assert!(done.done && done.error.is_none() && done.code.is_none());
+        assert_eq!((done.stage, done.stems.clone(), done.library_songs.clone(), done.used_gpu), ("done", vec!["vocals".to_string()], vec!["l1".to_string()], Some(true)));
+
+        let mut stopped = SeparationRun::queued("s1");
+        stopped.finish(Err(anyhow::anyhow!("Separation cancelled.")), None, true);
+        assert!(stopped.done);
+        assert_eq!((stopped.stage, stopped.code), ("stopped", Some("cancelled")));
+
+        let mut failed = SeparationRun::queued("s1");
+        failed.finish(Err(anyhow::anyhow!("out of memory")), None, false);
+        assert_eq!((failed.stage, failed.code), ("done", Some("separation_failed")));
+        assert_eq!(failed.error.as_deref(), Some("out of memory"));
+
+        let mut lost = SeparationRun::queued("s1");
+        lost.finish(Ok((vec!["vocals".into()], false)), Some(Err(anyhow::anyhow!("disk full"))), false);
+        assert_eq!(lost.code, Some("stems_not_in_library"));
+        assert!(lost.error.unwrap().contains("disk full"));
+        let mut partly = SeparationRun::queued("s1");
+        partly.finish(Ok((vec![], false)), Some(Ok((vec![], Some("one stem missing".into())))), false);
+        assert_eq!(partly.code, Some("stems_not_in_library"));
+    }
+
+    #[test]
+    fn stems_only_a_run_of_that_song_in_progress_can_be_stopped() {
+        assert!(!SeparationRun::stoppable(&None, "s1"));
+        let mut run = Some(SeparationRun::queued("s1"));
+        assert!(SeparationRun::stoppable(&run, "s1"));
+        assert!(!SeparationRun::stoppable(&run, "s2"));
+        run.as_mut().unwrap().finish(Err(anyhow::anyhow!("stopped")), None, true);
+        assert!(!SeparationRun::stoppable(&run, "s1"));
     }
 
     #[tokio::test]

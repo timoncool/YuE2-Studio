@@ -533,6 +533,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("playlist_select_preferred_take", "updated", "playlist"),
     ("playlist_delete", "deleted", "playlist"),
     ("stems_split", "started", "stems"),
+    ("stems_cancel", "cancelled", "stems"),
     ("karaoke_make", "started", "karaoke"),
     ("karaoke_delete", "deleted", "karaoke"),
     ("karaoke_set", "updated", "karaoke"),
@@ -2293,9 +2294,15 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "stems_get",
-                description: "The stems of a library song and the progress of a split.",
+                description: "The stems of a library song and the split at work or the last one (run: stage queued or separating, done, error, code - cancelled, separation_failed or stems_not_in_library).",
                 schema: || id_only("song_id", "library song id"),
                 call: |args| get(format!("/v1/library/songs/{}/stems", segment(&text(args, "song_id")?))),
+            },
+            Tool {
+                name: "stems_cancel",
+                description: "Stop the split of a library song at work (409 no_separation_running when it is not being split). stems_get run then ends with stage stopped and code cancelled.",
+                schema: || id_only("song_id", "library song id"),
+                call: |args| send(Method::DELETE, format!("/v1/library/songs/{}/stems", segment(&text(args, "song_id")?)), json!({})),
             },
             // ---------------------------------------------------------------- restore after compression
             Tool {
