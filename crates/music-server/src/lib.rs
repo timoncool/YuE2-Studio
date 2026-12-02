@@ -91,6 +91,8 @@ mod mic;
 mod vulkan_mem;
 mod chunked;
 mod separation;
+mod worker;
+pub use worker::run_worker;
 mod restore;
 mod rvc_voices;
 mod rvc_catalog;
@@ -1657,6 +1659,9 @@ static STUDIO_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 
 /// Standalone service entry point. Developers can run it on a separate port.
 pub async fn serve() -> anyhow::Result<()> {
+    if let Some(result) = run_worker() {
+        return result;
+    }
     serve_on_port(standalone_studio_port(env::var("YUE_STUDIO_PORT").ok().as_deref())).await
 }
 
@@ -2943,7 +2948,7 @@ fn roformer_on_card(state: &AppState, runtime: lyrics_sync::OnnxFlavour) -> bool
         separation::RoformerBuild::Cpu => false,
         separation::RoformerBuild::Vulkan => true,
         separation::RoformerBuild::Cuda13 | separation::RoformerBuild::Cuda12 => {
-            hardware::hardware().card_cuda.is_some_and(|cuda| state.engine_runtime.missing(Some(cuda)).is_empty())
+            cached_tool_gpu().is_ok_and(|plan| state.engine_runtime.missing(plan.cuda_build()).is_empty())
         }
     }
 }
@@ -3804,10 +3809,12 @@ async fn separation_status(State(state): State<AppState>) -> Json<Value> {
             };
             let available = card.is_some() && separation::roformer_asset(build).is_some();
             let missing = separation::roformer_asset(build).filter(|asset| !state.separator.downloader().is_installed(asset)).map_or(0, |asset| asset.bytes);
-            let shared: u64 = match build {
-                RoformerBuild::Cuda12 | RoformerBuild::Cuda13 => state.engine_runtime.missing(hardware::hardware().card_cuda).iter().map(|asset| asset.bytes).sum(),
-                _ => 0,
+            let shared = match build {
+                RoformerBuild::Cuda12 => state.engine_runtime.missing(Some(hardware::CudaBuild::Cuda12)),
+                RoformerBuild::Cuda13 => state.engine_runtime.missing(Some(hardware::CudaBuild::Cuda13)),
+                _ => Vec::new(),
             };
+            let shared: u64 = shared.iter().map(|asset| asset.bytes).sum();
             let gpu = roformer_on_card(&state, config.runtime);
             let selected_bytes = separation::Separator::roformer_engine(gpu).filter(|asset| !state.separator.downloader().is_installed(asset)).map_or(0, |asset| asset.bytes);
             (separation::roformer_model(), state.separator.roformer_runtime_installed(gpu), selected_bytes,
@@ -4431,7 +4438,7 @@ struct RoformerVocals {
 impl training::VocalSeparator for RoformerVocals {
     fn separate(&self, mix: &std::path::Path, out: &std::path::Path) -> anyhow::Result<()> {
         let audio = audio_pcm::decode_stereo_44k(mix)?;
-        let (vocals, _) = self.separator.separate_roformer(&audio, self.gpu)?;
+        let (vocals, _) = self.separator.separate_roformer(&audio, self.gpu, &|| false)?;
         separation::write_wav_stereo(out, &vocals)
     }
 }
@@ -5414,6 +5421,31 @@ fn write_stem_wav(state: &AppState, path: PathBuf, samples: &[f32]) -> anyhow::R
     rvc_quick::publish_stems(&state.stem_revisions, &[(staged.to_path_buf(), path)], None)
 }
 
+fn produce_roformer_stems(
+    library: &library::Library,
+    revisions: &StemRevisions,
+    song_id: &str,
+    wanted: &[String],
+    separate: impl FnOnce() -> anyhow::Result<(Vec<f32>, Vec<f32>)>,
+    control: &impl StemSeparationControl,
+) -> anyhow::Result<Vec<String>> {
+    let (vocals, instrumental) = separate()?;
+    let staging = tempfile::tempdir_in(library.media_dir()).context("Create RoFormer stem staging in the library")?;
+    let mut stems = Vec::new();
+    let mut written = Vec::new();
+    for (name, samples) in [("vocals", vocals), ("instrumental", instrumental)] {
+        if wanted.iter().any(|stem| stem == name) {
+            let staged = staging.path().join(format!("{name}.wav"));
+            separation::write_wav_stereo(&staged, &samples)?;
+            stems.push((staged, library_stem_path(library, song_id, name)));
+            written.push(name.to_string());
+        }
+    }
+    control.begin_publication()?;
+    rvc_quick::publish_stems(revisions, &stems, None)?;
+    Ok(written)
+}
+
 /// Runs the selected separator and writes the requested stems.
 #[allow(clippy::too_many_arguments)]
 fn separate_song_audio(
@@ -5424,15 +5456,11 @@ fn separate_song_audio(
     anyhow::ensure!(!cancelled(), "Separation cancelled.");
     let audio = audio_pcm::decode_stereo_44k(audio_path)?;
     if engine == separation::Engine::Roformer {
-        let (vocals, instrumental) = state.separator.separate_roformer(&audio, roformer_gpu)?;
-        control.begin_publication()?;
-        let mut written = Vec::new();
-        for (name, samples) in [("vocals", vocals), ("instrumental", instrumental)] {
-            if wanted.iter().any(|stem| stem == name) {
-                write_stem_wav(state, stem_path(state, song_id, name), &samples)?;
-                written.push(name.to_string());
-            }
-        }
+        let written = produce_roformer_stems(
+            &state.library, &state.stem_revisions, song_id, wanted,
+            || state.separator.separate_roformer(&audio, roformer_gpu, &cancelled),
+            control,
+        )?;
         return Ok((written, roformer_gpu));
     }
     let separated = separation::separate_htdemucs(&state.acpp, &state.separator.model_path(), &audio, separation_build(runtime)?, &cancelled)?;
@@ -11145,7 +11173,7 @@ async fn separate_vocal_for_recognition(state: &AppState, mix: &std::path::Path)
     let target = out.clone();
     let separated = tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
         let audio = audio_pcm::decode_stereo_44k(&mix)?;
-        let (vocals, _instrumental) = separator.separate_roformer(&audio, gpu)?;
+        let (vocals, _instrumental) = separator.separate_roformer(&audio, gpu, &|| false)?;
         separation::write_wav_stereo(&target, &vocals)
     })
     .await
@@ -15764,8 +15792,10 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
                 let input = temporary.path().join(format!("mix.{extension}"));
                 std::fs::write(&input, audio)?;
                 let samples = audio_pcm::decode_stereo_44k(&input)?;
+                let cancelled = || progress_state.jobs.blocking_read().get(&progress_id).is_none_or(|active| matches!(active.status, MusicJobStatus::Cancelled));
                 if let Some((separator, gpu)) = roformer {
-                    let (voice, _) = separator.separate_roformer(&samples, gpu)?;
+                    let (voice, _) = separator.separate_roformer(&samples, gpu, &cancelled)
+                        .map_err(|error| if cancelled() { anyhow::anyhow!("Vocals extraction cancelled") } else { error })?;
                     let stereo = audio_post::Stereo { rate: 44_100, left: voice.iter().step_by(2).copied().collect(), right: voice.iter().skip(1).step_by(2).copied().collect() };
                     let output = temporary.path().join("vocals.wav");
                     audio_pcm::write_wav_f32(&output, &stereo)?;
@@ -15777,7 +15807,6 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
                         active.message = "Extracting vocals with HT-Demucs.".into();
                     }
                 }
-                let cancelled = || progress_state.jobs.blocking_read().get(&progress_id).is_none_or(|active| matches!(active.status, MusicJobStatus::Cancelled));
                 let separated = separation::separate_htdemucs(&acpp, &model, &samples, build?, &cancelled)
                     .map_err(|error| if cancelled() { anyhow::anyhow!("Vocals extraction cancelled") } else { error })?;
                 let voice = separated.stems.into_iter().find(|stem| stem.name == "vocals").context("the separator returned no vocals")?;
@@ -17113,6 +17142,7 @@ pub(crate) fn coded_error(status: StatusCode, code: &str, error: impl Into<Strin
 mod tests {
     use super::*;
     use axum::http::Method;
+    use std::time::Duration;
 
     #[tokio::test]
     async fn cover_retry_preserves_real_art_and_replaces_a_pinned_placeholder_only_manually() {
@@ -17288,6 +17318,106 @@ mod tests {
         assert_eq!(error["error"], "stem publication has already started");
         assert!(error.get("cancelled").is_none());
         assert!(!control.stop_requested());
+    }
+
+    #[test]
+    #[ignore = "subprocess fixture"]
+    fn stems_roformer_worker_fixture() {
+        let mode = env::var("YUE_TEST_ROFORMER_MODE").unwrap();
+        let private = PathBuf::from(env::var_os("YUE_TEST_ROFORMER_DIR").unwrap());
+        if mode == "engine" {
+            let lock = std::fs::File::create(private.join("engine.lock")).unwrap();
+            fs2::FileExt::lock_exclusive(&lock).unwrap();
+            std::fs::write(private.join("engine.ready"), []).unwrap();
+            std::thread::sleep(Duration::from_secs(20));
+            return;
+        }
+        worker::bind_worker_children().unwrap();
+        separation::write_wav_stereo(&private.join("vocals.wav"), &[0.5, -0.5]).unwrap();
+        if mode == "fail" {
+            eprintln!("could not load the model weights");
+            std::process::exit(7);
+        }
+        if mode == "cancel" {
+            let status = std::process::Command::new(env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "tests::stems_roformer_worker_fixture"])
+                .env("YUE_TEST_ROFORMER_MODE", "engine")
+                .status().unwrap();
+            assert!(status.success());
+        }
+        separation::write_wav_stereo(&private.join("instrumental.wav"), &[-0.5, 0.5]).unwrap();
+    }
+
+    fn stems_roformer_test_run(mode: &str) -> (SeparationRun, tempfile::TempDir, library::Library) {
+        let root = tempfile::tempdir().unwrap();
+        let root_path = std::path::absolute(root.path()).unwrap();
+        let private = root_path.join("private");
+        let media = root_path.join("media");
+        std::fs::create_dir(&private).unwrap();
+        std::fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(root_path.join("library.sqlite"), media).unwrap();
+        let mut command = std::process::Command::new(env::current_exe().unwrap());
+        command.args(["--ignored", "--nocapture", "--exact", "tests::stems_roformer_worker_fixture"])
+            .current_dir(&root_path)
+            .env("YUE_TEST_ROFORMER_MODE", mode)
+            .env("YUE_TEST_ROFORMER_DIR", &private);
+        let started = std::time::Instant::now();
+        let stop = || mode == "cancel" && (private.join("engine.ready").is_file() || started.elapsed() > Duration::from_secs(8));
+        let wanted = ["vocals".to_string(), "instrumental".to_string()];
+        let outcome = produce_roformer_stems(&library, &StemRevisions::default(), "song", &wanted, || {
+            worker::run(command, &private.join("worker.log"), &stop)?;
+            Ok((
+                audio_pcm::decode_stereo_44k(&private.join("vocals.wav"))?,
+                audio_pcm::decode_stereo_44k(&private.join("instrumental.wav"))?,
+            ))
+        }, &stop);
+        let mut run = SeparationRun::queued("song");
+        run.finish(outcome.map(|stems| (stems, false)), None, stop());
+        (run, root, library)
+    }
+
+    #[test]
+    fn stems_roformer_cancels_the_worker_and_engine_without_publishing() {
+        let (run, root, library) = stems_roformer_test_run("cancel");
+        let private = root.path().join("private");
+        assert!(private.join("engine.ready").is_file(), "{:?}", run.error);
+        assert!(private.join("vocals.wav").is_file(), "the worker had a partial stem");
+        assert_eq!((run.stage, run.code), ("stopped", Some("cancelled")));
+        assert!(run.stems.is_empty());
+        assert!(!library_stem_path(&library, "song", "vocals").exists());
+        assert!(!library_stem_path(&library, "song", "instrumental").exists());
+        let lock = std::fs::OpenOptions::new().read(true).write(true).open(private.join("engine.lock")).unwrap();
+        let deadline = std::time::Instant::now() + Duration::from_secs(2);
+        loop {
+            match fs2::FileExt::try_lock_exclusive(&lock) {
+                Ok(()) => break,
+                Err(error) => assert_eq!(error.raw_os_error(), fs2::lock_contended_error().raw_os_error(), "{error}"),
+            }
+            assert!(std::time::Instant::now() < deadline, "the engine held its lock after cancellation");
+            std::thread::sleep(Duration::from_millis(25));
+        }
+    }
+
+    #[test]
+    fn stems_roformer_worker_success_publishes_both_stems() {
+        let (run, _root, library) = stems_roformer_test_run("success");
+        assert_eq!((run.stage, run.code), ("done", None), "{:?}", run.error);
+        assert_eq!(run.stems, ["vocals", "instrumental"]);
+        for name in &run.stems {
+            let audio = audio_pcm::decode_stereo_44k(&library_stem_path(&library, "song", name)).unwrap();
+            assert_eq!(audio.len(), 2);
+        }
+    }
+
+    #[test]
+    fn stems_roformer_worker_error_reports_the_reason_without_publishing() {
+        let (run, _root, library) = stems_roformer_test_run("fail");
+        assert_eq!((run.stage, run.code), ("done", Some("separation_failed")));
+        let error = run.error.unwrap();
+        assert!(error.contains("Mel-Band RoFormer worker failed"), "{error}");
+        assert!(error.contains("could not load the model weights"), "{error}");
+        assert!(!library_stem_path(&library, "song", "vocals").exists());
+        assert!(!library_stem_path(&library, "song", "instrumental").exists());
     }
 
     #[tokio::test]

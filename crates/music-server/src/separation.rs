@@ -119,8 +119,10 @@ pub fn roformer_build(gpu: bool, card: Option<crate::hardware::CudaBuild>, other
 
 /// The build this machine runs RoFormer on, `gpu` or not.
 pub fn machine_roformer_build(gpu: bool) -> RoformerBuild {
-    let hardware = crate::hardware::hardware();
-    roformer_build(gpu, hardware.card_cuda, hardware.gpu_name.is_some() && !hardware.nvidia)
+    if gpu && let Ok(plan) = crate::cached_tool_gpu() {
+        return roformer_build(true, plan.cuda_build(), plan.resolved_vulkan_gpu.is_some());
+    }
+    RoformerBuild::Cpu
 }
 
 /// The libraries a Windows CUDA build loads from beside it: cuBLAS of its CUDA, and for CUDA 12 its runtime, which
@@ -177,7 +179,11 @@ impl Separator {
     }
 
     pub fn roformer_cli(&self, gpu: bool) -> Option<PathBuf> {
-        let engine = Self::roformer_engine(gpu)?;
+        self.roformer_cli_for(machine_roformer_build(gpu))
+    }
+
+    fn roformer_cli_for(&self, build: RoformerBuild) -> Option<PathBuf> {
+        let engine = roformer_asset(build)?;
         let name = if cfg!(windows) { "bs_roformer-cli.exe" } else { "bs_roformer-cli" };
         Some(self.downloader.runtime_dir(engine.unzip_into?).join(name))
     }
@@ -224,19 +230,40 @@ impl Separator {
     }
 
     /// The vocals and the rest of interleaved 44.1 kHz stereo, through Dub Studio's separator.
-    pub fn separate_roformer(&self, samples: &[f32], gpu: bool) -> Result<(Vec<f32>, Vec<f32>)> {
-        let cli = self.roformer_cli(gpu).context("Mel-Band RoFormer has no build for this platform")?;
+    pub fn separate_roformer(
+        &self, samples: &[f32], gpu: bool, stop: &dyn Fn() -> bool,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        let (build, cuda_device) = if gpu {
+            let plan = crate::cached_tool_gpu().map_err(anyhow::Error::msg)?;
+            let build = roformer_build(true, plan.cuda_build(), plan.resolved_vulkan_gpu.is_some());
+            let cuda_device = plan.to_engine(None).cuda_visible_device;
+            (build, cuda_device)
+        } else {
+            (RoformerBuild::Cpu, None)
+        };
+        let cli = self.roformer_cli_for(build).context("Mel-Band RoFormer has no build for this platform")?;
+        let cli = std::path::absolute(cli).context("Resolve the RoFormer engine path")?;
+        let model = std::path::absolute(self.downloader.path_of(roformer_model())).context("Resolve the RoFormer model path")?;
         let work = tempfile::tempdir()?;
-        let mix = work.path().join("mix.wav");
+        let directory = std::path::absolute(work.path()).context("Resolve the RoFormer worker directory")?;
+        let mix = directory.join("mix.wav");
+        let stems = directory.join("stems");
         let stereo = audio_post::Stereo {
             rate: SAMPLE_RATE,
             left: samples.iter().step_by(CHANNELS).copied().collect(),
             right: samples.iter().skip(1).step_by(CHANNELS).copied().collect(),
         };
         crate::audio_pcm::write_wav_f32(&mix, &stereo)?;
-        let separated = dub_sep::separate(&mix, &work.path().join("stems"), &cli, &self.downloader.path_of(roformer_model()))
-            .map_err(|error| anyhow::anyhow!("Mel-Band RoFormer: {error}"))?;
-        Ok((crate::audio_pcm::decode_stereo_44k(&separated.vocals)?, crate::audio_pcm::decode_stereo_44k(&separated.instrumental)?))
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        command.arg(crate::worker::ROFORMER_FLAG).arg(&directory).arg(cli).arg(model);
+        if matches!(build, RoformerBuild::Cuda13 | RoformerBuild::Cuda12) {
+            command.env("CUDA_VISIBLE_DEVICES", cuda_device.context("No NVIDIA card selected for Mel-Band RoFormer")?);
+        }
+        crate::worker::run(command, &directory.join("worker.log"), stop)?;
+        Ok((
+            crate::audio_pcm::decode_stereo_44k(&stems.join("vocals.wav")).context("Read the RoFormer vocals stem")?,
+            crate::audio_pcm::decode_stereo_44k(&stems.join("instrumental.wav")).context("Read the RoFormer instrumental stem")?,
+        ))
     }
 }
 
