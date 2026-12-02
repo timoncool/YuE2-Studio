@@ -86,6 +86,20 @@
   {
    "engine": "acestep-cpp",
    "platform": "macos-aarch64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "bytes": 2838317,
+   "sha256": "ab66fd0d8665d8ccb28db5054d3727fc9b29a88a22fe6da2f6011d5cd787aecf",
+   "executable": "ace-server",
+   "required": {
+    "ace-server": "15ee79d657dc1ce55b3895a6f24cc7c6c3e37421826899af42a94da1c205bee6"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "macos-aarch64",
    "revision": "6e0e414ec1131da7c0724adb1079d581bbf6cbf3",
    "directory": "acestep-cpp-6e0e414ec113",
    "archive": "ace-runtime-6e0e414-macos-arm64.tar.gz",
