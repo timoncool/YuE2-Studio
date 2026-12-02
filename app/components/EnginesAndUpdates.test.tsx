@@ -56,7 +56,7 @@ it.each([false, true])('checks the release plan after the catalogue refresh (old
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).toContain('Component catalogue no. 12');
     expect(host.textContent).toContain('the one built into this version');
@@ -113,7 +113,7 @@ it.each([false, true])('shows an unreachable warning if the failed refresh leave
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).not.toContain(engineCardText.en.catalogueUnreachable);
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
@@ -151,7 +151,7 @@ it.each([
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.textContent).toContain('Component catalogue no. 12');
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
@@ -195,7 +195,7 @@ it('keeps a manual rejection through a failed catalogue status read and clears i
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
@@ -241,7 +241,7 @@ it('puts a failed components read on the catalogue line without dropping the eng
   const root = createRoot(host);
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   try {
-    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="updates" /></QueryClientProvider>));
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     expect(host.querySelector('[data-engine="local"]')?.textContent).toContain('/engines/yue-server');
     expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('acestep.cpp');
@@ -465,7 +465,7 @@ it('opens the engine targeted by Settings and keeps the same RVC install control
     expect([...model.querySelectorAll('span')].filter(node => node.textContent === 'RVC')).toHaveLength(1);
     const install = model.querySelector('button');
     expect(install?.textContent).toContain('100 MB');
-    await render('rvc');
+    await render('engines:rvc');
     expect(tab(host, 'engines').getAttribute('aria-checked')).toBe('true');
     const rvc = enginePanel(host).querySelector('[data-engine="rvc"]')!;
     expect(rvc.querySelector('details button')).toBe(install);

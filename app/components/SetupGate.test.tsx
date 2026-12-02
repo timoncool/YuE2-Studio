@@ -466,12 +466,14 @@ describe('saving a model set from Settings', () => {
 
   async function mountSettings({
     installed = true, selected = true, initialTarget = 'models', configured = false,
+    selectedProfile = false,
     selections = [localCover] as { capability: string; mode: string; local_engine: string | null; cloud_model: string | null }[],
     readCloudCatalog = async () => response(emptyCloudCatalog),
     karaoke = { provider: 'parakeet', openrouter_model: null as string | null },
     assistant = { provider: 'none', openrouter_model: null as string | null },
   } = {}) {
     const close = vi.fn();
+    let active: { profile_id: string; status: 'downloading'; downloaded_bytes: number; total_bytes: number } | null = null;
     calls = [];
     save = async () => response({});
     vi.mocked(useOpenRouterSettings).mockReturnValue({
@@ -484,12 +486,21 @@ describe('saving a model set from Settings', () => {
         engine_ready: true,
         first_run: false,
         recommended_profile_id: 'next',
-        active: null,
+        active,
         installed_components: installed ? [...previous, next[0]] : previous,
+        selected_profile_id: selectedProfile ? 'previous' : null,
         selected_component_ids: selected ? previous : [],
         data_directory: '/studio-data',
       });
       if (url === '/setup/catalog') return response(catalog);
+      if (url === '/setup/download') {
+        active = { profile_id: JSON.parse(String(init?.body)).profile_id, status: 'downloading', downloaded_bytes: 1, total_bytes: 2 };
+        return response({});
+      }
+      if (url === '/setup/cancel') {
+        active = null;
+        return response({});
+      }
       if (url === '/v1/storage') return response({
         storage: { directory: '/studio-models', chosen: null, free_bytes: 1000, total_bytes: 2000, used_bytes: 100 },
       });
@@ -540,9 +551,10 @@ describe('saving a model set from Settings', () => {
     root = createRoot(host);
     function SettingsWindow() {
       const [target, setTarget] = React.useState(initialTarget);
+      const [open, setOpen] = React.useState(true);
       return <>
-        <button onClick={() => setTarget('models')}>Open models from the window bridge</button>
-        <SettingsModal isOpen target={target} onNavigate={setTarget} onClose={close} theme="light" onToggleTheme={() => {}} />
+        <button onClick={() => { setTarget('models'); setOpen(true); }}>Open models from the window bridge</button>
+        <SettingsModal isOpen={open} target={target} onNavigate={setTarget} onClose={() => { close(); setOpen(false); }} theme="light" onToggleTheme={() => {}} />
       </>;
     }
     const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -585,6 +597,45 @@ describe('saving a model set from Settings', () => {
     expect(host.querySelector('section[aria-label="Models and engines"]')).not.toBeNull();
     expect(host.querySelector('[data-value="engines"]')?.getAttribute('aria-checked')).toBe('true');
     expect([...host.querySelectorAll('summary')].some(summary => summary.textContent?.includes('updateSettingsEntry'))).toBe(false);
+  });
+
+  it.each([
+    ['models:local', 'models', '[data-model="local"]'],
+    ['models:acestep-cpp', 'models', '[data-model="acestep-cpp"]'],
+    ['models:minimaxmusic-cpp', 'models', '[data-model="minimaxmusic-cpp"]'],
+    ['engines:local', 'engines', '[data-engine="local"]'],
+  ])('opens %s on the %s tab and scrolls to its card or engine', async (initialTarget, tab, selector) => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await mountSettings({ initialTarget });
+      expect(host.querySelector(`[data-value="${tab}"]`)?.getAttribute('aria-checked')).toBe('true');
+      expect(scroll.mock.contexts).toContain(host.querySelector(selector));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('shows progress and can cancel a different YuE2 set after reopening Settings', async () => {
+    await mountSettings({ installed: false, selectedProfile: true });
+    const nextSet = host.querySelector<HTMLInputElement>('[data-model="local"] input[value="next"]')!;
+    await act(async () => nextSet.click());
+    await press('Download ·');
+    expect(JSON.parse(String(mutations()[0].init?.body))).toEqual({ profile_id: 'next' });
+    await press('done');
+    expect(host.querySelector('[data-model="local"]')).toBeNull();
+
+    await press('Open models from the window bridge');
+    const card = host.querySelector('[data-model="local"]')!;
+    expect(card.querySelector<HTMLInputElement>('input[value="previous"]')?.checked).toBe(true);
+    const progress = card.querySelector('[role="progressbar"]');
+    expect(progress?.getAttribute('aria-valuenow')).toBe('50');
+    expect(progress?.closest('details:not([open]), [hidden]')).toBeNull();
+    const cancel = [...card.querySelectorAll('button')].find(button => button.textContent === 'cancelDownload')!;
+    expect(cancel?.closest('details:not([open]), [hidden]')).toBeNull();
+    await act(async () => cancel.click());
+    expect(calls.filter(({ url }) => url === '/setup/cancel')).toHaveLength(1);
+    expect(card.querySelector('[role="progressbar"]')).toBeNull();
   });
 
   it('folds the own set by default and groups both folders under Storage', async () => {

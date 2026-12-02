@@ -38,12 +38,15 @@ async function responseError(response: Response): Promise<string> {
   return body?.error ?? `HTTP ${response.status}`;
 }
 
+export type YueActiveDownload = { profileId: string | null; controls: React.ReactNode };
+
 /** `manage` adds deleting a set and a half-finished download, for Settings; the create form only chooses. */
-export function YueModelSetPicker({ onChanged, manage = false, connectionShownByParent = false, revision }: {
+export function YueModelSetPicker({ onChanged, manage = false, connectionShownByParent = false, revision, activeDownload }: {
   onChanged: () => void;
   manage?: boolean;
   revision?: string;
   connectionShownByParent?: boolean;
+  activeDownload?: YueActiveDownload;
 }) {
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
@@ -92,7 +95,7 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
       id: profile.id, label: profile.label, labels: profile.labels, vram_gb: profile.vram_gb, advanced: profile.advanced,
       recommended: profile.id === recommended, total_bytes: profile.total_bytes, components: profile.components,
       missing, missing_bytes: missing.reduce((sum, id) => sum + (bytes.get(id) ?? 0), 0), ready: missing.length === 0,
-      installing: status?.active?.status === 'downloading' && status.active.profile_id === profile.id,
+      installing: activeDownload?.profileId === profile.id || (status?.active?.status === 'downloading' && status.active.profile_id === profile.id),
     };
   });
   const customIds = status?.selected_profile_id ? undefined : status?.selected_component_ids;
@@ -174,25 +177,29 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   };
 
   const failure = error === 'offline' ? null : error;
-  if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
+  const otherDownload = activeDownload && (selected?.ready || activeDownload.profileId !== selected?.id) ? activeDownload : undefined;
+  if (!catalog) return <>{failure && <FailureNote compact failure={failure} />}{otherDownload?.controls}</>;
   return (
     <fieldset disabled={offline || replacingIncompleteCustom} className="min-w-0">
-      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled settings={manage} connectionShownByParent={connectionShownByParent}
-        onSelect={id => {
-          const selection = { profile_id: id };
-          wanted.current = selection;
-          setChosen(id);
-          settle(selection);
-        }}
-        onChanged={() => { void load(); onChanged(); }}
-        onReady={() => {
-          if (!wanted.current && selectedId) wanted.current = { profile_id: selectedId };
-          const selection = wanted.current;
-          if (selection && 'profile_id' in selection) settle(selection);
-        }}
-        onRemove={manage ? id => setRemoving(catalog.profiles.find(entry => entry.id === id) ?? null) : undefined}
-        partial={id => partialIds(id).length > 0}
-        onDiscardPartial={manage ? id => void remove(partialIds(id)) : undefined} />
+      <fieldset disabled={Boolean(otherDownload)} className="min-w-0">
+        <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled settings={manage} connectionShownByParent={connectionShownByParent}
+          onSelect={id => {
+            const selection = { profile_id: id };
+            wanted.current = selection;
+            setChosen(id);
+            settle(selection);
+          }}
+          onChanged={() => { void load(); onChanged(); }}
+          onReady={() => {
+            if (!wanted.current && selectedId) wanted.current = { profile_id: selectedId };
+            const selection = wanted.current;
+            if (selection && 'profile_id' in selection) settle(selection);
+          }}
+          onRemove={manage ? id => setRemoving(catalog.profiles.find(entry => entry.id === id) ?? null) : undefined}
+          partial={id => partialIds(id).length > 0}
+          onDiscardPartial={manage ? id => void remove(partialIds(id)) : undefined} />
+      </fieldset>
+      {otherDownload?.controls}
       {failure && <FailureNote compact failure={failure} onClose={() => setError(null)} />}
       {removing && <ConfirmDialog isOpen title={text.removeSet(removing.labels?.[language] ?? removing.label)} confirmLabel={text.remove}
         message={text.removeSetConfirm(removing.labels?.[language] ?? removing.label)}

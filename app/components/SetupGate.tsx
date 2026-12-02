@@ -23,6 +23,7 @@ import { CatalogBadge } from './kit/Catalog';
 import { FieldLabel } from './kit/FieldLabel';
 import { modelPageLabels } from '../i18n/enginePage';
 import { WorkProgress } from './WorkProgress';
+import type { YueActiveDownload } from './YueModelSetPicker';
 import { Disclosure } from './kit/Disclosure';
 import { Select } from './kit/Select';
 import { ErrorNote, failureOf } from './kit/ErrorNote';
@@ -839,6 +840,7 @@ type SettingsParts = {
   storage: React.ReactNode;
   extras: React.ReactNode;
   modelRevision?: string;
+  yueDownload?: YueActiveDownload;
 };
 
 export const SetupGate: React.FC<{
@@ -1057,8 +1059,16 @@ export const SetupGate: React.FC<{
   };
 
   const cancel = async () => {
-    await fetch('/setup/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) }).catch(() => undefined);
-    await refresh().catch(() => undefined);
+    try {
+      const response = await fetch('/setup/cancel', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({}) });
+      if (settings && !response.ok) throw new Error(await errorMessage(response));
+      if (settings) setErrorNote(current => current?.key === 'componentCancel' ? null : current);
+    } catch (reason) {
+      if (settings) setError(reason instanceof Error ? reason.message : String(reason), 'componentCancel');
+    }
+    await refresh().catch(reason => {
+      if (settings) showReadFailure(reason);
+    });
   };
 
   const roleChoices = (
@@ -1312,16 +1322,12 @@ export const SetupGate: React.FC<{
   );
 
   if (renderSettings) {
-    const customJob = active?.status === 'downloading' && !active.profile_id;
     const ownDetails = <>
       <Disclosure title={modelPageLabels[language].ownRoles}>
         <div className="space-y-3">
           {roleChoices}
-          {customJob ? <>
-            <WorkProgress label={`${t('downloading')} · ${bytes(active.downloaded_bytes)} / ${bytes(active.total_bytes)}`} percent={progress} />
-            <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>
-          </> : chosenIds && missing.length > 0 &&
-            <PrimaryButton disabled={starting || jobRunning} onClick={() => void download()}>
+          {!jobRunning && chosenIds && missing.length > 0 &&
+            <PrimaryButton disabled={starting} onClick={() => void download()}>
               {starting && <Loader2 size={14} className="animate-spin" />}
               {t('downloadSelectedProfile')} · {bytes(selectedComponentBytes(catalog?.components || [], missing))}
             </PrimaryButton>}
@@ -1339,6 +1345,13 @@ export const SetupGate: React.FC<{
     return renderSettings({
       ownStatus: <>{error?.key !== 'modelsAdopt' && setupFailure}{mirrorOffer}</>,
       ownDetails,
+      yueDownload: jobRunning ? {
+        profileId: active.profile_id,
+        controls: <div className="space-y-2">
+          <WorkProgress label={`${t('downloading')} · ${bytes(active.downloaded_bytes)} / ${bytes(active.total_bytes)}`} percent={progress} />
+          <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>
+        </div>,
+      } : undefined,
       storage: <ModelStorageCard modelsPage offline={offline} dataDirectory={status?.data_directory} portable={status?.portable}
         adoptAction={status?.data_directory && adoptAction} adoptFeedback={<>{adoptFeedback}{error?.key === 'modelsAdopt' && setupFailure}</>} />,
       extras,

@@ -16,7 +16,7 @@ import { isDesktop } from '../services/externalLinks';
 import { engineCardText } from '../i18n/engineCards';
 import { useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
-import { YueModelSetPicker } from './YueModelSetPicker';
+import { YueModelSetPicker, type YueActiveDownload } from './YueModelSetPicker';
 import { ModelRow, CatalogueModelRow, modelInstallPath, type ModelVariant } from './ModelRows';
 import { UpdatePlanView, type UpdatePlan, type UpdatePlanHandle } from './UpdateScreen';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
@@ -40,10 +40,6 @@ const engineNames = {
 };
 type EngineId = keyof typeof engineNames;
 type PageTab = 'models' | 'engines' | 'storage';
-
-function tabForFocus(focus: string | undefined): PageTab {
-  return focus && (focus === 'updates' || Object.prototype.hasOwnProperty.call(engineNames, focus)) ? 'engines' : 'models';
-}
 
 const profileEngines = [
   { id: 'acestep-cpp', name: 'ACE-Step', path: '/v1/music/native/acestep-cpp/profiles' },
@@ -189,30 +185,31 @@ function NativeEngineQuality({ engine, name, offline, onChanged }: { engine: 'ac
 
 export type ModelsPageHandle = { showModels: () => void };
 
-export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extras, modelRevision, ref }: {
+export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, extras, modelRevision, yueDownload, ref }: {
   focus?: string; ownStatus?: ReactNode; ownDetails?: ReactNode; storage?: ReactNode; extras?: ReactNode; modelRevision?: string;
   ref?: Ref<ModelsPageHandle>;
+  yueDownload?: YueActiveDownload;
 }) {
   const { language, t } = useI18n();
   const { offline, failedPolls } = useStudioConnection();
   const desktop = isDesktop();
   const wasOffline = useRef(false);
   const [showUnsupported, setShowUnsupported] = useState(false);
-  const [tab, setTab] = useState<PageTab>(() => tabForFocus(focus));
+  const [focusTab, focusId, focusModel] = focus.split(':');
+  const engineFocus = focusTab === 'engines' ? focusId : undefined;
+  const modelFocus = focusTab === 'models' ? focusId : undefined;
+  const targetTab = engineFocus && (engineFocus === 'updates' || Object.prototype.hasOwnProperty.call(engineNames, engineFocus)) ? 'engines' : 'models';
+  const [tab, setTab] = useState<PageTab>(targetTab);
   useImperativeHandle(ref, () => ({ showModels: () => setTab('models') }), []);
   const [plan, setPlan] = useState<UpdatePlan | null>(null);
   const enginePanel = useRef<HTMLElement>(null);
+  const modelPanel = useRef<HTMLElement>(null);
   const rvcModelSlot = useRef<HTMLDivElement>(null);
   const rvcEngineSlot = useRef<HTMLDivElement>(null);
   const [rvcControls] = useState(() => document.createElement('div'));
   useEffect(() => {
-    if (focus) setTab(tabForFocus(focus));
-  }, [focus]);
-  useEffect(() => {
-    if (!focus || tab !== 'engines') return;
-    const target = Array.from(enginePanel.current?.querySelectorAll('[data-engine]') ?? []).find(item => item.getAttribute('data-engine') === focus);
-    target?.scrollIntoView?.({ block: 'nearest' });
-  }, [focus, offline, tab]);
+    if (focus) setTab(targetTab);
+  }, [focus, targetTab]);
   const [title, checking, unavailable] = enginePageStrings[language];
   const catalogueText = componentCatalogueStrings[language];
   const labels = modelPageLabels[language];
@@ -345,6 +342,8 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
   });
   let unsupportedCount = nativeEngines.filter(engine => engine.status.unsupported).length + Number(rvc?.supported === false);
   const unsupportedCatalogues = new Set<EngineId>();
+  let modelAnchor = focusModel === undefined ? modelFocus : undefined;
+  let focusedFamily: string | undefined;
 
   for (const [engine, engineName, path, result, setPendingInstalls] of [
     ['audio.cpp', engineNames['audio.cpp'], audioCppCatalogue, audioCpp, setAudioCppPending],
@@ -356,13 +355,19 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
     for (const model of models) {
       const [catalogueTitle, ...parts] = (model.label ?? model.name ?? model.id).split(' · ');
       const family = familyOf(model, catalogueTitle);
+      const focused = focusModel !== undefined && engine === modelFocus && (focusModel === model.id || focusModel === model.profile_id);
       const unsupported = model.supported === false || (!model.ready && !model.installing && (model.installable === false || (engine === 'hotstep' && model.install_path === null)));
       if (unsupported) unavailableModels += 1;
       if (unsupported && family) unsupportedCount += 1;
-      if (unsupported && !showUnsupported && family) continue;
+      if (unsupported && !showUnsupported && family && !focused) continue;
       const name = family?.name ?? catalogueTitle;
       const title = model.profile_id?.startsWith('stable_audio_3_small_') && catalogueTitle === name ? `${name} Small` : catalogueTitle;
       const key = family?.name ?? model.id;
+      if (focused) {
+        const primary = family?.primary;
+        focusedFamily = family?.name;
+        modelAnchor = primary === 'local' || profileEngines.some(entry => entry.id === primary) ? primary : key;
+      }
       const entry = variants.get(key) ?? { name, group: family?.group ?? catalogueGroup(model.task), variants: [] };
       if (!variants.has(key)) variants.set(key, entry);
       const quant = (parts.filter(part => part !== engineName).join(' · ') || model.quantization || '').replace(/\s*\(experimental\)/i, '')
@@ -388,7 +393,7 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
 
   const otherEngines = (name: string, open?: boolean) => {
     const entry = variants.get(name);
-    return entry && <Disclosure open={open} title={<>{labels.otherEngines}{entry.variants.some(variant => variant.inUse) && inUse}</>}>
+    return entry && <Disclosure open={focusedFamily === name ? true : open} title={<>{labels.otherEngines}{entry.variants.some(variant => variant.inUse) && inUse}</>}>
       {rows(name, entry.variants)}
     </Disclosure>;
   };
@@ -432,13 +437,24 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
     { id: 'rvc', status: { installed: rvc?.installed, unsupported: rvc?.supported === false, reason: rvc?.reason }, failure: rvcFailure },
   ];
   const storageTitle = settingsTails[language].storage;
+  const skeleton = offline && !data;
+
+  useLayoutEffect(() => {
+    if (!focus || tab !== targetTab || skeleton) return;
+    const anchor = tab === 'engines' ? engineFocus : modelAnchor;
+    if (!anchor) return;
+    const panel = tab === 'engines' ? enginePanel.current : modelPanel.current;
+    const attribute = tab === 'engines' || modelFocus === 'rvc' ? 'data-engine' : 'data-model';
+    const target = panel && Array.from(panel.querySelectorAll(`[${attribute}]`)).find(item => item.getAttribute(attribute) === anchor);
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [focus, tab, targetTab, skeleton, engineFocus, modelAnchor, modelFocus]);
 
   return (
     <section aria-label={title} className="space-y-4">
       {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}
         action={failedPolls >= 3 ? { label: t(desktop ? 'shellRestartStudio' : 'studioOfflineRetry'), disabled: restarting, run: () => void recheck() } : undefined} />}
       {offline && restartFailure && <FailureNote compact failure={restartFailure} onClose={() => setRestartFailure(null)} />}
-      {offline && !data ? <Skeleton lines={4} /> :
+      {skeleton ? <Skeleton lines={4} /> :
         <fieldset disabled={offline} className={`min-w-0 space-y-5 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
           <UpdatePlanView ref={updatePlan} connection="window" offline={offline} windowTitle={labels.updates}
             onPlan={setPlan} onDone={updateFinished} />
@@ -448,7 +464,7 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
             { value: 'storage', label: storageTitle },
           ]} />
 
-          <section aria-label={labels.shortNav} hidden={tab !== 'models'} className="space-y-5">
+          <section ref={modelPanel} aria-label={labels.shortNav} hidden={tab !== 'models'} className="space-y-5">
             {pairFailure && <FailureNote compact failure={pairFailure} />}
             {modelGroups.map(group => (
               <section key={group} aria-label={labels[group]} className="space-y-2">
@@ -460,10 +476,10 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
                       inUse={activeId === 'local' ? inUse : undefined} alternatives={otherEngines('YuE2')} details={ownDetails}>
                       {localFailure && <FailureNote compact failure={localFailure} />}
                       {ownStatus}
-                      <YueModelSetPicker manage connectionShownByParent revision={modelRevision} onChanged={() => void refresh()} />
+                      <YueModelSetPicker manage connectionShownByParent revision={modelRevision} activeDownload={yueDownload} onChanged={() => void refresh()} />
                     </QualityModelCard>
                     {nativeEngines.map(({ id, name, status, ready, failure }) => {
-                      const showPrimary = !status.unsupported || showUnsupported;
+                      const showPrimary = !status.unsupported || showUnsupported || modelFocus === id;
                       if (!showPrimary && !variants.has(name)) return null;
                       return <QualityModelCard key={id} id={id} engine={showPrimary ? id : undefined} name={name} about={text.about[id]} detailsLabel={labels.details}
                         status={showPrimary && modelStatus(ready, status.unsupported)} inUse={activeId === id ? inUse : undefined}
@@ -477,12 +493,12 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
                     family.name === key && (family.primary === 'local' || profileEngines.some(engine => engine.id === family.primary))))
                     .sort(([a], [b]) => familyOrder(a) - familyOrder(b))
                     .map(([key, entry]) => (
-                      <li key={key} className="rounded-xl border border-zinc-200 dark:border-white/10">
+                      <li key={key} data-model={key} className="rounded-xl border border-zinc-200 dark:border-white/10">
                         {entry.variants.length > 1 && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
                         {rows(entry.name, entry.variants)}
                       </li>
                     ))}
-                  {group === 'covers' && (rvc?.supported !== false || showUnsupported) &&
+                  {group === 'covers' && (rvc?.supported !== false || showUnsupported || modelFocus === 'rvc') &&
                     <ModelRow engine="rvc" title="RVC" description={text.about.rvc}
                       status={modelStatus(rvc?.installed, rvc?.supported === false)}>
                       {rvcFailure && <FailureNote compact failure={rvcFailure} />}
@@ -495,7 +511,7 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
                 </>}
               </section>
             ))}
-            {extras && <Disclosure title={t('optionalExtras')} open={focus === 'assistant' || focus === 'karaoke' ? true : undefined}>
+            {extras && <Disclosure title={t('optionalExtras')} open={modelFocus === 'assistant' || modelFocus === 'karaoke' ? true : undefined}>
               <div className="space-y-2">{extras}</div>
             </Disclosure>}
           </section>
@@ -503,7 +519,7 @@ export function EnginesAndUpdates({ focus, ownStatus, ownDetails, storage, extra
           <section ref={enginePanel} aria-label={labels.engines} hidden={tab !== 'engines'} className="space-y-3">
             <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 px-3 dark:divide-white/10 dark:border-white/10">
               {engineRows.map(({ id, status, failure }) => {
-                if (status.unsupported && !showUnsupported && focus !== id) return null;
+                if (status.unsupported && !showUnsupported && engineFocus !== id) return null;
                 const hasDetails = status.executable || status.backend || status.unsupported || id === 'rvc' && rvcNeedsInstall;
                 return <li key={id} data-engine={id} className="space-y-2 py-3">
                   <div className="flex flex-wrap items-center gap-2">

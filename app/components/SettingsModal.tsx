@@ -229,7 +229,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             {(section === 'models' || modelsVisited) && (
               <div className="mx-auto max-w-2xl" hidden={section !== 'models'}>
                 <SetupGate mode="settings" focus={focus} selectionRef={modelSelection}
-                  renderSettings={parts => <EnginesAndUpdates ref={modelsPage} focus={focus} {...parts} />} />
+                  renderSettings={parts => <EnginesAndUpdates ref={modelsPage} focus={section === 'models' && focus ? target : undefined} {...parts} />} />
               </div>
             )}
             {section === 'engine' && <EngineSettings />}
