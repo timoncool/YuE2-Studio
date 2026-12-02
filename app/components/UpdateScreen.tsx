@@ -221,8 +221,8 @@ export const UpdatePlanView: React.FC<{
   );
   const line = (key: string, name: string, version: React.ReactNode, size: string, why: string, done: number | null, cancelEngine?: string) => (
     <div key={key}>
-      <div className="flex items-center gap-2">
-        <span className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{name}</span>
+      <div className={`flex items-center gap-2${windowTitle ? ' flex-wrap @md:flex-nowrap' : ''}`}>
+        <span className={`text-sm font-semibold text-zinc-900 dark:text-white ${windowTitle ? '@md:truncate' : 'truncate'}`}>{name}</span>
         {version}
         <span className="ml-auto shrink-0 text-xs tabular-nums text-zinc-500">{size}</span>
         {cancelEngine && (
@@ -253,7 +253,7 @@ export const UpdatePlanView: React.FC<{
   const Frame = windowTitle && showApply ? 'section' : 'div';
   return (
     <Frame aria-label={Frame === 'section' ? windowTitle : undefined}
-      className={Frame === 'section' ? 'space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-white/10' : 'space-y-3'}>
+      className={Frame === 'section' ? '@container space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-white/10' : 'space-y-3'}>
       {Frame === 'section' && <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{windowTitle}</h3>}
       {actionError && <FailureNote compact={windowConnection} failure={actionError} onClose={() => setActionError(null)} />}
       {planError && (
@@ -280,14 +280,14 @@ export const UpdatePlanView: React.FC<{
       )}
       {!plan && !planError && !quietWhenEmpty && !windowTitle && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && !windowTitle && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
-      <div className={windowTitle && showApply ? 'flex flex-wrap items-start gap-3' : 'space-y-3'}>
+      <div className={windowTitle && showApply ? 'flex flex-col gap-3 @md:flex-row @md:items-start' : 'space-y-3'}>
         <div className="min-w-0 flex-1 space-y-3">
           {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
           {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
           {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
         </div>
         {showApply && (
-          <div className={`flex flex-wrap gap-3 ${windowTitle ? 'ml-auto flex-col items-end' : 'items-center pt-1'}`}>
+          <div className={`flex flex-wrap gap-3 ${windowTitle ? 'flex-col @md:ml-auto @md:items-end' : 'items-center pt-1'}`}>
             <PrimaryButton onClick={apply} disabled={busy}>
               {busy ? <Loader2 size={16} className="animate-spin" /> : plan.download > 0 ? <Download size={16} /> : <Check size={16} />}
               {t('updateApply')}{windowTitle && plan.download > 0 && ` · ${bytes(plan.download)}`}

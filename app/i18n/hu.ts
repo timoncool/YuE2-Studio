@@ -1305,7 +1305,7 @@ export const hu = {
     bgRandomFailed: 'Nem sikerült fotót lekérni ({reason}), ezért a sáv saját mintája jelenik meg.',
     bgImageFailed: 'A háttérkép nem töltődött be; válassz másikat.',
     coverLookTitle: 'Saját borító nélküli sávok',
-    coverLookHint: 'A saját borító nélküli sávhoz választott fotó vagy minta megmarad; a stemek a daluk borítóját öröklik.',
+    coverLookHint: 'A kiválasztott fotó vagy minta megmarad; a stemek a daluk borítóját öröklik.',
     coverLookPhoto: 'Stílushoz illő fotó',
     coverLookPattern: 'Minta',
     coverLookPhotoHint: 'A műfajhoz és hangulathoz illő CC0-fotó a Wikimedia Commonsról.',

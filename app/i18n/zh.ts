@@ -1323,7 +1323,7 @@ export const zh = {
     bgRandomFailed: '无法获取照片（{reason}），因此使用曲目图案。',
     bgImageFailed: '背景图片未能加载，请换一张。',
     coverLookTitle: '没有自己封面的曲目',
-    coverLookHint: '没有自带封面的曲目会使用为它挑选的照片或图案，之后不会改变；分轨沿用原曲的封面。',
+    coverLookHint: '挑选一张合适的照片或一个图案作为固定封面；分轨沿用原曲的封面。',
     coverLookPhoto: '符合风格的照片',
     coverLookPattern: '图案',
     coverLookPhotoHint: '从维基共享资源选择符合流派和情绪的 CC0 照片。',

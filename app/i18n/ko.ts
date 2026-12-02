@@ -1323,7 +1323,7 @@ export const ko = {
     bgRandomFailed: '사진을 가져오지 못해({reason}) 트랙 무늬를 사용합니다.',
     bgImageFailed: '배경 그림을 불러오지 못했습니다. 다른 그림을 고르세요.',
     coverLookTitle: '자체 커버가 없는 트랙',
-    coverLookHint: '자체 커버가 없는 트랙에는 어울리는 사진이나 무늬가 계속 사용됩니다. 스템은 원곡의 커버를 씁니다.',
+    coverLookHint: '어울리는 사진이나 무늬를 골라 계속 사용합니다. 스템은 원곡의 커버를 씁니다.',
     coverLookPhoto: '스타일에 맞는 사진',
     coverLookPattern: '무늬',
     coverLookPhotoHint: '장르와 분위기에 맞는 위키미디어 공용의 CC0 사진입니다.',

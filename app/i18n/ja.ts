@@ -1321,7 +1321,7 @@ export const ja = {
     bgRandomFailed: '写真を取得できなかったため（{reason}）、曲の模様を使っています。',
     bgImageFailed: '背景画像を読み込めませんでした。別の画像を選んでください。',
     coverLookTitle: '自分のカバーがない曲',
-    coverLookHint: 'カバーのない曲には、曲に合った写真か模様が付き、そのまま使われます。ステムには元の曲のカバーが付きます。',
+    coverLookHint: '曲に合った写真か模様が選ばれ、そのまま使われます。ステムには元の曲のカバーが付きます。',
     coverLookPhoto: 'スタイルに合う写真',
     coverLookPattern: '模様',
     coverLookPhotoHint: 'ジャンルや雰囲気に合う CC0 の写真を Wikimedia Commons から選びます。',

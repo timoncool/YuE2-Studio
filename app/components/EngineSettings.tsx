@@ -14,6 +14,7 @@ import { Notice } from './kit/Notice';
 import { ReasonDetails } from './kit/ReasonDetails';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import { SecondaryButton } from './kit/Buttons';
+import { Disclosure } from './kit/Disclosure';
 import { WhereItRuns } from './WhereItRuns';
 
 /**
@@ -271,7 +272,8 @@ export const EngineSettings: React.FC = () => {
   const dirty = JSON.stringify(options) !== JSON.stringify(saved);
   const gpuChanged = options.backend !== saved.backend || options.gpu !== saved.gpu;
   const gpuOnly = gpuChanged && JSON.stringify({ ...options, backend: saved.backend, gpu: saved.gpu }) === JSON.stringify(saved);
-  const backends: ComputeBackend[] = macHost ? ['auto', 'cpu'] : ['auto', 'cuda', 'hip', 'vulkan', 'cpu'];
+  const backends: ComputeBackend[] = macHost ? ['auto', 'cpu'] :
+    (['auto', 'cuda', 'hip', 'vulkan', 'cpu'] as const).filter(value => value !== 'hip' || hip?.platform_supported || options.backend === 'hip');
 
   // The cache stepped down after the card ran out of memory goes back to the model's full context.
   const resetFitted = async () => {
@@ -378,6 +380,7 @@ export const EngineSettings: React.FC = () => {
   const chosenCard = resolvedGpu ?? previewGpu ?? gpu;
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
+  const showGpuChoice = !macHost && (options.gpu != null || (gpuBackend && Boolean(cards?.cards?.length)));
 
   const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number, hintMore?: string) => (
     <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
@@ -403,8 +406,14 @@ export const EngineSettings: React.FC = () => {
     <div className="space-y-3">
       <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
         <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('computeBackendLabel')}</span>
-        <div className="mt-2 grid grid-cols-2 gap-1 rounded-lg bg-zinc-100 p-1 sm:grid-cols-4 dark:bg-black/30" role="radiogroup" aria-label={tt('computeBackendLabel')}>
-          {backends.filter(value => value !== 'hip' || hip?.platform_supported || options.backend === 'hip').map(value => (
+        <div
+          className={`mt-2 grid gap-1 rounded-lg bg-zinc-100 p-1 dark:bg-black/30 ${backends.length === 5
+            ? 'grid-cols-6 max-sm:[&>button]:col-span-2 max-sm:[&>button:nth-last-child(-n+2)]:col-span-3 sm:grid-cols-5'
+            : backends.length === 4 ? 'grid-cols-2 sm:grid-cols-4' : 'grid-cols-2'}`}
+          role="radiogroup"
+          aria-label={tt('computeBackendLabel')}
+        >
+          {backends.map(value => (
             <button
               key={value}
               type="button"
@@ -439,9 +448,9 @@ export const EngineSettings: React.FC = () => {
                 {!hip.download?.done && <button type="button" onClick={() => void controlHip('DELETE')}>{tt('hipCancel')}</button>}
               </div>
             ) : hip.supported && !hip.installed && (
-              <button type="button" className="underline" onClick={() => void controlHip('POST')}>
+              <SecondaryButton onClick={() => void controlHip('POST')}>
                 {tt('hipInstall')}{hip.missing_bytes > 0 ? ` · ${formatSize(hip.missing_bytes, language)}` : ''}
-              </button>
+              </SecondaryButton>
             )}
           </div>
         )}
@@ -455,71 +464,87 @@ export const EngineSettings: React.FC = () => {
 
       <WhereItRuns trainingVram={trainingVram} failure={trainingFailure} />
 
-      {!macHost && (options.gpu != null || (gpuBackend && Boolean(cards?.cards?.length))) && (
+      {(showGpuChoice || runningGpu) && (
         <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
           <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('gpuChoice')}</span>
-          <Select<string>
-            label={t('gpuChoice')}
-            value={chosenCard === null ? '' : String(chosenCard)}
-            onChange={gpu => setOptions(current => ({ ...current, gpu: gpu || null }))}
-            className="mt-2"
-            inputClassName={CONTROL}
-            options={[
-              { value: '', label: t('gpuChoiceFirst') },
-              ...(cardMissing ? [{ value: String(chosenCard), label: t('gpuChoiceMissing').replace('{index}', String(chosenCard)) }] : []),
-              ...(cards?.cards ? cards.cards.map(card => ({ value: card.uuid, label: `${card.index}: ${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)}` })) : []),
-            ]}
-          />
-          {cardMissing ? (
+          {showGpuChoice && (
+            <Select<string>
+              label={t('gpuChoice')}
+              value={chosenCard === null ? '' : String(chosenCard)}
+              onChange={gpu => setOptions(current => ({ ...current, gpu: gpu || null }))}
+              className="mt-2"
+              inputClassName={CONTROL}
+              options={[
+                { value: '', label: t('gpuChoiceFirst') },
+                ...(cardMissing ? [{ value: String(chosenCard), label: t('gpuChoiceMissing').replace('{index}', String(chosenCard)) }] : []),
+                ...(cards?.cards ? cards.cards.map(card => ({ value: card.uuid, label: `${card.index}: ${card.name} · ${formatSize(card.memory_gb * 1024 ** 3, language, 0)}` })) : []),
+              ]}
+            />
+          )}
+          {runningGpu && <p className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{gpuText[language].running}: {runningGpu}</p>}
+          {showGpuChoice && cardMissing && (
             <div className="mt-2">
               <Notice variant="plain" role={null} text={cards?.chosen_missing || t('gpuChoiceGone').replace('{index}', String(chosenCard))} />
               <SecondaryButton className="mt-2" onClick={() => setOptions(current => ({ ...current, gpu: null }))}>{t('clear')}</SecondaryButton>
             </div>
-          ) : null}
+          )}
         </div>
       )}
       {gpuReselect && <Notice variant="plain" role={null} text={gpuText[language].reselect} />}
-      {runningGpu && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{gpuText[language].running}: {runningGpu}</p>}
 
-      <details open={engineFileOpen} onToggle={event => { engineFileInitialized.current = true; setEngineFileOpen(event.currentTarget.open); }}
-        hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-        <summary className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
-          {options.engine_bin && <span className="ml-1.5 font-mono text-xs font-normal text-pink-600 dark:text-pink-300">· {options.engine_bin.split(/[\\/]/).pop()}</span>}</summary>
-        <input
-          type="text"
-          value={options.engine_bin ?? ''}
-          onChange={event => setOptions(current => ({ ...current, engine_bin: event.target.value === '' ? null : event.target.value }))}
-          spellCheck={false}
-          placeholder={t('engineBinBundled')}
-          className={`${CONTROL} mt-2 font-mono text-xs`}
-        />
-        <div className="mt-2 flex flex-wrap items-center gap-2">
-          <button
-            type="button"
-            onClick={() => void browseEngine()}
-            disabled={busy || picking}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-          >
-            {picking ? <Loader2 size={13} className="animate-spin" /> : <FolderOpen size={13} />} {t('engineBinBrowse')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setOptions(current => ({ ...current, engine_bin: null }))}
-            disabled={!options.engine_bin || busy}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-          >
-            {t('engineBinBundled')}
-          </button>
-        </div>
-        <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('engineBinHint')}{' '}<Hint text={t('engineBinHintMore')} /></span>
-        {runtime && (
-          <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-            {runtime.running_executable ? `${t('engineBinRunning')}: ${runtime.running_executable}` : runtime.engine_starting ? t('engineBinStarting') : t('engineBinNotRunning')}
-            {runtime.executable && runtime.executable !== runtime.running_executable ? ` · ${t('engineBinNextStart')}: ${runtime.executable}` : ''}
-            {runtime.executable_source === 'environment' ? ` · ${t('engineBinEnvOverride')}` : ''}
+      <div
+        hidden={!engineOptionsSettled}
+        className="rounded-xl border border-zinc-200 p-3 dark:border-white/10"
+        onToggle={event => {
+          const details = event.target;
+          if (details instanceof HTMLDetailsElement && details.parentElement === event.currentTarget) {
+            engineFileInitialized.current = true;
+            setEngineFileOpen(details.open);
+          }
+        }}
+      >
+        <Disclosure open={engineFileOpen} title={
+          <span>
+            {t('engineBinLabel')}
+            {options.engine_bin && <span className="ml-1.5 font-mono text-xs font-normal text-pink-600 dark:text-pink-300">· {options.engine_bin.split(/[\\/]/).pop()}</span>}
           </span>
-        )}
-      </details>
+        }>
+          <input
+            type="text"
+            value={options.engine_bin ?? ''}
+            onChange={event => setOptions(current => ({ ...current, engine_bin: event.target.value === '' ? null : event.target.value }))}
+            spellCheck={false}
+            placeholder={t('engineBinBundled')}
+            className={`${CONTROL} font-mono text-xs`}
+          />
+          <div className="mt-2 flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void browseEngine()}
+              disabled={busy || picking}
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
+            >
+              {picking ? <Loader2 size={13} className="animate-spin" /> : <FolderOpen size={13} />} {t('engineBinBrowse')}
+            </button>
+            <button
+              type="button"
+              onClick={() => setOptions(current => ({ ...current, engine_bin: null }))}
+              disabled={!options.engine_bin || busy}
+              className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
+            >
+              {t('engineBinBundled')}
+            </button>
+          </div>
+          <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('engineBinHint')}{' '}<Hint text={t('engineBinHintMore')} /></span>
+          {runtime && (
+            <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+              {runtime.running_executable ? `${t('engineBinRunning')}: ${runtime.running_executable}` : runtime.engine_starting ? t('engineBinStarting') : t('engineBinNotRunning')}
+              {runtime.executable && runtime.executable !== runtime.running_executable ? ` · ${t('engineBinNextStart')}: ${runtime.executable}` : ''}
+              {runtime.executable_source === 'environment' ? ` · ${t('engineBinEnvOverride')}` : ''}
+            </span>
+          )}
+        </Disclosure>
+      </div>
 
       <label className="block rounded-xl border border-zinc-200 p-3 dark:border-white/10">
         <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('keepLoadedLabel')}</span>

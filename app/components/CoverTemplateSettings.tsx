@@ -1,7 +1,7 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import { Hint } from './kit/Hint';
 import { FIELD_CONTROL } from './kit/FieldLabel';
-import { Check, Image as ImageIcon, Loader2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Check, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { changeCoverLook, type CoverLook, readJson, useCoverLook, useOpenRouterSettings } from '../services/studioQueries';
 import { COVER_PATTERNS, patternArt } from '../services/coverArt';
@@ -10,6 +10,7 @@ import { CoverModelChoice } from './ProviderSettings';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { Notice } from './kit/Notice';
+import { CatalogSegments } from './kit/Catalog';
 
 /**
  * How a track without a cover of its own looks - a photograph its style calls
@@ -288,8 +289,6 @@ export const CoverTemplateSettings: React.FC = () => {
 
   const mode: Mode | null = !look || auto === null ? null : auto ? 'ai' : look.photo ? 'photo' : 'pattern';
   const failed = problem ?? (lookError ? failureOf('settingsRead', lookError) : null);
-  const option = (active: boolean) =>
-    `inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold ${active ? 'bg-pink-500/15 text-pink-600 dark:text-pink-300' : 'bg-zinc-200/70 text-zinc-600 hover:text-zinc-900 dark:bg-white/10 dark:text-zinc-300 dark:hover:text-white'}`;
   const hints: Record<Mode, string> = {
     photo: t('coverLookPhotoHint'),
     pattern: t('coverLookPatternHint'),
@@ -307,17 +306,17 @@ export const CoverTemplateSettings: React.FC = () => {
 
       {look && mode && (
         <>
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" aria-pressed={mode === 'pattern'} onClick={() => choose('pattern')} className={option(mode === 'pattern')}>
-              <Palette size={13} />{t('coverLookPattern')}
-            </button>
-            <button type="button" aria-pressed={mode === 'photo'} onClick={() => choose('photo')} className={option(mode === 'photo')}>
-              <ImageIcon size={13} />{t('coverLookPhoto')}
-            </button>
-            <button type="button" aria-pressed={mode === 'ai'} onClick={() => choose('ai')} className={option(mode === 'ai')}>
-              <Sparkles size={13} />{t('coverLookAi')}
-            </button>
-          </div>
+          <CatalogSegments<Mode>
+            fill
+            label={t('coverLookTitle')}
+            value={mode}
+            onChange={choose}
+            options={[
+              { value: 'pattern', label: t('coverLookPattern') },
+              { value: 'photo', label: t('coverLookPhoto') },
+              { value: 'ai', label: t('coverLookAi') },
+            ]}
+          />
           <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hints[mode]}{mode === 'ai' && <>{' '}<Hint text={t('coverLookAiHintMore')} /></>}</p>
 
           {mode === 'photo' && <PhotoExamples />}

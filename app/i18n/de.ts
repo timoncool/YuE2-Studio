@@ -1192,7 +1192,7 @@ export const de = {
   bgRandomFailed: "Es konnte kein Foto geladen werden ({reason}), daher wird das Muster des Tracks verwendet.",
   bgImageFailed: "Das Hintergrundbild wurde nicht geladen; wähle ein anderes.",
   coverLookTitle: "Tracks ohne eigenes Cover",
-  coverLookHint: "Ein Track ohne eigenes Cover bekommt dauerhaft ein passendes Foto oder Muster. Stems tragen das Cover ihres Songs.",
+  coverLookHint: "Ein passendes Foto oder Muster wird als dauerhaftes Cover gewählt. Stems tragen das Cover ihres Songs.",
   coverLookPhoto: "Foto zum Stil",
   coverLookPattern: "Muster",
   coverLookPhotoHint: "Ein CC0-Foto von Wikimedia Commons, passend zu Genre und Stimmung.",

@@ -1317,7 +1317,7 @@ export const en = {
     bgRandomFailed: 'No photograph could be fetched ({reason}), so the track\'s pattern is used.',
     bgImageFailed: 'The background picture did not load; choose another.',
     coverLookTitle: 'Tracks without a cover of their own',
-    coverLookHint: 'A track without its own cover gets a matching photo or pattern that stays the same; stems use their song\'s cover.',
+    coverLookHint: 'A matching photo or pattern is chosen and stays the same; stems use their song\'s cover.',
     coverLookPhoto: 'Photo for the style',
     coverLookPattern: 'Pattern',
     coverLookPhotoHint: 'A CC0 photo from Wikimedia Commons to match the genre and mood.',

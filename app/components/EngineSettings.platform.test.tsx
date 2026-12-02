@@ -245,7 +245,7 @@ it.each([false, true])('initializes the engine file after a failed load unless t
     await act(async () => root.render(<EngineSettings />));
     const summary = [...host.querySelectorAll('summary')].find(node => node.textContent?.startsWith('engineBinLabel'))!;
     const details = summary.closest('details')!;
-    expect(details.hidden).toBe(false);
+    expect(details.closest('[hidden]')).toBeNull();
     expect(details.open).toBe(false);
     if (toggled) {
       act(() => summary.click());

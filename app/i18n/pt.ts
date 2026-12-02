@@ -1217,7 +1217,7 @@ export const pt = {
     bgRandomFailed: 'Não foi possível obter uma fotografia ({reason}); é usado o padrão da faixa.',
     bgImageFailed: 'A imagem de fundo não carregou; escolher outra.',
     coverLookTitle: 'Faixas sem capa própria',
-    coverLookHint: 'Uma faixa sem capa própria recebe uma foto ou um padrão escolhido para ela e mantém essa capa. As pistas separadas usam a capa da música.',
+    coverLookHint: 'É escolhida uma foto ou um padrão que fica como capa permanente. As pistas separadas usam a capa da música.',
     coverLookPhoto: 'Foto do estilo',
     coverLookPattern: 'Padrão',
     coverLookPhotoHint: 'Foto CC0 do Wikimedia Commons que combina com o gênero e o clima.',
