@@ -361,6 +361,8 @@ fn parse(json: &[u8]) -> Result<Catalogue> {
                 skipped.push(format!("set {engine}/{}: no {role}", set.id));
             } else if let Some(file) = unknown_file {
                 skipped.push(format!("set {engine}/{}: file {file} is not usable", set.id));
+            } else if engine == crate::hotstep_cover::ENGINE && set.roles.is_empty() {
+                skipped.push(format!("set {engine}/{}: no model files", set.id));
             } else if !set.label.contains_key("en") {
                 skipped.push(format!("set {engine}/{}: no English name", set.id));
             } else {
@@ -419,6 +421,23 @@ impl CatalogueStore {
             .find(|loaded| loaded.catalogue.sets.get(engine).is_some_and(|sets| !sets.is_empty()))
             .with_context(|| format!("the component catalogue has no model sets for {engine}"))?;
         Ok(ModelSets { loaded, engine })
+    }
+
+    fn hotstep_set_files(&self, id: &str) -> Result<Vec<(&'static Asset, &'static str)>> {
+        for loaded in [self.current(), built_in()] {
+            let set = loaded.catalogue.sets.get(crate::hotstep_cover::ENGINE)
+                .and_then(|sets| sets.iter().find(|set| set.id == id));
+            if let Some(set) = set {
+                return set.roles.values().map(|file| {
+                    let asset = loaded.asset(file)?
+                        .with_context(|| format!("The HOT-Step set '{id}' has no usable file '{file}'."))?;
+                    let pin = asset_pin(asset.url)
+                        .with_context(|| format!("The HOT-Step set '{id}' has no SHA-256 for '{file}'."))?;
+                    Ok((asset, pin.sha256))
+                }).collect();
+            }
+        }
+        bail!("The HOT-Step set '{id}' is unavailable in both the current and built-in component catalogues.")
     }
 
     fn install(&self, catalogue: Catalogue) {
@@ -677,6 +696,10 @@ pub(crate) fn set_files(engine: &str, set: &str) -> Option<Vec<(&'static Asset, 
     }).collect()
 }
 
+pub(crate) fn hotstep_set_files(id: &str) -> Result<Vec<(&'static Asset, &'static str)>> {
+    CATALOGUES.hotstep_set_files(id)
+}
+
 
 /// The files of the catalogue in use whose id starts with `prefix`, by id.
 pub(crate) fn files_under(prefix: &str) -> Vec<(String, FileEntry)> {
@@ -855,6 +878,54 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn hotstep_recovers_only_the_set_skipped_by_a_refresh() -> Result<()> {
+        let store = CatalogueStore::new();
+        let cover = store.hotstep_set_files("mulacover")?;
+        let sa3 = store.hotstep_set_files("stable-audio-3")?;
+        let mut replacement = built_in().catalogue.clone();
+        replacement.sequence += 1;
+        let sets = replacement.sets.get_mut(crate::hotstep_cover::ENGINE).unwrap();
+        let cover_set = sets.iter_mut().find(|set| set.id == "mulacover").unwrap();
+        cover_set.roles.insert("unknown-role".into(), "missing-file".into());
+        let new_sha = "a".repeat(64);
+        for (asset, _) in cover.iter().chain(&sa3) {
+            let file = replacement.files.get_mut(asset.id).unwrap();
+            file.bytes += 1;
+            file.sha256.clone_from(&new_sha);
+        }
+        let refreshed = parse(&serde_json::to_vec(&replacement)?)?;
+        assert!(refreshed.skipped.iter().any(|entry| entry.contains("set hotstep/mulacover:")));
+        assert!(refreshed.sets[crate::hotstep_cover::ENGINE].iter().any(|set| set.id == "stable-audio-3"));
+        store.install(refreshed);
+
+        let recovered = store.hotstep_set_files("mulacover")?;
+        assert_eq!(recovered.len(), cover.len());
+        for ((actual, sha), (expected, expected_sha)) in recovered.into_iter().zip(cover) {
+            assert!(std::ptr::eq(actual, expected));
+            assert_eq!(sha, expected_sha);
+        }
+        let refreshed = store.hotstep_set_files("stable-audio-3")?;
+        assert_eq!(refreshed.len(), sa3.len());
+        for ((actual, sha), (previous, _)) in refreshed.into_iter().zip(sa3) {
+            assert_eq!(actual.id, previous.id);
+            assert_eq!(actual.bytes, previous.bytes + 1);
+            assert_eq!(sha, new_sha.as_str());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn hotstep_names_a_set_missing_from_both_catalogues() {
+        let store = CatalogueStore::new();
+        store.install(built_in().catalogue.clone());
+        let error = store.hotstep_set_files("unknown-pack").unwrap_err();
+        assert_eq!(
+            error.to_string(),
+            "The HOT-Step set 'unknown-pack' is unavailable in both the current and built-in component catalogues.",
+        );
+    }
 
     #[test]
     fn native_profile_role_files_stay_with_their_sets_during_refresh() -> Result<()> {

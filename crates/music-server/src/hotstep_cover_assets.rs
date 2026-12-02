@@ -48,7 +48,7 @@ const WIN: Asset = Asset {
 
 /// A HOT-Step set of the component catalogue (`distribution/components-src/hotstep.json`) with each file's SHA-256.
 pub(super) fn set(id: &str) -> Vec<(&'static Asset, &'static str)> {
-    crate::components::set_files("hotstep", id).unwrap_or_else(|| panic!("the component catalogue has no HOT-Step set {id}"))
+    crate::components::hotstep_set_files(id).unwrap_or_else(|error| panic!("{error:#}"))
 }
 
 /// The MuLaCover weights; the codec and tokenizer are HeartMuLa's.
