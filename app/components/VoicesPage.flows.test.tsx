@@ -159,9 +159,10 @@ it('queues the selected RVC voice on the track it was opened for and follows the
   const root = createRoot(host);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
+  const onDisplayedJobChange = vi.fn();
   try {
     await act(async () => root.render(<QueryClientProvider client={query}><I18nProvider>
-      <VoicesPage initialSongId={track.id} />
+      <VoicesPage initialSongId={track.id} onDisplayedJobChange={onDisplayedJobChange} />
     </I18nProvider></QueryClientProvider>));
     await advance(5);
     const tabs = [...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent);
@@ -178,9 +179,13 @@ it('queues the selected RVC voice on the track it was opened for and follows the
     expect(host.textContent).toContain('RVC source song · voice.pth');
     expect(host.textContent).toContain('Replacing the vocal');
     expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Cancel')).toBe(true);
+    expect(onDisplayedJobChange).toHaveBeenLastCalledWith(job.id);
     await advance(1300);
     expect(host.textContent).toContain('New version saved');
     expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Open in the library')).toBe(true);
+    expect(onDisplayedJobChange).toHaveBeenLastCalledWith(job.id);
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Your voice')!.click());
+    expect(onDisplayedJobChange.mock.calls).toEqual([[job.id], [null]]);
   } finally {
     act(() => root.unmount());
     query.clear();

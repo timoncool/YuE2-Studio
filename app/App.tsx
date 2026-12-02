@@ -486,6 +486,7 @@ function AppContent() {
   }, []);
   // A track sent here from a menu's "separate into stems".
   const [rvcSongId, setRvcSongId] = useState<string | null>(null);
+  const [displayedRvcJobId, setDisplayedRvcJobId] = useState<string | null>(null);
   const [stemsSongId, setStemsSongId] = useState<string | null>(null);
   const [toolsTool, setToolsTool] = useState<ToolId | null>(null);
   const [toolsVisit, setToolsVisit] = useState(0);
@@ -1954,7 +1955,7 @@ function AppContent() {
         return <AdaptersPage />;
 
       case 'voices':
-        return <VoicesPage key={rvcSongId ?? ''} initialSongId={rvcSongId ?? undefined} onSaved={libraryChanged}
+        return <VoicesPage key={rvcSongId ?? ''} initialSongId={rvcSongId ?? undefined} onSaved={libraryChanged} onDisplayedJobChange={setDisplayedRvcJobId}
           onPlaySong={songId => { const song = librarySongs.find(entry => entry.id === songId); if (song) playSong(song); }} />;
 
       case 'library': {
@@ -2217,7 +2218,7 @@ function AppContent() {
       <HubBars items={hubItems} elapsed={hubElapsed} view={hubSection} closed={hubClosed} onClosed={closeHubNotice} />
       {hubPopup && <HubPopup item={hubPopup} onClose={() => closeHubNotice(hubPopup.id)} onOpen={openHubTarget} />}
       <ShellPrompts />
-      <RvcQuickJobs songs={librarySongs} onPage={currentView === 'voices'} />
+      <RvcQuickJobs songs={librarySongs} displayedJobId={displayedRvcJobId} />
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar
           currentView={currentView}

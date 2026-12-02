@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useId, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useState } from 'react';
 import { Library, Loader2, Play } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { rvcApplyStrings } from '../i18n/rvcApply';
@@ -52,7 +52,7 @@ const waitingKey = (waiting: QuickWaiting) => ({
 } as const)[waiting];
 
 /** The first tab of the page: a song, a voice (a ready one, or one taken from a sample) and one button; the work runs in the queue. */
-export function RvcReplace({ voices, initialSongId, initialKind = 'voice', trainingActive = false, onPlaySong, onOpenPick, onSaved }: {
+export function RvcReplace({ voices, initialSongId, initialKind = 'voice', trainingActive = false, onPlaySong, onOpenPick, onSaved, onDisplayedJobChange }: {
   voices: Voice[] | null;
   initialSongId?: string;
   initialKind?: 'voice' | 'sample';
@@ -61,6 +61,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   onPlaySong?: (songId: string) => void;
   onOpenPick: () => void;
   onSaved?: () => void;
+  onDisplayedJobChange?: (jobId: string | null) => void;
 }) {
   const { language, t } = useI18n();
   const text = voiceReplaceStrings[language];
@@ -133,6 +134,13 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
       try { setSetup(await responseJson<Setup>(await fetch(SETUP_URL))); } catch (error) { failed(error); }
     }, 1000);
   }, [installing]);
+
+  const displayedJobId = job?.id;
+  useLayoutEffect(() => {
+    if (!displayedJobId || !onDisplayedJobChange) return;
+    onDisplayedJobChange(displayedJobId);
+    return () => onDisplayedJobChange(null);
+  }, [displayedJobId, onDisplayedJobChange]);
 
   const jobId = job && quickActive(job) ? job.id : null;
   useEffect(() => {
@@ -250,7 +258,6 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
     try { set(await cancelQuick(target.id)); } catch (error) { failed(error); } finally { setCancelling(false); }
   };
 
-  const songTitle = pick?.title ?? '';
   const mediaUrl = pick ? apiUrl(`/v1/library/media/${encodeURIComponent(pick.songId)}`) : '';
   const busy = starting || Boolean(job && quickActive(job));
   const blockedReason = (() => {
@@ -330,6 +337,8 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
     ...(setup?.backends['vocal-fast-metal']?.supported ? [{ value: 'vocal-fast-metal' as RvcBackend, label: text.engineFastMetal }] : []),
     { value: 'audio.cpp' as RvcBackend, label: text.engineSpare },
   ];
+  const jobSongTitle = library.data?.find(entry => entry.id === job?.song_id)?.title
+    ?? (pick && pick.songId === job?.song_id ? pick.title : text.jobs);
   const completed = job?.status === 'completed' && job.take;
   const existingId = job?.existing_take_id ?? null;
   const showSong = (songId: string) => window.dispatchEvent(new CustomEvent('yue:show-song', { detail: { songId } }));
@@ -466,7 +475,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
 
       {job && (
         <section className="grid gap-2 border-t border-zinc-200 pt-3 text-sm dark:border-white/10" aria-label={text.jobs}>
-          <p className="font-semibold text-zinc-900 dark:text-white">{text.jobInSong.replace('{song}', songTitle).replace('{label}', job.label)}</p>
+          <p className="font-semibold text-zinc-900 dark:text-white">{text.jobInSong.replace('{song}', jobSongTitle).replace('{label}', job.label)}</p>
           {quickActive(job) && (
             <div className="flex flex-wrap items-center gap-3 text-xs" role="status">
               <Loader2 size={14} className="animate-spin" aria-hidden /><span>{cancelling ? text.cancelling : stageText(job)}</span>
@@ -487,7 +496,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
                 <SecondaryButton onClick={() => { setJob(null); setPreview(null); }}>{text.anotherVoice}</SecondaryButton>
               </div>
               <Disclosure title={text.compare}>
-                <AudioCompare key={job.id} original={mediaUrl} processed={apiUrl(job.take!.audio_url)} />
+                <AudioCompare key={job.id} original={apiUrl(`/v1/library/media/${encodeURIComponent(job.song_id)}`)} processed={apiUrl(job.take!.audio_url)} />
                 <FieldHint>{text.compareNote}</FieldHint>
               </Disclosure>
               {job.take!.effective_backend && (

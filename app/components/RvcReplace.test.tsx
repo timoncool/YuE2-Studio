@@ -6,7 +6,10 @@ import { RvcReplace } from './RvcReplace';
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 vi.mock('../services/studioQueries', () => ({
   libraryChanged: vi.fn(),
-  useLibrarySongs: () => ({ data: [{ id: 'song', title: 'Song', durationSeconds: 120 }], isSuccess: true }),
+  useLibrarySongs: () => ({ data: [
+    { id: 'song', title: 'Song', durationSeconds: 120 },
+    { id: 'other-song', title: 'Other song', durationSeconds: 120 },
+  ], isSuccess: true }),
 }));
 vi.mock('./ToolDevice', () => ({ ToolDevice: () => null }));
 vi.mock('./HeartMuLaControls', () => ({ AudioCppModelInstall: () => null }));
@@ -219,6 +222,22 @@ it('answers a version that already exists with an Open action instead of a new t
   await flush();
   expect(host.textContent).toContain('This version already exists');
   expect(button('Open')).toBeDefined();
+});
+
+it('compares the resumed take against its source without changing the song picked in the form', async () => {
+  studio({
+    'GET /v1/rvc/quick': () => Response.json([job]),
+    'GET /v1/rvc/quick/job': () => Response.json({ ...job, status: 'completed',
+      take: { song_id: 'new-take', audio_url: '/v1/library/media/new-take' },
+    }),
+  });
+  await render({ initialSongId: 'other-song' });
+  expect(button('Song:Other song')).toBeDefined();
+  const result = host.querySelector('section[aria-label="Vocal replacements"]')!;
+  expect(result.querySelector('p')?.textContent).toBe('Song · v.pth');
+  expect([...result.querySelectorAll('audio')].map(audio => audio.getAttribute('src'))).toEqual([
+    '/v1/library/media/song', '/v1/library/media/new-take',
+  ]);
 });
 
 it('says a voice is training before the button is pressed, and not otherwise', async () => {

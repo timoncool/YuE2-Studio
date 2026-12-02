@@ -20,10 +20,11 @@ const URL = '/v1/rvc/voices';
 type Tab = 'replace' | 'pick' | 'train';
 
 /** Vocal replacement: put another voice on a song, pick a voice, train one of your own. */
-export function VoicesPage({ initialSongId, onSaved, onPlaySong }: {
+export function VoicesPage({ initialSongId, onSaved, onPlaySong, onDisplayedJobChange }: {
   initialSongId?: string;
   onSaved?: () => void;
   onPlaySong?: (songId: string) => void;
+  onDisplayedJobChange?: (jobId: string | null) => void;
 }) {
   const { language } = useI18n();
   const text = voicesPageStrings[language];
@@ -91,7 +92,7 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong }: {
           action={{ label: trainingPanelStrings[language].retry, run: () => setTrainingReload(count => count + 1) }} />}
 
         {tab === 'replace' && <RvcReplace voices={voices} initialSongId={initialSongId} onSaved={onSaved} onPlaySong={onPlaySong}
-          initialKind={replaceKind} trainingActive={trainingActive} onOpenPick={() => setTab('pick')} />}
+          initialKind={replaceKind} trainingActive={trainingActive} onOpenPick={() => setTab('pick')} onDisplayedJobChange={onDisplayedJobChange} />}
 
         {tab === 'pick' && <VoicesMine voices={voices} onChoose={singWith} onInstalled={acceptVoice}
           onRemoved={id => setVoices(current => current?.filter(item => item.id !== id) ?? null)}
