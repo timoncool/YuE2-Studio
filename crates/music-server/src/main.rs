@@ -3,7 +3,14 @@
 //! The desktop application embeds `music_server::serve_on_port` directly; this binary
 //! exists for development and for headless use.
 
+use std::ffi::OsStr;
+
 fn main() -> anyhow::Result<()> {
+    let mut args = std::env::args_os().skip(1);
+    if args.next().as_deref() == Some(OsStr::new("--lyrics-worker")) {
+        return music_server::run_lyrics_worker(args);
+    }
+
     if !music_engine::process_group::bind_children_to_this_process() {
         eprintln!("this process could not create its own job object; the engine is stopped by the supervisor only");
     }

@@ -76,6 +76,7 @@ mod subimport;
 mod comfy_export;
 mod remote;
 pub use remote::{set_asset_source, AssetSource};
+pub use lyrics_sync::run_worker as run_lyrics_worker;
 mod credentials;
 mod model_manager;
 mod hardware;
