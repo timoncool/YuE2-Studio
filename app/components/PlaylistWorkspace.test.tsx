@@ -177,3 +177,73 @@ it('opens the selected take’s songbook in its workspace and only removes its m
     vi.unstubAllGlobals();
   }
 });
+
+it.each(['playlist', 'album'] as const)('moves %s songs by click and preserves hidden membership after reopening', async (kind) => {
+  const { encodeCollectionDescription, loadNativePlaylists } = await import('../services/nativeLibrary');
+  reads.songs = ['A', 'B', 'C'].map((id): Song => ({
+    id, title: id, style: '', lyrics: '', coverUrl: '', duration: '0:10', createdAt: new Date(0), tags: [],
+  }));
+  const stored = { id: 'work', name: 'Drafts', description: encodeCollectionDescription({ kind }), song_ids: ['A', 'X', 'B', 'C'] };
+  const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/playlists/work' && init?.method === 'PUT') {
+      stored.song_ids = JSON.parse(String(init.body)).song_ids;
+      return Response.json(stored);
+    }
+    if (url === '/v1/library/playlists' && init === undefined) return Response.json([stored]);
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const noOp = () => {};
+  const onPlaySong = vi.fn();
+  const onSelect = vi.fn();
+  const onError = vi.fn();
+  const reopen = async (key: string) => {
+    reads.playlists = await loadNativePlaylists();
+    act(() => root.render(
+      <PlaylistDetail key={key} playlistId="work" onBack={noOp} onPlaySong={onPlaySong} onCreateHere={noOp}
+        onReuseHere={noOp} onSelect={onSelect} onOpenLibraryTake={noOp} currentSong={null} isPlaying={false} notify={noOp} onError={onError} />,
+    ));
+  };
+  const button = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`);
+  const visibleRows = () => Array.from(host.querySelectorAll('li[data-mcp-context]'), row => row.getAttribute('data-mcp-context'));
+
+  try {
+    await reopen('before');
+    expect(visibleRows()).toEqual(['song A: A', 'song B: B', 'song C: C']);
+    expect(button('Move up: A')).toBeNull();
+    expect(button('Move down: C')).toBeNull();
+    expect(button('Move down: A')?.textContent).toBe('Down');
+    expect(button('Move up: C')?.textContent).toBe('Up');
+
+    const up = button('Move up: B')!;
+    await act(async () => {
+      up.dispatchEvent(new KeyboardEvent('keydown', { key: 'Enter', bubbles: true }));
+      up.click();
+    });
+    await reopen('after-up');
+    expect(reads.playlists[0].songIds).toEqual(['B', 'X', 'A', 'C']);
+    expect(visibleRows()).toEqual(['song B: B', 'song A: A', 'song C: C']);
+    expect(button('Move up: B')).toBeNull();
+
+    await act(async () => button('Move down: B')!.click());
+    await reopen('after-down');
+    expect(reads.playlists[0].songIds).toEqual(['A', 'X', 'B', 'C']);
+    expect(visibleRows()).toEqual(['song A: A', 'song B: B', 'song C: C']);
+    expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toEqual(
+      [['B', 'X', 'A', 'C'], ['A', 'X', 'B', 'C']].map(song_ids => [
+        '/v1/library/playlists/work', expect.objectContaining({
+          method: 'PUT', body: JSON.stringify({ name: stored.name, description: stored.description, song_ids }),
+        }),
+      ]),
+    );
+    expect(onSelect).not.toHaveBeenCalled();
+    expect(onPlaySong).not.toHaveBeenCalled();
+    expect(onError).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});

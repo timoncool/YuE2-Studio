@@ -15,6 +15,8 @@ import { preferredTakeStrings } from '../i18n/preferredTake';
 import { PlaylistCover, PlaylistEditModal, PlaylistMenu, playlistLength, playlistSongs, reorderVisibleCollectionSongs } from './PlaylistEditor';
 import type { Playlist } from '../types';
 import { albumPageStrings } from '../i18n/album';
+import { playlistReorderStrings } from '../i18n/playlistReorder';
+import { SecondaryButton } from './kit/Buttons';
 import type { ToastType } from './Toast';
 
 interface PlaylistDetailProps {
@@ -45,6 +47,7 @@ function shuffled<T>(items: T[]): T[] {
 
 export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBack, onPlaySong, onCreateHere, onReuseHere, onSelect, onOpenLibraryTake, currentSong, isPlaying, notify, onError }) => {
     const { t, songCount, language } = useI18n();
+    const reorderText = playlistReorderStrings[language];
     const actions = useSongActions();
     // the library's own reads: a change made anywhere, a deletion included, shows here at once
     const playlists = useLibraryPlaylists();
@@ -252,7 +255,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                     <PlaylistTakeComparison key={playlist.id} playlist={playlist} songs={playable} playerIsPlaying={isPlaying} onOpenLibraryTake={onOpenLibraryTake} onError={onError} />
                     <div>
                     {songs.length > 0 && (
-                        <div className="hidden md:grid grid-cols-[16px_16px_4fr_3fr_2fr_minmax(96px,1fr)] gap-4 px-4 py-2 border-b border-white/10 text-sm font-medium text-zinc-400 mb-2 sticky top-0 bg-[#121212] z-10">
+                        <div className="hidden md:grid grid-cols-[16px_16px_4fr_3fr_2fr_minmax(176px,2fr)] gap-4 px-4 py-2 border-b border-white/10 text-sm font-medium text-zinc-400 mb-2 sticky top-0 bg-[#121212] z-10">
                             <span></span>
                             <span>#</span>
                             <span>{t('title')}</span>
@@ -298,7 +301,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                                         event.preventDefault();
                                         setSongMenu({ song, at: { x: event.clientX, y: event.clientY } });
                                     }}
-                                    className={`group relative flex md:grid md:grid-cols-[16px_16px_4fr_3fr_2fr_minmax(96px,1fr)] gap-3 md:gap-4 px-2 md:px-4 py-3 rounded-md items-center transition-colors text-sm cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-pink-500 ${current ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'} ${dragId === song.id ? 'opacity-40' : ''}`}
+                                    className={`group relative flex flex-wrap md:grid md:grid-cols-[16px_16px_4fr_3fr_2fr_minmax(176px,2fr)] gap-3 md:gap-4 px-2 md:px-4 py-3 rounded-md items-center transition-colors text-sm cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-pink-500 ${current ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'} ${dragId === song.id ? 'opacity-40' : ''}`}
                                     onClick={() => {
                                         onSelect(song);
                                         onPlaySong(song, playable);
@@ -366,7 +369,37 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                                         {song.createdAt.toLocaleDateString(language)}
                                     </span>
 
-                                    <div className="flex items-center justify-end gap-3 md:gap-4">
+                                    <div className="flex basis-full flex-wrap items-center justify-end gap-x-3 gap-y-2 md:basis-auto">
+                                        {songs.length > 1 && (
+                                            <div className="flex flex-wrap gap-2" onKeyDown={(event) => {
+                                                if (event.key === 'Enter') event.stopPropagation();
+                                            }}>
+                                                {index > 0 && (
+                                                    <SecondaryButton
+                                                        aria-label={reorderText.upLabel.replace('{title}', song.title)}
+                                                        className="min-h-11 min-w-11 scroll-mt-12 bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500 md:min-h-6 dark:bg-transparent"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            moveSong(song.id, index - 1);
+                                                        }}
+                                                    >
+                                                        {reorderText.up}
+                                                    </SecondaryButton>
+                                                )}
+                                                {index < songs.length - 1 && (
+                                                    <SecondaryButton
+                                                        aria-label={reorderText.downLabel.replace('{title}', song.title)}
+                                                        className="min-h-11 min-w-11 scroll-mt-12 bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500 md:min-h-6 dark:bg-transparent"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            moveSong(song.id, index + 2);
+                                                        }}
+                                                    >
+                                                        {reorderText.down}
+                                                    </SecondaryButton>
+                                                )}
+                                            </div>
+                                        )}
                                         <span className="hidden md:inline font-mono text-xs">{song.duration || '0:00'}</span>
                                         <button
                                             type="button"
