@@ -93,11 +93,6 @@ pub(crate) fn check_expected(expected: Option<&str>, file: &Path) -> Result<Stri
     Ok(got)
 }
 
-/// Whether a neighbour's file staged at `staged` is the pin's: its hash when the pin names one.
-pub fn accepts(url: &str, staged: &Path) -> bool {
-    accepts_expected(sha256(url), staged)
-}
-
 pub(crate) fn accepts_expected(expected: Option<&str>, staged: &Path) -> bool {
     match expected {
         Some(pinned) => crate::install_record::sha256_of(staged).is_ok_and(|got| got == pinned),
@@ -297,7 +292,7 @@ mod tests {
         let error = check(url, &file).unwrap_err().to_string();
         assert!(error.contains("differs from the pinned 9d823d0e"), "{error}");
         assert!(!file.exists());
-        assert!(!accepts(url, &file));
+        assert!(!accepts_expected(sha256(url), &file));
 
         std::fs::write(&file, b"anything").unwrap();
         assert!(check("https://example.invalid/unpinned.bin", &file).is_ok(), "a url without a pin is not refused here");

@@ -177,15 +177,39 @@ struct FinishedDownload {
 struct DownloadAsset<'a> {
     asset: &'a Asset,
     sha256: Option<&'static str>,
+    expected_bytes: Option<u64>,
 }
 
 impl<'a> DownloadAsset<'a> {
     fn select(asset: &'a Asset) -> Self {
+        if let Some(pin) = crate::components::asset_pin(asset.url) {
+            return Self { asset, sha256: Some(pin.sha256), expected_bytes: Some(pin.bytes) };
+        }
         let sha256 = match crate::training::linux_trainer_sha256(asset) {
             Some(pin) => (pin.len() == 64 && pin.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())).then_some(pin),
             None => crate::pin_sha::sha256(asset.url),
         };
-        Self { asset, sha256 }
+        Self { asset, sha256, expected_bytes: is_native_model_file(asset).then_some(asset.bytes) }
+    }
+
+    fn model_size(self) -> Option<u64> {
+        self.expected_bytes.filter(|_| self.asset.kind == AssetKind::Model
+            && self.asset.pick.is_empty() && self.asset.unzip_into.is_none())
+    }
+
+    fn check_size(self, actual: u64) -> Result<()> {
+        if let Some(expected) = self.expected_bytes.filter(|&expected| actual != expected) {
+            return Err(CatalogueSizeMismatch { label: self.asset.label, actual, expected }.into());
+        }
+        Ok(())
+    }
+
+    fn matches_staged_file(self, path: &Path) -> bool {
+        if let Some(bytes) = self.model_size() {
+            return model_file_matches(bytes, self.sha256, path);
+        }
+        self.expected_bytes.is_none_or(|bytes| fs::metadata(path).is_ok_and(|meta| meta.len() == bytes))
+            && crate::pin_sha::accepts_expected(self.sha256, path)
     }
 }
 
@@ -314,12 +338,12 @@ impl Downloader {
     }
 
     fn is_selected_installed(&self, download: DownloadAsset<'_>) -> bool {
-        let DownloadAsset { asset, sha256 } = download;
+        let asset = download.asset;
         if crate::training::linux_trainer_sha256(asset).is_some() {
             return asset.bytes > 0 && self.is_selected_verified(download);
         }
         if is_native_model_file(asset) {
-            return model_file_matches(asset.bytes, sha256, &self.path_of(asset));
+            return download.matches_staged_file(&self.path_of(asset));
         }
         if !self.present(asset) {
             return false;
@@ -343,7 +367,7 @@ impl Downloader {
         self.is_selected_verified(DownloadAsset::select(asset))
     }
 
-    fn is_selected_verified(&self, DownloadAsset { asset, sha256 }: DownloadAsset<'_>) -> bool {
+    fn is_selected_verified(&self, DownloadAsset { asset, sha256, .. }: DownloadAsset<'_>) -> bool {
         let Some(expected) = sha256 else { return false };
         let record = self.record_of(asset);
         self.present(asset)
@@ -354,7 +378,7 @@ impl Downloader {
     /// Today's pin already on disk byte for byte, from whichever address: the files a pick takes out of its
     /// package by the hashes the package lists, or a single file by the pin's own. Its record is then written for
     /// today's pin, so the next look reads the record.
-    fn holds_pinned_bytes(&self, DownloadAsset { asset, sha256 }: DownloadAsset<'_>, record: &Path) -> bool {
+    fn holds_pinned_bytes(&self, DownloadAsset { asset, sha256, .. }: DownloadAsset<'_>, record: &Path) -> bool {
         if crate::install_record::under_way(record) {
             return false;
         }
@@ -426,7 +450,7 @@ impl Downloader {
     /// A download from before records existed. A model counts by its presence;
     /// a runtime only when the file its pin names has the pinned size - a single
     /// file its own, an archive its key file - and its record is then written.
-    fn take_over(&self, DownloadAsset { asset, sha256 }: DownloadAsset<'_>, record: &Path) -> bool {
+    fn take_over(&self, DownloadAsset { asset, sha256, .. }: DownloadAsset<'_>, record: &Path) -> bool {
         if asset.kind == AssetKind::Model {
             return true;
         }
@@ -544,13 +568,14 @@ impl Downloader {
     /// A model another program of timoncool's already has (the same name and the size the server gives) is linked
     /// in without asking: a hard link costs no disk and no download. A copy waits for the person to ask (`fetch`).
     fn link_from_neighbor(&self, asset: &Asset) {
-        if self.is_installed(asset) {
+        let download = DownloadAsset::select(asset);
+        if self.is_selected_installed(download) {
             return;
         }
         let target = self.path_of(asset);
-        let (Some(bytes), Some(name)) = (crate::sizes::known(asset.url), target.file_name()) else { return };
+        let (Some(bytes), Some(name)) = (download.expected_bytes.or_else(|| crate::sizes::known(asset.url)), target.file_name()) else { return };
         if let Some((source, app)) = studio_hub_client::neighbors::find_file(name, bytes, target.parent().and_then(Path::file_name)) {
-            match studio_hub_client::neighbors::take_file(&source, &target, false, |staged| crate::pin_sha::accepts(asset.url, staged)) {
+            match studio_hub_client::neighbors::take_file(&source, &target, false, |staged| download.matches_staged_file(staged)) {
                 Ok(()) => note_taken(asset.id, &target, &app),
                 Err(error) => report_take_failure(&target, &app, &error),
             }
@@ -1162,12 +1187,12 @@ async fn fetch(
     progress: &Arc<Mutex<Option<DownloadProgress>>>,
     cancel: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<PathBuf> {
-    let DownloadAsset { asset, sha256 } = download;
+    let DownloadAsset { asset, sha256, expected_bytes } = download;
     if let Some(parent) = target.parent() {
         fs::create_dir_all(parent).with_context(|| format!("create {}", parent.display()))?;
     }
-    let reusable = if is_native_model_file(asset) {
-        let (bytes, target) = (asset.bytes, target.to_path_buf());
+    let reusable = if let Some(bytes) = download.model_size() {
+        let target = target.to_path_buf();
         tokio::task::spawn_blocking(move || model_file_matches(bytes, sha256, &target)).await?
     } else {
         holds_selected(asset.kind == AssetKind::Model, sha256, target).await
@@ -1176,8 +1201,8 @@ async fn fetch(
         return Ok(target.to_path_buf());
     }
     if let Some(archive) = release_archive_alias(download, target).filter(|path| path.is_file()) {
-        let (url, local) = (asset.url, archive.clone());
-        tokio::task::spawn_blocking(move || check_staged_archive(url, sha256, &local)).await??;
+        let (asset, local) = (*asset, archive.clone());
+        tokio::task::spawn_blocking(move || check_staged_archive(DownloadAsset { asset: &asset, sha256, expected_bytes }, &local)).await??;
         return Ok(archive);
     }
     // an earlier pin's file of this name waits beside it, and comes back when today's does not arrive
@@ -1189,7 +1214,7 @@ async fn fetch(
     let mut outcome = fetch_absent(http, download, target, progress, cancel).await;
     if set_aside && outcome.is_ok() {
         let (asset, file) = (*asset, target.to_path_buf());
-        outcome = tokio::task::spawn_blocking(move || check_downloaded_file(DownloadAsset { asset: &asset, sha256 }, &file).map(|_| ()))
+        outcome = tokio::task::spawn_blocking(move || check_downloaded_file(DownloadAsset { asset: &asset, sha256, expected_bytes }, &file).map(|_| ()))
             .await
             .unwrap_or_else(|error| Err(anyhow::anyhow!("the check of {} failed: {error}", target.display())));
     }
@@ -1209,7 +1234,7 @@ pub(crate) fn release_archive_name(asset: &Asset) -> Option<&'static str> {
     selected_archive_name(DownloadAsset::select(asset))
 }
 
-fn selected_archive_name(DownloadAsset { asset, sha256 }: DownloadAsset<'_>) -> Option<&'static str> {
+fn selected_archive_name(DownloadAsset { asset, sha256, .. }: DownloadAsset<'_>) -> Option<&'static str> {
     if asset.kind != AssetKind::Runtime || (asset.unzip_into.is_none() && asset.pick.is_empty()) || sha256.is_none() {
         return None;
     }
@@ -1239,9 +1264,13 @@ fn manual_archive_hint(download: DownloadAsset<'_>, target: &Path, error: &anyho
     })
 }
 
-fn check_staged_archive(url: &str, sha256: Option<&str>, archive: &Path) -> Result<String> {
-    let pinned = sha256.context("this component has no pinned runtime archive")?;
+fn check_staged_archive(download: DownloadAsset<'_>, archive: &Path) -> Result<String> {
+    let pinned = download.sha256.context("this component has no pinned runtime archive")?;
+    if download.expected_bytes.is_some() {
+        download.check_size(fs::metadata(archive)?.len())?;
+    }
     let got = crate::install_record::sha256_of(archive)?;
+    let url = download.asset.url;
     anyhow::ensure!(got == pinned,
         "{} does not match the SHA-256 of the archive for this version: {url}; {got} differs from the pinned {pinned}", archive.display());
     Ok(got)
@@ -1275,7 +1304,7 @@ fn try_another_source(error: &anyhow::Error) -> bool {
 /// A neighbouring studio can have the same model under the same relative path, even
 /// in folders (such as midi/models) excluded from the general file search.
 fn take_model_from_installations(download: DownloadAsset<'_>, target: &Path, own_root: &Path, neighbors: &[studio_hub_client::neighbors::Neighbor]) -> bool {
-    let DownloadAsset { asset, sha256 } = download;
+    let asset = download.asset;
     let Ok(relative) = target.strip_prefix(own_root) else { return false };
     if !relative.components().all(|part| matches!(part, std::path::Component::Normal(_))) {
         return false;
@@ -1283,10 +1312,7 @@ fn take_model_from_installations(download: DownloadAsset<'_>, target: &Path, own
     for neighbor in neighbors {
         let source = neighbor.data_dir.join(relative);
         if !source.is_file() { continue; }
-        match studio_hub_client::neighbors::take_file(&source, target, true, |staged| {
-            if is_native_model_file(asset) { model_file_matches(asset.bytes, sha256, staged) }
-            else { crate::pin_sha::accepts_expected(sha256, staged) }
-        }) {
+        match studio_hub_client::neighbors::take_file(&source, target, true, |staged| download.matches_staged_file(staged)) {
             Ok(()) => {
                 note_taken(asset.id, target, &neighbor.app);
                 return true;
@@ -1305,13 +1331,13 @@ async fn fetch_absent(
     progress: &Arc<Mutex<Option<DownloadProgress>>>,
     cancel: Arc<std::sync::atomic::AtomicBool>,
 ) -> Result<()> {
-    let DownloadAsset { asset, sha256 } = download;
+    let DownloadAsset { asset, sha256, expected_bytes } = download;
     if asset.kind == AssetKind::Model && asset.pick.is_empty() && asset.unzip_into.is_none() && sha256.is_some() {
         if let Some(own_root) = crate::studio_data_root() {
             let (asset, target) = (*asset, target.to_owned());
             let taken = tokio::task::spawn_blocking(move || {
                 let neighbors = studio_hub_client::neighbors::others(&own_root);
-                take_model_from_installations(DownloadAsset { asset: &asset, sha256 }, &target, &own_root, &neighbors)
+                take_model_from_installations(DownloadAsset { asset: &asset, sha256, expected_bytes }, &target, &own_root, &neighbors)
             }).await?;
             if taken { return Ok(()); }
         }
@@ -1431,7 +1457,7 @@ async fn fetch_from(
     source: &str,
     verify_before_publish: bool,
 ) -> Result<()> {
-    let DownloadAsset { asset, sha256 } = download;
+    let DownloadAsset { asset, sha256, .. } = download;
     let probe = async {
         if verify_before_publish {
             crate::chunked::probe_with_mirror(http, source, None).await
@@ -1440,23 +1466,19 @@ async fn fetch_from(
         }
     };
     let (plan, url) = unless_cancelled(&cancel, probe).await?;
-    let native_model = is_native_model_file(asset);
     if plan.total > 0 {
-        if native_model && plan.total != asset.bytes {
-            return Err(CatalogueSizeMismatch { label: asset.label, actual: plan.total, expected: asset.bytes }.into());
-        }
+        download.check_size(plan.total)?;
         if !verify_before_publish {
             crate::sizes::learn(asset.url, plan.total);
         }
         // another program of timoncool's has it: taken from there, by copy too when it is on another drive
         let (to, total) = (target.to_path_buf(), plan.total);
-        let bytes = asset.bytes;
+        let asset = *asset;
+        let expected_bytes = download.expected_bytes;
         let taken = tokio::task::spawn_blocking(move || {
             let (source, app) = to.file_name().and_then(|name| studio_hub_client::neighbors::find_file(name, total, to.parent().and_then(Path::file_name)))?;
-            Some((studio_hub_client::neighbors::take_file(&source, &to, true, |staged| {
-                if native_model { model_file_matches(bytes, sha256, staged) }
-                else { crate::pin_sha::accepts_expected(sha256, staged) }
-            }), app))
+            let download = DownloadAsset { asset: &asset, sha256, expected_bytes };
+            Some((studio_hub_client::neighbors::take_file(&source, &to, true, |staged| download.matches_staged_file(staged)), app))
         })
         .await
         .ok()
@@ -1501,11 +1523,9 @@ async fn fetch_from(
     if plan.total > 0 && size != plan.total {
         bail!("{} has {size} bytes, the server said {}", asset.label, plan.total);
     }
-    if native_model && size != asset.bytes {
-        return Err(CatalogueSizeMismatch { label: asset.label, actual: size, expected: asset.bytes }.into());
-    }
+    download.check_size(size)?;
     if verify_before_publish {
-        if let Some(pinned) = sha256.filter(|_| native_model) {
+        if let Some(pinned) = sha256.filter(|_| download.model_size().is_some()) {
             let (original, target) = (asset.url, target.to_owned());
             return tokio::task::spawn_blocking(move || {
                 let state = ModelFileState::read(&part)?;
@@ -1519,7 +1539,7 @@ async fn fetch_from(
                 fs::rename(&part, &target).with_context(|| format!("publish {}", target.display()))?;
                 *verdict = Some((state, true));
                 Ok(())
-            }).await.context("the native model check stopped")?;
+            }).await.context("the model file check stopped")?;
         }
         let staged = part.clone();
         tokio::task::spawn_blocking(move || crate::pin_sha::check_expected(sha256, &staged)).await??;
@@ -1587,7 +1607,7 @@ async fn download_and_extract_named(
     record: &Path,
     root: &Path,
 ) -> Result<(String, Vec<PathBuf>)> {
-    let DownloadAsset { asset, sha256 } = download;
+    let DownloadAsset { asset, sha256, .. } = download;
     fs::create_dir_all(destination).with_context(|| format!("create {}", destination.display()))?;
     let alias = release_archive_alias(download, target).filter(|path| path.is_file());
     let target = if target.is_file() { target } else { alias.as_deref().unwrap_or(target) };
@@ -1599,13 +1619,13 @@ async fn download_and_extract_named(
         fetch_absent(http, download, &archive, progress, cancel).await?;
         archive
     };
-    let (archive_path, wanted, destination, url) = (archive.clone(), asset.pick, destination.to_path_buf(), asset.url);
+    let (archive_path, wanted, destination) = (archive.clone(), asset.pick, destination.to_path_buf());
     let (record, root) = (record.to_path_buf(), root.to_path_buf());
     let extracted = tokio::task::spawn_blocking(move || -> Result<(String, Vec<PathBuf>)> {
         let sha256 = if staged {
-            check_staged_archive(url, sha256, &archive_path)?
+            check_staged_archive(download, &archive_path)?
         } else {
-            crate::pin_sha::check_expected(sha256, &archive_path)?
+            check_downloaded_file(download, &archive_path)?
         };
         replace_earlier(&record, &root, &archive_path)?;
         Ok((sha256, extract_named_local(&archive_path, wanted, &destination)?))
@@ -1627,13 +1647,16 @@ pub(crate) fn replace_earlier(record: &Path, root: &Path, kept: &Path) -> Result
     crate::install_record::remove_earlier(record, root, kept)
 }
 
-fn check_downloaded_file(DownloadAsset { asset, sha256 }: DownloadAsset<'_>, target: &Path) -> Result<String> {
-    if let Some(pinned) = sha256.filter(|_| is_native_model_file(asset)) {
-        anyhow::ensure!(model_file_matches(asset.bytes, Some(pinned), target),
+fn check_downloaded_file(download: DownloadAsset<'_>, target: &Path) -> Result<String> {
+    if let Some(pinned) = download.sha256.filter(|_| download.model_size().is_some()) {
+        anyhow::ensure!(download.matches_staged_file(target),
             "{} no longer matches its catalogue size or SHA-256", target.display());
         return Ok(pinned.to_owned());
     }
-    crate::pin_sha::check_expected(sha256, target)
+    if download.expected_bytes.is_some() {
+        download.check_size(fs::metadata(target)?.len())?;
+    }
+    crate::pin_sha::check_expected(download.sha256, target)
 }
 
 /// What follows the download of one file, off the async workers since it hashes the whole file: checked against its

@@ -12,7 +12,7 @@ use serde::{Deserialize, Serialize};
 use std::collections::{BTreeMap, HashMap};
 use std::io::Write;
 use std::path::{Path, PathBuf};
-use std::sync::{Arc, Mutex, RwLock};
+use std::sync::{Arc, LazyLock, Mutex, RwLock};
 
 /// The minisign keys the studio's updater already trusts (`desktop/src-tauri/tauri.conf.json`).
 /// A new key is added here in a release signed with the old one, before catalogues move to it.
@@ -165,6 +165,20 @@ struct Loaded {
     contents: Mutex<HashMap<String, &'static [(&'static str, &'static str)]>>,
 }
 
+#[derive(Clone, Copy)]
+pub(crate) struct AssetPin {
+    pub sha256: &'static str,
+    pub bytes: u64,
+}
+
+// The leaked URL's allocation identifies the file even when its Asset is copied or the
+// catalogue is replaced. Equal URL text can name different files in different snapshots.
+static ASSET_PINS: LazyLock<Mutex<HashMap<(usize, usize), AssetPin>>> = LazyLock::new(Mutex::default);
+
+pub(crate) fn asset_pin(url: &str) -> Option<AssetPin> {
+    ASSET_PINS.lock().expect("component asset pins").get(&(url.as_ptr() as usize, url.len())).copied()
+}
+
 pub(crate) struct ModelSets {
     loaded: Arc<Loaded>,
     engine: &'static str,
@@ -191,6 +205,33 @@ impl ModelSets {
 impl Loaded {
     fn new(catalogue: Catalogue, source: &'static str) -> Arc<Self> {
         Arc::new(Self { catalogue, source, assets: Default::default(), shas: Default::default(), contents: Default::default() })
+    }
+
+    fn asset(&self, id: &str) -> Result<Option<&'static Asset>> {
+        let mut assets = self.assets.lock().expect("component catalogue assets");
+        if let Some(&asset) = assets.get(id) {
+            return Ok(Some(asset));
+        }
+        let Some(file) = entry(&self.catalogue, id) else { return Ok(None) };
+        ensure!(valid_sha256(&file.sha256), "catalogue file {id} has no valid SHA-256");
+        let pick: Vec<&'static str> = file.pick.iter().map(|name| leak(name)).collect();
+        let asset: &'static Asset = Box::leak(Box::new(Asset {
+            id: leak(id),
+            label: leak(&file.label),
+            kind: file.kind,
+            url: leak(&file.url),
+            relative_path: leak(&file.path),
+            bytes: file.bytes,
+            unzip_into: file.unzip_into.as_deref().map(leak),
+            marker: leak(file.marker.as_deref().unwrap_or("")),
+            pick: Box::leak(pick.into_boxed_slice()),
+            vram_gb: file.vram_gb,
+            note: leak(&file.note),
+        }));
+        let pin = AssetPin { sha256: leak(&file.sha256.to_ascii_lowercase()), bytes: file.bytes };
+        ASSET_PINS.lock().expect("component asset pins").insert((asset.url.as_ptr() as usize, asset.url.len()), pin);
+        assets.insert(id.to_owned(), asset);
+        Ok(Some(asset))
     }
 }
 
@@ -230,6 +271,10 @@ fn refresh_error_code(error: &anyhow::Error) -> Option<&'static str> {
 
 fn leak(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
+}
+
+fn valid_sha256(sha: &str) -> bool {
+    sha.len() == 64 && sha.bytes().all(|byte| byte.is_ascii_hexdigit())
 }
 
 /// The roles each engine's sets must fill for this studio to load them.
@@ -293,7 +338,7 @@ fn parse(json: &[u8]) -> Result<Catalogue> {
         };
         if !file.url.starts_with("https://") {
             skipped.push(format!("file {id}: not served over HTTPS"));
-        } else if ![&file.sha256].into_iter().chain(file.contents.values()).all(|sha| sha.len() == 64 && sha.bytes().all(|b| b.is_ascii_hexdigit())) {
+        } else if ![&file.sha256].into_iter().chain(file.contents.values()).all(|sha| valid_sha256(sha)) {
             skipped.push(format!("file {id}: no SHA-256"));
         } else {
             files.insert(id, file);
@@ -538,27 +583,9 @@ fn both() -> [Arc<Loaded>; 2] {
 /// The file with this id, as a download the studio's downloader understands.
 pub(crate) fn asset(id: &str) -> Result<&'static Asset> {
     for loaded in both() {
-        let mut assets = loaded.assets.lock().expect("component catalogue assets");
-        if let Some(asset) = assets.get(id) {
+        if let Some(asset) = loaded.asset(id)? {
             return Ok(asset);
         }
-        let Some(file) = entry(&loaded.catalogue, id) else { continue };
-        let pick: Vec<&'static str> = file.pick.iter().map(|name| leak(name)).collect();
-        let asset: &'static Asset = Box::leak(Box::new(Asset {
-            id: leak(id),
-            label: leak(&file.label),
-            kind: file.kind,
-            url: leak(&file.url),
-            relative_path: leak(&file.path),
-            bytes: file.bytes,
-            unzip_into: file.unzip_into.as_deref().map(leak),
-            marker: leak(file.marker.as_deref().unwrap_or("")),
-            pick: Box::leak(pick.into_boxed_slice()),
-            vram_gb: file.vram_gb,
-            note: leak(&file.note),
-        }));
-        assets.insert(id.to_owned(), asset);
-        return Ok(asset);
     }
     bail!("the component catalogue {} has no file {id}", sequence())
 }
@@ -591,6 +618,9 @@ pub(crate) fn required(id: &str) -> &'static Asset {
 
 /// The pinned SHA-256 of a catalogue file, by any of its addresses.
 pub(crate) fn sha256(url: &str) -> Option<&'static str> {
+    if let Some(pin) = asset_pin(url) {
+        return Some(pin.sha256);
+    }
     both().into_iter().find_map(|loaded| {
         let mut shas = loaded.shas.lock().expect("component catalogue hashes");
         if let Some(sha) = shas.get(url) {
@@ -638,14 +668,13 @@ pub(crate) fn model_sets(engine: &'static str) -> Result<ModelSets> {
 
 /// Every file of a set with its pinned SHA-256; none when the catalogue has no such set.
 pub(crate) fn set_files(engine: &str, set: &str) -> Option<Vec<(&'static Asset, &'static str)>> {
-    let set = sets(engine).into_iter().find(|candidate| candidate.id == set)?;
-    set.roles
-        .values()
-        .map(|id| {
-            let asset = asset(id).ok()?;
-            Some((asset, crate::pin_sha::sha256(asset.url)?))
-        })
-        .collect()
+    let loaded = both().into_iter()
+        .find(|loaded| loaded.catalogue.sets.get(engine).is_some_and(|sets| !sets.is_empty()))?;
+    let set = loaded.catalogue.sets.get(engine)?.iter().find(|candidate| candidate.id == set)?;
+    set.roles.values().map(|id| {
+        let asset = loaded.asset(id).ok()??;
+        Some((asset, asset_pin(asset.url)?.sha256))
+    }).collect()
 }
 
 
@@ -1089,6 +1118,70 @@ mod tests {
         assert_eq!(asset.bytes, file.bytes);
         assert_eq!(sha256(&file.url), Some(file.sha256.as_str()));
         assert!(std::ptr::eq(sha256(&file.url).unwrap(), sha256(&file.url).unwrap()), "a hash is kept, not copied again");
+    }
+
+    #[tokio::test]
+    async fn catalogue_download_keeps_its_pin_when_refreshed_before_queueing() -> Result<()> {
+        use crate::downloads::{Downloader, failure_code};
+
+        const ABC: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        const ABCD: &str = "88d4266fd4e6338d13b845fcf289579d209c897823b9217da3e161936f031589";
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let base = format!("http://{}", listener.local_addr()?);
+        let server = tokio::spawn(async move {
+            let app = axum::Router::new()
+                .route("/removed", axum::routing::get(|| async { "def" }))
+                .route("/shared", axum::routing::get(|| async { "abc" }));
+            axum::serve(listener, app).await.unwrap();
+        });
+
+        let store = CatalogueStore::new();
+        let mut original = built_in().catalogue.clone();
+        let mut removed = original.files.values().find(|file| file.kind == AssetKind::Model).unwrap().clone();
+        removed.url = format!("{base}/removed");
+        removed.path = "pin-regression-removed.bin".into();
+        removed.sha256 = ABC.into();
+        removed.bytes = 3;
+        let mut old_variant = removed.clone();
+        old_variant.url = format!("{base}/shared");
+        old_variant.path = "pin-regression-variant.bin".into();
+        old_variant.sha256 = ABCD.into();
+        old_variant.bytes = 4;
+        original.files = BTreeMap::from([("removed".into(), removed), ("variant".into(), old_variant)]);
+        let mut refreshed = original.clone();
+        refreshed.sequence += 1;
+        refreshed.files.remove("removed");
+        let variant = refreshed.files.get_mut("variant").unwrap();
+        variant.bytes = 3;
+        variant.sha256 = ABC.into();
+        store.install(original);
+        let removed = store.current().asset("removed")?.unwrap();
+        let old_variant: &'static Asset = Box::leak(Box::new(*store.current().asset("variant")?.unwrap()));
+        store.install(refreshed);
+        assert!(store.current().asset("removed")?.is_none());
+        let new_variant = store.current().asset("variant")?.unwrap();
+        assert_eq!(old_variant.url, new_variant.url);
+        assert_eq!(sha256(old_variant.url), Some(ABCD));
+        assert_eq!(sha256(new_variant.url), Some(ABC));
+
+        let root = tempfile::tempdir()?;
+        let downloader = Downloader::new(root.path().to_owned())
+            .with_test_http(reqwest::Client::builder().no_proxy().build()?);
+        for (asset, expected) in [(removed, "hash_mismatch"), (old_variant, "catalogue_size_mismatch")] {
+            let error = downloader.install_all("pin-regression", &[asset]).await.unwrap_err();
+            assert_eq!(failure_code(&error), expected, "{error:#}");
+            assert!(!downloader.path_of(asset).exists());
+        }
+        downloader.install_all("pin-regression", &[new_variant]).await?;
+        assert_eq!(std::fs::read(downloader.path_of(new_variant))?, b"abc");
+
+        let installed = downloader.path_of(removed);
+        std::fs::write(&installed, b"existing weights")?;
+        assert!(downloader.is_installed(removed));
+        downloader.install_all("pin-regression", &[removed]).await?;
+        assert_eq!(std::fs::read(installed)?, b"existing weights");
+        server.abort();
+        Ok(())
     }
 
     fn sample(product: &str, kind: &str, roles: serde_json::Value) -> Vec<u8> {
