@@ -1553,7 +1553,7 @@ fn tools() -> &'static [Tool] {
                 name: "ui_navigate",
                 description: "Open a page of the studio: create, library, search, playlist, adapters (LoRA and training), tools, news. With library, optionally pass song_id to open a song's card.",
                 schema: || object(json!({
-                    "view": { "type": "string", "enum": ["create", "library", "search", "playlist", "adapters", "tools", "news"] },
+                    "view": { "type": "string", "enum": ["create", "library", "search", "playlist", "adapters", "voices", "tools", "news"] },
                     "song_id": { "type": "string", "description": "With view library: the song to open (its card on the right)." },
                 }), &["view"]),
                 call: |args| window("navigate", args, 15),

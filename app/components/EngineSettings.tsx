@@ -148,7 +148,7 @@ export const EngineSettings: React.FC = () => {
   const [options, setOptions] = useState<EngineOptions>(DEFAULTS);
   const [saved, setSaved] = useState<EngineOptions>(DEFAULTS);
   const [engineOptionsSettled, setEngineOptionsSettled] = useState(false);
-  const engineFileDetails = useRef<HTMLDetailsElement>(null);
+  const [engineFileOpen, setEngineFileOpen] = useState(false);
   const engineFileInitialized = useRef(false);
   const [hostPlatform, setHostPlatform] = useState<string>();
   const [gpuReselect, setGpuReselect] = useState(false);
@@ -208,8 +208,8 @@ export const EngineSettings: React.FC = () => {
       // the default keeps the comparison below honest.
       setOptions({ ...DEFAULTS, ...body.options });
       setSaved({ ...DEFAULTS, ...body.options });
-      if (!engineFileInitialized.current && engineFileDetails.current) {
-        engineFileDetails.current.open = Boolean(body.options.engine_bin);
+      if (!engineFileInitialized.current) {
+        setEngineFileOpen(Boolean(body.options.engine_bin));
         engineFileInitialized.current = true;
       }
       setRuntime({
@@ -457,8 +457,9 @@ export const EngineSettings: React.FC = () => {
       {gpuReselect && <Notice variant="plain" role={null} text={gpuText[language].reselect} />}
       {runningGpu && <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{gpuText[language].running}: {runningGpu}</p>}
 
-      <details ref={engineFileDetails} hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-        <summary onClick={() => { engineFileInitialized.current = true; }} className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
+      <details open={engineFileOpen} onToggle={event => { engineFileInitialized.current = true; setEngineFileOpen(event.currentTarget.open); }}
+        hidden={!engineOptionsSettled} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+        <summary className="min-h-6 cursor-pointer text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('engineBinLabel')}
           {options.engine_bin && <span className="ml-1.5 font-mono text-xs font-normal text-pink-600 dark:text-pink-300">· {options.engine_bin.split(/[\\/]/).pop()}</span>}</summary>
         <input
           type="text"

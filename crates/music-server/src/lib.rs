@@ -3031,14 +3031,21 @@ async fn write_tool_device(
         return Err(api_error(StatusCode::NOT_FOUND, format!("unknown tool {tool}")));
     }
     tool_device::build(&tool, request.device).map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-    if tool == "stems" {
-        state.separation_config.write().await.runtime = request.device.runtime();
+    let previous = if tool == "stems" {
+        tool_device::Previous::Runtime(std::mem::replace(&mut state.separation_config.write().await.runtime, request.device.runtime()))
     } else if tool == "recognise" {
-        state.lyrics_sync_config.write().await.runtime = request.device.runtime();
+        tool_device::Previous::Runtime(std::mem::replace(&mut state.lyrics_sync_config.write().await.runtime, request.device.runtime()))
     } else {
-        state.tool_devices.write().await.insert(tool.clone(), request.device);
+        tool_device::Previous::Own(state.tool_devices.write().await.insert(tool.clone(), request.device))
+    };
+    if let Err(error) = persist_studio_settings(&state).await {
+        match previous {
+            tool_device::Previous::Runtime(runtime) if tool == "stems" => state.separation_config.write().await.runtime = runtime,
+            tool_device::Previous::Runtime(runtime) => state.lyrics_sync_config.write().await.runtime = runtime,
+            tool_device::Previous::Own(device) => tool_device::put_back(&mut *state.tool_devices.write().await, &tool, device),
+        }
+        return Err(api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()));
     }
-    persist_studio_settings(&state).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
     Ok(read_tool_devices(State(state)).await)
 }
 

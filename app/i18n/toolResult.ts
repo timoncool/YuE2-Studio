@@ -15,6 +15,8 @@ const en = {
   songOpenFailed: 'Could not open the song',
   noOriginal: 'The original is gone — only the result plays.',
   saveFile: 'Save {ext}',
+  selectLyricsProfile: 'Select a model profile that supports lyrics, then use the text again.',
+  needsLyricsModel: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
 };
 
 export const toolResultStrings: Record<Language, typeof en> = {
@@ -34,6 +36,8 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songOpenFailed: 'Не удалось открыть песню',
     noOriginal: 'Исходного трека нет — играет только результат.',
     saveFile: 'Сохранить {ext}',
+    selectLyricsProfile: 'Выберите профиль модели с поддержкой текста и вставьте слова снова.',
+    needsLyricsModel: 'Выбранная модель не поёт слова — выберите модель с текстом и вставьте снова.',
   },
   zh: {
     result: '结果',
@@ -50,6 +54,8 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songOpenFailed: '无法打开歌曲',
     noOriginal: '原音轨已不存在，只播放处理结果。',
     saveFile: '保存 {ext}',
+    selectLyricsProfile: '请选择支持歌词的模型配置，然后再次使用这段文字。',
+    needsLyricsModel: '所选模型不会演唱歌词，请选择支持歌词的模型后再粘贴。',
   },
   ja: {
     result: '結果',
@@ -66,6 +72,8 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songOpenFailed: '曲を開けませんでした',
     noOriginal: '元のトラックがないため、処理結果のみ再生できます。',
     saveFile: '{ext} を保存',
+    selectLyricsProfile: '歌詞に対応するモデルのプロファイルを選んでから、もう一度テキストを挿入してください。',
+    needsLyricsModel: '選択したモデルは歌詞を歌いません。歌詞に対応するモデルを選んでから、もう一度挿入してください。',
   },
   ko: {
     result: '결과',
@@ -82,6 +90,8 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songOpenFailed: '곡을 열 수 없습니다',
     noOriginal: '원본 트랙이 없어 결과만 재생됩니다.',
     saveFile: '{ext} 저장',
+    selectLyricsProfile: '가사를 지원하는 모델 프로필을 선택한 뒤 텍스트를 다시 삽입하세요.',
+    needsLyricsModel: '선택한 모델은 가사를 노래하지 않습니다. 가사를 지원하는 모델을 선택한 뒤 다시 삽입하세요.',
   },
   pt: {
     result: 'Resultado',
@@ -98,5 +108,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songOpenFailed: 'Não foi possível abrir a música',
     noOriginal: 'A faixa original não está mais disponível — apenas o resultado será reproduzido.',
     saveFile: 'Salvar {ext}',
+    selectLyricsProfile: 'Escolha um perfil de modelo compatível com letras e insira o texto de novo.',
+    needsLyricsModel: 'O modelo escolhido não canta palavras. Escolha um modelo com suporte a letras e insira o texto de novo.',
   },
 };

@@ -24,6 +24,22 @@ pub const TOOLS: [&str; 7] = ["stems", "midi", "restore", "recognise", "effects"
 /// The choices made in the window, by tool; a tool not in it has never been set.
 pub type ToolDevices = BTreeMap<String, Device>;
 
+/// What a tool's device was before a choice replaced it in memory, to put back when the choice cannot be written to disk.
+pub enum Previous {
+    /// The runtime of the separation or the karaoke recogniser, where stems and recognition keep their device.
+    Runtime(crate::lyrics_sync::OnnxFlavour),
+    /// The tool's own entry in `ToolDevices`; `None` when it had never been set.
+    Own(Option<Device>),
+}
+
+/// Puts a tool's own entry back as it was.
+pub fn put_back(devices: &mut ToolDevices, tool: &str, previous: Option<Device>) {
+    match previous {
+        Some(device) => devices.insert(tool.to_owned(), device),
+        None => devices.remove(tool),
+    };
+}
+
 impl Device {
     fn choice(self) -> &'static str {
         match self {
@@ -82,6 +98,20 @@ mod tests {
         for device in [Device::Auto, Device::Card, Device::Cpu] {
             assert_eq!(Device::from_runtime(device.runtime()), device);
         }
+    }
+
+    #[test]
+    fn a_choice_that_was_not_kept_leaves_the_entry_as_it_was() {
+        let mut devices = ToolDevices::new();
+        devices.insert("midi".into(), Device::Cpu);
+        let previous = devices.insert("midi".into(), Device::Card);
+        put_back(&mut devices, "midi", previous);
+        assert_eq!(devices.get("midi"), Some(&Device::Cpu));
+
+        let previous = devices.insert("foley".into(), Device::Card);
+        assert_eq!(previous, None);
+        put_back(&mut devices, "foley", previous);
+        assert!(!devices.contains_key("foley"));
     }
 
     #[test]

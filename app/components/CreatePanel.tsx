@@ -2981,23 +2981,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const applyIncomingLyrics = (text: string, origin?: ScoreOrigin) => {
     setPendingLyrics(null);
     if (lyricsProfileMissing || !hasLyricsField) {
-      const selectLyricsProfile = {
-        ru: 'Выберите профиль модели с поддержкой текста и вставьте слова снова.',
-        en: 'Select a model profile that supports lyrics, then use the text again.',
-        zh: '请选择支持歌词的模型配置，然后再次使用这段文字。',
-        ja: '歌詞に対応するモデルのプロファイルを選んでから、もう一度テキストを挿入してください。',
-        ko: '가사를 지원하는 모델 프로필을 선택한 뒤 텍스트를 다시 삽입하세요.',
-        pt: 'Escolha um perfil de modelo compatível com letras e insira o texto de novo.',
-      };
-      const needsLyricsModel = {
-        ru: 'Выбранная модель не поёт слова — выберите модель с текстом и вставьте снова.',
-        en: 'The chosen model does not sing words - pick a model with lyrics and use the text again.',
-        zh: '所选模型不会演唱歌词，请选择支持歌词的模型后再粘贴。',
-        ja: '選択したモデルは歌詞を歌いません。歌詞に対応するモデルを選んでから、もう一度挿入してください。',
-        ko: '선택한 모델은 가사를 노래하지 않습니다. 가사를 지원하는 모델을 선택한 뒤 다시 삽입하세요.',
-        pt: 'O modelo escolhido não canta palavras. Escolha um modelo com suporte a letras e insira o texto de novo.',
-      };
-      const message = (lyricsProfileMissing ? selectLyricsProfile : needsLyricsModel)[language];
+      const message = lyricsProfileMissing ? toolResultText.selectLyricsProfile : toolResultText.needsLyricsModel;
       window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'info' } }));
       return;
     }
