@@ -51,7 +51,8 @@ it('browses the voice catalogue and chooses an installed RVC voice', async () =>
   try {
     act(() => root.render(<QueryClientProvider client={query}><I18nProvider><VoicesPage /></I18nProvider></QueryClientProvider>));
     await flush();
-    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Catalogue')!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Pick a voice')!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(radio => radio.textContent === 'Catalogue')!.click());
     await flush();
     const details = host;
     expect(localStorage.getItem('studio.rvc.voiceId')).toBeNull();
@@ -78,6 +79,17 @@ it('browses the voice catalogue and chooses an installed RVC voice', async () =>
     act(() => { select.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(localStorage.getItem('studio.rvc.voiceId')).toBe(installed.id);
     expect(fetchStudio.mock.calls.some(([path]) => path === '/v1/rvc/catalog/install')).toBe(false);
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Pick a voice')!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(radio => radio.textContent === 'Catalogue')!.click());
+    await flush();
+    const again = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    act(() => {
+      setValue.call(again, 'Radio Tapok');
+      again.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    act(() => { details.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="Vocal style"]')!.click(); });
+    act(() => { [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Vocal style"] [role="option"]')].find(option => option.textContent === 'High')!.click(); });
     const refresh = [...details.querySelectorAll('button')].find(button => button.textContent === 'Update catalog')!;
     act(() => refresh.click());
     await flush();
@@ -115,24 +127,28 @@ it('browses the voice catalogue and chooses an installed RVC voice', async () =>
   }
 });
 
-it('applies the selected RVC voice to the track it was opened for', async () => {
+it('queues the selected RVC voice on the track it was opened for and follows the job to its saved version', async () => {
   const track = { id: 'source-song', audio_path: 'source.wav', title: 'RVC source song', engine_id: 'manual',
     caption: '', lyrics: '', metadata: {}, generation_settings: {}, source: 'manual' };
   const voice = { id: 'installed-voice', model_name: 'voice.pth', index_name: null, version: 1 };
+  const job = { id: 'job-1', kind: 'take', song_id: track.id, label: 'voice.pth', status: 'queued', waiting: 'song',
+    take: null, existing_take_id: null, code: null, detail: null, request: { song_id: track.id, voice_id: voice.id } };
+  let answers = 0;
   const fetchStudio = vi.fn(async (url: string, _init?: RequestInit) => {
     if (url === '/v1/rvc/voices') return Response.json([voice]);
     if (url === '/v1/library/songs') return Response.json([track]);
-    if (url === '/v1/library/songs/source-song/stems') return Response.json({ stems: ['vocals', 'instrumental'] });
-    if (url === '/v1/separation/status') return Response.json({ run: null, model: { installed: false }, stems: [] });
-    if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/rvc/apply/setup') return Response.json({ effective_backend: 'audio.cpp', backends: {
+    if (url === '/v1/rvc/apply/setup') return Response.json({ effective_backend: 'audio.cpp', installing: false, backends: {
       'vocal-fast-rs': { ready: false }, 'audio.cpp': { ready: true },
     } });
-    if (url === '/v1/rvc/apply') return Response.json({
-      song_id: 'new-take', audio_url: '/v1/library/media/new-take', requested_backend: 'auto', effective_backend: 'audio.cpp',
-    });
+    if (url === '/v1/rvc/quick' && _init?.method === 'POST') return Response.json(job, { status: 202 });
+    if (url === '/v1/rvc/quick/job-1') {
+      answers += 1;
+      return Response.json(answers === 1 ? { ...job, status: 'converting', waiting: undefined } : { ...job, status: 'completed', waiting: undefined,
+        take: { song_id: 'new-take', audio_url: '/v1/library/media/new-take', effective_backend: 'audio.cpp' } });
+    }
     return Response.json(null);
   });
+  vi.useFakeTimers();
   vi.stubGlobal('fetch', fetchStudio);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   localStorage.setItem('language', 'en');
@@ -141,27 +157,29 @@ it('applies the selected RVC voice to the track it was opened for', async () => 
   document.body.append(host);
   const root = createRoot(host);
   const query = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const advance = (ms: number) => act(async () => { await vi.advanceTimersByTimeAsync(ms); });
   try {
-    act(() => root.render(<QueryClientProvider client={query}><I18nProvider>
+    await act(async () => root.render(<QueryClientProvider client={query}><I18nProvider>
       <VoicesPage initialSongId={track.id} />
     </I18nProvider></QueryClientProvider>));
-    await flush();
-    await flush();
-    const section = host;
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Apply to a track');
+    await advance(5);
+    const tabs = [...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent);
+    expect(tabs).toEqual(['Replace vocal', 'Pick a voice', 'Train your voice']);
+    expect(host.querySelector('h1')?.nextElementSibling?.tagName).not.toBe('P');
     expect(host.querySelector<HTMLInputElement>('input[role="combobox"]')?.value).toBe(track.title);
-    const button = [...section.querySelectorAll('button')]
-      .find(button => button.textContent === 'Save a new take with this voice')!;
+    const button = [...host.querySelectorAll('button:not([role="tab"])')].find(entry => entry.textContent === 'Replace vocal') as HTMLButtonElement;
     expect(button.disabled).toBe(false);
     act(() => button.click());
-    await flush();
-    const [, request] = fetchStudio.mock.calls.find(([url]) => url === '/v1/rvc/apply')!;
-    expect(JSON.parse(String(request?.body))).toMatchObject({ song_id: track.id, voice_id: voice.id, backend: 'auto' });
-    expect(section.textContent).toContain('Saved a new take with Spare (audio.cpp).');
-    const resultTab = [...section.querySelectorAll('[role="tab"][aria-selected="true"]')]
-      .find(tab => tab.textContent === 'After');
-    const resultPlayer = Array.from(resultTab!.closest('section')!.querySelectorAll('audio')).find(audio => !audio.muted);
-    expect(resultPlayer?.getAttribute('src')).toContain('/v1/library/media/new-take');
+    await advance(5);
+    const [, request] = fetchStudio.mock.calls.find(([url]) => url === '/v1/rvc/quick')!;
+    expect(JSON.parse(String(request?.body))).toMatchObject({ song_id: track.id, voice_id: voice.id, backend: 'auto', semitone_shift: 0 });
+    expect(fetchStudio.mock.calls.some(([url]) => url === '/v1/rvc/apply')).toBe(false);
+    expect(host.textContent).toContain('RVC source song · voice.pth');
+    expect(host.textContent).toContain('Replacing the vocal');
+    expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Cancel')).toBe(true);
+    await advance(1300);
+    expect(host.textContent).toContain('New version saved');
+    expect([...host.querySelectorAll('button')].some(entry => entry.textContent === 'Open in the library')).toBe(true);
   } finally {
     act(() => root.unmount());
     query.clear();
@@ -169,6 +187,7 @@ it('applies the selected RVC voice to the track it was opened for', async () => 
     localStorage.removeItem('language');
     localStorage.removeItem('studio.rvc.voiceId');
     vi.unstubAllGlobals();
+    vi.useRealTimers();
   }
 });
 

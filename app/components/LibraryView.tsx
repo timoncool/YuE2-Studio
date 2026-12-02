@@ -18,6 +18,7 @@ import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { SoundSource } from './kit/SoundSource';
+import { Tabs } from './kit/Tabs';
 
 /** The liked songs are read from the latest like first. */
 const LIKED_ORDERS: SongOrder[] = ['likedNewest', ...SONG_ORDERS];
@@ -257,19 +258,6 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }
     }, [reveal, activeTab, allSongs, likedSongs, recordedSongs, setActiveTab]);
 
-    const tabButton = (tab: LibraryTab, label: string, count?: number) => (
-        <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
-            className={`relative whitespace-nowrap pb-3 text-sm font-bold transition-colors ${activeTab === tab ? 'text-zinc-900 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
-        >
-            {label}
-            {count !== undefined && <span className="ml-1.5 text-xs font-medium text-zinc-400">{count}</span>}
-            {activeTab === tab && <div className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-green-500"></div>}
-        </button>
-    );
 
     return (
         <>
@@ -287,15 +275,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
              </div>
 
              {/* Tabs, and the order of the list they show */}
-             <div role="tablist" className="mb-8 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-zinc-200 pb-1 dark:border-white/10">
-                 {tabButton('all', t('allSongs'), songsInLibrary)}
-                 {tabButton('liked', t('likedTab'), likedSongs.length)}
-                 {tabButton('recordings', strings.recordingsTab, recordedSongs.length)}
-                 {tabButton('playlists', t('playlists'), ordinaryPlaylists.length)}
-                  {tabButton('albums', t('albums'), albums.length)}
-                 {tabButton('import', t('importAudioTab'))}
-                 {tabButton('trash', t('trashTab'))}
-             </div>
+             <Tabs<LibraryTab> value={activeTab} onChange={setActiveTab} label={t('yourLibrary')} options={[
+                 { value: 'all', label: t('allSongs'), count: songsInLibrary },
+                 { value: 'liked', label: t('likedTab'), count: likedSongs.length },
+                 { value: 'recordings', label: strings.recordingsTab, count: recordedSongs.length },
+                 { value: 'playlists', label: t('playlists'), count: ordinaryPlaylists.length },
+                 { value: 'albums', label: t('albums'), count: albums.length },
+                 { value: 'import', label: t('importAudioTab') },
+                 { value: 'trash', label: t('trashTab') },
+             ]} />
              {activeTab === 'trash' && <LibraryTrash onToast={onToast} />}
 
              {/* Content */}

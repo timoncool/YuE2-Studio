@@ -24,7 +24,9 @@ import { SoundSource } from './kit/SoundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { voiceTrainingGuide } from '../i18n/voiceTrainingGuide';
-import { RvcBurnTraining, rvcBurnText } from './RvcBurnTraining';
+import { RvcBurnTraining } from './RvcBurnTraining';
+import { RvcCodedNote } from './RvcCodedNote';
+import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import { HotStepSa3Training, sa3TrainingText } from './HotStepSa3Training';
 import {
   Dataset,
@@ -1118,7 +1120,8 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
   const running = run.status === 'running';
   const rvc = run.engine === 'rvc-burn';
   const { language } = useI18n();
-  const [, , , installVoiceLabel, voiceInstalledLabel] = rvcBurnText(language);
+  const voiceWords = voiceReplaceStrings[language];
+  const singWith = React.useContext(SingWithVoice);
   const [installingRvcVoice, setInstallingRvcVoice] = useState(false);
   const last = run.steps[run.steps.length - 1];
   const cap = Number(run.recipe.steps) || 1;
@@ -1205,15 +1208,24 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
       {rvc && run.rvc_best_checkpoint && <p className="mt-2 text-xs">
         {t('trainingCheckpoints')} · {t('trainingStep')} {run.rvc_best_checkpoint.step} · Mel {run.rvc_best_checkpoint.mel.toFixed(3)}
       </p>}
-      {rvc && run.rvc_checkpoint_ready && (
-        <button type="button" disabled={installingRvcVoice || Boolean(run.rvc_voice_id)} className={OUTLINE + ' mt-2'}
-          onClick={() => {
-            setInstallingRvcVoice(true);
-            void installRvcBurnVoice(run.id).then(onChanged).catch(problem => onError(errorText(problem)))
-              .finally(() => setInstallingRvcVoice(false));
-          }}>
-          {run.rvc_voice_id ? voiceInstalledLabel : installVoiceLabel}
-        </button>
+      {rvc && run.rvc_voice_id && (
+        <div className="mt-2 flex flex-wrap items-center gap-2 text-xs" role="status">
+          <span>{voiceWords.trainReady.replace('{name}', run.name)}</span>
+          {singWith && <button type="button" className={OUTLINE} onClick={() => singWith(run.rvc_voice_id!)}>{voiceWords.singWith}</button>}
+        </div>
+      )}
+      {rvc && run.install_error && (
+        <div className="mt-2 space-y-1.5">
+          <RvcCodedNote failure={{ code: 'voice_install_failed', detail: run.install_error.error }} />
+          <button type="button" disabled={installingRvcVoice} className={OUTLINE}
+            onClick={() => {
+              setInstallingRvcVoice(true);
+              void installRvcBurnVoice(run.id).then(onChanged).catch(problem => onError(errorText(problem)))
+                .finally(() => setInstallingRvcVoice(false));
+            }}>
+            {voiceWords.retryInstall}
+          </button>
+        </div>
       )}
       {run.trainer && <p className="mt-2 text-xs">{t('trainingTrainer')} · {run.trainer.id} · {run.trainer.version.slice(0, 12)}</p>}
       {run.training_base && <p className="text-xs">{t('trainingBase')} · {run.training_base.id}</p>}
@@ -1275,6 +1287,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
 type Step = 'songs' | 'train' | 'result';
 
 const VoicesTraining = React.createContext(false);
+const SingWithVoice = React.createContext<((voiceId: string) => void) | undefined>(undefined);
 
 /** The first drop of a dataset: songs for a LoRA, recordings of one voice in the Voices section. */
 function TrainingDropZone({ onPicked, disabled, children }: { onPicked: (files: PickedFile[]) => void; disabled?: boolean; children?: React.ReactNode }) {
@@ -1287,7 +1300,7 @@ function TrainingDropZone({ onPicked, disabled, children }: { onPicked: (files: 
 }
 
 /** `voices` is the RVC section's copy: the same datasets, trained into a voice. */
-export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }) => {
+export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: string) => void }> = ({ voices = false, onSingWith }) => {
   const { t, tt } = useStrings();
   const { language } = useI18n();
   const [state, setState] = useState<TrainingState | null>(null);
@@ -1439,6 +1452,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
 
   return (
     <VoicesTraining.Provider value={voices}>
+    <SingWithVoice.Provider value={onSingWith}>
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
         {dataset ? (
@@ -1530,6 +1544,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean }> = ({ voices = false }
         onCancel={() => setDeleting(null)}
       />
     </div>
+    </SingWithVoice.Provider>
     </VoicesTraining.Provider>
   );
 };

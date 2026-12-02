@@ -12,7 +12,7 @@ import type { Song } from '../types';
 
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('../services/studioQueries', () => ({ useKaraokeStatus: () => ({ data: undefined }) }));
-vi.mock('../services/rvcQuick', () => ({ useLastRvcVoice: () => null }));
+vi.mock('../services/rvcQuick', () => ({ useLastRvcVoice: () => null, useRvcVoiceName: () => '' }));
 
 const migrated = {
   id: 'migrated-track', title: 'Imported track', audio_path: 'track.flac',

@@ -8,7 +8,7 @@ import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { openAudioEditor } from '../services/audioEditor';
 import { downloadSongAudio } from '../services/songDownload';
-import { useLastRvcVoice, RVC_QUICK_EVENT } from '../services/rvcQuick';
+import { useLastRvcVoice, useRvcVoiceName, RVC_QUICK_EVENT } from '../services/rvcQuick';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import { rvcVoiceStrings } from '../i18n/rvcVoices';
 import { openMidi, openStems } from '../services/openStems';
@@ -116,6 +116,7 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
     const { t, language } = useI18n();
     const menuText = songMenuStrings[language];
     const rvcVoice = useLastRvcVoice();
+    const rvcVoiceLabel = useRvcVoiceName(rvcVoice);
     const { user } = useAuth();
     const actions = useSongActions();
     const isOwner = ownsSong(user, song);
@@ -299,10 +300,10 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                             label={rvcVoiceStrings[language].title}
                             onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:open-rvc', { detail: song.id })))}
                         />
-                        {rvcVoice && stemOf(song) === null && (
+                        {rvcVoice && rvcVoiceLabel && stemOf(song) === null && (
                             <MenuItem
                                 icon={<Mic2 size={14} />}
-                                label={rvcQuickStrings[language].quick}
+                                label={rvcQuickStrings[language].quick.replace('{voice}', () => rvcVoiceLabel)}
                                 onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent(RVC_QUICK_EVENT, {
                                     detail: { songId: song.id, voiceId: rvcVoice },
                                 })))}

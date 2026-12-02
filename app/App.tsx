@@ -1850,7 +1850,8 @@ function AppContent() {
         return <AdaptersPage />;
 
       case 'voices':
-        return <VoicesPage key={rvcSongId ?? ''} initialSongId={rvcSongId ?? undefined} onSaved={libraryChanged} />;
+        return <VoicesPage key={rvcSongId ?? ''} initialSongId={rvcSongId ?? undefined} onSaved={libraryChanged}
+          onPlaySong={songId => { const song = librarySongs.find(entry => entry.id === songId); if (song) playSong(song); }} />;
 
       case 'library': {
         return (

@@ -5,6 +5,7 @@ import { RvcBurnTraining } from './RvcBurnTraining';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 
+
 it('refreshes instead of waiting for progress when setup starts no download', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   let repaired = false;
@@ -31,6 +32,37 @@ it('refreshes instead of waiting for progress when setup starts no download', as
     expect(host.querySelector('progress')).toBeNull();
     expect(install.isConnected).toBe(false);
     expect(onError).not.toHaveBeenCalled();
+  } finally {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
+it('starts with 200 epochs, a slider held to what the server takes and the voice name', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const request = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST'
+    ? Response.json({ id: 'run' })
+    : Response.json({ ready: true, cuda: true, missing: [], installable: true, missing_bytes: 0, download: null }));
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const item = { id: 'one', title: 'Take', instrumental: false, seconds: 30 };
+  const dataset = { id: 'dataset', name: 'Anna', trigger: '', created_at: '0', items: [item] } as never;
+  const started = vi.fn();
+  try {
+    await act(async () => root.render(<RvcBurnTraining dataset={dataset} busy={false} card="" control=""
+      primary="" onStarted={started} onError={vi.fn()} />));
+    const slider = host.querySelector<HTMLInputElement>('input[type="range"]')!;
+    expect([slider.min, slider.max, slider.step, slider.value]).toEqual(['20', '500', '10', '200']);
+    expect(host.querySelector('input[type="number"]')).toBeNull();
+    const name = host.querySelector<HTMLInputElement>('input[type="text"]')!;
+    expect(name.value).toBe('Anna');
+    const start = [...host.querySelectorAll('button')].find(button => button.textContent === 'Train the voice')!;
+    await act(async () => start.click());
+    const [, init] = request.mock.calls.find(([, options]) => options?.method === 'POST')!;
+    expect(JSON.parse(String(init?.body))).toEqual({ dataset_id: 'dataset', name: 'Anna',
+      settings: { epochs: 200, batch_size: 4, learning_rate: 0.0001 } });
+    expect(started).toHaveBeenCalled();
   } finally {
     await act(async () => root.unmount());
     vi.unstubAllGlobals();

@@ -100,13 +100,14 @@ it.each([false, true])('uses the selected recipe after revisiting songs (automat
   }
 });
 
-it('displays Burn training progress and keeps a saved checkpoint installable after Stop', async () => {
+it('displays Burn training progress and offers to retry the installation of a voice that was not installed after Stop', async () => {
   const run = {
     id: 'burn-run', engine: 'rvc-burn', dataset_id: 'voice-set', dataset_name: 'Isolated vocals',
     name: 'My voice', trigger: '', status: 'running', stage: 'rvc-burn', stages: ['rvc-burn'],
     recipe: { preset: 'rvc-burn', steps: 12 },
     steps: [{ step: 2, loss: 48.5 }], checkpoints: [], installed: [],
     rvc_best_checkpoint: { step: 1, mel: 48.5 }, rvc_checkpoint_ready: false, rvc_voice_id: null as string | null,
+    install_error: null as { code: string; error: string } | null,
   };
   const state = {
     pack: [], pack_ready: false, card_trains: true, listen: { ready: true }, recipe_defaults: {}, recipe_fields: [],
@@ -122,10 +123,12 @@ it('displays Burn training progress and keeps a saved checkpoint installable aft
         run.status = 'cancelled';
         run.stage = '';
         run.rvc_checkpoint_ready = true;
+        run.install_error = { code: 'voice_install_failed', error: 'disk is full' };
         return Response.json({ cancelled: true });
       }
       if (url.endsWith('/install')) {
         run.rvc_voice_id = 'installed-voice';
+        run.install_error = null;
         return Response.json({ id: run.rvc_voice_id });
       }
     }
@@ -149,9 +152,11 @@ it('displays Burn training progress and keeps a saved checkpoint installable aft
     expect(actions).toContain('/v1/training/runs/burn-run/cancel');
     expect(host.textContent).toContain('trainingStatus_cancelled');
     expect(host.textContent).toContain('Mel 48.500');
-    await press('Install voice');
+    expect(host.textContent).toContain('The voice is trained but was not installed: disk is full.');
+    await press('Retry the installation');
     expect(actions).toContain('/v1/training/rvc-burn/burn-run/install');
-    expect(button('Voice in catalogue')?.disabled).toBe(true);
+    expect(host.textContent).toContain('Voice “My voice” is ready');
+    expect(button('Retry the installation')).toBeUndefined();
   } finally {
     await act(async () => root.unmount());
     host.remove();
@@ -277,10 +282,10 @@ it.each(['sa3', 'heartmula', 'rvc'])('starts %s training with its native default
       await act(async () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Training engine"] [role="option"]')]
         .find(node => node.textContent === (target === 'sa3' ? 'Stable Audio 3 Medium · HOT-Step' : 'HeartMuLa 3B · HOT-Step'))!.click());
     }
-    await press('trainingStart');
+    await press(target === 'rvc' ? 'Train the voice' : 'trainingStart');
     expect(start).toHaveBeenCalledWith({
       dataset_id: 'instrumental-set', name: 'Instrumentals',
-      settings: target === 'rvc' ? { epochs: 5, batch_size: 4, learning_rate: 0.0001 }
+      settings: target === 'rvc' ? { epochs: 200, batch_size: 4, learning_rate: 0.0001 }
         : { steps: 200, rank: 8, alpha: 8, learning_rate: 0.0001, duration_seconds: 30, seed: 42 },
     });
   } finally {

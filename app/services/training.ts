@@ -64,6 +64,8 @@ export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupt
 export interface TrainingRun {
   id: string;
   rvc_voice_id?: string;
+  /** The finished voice was trained but not installed: why. */
+  install_error?: { code: string; error: string } | null;
   trainer?: { id: string; version: string; generation: string | null; optimizer_format: string; weights_revision: string };
   training_base?: { id: string; checkpoint_sha256: string; companion_sha256: string };
   rvc_checkpoint_ready?: boolean;
