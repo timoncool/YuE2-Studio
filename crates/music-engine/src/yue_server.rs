@@ -723,6 +723,7 @@ impl YueServerSupervisor {
         let deadline = started + startup_wait.cap;
         let mut last_output = started;
         let mut log_len = *output_start;
+        let mut last_activity = process_activity(child);
         loop {
             let probe_timeout = deadline.saturating_duration_since(Instant::now()).min(Duration::from_millis(300));
             if !probe_timeout.is_zero() && health_check(host, port, probe_timeout) && Instant::now() < deadline {
@@ -755,6 +756,12 @@ impl YueServerSupervisor {
                 log_len = current_len;
                 last_output = now;
             }
+            // weights read from a slow disk and a card's first initialisation are silent in the log but not idle
+            let busy = process_activity(child);
+            if busy.is_some() && busy != last_activity {
+                last_activity = busy;
+                last_output = now;
+            }
             let silent_for = now.duration_since(last_output);
             let reason = if now >= deadline {
                 format!("did not finish starting within {} s", startup_wait.cap.as_secs())
@@ -768,6 +775,45 @@ impl YueServerSupervisor {
             bail!("yue-server {reason} (did not pass GET /health on {host}:{port}); last line: {last_line}");
         }
     }
+}
+
+/// What a starting engine has done so far, in coarse steps: megabytes read and written and tenths of a second of
+/// processor time. None where the system gives no such figures.
+#[cfg(windows)]
+fn process_activity(child: &Child) -> Option<(u64, u64)> {
+    use std::os::windows::io::AsRawHandle;
+    use windows_sys::Win32::Foundation::FILETIME;
+    use windows_sys::Win32::System::Threading::{GetProcessIoCounters, GetProcessTimes, IO_COUNTERS};
+
+    let handle = child.as_raw_handle();
+    let mut io: IO_COUNTERS = unsafe { std::mem::zeroed() };
+    if unsafe { GetProcessIoCounters(handle, &mut io) } == 0 {
+        return None;
+    }
+    let mut times = [FILETIME { dwLowDateTime: 0, dwHighDateTime: 0 }; 4];
+    let [created, exited, kernel, user] = &mut times;
+    if unsafe { GetProcessTimes(handle, created, exited, kernel, user) } == 0 {
+        return None;
+    }
+    let ticks = |time: &FILETIME| (u64::from(time.dwHighDateTime) << 32) | u64::from(time.dwLowDateTime);
+    Some(((io.ReadTransferCount + io.WriteTransferCount) >> 20, (ticks(kernel) + ticks(user)) / 1_000_000))
+}
+
+#[cfg(target_os = "linux")]
+fn process_activity(child: &Child) -> Option<(u64, u64)> {
+    let pid = child.id();
+    let io = fs::read_to_string(format!("/proc/{pid}/io")).ok()?;
+    let counter = |name: &str| io.lines().find_map(|line| line.strip_prefix(name)?.trim().parse::<u64>().ok());
+    let stat = fs::read_to_string(format!("/proc/{pid}/stat")).ok()?;
+    // the fields after the command name, which is in parentheses and may hold spaces
+    let rest: Vec<&str> = stat.rsplit_once(')')?.1.split_whitespace().collect();
+    let cpu_ticks = rest.get(11)?.parse::<u64>().ok()? + rest.get(12)?.parse::<u64>().ok()?;
+    Some(((counter("rchar:")? + counter("wchar:")?) >> 20, cpu_ticks / 10))
+}
+
+#[cfg(not(any(windows, target_os = "linux")))]
+fn process_activity(_child: &Child) -> Option<(u64, u64)> {
+    None
 }
 
 impl Drop for YueServerSupervisor {
@@ -1105,6 +1151,18 @@ mod tests {
         path
     }
 
+    fn serve_health() {
+        let port = std::env::var("YUE_STARTUP_TEST_PORT").unwrap().parse::<u16>().unwrap();
+        let listener = std::net::TcpListener::bind((DEFAULT_HOST, port)).unwrap();
+        for connection in listener.incoming() {
+            let mut stream = connection.unwrap();
+            let mut request = [0; 256];
+            let count = stream.read(&mut request).unwrap();
+            assert!(request[..count].starts_with(b"GET /health "));
+            stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+        }
+    }
+
     #[test]
     #[ignore = "subprocess fixture for the startup tests"]
     fn startup_test_child() {
@@ -1115,15 +1173,16 @@ mod tests {
                     thread::sleep(Duration::from_secs(2));
                     eprintln!("loading step {stage}");
                 }
-                let port = std::env::var("YUE_STARTUP_TEST_PORT").unwrap().parse::<u16>().unwrap();
-                let listener = std::net::TcpListener::bind((DEFAULT_HOST, port)).unwrap();
-                for connection in listener.incoming() {
-                    let mut stream = connection.unwrap();
-                    let mut request = [0; 256];
-                    let count = stream.read(&mut request).unwrap();
-                    assert!(request[..count].starts_with(b"GET /health "));
-                    stream.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n").unwrap();
+                serve_health();
+            }
+            "working" => {
+                // no line in the log for longer than the stall limit, but the process is at work
+                let end = Instant::now() + Duration::from_secs(6);
+                let mut counter = 0u64;
+                while Instant::now() < end {
+                    counter = std::hint::black_box(counter.wrapping_add(1));
                 }
+                serve_health();
             }
             "silent" => {
                 println!("loading backbone\n\t");
@@ -1181,6 +1240,13 @@ mod tests {
     fn engine_start_can_outlast_the_stall_limit_while_logging_progress() {
         let wait = StartupWait { stall: Duration::from_secs(3), cap: Duration::from_secs(30) };
         assert_eq!(run_startup_test_child("ready", wait).unwrap(), StartOutcome::Started);
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn engine_start_outlasts_the_stall_limit_while_the_process_is_at_work_without_logging() {
+        let wait = StartupWait { stall: Duration::from_secs(2), cap: Duration::from_secs(30) };
+        assert_eq!(run_startup_test_child("working", wait).unwrap(), StartOutcome::Started);
     }
 
     #[test]
