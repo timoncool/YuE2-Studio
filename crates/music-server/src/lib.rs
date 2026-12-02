@@ -965,6 +965,9 @@ struct PersistedStudioSettings {
     /// Access from other computers, off unless turned on.
     #[serde(default)]
     network: Option<remote::NetworkAccess>,
+    /// The saved card number could not be turned into a card: the window asks to choose again until a card is chosen.
+    #[serde(default)]
+    gpu_reselect: bool,
 }
 
 #[derive(Default)]
@@ -1925,6 +1928,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/problem/report", post(problem::report))
         .route("/v1/diagnostics/report/reveal", post(diagnostics::reveal_report))
         .route("/v1/diagnostics/logs/reveal", post(diagnostics::reveal_logs))
+        .route("/v1/diagnostics/player-audio", post(diagnostics::player_audio))
         .route("/v1/engine/progress", get(engine_progress))
         .route("/v1/system/resources", get(system_resources))
         .route("/v1/proxy/image", get(proxy_image))
@@ -9077,7 +9081,8 @@ fn load_studio_settings(
     };
     let mut settings: PersistedStudioSettings = serde_json::from_slice(&body)?;
     let Some(hardware::GpuChoice::LegacyIndex(index)) = settings.engine_options.gpu else {
-        return Ok((Some(settings), false));
+        let reselect = settings.gpu_reselect;
+        return Ok((Some(settings), reselect));
     };
     let identity = if matches!(settings.engine_options.backend, Auto | Cuda) {
         nvidia_identity_at_index(inventory().as_deref(), index).ok().map(str::to_owned)
@@ -9087,8 +9092,10 @@ fn load_studio_settings(
     let reselect = identity.is_none();
     let mut document: Value = serde_json::from_slice(&body)?;
     document["engine_options"]["gpu"] = serde_json::to_value(&identity)?;
+    document["gpu_reselect"] = Value::Bool(reselect);
     replace_studio_settings_file(path, &document)?;
     settings.engine_options.gpu = identity.map(hardware::GpuChoice::Uuid);
+    settings.gpu_reselect = reselect;
     Ok((Some(settings), reselect))
 }
 
@@ -9125,6 +9132,22 @@ async fn write_studio_settings(
 ) -> anyhow::Result<bool> {
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _writing = WRITING.lock().await;
+    // The card probe runs before the settings lock is taken: readers never wait for nvidia-smi.
+    // Every writer of the card choice holds WRITING, so the choice read here is the one replaced below.
+    let (saved_backend, saved_gpu) = {
+        let saved = state.engine_options.read().await;
+        (saved.backend, saved.gpu.clone())
+    };
+    let (wanted_backend, wanted_gpu) = match &engine_options {
+        Some(request) => (request.backend, request.gpu.clone()),
+        None => (saved_backend, saved_gpu.clone()),
+    };
+    let gpu_plan = if saved_backend != wanted_backend || saved_gpu != wanted_gpu {
+        let wanted = EngineOptions { backend: wanted_backend, gpu: wanted_gpu, ..Default::default() };
+        Some(build_engine_gpu_cache(&wanted).await.map_err(anyhow::Error::msg)?)
+    } else {
+        None
+    };
     let mut current_options;
     let mut settings = PersistedStudioSettings {
         assistant: snapshot_setting(&state.assistant).await,
@@ -9142,6 +9165,7 @@ async fn write_studio_settings(
         cover_look: Some(snapshot_setting(&state.cover_look).await),
         proxy: Some(net::current()),
         network: Some(remote::current()),
+        gpu_reselect: gpu_plan.is_none() && state.gpu_reselect.load(std::sync::atomic::Ordering::Relaxed),
         engine_options: {
             current_options = state.engine_options.write().await;
             match engine_options {
@@ -9157,12 +9181,6 @@ async fn write_studio_settings(
         settings.selected_profile_id.clone_from(&choice.profile_id);
         settings.selected_component_ids.clone_from(&choice.component_ids);
     }
-    let gpu_changed = current_options.backend != settings.engine_options.backend || current_options.gpu != settings.engine_options.gpu;
-    let gpu_plan = if gpu_changed {
-        Some(build_engine_gpu_cache(&settings.engine_options).await.map_err(anyhow::Error::msg)?)
-    } else {
-        None
-    };
     {
         let _lock = lock_studio_settings_file(&state.settings_path)?;
         replace_studio_settings_file(&state.settings_path, &settings)?;
@@ -10222,8 +10240,12 @@ async fn match_score_sections(
             let song = state.library.get_song(id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
                 .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found.".into()))?;
             refuse_trashed(&song)?;
-            cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals"))
-                .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "The track's audio is not in the library.".into()))?
+            let source = cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals"))
+                .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "The track's audio is not in the library.".into()))?;
+            if matches!(source, LyricsSource::Mix(_)) {
+                studio_log!("[lyrics] song {id} has no vocal stem: the sections are matched on the full mix");
+            }
+            source.path().clone()
         }
         (None, None) => return Err(bad("Send the source recording as audio or a song_id.".into())),
     };
@@ -10260,7 +10282,7 @@ fn karaoke_song(library: &library::Library, id: &str) -> Result<library::Song, (
     Ok(song)
 }
 
-fn karaoke_audio(path: Option<PathBuf>) -> Result<PathBuf, (StatusCode, Json<ApiError>)> {
+fn karaoke_audio(path: Option<LyricsSource>) -> Result<LyricsSource, (StatusCode, Json<ApiError>)> {
     path.ok_or_else(|| typed_coded_error(StatusCode::BAD_REQUEST, "song_no_audio", "this track has no audio to listen to"))
 }
 
@@ -10279,7 +10301,7 @@ async fn create_song_karaoke(
     }
     require_karaoke_enabled(&config)?;
     let song = karaoke_song(&state.library, &id)?;
-    let audio = karaoke_audio(state.library.media_path_for_song(&song))?.to_string_lossy().into_owned();
+    let audio = karaoke_audio(state.library.media_path_for_song(&song).map(LyricsSource::Mix))?.path().to_string_lossy().into_owned();
     if !auto_title::has_sung_lines(&song.lyrics) {
         return Err(karaoke_error(StatusCode::BAD_REQUEST, "karaoke.instrumental"));
     }
@@ -10362,11 +10384,16 @@ async fn recognise_lyrics(
         card_free_of_training(&state, "recognise lyrics").await?;
     }
     require_karaoke_enabled(&config)?;
+    let mut lyrics_source = "recording";
     let (audio, sent) = match (&request.song_id, request.audio_base64.take()) {
         (Some(id), _) => {
             let song = karaoke_song(&state.library, id)?;
-            let path = karaoke_audio(cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals")))?;
-            (path, false)
+            let source = karaoke_audio(cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals")))?;
+            if matches!(source, LyricsSource::Mix(_)) {
+                studio_log!("[lyrics] song {id} has no vocal stem: the words are heard from the full mix");
+            }
+            lyrics_source = source.name();
+            (source.path().clone(), false)
         }
         (None, Some(encoded)) => {
             use base64::Engine as _;
@@ -10404,14 +10431,37 @@ async fn recognise_lyrics(
         }
     }
     let lyrics = prepare::recognised_lyrics(&heard?).ok_or_else(|| karaoke_error(StatusCode::BAD_GATEWAY, lyrics_sync::NO_WORDS))?;
-    Ok(Json(serde_json::json!({ "text": lyrics, "provider": config.provider })))
+    Ok(Json(serde_json::json!({ "text": lyrics, "provider": config.provider, "source": lyrics_source })))
 }
 
-fn cover_lyrics_source(library: &library::Library, song: &library::Song, vocals: PathBuf) -> Option<PathBuf> {
+/// The audio the words of a library song are heard from, and which it is: the isolated vocals when the song has been
+/// separated, otherwise the full mix. The answer names it, so a recognition from the mix is never taken for one from the vocals.
+#[derive(Debug, PartialEq, Eq)]
+enum LyricsSource {
+    Vocals(PathBuf),
+    Mix(PathBuf),
+}
+
+impl LyricsSource {
+    fn path(&self) -> &PathBuf {
+        match self {
+            Self::Vocals(path) | Self::Mix(path) => path,
+        }
+    }
+
+    fn name(&self) -> &'static str {
+        match self {
+            Self::Vocals(_) => "vocals",
+            Self::Mix(_) => "mix",
+        }
+    }
+}
+
+fn cover_lyrics_source(library: &library::Library, song: &library::Song, vocals: PathBuf) -> Option<LyricsSource> {
     if vocals.is_file() {
-        Some(vocals)
+        Some(LyricsSource::Vocals(vocals))
     } else {
-        library.media_path_for_song(song)
+        library.media_path_for_song(song).map(LyricsSource::Mix)
     }
 }
 
@@ -16146,11 +16196,15 @@ mod tests {
         })).unwrap()).unwrap();
         let vocals = media.join(format!("{}-vocals.wav", song.id));
         let selected = cover_lyrics_source(&library, &song, vocals.clone()).unwrap();
-        assert_eq!(std::fs::read(selected).unwrap(), b"mix");
+        assert_eq!(selected.name(), "mix");
+        assert_eq!(std::fs::read(selected.path()).unwrap(), b"mix");
         std::fs::write(&vocals, b"isolated vocals").unwrap();
         let selected = cover_lyrics_source(&library, &song, vocals.clone()).unwrap();
-        assert_eq!(selected, vocals);
-        assert_eq!(std::fs::read(selected).unwrap(), b"isolated vocals");
+        assert_eq!(selected, LyricsSource::Vocals(vocals.clone()));
+        assert_eq!(selected.name(), "vocals");
+        assert_eq!(std::fs::read(selected.path()).unwrap(), b"isolated vocals");
+        let missing = library.create_song(serde_json::from_value(serde_json::json!({ "title": "Gone", "engine_id": "test" })).unwrap()).unwrap();
+        assert_eq!(cover_lyrics_source(&library, &missing, media.join("none-vocals.wav")), None);
     }
 
     #[tokio::test]
@@ -16819,7 +16873,7 @@ mod tests {
         );
         let found = karaoke_song(&library, &song.id).unwrap();
         assert_karaoke_failure(
-            karaoke_audio(library.media_path_for_song(&found)).unwrap_err(),
+            karaoke_audio(library.media_path_for_song(&found).map(LyricsSource::Mix)).unwrap_err(),
             StatusCode::BAD_REQUEST, "song_no_audio", "this track has no audio to listen to",
         );
         library.set_song_trashed(&song.id, true, None).unwrap();
@@ -17456,7 +17510,7 @@ mod tests {
             assert_eq!(saved["engine_options"]["gpu"], serde_json::json!(expected));
             assert_eq!(saved["engine_options"]["future_flag"], true);
             let (_, reselect_again) = load_studio_settings(&path, || panic!("legacy inventory was already resolved")).unwrap();
-            assert!(!reselect_again);
+            assert_eq!(reselect_again, expected.is_none(), "the request to choose again survives a restart");
         }
     }
 
@@ -18194,6 +18248,7 @@ mod tests {
             separation: Some(separation::SeparationConfig::default()),
             tool_devices: None,
             cover_template_default: Some("photographic".into()),
+            gpu_reselect: false,
         };
         let restored: PersistedStudioSettings = serde_json::from_slice(&serde_json::to_vec(&settings).unwrap()).unwrap();
         assert!(restored.lyrics_sync.available());

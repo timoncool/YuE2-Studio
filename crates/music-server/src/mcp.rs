@@ -3018,7 +3018,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "lyrics_recognise",
-                description: "The lyrics a library song or an audio file on this computer sings, heard by the recogniser chosen for karaoke (Settings - Karaoke) and laid out in lines. Give song_id or path.",
+                description: "The lyrics a library song or an audio file on this computer sings, heard by the recogniser chosen for karaoke (Settings - Karaoke) and laid out in lines. Give song_id or path. The answer's source says what was heard: vocals (the song's separated vocal stem), mix (the song has no vocal stem, so the full mix was used) or recording (the file given).",
                 schema: || object(json!({ "song_id": { "type": "string" }, "path": { "type": "string" }, "language": { "type": "string" } }), &[]),
                 call: |args| {
                     use base64::Engine;
@@ -4743,6 +4743,7 @@ mod tests {
         ("POST", "/engine/pick-executable", "a file dialog for the person: engine_options_set takes the executable's path"),
         ("POST", "/setup/kv-cache-notice/seen", "the window's note that it told the person: engine_options_get says the cache and why"),
         ("POST", "/v1/diagnostics/report/reveal", "shows a report in the person's file manager: diagnostics_report answers its path"),
+        ("POST", "/v1/diagnostics/player-audio", "the window's note on what its player's audio path does: diagnostics_get carries the latest log lines"),
         ("POST", "/v1/diagnostics/logs/reveal", "shows the log folder in the person's file manager: diagnostics_get carries the latest lines"),
         ("GET", "/v1/engine/progress", "the starting page's progress stream: studio_status and engine_logs"),
         ("GET", "/v1/proxy/image", "pictures from the internet relayed for the page"),

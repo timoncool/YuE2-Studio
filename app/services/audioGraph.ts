@@ -1,4 +1,5 @@
 import { bandFilters, EQ_BANDS, EQ_RANGE_DB, responseDb } from './equalizerCurve';
+import { describeContext, reportPlayerAudio } from './playerAudioLog';
 
 export { EQ_BANDS, EQ_RANGE_DB };
 
@@ -114,7 +115,49 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   // Creating the media source permanently removes the element's direct speaker output.
   context.createMediaElementSource(audio).connect(preamp);
   graph = readyGraph;
+  reportPlayerAudio('graph-fed', describeContext(context, audio));
+  watchPlayerOutput(readyGraph, audio);
   graphListeners.forEach((listener) => listener(readyGraph));
+}
+
+/**
+ * After the element is fed in, the graph is the only way to the speakers. This
+ * writes down, once per kind, what a silent player would show: the context
+ * not running, its clock standing, or the graph itself carrying silence while
+ * the element plays.
+ */
+function watchPlayerOutput(ready: AudioGraph, audio: HTMLMediaElement): void {
+  const { context } = ready;
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  ready.output.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  const told = new Set<string>();
+  const tell = (kind: string) => {
+    if (told.has(kind)) return;
+    told.add(kind);
+    reportPlayerAudio(kind, describeContext(context, audio));
+  };
+  context.addEventListener('statechange', () => reportPlayerAudio('context-state', describeContext(context, audio)));
+  audio.addEventListener('volumechange', () => {
+    if (audio.muted || audio.volume === 0) reportPlayerAudio('element-silenced', describeContext(context, audio));
+  });
+  let clock = context.currentTime;
+  let element = audio.currentTime;
+  let silentTicks = 0;
+  window.setInterval(() => {
+    const playing = !audio.paused && audio.currentTime !== element;
+    element = audio.currentTime;
+    const advancing = context.currentTime !== clock;
+    clock = context.currentTime;
+    analyser.getFloatTimeDomainData(samples);
+    const loud = samples.some((sample) => Math.abs(sample) > 1e-5);
+    silentTicks = playing && !loud ? silentTicks + 1 : 0;
+    if (!playing) return;
+    if (context.state !== 'running') tell(`context-${context.state}-while-playing`);
+    else if (!advancing) tell('context-clock-stalled');
+    else if (silentTicks >= 6) tell('graph-silent-while-playing');
+  }, 500);
 }
 
 /** The context made for the graph, until it runs and the player is fed into it. */
@@ -166,7 +209,10 @@ function feedWhenRunning(context: AudioContext): void {
 function wake(context: AudioContext): void {
   if (context.state === 'running' || context.state === 'closed') return;
   // a context that is not running yet may refuse until the next gesture: the watch asks again
-  context.resume().catch(() => {});
+  context.resume().catch((problem: unknown) => {
+    console.error('[ERROR] the audio context did not resume:', problem);
+    if (graph?.context === context) reportPlayerAudio('resume-refused', { state: context.state, problem: String(problem) });
+  });
 }
 
 const kept = new WeakSet<AudioContext>();
