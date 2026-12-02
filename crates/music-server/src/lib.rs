@@ -11387,7 +11387,7 @@ fn set_karaoke_of(library: &library::Library, id: &str, lrc: &str) -> Result<(),
     Ok(())
 }
 
-/// The cloud path: send bounded WAV requests and restore the original clock.
+/// Karaoke and cover lyrics share the same bounded WAV requests and recording clock.
 async fn karaoke_words_from_openrouter(
     state: &AppState,
     config: &lyrics_sync::LyricsSyncConfig,
@@ -11443,16 +11443,30 @@ where
         }
         writer.finalize()?;
         let body = transcribe(base64::engine::general_purpose::STANDARD.encode(wav.into_inner())).await?;
-        let segments = lyrics_sync::segments_from_verbose_json(&body);
-        if segments.is_empty() {
+        // Grouping here would discard the individual word times before karaoke alignment.
+        let mut timed: Vec<_> = body.get("words")
+            .and_then(Value::as_array)
+            .into_iter()
+            .flatten()
+            .filter_map(|entry| {
+                let start = entry.get("start")?.as_f64()?;
+                let text = entry.get("word").or_else(|| entry.get("text"))?.as_str()?;
+                Some((start, text.trim().to_owned()))
+            })
+            .collect();
+        if timed.is_empty() {
+            timed = lyrics_sync::segments_from_verbose_json(&body);
+        }
+        if timed.is_empty() {
             let silent = match body.get("text").and_then(Value::as_str) {
                 Some(text) => text.trim().is_empty(),
                 None => ["segments", "words"].iter().any(|key| body.get(*key).and_then(Value::as_array).is_some_and(Vec::is_empty)),
             };
             anyhow::ensure!(silent, "{}", lyrics_sync::NO_TIMINGS);
         }
-        words.extend(segments.into_iter().map(|(start, text)| (start + offset, text)));
+        words.extend(timed.into_iter().map(|(start, text)| (start + offset, text)));
     }
+    words.sort_by(|left, right| left.0.total_cmp(&right.0));
     Ok(words)
 }
 
@@ -17569,13 +17583,44 @@ mod tests {
             let result = match sizes.len() {
                 1 => serde_json::json!({"words": [{"start": 1.5, "word": "first"}]}),
                 2 => serde_json::json!({"text": "", "segments": []}),
-                _ => serde_json::json!({"segments": [{"start": 0.25, "text": "last"}]}),
+                _ => serde_json::json!({"words": [
+                    {"start": 0.5, "word": "last"},
+                    {"start": 0.25, "word": "almost"},
+                ]}),
             };
             std::future::ready(Ok(result))
         }).await.unwrap();
         decoding.await.unwrap().unwrap();
         assert_eq!(sizes, [480_000, 480_000, 16_000]);
-        assert_eq!(words, [(1.5, "first".to_string()), (60.25, "last".to_string())]);
+        assert_eq!(words, [
+            (1.5, "first".to_string()),
+            (60.25, "almost".to_string()),
+            (60.5, "last".to_string()),
+        ]);
+    }
+
+    #[tokio::test]
+    async fn cloud_lyrics_reports_a_failed_chunk_instead_of_returning_partial_words() {
+        let (send, mut chunks) = tokio::sync::mpsc::channel(2);
+        send.send((0.0, vec![0.0])).await.unwrap();
+        send.send((30.0, vec![0.0])).await.unwrap();
+        drop(send);
+
+        let mut requests = 0;
+        let error = transcribe_lyrics_chunks(&mut chunks, |_| {
+            requests += 1;
+            let response = if requests == 1 {
+                Ok(serde_json::json!({"words": [{"start": 0.0, "word": "first"}]}))
+            } else {
+                Err(openrouter_failure(reqwest::StatusCode::PAYLOAD_TOO_LARGE, "test/asr", ""))
+            };
+            std::future::ready(response)
+        }).await.unwrap_err();
+
+        assert_eq!(requests, 2);
+        let (status, Json(failure)) = recogniser_failure(error);
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert!(failure.error.contains("413"));
     }
 
     #[tokio::test]
@@ -17619,25 +17664,26 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn cloud_lyrics_sends_one_chunk_for_exactly_thirty_seconds() {
+    async fn cloud_lyrics_sends_one_chunk_for_short_and_exactly_thirty_second_recordings() {
         let root = tempfile::tempdir().unwrap();
-        let path = root.path().join("recording.wav");
         let spec = hound::WavSpec { channels: 1, sample_rate: LYRICS_SAMPLE_RATE, bits_per_sample: 16, sample_format: hound::SampleFormat::Int };
-        let mut writer = hound::WavWriter::create(&path, spec).unwrap();
-        let frames = spec.sample_rate * 30;
-        for frame in 0..frames {
-            let sample = if (470_400..473_600).contains(&frame) { 0i16 } else { 3000 };
-            writer.write_sample(sample).unwrap();
-        }
-        writer.finalize().unwrap();
+        for frames in [spec.sample_rate, spec.sample_rate * 30] {
+            let path = root.path().join(format!("{frames}.wav"));
+            let mut writer = hound::WavWriter::create(&path, spec).unwrap();
+            for frame in 0..frames {
+                let sample = if (470_400..473_600).contains(&frame) { 0i16 } else { 3000 };
+                writer.write_sample(sample).unwrap();
+            }
+            writer.finalize().unwrap();
 
-        let (send, mut chunks) = tokio::sync::mpsc::channel(1);
-        let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
-        let (offset, samples) = chunks.recv().await.unwrap();
-        assert_eq!(offset, 0.0);
-        assert_eq!(samples.len(), frames as usize);
-        assert!(chunks.recv().await.is_none());
-        decoding.await.unwrap().unwrap();
+            let (send, mut chunks) = tokio::sync::mpsc::channel(1);
+            let decoding = tokio::task::spawn_blocking(move || stream_lyrics_audio(&path, send));
+            let (offset, samples) = chunks.recv().await.unwrap();
+            assert_eq!(offset, 0.0);
+            assert_eq!(samples.len(), frames as usize);
+            assert!(chunks.recv().await.is_none());
+            decoding.await.unwrap().unwrap();
+        }
     }
 
     #[tokio::test]
