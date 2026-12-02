@@ -395,15 +395,26 @@ async fn process_conversion(
         } else {
             None
         };
-        drop(input);
+        let full_native_vocal = if clip.is_none()
+            && matches!(effective, Backend::VocalFastRs | Backend::VocalFastMetal)
+        {
+            Some(input)
+        } else {
+            drop(input);
+            None
+        };
         let cancelled = || quick.as_ref().is_some_and(|run| run.cancelled());
         let audio_cpp = || convert(&state.acpp, audio_build.context("audio.cpp runtime is unavailable")?,
             model, backend_input, &weights, index.as_deref(), request.semitone_shift, blend, &cancelled);
         anyhow::ensure!(!cancelled(), "RVC conversion cancelled.");
-        let native_convert = || rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
-            vocal: backend_input, voice: &weights, index: index.as_deref(),
-            semitone_shift: request.semitone_shift, retrieval_blend: blend,
-        }, &cancelled);
+        let native_convert = || {
+            convert_native(full_native_vocal, backend_input, stage.path(), &cancelled, |vocal| {
+                rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
+                    vocal, voice: &weights, index: index.as_deref(),
+                    semitone_shift: request.semitone_shift, retrieval_blend: blend,
+                }, &cancelled)
+            })
+        };
         let (conversion, effective, fallback_reason) = match effective {
             Backend::VocalFastRs | Backend::VocalFastMetal => match native_convert() {
                 Ok(output) => (output, effective, None),
@@ -469,6 +480,160 @@ async fn process_conversion(
         }
     })?;
     Ok((StatusCode::CREATED, Json(result)))
+}
+
+fn convert_native(
+    full_vocal: Option<audio_post::Stereo>,
+    backend_input: &FsPath,
+    stage: &FsPath,
+    cancelled: &impl Fn() -> bool,
+    mut convert_file: impl FnMut(&FsPath) -> anyhow::Result<audio_post::Stereo>,
+) -> anyhow::Result<audio_post::Stereo> {
+    let Some(input) = full_vocal else {
+        return convert_file(backend_input);
+    };
+    let rate = input.rate as usize;
+    let frames = input.frames();
+    let single_request_limit = rate.checked_mul(35).context("Invalid source vocal sample rate.")?;
+    anyhow::ensure!(
+        rate > 0 && frames > 0 && input.right.len() == frames,
+        "The source vocal has an invalid stereo format."
+    );
+    if frames <= single_request_limit {
+        drop(input);
+        return convert_file(backend_input);
+    }
+
+    let half_overlap = rate / 8;
+    let context = rate / 4;
+    anyhow::ensure!(
+        half_overlap > 0 && input.rate <= u32::MAX / 4,
+        "Invalid source vocal sample rate for staged native RVC."
+    );
+    let mut output = audio_post::Stereo::new(vec![0.0; frames], vec![0.0; frames], input.rate);
+    let mut core_start = 0;
+    let mut chunk = 0;
+    while core_start < frames {
+        chunk += 1;
+        let core_end = native_core_end(&input, core_start);
+        let usable_start = core_start.saturating_sub(half_overlap);
+        let usable_end = core_end.saturating_add(half_overlap).min(frames);
+        let request_start = usable_start.saturating_sub(context);
+        let request_end = usable_end.saturating_add(context).min(frames);
+        let request_frames = request_end - request_start;
+        anyhow::ensure!(
+            request_frames < single_request_limit && request_frames <= (u32::MAX as usize - 36) / 4,
+            "Native RVC chunk {chunk} exceeds the staged WAV limit."
+        );
+        let path = stage.join(format!("native-vocal-{chunk}.wav"));
+        anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
+        stage_native_window(&input, &path, request_start..request_end)
+            .with_context(|| format!("Stage native RVC chunk {chunk}"))?;
+        anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
+        let reply = convert_file(&path).with_context(|| format!("Convert native RVC chunk {chunk}"))?;
+        anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
+        validate_native_reply(&reply).with_context(|| format!("Native RVC chunk {chunk}"))?;
+        let reply = if reply.rate == input.rate {
+            reply
+        } else {
+            let resampled = reply.resampled(input.rate)
+                .with_context(|| format!("Resample native RVC chunk {chunk}"))?;
+            validate_native_reply(&resampled)
+                .with_context(|| format!("Resampled native RVC chunk {chunk}"))?;
+            resampled
+        };
+        anyhow::ensure!(
+            reply.frames().abs_diff(request_frames) <= context,
+            "Native RVC chunk {chunk} does not align with its input ({} frames returned, expected {request_frames}).",
+            reply.frames()
+        );
+
+        let overlap_end = if core_start == 0 { 0 } else { core_start + half_overlap };
+        let received_end = request_start + reply.frames().min(request_frames);
+        let required_end = if core_end < frames { usable_end } else { overlap_end };
+        anyhow::ensure!(
+            received_end >= required_end,
+            "Native RVC chunk {chunk} does not cover its full overlap."
+        );
+        let copy_end = usable_end.min(received_end);
+        // The outgoing overlap is already at its absolute source coordinates in output.
+        for (destination, source) in [(&mut output.left, &reply.left), (&mut output.right, &reply.right)] {
+            for frame in usable_start..overlap_end {
+                let incoming = (frame - usable_start) as f64 / (overlap_end - usable_start - 1) as f64;
+                let outgoing = f64::from(destination[frame]) * (1.0 - incoming);
+                destination[frame] = (outgoing + f64::from(source[frame - request_start]) * incoming) as f32;
+            }
+            destination[overlap_end..copy_end]
+                .copy_from_slice(&source[overlap_end - request_start..copy_end - request_start]);
+        }
+        core_start = core_end;
+    }
+    anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
+    Ok(output)
+}
+
+fn native_core_end(input: &audio_post::Stereo, start: usize) -> usize {
+    let frames = input.frames();
+    let rate = input.rate as usize;
+    if frames - start <= 34 * rate {
+        return frames;
+    }
+    let earliest = start + 30 * rate;
+    let latest = (start + 34 * rate).min(frames - rate);
+    let nominal = (start + 32 * rate).clamp(earliest, latest);
+    let window = rate / 4;
+    let score = |cut: usize| {
+        let begin = cut - window / 2;
+        let end = begin + window;
+        let energy = input.left[begin..end].iter().zip(&input.right[begin..end])
+            .map(|(&left, &right)| f64::from(left).powi(2) + f64::from(right).powi(2))
+            .sum::<f64>();
+        (energy / window as f64, cut.abs_diff(nominal), cut)
+    };
+    let mut best = score(nominal);
+    let grid = (0..=400)
+        .map(|step| earliest + (step * u64::from(input.rate) / 100) as usize)
+        .take_while(|&cut| cut <= latest);
+    for cut in grid {
+        let candidate = score(cut);
+        if candidate < best {
+            best = candidate;
+        }
+    }
+    best.2
+}
+
+fn stage_native_window(
+    input: &audio_post::Stereo,
+    path: &FsPath,
+    window: std::ops::Range<usize>,
+) -> anyhow::Result<()> {
+    // Like audition inputs, native chunks must use plain PCM, not WAVE_FORMAT_EXTENSIBLE.
+    let mut wav = hound::WavWriter::create(
+        path,
+        hound::WavSpec {
+            channels: 2,
+            sample_rate: input.rate,
+            bits_per_sample: 16,
+            sample_format: hound::SampleFormat::Int,
+        },
+    )?;
+    for frame in window {
+        for sample in [input.left[frame], input.right[frame]] {
+            wav.write_sample((sample.clamp(-1.0, 1.0) * i16::MAX as f32).round() as i16)?;
+        }
+    }
+    wav.finalize()?;
+    Ok(())
+}
+
+fn validate_native_reply(reply: &audio_post::Stereo) -> anyhow::Result<()> {
+    anyhow::ensure!(
+        reply.rate > 0 && reply.frames() > 0 && reply.right.len() == reply.frames()
+            && reply.left.iter().chain(&reply.right).all(|sample| sample.is_finite()),
+        "Native RVC returned invalid stereo audio."
+    );
+    Ok(())
 }
 
 fn native_refusal_code(reason: &str) -> &'static str {
@@ -621,6 +786,190 @@ mod tests {
         assert_eq!(backing.right[10], 0.25);
         let wrong = audio_post::Stereo::new(vec![0.0; 100], vec![0.0; 100], 100);
         assert!(add_aligned(&mut backing, &wrong).unwrap_err().is::<StemMismatch>());
+    }
+
+    #[test]
+    fn native_chunks_cut_at_low_stereo_energy_and_keep_source_coordinates() {
+        let stage = tempfile::tempdir().unwrap();
+        let original = stage.path().join("source.wav");
+        let rate = 1_000;
+        let frames = 47_137;
+        let quiet_cut = 30_730;
+        let left: Vec<_> = (0..frames)
+            .map(|frame| {
+                if (quiet_cut - 125..quiet_cut + 125).contains(&frame) {
+                    0.0
+                } else {
+                    0.3 + 0.2 * (frame as f32 * 0.073).sin()
+                }
+            })
+            .collect();
+        let right = left.iter().enumerate().map(|(frame, &sample)| {
+            if (29_000..35_000).contains(&frame) {
+                -sample
+            } else {
+                -0.4 + 0.15 * (frame as f32 * 0.091).cos()
+            }
+        }).collect();
+        let source = audio_post::Stereo::new(left, right, rate);
+        let mut requests = Vec::new();
+        let output = convert_native(Some(source.clone()), &original, stage.path(), &|| false, |path| {
+            assert_ne!(path, original);
+            assert_eq!(path.parent(), Some(stage.path()));
+            let bytes = fs::read(path)?;
+            assert_eq!(&bytes[..4], b"RIFF");
+            assert_eq!(&bytes[8..12], b"WAVE");
+            assert_eq!(&bytes[20..22], &[1, 0]);
+            let wav = hound::WavReader::open(path)?;
+            assert_eq!(wav.spec(), hound::WavSpec {
+                channels: 2,
+                sample_rate: rate,
+                bits_per_sample: 16,
+                sample_format: hound::SampleFormat::Int,
+            });
+            assert!(wav.duration() < 35 * rate);
+            requests.push(wav.duration() as usize);
+            audio_pcm::decode_stereo(path)
+        }).unwrap();
+
+        assert_eq!(requests, [quiet_cut + 375, frames - quiet_cut + 375]);
+        assert_eq!(output.rate, rate);
+        assert_eq!((output.left.len(), output.right.len()), (frames, frames));
+        for (actual, expected) in output.left.iter().chain(&output.right)
+            .zip(source.left.iter().chain(&source.right))
+        {
+            assert!(actual.is_finite() && (actual - expected).abs() <= 1.5 / 32_768.0);
+        }
+    }
+
+    #[test]
+    fn native_chunks_blend_both_channels_only_in_the_shared_overlap() {
+        let stage = tempfile::tempdir().unwrap();
+        let source = audio_post::Stereo::new(vec![0.3; 96_137], vec![-0.4; 96_137], 1_000);
+        let levels = [(0.25, -0.5), (0.75, -0.25), (0.5, -0.75)];
+        let mut requests = Vec::new();
+        let output = convert_native(Some(source), FsPath::new("source.wav"), stage.path(), &|| false, |path| {
+            let frames = hound::WavReader::open(path)?.duration() as usize;
+            let (left, right) = levels[requests.len()];
+            requests.push(frames);
+            Ok(audio_post::Stereo::new(vec![left; frames], vec![right; frames], 1_000))
+        }).unwrap();
+
+        assert_eq!(requests, [32_375, 32_750, 32_512]);
+        assert_eq!(output.frames(), 96_137);
+        for (frame, (&left, &right)) in output.left.iter().zip(&output.right).enumerate() {
+            let expected = match frame {
+                ..31_875 => levels[0],
+                31_875..32_125 => {
+                    let incoming = (frame - 31_875) as f32 / 249.0;
+                    (0.25 + 0.5 * incoming, -0.5 + 0.25 * incoming)
+                }
+                32_125..63_875 => levels[1],
+                63_875..64_125 => {
+                    let incoming = (frame - 63_875) as f32 / 249.0;
+                    (0.75 - 0.25 * incoming, -0.25 - 0.5 * incoming)
+                }
+                _ => levels[2],
+            };
+            assert!((left - expected.0).abs() < 1e-7, "left frame {frame}");
+            assert!((right - expected.1).abs() < 1e-7, "right frame {frame}");
+        }
+    }
+
+    #[test]
+    fn short_native_vocals_pass_the_original_path_and_reply_through() {
+        let stage = tempfile::tempdir().unwrap();
+        let original = stage.path().join("source.wav");
+        for frames in [29_107, 35_000] {
+            let source = audio_post::Stereo::new(vec![0.2; frames], vec![0.3; frames], 1_000);
+            let mut calls = 0;
+            let output = convert_native(Some(source), &original, stage.path(), &|| false, |path| {
+                calls += 1;
+                assert_eq!(path, original);
+                Ok(audio_post::Stereo::new(vec![0.25, 0.5], vec![-0.5, -0.75], 800))
+            }).unwrap();
+            assert_eq!(calls, 1);
+            assert_eq!(output.rate, 800);
+            assert_eq!(output.left, [0.25, 0.5]);
+            assert_eq!(output.right, [-0.5, -0.75]);
+        }
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn native_chunks_resample_and_absorb_bounded_hop_rounding_at_fixed_offsets() {
+        let stage = tempfile::tempdir().unwrap();
+        let frames = 160_137;
+        let source = audio_post::Stereo::new(vec![0.25; frames], vec![-0.5; frames], 2_000);
+        let mut calls = 0;
+        let output = convert_native(Some(source), FsPath::new("source.wav"), stage.path(), &|| false, |path| {
+            let frames = hound::WavReader::open(path)?.duration() as usize / 2;
+            let rounded = match calls {
+                0 => frames + 13,
+                1 => frames - 200,
+                2 => frames - 11,
+                _ => panic!("unexpected native request"),
+            };
+            calls += 1;
+            Ok(audio_post::Stereo::new(vec![0.25; rounded], vec![-0.5; rounded], 1_000))
+        }).unwrap();
+
+        assert_eq!(calls, 3);
+        assert_eq!(output.rate, 2_000);
+        assert_eq!((output.left.len(), output.right.len()), (frames, frames));
+        for frame in [63_750, 64_000, 64_249, 127_750, 128_000, 128_249, frames - 50] {
+            assert!((output.left[frame] - 0.25).abs() < 0.02, "left frame {frame}");
+            assert!((output.right[frame] + 0.5).abs() < 0.02, "right frame {frame}");
+        }
+        assert_eq!(output.left[frames - 23..], [0.0; 23]);
+        assert_eq!(output.right[frames - 23..], [0.0; 23]);
+    }
+
+    #[test]
+    fn native_chunks_stop_on_misaligned_or_invalid_replies() {
+        let stage = tempfile::tempdir().unwrap();
+        let source = audio_post::Stereo::new(vec![0.2; 47_137], vec![-0.3; 47_137], 1_000);
+        for (rate, left_frames, right_frames, sample, message) in [
+            (1_000, 32_124, 32_124, 0.1, "does not align"),
+            (1_000, 0, 0, 0.1, "invalid stereo audio"),
+            (1_000, 32_375, 32_374, 0.1, "invalid stereo audio"),
+            (0, 32_375, 32_375, 0.1, "invalid stereo audio"),
+            (1_000, 32_375, 32_375, f32::NAN, "invalid stereo audio"),
+        ] {
+            let mut calls = 0;
+            let result = convert_native(Some(source.clone()), FsPath::new("source.wav"), stage.path(), &|| false, |_| {
+                calls += 1;
+                Ok(audio_post::Stereo {
+                    left: vec![sample; left_frames],
+                    right: vec![-0.1; right_frames],
+                    rate,
+                })
+            });
+            let error = result.unwrap_err();
+            assert!(format!("{error:#}").contains(message), "{error:#}");
+            assert!(!error.is::<rvc_fast::BackendFailure>());
+            assert_eq!(calls, 1);
+        }
+    }
+
+    #[test]
+    fn native_chunks_stop_when_cancelled_between_requests() {
+        let stage = tempfile::tempdir().unwrap();
+        let source = audio_post::Stereo::new(vec![0.2; 47_137], vec![-0.3; 47_137], 1_000);
+        let cancelled = std::cell::Cell::new(false);
+        let mut calls = 0;
+        let result = convert_native(
+            Some(source), FsPath::new("source.wav"), stage.path(), &|| cancelled.get(),
+            |path| {
+                calls += 1;
+                let reply = audio_pcm::decode_stereo(path)?;
+                cancelled.set(true);
+                Ok(reply)
+            },
+        );
+        assert!(result.unwrap_err().to_string().contains("cancelled"));
+        assert_eq!(calls, 1);
+        assert!(!stage.path().join("native-vocal-2.wav").exists());
     }
 
     #[test]

@@ -70,6 +70,7 @@ Windows build.
 - **Score playback scrolls the score, not the page** ([#612](https://github.com/timoncool/YuE2-Studio/issues/612)): following the playing notes no longer pulls the rest of Create away from you.
 - **ACE-Step detects the vocal language from the words**: Auto uses the script of the lyrics, or of the idea when the planner writes the song, instead of forcing English. The ACE-Step form, synthesis choices and source card also have Portuguese labels.
 - **Albums and DJ mode use your interface language**: DJ controls and album actions are translated in all studio languages. The album page refers to albums rather than playlists, and its Back button no longer covers the artwork.
+- **Native RVC converts full-length songs** ([#619](https://github.com/timoncool/YuE2-Studio/issues/619)): long vocals are converted in overlapping sections and joined without changing their timing against the accompaniment.
 
 ## 2026-11-21 — 5.0.0
 
