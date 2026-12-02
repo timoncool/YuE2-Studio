@@ -230,6 +230,38 @@ mod tests {
         assert_eq!(stray_colons("\"A:7\"C[K:G]D").count(), 0);
     }
 
+    fn engine_reason(problem: Option<Problem>) -> String {
+        match problem {
+            None => String::new(),
+            Some(Problem::HeaderMissing { fields }) => format!("its header has no well-formed {}", fields.join(", ")),
+            Some(Problem::NoVoiceBars) => "it has no voice with bars".into(),
+            Some(Problem::StrayColons { count, first }) => format!("colons stand inside its note runs ({count}, first in \"{first}\")"),
+        }
+    }
+
+    // Verdicts written by the engine's own score-check.h on the same cases
+    // (scripts/score-check-engine-verdicts.cpp); a change to either side that moves them fails here.
+    #[test]
+    fn engine_fixture_verdicts() {
+        let cases: Vec<String> = include_str!("../../tests/fixtures/score-check/cases.txt")
+            .split("@@@@\n")
+            .filter(|case| !case.is_empty())
+            .map(|case| case.replace("<CR>", "\r"))
+            .collect();
+        let verdicts: Vec<serde_json::Value> = include_str!("../../tests/fixtures/score-check/engine-verdicts.jsonl")
+            .lines()
+            .map(|line| serde_json::from_str(line).expect("engine verdict line"))
+            .collect();
+        assert_eq!(cases.len(), verdicts.len());
+        assert!(cases.len() >= 30);
+        for (abc, verdict) in cases.iter().zip(&verdicts) {
+            assert_eq!(engine_reason(problem(abc)), verdict["problem"].as_str().unwrap(), "{abc:?}");
+            let (filled, _) = fill_header(abc);
+            assert_eq!(filled, verdict["filled"].as_str().unwrap(), "fill {abc:?}");
+            assert_eq!(engine_reason(problem(&filled)), verdict["filled_problem"].as_str().unwrap(), "refill {abc:?}");
+        }
+    }
+
     #[test]
     fn engine_log_excerpt_cases() {
         // The engine's ASCII log excerpt is independent of the typed verdict.
