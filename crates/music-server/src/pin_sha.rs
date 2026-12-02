@@ -37,6 +37,10 @@ const PINNED: &[(&str, &str)] = &[
 /// The SHA-256 the pin at `url` names: this table, then the transcribe.cpp builds and models of the shared binding,
 /// then audio.cpp's server archives and the CUDA 12 wheels of the shared client.
 pub fn sha256(url: &str) -> Option<&'static str> {
+    #[cfg(test)]
+    if let Some((_, sha)) = TEST_CATALOGUE_PIN.get().filter(|(address, _)| *address == url) {
+        return Some(sha);
+    }
     if let Some(sha) = crate::components::sha256(url) {
         return Some(sha);
     }
@@ -66,12 +70,24 @@ pub fn sha256(url: &str) -> Option<&'static str> {
         .map(|asset| asset.sha256)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CATALOGUE_PIN: std::cell::Cell<Option<(&'static str, &'static str)>> = const { std::cell::Cell::new(None) };
+}
+
 /// The SHA-256 of the file downloaded from `url`, checked against the pin: a file that differs is removed and the
 /// download fails with both hashes.
 pub fn check(url: &str, file: &Path) -> Result<String> {
+    check_expected(sha256(url), file)
+}
+
+pub(crate) fn check_expected(expected: Option<&str>, file: &Path) -> Result<String> {
     let got = crate::install_record::sha256_of(file)?;
-    if let Some(pinned) = sha256(url).filter(|pinned| *pinned != got) {
-        let _ = std::fs::remove_file(file);
+    if let Some(pinned) = expected.filter(|pinned| *pinned != got) {
+        use anyhow::Context as _;
+        std::fs::remove_file(file).with_context(|| format!(
+            "{}: its SHA-256 {got} differs from the pinned {pinned}; could not remove the file", file.display()
+        ))?;
         bail!("{}: its SHA-256 {got} differs from the pinned {pinned}; the file is removed, download it again", file.display());
     }
     Ok(got)
@@ -79,7 +95,11 @@ pub fn check(url: &str, file: &Path) -> Result<String> {
 
 /// Whether a neighbour's file staged at `staged` is the pin's: its hash when the pin names one.
 pub fn accepts(url: &str, staged: &Path) -> bool {
-    match sha256(url) {
+    accepts_expected(sha256(url), staged)
+}
+
+pub(crate) fn accepts_expected(expected: Option<&str>, staged: &Path) -> bool {
+    match expected {
         Some(pinned) => crate::install_record::sha256_of(staged).is_ok_and(|got| got == pinned),
         None => true,
     }
