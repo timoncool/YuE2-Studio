@@ -3315,6 +3315,12 @@ fn tools() -> &'static [Tool] {
                 call: |args| post(format!("/v1/training/datasets/{}/reveal", segment(&text(args, "dataset_id")?)), json!({})),
             },
             Tool {
+                name: "training_own_base_reveal",
+                description: "Open the folder of your own training bases (models/yue2-cpp/own, the base choice's own:<file> entries) in the file explorer for the user, making it first when it is not there.",
+                schema: nothing,
+                call: |_| post("/v1/training/own-base/reveal".into(), json!({})),
+            },
+            Tool {
                 name: "dataset_song_files",
                 description: "Where a dataset song's audio and its separated vocals are on this computer.",
                 schema: || object(json!({ "dataset_id": { "type": "string" }, "song_id": { "type": "string" } }), &["dataset_id", "song_id"]),

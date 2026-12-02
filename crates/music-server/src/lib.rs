@@ -2013,6 +2013,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         // A dataset is gigabytes of lossless audio, far over the studio's usual body limit.
         .route("/v1/training/datasets/import", post(import_training_dataset).layer(DefaultBodyLimit::max(TRAINING_UPLOAD_LIMIT)))
         .route("/v1/training/datasets/{id}/reveal", post(reveal_training_dataset))
+        .route("/v1/training/own-base/reveal", post(reveal_training_own_base))
         .route("/v1/training/datasets/{id}", get(read_training_dataset).patch(update_training_dataset).delete(delete_training_dataset))
         .route("/v1/training/datasets/{id}/songs", post(add_training_songs))
         .route("/v1/training/datasets/{id}/files", post(upload_training_files).layer(DefaultBodyLimit::max(TRAINING_UPLOAD_LIMIT)))
@@ -4354,6 +4355,19 @@ async fn reveal_training_dataset(State(state): State<AppState>, Path(id): Path<S
     Ok(Json(serde_json::json!({ "opened": folder.display().to_string() })))
 }
 
+/// Opens the folder of the person's own training bases in the file manager, made first when it is not there yet.
+async fn reveal_training_own_base(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let folder = state.training.ensure_own_bases_directory().map_err(training_error)?;
+    #[cfg(windows)]
+    let opened = music_engine::process_group::detach_from_group(&mut std::process::Command::new("explorer.exe")).arg(&folder).spawn();
+    #[cfg(target_os = "macos")]
+    let opened = std::process::Command::new("open").arg(&folder).spawn();
+    #[cfg(all(not(windows), not(target_os = "macos")))]
+    let opened = music_engine::process_group::detach_from_group(&mut dub_core::proc::host_command("xdg-open")).arg(&folder).spawn();
+    opened.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(Json(serde_json::json!({ "opened": folder.display().to_string() })))
+}
+
 #[derive(Deserialize)]
 struct ReadTrainingDataset {
     song_id: Option<String>,
@@ -4720,10 +4734,14 @@ fn hotstep_trainer_uses_cuda12_on_eligible_windows_cards_only() {
 
 async fn card_free_of_training(state: &AppState, what: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
     if state.training.active_run().await.is_some() {
-        return Err(typed_coded_error(StatusCode::CONFLICT, "card_busy_training", format!("a LoRA is training on the card; {what} once it finishes")));
+        return Err(card_busy_training(what));
     }
     evict_kept_models(state, &format!("to {what}")).await;
     Ok(())
+}
+
+fn card_busy_training(what: &str) -> (StatusCode, Json<ApiError>) {
+    typed_coded_error(StatusCode::CONFLICT, "card_busy_training", format!("a LoRA is training on the card; {what} once it finishes"))
 }
 
 #[derive(Deserialize)]
@@ -16881,6 +16899,14 @@ mod tests {
             karaoke_song(&library, &song.id).err().expect("trashed song"),
             StatusCode::CONFLICT, "song_trashed",
             "\"Harbour\" is in the library's bin; restore it in Library - Bin to work with it",
+        );
+    }
+
+    #[test]
+    fn a_card_busy_with_training_refuses_with_its_code() {
+        assert_karaoke_failure(
+            card_busy_training("make karaoke"),
+            StatusCode::CONFLICT, "card_busy_training", "a LoRA is training on the card; make karaoke once it finishes",
         );
     }
 

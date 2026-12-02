@@ -933,6 +933,13 @@ impl Training {
         self.models_dir().join("own")
     }
 
+    /// The folder of the person's own training bases, made first when it is not there yet.
+    pub(super) fn ensure_own_bases_directory(&self) -> Result<PathBuf> {
+        let folder = self.own_bases_directory();
+        fs::create_dir_all(&folder).with_context(|| format!("create {}", folder.display()))?;
+        Ok(folder)
+    }
+
     fn own_base_file(&self, id: &str) -> Result<PathBuf> {
         let name = id.strip_prefix(OWN_BASE_PREFIX).context("not a custom training base")?;
         let path = Path::new(name);
@@ -2547,6 +2554,16 @@ mod tests {
         assert!(training.own_base_file("own:local.safetensors").is_ok());
         assert!(training.own_base_file("own:../local.safetensors").is_err());
         assert!(training.own_base_file("own:local.gguf").is_err());
+    }
+
+    #[test]
+    fn the_own_bases_folder_is_made_for_the_file_manager() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), "yue2");
+        fs::remove_dir_all(training.own_bases_directory()).ok();
+        let folder = training.ensure_own_bases_directory().unwrap();
+        assert!(folder.is_dir());
+        assert_eq!(folder, training.own_bases_directory());
     }
 
     #[test]
