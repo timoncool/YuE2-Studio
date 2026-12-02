@@ -1,6 +1,6 @@
 {
  "product": "yue2-studio",
- "sequence": 19,
+ "sequence": 20,
  "published": "2026-12-02",
  "files": {
   "acestep-v15-base-Q4_K_M.gguf": {
@@ -3213,6 +3213,20 @@
     "ace-server": "8c3a2e8175cecf9acde0ecff8938a7f8f1ad3bbf67d50a4bb42bc3970efc6cdc",
     "cuda12/libggml-cuda.so": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
     "cuda13/libggml-cuda.so": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "macos-aarch64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "bytes": 2838317,
+   "sha256": "ab66fd0d8665d8ccb28db5054d3727fc9b29a88a22fe6da2f6011d5cd787aecf",
+   "executable": "ace-server",
+   "required": {
+    "ace-server": "15ee79d657dc1ce55b3895a6f24cc7c6c3e37421826899af42a94da1c205bee6"
    }
   },
   {
