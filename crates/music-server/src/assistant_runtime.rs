@@ -1009,12 +1009,14 @@ mod tests {
     }
 
     /// llama.cpp is pinned to one build so a working setup keeps working.
-    const LLAMA_BUILD: &str = "b12556";
-    /// The Windows CUDA 12.4 runtime carries no build number in its name and is the
-    /// byte-identical to the b12556 asset: it stays at the build that first shipped
-    /// it, so an update of llama.cpp does not fetch 390 MB of the same files.
+    const LLAMA_BUILD: &str = "b12887";
+    /// The Windows CUDA runtimes carry no build number in their names and are
+    /// byte-identical to the b12887 assets: each stays at the build that first shipped
+    /// it, so an update of llama.cpp does not fetch 390 or 426 MB of the same files.
     #[cfg(windows)]
     const CUDART12_BUILD: &str = "b11236";
+    #[cfg(windows)]
+    const CUDART13_BUILD: &str = "b12556";
 
     #[test]
     fn every_asset_has_a_size_and_a_distinct_id() {
@@ -1061,7 +1063,13 @@ mod tests {
     fn the_runtime_is_pinned_to_one_llama_cpp_build() {
         for entry in assets().into_iter().filter(|entry| entry.kind == AssetKind::Runtime) {
             #[cfg(windows)]
-            let build = if entry.url.contains("/cudart-llama-bin-win-cuda-12.4-") { CUDART12_BUILD } else { LLAMA_BUILD };
+            let build = if entry.url.contains("/cudart-llama-bin-win-cuda-12.4-") {
+                CUDART12_BUILD
+            } else if entry.url.contains("/cudart-llama-bin-win-cuda-13.5-") {
+                CUDART13_BUILD
+            } else {
+                LLAMA_BUILD
+            };
             #[cfg(not(windows))]
             let build = LLAMA_BUILD;
             assert!(entry.url.contains(&format!("/download/{build}/")), "{} is not pinned", entry.id);
