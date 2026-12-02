@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { failureStrings } from '../i18n/failures';
 import { formatSize } from '../services/fileSize';
@@ -23,6 +23,10 @@ export const FilesPanel: React.FC = () => {
   const [, redraw] = useState(0);
   const panel = useFloatable('files', { x: window.innerWidth - 360, y: 64 });
   const shown = useRef(0);
+  const dockButton = useRef<HTMLButtonElement>(null);
+  const minimizeButton = useRef<HTMLButtonElement>(null);
+  // Remember the control's ref because its DOM node remounts on docking.
+  const opener = useRef<React.RefObject<HTMLButtonElement | null> | null>(null);
 
   useEffect(() => onSaving((change) => {
     if (change.state === 'error' && change.error) {
@@ -45,6 +49,16 @@ export const FilesPanel: React.FC = () => {
     shown.current = files.length;
   }, [files.length]); // eslint-disable-line react-hooks/exhaustive-deps
 
+  useLayoutEffect(() => {
+    if (!opener.current) return;
+    if (panel.floating) {
+      minimizeButton.current?.focus();
+    } else {
+      opener.current.current?.focus();
+      opener.current = null;
+    }
+  }, [panel.floating]);
+
   if (!files.length) return null;
   const notice = error && createPortal(
     <Toast message={error.name ? `${error.name}: ${failureStrings[language].fileSave}` : failureStrings[language].fileSave} detail={error.detail} type="error" isVisible onClose={() => setError(undefined)} />,
@@ -57,7 +71,11 @@ export const FilesPanel: React.FC = () => {
     return <>{notice}{slot && createPortal(
       <button
         type="button"
-        onClick={panel.pop}
+        ref={dockButton}
+        onClick={() => {
+          opener.current = dockButton;
+          panel.pop();
+        }}
         title={t('filesTitle')}
         className="flex w-full items-center gap-2 rounded-xl border border-zinc-200 px-3 py-2 text-left text-zinc-600 transition-colors hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-300"
       >
@@ -69,9 +87,20 @@ export const FilesPanel: React.FC = () => {
     )}</>;
   }
 
+  const onPanelKeyDown = (event: React.KeyboardEvent<HTMLDivElement>) => {
+    if (event.key !== 'Escape' || event.defaultPrevented) return;
+    const { target, currentTarget } = event;
+    if (!(target instanceof Element) || !currentTarget.contains(target)) return;
+    const dialog = target.closest('dialog[open], [role="dialog"], [role="alertdialog"]');
+    if (dialog && currentTarget.contains(dialog)) return;
+    event.preventDefault();
+    event.stopPropagation();
+    panel.dock();
+  };
+
   return (
     <>{notice}
-    <div className="fixed z-45 w-[min(calc(var(--vw)*90),340px)]" style={{ left: panel.pos.x, top: panel.pos.y }}>
+    <div onKeyDown={onPanelKeyDown} className="fixed z-45 w-[min(calc(var(--vw)*90),340px)]" style={{ left: panel.pos.x, top: panel.pos.y }}>
       <div className="w-full overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
         <div
           onPointerDown={panel.onDragStart}
@@ -81,7 +110,7 @@ export const FilesPanel: React.FC = () => {
             <Move size={12} />
             {t('filesTitle')}
           </span>
-          <button type="button" onClick={panel.dock} title={t('filesDock')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
+          <button type="button" ref={minimizeButton} onClick={panel.dock} title={t('filesDock')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
             <Minimize2 size={14} />
           </button>
         </div>
