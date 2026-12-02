@@ -32,6 +32,7 @@ const SNAPSHOT: &str = "components.snapshot";
 const PREVIOUS_SNAPSHOT: &str = "components.previous.snapshot";
 const CHANNEL_OFFLINE: &str = "component_channel_offline";
 const CHANNEL_REPAIRED: &str = "component_channel_repaired";
+const CHANNEL_STALE: &str = "component_channel_stale";
 const LIMIT: usize = 4 * 1024 * 1024;
 const REFRESH_TIMEOUT: std::time::Duration = std::time::Duration::from_secs(30);
 const BUILT_IN: &[u8] = include_bytes!("../../../docs/components/1/components.json");
@@ -132,7 +133,7 @@ pub(crate) struct State {
 pub(crate) enum RefreshProblem {
     /// No address answered: offline, refused, timed out.
     Unreachable,
-    /// Every address answered that there is no catalogue there yet.
+    /// No address supplied a catalogue at least as recent as the one in use.
     NotFound,
     /// A catalogue came but was not taken: its signature or contents did not verify.
     Rejected,
@@ -193,9 +194,6 @@ impl Loaded {
     }
 }
 
-/// The last look at the published catalogue: when, and at which address.
-static CHECKED: Mutex<Option<(i64, &'static str)>> = Mutex::new(None);
-
 static CATALOGUES: CatalogueStore = CatalogueStore::new();
 
 #[derive(Debug)]
@@ -208,6 +206,27 @@ impl std::fmt::Display for ChannelOffline {
 }
 
 impl std::error::Error for ChannelOffline {}
+
+#[derive(Debug)]
+struct StaleCatalogue(String);
+
+impl std::fmt::Display for StaleCatalogue {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(&self.0)
+    }
+}
+
+impl std::error::Error for StaleCatalogue {}
+
+fn refresh_error_code(error: &anyhow::Error) -> Option<&'static str> {
+    if error.is::<ChannelOffline>() {
+        Some(CHANNEL_OFFLINE)
+    } else if error.is::<StaleCatalogue>() {
+        Some(CHANNEL_STALE)
+    } else {
+        None
+    }
+}
 
 fn leak(text: &str) -> &'static str {
     Box::leak(text.to_owned().into_boxed_str())
@@ -227,6 +246,10 @@ fn required_roles(engine: &str) -> &'static [&'static str] {
 /// is left out and named in `skipped`, so a catalogue made for a newer studio still loads; the
 /// publishing script holds every entry to the full rules before signing.
 fn verify(json: &[u8], signature: &[u8]) -> Result<Catalogue> {
+    verify_with_keys(json, signature, PUBLIC_KEYS)
+}
+
+fn verify_with_keys(json: &[u8], signature: &[u8], keys: &[&str]) -> Result<Catalogue> {
     use base64::Engine;
     ensure!(json.len() <= LIMIT, "the component catalogue is larger than {LIMIT} bytes");
     let decoded = base64::engine::general_purpose::STANDARD
@@ -234,7 +257,7 @@ fn verify(json: &[u8], signature: &[u8]) -> Result<Catalogue> {
         .context("the component catalogue signature is not base64")?;
     let text = std::str::from_utf8(&decoded).context("the component catalogue signature is not text")?;
     let signature = minisign_verify::Signature::decode(text).context("read the component catalogue signature")?;
-    let signed = PUBLIC_KEYS.iter().any(|key| {
+    let signed = keys.iter().any(|key| {
         minisign_verify::PublicKey::from_base64(key).is_ok_and(|key| key.verify(json, &signature, false).is_ok())
     });
     ensure!(signed, "the component catalogue signature does not match");
@@ -315,7 +338,15 @@ fn built_in() -> Arc<Loaded> {
 struct CatalogueStore {
     current: RwLock<Option<Arc<Loaded>>>,
     publication: tokio::sync::Mutex<()>,
+    checked: Mutex<Option<(i64, &'static str)>>,
     refresh_status: Mutex<RefreshStatus>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Publication {
+    Published,
+    Current,
+    Stale { accepted: u64 },
 }
 
 struct RefreshStatus {
@@ -329,6 +360,7 @@ impl CatalogueStore {
         Self {
             current: RwLock::new(None),
             publication: tokio::sync::Mutex::const_new(()),
+            checked: Mutex::new(None),
             refresh_status: Mutex::new(RefreshStatus { repair_pending: false, problem: None, code: None }),
         }
     }
@@ -382,7 +414,7 @@ impl CatalogueStore {
             return Err(ChannelOffline.into());
         }
         status.problem = Some((problem, format!("{error:#}")));
-        status.code = None;
+        status.code = refresh_error_code(&error);
         Err(error)
     }
 
@@ -392,18 +424,15 @@ impl CatalogueStore {
         signature: &[u8],
         catalogue: Catalogue,
         directory: impl FnOnce() -> Result<PathBuf>,
-    ) -> Result<()> {
+    ) -> Result<Publication> {
         let _publication = self.publication.lock().await;
         let accepted = self.current().catalogue.sequence;
         if catalogue.sequence < accepted {
-            let message = format!("the published component catalogue {} is older than the one in use ({accepted})", catalogue.sequence);
-            let mut status = self.refresh_status.lock().expect("component refresh status");
-            status.problem = Some((RefreshProblem::NotFound, message));
-            status.code = None;
-            return Ok(());
+            return Ok(Publication::Stale { accepted });
         }
         let repair_pending = self.refresh_status.lock().expect("component refresh status").repair_pending;
-        if catalogue.sequence > accepted || repair_pending {
+        let changed = catalogue.sequence > accepted || repair_pending;
+        if changed {
             let dir = directory()?;
             std::fs::create_dir_all(&dir)?;
             let next = stage_snapshot(&dir, json, signature)?;
@@ -421,10 +450,72 @@ impl CatalogueStore {
         if repair_pending {
             status.code = Some(CHANNEL_REPAIRED);
             crate::studio_log!("[components] {CHANNEL_REPAIRED}: rebuilt the verified catalogue cache");
-        } else if status.code == Some(CHANNEL_OFFLINE) {
+        } else if status.code != Some(CHANNEL_REPAIRED) {
             status.code = None;
         }
-        Ok(())
+        Ok(if changed { Publication::Published } else { Publication::Current })
+    }
+
+    async fn refresh_from<F>(
+        &self,
+        urls: &[&'static str],
+        read: impl Fn(&'static str) -> F,
+        directory: impl Fn() -> Result<PathBuf>,
+    ) -> Result<()>
+    where
+        F: Future<Output = Result<(axum::body::Bytes, axum::body::Bytes, Catalogue)>>,
+    {
+        let mut failures = Vec::new();
+        let mut problems = Vec::new();
+        let mut checked = None;
+        let mut current = None;
+        let mut stale = false;
+        for &url in urls {
+            let (json, signature, catalogue) = match tokio::time::timeout(REFRESH_TIMEOUT, read(url)).await {
+                Ok(Ok(read)) => read,
+                Ok(Err(error)) => {
+                    problems.push(problem_of(&error));
+                    failures.push(format!("{url}: {error:#}"));
+                    continue;
+                }
+                Err(_) => {
+                    problems.push(RefreshProblem::Unreachable);
+                    failures.push(format!("{url}: no answer in {} s", REFRESH_TIMEOUT.as_secs()));
+                    continue;
+                }
+            };
+            let attempt = (chrono::Utc::now().timestamp(), url);
+            checked.get_or_insert(attempt);
+            let sequence = catalogue.sequence;
+            match self.publish(&json, &signature, catalogue, &directory).await {
+                Ok(Publication::Published) => {
+                    *self.checked.lock().expect("component check") = Some(attempt);
+                    return Ok(());
+                }
+                Ok(Publication::Current) => {
+                    current.get_or_insert(attempt);
+                }
+                Ok(Publication::Stale { accepted }) => {
+                    stale = true;
+                    failures.push(format!("{url}: the published component catalogue {sequence} is older than the one in use ({accepted})"));
+                }
+                Err(error) => {
+                    *self.checked.lock().expect("component check") = Some(attempt);
+                    return self.refresh_failed(RefreshProblem::Rejected, error);
+                }
+            }
+        }
+        if let Some(attempt) = current.or(checked) {
+            *self.checked.lock().expect("component check") = Some(attempt);
+        }
+        if current.is_some() {
+            return Ok(());
+        }
+        let message = format!("the component catalogue could not be read: {}", failures.join("; "));
+        if stale {
+            return self.refresh_failed(RefreshProblem::NotFound, StaleCatalogue(message).into());
+        }
+        self.refresh_failed(worst(&problems), anyhow::Error::msg(message))
     }
 }
 
@@ -586,7 +677,7 @@ pub(crate) fn sequence() -> u64 {
 
 pub(crate) fn state() -> State {
     let loaded = current();
-    let checked = *CHECKED.lock().expect("component check");
+    let checked = *CATALOGUES.checked.lock().expect("component check");
     let refresh = CATALOGUES.refresh_status.lock().expect("component refresh status");
     State {
         sequence: loaded.catalogue.sequence,
@@ -678,7 +769,7 @@ pub(crate) fn load_downloaded() {
 }
 
 /// Download the published catalogue, check its signature and keep it when it is newer.
-/// The addresses are tried in order; the first that serves a verified catalogue decides.
+/// The addresses are tried in order until a verified catalogue advances the sequence or repairs the cache.
 pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
     let fetch = |url: String| async move {
         let response = http.get(&url).header("Cache-Control", "no-cache").send().await
@@ -687,44 +778,14 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
         ensure!(bytes.len() <= LIMIT, "{url} is larger than {LIMIT} bytes");
         anyhow::Ok(bytes)
     };
-    let mut failures = Vec::new();
-    let mut problems = Vec::new();
-    let mut found = None;
-    for url in URLS {
-        let read = async {
-            let json = fetch((*url).to_owned()).await?;
-            let signature = fetch(format!("{url}.sig")).await?;
-            let catalogue = verify(&json, &signature)?;
-            anyhow::Ok((json, signature, catalogue))
-        };
-        match tokio::time::timeout(REFRESH_TIMEOUT, read).await {
-            Ok(Ok(read)) => {
-                found = Some((*url, read));
-                break;
-            }
-            Ok(Err(error)) => {
-                problems.push(problem_of(&error));
-                failures.push(format!("{url}: {error:#}"));
-            }
-            Err(_) => {
-                problems.push(RefreshProblem::Unreachable);
-                failures.push(format!("{url}: no answer in {} s", REFRESH_TIMEOUT.as_secs()));
-            }
-        }
-    }
-    match found {
-        None => CATALOGUES.refresh_failed(
-            worst(&problems),
-            anyhow::anyhow!("the component catalogue could not be read: {}", failures.join("; ")),
-        )?,
-        Some((url, (json, signature, catalogue))) => {
-            *CHECKED.lock().expect("component check") = Some((chrono::Utc::now().timestamp(), url));
-            let directory = || crate::studio_data_root().map(|root| cache_dir(&root)).context("missing studio data folder");
-            if let Err(error) = CATALOGUES.publish(&json, &signature, catalogue, directory).await {
-                CATALOGUES.refresh_failed(RefreshProblem::Rejected, error)?;
-            }
-        }
-    }
+    let read = |url: &'static str| async move {
+        let json = fetch(url.to_owned()).await?;
+        let signature = fetch(format!("{url}.sig")).await?;
+        let catalogue = verify(&json, &signature)?;
+        Ok((json, signature, catalogue))
+    };
+    let directory = || crate::studio_data_root().map(|root| cache_dir(&root)).context("missing studio data folder");
+    CATALOGUES.refresh_from(URLS, read, directory).await?;
     Ok(state())
 }
 
@@ -756,7 +817,7 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
         .await
         .map(axum::Json)
         .map_err(|error| {
-            let code = error.is::<ChannelOffline>().then_some(CHANNEL_OFFLINE);
+            let code = refresh_error_code(&error);
             let error = format!("{error:#}");
             (axum::http::StatusCode::BAD_GATEWAY, axum::Json(crate::ApiError { error, code }))
         })
@@ -815,15 +876,76 @@ mod tests {
             let (first_result, second_result, ()) = tokio::join!(biased;
                 publish(first), publish(second), async { drop(hold) },
             );
-            first_result?;
-            second_result?;
-            let status = store.refresh_status.lock().expect("component refresh status");
-            assert_eq!(status.problem.is_some(), second < first);
+            assert_eq!(first_result?, Publication::Published);
+            let expected = if second < first {
+                Publication::Stale { accepted: first }
+            } else {
+                Publication::Published
+            };
+            assert_eq!(second_result?, expected);
             assert_eq!(store.current().catalogue.sequence, baseline + 2);
             let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
             let (json, signature) = snapshot_parts(&bytes)?;
             assert_eq!(parse(json)?.sequence, baseline + 2);
             assert_eq!(signature, b"fixture");
+        }
+        Ok(())
+    }
+
+    #[tokio::test]
+    async fn refresh_tries_the_next_source_after_a_signed_catalogue_that_does_not_advance() -> Result<()> {
+        const SOURCES: [&str; 2] = ["pages", "raw"];
+        const TEST_KEYS: &[&str] = &["RWR0ZXN0LWtleddamAGCsQq31Uv+08lkBzoO4XLz2qYjJa8CGmj3B1Ea"];
+        const JSON_0: &str = r#"{"product":"yue2-studio","sequence":23,"published":"test"}"#;
+        const SIGNATURE_0: &str = concat!(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IHRlc3QKUlVSMFpYTjBMV3RsZVpLdXo0N25xWHlNenh6cU9JRXpPMXp3WEtYM1pB",
+            "TUJQQTROam41RmZUVW1vRUVzc0ZVaFpUWllRNnB3Z2FlWTA4cldFZHg0ZkF6Y3ZLS2hiTUZhNEE0PQp0cnVzdGVk",
+            "IGNvbW1lbnQ6IGNhdGFsb2d1ZSB0ZXN0IGZpeHR1cmUKam1wRkoyK2VNdTB4TmhkMDR3SW1lRDdMUStrMFhCc1lz",
+            "U3I5dXJJcGt1R0dGeG9KcXhnVVQzdWxCVWdxcXBzcXJrbEFBMDkvZjJOQXd0T1RiVGowQ0E9PQ==",
+        );
+        const JSON_1: &str = r#"{"product":"yue2-studio","sequence":24,"published":"test"}"#;
+        const SIGNATURE_1: &str = concat!(
+            "dW50cnVzdGVkIGNvbW1lbnQ6IHRlc3QKUlVSMFpYTjBMV3RsZWZSU3EvSUtrdEV0RkVqRkFsUkxNOHhxbTliSFlv",
+            "TWkvVXQ3Uk9wN0hmUVdubUE1cmloQ2RiOHlzdXBHN0VNTThqdENZRkxSdUp5N2hNc01YQWMzN0E4PQp0cnVzdGVk",
+            "IGNvbW1lbnQ6IGNhdGFsb2d1ZSB0ZXN0IGZpeHR1cmUKUDc0bnNrNTRuYzBIYlZGakMyd0FMSTlPU1VDbCtESTlp",
+            "OEUwejRJemxWNVJtNVFQTE9VZWRmbWNjakZxbWlCTGtMbmYzNDZta3FLeG1PUnZoNmJZQlE9PQ==",
+        );
+
+        let fixtures = [(JSON_0, SIGNATURE_0), (JSON_1, SIGNATURE_1)];
+        for (installed, repair_pending) in [(fixtures[0], false), (fixtures[1], true)] {
+            let dir = tempfile::tempdir()?;
+            let store = CatalogueStore::new();
+            store.install(verify_with_keys(installed.0.as_bytes(), installed.1.as_bytes(), TEST_KEYS)?);
+            store.refresh_status.lock().unwrap().repair_pending = repair_pending;
+
+            let read = |url| async move {
+                let (json, signature) = match url {
+                    "pages" => fixtures[0],
+                    "raw" => fixtures[1],
+                    _ => bail!("unexpected source {url}"),
+                };
+                let json = axum::body::Bytes::from_static(json.as_bytes());
+                let signature = axum::body::Bytes::from_static(signature.as_bytes());
+                let catalogue = verify_with_keys(&json, &signature, TEST_KEYS)?;
+                Ok((json, signature, catalogue))
+            };
+            let directory = || Ok(dir.path().to_owned());
+            if repair_pending {
+                let error = store.refresh_from(&SOURCES[..1], read, directory).await.unwrap_err();
+                assert_eq!(refresh_error_code(&error), Some(CHANNEL_STALE));
+                assert!(!dir.path().join(SNAPSHOT).exists());
+            }
+            store.refresh_from(&SOURCES, read, directory).await?;
+
+            assert_eq!(store.current().catalogue.sequence, 24);
+            assert_eq!(store.checked.lock().unwrap().unwrap().1, "raw");
+            let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
+            let (json, signature) = snapshot_parts(&bytes)?;
+            assert_eq!(verify_with_keys(json, signature, TEST_KEYS)?.sequence, 24);
+            let status = store.refresh_status.lock().unwrap();
+            assert!(!status.repair_pending);
+            assert!(status.problem.is_none());
+            assert_eq!(status.code, repair_pending.then_some(CHANNEL_REPAIRED));
         }
         Ok(())
     }
