@@ -5,7 +5,7 @@ import { serviceErrorStrings } from './ruFixServiceErrors';
 // Why a song failed, in the window's language. The service sends a code and fields beside
 // its English text (crates/music-server/src/song_errors.rs); here is a template for each
 // code. The service's test `every_code_has_a_translation_in_every_language` checks that each
-// code has a line in all six languages. The codes are the same in every music studio; YuE2 adds
+// code has a line in every window language. The codes are the same in every music studio; YuE2 adds
 // its own engine's (adapter_missing … score_unsingable_adapters).
 
 type ErrorTexts = Record<string, string>;
@@ -41,6 +41,39 @@ const EN: ErrorTexts = {
   score_unsingable_adapters: 'The score the model wrote for song {song} cannot be sung ({problem}). LoRAs past their limits on the score half do this: lower their strengths or draw another seed.',
   score_unsingable_strength: 'The score could not be written: the LoRA strength on Composition is {strength}. Try 1.0.',
   not_audio: 'The graphics card computed something that is not sound on this song ({line}), so the engine stopped it instead of writing silence. Make the song again: a new run usually comes out right.',
+};
+
+const DE: ErrorTexts = {
+  prompt_too_long: 'Stilbeschreibung und Songtext umfassen {tokens} Tokens, mehr als das Modell erlaubt ({limit}). Kürze die Stilbeschreibung oder den Songtext um {over} Tokens.',
+  training_on_card: 'Auf der Grafikkarte trainiert gerade eine LoRA; erstelle Songs, sobald sie fertig ist oder gestoppt wurde.',
+  lost_vram: 'Der Grafikkarte ging bei diesem Song der Speicher aus, und die Engine wurde neu gestartet; der Song ging verloren. Wähle unter Einstellungen → Modelle einen kleineren Modellsatz oder einen kürzeren Song und schließ, was die Karte sonst noch nutzt; eine Karte unterhalb des kleinsten Satzes kann keine Songs erstellen.',
+  lost_vram_retried: 'Der Grafikkarte ging bei diesem Song der Speicher aus, und erneut, als er mit einem KV-Cache von {n} erstellt wurde. Wähle einen kleineren Modellsatz oder einen kürzeren Song und schließ, was die Karte sonst noch nutzt.',
+  lost_ram: 'Dem Computer ging bei diesem Song der Arbeitsspeicher (RAM) aus, und die Engine wurde neu gestartet; der Song ging verloren. Schließ andere speicherhungrige Programme oder wähle unter Einstellungen → Modelle einen kleineren Modellsatz oder einen kürzeren Song.',
+  lost_device: 'Die Grafikkarte ist während dieses Songs ausgefallen ({detail}), und die Engine wurde neu gestartet; der Song ging verloren. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost_device_silent: 'Die Grafikkarte ist während dieses Songs ausgefallen (ein CUDA- oder Treiberfehler), und die Engine wurde neu gestartet; der Song ging verloren. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost_at_line: 'Die Engine hat während dieses Songs angehalten und neu gestartet; der Song ging verloren. Ihre letzte Zeile war {line}. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost: 'Die Engine hat während dieses Songs angehalten und neu gestartet; der Song ging verloren. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost_restarted: 'Die Engine wurde aus dem Studio neu gestartet, während dieser Song entstand, daher wurde der Song gestoppt. Erstelle ihn erneut.',
+  lost_exited: 'Die Engine ist während dieses Songs abgestürzt ({meaning}Exit-Code {exit}) und neu gestartet; der Song ging verloren. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost_exited_at_line: 'Die Engine ist während dieses Songs abgestürzt ({meaning}Exit-Code {exit}) und neu gestartet; der Song ging verloren. Ihre letzte Zeile war {line}. Das Engine-Protokoll findest du unter Einstellungen → Lokale Engine.',
+  lost_port_set: 'Die Engine konnte nicht auf Port {port} lauschen, den YUE_ENGINE_PORT festlegt, daher ging der Song verloren: Ein anderes Programm belegt ihn. Schließ dieses Programm oder leg einen anderen Port fest.',
+  lost_port_taken: 'Die Engine konnte nicht auf Port {port} lauschen, daher ging der Song verloren: Ein anderes Programm hat den Port belegt, nachdem das Studio ihn gewählt hatte. Starte das Studio neu: Es wählt beim Start einen freien Port.',
+  lost_illegal_instruction: 'Die Engine hat während dieses Songs bei einer Anweisung angehalten, die dieser Prozessor nicht kennt (Exit-Code {exit}), und neu gestartet; der Song ging verloren. Bitte melde das mit dem Engine-Protokoll aus Einstellungen → Lokale Engine.',
+  load_vram: 'Der Grafikkarte ging der Speicher aus, während die Engine die Modelle lud. Wähle unter Einstellungen → Modelle eine kleinere Quantisierung oder schließ, was die Karte sonst noch nutzt – der Schreibassistent belegt selbst mehrere Gigabyte.',
+  load_ram: 'Dem Computer ging der Arbeitsspeicher (RAM) aus, während die Engine die Modelle lud. Schließ andere speicherhungrige Programme oder wähle unter Einstellungen → Modelle eine kleinere Quantisierung.',
+  engine_fatal: 'Die Engine hat diesen Song gestoppt: {line}',
+  engine_failed: 'Die Engine hat diesen Song gestoppt; den Grund nennt ihr Protokoll unter Einstellungen → Lokale Engine.',
+  engine_unreachable: 'Die Engine antwortet zu diesem Song nicht mehr: {detail}',
+  import_failed: 'Die Engine hat den Song fertiggestellt, aber das Studio konnte ihn nicht in die Bibliothek übernehmen: {detail}',
+  adapter_missing: 'Die LoRA {name} ist nicht installiert; füg sie auf der LoRA-Seite erneut hinzu.',
+  vocals_only_no_separator: '„Nur Gesang“ braucht den Stem-Separator: Installiere ihn unter „Studio-Werkzeuge“.',
+  separator_unavailable: 'Der Stem-Separator kann auf diesem Computer nicht laufen: {detail}',
+  engine_refused: 'Die Engine hat diesen Song nicht angenommen: {detail}',
+  context_short: 'Stil, Songtext und Partitur belegen {tokens} der {context} Tokens des Modells, daher kann dieser Song {can_last} s dauern, angefragt waren aber {asked} s. Mach den Song oder seinen Text kürzer.',
+  score_unsingable: 'Die Partitur, die das Modell für Song {song} geschrieben hat, lässt sich nicht singen ({problem}). Zieh einen anderen Seed.',
+  score_unsingable_adapters: 'Die Partitur, die das Modell für Song {song} geschrieben hat, lässt sich nicht singen ({problem}). Das passiert bei LoRAs, die auf der Partitur-Hälfte über ihren Grenzen laufen: Senk ihre Stärke oder zieh einen anderen Seed.',
+  score_unsingable_strength: 'Die Partitur konnte nicht geschrieben werden: Die LoRA-Stärke bei „Komposition“ ist {strength}. Probier 1.0.',
+  not_audio: 'Die Grafikkarte hat bei diesem Song etwas berechnet, das kein Klang ist ({line}), daher hat die Engine ihn gestoppt, statt Stille zu schreiben. Erstelle den Song erneut: Ein neuer Durchlauf klappt meist.',
 };
 
 const RU: ErrorTexts = {
@@ -241,7 +274,7 @@ const HU: ErrorTexts = {
   not_audio: 'A videokártya nem érvényes hangot számolt ({line}), ezért a motor leállt ahelyett, hogy csendet mentett volna. Készítsd el újra a dalt; egy új futás rendszerint sikerül.',
 };
 
-const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU };
+const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
 
 const SUMMARY_KEYS = {
   lost_device: 'generationLostDevice',
@@ -313,6 +346,16 @@ const EXIT_MEANINGS: Record<Language, Record<string, string>> = {
     corrupted_memory: 'sérült memória, ',
     library: 'a motor egyik könyvtára nem töltődött be, ',
     out_of_memory: 'a gép memóriája elfogyott, ',
+    none: '',
+  },
+  de: {
+    access_violation: 'ein Absturz: Zugriffsverletzung, ',
+    illegal_instruction: 'eine Anweisung, die dieser Prozessor nicht kennt, ',
+    aborted: 'ein Absturz: Die Engine hat abgebrochen, ',
+    stack_overflow: 'ein Absturz: Stapelüberlauf, ',
+    corrupted_memory: 'ein Absturz: beschädigter Speicher, ',
+    library: 'eine Bibliothek der Engine wurde nicht geladen, ',
+    out_of_memory: 'dem Computer ging der Speicher aus, ',
     none: '',
   },
 };

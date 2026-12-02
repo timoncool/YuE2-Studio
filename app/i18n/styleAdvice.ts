@@ -38,6 +38,15 @@ export const styleAdvice: Record<Language, Record<StyleRule | 'title', string>> 
     instruments: 'Válassz négy-hat kiemelendő hangszert.', voice: 'Írd le az ének hangfekvését, hangszínét vagy előadásmódját.',
     lyrics: 'Helyezd a dalszöveg sorait és a szakaszjelöléseket a Dalszöveg mezőbe.',
   },
+  de: {
+    title: 'Tipps zum Stil', language: 'Beginne mit der Sprache des Gesangs oder „instrumental“.',
+    tempo: 'Für ein bestimmtes Tempo ende mit einem Tag wie „120 BPM“.', length: 'Versuch 12–50 Wörter für einen vollständigen Stil.',
+    numbers: 'Beschreib den Klang von Maßen oder Zahlen in musikalischen Begriffen.', negative: 'Nenn den Klang, den du willst, etwa „solo piano“.',
+    instruction: 'Mach aus Anweisungen kurze musikalische Beschreibungen.', artist: 'Beschreib den Klang oder Vortrag des Künstlers.',
+    genres: 'Wähle ein Hauptgenre, damit das Arrangement eine klare Richtung hat.', quality: 'Nenn das Instrument oder die Textur, die diesen Klang erzeugt.',
+    instruments: 'Wähle vier bis sechs Instrumente, die im Vordergrund stehen.', voice: 'Beschreib Lage, Klangfarbe oder Vortrag der Stimme.',
+    lyrics: 'Verschieb Textzeilen und Abschnittsmarken in den Songtext.',
+  },
   ja: {
     title: 'スタイルのヒント', language: '冒頭に歌唱言語、または「instrumental」を指定します。',
     tempo: 'テンポを指定するには末尾に「120 BPM」などと入力します。', length: 'スタイルは 12～50 語を目安に記述します。',

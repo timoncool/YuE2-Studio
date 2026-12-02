@@ -52,6 +52,11 @@ const labels = {
     effects: 'Hangeffektek', environment: 'Környezeti hang', speechOmitted: 'Hagyd üresen a szöveget, ha nem kell beszéd.',
     examples: { caption: 'Pl. esős utca éjszaka', music: 'Pl. lassú gitáros blues', speech_text: 'Pl. köszönöm, hogy megálltatok', speech_style: 'Pl. meleg, fáradt férfihang', effects: 'Pl. érmék a tokban', environment: 'Pl. eső, távoli forgalom' },
   },
+  de: {
+    caption: 'Szenenbeschreibung', music: 'Musik', speech_text: 'Gesprochene Worte', speech_style: 'Stimme und Vortrag',
+    effects: 'Soundeffekte', environment: 'Atmosphäre', speechOmitted: 'Lass die gesprochenen Worte leer, um Sprache wegzulassen.',
+    examples: { caption: 'z. B. Eine regnerische Straße bei Nacht', music: 'z. B. Langsame Bluesgitarre', speech_text: 'z. B. Danke fürs Vorbeischauen', speech_style: 'z. B. Warme, müde Männerstimme', effects: 'z. B. Münzen in einem Gitarrenkoffer', environment: 'z. B. Regen, Verkehr in der Ferne' },
+  },
 };
 
 export function MiDashengFields({ value, onChange, controlClassName }: { value: MiDashengPrompt; onChange: (value: MiDashengPrompt) => void; controlClassName: string }) {

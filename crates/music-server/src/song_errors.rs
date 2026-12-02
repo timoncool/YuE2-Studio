@@ -557,7 +557,10 @@ mod tests {
 
     #[test]
     fn every_code_has_a_translation_in_every_language() {
-        let missing = translation_coverage_errors(include_str!("../../../app/i18n/songErrors.ts"));
+        let source = include_str!("../../../app/i18n/songErrors.ts");
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(registered_translation_tables(&dictionary).len(), 8);
+        let missing = translation_coverage_errors(source);
         assert!(missing.is_empty(), "without a translation: {missing:?}");
     }
 

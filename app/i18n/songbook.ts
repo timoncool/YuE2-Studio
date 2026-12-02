@@ -52,4 +52,11 @@ export const songbookStrings: Record<Language, typeof en> = {
     lyricLanguage: 'Dalszöveg nyelve', approximate: 'Dalszöveg közelítő illesztése',
     unaligned: 'Kottához nem illesztett dalszöveg', noShape: 'Nincs megfelelő fogás ehhez:',
   },
+  de: {
+    title: 'Liederbuch', transpose: 'Transponieren (Halbtöne)', capo: 'Kapodaster-Bund', instrument: 'Griffbilder',
+    guitar: 'Gitarre', ukulele: 'Ukulele', numbered: 'Ziffernnotation (Jianpu)', print: 'A4 drucken',
+    close: 'Liederbuch schließen', key: 'Tonart', unavailable: 'Diese Partitur konnte nicht geöffnet werden.',
+    lyricLanguage: 'Sprache des Songtexts', approximate: 'Geschätzte Zuordnung von Text zu Noten',
+    unaligned: 'Songtext ohne Zuordnung zu den Noten', noShape: 'Kein unterstütztes Griffbild für',
+  },
 };

@@ -10,6 +10,7 @@ export const showUnsupportedEngines: Record<Language, string> = {
   ko: '지원되지 않는 엔진 표시',
   pt: 'Mostrar motores incompatíveis',
   hu: 'Nem támogatott motorok megjelenítése',
+  de: 'Nicht unterstützte Engines anzeigen',
 };
 
 
@@ -62,6 +63,12 @@ export const componentCatalogueStrings: Record<Language, {
     checked: when => `ellenőrizve: ${when}`,
     failed: reason => `Nem sikerült frissebb listát keresni: ${reason}. A mentett lista van használatban.`,
   },
+  de: {
+    list: (sequence, date) => `Downloadliste Nr. ${sequence} vom ${date}`,
+    builtIn: 'in dieser Version enthalten',
+    checked: when => `geprüft: ${when}`,
+    failed: reason => `Eine neuere Liste konnte nicht geprüft werden: ${reason}. Die gespeicherte Liste wird verwendet.`,
+  },
 };
 
 /** The engine cards: their details, the models line, and a catalogue check that could not reach the site. */
@@ -73,6 +80,7 @@ export const engineCardStrings: Record<Language, { retry: string; offline: strin
   ko: { retry: '다시 시도', offline: '더 새로운 다운로드 목록을 확인하지 못했습니다: 사이트가 응답하지 않았습니다. 저장된 목록을 사용합니다.', unsupported: '사용 불가' },
   pt: { retry: 'Tentar de novo', offline: 'Não foi possível verificar se há uma lista de downloads mais recente: o site não respondeu. A lista guardada está em uso.', unsupported: 'Indisponível' },
   hu: { retry: 'Újra', offline: 'Nem sikerült frissebb letöltési listát keresni: a webhely nem válaszolt. A mentett lista van használatban.', unsupported: 'Nem érhető el' },
+  de: { retry: 'Erneut versuchen', offline: 'Es konnte nicht nach einer neueren Downloadliste gesucht werden: Die Website hat nicht geantwortet. Die gespeicherte Liste wird verwendet.', unsupported: 'Nicht verfügbar' },
 };
 
 export const enginePageStrings: Record<Language, readonly [string, string, string]> = {
@@ -83,4 +91,5 @@ export const enginePageStrings: Record<Language, readonly [string, string, strin
   ko: ['모델과 엔진', '확인 중…', '상태를 확인할 수 없음'],
   pt: ['Modelos e motores', 'A verificar…', 'Estado indisponível'],
   hu: ['Modellek és motorok', 'Ellenőrzés…', 'Az állapot nem érhető el'],
+  de: ['Modelle und Engines', 'Wird geprüft …', 'Status nicht verfügbar'],
 };

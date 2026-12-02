@@ -25,6 +25,7 @@ function readLanguage(): Language {
   if (typeof navigator !== 'undefined' && navigator.language?.startsWith('ru')) return 'ru';
   if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
   if (typeof navigator !== 'undefined' && /^hu(?:-|$)/i.test(navigator.language)) return 'hu';
+  if (typeof navigator !== 'undefined' && /^de(?:-|$)/i.test(navigator.language)) return 'de';
   return 'en';
 }
 
@@ -59,6 +60,7 @@ export const I18nProvider: React.FC<{
 
   const t = (key: TranslationKey): string => {
     if (language === 'hu') return translations.hu[key];
+    if (language === 'de') return translations.de[key];
     return translations[language][key] || key;
   };
 

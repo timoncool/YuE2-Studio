@@ -20,6 +20,7 @@ const copy: Record<string, [string, string, string]> = {
   ko: ['데이터셋에 분리된 음성 녹음을 추가하세요.', 'RVC Burn에는 NVIDIA CUDA GPU가 필요합니다.', 'RVC Burn 구성 요소'],
   pt: ['Adicione uma gravação vocal isolada ao conjunto.', 'RVC Burn requer uma GPU NVIDIA com CUDA.', 'Componentes do RVC Burn'],
   hu: ['Adj hozzá egy elkülönített énekfelvételt a készlethez.', 'Az RVC Burn CUDA-képes NVIDIA GPU-t igényel.', 'RVC Burn-összetevők'],
+  de: ['Füg dem Datensatz eine isolierte Gesangsaufnahme hinzu.', 'RVC Burn braucht eine NVIDIA-CUDA-Karte.', 'RVC-Burn-Komponenten'],
 };
 export const rvcBurnText = (language: string) => copy[language] ?? copy.en;
 

@@ -13,4 +13,5 @@ export const rvcQuickStrings = {
     queued: 'Sorban áll', separating: 'Ének szétválasztása', converting: 'Énekhang cseréje',
     completed: 'Új felvétel mentve', cancelled: 'Megszakítva', failed: 'Nem sikerült lecserélni az énekhangot',
   },
+  de: { title: 'Gesang ersetzen', afterHint: 'Sobald der Song fertig ist, singt das Studio ihn zusätzlich mit der gewählten Stimme und speichert das Ergebnis als zweite Aufnahme. Das Original bleibt erhalten.', voice: 'Stimme', off: 'aus', noVoices: 'Noch keine Stimmen vorhanden. Füg unter „Stimmen“ eine hinzu.', quick: 'Gesang ersetzen: {voice}', after: 'Auch mit einer anderen Stimme singen', jobs: 'Gesangsumwandlungen', queued: 'In der Warteschlange', separating: 'Gesang wird getrennt', converting: 'Gesang wird umgewandelt', completed: 'Neue Aufnahme gespeichert', cancelled: 'Abgebrochen', failed: 'RVC konnte nicht fertig werden' },
 };

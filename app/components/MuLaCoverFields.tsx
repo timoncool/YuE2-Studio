@@ -14,6 +14,7 @@ const strings = {
   ko: { original: '원곡', choose: '라이브러리에서 선택', install: '리샘플러 설치', installing: '리샘플러 설치 중…', error: 'MuLaCover 리샘플러를 설치하지 못했습니다.', license: '가중치와 출력의 비상업적 사용 조건' },
   pt: { original: 'Canção original', choose: 'Escolha na biblioteca', install: 'Instalar reamostrador', installing: 'Instalando reamostrador…', error: 'Não foi possível instalar o reamostrador do MuLaCover.', license: 'Termos de uso não comercial dos pesos e das saídas' },
   hu: { original: 'Eredeti dal', choose: 'Válassz a könyvtárból', install: 'Újramintavételező telepítése', installing: 'Újramintavételező telepítése…', error: 'Nem sikerült telepíteni a MuLaCover újramintavételezőjét.', license: 'A súlyok és a kimenetek nem kereskedelmi felhasználási feltételei' },
+  de: { original: 'Originalsong', choose: 'Aus der Bibliothek wählen', install: 'Resampler installieren', installing: 'Resampler wird installiert …', error: 'Der MuLaCover-Resampler konnte nicht installiert werden.', license: 'Nicht-kommerzielle Bedingungen für Gewichte und Ergebnisse' },
 };
 
 type Props = {

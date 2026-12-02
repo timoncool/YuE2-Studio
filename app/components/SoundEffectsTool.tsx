@@ -23,6 +23,7 @@ const strings = {
   ko: { heading: '효과음', description: '소리 설명(영어 또는 중국어)', create: '효과음 생성', checking: 'MOSS-SoundEffect를 확인하는 중…', unavailable: 'MOSS-SoundEffect를 사용할 수 없습니다.', saved: '효과음은 라이브러리에 저장됩니다.' },
   pt: { heading: 'Efeitos sonoros', description: 'Descrição do som (inglês ou chinês)', create: 'Gerar efeito sonoro', checking: 'Verificando MOSS-SoundEffect…', unavailable: 'MOSS-SoundEffect está indisponível.', saved: 'Os efeitos são salvos na biblioteca.' },
   hu: { heading: 'Hangeffektek', description: 'A hang leírása (angolul vagy kínaiul)', create: 'Hangeffekt létrehozása', checking: 'MOSS-SoundEffect ellenőrzése…', unavailable: 'A MOSS-SoundEffect nem érhető el.', saved: 'Az effektek a könyvtárba kerülnek.' },
+  de: { heading: 'Soundeffekte', description: 'Klangbeschreibung (Englisch oder Chinesisch)', create: 'Soundeffekt erzeugen', checking: 'MOSS-SoundEffect wird geprüft …', unavailable: 'MOSS-SoundEffect ist nicht verfügbar.', saved: 'Soundeffekte werden in der Bibliothek gespeichert.' },
 };
 
 type Status = CatalogueModel & {

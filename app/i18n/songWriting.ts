@@ -8,6 +8,7 @@ export const songTokenStrings = {
   ko: { tokens: '토큰', tokenLoading: '모델 토크나이저를 읽는 중…' },
   pt: ptSongTokenStrings,
   hu: { tokens: 'token', tokenLoading: 'A modell tokenizálójának beolvasása…' },
+  de: { tokens: 'Tokens', tokenLoading: 'Der Tokenizer des Checkpoints wird gelesen …' },
 };
 const tokenProblemsEn = {
   songTokenizeFailed: 'Could not read the model tokenizer.',
@@ -53,6 +54,12 @@ export const songTokenProblemStrings: Record<Language, typeof tokenProblemsEn> =
     tokenizerUnsupported: 'A pontos tokenhatárok megjelenítéséhez frissítsd a zenei motort.',
     lyricsNormalized: 'A modell megváltoztatja a dalszöveg Unicode-normalizálását, ezért a pontos tokenhatárok nem jeleníthetők meg.',
   },
+  de: {
+    songTokenizeFailed: 'Der Tokenizer des Modells konnte nicht gelesen werden.',
+    engineOffline: 'Token-Grenzen sind verfügbar, wenn die Musik-Engine läuft. Du kannst den Songtext trotzdem bearbeiten.',
+    tokenizerUnsupported: 'Aktualisiere die Musik-Engine, um genaue Token-Grenzen zu sehen.',
+    lyricsNormalized: 'Das Modell ändert die Unicode-Normalisierung dieses Songtexts. Deshalb lassen sich keine genauen Token-Grenzen anzeigen.',
+  },
 };
 
 const sectionPresetsEn = {
@@ -92,6 +99,11 @@ export const songSectionPresetStrings: Record<Language, typeof sectionPresetsEn>
     section_chorus: 'Refrén', section_hook: 'Fülbemászó motívum', section_bridge: 'Átvezetés', section_refrain: 'Visszatérő sor',
     section_outro: 'Lezárás', section_instrumental: 'Hangszeres rész', section_interlude: 'Közjáték',
   },
+  de: {
+    section_intro: 'Intro', section_verse: 'Strophe', section_preChorus: 'Pre-Chorus',
+    section_chorus: 'Chorus', section_hook: 'Hook', section_bridge: 'Bridge', section_refrain: 'Refrain',
+    section_outro: 'Outro', section_instrumental: 'Instrumental', section_interlude: 'Zwischenspiel',
+  },
 };
 
 const en = { parts: 'Edit style parts', sections: 'Edit sections', add: 'Add', duplicate: 'Duplicate', remove: 'Delete', up: 'Move up', down: 'Move down', tag: 'Section tag', words: 'Words', language: 'Vocal language', auto: 'Automatic', lines: 'Sung lines', instructions: 'Additional instructions', descriptor: 'Style descriptor' };
@@ -103,6 +115,7 @@ export const songWritingStrings: Record<Language, typeof en> = {
   ko: { parts: '스타일 요소 편집', sections: '섹션 편집', add: '추가', duplicate: '복제', remove: '삭제', up: '위로', down: '아래로', tag: '섹션 이름', words: '가사', language: '보컬 언어', auto: '자동', lines: '가사 줄 수', instructions: '추가 지시', descriptor: '스타일 설명' },
   pt: ptSongWritingStrings,
   hu: { parts: 'Stíluselemek szerkesztése', sections: 'Szakaszok szerkesztése', add: 'Hozzáadás', duplicate: 'Másolat', remove: 'Törlés', up: 'Feljebb', down: 'Lejjebb', tag: 'Szakaszcímke', words: 'Szöveg', language: 'Ének nyelve', auto: 'Automatikus', lines: 'Énekelt sorok', instructions: 'További utasítások', descriptor: 'Stílusleírás' },
+  de: { parts: 'Stilteile bearbeiten', sections: 'Abschnitte bearbeiten', add: 'Hinzufügen', duplicate: 'Duplizieren', remove: 'Löschen', up: 'Nach oben', down: 'Nach unten', tag: 'Abschnitts-Tag', words: 'Wörter', language: 'Gesangssprache', auto: 'Automatisch', lines: 'Gesungene Zeilen', instructions: 'Zusätzliche Anweisungen', descriptor: 'Stilbeschreibung' },
 };
 export const songDetailStrings = {
   en: { tempo: 'Tempo', voice: 'Voices', preset: 'Section preset', cycle: 'Next section tag', lineEditor: 'Edit lines and letter case', addLine: 'Add line', duplicateStanza: 'Duplicate stanza', deleteStanza: 'Delete stanza', flipCase: 'Flip letter case', sound: 'Sound / genre', caseHint: 'Click a letter to change its case. The model receives the edited letters.' },
@@ -112,6 +125,7 @@ export const songDetailStrings = {
   ko: { tempo: '템포', voice: '목소리', preset: '섹션 유형', cycle: '다음 섹션 유형', lineEditor: '줄과 대소문자 편집', addLine: '줄 추가', duplicateStanza: '연 복제', deleteStanza: '연 삭제', flipCase: '대소문자 전환', sound: '사운드 / 장르', caseHint: '글자를 클릭해 대소문자를 바꿉니다. 수정된 글자가 모델에 전달됩니다.' },
   pt: ptSongDetailStrings,
   hu: { tempo: 'Tempó', voice: 'Énekhangok', preset: 'Szakasztípus', cycle: 'Következő szakaszcímke', lineEditor: 'Sorok, kis- és nagybetűk szerkesztése', addLine: 'Sor hozzáadása', duplicateStanza: 'Versszak másolása', deleteStanza: 'Versszak törlése', flipCase: 'Kis- és nagybetű váltása', sound: 'Hangzás / műfaj', caseHint: 'Kattints egy betűre a kis- és nagybetű váltásához. A modell a módosított betűket kapja.' },
+  de: { tempo: 'Tempo', voice: 'Stimmen', preset: 'Abschnittsvorlage', cycle: 'Nächstes Abschnitts-Tag', lineEditor: 'Zeilen und Groß-/Kleinschreibung bearbeiten', addLine: 'Zeile hinzufügen', duplicateStanza: 'Strophe duplizieren', deleteStanza: 'Strophe löschen', flipCase: 'Groß-/Kleinschreibung umkehren', sound: 'Klang / Genre', caseHint: 'Klick auf einen Buchstaben, um Groß-/Kleinschreibung zu ändern. Das Modell bekommt die bearbeiteten Buchstaben.' },
 };
 /** One line under each field of the style's parts: what it sets, what Automatic leaves to the model, what to type. */
 export const songPartHints = {
@@ -151,5 +165,11 @@ export const songPartHints = {
     tempoHint: 'Percenkénti ütésszám, amely bekerül a stílusleírásba. Automatikusan a modell a műfajhoz igazítja; adott tempóhoz állítsd be kézzel.',
     voiceHint: 'Ki énekel, angol kifejezésekkel: „sweet female vocal”, „raspy male voice”. Automatikusan a modell a műfajhoz igazítja a hangot.',
     soundHint: 'További stíluselem, például műfaj, hangulat vagy hangszer, a modell számára érthető angol kifejezésekkel („lo-fi”, „warm piano”).',
+  },
+  de: {
+    languageHint: 'Die Sprache, in der der Songtext gesungen wird. Automatisch: Das Modell erkennt sie am Songtext.',
+    tempoHint: 'Schläge pro Minute, in den Stil geschrieben. Automatisch: Das Modell wählt ein Tempo passend zum Genre; stell es ein, wenn der Song ein bestimmtes Tempo braucht.',
+    voiceHint: 'Wer singt, in englischen Wörtern: "sweet female vocal", "raspy male voice". Automatisch: Das Modell leitet die Stimme aus dem Genre ab.',
+    soundHint: 'Noch ein Teil des Stils: ein Genre, eine Stimmung oder ein Instrument, in englischen Wörtern, die das Modell kennt ("lo-fi", "warm piano").',
   },
 };

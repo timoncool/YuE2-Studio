@@ -74,6 +74,34 @@ export const musicSourceStrings = {
     needsDownload: 'le kell tölteni', experimental: 'kísérleti', engineShort: 'Motor', modelSettings: 'Modellbeállítások',
     createOptions: 'Létrehozási beállítások', groupCloud: 'A felhőben · OpenRouter', findModel: 'Modell keresése', noModels: 'Nincs ilyen nevű modell',
   },
+  de: {
+    updateModel: 'Aktualisieren', transferStages: { verifying: 'Wird geprüft …', downloading: 'Wird heruntergeladen …', activating: 'Wird aktiviert …' },
+    modelFamily: 'Modell', refreshPackages: 'Installierbare Modelle aktualisieren', installModel: 'Installieren', installing: 'Wird installiert …', engine: 'Musik-Engine', local: 'Lokales YuE2', model: 'OpenRouter-Musikmodell', choose: 'Modell wählen',
+    loading: 'OpenRouter-Modelle werden geladen …', empty: 'Keine OpenRouter-Musikmodelle verfügbar.',
+    catalogError: 'OpenRouter-Musikmodelle konnten nicht geladen werden.', refresh: 'Modelle aktualisieren',
+    keyMissing: 'Trag einen OpenRouter-API-Schlüssel ein, um Musik zu generieren.', openCloudSettings: 'Cloud-Einstellungen öffnen',
+    openResources: 'Lokale Modelle installieren',
+    groupLocal: 'Auf diesem Computer', otherModels: 'Andere Modelle',
+    hintYue: 'Ein Song mit Gesang und passender Partitur',
+    hintAce: 'Schnell von der Idee zum Song, auch für Cover und Bearbeitungen',
+    hintMiniMax: 'Lange Tracks aus einer detaillierten Beschreibung',
+    hintCloud: 'Cloud-Modelle mit deinem Schlüssel, ohne Grafikkarte',
+    hintModels: {
+      heartmula: 'Ein Song mit Gesang aus Songtext und Tags',
+      mulacover: 'Eine neue Version eines Tracks aus der Bibliothek',
+      'stable-audio-3-medium': 'Instrumentalmusik und Loops aus einer Beschreibung, größeres Modell',
+      stable_audio: 'Instrumentalmusik und Loops aus einer Beschreibung',
+      minimax_h3: 'Instrumentalmusik aus einer Beschreibung',
+      midashenglm_gen: 'Eine Klangszene mit optionaler Sprache',
+      magenta_realtime_2: 'Instrumentalmusik in einem beschriebenen Stil oder im Stil eines Tracks',
+      vevo2: 'Singt deinen Text mit einer Stimme aus der Bibliothek',
+      soulx_singer: 'Gesang aus aufeinander abgestimmten Noten und Phonemen',
+      soulx_singer_svc: 'Überträgt eine Gesangsspur auf eine andere Stimme',
+    },
+    needsDownload: 'Download erforderlich', experimental: 'experimentell', engineShort: 'Engine',
+    modelSettings: 'Modelleinstellungen', createOptions: 'Erstellungsoptionen',
+    groupCloud: 'In der Cloud · OpenRouter', findModel: 'Modell suchen', noModels: 'Kein Modell mit diesem Namen',
+  },
 };
 
 export const miDashengDurationStrings = {
@@ -84,6 +112,7 @@ export const miDashengDurationStrings = {
   ko: { limit: '생성 시간 한도(초)', hint: '한도는 오디오 블록 단위로 조정되며 생성이 더 일찍 끝날 수 있습니다.', requested: '요청한 시간 한도', effective: '오디오 길이', default: '모델 기본값' },
   pt: { limit: 'Limite de duração (segundos)', hint: 'O modelo arredonda o limite em blocos de áudio e pode terminar antes.', requested: 'Limite de duração solicitado', effective: 'Duração do áudio', default: 'Padrão do modelo' },
   hu: { limit: 'Időtartamkorlát (mp)', hint: 'A modell hangblokkokra kerekíti a korlátot, és hamarabb is végezhet.', requested: 'Kért időtartamkorlát', effective: 'A hang időtartama', default: 'Modell alapértéke' },
+  de: { limit: 'Längengrenze (Sekunden)', hint: 'Das Modell rundet die Grenze auf Audioblöcke und kann früher fertig sein.', requested: 'Angefragte Längengrenze', effective: 'Audiodauer', default: 'Modellstandard' },
 };
 
 export const nativeMusicSourceStrings = {
@@ -156,5 +185,15 @@ export const nativeMusicSourceStrings = {
     h3PromptRequired: 'A MiniMax-H3-hoz írj hangszeres zenei leírást.',
     settings: 'Létrehozási beállítások', default: 'Automatikus', duration: 'Időtartam (mp)', steps: 'Lépések',
     seed: 'Magérték', lmSeed: 'Nyelvi modell magértéke', scoreKept: 'Az ABC-kotta a vázlatban marad. Ez a modell nem használja.',
+  },
+  de: {
+    model: 'Lokales Modell', loading: 'Verfügbarkeit des Modells wird geprüft …', error: 'Die Verfügbarkeit des Modells konnte nicht geprüft werden.',
+    engineMissing: 'Diese Engine ist nicht installiert.', empty: 'Keine Profile verfügbar.', unavailable: 'Nicht verfügbar',
+    chooseLegacyProfile: 'Wähle ein Profil, um eine neue Aufnahme zu erstellen. Dieser Song hat diese Modelldateien verwendet.',
+    styleAndLyricsRequired: 'Gib für MiniMax Music3 sowohl Stil als auch Songtext ein.',
+    experimental: 'Experimentell', manualWeights: 'Fehlende Gewichte von Hand herunterladen', modelDirectory: 'Leg die Dateien im Datenordner des Studios ab unter', modelLicense: 'Modelllizenz',
+    h3PromptRequired: 'Gib für MiniMax-H3 einen Prompt für Instrumentalmusik ein.',
+    settings: 'Generierungseinstellungen', default: 'Automatisch', duration: 'Dauer (Sekunden)', steps: 'Schritte',
+    seed: 'Seed', lmSeed: 'Seed des Sprachmodells', scoreKept: 'Der Entwurf behält deine ABC-Partitur. Dieses Modell verwendet sie nicht.',
   },
 };

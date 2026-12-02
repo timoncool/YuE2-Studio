@@ -100,6 +100,18 @@ const labels: Record<Language, Record<AssetTitle, string>> = {
     tempo: 'Beat This! (tempó)',
     separator: 'HT-Demucs – hatsávos szétválasztás',
   },
+  de: {
+    trainer: 'Trainer',
+    captioner: 'Musikbeschreiber',
+    base: 'YuE2-Basis fürs Training (INT8 ConvRot)',
+    vae: 'YuE2-VAE mit Encoder',
+    tokenizer: 'Semantischer Tokenizer',
+    score: 'SheetSage2-Partiturtranskription',
+    aligner: 'MMS-Forced-Aligner (Songtext-Timing)',
+    moss: 'MOSS-Music-Audio-Encoder (F16)',
+    tempo: 'Beat This! (Tempo)',
+    separator: 'HT-Demucs, 6 Stems',
+  },
 };
 
 /** The name a person reads for a training component; the service's label for one the window does not know. */

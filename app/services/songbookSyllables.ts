@@ -1,10 +1,11 @@
 import { hyphenateSync as english } from 'hyphen/en';
+import { hyphenateSync as german } from 'hyphen/de';
 import { hyphenateSync as hungarian } from 'hyphen/hu';
 import { hyphenateSync as portuguese } from 'hyphen/pt';
 import { hyphenateSync as russian } from 'hyphen/ru';
 import type { Language } from '../i18n/translations';
 
-const dictionaries = { en: english, hu: hungarian, pt: portuguese, ru: russian };
+const dictionaries = { en: english, de: german, hu: hungarian, pt: portuguese, ru: russian };
 const kanaContinuation = /^[ぁぃぅぇぉゃゅょゎァィゥェォャュョヮー]$/u;
 
 function splitWord(word: string, language: Language): string[] | null {
@@ -25,7 +26,7 @@ function splitWord(word: string, language: Language): string[] | null {
   }
   // Kanji readings and their number of sung morae depend on the word.
   if (/\p{Script=Han}/u.test(word)) return null;
-  const latinLanguage = language === 'pt' || language === 'hu' ? language : 'en';
+  const latinLanguage = language === 'pt' || language === 'hu' || language === 'de' ? language : 'en';
   const dictionary = /\p{Script=Cyrillic}/u.test(word) ? dictionaries.ru : dictionaries[latinLanguage];
   return dictionary(word).split('\u00ad');
 }
