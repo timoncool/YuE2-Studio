@@ -1045,6 +1045,81 @@ describe('automatic Create submissions', () => {
   });
 });
 
+describe('ACE source analysis', () => {
+  const render = (musicEngine: PanelProps['musicEngine']) => act(() => root.render(panel({ musicEngine })));
+  const setup = async () => {
+    librarySongs = [
+      { id: 'first', title: 'First recording', audioUrl: '/first.wav' } as Song,
+      { id: 'second', title: 'Second recording', audioUrl: '/second.wav' } as Song,
+    ];
+    const analyses: { request: unknown; signal: AbortSignal | null | undefined; finish: (response: Response) => void }[] = [];
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === '/v1/ace/understand') return new Promise<Response>(finish => {
+        analyses.push({ request: JSON.parse(String(init?.body)), signal: init?.signal, finish });
+      });
+      if (url === '/v1/music/native/acestep-cpp/profiles') return Response.json({
+        engine: 'acestep-cpp', engine_installed: true,
+        profiles: [
+          { id: 'original', label: 'Original', ready: true, missing: [], recommended: true },
+          { id: 'alternate', label: 'Alternate', ready: true, missing: [] },
+        ],
+      });
+      return Response.json({});
+    });
+    render('acestep-cpp');
+    await flush();
+    pickSong('aceSource', 'First recording');
+    return analyses;
+  };
+
+  it('ignores the old description without clearing the busy state of the new source analysis', async () => {
+    const analyses = await setup();
+    const style = field('textarea[aria-label="styleCardTitle"]')!;
+    const lyrics = field('textarea[aria-label="lyrics"]')!;
+    type(style, 'Draft style');
+    type(lyrics, 'Draft lyrics');
+    click(buttonNamed('aceDescribeSource')!);
+    expect(analyses[0].request).toEqual({ song_id: 'first', profile: 'original' });
+
+    pickSong('aceSource', 'Second recording');
+    expect(analyses[0].signal?.aborted).toBe(true);
+    expect(buttonNamed('aceDescribeSource')?.disabled).toBe(false);
+    click(buttonNamed('aceDescribeSource')!);
+    expect(analyses[1].request).toEqual({ song_id: 'second', profile: 'original' });
+
+    await act(async () => analyses[0].finish(Response.json({ request: { caption: 'Old style', lyrics: 'Old lyrics' } })));
+    expect(style.value).toBe('Draft style');
+    expect(lyrics.value).toBe('Draft lyrics');
+    expect(buttonNamed('aceDescribeSource')?.disabled).toBe(true);
+
+    await act(async () => analyses[1].finish(Response.json({ request: { caption: 'New style', lyrics: 'New lyrics' } })));
+    expect(style.value).toBe('New style');
+    expect(lyrics.value).toBe('New lyrics');
+    expect(buttonNamed('aceDescribeSource')?.disabled).toBe(false);
+  });
+
+  it.each(['profile', 'engine'])('ignores late audio codes after changing the %s', async selection => {
+    const analyses = await setup();
+    click(buttonNamed('aceSourceCodes')!);
+
+    if (selection === 'profile') chooseSet('alternate');
+    else {
+      render('local');
+      render('acestep-cpp');
+      await flush();
+    }
+    expect(analyses[0].signal?.aborted).toBe(true);
+    click(buttonNamed('aceSourceCodes')!);
+    expect(analyses[1].request).toEqual({ song_id: 'first', profile: selection === 'profile' ? 'alternate' : 'original' });
+
+    await act(async () => analyses[1].finish(Response.json({ request: { audio_codes: '3,4' } })));
+    await act(async () => analyses[0].finish(Response.json({ request: { audio_codes: '1,2' } })));
+    click(buttonNamed('advanced')!);
+    const codes = [...host.querySelectorAll('label')].find(label => label.firstElementChild?.textContent === 'aceCodes');
+    expect(codes?.querySelector('textarea')?.value).toBe('3,4');
+  });
+});
+
 it('reads a captured window WAV through the existing cover transcription and score form', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: true } })));
   act(() => root.render(panel({})));

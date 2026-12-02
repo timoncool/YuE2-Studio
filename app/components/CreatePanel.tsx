@@ -1075,17 +1075,36 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setStyle(aceUndo.style); setLyrics(aceUndo.lyrics); setAceStudio(aceUndo.draft); native.set('duration_seconds', aceUndo.duration); setAceUndo(null);
   };
   const [aceListening, setAceListening] = useState<'describe' | 'codes' | null>(null);
+  const activeAceAnalysis = useRef<AbortController | null>(null);
+  useLayoutEffect(() => {
+    const cancel = () => {
+      const active = activeAceAnalysis.current;
+      if (!active) return;
+      activeAceAnalysis.current = null;
+      active.abort();
+      setAceListening(null);
+    };
+    window.addEventListener('yue:cancel-all', cancel);
+    return () => {
+      window.removeEventListener('yue:cancel-all', cancel);
+      cancel();
+    };
+  }, [musicEngine, native.profile?.id, aceTask.task, aceTask.source]);
   // the engine listens to the source song: its caption, lyrics and metadata, or the audio codes a render can follow
   const listenAce = async (what: 'describe' | 'codes') => {
-    if (!native.profile || !aceTask.source || aceListening) return;
+    if (!native.profile || !aceTask.source || activeAceAnalysis.current) return;
+    const active = new AbortController();
+    activeAceAnalysis.current = active;
     setAceListening(what);
     setError(null);
     try {
       const response = await fetch(apiUrl('/v1/ace/understand'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ song_id: aceTask.source, profile: native.profile.id }),
+        signal: active.signal,
       });
-      const body = await response.json().catch(() => null) as { request?: Record<string, unknown>; error?: string } | null;
-      if (!response.ok || !body?.request) throw new Error(body?.error || String(response.status));
+      const body = await responseJson<{ request?: Record<string, unknown> }>(response);
+      if (activeAceAnalysis.current !== active) return;
+      if (!body?.request) throw new Error('ACE-Step analysis returned no request');
       const heard = body.request;
       if (what === 'codes') {
         if (typeof heard.audio_codes === 'string') setAceStudio(current => ({ ...current, audio_codes: heard.audio_codes as string }));
@@ -1097,9 +1116,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (typeof heard.duration === 'number' && heard.duration > 0) native.set('duration_seconds', String(Math.round(heard.duration)));
       setAceStudio(current => ({ ...current, ...restoreAceStudio({ bpm: typeof heard.bpm === 'number' && heard.bpm > 0 ? heard.bpm : undefined, keyscale: heard.keyscale, timesignature: heard.timesignature, vocal_language: heard.vocal_language }) }));
     } catch (reason) {
-      setError(failText.listenAce, reason);
+      if (activeAceAnalysis.current === active) setError(failText.listenAce, reason);
     } finally {
-      setAceListening(null);
+      if (activeAceAnalysis.current === active) {
+        activeAceAnalysis.current = null;
+        setAceListening(null);
+      }
     }
   };
   const [engineAction, setEngineAction] = useState(false);
