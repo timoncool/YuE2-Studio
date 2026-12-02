@@ -78,7 +78,8 @@ $cpuPatchHash = (Get-FileHash -LiteralPath $cpuPatch -Algorithm SHA256).Hash.ToL
 # 91e92a8a alike), and the trainer computes on CUDA. Machine code for every
 # card, no PTX; no NCCL. tinyBLAS and CUDA graphs are on, as llama.cpp ships
 # them: standalone ggml leaves both off.
-$common = '-DGGML_VULKAN=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF -DGGML_CCACHE=OFF -DGGML_LLAMAFILE=ON -DGGML_CUDA_GRAPHS=ON'
+$ccache = if (Get-Command ccache -ErrorAction SilentlyContinue) { '-DGGML_CCACHE=ON' } else { '-DGGML_CCACHE=OFF' }
+$common = "-DGGML_VULKAN=OFF -DGGML_BACKEND_DL=ON -DGGML_CPU_ALL_VARIANTS=ON -DGGML_NATIVE=OFF $ccache -DGGML_LLAMAFILE=ON -DGGML_CUDA_GRAPHS=ON"
 switch ($Build) {
     'cuda13' {
         # BF16 training needs Ampere or newer; transcription runs on Turing too.
