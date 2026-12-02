@@ -138,7 +138,7 @@ use anyhow::Context;
 use futures_util::StreamExt;
 
 use axum::{
-    extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State},
+    extract::{ConnectInfo, DefaultBodyLimit, FromRef, Multipart, Path, Query, Request, State},
     body::Body,
     http::{header, HeaderValue, StatusCode},
     response::{
@@ -2773,6 +2773,8 @@ struct SeparationRun {
     /// When the run began, in milliseconds since the Unix epoch.
     started_ms: u64,
     done: bool,
+    #[serde(skip)]
+    publishing: bool,
     error: Option<String>,
     /// Why the run failed or stopped: cancelled, separation_failed, stems_not_in_library.
     code: Option<&'static str>,
@@ -2785,7 +2787,7 @@ struct SeparationRun {
 
 impl SeparationRun {
     fn queued(song_id: &str) -> Self {
-        Self { song_id: song_id.into(), stage: "queued", progress: 0.0, started_ms: unix_millis(), done: false, error: None, code: None, stems: vec![], used_gpu: None, library_songs: vec![] }
+        Self { song_id: song_id.into(), stage: "queued", progress: 0.0, started_ms: unix_millis(), done: false, publishing: false, error: None, code: None, stems: vec![], used_gpu: None, library_songs: vec![] }
     }
 
     /// Records how the separator ended. `library` is what bringing the stems into the library answered.
@@ -2825,9 +2827,8 @@ impl SeparationRun {
         }
     }
 
-    /// Whether a run for this song is in progress and can be stopped.
-    fn stoppable(run: &Option<SeparationRun>, song_id: &str) -> bool {
-        run.as_ref().is_some_and(|run| !run.done && run.song_id == song_id)
+    fn active_for(&self, song_id: &str) -> bool {
+        !self.done && self.song_id == song_id
     }
 }
 
@@ -5384,13 +5385,14 @@ fn write_stem_wav(state: &AppState, path: PathBuf, samples: &[f32]) -> anyhow::R
 #[allow(clippy::too_many_arguments)]
 fn separate_song_audio(
     state: &AppState, song_id: &str, audio_path: &std::path::Path, engine: separation::Engine,
-    runtime: lyrics_sync::OnnxFlavour, roformer_gpu: bool, wanted: &[String], cancelled: &(impl Fn() -> bool + Sync),
+    runtime: lyrics_sync::OnnxFlavour, roformer_gpu: bool, wanted: &[String], control: &impl StemSeparationControl,
 ) -> anyhow::Result<(Vec<String>, bool)> {
+    let cancelled = || control.stop_requested();
     anyhow::ensure!(!cancelled(), "Separation cancelled.");
     let audio = audio_pcm::decode_stereo_44k(audio_path)?;
     if engine == separation::Engine::Roformer {
         let (vocals, instrumental) = state.separator.separate_roformer(&audio, roformer_gpu)?;
-        anyhow::ensure!(!cancelled(), "Separation cancelled.");
+        control.begin_publication()?;
         let mut written = Vec::new();
         for (name, samples) in [("vocals", vocals), ("instrumental", instrumental)] {
             if wanted.iter().any(|stem| stem == name) {
@@ -5400,8 +5402,8 @@ fn separate_song_audio(
         }
         return Ok((written, roformer_gpu));
     }
-    let separated = separation::separate_htdemucs(&state.acpp, &state.separator.model_path(), &audio, separation_build(runtime)?, cancelled)?;
-    anyhow::ensure!(!cancelled(), "Separation cancelled.");
+    let separated = separation::separate_htdemucs(&state.acpp, &state.separator.model_path(), &audio, separation_build(runtime)?, &cancelled)?;
+    control.begin_publication()?;
     let mut written = Vec::new();
     let ran_on_gpu = separated.used_gpu;
     for stem in separated.stems {
@@ -5491,11 +5493,12 @@ async fn start_separation(
 
     let wanted = config.stems.clone();
     let background = state.clone();
+    let control = SeparationControl::from_ref(&state);
     let song_id = id.clone();
     tokio::spawn(async move {
         let _guard = separation_guard;
         let preparation = if let Some(completion) = completion {
-            let (stop, signal) = &*background.separation_stop;
+            let (stop, signal) = &*control.stop;
             cancellable_tool_install(stop, signal, wait_for_tool_install(completion)).await.and_then(|()| {
                 anyhow::ensure!(installed(&background), "{not_installed}");
                 Ok(())
@@ -5507,12 +5510,12 @@ async fn start_separation(
             Err(error) => (Err(error), None),
             Ok(()) => {
                 let worker = background.clone();
+                let worker_control = control.clone();
                 match tokio::task::spawn_blocking(move || {
-                    let stop = || worker.separation_stop.0.load(Ordering::Relaxed);
-                    if let Some(run) = worker.separation_run.blocking_write().as_mut() {
+                    if let Some(run) = worker_control.run.blocking_write().as_mut() {
                         run.stage = "separating";
                     }
-                    let outcome = separate_song_audio(&worker, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &stop);
+                    let outcome = separate_song_audio(&worker, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &worker_control);
                     let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
                     let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&worker.library, &song_id, stems, model));
                     (outcome, library)
@@ -5522,12 +5525,13 @@ async fn start_separation(
                 }
             }
         };
-        let stopped = background.separation_stop.0.load(Ordering::Relaxed);
+        let mut active = control.run.write().await;
+        let stopped = control.stop_requested();
         match &outcome {
             Ok(_) => work_ended(&background, "stems", Ok(()), false),
             Err(error) => work_ended(&background, "stems", Err(&format!("{error:#}")), stopped),
         }
-        if let Some(run) = background.separation_run.write().await.as_mut() {
+        if let Some(run) = active.as_mut() {
             run.finish(outcome, library, stopped);
         }
     });
@@ -5535,25 +5539,57 @@ async fn start_separation(
     Ok(Json(serde_json::json!({ "started": true, "song_id": id })))
 }
 
-/// Stops the separation of this song at work.
+/// Stops the separation of this song before publication.
 async fn cancel_separation(State(control): State<SeparationControl>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let run = control.run.read().await;
-    if !SeparationRun::stoppable(&run, &id) {
+    let active = control.run.read().await;
+    let Some(run) = active.as_ref().filter(|run| run.active_for(&id)) else {
         return Err(typed_coded_error(StatusCode::CONFLICT, "no_separation_running", "this song is not being separated"));
+    };
+    if run.publishing {
+        return Err(typed_coded_error(StatusCode::CONFLICT, "separation_cancel_too_late", "stem publication has already started"));
     }
     control.stop.0.store(true, Ordering::Relaxed);
     control.stop.1.notify_waiters();
     Ok(Json(serde_json::json!({ "cancelled": true, "song_id": id })))
 }
 
-/// The two things a stop of the separation reads and sets.
 #[derive(Clone)]
 struct SeparationControl {
     run: Arc<RwLock<Option<SeparationRun>>>,
     stop: Arc<(AtomicBool, Notify)>,
 }
 
-impl axum::extract::FromRef<AppState> for SeparationControl {
+trait StemSeparationControl: Sync {
+    fn stop_requested(&self) -> bool;
+    fn begin_publication(&self) -> anyhow::Result<()>;
+}
+
+impl<F: Fn() -> bool + Sync> StemSeparationControl for F {
+    fn stop_requested(&self) -> bool {
+        self()
+    }
+
+    fn begin_publication(&self) -> anyhow::Result<()> {
+        anyhow::ensure!(!self.stop_requested(), "Separation cancelled.");
+        Ok(())
+    }
+}
+
+impl StemSeparationControl for SeparationControl {
+    fn stop_requested(&self) -> bool {
+        self.stop.0.load(Ordering::Relaxed)
+    }
+
+    fn begin_publication(&self) -> anyhow::Result<()> {
+        // The run lock makes accepting cancellation and starting publication mutually exclusive.
+        let mut active = self.run.blocking_write();
+        anyhow::ensure!(!self.stop_requested(), "Separation cancelled.");
+        active.as_mut().context("No active separation to publish")?.publishing = true;
+        Ok(())
+    }
+}
+
+impl FromRef<AppState> for SeparationControl {
     fn from_ref(state: &AppState) -> Self {
         Self { run: state.separation_run.clone(), stop: state.separation_stop.clone() }
     }
@@ -17152,13 +17188,12 @@ mod tests {
     }
 
     #[test]
-    fn stems_only_a_run_of_that_song_in_progress_can_be_stopped() {
-        assert!(!SeparationRun::stoppable(&None, "s1"));
-        let mut run = Some(SeparationRun::queued("s1"));
-        assert!(SeparationRun::stoppable(&run, "s1"));
-        assert!(!SeparationRun::stoppable(&run, "s2"));
-        run.as_mut().unwrap().finish(Err(anyhow::anyhow!("stopped")), None, true);
-        assert!(!SeparationRun::stoppable(&run, "s1"));
+    fn stems_only_an_unfinished_run_of_that_song_is_active() {
+        let mut run = SeparationRun::queued("s1");
+        assert!(run.active_for("s1"));
+        assert!(!run.active_for("s2"));
+        run.finish(Err(anyhow::anyhow!("stopped")), None, true);
+        assert!(!run.active_for("s1"));
     }
 
     #[tokio::test]
@@ -17186,6 +17221,38 @@ mod tests {
         let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
         assert_eq!(status, StatusCode::CONFLICT, "a run that has ended cannot be stopped");
         assert_eq!(error["code"], "no_separation_running");
+    }
+
+    #[tokio::test]
+    async fn stems_cancellation_and_publication_are_mutually_exclusive() {
+        let control = SeparationControl {
+            run: Arc::new(RwLock::new(Some(SeparationRun::queued("s1")))),
+            stop: Arc::new((AtomicBool::new(false), Notify::new())),
+        };
+        let app = Router::new().route("/v1/library/songs/{id}/stems", axum::routing::delete(cancel_separation)).with_state(control.clone());
+        let path = "/v1/library/songs/s1/stems";
+
+        let (status, body) = library_json_request(&app, Method::DELETE, path, "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(body["cancelled"], true);
+        let worker = control.clone();
+        let error = tokio::task::spawn_blocking(move || worker.begin_publication()).await.unwrap().unwrap_err();
+        assert_eq!(error.to_string(), "Separation cancelled.");
+        assert!(!control.run.read().await.as_ref().unwrap().publishing);
+
+        {
+            let mut active = control.run.write().await;
+            control.stop.0.store(false, Ordering::Relaxed);
+            *active = Some(SeparationRun::queued("s1"));
+        }
+        let worker = control.clone();
+        tokio::task::spawn_blocking(move || worker.begin_publication()).await.unwrap().unwrap();
+        let (status, error) = library_json_request(&app, Method::DELETE, path, "").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["code"], "separation_cancel_too_late");
+        assert_eq!(error["error"], "stem publication has already started");
+        assert!(error.get("cancelled").is_none());
+        assert!(!control.stop_requested());
     }
 
     #[tokio::test]
