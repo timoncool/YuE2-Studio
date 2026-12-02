@@ -21,6 +21,8 @@ import { HubSettings } from './HubSettings';
 import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/issueReport';
 import { ProblemReportDialog } from './ProblemReportDialog';
 import { ABOUT_HEADING, ABOUT_LINK, AuthorLinks } from './AuthorLinks';
+import { FIELD_HINT_TEXT } from './kit/FieldLabel';
+import { LINK_CHOICE_TITLE } from './kit/LinkChoice';
 import { SupportAuthor } from './SupportAuthor';
 import { useSetupStatus } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
@@ -269,7 +271,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             {section === 'about' && (
               <div className="space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
                 <div className="max-w-xl space-y-0.5">
-                  <p className="text-zinc-900 dark:text-white">YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
+                  <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
                   <p className="text-xs">{t('localAIMusicGenerator')}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button type="button" onClick={() => setReporting(true)} className={ABOUT_LINK}><Bug size={14} aria-hidden="true" />{t('problemTitle')}</button>
@@ -281,9 +283,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                 <section aria-labelledby="about-author" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700/50">
                   <div className="flex items-baseline gap-2 whitespace-nowrap">
                     <h4 id="about-author" className={ABOUT_HEADING}>{t('aboutAuthor')}</h4>
-                    <p className="font-medium text-zinc-900 dark:text-white">Nerual Dreming</p>
+                    <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>Nerual Dreming</p>
                   </div>
-                  <p className="max-w-xl text-xs leading-5">{t('aboutAuthorLede')}</p>
+                  <p className={"max-w-xl " + FIELD_HINT_TEXT}>{t('aboutAuthorLede')}</p>
                   <AuthorLinks />
                 </section>
 
