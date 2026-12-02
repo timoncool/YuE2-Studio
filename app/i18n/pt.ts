@@ -1844,7 +1844,7 @@ export const pt = {
     interfaceSectionHint: 'Língua e aspeto',
     aboutSectionHint: 'Versão, autoria e créditos',
     supportTheAuthor: 'Apoiar o autor',
-    supportLine: 'Sempre adorei música, mas o único instrumento que aprendi a tocar foi o berimbau de boca. Gostava que qualquer pessoa pudesse criar a sua própria canção em casa, sem pagar uma subscrição. É por isso que disponibilizo o Studio gratuitamente.\n\nSe o Studio lhe foi útil, agradeço o seu apoio. Os donativos ajudam-me a pagar as ferramentas com que preparo as próximas versões. Um abraço a todos!',
+    supportLine: 'Não tenho outro emprego: todo o meu tempo vai para isso. Então cada dólar ajuda de verdade. Se puder, dê uma força.',
     supportAnyCountry: 'Todo o mundo, incluindo a China',
     supportAnyCountryDetail: 'Uma vez ou mensalmente',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

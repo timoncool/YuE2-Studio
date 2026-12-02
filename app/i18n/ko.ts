@@ -1948,7 +1948,7 @@ export const ko = {
     aboutSectionHint: '버전, 제작자, 후원 방법',
     vramError: 'VRAM 을 읽을 수 없습니다',
     supportTheAuthor: '제작자 후원',
-    supportLine: '평생 음악을 좋아했지만 연주할 줄 아는 악기는 구금(주하프) 하나뿐이에요. 누구나 구독료 없이 집에서 자기 노래를 만들 수 있으면 좋겠어요. 그래서 이 스튜디오를 무료로 공개해요.\n\n스튜디오가 도움이 됐다면 저를 응원해 주세요. 보내 주신 후원금으로 다음 버전을 만드는 데 쓰는 도구 비용을 내요. 모두에게 따뜻한 포옹을 보내요!',
+    supportLine: '저는 다른 직업이 없고, 모든 시간을 여기에 쏟고 있습니다. 그래서 1달러 하나하나가 정말 큰 도움이 됩니다. 여유가 되신다면 조금이라도 보태 주세요.',
     supportAnyCountry: '전 세계(중국 포함)',
     supportAnyCountryDetail: '일회성 또는 매월',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

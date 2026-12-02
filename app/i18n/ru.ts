@@ -1951,7 +1951,7 @@ export const ru = {
     interfaceSectionHint: 'Язык и оформление',
     aboutSectionHint: 'Версия, автор и как поддержать',
     supportTheAuthor: 'Поддержать автора',
-    supportLine: 'Музыку я люблю всю жизнь, а из инструментов освоил только варган. Мне хочется, чтобы любой мог сделать свою песню дома, без подписки. Поэтому студию я выкладываю бесплатно.\n\nЕсли она вам пригодилась, поддержите меня. На ваши донаты я оплачиваю инструменты для следующих версий. Всех обнял!',
+    supportLine: 'Другой работы у меня нет: всё время уходит на это. Так что каждый доллар правда помогает. Если есть возможность — поддержите.',
     supportAnyCountry: 'Весь мир, включая Китай',
     supportAnyCountryDetail: 'Разово или ежемесячно',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · «Мир» · СБП',

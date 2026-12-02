@@ -1941,7 +1941,7 @@ export const en = {
     interfaceSectionHint: 'Language and appearance',
     aboutSectionHint: 'Version, author, and how to help',
     supportTheAuthor: 'Support the author',
-    supportLine: 'I’ve loved music all my life, though the only instrument I’ve learned to play is the jaw harp. I want anyone to be able to make a song of their own at home, without a subscription. That’s why I share the studio for free.\n\nIf the studio’s been useful to you, I’d love your support. Your donations pay for the tools I use to build the next versions. Hugs to you all!',
+    supportLine: 'I have no other job: all my time goes into this. So every dollar really helps. If you can, please chip in.',
     supportAnyCountry: 'Worldwide, including China',
     supportAnyCountryDetail: 'One-time or monthly',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

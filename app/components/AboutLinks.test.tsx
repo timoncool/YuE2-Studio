@@ -58,17 +58,9 @@ describe('About: the author and support', () => {
     }
   });
 
-  it('says "free" once on the whole page in every language and names no page in the text', () => {
+  it('keeps the author introduction and the link label', () => {
     expect(ru.aboutAuthorLede).toBe('Я делаю приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт.');
-    expect(ru.supportLine).toBe('Музыку я люблю всю жизнь, а из инструментов освоил только варган. Мне хочется, чтобы любой мог сделать свою песню дома, без подписки. Поэтому студию я выкладываю бесплатно.\n\nЕсли она вам пригодилась, поддержите меня. На ваши донаты я оплачиваю инструменты для следующих версий. Всех обнял!');
     expect(ru.supportPageButton).toBe('Все способы поддержки с инструкциями');
-    const free = [[en, /\bfree\b/gi], [ru, /бесплатн/gi], [zh, /免费/g], [ja, /無料/g], [ko, /무료/g], [pt, /gratuit/gi]] as const;
-    for (const [strings, word] of free) {
-      const page = [strings.localAIMusicGenerator, strings.problemTitle, strings.aboutAuthor, strings.aboutAuthorLede, strings.supportTheAuthor,
-        strings.supportLine, ...SUPPORT_KEYS.map(key => strings[key])].join('\n');
-      expect(page.match(word)?.length).toBe(1);
-      expect(strings.supportLine).not.toMatch(/Apple Pay|[«“「]/);
-    }
   });
 
   it('omits payment service names from the support copy in all six dictionaries', () => {
@@ -93,12 +85,19 @@ describe('About: the author and support', () => {
     }
   });
 
-  it.each([en, ru, zh, ja, ko, pt])('renders both full method lists inside their payment links', async strings => {
+  // cost_life from studio-hub/site/donate/body.html.
+  it.each([
+    [en, 'I have no other job: all my time goes into this. So every dollar really helps. If you can, please chip in.'],
+    [ru, 'Другой работы у меня нет: всё время уходит на это. Так что каждый доллар правда помогает. Если есть возможность — поддержите.'],
+    [zh, '我没有别的工作，所有时间都投入在这里。所以每一美元都真的有帮助。如果你方便的话，请支持一下。'],
+    [ja, 'ほかに仕事はしておらず、すべての時間をこの活動に注いでいます。だからこそ、1 ドルでも本当に助かります。もし余裕があれば、ご支援をお願いします。'],
+    [ko, '저는 다른 직업이 없고, 모든 시간을 여기에 쏟고 있습니다. 그래서 1달러 하나하나가 정말 큰 도움이 됩니다. 여유가 되신다면 조금이라도 보태 주세요.'],
+    [pt, 'Não tenho outro emprego: todo o meu tempo vai para isso. Então cada dólar ajuda de verdade. Se puder, dê uma força.'],
+  ] as const)('renders the donation-page paragraph and both payment method lists', async (strings, expected) => {
     windowLanguage.strings = strings;
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);
     const paragraphs = [...host.querySelectorAll('p')].map(p => p.textContent);
-    expect(paragraphs).toHaveLength(2);
-    expect(paragraphs.join('\n\n')).toBe(strings.supportLine);
+    expect(paragraphs).toEqual([expected]);
     const choices = host.querySelectorAll('.grid > a');
     expect(choices[0].textContent).toContain(strings.supportAnyCountryMethods);
     expect(choices[0].textContent).toContain('RUB · USD · EUR');

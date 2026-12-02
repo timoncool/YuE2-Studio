@@ -1948,7 +1948,7 @@ export const ja = {
     aboutSectionHint: 'バージョン、作者、支援方法',
     vramError: 'VRAM を読み取れません',
     supportTheAuthor: '作者を支援する',
-    supportLine: 'ずっと音楽が大好きです。でも、弾けるようになった楽器は口琴だけです。誰もがサブスクに入らず、自宅で自分の曲を作れたらいいなと思っています。だから、このスタジオを無料で公開しています。\n\nもし役に立ったら、応援してもらえるとうれしいです。いただいたご支援は、次のバージョンを作るためのツール代に使っています。皆さんに感謝を込めて！',
+    supportLine: 'ほかに仕事はしておらず、すべての時間をこの活動に注いでいます。だからこそ、1 ドルでも本当に助かります。もし余裕があれば、ご支援をお願いします。',
     supportAnyCountry: '全世界（中国を含む）',
     supportAnyCountryDetail: '1回または毎月',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',

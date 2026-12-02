@@ -1948,7 +1948,7 @@ export const zh = {
     aboutSectionHint: '版本、作者与支持方式',
     vramError: '无法读取显存',
     supportTheAuthor: '支持作者',
-    supportLine: '我从小就喜欢音乐，学会的乐器却只有口弦琴。我希望每个人都能在家做一首自己的歌，不用订阅。所以我把这个工作室免费分享给大家。\n\n如果它帮到了你，也欢迎你支持我。大家的捐助会用来支付开发后续版本所需的工具费用。抱抱大家！',
+    supportLine: '我没有别的工作，所有时间都投入在这里。所以每一美元都真的有帮助。如果你方便的话，请支持一下。',
     supportAnyCountry: '全球（包括中国）',
     supportAnyCountryDetail: '单次或按月支持',
     supportAnyCountryMethods: 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · Mir · SBP',
