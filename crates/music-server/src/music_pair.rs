@@ -576,7 +576,7 @@ mod tests {
             .iter()
             .filter_map(|code| {
                 let found = dictionary.matches(&format!("\n  {code}:")).count();
-                (found != 6).then(|| format!("{code}: {found} of 6"))
+                (found != 7).then(|| format!("{code}: {found} of 7"))
             })
             .collect();
         assert!(missing.is_empty(), "without a translation: {missing:?}");

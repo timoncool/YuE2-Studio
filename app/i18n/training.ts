@@ -1462,6 +1462,9 @@ export const trainingPanelStrings = {
   },
   hu: {
     loadFailed: 'Nem sikerült megnyitni a tanítást.',
+    searchRecordings: 'Felvételek keresése',
+    clearSearch: 'Keresés törlése',
+    noSearchResults: 'Nincs találat',
     retry: 'Újra',
     downloadCancelled: 'A letöltés megszakítva.',
     ownBase: 'Saját alapmodell',
@@ -1469,7 +1472,5 @@ export const trainingPanelStrings = {
     revealFailed: 'Nem sikerült megnyitni a mappát.',
     needsDriver: 'A tanításhoz legalább {driver} verziójú NVIDIA-illesztőprogram szükséges.',
     downloadDriver: 'Illesztőprogram letöltése',
-    trainingShowAllSongs: 'Minden felvétel egy oldalon',
-    trainingShowByPages: 'Lapozható nézet',
   },
 };
