@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useEffectEvent, useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import {
   Play, Pause, SkipBack, Repeat, RotateCcw, Headphones, Search, X,
   AudioLines, FolderOpen, Circle, Waves, ListMusic,
@@ -334,6 +334,7 @@ export const DjMode: React.FC<{
   const [source, setSource] = useState<BrowserSource>('all');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState<Song | null>(initialSong);
+  const selectionRevision = useRef(0);
   const [unavailableDecks, setUnavailableDecks] = useState<Partial<Record<DeckIndex, boolean>>>({});
   const [expandedStems, setExpandedStems] = useState<Set<string>>(new Set());
   const [error, setError] = useState<string | null>(null);
@@ -361,6 +362,15 @@ export const DjMode: React.FC<{
   tick.current = () => setRevision(value => value + 1);
 
   const libraryPlayable = useMemo(() => library.filter(song => song.audioUrl && !song.isGenerating && song.stage !== 'failed' && song.stage !== 'cancelled'), [library]);
+  const latestLibrary = useRef({ library, libraryPlayable });
+  useLayoutEffect(() => {
+    latestLibrary.current = { library, libraryPlayable };
+  }, [library, libraryPlayable]);
+
+  const selectSong = (song: Song) => {
+    ++selectionRevision.current;
+    setSelected(song);
+  };
 
   const attachStems = useCallback(async (deck: DjDeck, index: DeckIndex, songId: string) => {
     const request = ++stemLoadRequests.current[index];
@@ -376,66 +386,66 @@ export const DjMode: React.FC<{
     }
   }, []);
 
-  const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[]) => {
+  const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[], updateSelection = true) => {
     nativeStemChecks.current[index]?.abort();
     delete nativeStemChecks.current[index];
     const deck = target.decks[index];
     deck.load(song, tracks);
     setUnavailableDecks(decks => decks[index] ? { ...decks, [index]: false } : decks);
-    setSelected(song);
+    if (updateSelection) selectSong(song);
     if (stemOf(song) === null) void attachStems(deck, index, song.id);
   };
 
-  const finishNativeStemLoad = useEffectEvent((target: DjMixer, index: DeckIndex, song: Song, available: boolean) => {
-    if (available && library.some(source => source.id === song.derived?.from)) {
-      loadDeck(target, index, song, libraryPlayable);
-    } else {
-      setUnavailableDecks(decks => ({ ...decks, [index]: true }));
-    }
-  });
-
-  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
-    if (!request) {
-      if (initialSong?.audioUrl) loadDeck(target, 0, initialSong, library);
-      return;
-    }
-
-    const index = request.deck === 'A' ? 0 : 1;
-    const song = libraryPlayable.find(candidate => candidate.id === request.songId);
+  const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string, directSong?: Song) => {
+    // The player identifies its temporary native stems as sourceId#stem.
+    const separator = songId.lastIndexOf('#');
+    const isNativeStem = separator > 0 && separator < songId.length - 1
+      && !library.some(candidate => candidate.id === songId);
+    const song = directSong && !isNativeStem ? directSong : libraryPlayable.find(candidate => candidate.id === songId);
     if (song) {
       loadDeck(target, index, song, libraryPlayable);
       return;
     }
     nativeStemChecks.current[index]?.abort();
     delete nativeStemChecks.current[index];
-    // The player identifies its temporary native stems as sourceId#stem.
-    const separator = request.songId.lastIndexOf('#');
-    if (separator > 0 && !library.some(candidate => candidate.id === request.songId)) {
-      const sourceId = request.songId.slice(0, separator);
-      const stem = request.songId.slice(separator + 1);
-      const source = library.find(candidate => candidate.id === sourceId);
-      if (source && stem) {
-        const audioUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
-        const nativeStem: Song = {
-          ...source,
-          id: request.songId,
-          title: `${source.title} · ${stem}`,
-          audioUrl,
-          derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
-        };
-        const check = new AbortController();
-        nativeStemChecks.current[index] = check;
-        void fetch(audioUrl, { method: 'HEAD', cache: 'no-store', signal: check.signal })
-          .then(response => response.ok, () => false)
-          .then(available => {
-            if (check.signal.aborted) return;
-            delete nativeStemChecks.current[index];
-            finishNativeStemLoad(target, index, nativeStem, available);
-          });
-        return;
-      }
+    const sourceId = songId.slice(0, separator);
+    const source = isNativeStem ? library.find(candidate => candidate.id === sourceId) : undefined;
+    if (!source) {
+      setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+      return;
     }
-    setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+    const stem = songId.slice(separator + 1);
+    const audioUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
+    const nativeStem: Song = {
+      ...source,
+      id: songId,
+      title: `${source.title} · ${stem}`,
+      audioUrl,
+      derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
+    };
+    const check = new AbortController();
+    const selectionAtRequest = selectionRevision.current;
+    nativeStemChecks.current[index] = check;
+    void fetch(audioUrl, { method: 'HEAD', cache: 'no-store', signal: check.signal })
+      .then(response => response.ok, () => false)
+      .then(available => {
+        if (check.signal.aborted) return;
+        delete nativeStemChecks.current[index];
+        const latest = latestLibrary.current;
+        if (available && latest.library.some(candidate => candidate.id === sourceId)) {
+          loadDeck(target, index, nativeStem, latest.libraryPlayable, selectionRevision.current === selectionAtRequest);
+        } else {
+          setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+        }
+      });
+  };
+
+  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
+    if (!request) {
+      if (initialSong?.audioUrl) loadDeck(target, 0, initialSong, library);
+      return;
+    }
+    requestDeckLoad(target, request.deck === 'A' ? 0 : 1, request.songId);
   });
 
   useEffect(() => {
@@ -556,7 +566,7 @@ export const DjMode: React.FC<{
   }, [libraryPlayable]);
 
   const load = (index: DeckIndex, song: Song) => {
-    if (mixer) loadDeck(mixer, index, song, libraryPlayable);
+    if (mixer) requestDeckLoad(mixer, index, song.id, song);
   };
 
   const loadFromRow = (event: React.KeyboardEvent<HTMLDivElement>, song: Song) => {
@@ -754,7 +764,7 @@ export const DjMode: React.FC<{
           <div className="mx-auto flex max-w-[1850px] flex-col gap-3 px-3 py-3 lg:h-full">
             <div className="flex min-h-0 flex-col gap-3 lg:flex-1 lg:overflow-y-auto [&>*]:shrink-0">
             <div className="flex items-stretch gap-3 overflow-x-auto">
-              <DjDeckPanel mixer={mixer} index={0} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
+              <DjDeckPanel mixer={mixer} index={0} library={libraryPlayable} onSelect={selectSong} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(0)}
                 requestedTrackUnavailable={unavailableDecks[0]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
@@ -764,7 +774,7 @@ export const DjMode: React.FC<{
                 <div className="h-32 w-1 rounded-full bg-linear-to-b from-blue-500 via-fuchsia-500 to-rose-500" aria-hidden />
                 <button type="button" className={button} onClick={() => mixer.setCrossfade(0.5)}>{s.center}</button>
               </div>
-              <DjDeckPanel mixer={mixer} index={1} library={libraryPlayable} onSelect={setSelected} onLoad={load} onTap={tap}
+              <DjDeckPanel mixer={mixer} index={1} library={libraryPlayable} onSelect={selectSong} onLoad={load} onTap={tap}
                 separation={separation} installingEngine={installingEngine} actionBusy={separationBusy} stemError={stemErrorFor(1)}
                 requestedTrackUnavailable={unavailableDecks[1]}
                 onInstall={install} onSeparate={separate} onCancel={cancel} />
@@ -816,7 +826,7 @@ export const DjMode: React.FC<{
                             event.dataTransfer.setData('text/plain', song.id);
                             event.dataTransfer.effectAllowed = 'copy';
                           }}
-                          onClick={() => setSelected(song)}
+                          onClick={() => selectSong(song)}
                           onDoubleClick={() => load(0, song)}
                           onKeyDown={event => loadFromRow(event, song)}
                           className={`group flex cursor-grab items-center gap-2 border-b border-white/5 px-2 py-1.5 transition hover:bg-white/10 focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-pink-400 ${active ? 'bg-fuchsia-500/10' : ''}`}>

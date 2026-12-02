@@ -49,7 +49,18 @@ describe('DJ deck requests', () => {
   );
   let root: Root;
   let host: HTMLDivElement;
-  const probeNativeStem = vi.fn<() => Promise<Response>>();
+  const probeNativeStem = vi.fn<(url: string, init: RequestInit) => Promise<Response>>();
+  const loadFromInspector = async (side: 'A' | 'B') => {
+    const button = [...host.querySelectorAll<HTMLButtonElement>('[aria-label="DJ sideview"] button')]
+      .find(element => element.textContent?.trim() === `LOAD ${side}`);
+    expect(button).toBeDefined();
+    await act(async () => button!.click());
+  };
+  const selectInBrowser = async (song: Song) => {
+    const row = host.querySelector<HTMLElement>(`[role="group"][aria-label="${song.title}"]`);
+    expect(row).not.toBeNull();
+    await act(async () => row!.click());
+  };
 
   beforeEach(() => {
     for (const deck of deckSpies) {
@@ -58,7 +69,7 @@ describe('DJ deck requests', () => {
     }
     probeNativeStem.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
-      if (url === nativeStem.audioUrl && init?.method === 'HEAD') return probeNativeStem();
+      if (url === nativeStem.audioUrl && init?.method === 'HEAD') return probeNativeStem(url, init);
       return Response.json({ stems: ['vocals'] });
     }));
     host = document.createElement('div');
@@ -74,6 +85,7 @@ describe('DJ deck requests', () => {
   it('loads the queued stem into B on both StrictMode setups without loading A', async () => {
     const stem: Song = {
       ...requestedSong,
+      id: nativeStem.id,
       derived: { from: currentSong.id, fromTitle: currentSong.title, tool: 'stems', settings: { stem: 'vocals' } },
     };
     const library = [currentSong, stem];
@@ -84,6 +96,12 @@ describe('DJ deck requests', () => {
     expect(deckB.load.mock.calls).toEqual([[stem, library], [stem, library]]);
     expect(deckB.attachNativeStems).not.toHaveBeenCalled();
     expect(takeDjLoad()).toBeUndefined();
+
+    await loadFromInspector('A');
+
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(stem, library);
+    expect(deckA.attachNativeStems).not.toHaveBeenCalled();
+    expect(probeNativeStem).not.toHaveBeenCalled();
   });
 
   it.each(['A', 'B'] as const)('loads the temporary native stem into %s on entry', async side => {
@@ -193,19 +211,101 @@ describe('DJ deck requests', () => {
       .toContain('DJ deck B: This song is no longer available.');
   });
 
-  it('ignores a native stem check superseded by a newer load on the same deck', async () => {
+  it.each(['file', 'source', 'source during the probe'] as const)(
+    'keeps deck B unchanged when the inspector reload loses the native stem %s and can retry',
+    async missing => {
+      const library = [currentSong, requestedSong];
+      await act(async () => root.render(view(library)));
+      await act(async () => queueDjLoad(requestedSong.id, 'B'));
+      await act(async () => queueDjLoad(nativeStem.id, 'A'));
+      const availableStem = expect.objectContaining({ id: nativeStem.id, audioUrl: nativeStem.audioUrl });
+      expect(deckA.load).toHaveBeenLastCalledWith(availableStem, library);
+
+      if (missing === 'file') {
+        probeNativeStem.mockResolvedValueOnce(new Response(null, { status: 404 }));
+        await loadFromInspector('B');
+      } else if (missing === 'source') {
+        await act(async () => root.render(view([requestedSong])));
+        await loadFromInspector('B');
+        expect(probeNativeStem).toHaveBeenCalledTimes(1);
+      } else {
+        let finishProbe!: (response: Response) => void;
+        probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
+        await loadFromInspector('B');
+        await act(async () => root.render(view([requestedSong])));
+        await act(async () => finishProbe(new Response(null, { status: 200 })));
+      }
+
+      expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+      expect(host.querySelector('[aria-label="DJ deck A"] [role="alert"]')).toBeNull();
+      expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')?.textContent)
+        .toContain('DJ deck B: This song is no longer available.');
+
+      await act(async () => root.render(view(library)));
+      await loadFromInspector('B');
+
+      expect(probeNativeStem).toHaveBeenCalledTimes(missing === 'source' ? 2 : 3);
+      expect(probeNativeStem).toHaveBeenLastCalledWith(nativeStem.audioUrl, expect.objectContaining({ method: 'HEAD', cache: 'no-store' }));
+      expect(deckA.load).toHaveBeenCalledTimes(2);
+      expect(deckB.load).toHaveBeenCalledTimes(2);
+      expect(deckB.load).toHaveBeenLastCalledWith(availableStem, library);
+      expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')).toBeNull();
+    },
+  );
+
+  it('finishes a deferred inspector reload without replacing a newer browser selection', async () => {
+    const library = [currentSong, requestedSong];
+    await act(async () => root.render(view(library)));
+    await act(async () => queueDjLoad(nativeStem.id, 'A'));
+    let finishProbe!: (response: Response) => void;
+    probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
+    await loadFromInspector('B');
+    expect(deckB.load).not.toHaveBeenCalled();
+
+    await selectInBrowser(requestedSong);
+    await act(async () => finishProbe(new Response(null, { status: 200 })));
+
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeStem.id }), library);
+    await loadFromInspector('A');
+
+    expect(deckA.load).toHaveBeenCalledTimes(3);
+    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, library);
+  });
+
+  it('preserves the browser selection even after selecting away and back during a queued probe', async () => {
     const library = [currentSong, requestedSong];
     await act(async () => root.render(view(library)));
     let finishProbe!: (response: Response) => void;
     probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
     await act(async () => queueDjLoad(nativeStem.id, 'B'));
-    expect(deckB.load).not.toHaveBeenCalled();
-
-    await act(async () => queueDjLoad(requestedSong.id, 'B'));
+    await selectInBrowser(requestedSong);
+    await selectInBrowser(currentSong);
     await act(async () => finishProbe(new Response(null, { status: 200 })));
 
-    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
-    expect(host.querySelector('[aria-label="DJ deck B"] [role="alert"]')).toBeNull();
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeStem.id }), library);
+    await loadFromInspector('A');
+
+    expect(deckA.load.mock.calls).toEqual([[currentSong, library], [currentSong, library]]);
+  });
+
+  it.each([
+    { staleStatus: 404, newerSongId: requestedSong.id, newerAvailable: true },
+    { staleStatus: 200, newerSongId: 'removed', newerAvailable: false },
+  ])('ignores a native stem check ($staleStatus) superseded by a newer load on the same deck', async ({ staleStatus, newerSongId, newerAvailable }) => {
+    const library = [currentSong, requestedSong];
+    await act(async () => root.render(view(library)));
+    await act(async () => queueDjLoad(requestedSong.id, 'B'));
+    await act(async () => queueDjLoad(nativeStem.id, 'A'));
+    let finishProbe!: (response: Response) => void;
+    probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
+    await loadFromInspector('B');
+
+    await act(async () => queueDjLoad(newerSongId, 'B'));
+    await act(async () => finishProbe(new Response(null, { status: staleStatus })));
+
+    expect(deckB.load.mock.calls).toEqual(newerAvailable
+      ? [[requestedSong, library], [requestedSong, library]] : [[requestedSong, library]]);
+    expect(Boolean(host.querySelector('[aria-label="DJ deck B"] [role="alert"]'))).toBe(!newerAvailable);
   });
 });
 
