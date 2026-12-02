@@ -138,8 +138,12 @@ it('omits the excluded track from the library options', () => {
   expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent)).toEqual(['Other track']);
 });
 
-const recordingMic = { devices: [{ id: 'test-input', name: 'Test microphone' }], recording: true, seconds: 2, level: 0.5, full: false };
-const idleMic = { ...recordingMic, recording: false, seconds: null, level: 0 };
+const startedMic = { recording: true, recording_id: 'take-1', limit_seconds: 600 };
+const recordingMic = {
+  devices: [{ id: 'test-input', name: 'Test microphone' }], recording: true,
+  recording_id: startedMic.recording_id, seconds: 2, level: 0.5, full: false,
+};
+const idleMic = { ...recordingMic, recording: false, recording_id: null, seconds: null, level: 0 };
 const originalTake: SoundPick = { songId: 'original', title: 'Original take', origin: 'mic', seconds: 5 };
 const micButton = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
 
@@ -173,7 +177,7 @@ it.each([
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = recordingMic;
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -203,7 +207,7 @@ it('selects the saved take without an error when it reaches the recording limit'
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = recordingMic;
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     if (url === apiUrl('/v1/mic/stop')) {
       mic = idleMic;
@@ -233,7 +237,7 @@ it('discards an owned recording only after a trusted Cancel click', async () => 
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = recordingMic;
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     if (url === apiUrl('/v1/mic/stop')) {
       discard(JSON.parse(options?.body as string));
@@ -256,7 +260,7 @@ it('discards an owned recording only after a trusted Cancel click', async () => 
   expect(discard).not.toHaveBeenCalled();
   trusted.mockReturnValueOnce(true);
   await act(async () => micButton('Cancel').click());
-  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
+  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recording_id: startedMic.recording_id, discard: true }));
   expect(onChange).not.toHaveBeenCalled();
   expect(host.textContent).toContain(originalTake.title);
 });
@@ -276,11 +280,13 @@ it('discards a pending start that succeeds after explicit cancellation', async (
   let finishStart!: (response: Response) => void;
   const start = new Promise<Response>(resolve => { finishStart = resolve; });
   const discard = vi.fn();
+  let mic = idleMic;
   const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
-    if (url === apiUrl('/v1/mic')) return Response.json(idleMic);
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) return start;
     if (url === apiUrl('/v1/mic/stop')) {
       discard(JSON.parse(options?.body as string));
+      mic = idleMic;
       return Response.json({ discarded: true });
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -294,8 +300,11 @@ it('discards a pending start that succeeds after explicit cancellation', async (
 
   act(() => micButton('Cancel').click());
   expect(discard).not.toHaveBeenCalled();
-  await act(async () => finishStart(Response.json({ recording: true })));
-  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
+  await act(async () => {
+    mic = recordingMic;
+    finishStart(Response.json(startedMic));
+  });
+  expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recording_id: startedMic.recording_id, discard: true }));
   expect(onChange).not.toHaveBeenCalled();
   expect(micButton('Stop')).toBeUndefined();
   expect(host.textContent).toContain(originalTake.title);
@@ -312,7 +321,7 @@ it('selects the replacement without moving the original library track to the bin
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = recordingMic;
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     if (url === apiUrl('/v1/mic/stop')) return save;
     throw new Error(`Unexpected request: ${url}`);
@@ -350,7 +359,7 @@ it('stops from another picker without imposing its minimum on a take started wit
     if (url === apiUrl('/v1/mic/start')) {
       start(JSON.parse(String(options?.body)));
       mic = recordingMic;
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     if (url === apiUrl('/v1/mic/stop')) {
       const request = JSON.parse(String(options?.body));
@@ -380,7 +389,7 @@ it('stops from another picker without imposing its minimum on a take started wit
   trusted.mockReturnValueOnce(true);
   await act(async () => otherStop.click());
 
-  expect(stop).toHaveBeenCalledExactlyOnceWith({ discard: false, title: expect.any(String) });
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ recording_id: startedMic.recording_id, discard: false, title: expect.any(String) });
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 2 });
   expect(otherOnChange).not.toHaveBeenCalled();
 });
@@ -427,7 +436,7 @@ it('shows a failed training media fetch and retries with the already saved recor
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = { ...recordingMic, seconds: saved.seconds };
-      return Response.json({ recording: true });
+      return Response.json(startedMic);
     }
     if (url === apiUrl('/v1/mic/stop')) {
       mic = idleMic;

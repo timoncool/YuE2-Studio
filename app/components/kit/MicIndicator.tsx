@@ -70,7 +70,7 @@ export function MicIndicator() {
         if (body.code === 'recording_mismatch' || body.code === 'not_recording') {
           setMic(null);
           if (body.code === 'not_recording') window.dispatchEvent(new CustomEvent('yue:library-changed'));
-          setFailure({ message: micProblemText(language, problem, '', 0), detail: problem.detail });
+          else setFailure({ message: micProblemText(language, problem, '', 0), detail: problem.detail });
           setMic(await readMicStatus());
           return;
         }

@@ -13,6 +13,7 @@ vi.mock('../LibrarySongPicker', () => ({ LibrarySongPicker: () => null, useFinis
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 const text = soundSourceStrings.en;
+const startedMic = { recording: true, recording_id: 'take-1', limit_seconds: 600 };
 const fetchMock = vi.fn<typeof fetch>();
 let host: HTMLDivElement;
 let root: Root;
@@ -52,7 +53,7 @@ it('renders nothing when the microphone is idle', async () => {
 
 it('shows recording, elapsed time and a stop button when the next poll finds a take', async () => {
   await mount(<MicIndicator />);
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await advance(1000);
 
   const status = host.querySelector('[role="status"]');
@@ -64,7 +65,7 @@ it('shows recording, elapsed time and a stop button when the next poll finds a t
 });
 
 it('ignores an untrusted click on the pill Stop button', async () => {
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await mount(<MicIndicator />);
 
   const stop = button(text.micStop)!;
@@ -75,7 +76,7 @@ it('ignores an untrusted click on the pill Stop button', async () => {
 });
 
 it('shows the limit message instead of the timer or pulse when the take is full', async () => {
-  mic = { ...mic, recording: true, seconds: 7, full: true };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7, full: true };
   await mount(<MicIndicator />);
 
   expect(host.querySelector('[role="status"]')?.textContent).toBe(text.limitReached);
@@ -86,11 +87,11 @@ it('shows the limit message instead of the timer or pulse when the take is full'
 });
 
 it('stops and keeps the take, then refreshes the library and shows a success toast', async () => {
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await mount(<MicIndicator />);
   const dispatch = vi.spyOn(window, 'dispatchEvent');
   fetchMock.mockImplementationOnce(async () => {
-    mic = { ...mic, recording: false, seconds: null };
+    mic = { ...mic, recording: false, recording_id: null, seconds: null };
     return Response.json({ song_id: 's1', title: 'x', seconds: 7 });
   });
 
@@ -100,7 +101,9 @@ it('stops and keeps the take, then refreshes the library and shows a success toa
   const [url, request] = fetchMock.mock.calls[1];
   expect(url).toBe(apiUrl('/v1/mic/stop'));
   expect(request?.method).toBe('POST');
-  expect(JSON.parse(String(request?.body))).toEqual({ title: expect.stringMatching(/^Recording · .+/) });
+  expect(JSON.parse(String(request?.body))).toEqual({
+    recording_id: startedMic.recording_id, title: expect.stringMatching(/^Recording · .+/),
+  });
   expect(dispatch.mock.calls.some(([event]) => event.type === 'yue:library-changed')).toBe(true);
   const toast = dispatch.mock.calls.find(([event]) => event.type === 'yue:toast')?.[0] as CustomEvent;
   expect(toast.detail).toEqual({ message: text.micSaved, type: 'success' });
@@ -121,7 +124,7 @@ it.each(['stayed on the form', 'navigated away', 'navigated away during start'])
       if (url === apiUrl('/v1/mic/start')) return starting;
       if (url === apiUrl('/v1/mic/stop')) {
         saveRequest(JSON.parse(String(request?.body)));
-        mic = { ...mic, recording: false, seconds: null };
+        mic = { ...mic, recording: false, recording_id: null, seconds: null };
         return saving;
       }
       throw new Error(`Unexpected request: ${url}`);
@@ -138,8 +141,8 @@ it.each(['stayed on the form', 'navigated away', 'navigated away during start'])
     expect(fetchMock).toHaveBeenCalledWith(apiUrl('/v1/mic/start'), expect.objectContaining({ method: 'POST' }));
     if (navigation === 'navigated away during start') await mount(screen(false));
     await act(async () => {
-      mic = { ...mic, recording: true, seconds: 7 };
-      completeStart(Response.json({ recording: true }));
+      mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
+      completeStart(Response.json(startedMic));
     });
     if (navigation === 'navigated away') await mount(screen(false));
     await advance(1000);
@@ -150,7 +153,9 @@ it.each(['stayed on the form', 'navigated away', 'navigated away during start'])
     window.addEventListener('yue:library-changed', refresh, { once: true });
     trusted.mockReturnValueOnce(true);
     await act(async () => button(text.micStop)!.click());
-    expect(saveRequest).toHaveBeenCalledExactlyOnceWith({ title: expect.stringMatching(/^Recording · .+/) });
+    expect(saveRequest).toHaveBeenCalledExactlyOnceWith({
+      recording_id: startedMic.recording_id, title: expect.stringMatching(/^Recording · .+/),
+    });
     await advance(150);
     expect(onChange).not.toHaveBeenCalled();
     await act(async () => completeSave(Response.json({ song_id: 'take', title: 'Saved take', seconds: 7 })));
@@ -167,11 +172,11 @@ it.each(['stayed on the form', 'navigated away', 'navigated away during start'])
 );
 
 it('refreshes the library without a toast if the take was already stopped elsewhere', async () => {
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await mount(<MicIndicator />);
   const dispatch = vi.spyOn(window, 'dispatchEvent');
   fetchMock.mockImplementationOnce(async () => {
-    mic = { ...mic, recording: false, seconds: null };
+    mic = { ...mic, recording: false, recording_id: null, seconds: null };
     return Response.json({ code: 'not_recording', error: 'No take' }, { status: 409 });
   });
 
@@ -200,8 +205,8 @@ it.each([
   fetchMock.mockImplementation(async url => {
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
-      mic = { ...mic, recording: true, seconds: 4 };
-      return Response.json({ recording: true });
+      mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 4 };
+      return Response.json(startedMic);
     }
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -209,7 +214,7 @@ it.each([
   await advance(3000);
   if (!stays) await mount(screen(false));
 
-  mic = { ...mic, recording: false, seconds: null, code, error: detail };
+  mic = { ...mic, recording: false, recording_id: null, seconds: null, code, error: detail };
   await advance(1000);
   const alerts = host.querySelectorAll('[role="alert"]');
   expect(alerts).toHaveLength(1);
@@ -224,11 +229,11 @@ it.each([
 });
 
 it('shows the same silent recording error as the recorder', async () => {
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await mount(<MicIndicator />);
   const dispatch = vi.spyOn(window, 'dispatchEvent');
   fetchMock.mockImplementationOnce(async () => {
-    mic = { ...mic, recording: false, seconds: null };
+    mic = { ...mic, recording: false, recording_id: null, seconds: null };
     return Response.json({ code: 'silent', error: 'Silent take' }, { status: 400 });
   });
 
@@ -248,8 +253,8 @@ it('says a four-second take can be kept with a one-second minimum and a ten-seco
   fetchMock.mockImplementationOnce(async (url, request) => {
     expect(url).toBe(apiUrl('/v1/mic/start'));
     expect(JSON.parse(String(request?.body))).toEqual({ device: 'test-input', limit_seconds: 25, min_seconds: 1 });
-    mic = { ...mic, recording: true, seconds: 4 };
-    return Response.json({ recording: true });
+    mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 4 };
+    return Response.json({ ...startedMic, limit_seconds: 25 });
   });
   vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
   act(() => { button(text.record)!.click(); });
@@ -257,7 +262,7 @@ it('says a four-second take can be kept with a one-second minimum and a ten-seco
 
   expect(host.querySelector('[role="status"]')?.textContent).toBe(text.canSave('0:04', '0:10'));
 
-  mic = { ...mic, recording: false, seconds: null };
+  mic = { ...mic, recording: false, recording_id: null, seconds: null };
   await advance(150);
 
   expect(button(text.record)?.disabled).toBe(false);
@@ -266,12 +271,12 @@ it('says a four-second take can be kept with a one-second minimum and a ten-seco
 });
 
 it('returns to Record once polling sees that the elsewhere take has stopped', async () => {
-  mic = { ...mic, recording: true, seconds: 7 };
+  mic = { ...mic, recording: true, recording_id: startedMic.recording_id, seconds: 7 };
   await mount(<SoundSource place="mic-indicator-test" label="Source" sources={['mic']} value={null} onChange={vi.fn()} />);
 
   expect(host.querySelector('[role="status"]')?.textContent).toBe(text.busyElsewhere('0:07'));
   expect(button(text.record)).toBeUndefined();
-  mic = { ...mic, recording: false, seconds: null };
+  mic = { ...mic, recording: false, recording_id: null, seconds: null };
   await advance(1000);
 
   expect(button(text.record)?.disabled).toBe(false);

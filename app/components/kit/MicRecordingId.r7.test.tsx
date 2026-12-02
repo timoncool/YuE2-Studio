@@ -134,9 +134,14 @@ it.each([
   await act(async () => button(words.micStop).click());
 
   expect(fetchMic.mock.calls.slice(0, 2).map(([url]) => url)).toEqual([apiUrl('/v1/mic/stop'), apiUrl('/v1/mic')]);
-  expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
-  if (code === 'recording_mismatch') expect(host.textContent).toContain('0:09');
-  else expect(button(words.micStop)).toBeUndefined();
+  if (code === 'recording_mismatch') {
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain(message);
+    expect(host.textContent).toContain('0:09');
+  } else {
+    // The take was already stopped and saved elsewhere: nothing went wrong, so nothing is reported.
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(button(words.micStop)).toBeUndefined();
+  }
   await advance(1000);
   expect(stop).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ recording_id: recordingId }));
 });
