@@ -30,6 +30,7 @@ const baseDit = 'acestep-v15-xl-base-Q8_0.gguf';
 const draftKey = 'studio.createDraft';
 let record: (ScoreDraft & { abcUpdatedAt?: number }) | null;
 let refuseWrite: boolean;
+let refuseRead: boolean;
 let ditDownloaded: boolean;
 let ditDownloading: boolean;
 let ditDownloadDone: boolean;
@@ -46,6 +47,7 @@ const changeMusicEngine = vi.fn();
 beforeEach(() => {
   record = null;
   refuseWrite = false;
+  refuseRead = false;
   ditDownloaded = false;
   ditDownloading = false;
   ditDownloadDone = false;
@@ -59,7 +61,10 @@ beforeEach(() => {
   localStorage.clear();
   localStorage.setItem('studio.createFolded', JSON.stringify(['!ace-source']));
   setDraftStoreForTests({
-    async read() { return record; },
+    async read() {
+      if (refuseRead) throw new DraftStoreError('read the score draft: UnknownError');
+      return record;
+    },
     async replace(expected, next) {
       if (refuseWrite) throw new DraftStoreError('write the score draft: QuotaExceededError');
       if (expected !== (record?.revision ?? null)) throw new DraftConflict();
@@ -192,7 +197,35 @@ it('adopts the newer IndexedDB score when the local ABC is out of date', async (
   expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ abc: record.abc, abcUpdatedAt: 20 });
 });
 
-it('does not restore an edit rejected by another tab’s newer score revision', async () => {
+it.each(['an earlier version', 'a failed read'] as const)('recovers a newer unversioned ABC saved after %s', async origin => {
+  const older = 'X:1\nK:C\nCDEF|';
+  const newer = 'X:1\nK:D\nDEFG|';
+  record = { draftId: 'original', revision: 'r1', abc: older, abcUpdatedAt: 10,
+    midi: new Uint8Array([77, 84, 104, 100]).buffer };
+  if (origin === 'an earlier version') {
+    localStorage.setItem(draftKey, JSON.stringify({ abc: newer, abcUpdatedAt: 20 }));
+  } else {
+    localStorage.setItem(draftKey, JSON.stringify({ abc: older, abcUpdatedAt: 10 }));
+    refuseRead = true;
+    await render('local');
+    click(textBox('scoreCardTitle').closest('details')!.querySelector('summary')!);
+    enter('scoreCardTitle', newer);
+    await flush();
+    expect(record.abc).toBe(older);
+    act(() => root.render(null));
+    refuseRead = false;
+  }
+  const unversioned = JSON.parse(localStorage.getItem(draftKey)!);
+  expect(unversioned.abc).toBe(newer);
+  expect(unversioned).not.toHaveProperty('abcRecoveryRevision');
+
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(newer);
+  expect(record).toMatchObject({ abc: newer, midi: null });
+  expect(record.revision).not.toBe('r1');
+});
+
+it.each([true, false])('does not restore an edit rejected by another tab’s newer score revision (cache updated: %s)', async cacheUpdated => {
   const older = 'X:1\nK:C\nCDEF|';
   const rejected = 'X:1\nK:D\nDEFG|';
   const saved = { draftId: 'original', revision: 'r2', abc: 'X:1\nK:E\nEFGA|', abcUpdatedAt: 20,
@@ -203,9 +236,12 @@ it('does not restore an edit rejected by another tab’s newer score revision', 
   expect(textBox('scoreCardTitle').value).toBe(older);
 
   record = saved;
-  localStorage.setItem(draftKey, JSON.stringify({ abc: saved.abc, abcUpdatedAt: saved.abcUpdatedAt, style: 'folk' }));
+  if (cacheUpdated) localStorage.setItem(draftKey, JSON.stringify({ abc: saved.abc, abcUpdatedAt: saved.abcUpdatedAt, style: 'folk' }));
   click(textBox('scoreCardTitle').closest('details')!.querySelector('summary')!);
   enter('scoreCardTitle', rejected);
+  const cached = () => JSON.parse(localStorage.getItem(draftKey)!);
+  if (cacheUpdated) expect(cached().abc).toBe(saved.abc);
+  else expect(cached()).toMatchObject({ abc: rejected, abcRecoveryRevision: 'r1' });
   await flush();
   expect(host.textContent).toContain('midiEdDraftConflict');
   expect(record).toBe(saved);
@@ -215,6 +251,8 @@ it('does not restore an edit rejected by another tab’s newer score revision', 
   expect(textBox('scoreCardTitle').value).toBe(saved.abc);
   expect(record).toBe(saved);
   expect(record.midi).toBe(saved.midi);
+  expect(cached().abc).toBe(saved.abc);
+  expect(cached()).not.toHaveProperty('abcRecoveryRevision');
 });
 
 it('uses the requested DiT when it downloads with Model Settings closed', async () => {
@@ -254,6 +292,32 @@ it('keeps polling a finished DiT download until the model is installed', async (
   click(modelSettings());
   click(button('create'));
   expect(sent).toMatchObject([{ ace: { synth_model: baseDit } }]);
+});
+
+it('reports a finished DiT download that is still not installed and stops polling', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await render('acestep-cpp', { timestamp: 1, song: { ...source, ditModel: 'acestep-cpp', lmModel: 'original', style: 'Folk', lyrics: '',
+    generationParams: { synth_model: startupDit } } });
+  const dialog = await openDits();
+  pickBase(dialog);
+  await flush();
+  expect(dialog.querySelector('[role="progressbar"]')).not.toBeNull();
+
+  ditDownloadDone = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  const alert = dialog.querySelector('[role="alert"]')!;
+  click(button('Details', alert));
+  expect(alert.textContent).toContain(baseDit);
+  const ditReads = () => vi.mocked(fetch).mock.calls.filter(([url]) => url === apiUrl('/v1/ace/dits')).length;
+  const readsAfterFailure = ditReads();
+  await act(async () => { await vi.advanceTimersByTimeAsync(6_000); });
+  expect(ditReads()).toBe(readsAfterFailure);
+
+  click(modelSettings());
+  click(button('create'));
+  expect(sent).toMatchObject([{ ace: { synth_model: startupDit } }]);
 });
 
 it('keeps the reused song’s DiT when an earlier download finishes', async () => {

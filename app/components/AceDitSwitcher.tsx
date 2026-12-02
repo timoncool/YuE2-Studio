@@ -42,7 +42,7 @@ export function useAceDitDownload(onChange: (file: string) => void) {
   const [error, setError] = useState<Failure | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
-  const pendingSelection = useRef<{ file: string } | null>(null);
+  const pendingSelection = useRef<{ file: string; completedCheck?: Dit } | null>(null);
   const clearPendingSelection = useCallback(() => {
     pendingSelection.current = null;
     setWanted(null);
@@ -74,16 +74,30 @@ export function useAceDitDownload(onChange: (file: string) => void) {
   }, [polling, load]);
 
   useEffect(() => {
-    if (!wanted || pendingSelection.current?.file !== wanted || !dits || cancelling) return;
+    const selection = pendingSelection.current;
+    if (!wanted || selection?.file !== wanted || !dits || cancelling) return;
     const dit = dits.find(entry => entry.file === wanted);
-    if (dit && !dit.installed && !(dit.download?.done && dit.download.error)) return;
+    if (dit && !dit.installed) {
+      if (!dit.download?.done) {
+        selection.completedCheck = undefined;
+        return;
+      }
+      if (!dit.download.error) {
+        if (selection.completedCheck === dit) return;
+        if (!selection.completedCheck) {
+          // The server checks the file before reading progress, so the first completed reply can race publication.
+          selection.completedCheck = dit;
+          return;
+        }
+      }
+    }
     clearPendingSelection();
     if (!dit) {
       setError(failureOf('modelDownload', wanted, { code: 'modelDownloadStateInvalid' }));
     } else if (dit.installed) {
       onChange(wanted);
     } else {
-      setError(failureOf('modelDownload', dit.download?.error, { code: 'modelDownloadStateInvalid' }));
+      setError(failureOf('modelDownload', dit.download?.error || wanted, { code: 'modelDownloadStateInvalid' }));
     }
   }, [dits, wanted, cancelling, onChange, clearPendingSelection]);
 

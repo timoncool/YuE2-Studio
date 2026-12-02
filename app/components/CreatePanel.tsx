@@ -891,12 +891,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     return new ScoreDraftSession({
       async read() {
         const record: TimedScoreDraft | null = await store.read();
-        const recover = firstRead && scoreVersionRef.current === opening && record && openingRecoveryRevision === record.revision
+        const recover = firstRead && scoreVersionRef.current === opening && record
+          && (openingRecoveryRevision === undefined || openingRecoveryRevision === record.revision)
           && opening.abc !== record.abc && opening.abcUpdatedAt > (record.abcUpdatedAt ?? 0);
         firstRead = false;
         storedScoreVersion.current = record && { revision: record.revision, abc: record.abc, abcUpdatedAt: record.abcUpdatedAt ?? 0 };
         if (recover) {
-          // Only the revision on which storage failed can be replaced by the local recovery copy.
+          // An unversioned recovery copy can prove it is newer only by its timestamp.
           const recovered = await store.replace(record.revision, { draftId: record.draftId, ...opening, midi: null });
           storedScoreVersion.current = { revision: recovered.revision, ...opening };
           return recovered;
@@ -908,7 +909,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const writeTime = next.abc === current.abc ? current.abcUpdatedAt : Math.max(Date.now(), current.abcUpdatedAt + 1);
         const timed = { ...next, abcUpdatedAt: writeTime };
         const written = await store.replace(expected, timed);
-        storedScoreVersion.current = { revision: written.revision, abc: written.abc, abcUpdatedAt: writeTime };
+        const stored = { revision: written.revision, abc: written.abc, abcUpdatedAt: writeTime };
+        storedScoreVersion.current = stored;
+        if (scoreVersionRef.current === current && written.abc === current.abc) {
+          scoreVersionRef.current = stored;
+          setScoreVersion(stored);
+        }
         return written;
       },
     }, abc);
@@ -939,13 +945,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [editingEmptyAbc, setEditingEmptyAbc] = useState(false);
   useEffect(() => {
     try {
-      const preserveScore = scoreDoc.status === 'loading' || scoreDoc.status === 'conflict';
       const stored = storedScoreVersion.current;
-      const recoveryRevision = stored === undefined ? openingRecoveryRevision : stored?.revision;
-      const localScore = preserveScore ? keptDraft() : {
-        abc, abcUpdatedAt,
-        abcRecoveryRevision: scoreDoc.status === 'failed' ? recoveryRevision : undefined,
-      };
+      const kept = keptDraft();
+      let localScore = kept;
+      if (scoreDoc.status === 'failed') {
+        localScore = { abc, abcUpdatedAt, abcRecoveryRevision: stored === undefined ? openingRecoveryRevision : stored?.revision };
+      } else if (scoreDoc.status === 'ready' && stored && scoreDoc.abc === abc) {
+        if (scoreVersion === stored) {
+          localScore = { abc, abcUpdatedAt };
+        } else if (kept.abc === undefined || kept.abcRecoveryRevision === stored.revision
+          || (kept.abc === stored.abc && kept.abcUpdatedAt === stored.abcUpdatedAt)) {
+          // A pending copy must not overwrite a different tab's cache or recover over a later database revision.
+          localScore = { abc, abcUpdatedAt, abcRecoveryRevision: stored.revision };
+        }
+      }
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
         name, style, lyrics, abc: localScore.abc, abcUpdatedAt: localScore.abcUpdatedAt,
         abcRecoveryRevision: localScore.abcRecoveryRevision, cot, nameFilled: nameFilled ? '1' : '',
@@ -954,7 +967,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         scoreCoverSongId: scoreCover && 'songId' in scoreCover ? scoreCover.songId : undefined,
       }));
     } catch { /* kept until a reload */ }
-  }, [name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled, scoreOpening, scoreCover, scoreDoc.status, openingRecoveryRevision]);
+  }, [name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled, scoreOpening, scoreCover, scoreDoc.status, scoreDoc.abc, scoreVersion, openingRecoveryRevision]);
 
   // Strings, so an empty field can mean "engine default".
   // The ceiling last set by hand, kept between sessions like the playlist:

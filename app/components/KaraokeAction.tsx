@@ -10,7 +10,9 @@ import { hasSungLines, knownKaraokeReason, recogniseLyricsFrom, refusalReason } 
 import { toolResultStrings } from '../i18n/toolResult';
 import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
-import { Song } from '../types';
+import { mapNativeLibrarySong } from '../services/nativeLibrary';
+import { readOk } from '../services/toolStatus';
+import type { NativeLibrarySong, Song } from '../types';
 
 type Step = 'turn-on' | 'download' | 'words' | 'make';
 
@@ -45,7 +47,7 @@ export const KaraokeAction: React.FC<{
     const [trainingBusy, setTrainingBusy] = useState(false);
     const [nothingHeardSongId, setNothingHeardSongId] = useState<string | null>(null);
     const [lyricsConflictSongId, setLyricsConflictSongId] = useState<string | null>(null);
-    const [heard, setHeard] = useState<{ songId: string; lyrics: string; fromMix: boolean } | null>(null);
+    const [updatedLyrics, setUpdatedLyrics] = useState<{ songId: string; previous: string; lyrics: string; fromMix: boolean } | null>(null);
 
     const download = status?.active_download ?? null;
     const downloading = Boolean(download && !download.done && !download.error);
@@ -61,7 +63,9 @@ export const KaraokeAction: React.FC<{
 
     if (!status) return null;
 
-    const lyrics = heard?.songId === song.id ? heard.lyrics : song.lyrics ?? '';
+    const songLyrics = song.lyrics ?? '';
+    const update = updatedLyrics?.songId === song.id ? updatedLyrics : null;
+    const lyrics = update?.previous === songLyrics ? update.lyrics : songLyrics;
 
     const attempt = async (next: Step, work: () => Promise<void>) => {
         setStep(next);
@@ -75,7 +79,6 @@ export const KaraokeAction: React.FC<{
             const message = reason instanceof Error ? reason.message : String(reason);
             if (message === 'card_busy_training') setTrainingBusy(true);
             else if (next === 'words' && message === 'karaoke.no-words') setNothingHeardSongId(song.id);
-            else if (next === 'words' && message === 'song_lyrics_changed') setLyricsConflictSongId(song.id);
             else setFailure({ text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
         } finally {
             setStep(null);
@@ -160,8 +163,20 @@ export const KaraokeAction: React.FC<{
                 setNothingHeardSongId(song.id);
                 return;
             }
-            await send(`/v1/library/songs/${encodeURIComponent(song.id)}/lyrics`, 'PUT', { lyrics: words, expected_lyrics: lyrics });
-            setHeard({ songId: song.id, lyrics: words, fromMix: source === 'mix' });
+            const songUrl = `/v1/library/songs/${encodeURIComponent(song.id)}`;
+            try {
+                await send(`${songUrl}/lyrics`, 'PUT', { lyrics: words, expected_lyrics: lyrics });
+            } catch (reason) {
+                if (!(reason instanceof Error) || reason.message !== 'song_lyrics_changed') throw reason;
+                setLyricsConflictSongId(song.id);
+                window.dispatchEvent(new CustomEvent('yue:library-changed'));
+                const current = await readOk<NativeLibrarySong>(await fetch(songUrl, { cache: 'no-store' }));
+                if (current?.id !== song.id || typeof current.lyrics !== 'string') throw new Error('Invalid song response');
+                setUpdatedLyrics({ songId: song.id, previous: songLyrics, lyrics: current.lyrics, fromMix: false });
+                onSongChange?.(mapNativeLibrarySong(current));
+                return;
+            }
+            setUpdatedLyrics({ songId: song.id, previous: songLyrics, lyrics: words, fromMix: source === 'mix' });
             onSongChange?.({ ...song, lyrics: words });
             window.dispatchEvent(new CustomEvent('yue:library-changed'));
         });
@@ -201,7 +216,7 @@ export const KaraokeAction: React.FC<{
                 {step === 'make' ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
                 {step === 'make' ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
             </SecondaryButton>
-            {heard?.songId === song.id && heard.fromMix && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
+            {update?.fromMix && update.lyrics === lyrics && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
             {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
             {lyricsConflict}
             {note}

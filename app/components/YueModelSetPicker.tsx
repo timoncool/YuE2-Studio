@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import type { ModelComponent } from '../services/modelCatalog';
@@ -17,6 +17,7 @@ import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 type CatalogProfile = { id: string; label: string; labels?: Record<string, string>; vram_gb?: number; advanced?: boolean; components: string[]; total_bytes: number };
 type Catalog = { recommended_profile_id?: string; profiles: CatalogProfile[]; components?: Pick<ModelComponent, 'id' | 'filename' | 'partial_bytes'>[] };
 type Status = {
+  ready: boolean;
   selected_profile_id?: string | null;
   selected_component_ids?: string[] | null;
   installed_components?: string[];
@@ -24,6 +25,7 @@ type Status = {
   active?: { profile_id: string | null; status: string } | null;
   hardware?: { recommended?: string };
 };
+type Selection = { profile_id: string } | { component_ids: string[] };
 
 async function read<T>(path: string): Promise<T> {
   const response = await fetch(apiUrl(path));
@@ -45,19 +47,25 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [status, setStatus] = useState<Status | null>(null);
   const [chosen, setChosen] = useState<string | null>(null);
+  const wanted = useRef<Selection | null>(null);
+  const selectionQueue = useRef(Promise.resolve());
+  const selectionChanged = useRef(false);
+  const [replacingIncompleteCustom, setReplacingIncompleteCustom] = useState(false);
   const [error, setError] = useState<'offline' | Failure | null>(null);
   const [removing, setRemoving] = useState<CatalogProfile | null>(null);
   const { offline } = useStudioConnection();
   const { language, t } = useI18n();
   const text = nativeModelSetStrings[language];
 
-  const load = useCallback(async () => {
+  const load = useCallback(async (selection = wanted.current) => {
     try {
       const [nextCatalog, nextStatus] = await Promise.all([read<Catalog>('/setup/catalog'), read<Status>('/setup/status')]);
+      if (wanted.current !== selection) return;
       setCatalog(nextCatalog);
       setStatus(nextStatus);
       setError(current => current === 'offline' || current?.key === 'yueSets' ? null : current);
     } catch (reason) {
+      if (wanted.current !== selection) return;
       setError(current => {
         if (current && current !== 'offline' && current.key !== 'yueSets') return current;
         if (reason instanceof TypeError) return current ?? 'offline';
@@ -80,33 +88,60 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
     };
   });
   const customIds = status?.selected_profile_id ? undefined : status?.selected_component_ids;
-  const customMissing = customIds?.filter(id => !installed.has(id));
   const customSet = customIds?.length ? {
     label: t('customSet'),
-    missingMessage: customMissing?.length ? t('adoptMissing').replace('{files}', customMissing.map(id =>
-      catalog?.components?.find(component => component.id === id)?.filename ?? id).join(', ')) : null,
-    onSelect: () => setChosen(null),
+    missingMessage: status?.ready === true ? null : `${t('customSet')}: ${t('missingBadge')}`,
+    onSelect: () => {
+      const selection = { component_ids: customIds };
+      wanted.current = selection;
+      setChosen(null);
+      settle(selection);
+    },
   } : undefined;
   const selectedId = chosen ?? (customSet ? undefined : status?.selected_profile_id ?? recommended);
   const selected = profiles.find(profile => profile.id === selectedId);
 
-  // a set the setup does not hold yet stays chosen in the window until its download finishes
-  const settle = async (id: string) => {
-    try {
-      const profile = catalog?.profiles.find(entry => entry.id === id);
-      const onDisk = new Set((await read<Status>('/setup/status')).installed_components ?? []);
-      if (!profile || !profile.components.every(component => onDisk.has(component))) return;
-      const response = await fetch(apiUrl('/setup/select'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ profile_id: id }),
-      });
-      if (!response.ok) throw new Error(await responseError(response));
-    } catch (reason) {
-      if (!(reason instanceof TypeError)) setError(failureOf('modelSet', reason));
-      return;
-    }
-    await load();
-    setChosen(current => current === id ? null : current);
-    onChanged();
+  const settle = (selection: Selection) => {
+    // A sent POST can still commit. Send any superseding choice after it, not in parallel.
+    selectionQueue.current = selectionQueue.current.then(async () => {
+      if (wanted.current !== selection) return;
+      let settled = false;
+      try {
+        const current = await read<Status>('/setup/status');
+        if (wanted.current !== selection) return;
+        const profileId = 'profile_id' in selection ? selection.profile_id : null;
+        const profile = catalog?.profiles.find(entry => entry.id === profileId);
+        const alreadySelected = 'profile_id' in selection ? current.selected_profile_id === profileId
+          : !current.selected_profile_id && JSON.stringify(current.selected_component_ids) === JSON.stringify(selection.component_ids);
+        if (alreadySelected || (profileId && !profile?.components.every(id => current.installed_components?.includes(id)))) {
+          setStatus(current);
+          settled = alreadySelected;
+        } else {
+          // The server won't reselect an incomplete custom set once it has been replaced.
+          setReplacingIncompleteCustom(Boolean(profileId && !current.selected_profile_id && current.selected_component_ids?.length && !current.ready));
+          const response = await fetch(apiUrl('/setup/select'), {
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(selection),
+          });
+          if (!response.ok) throw new Error(await responseError(response));
+          selectionChanged.current = true;
+          settled = true;
+        }
+      } catch (reason) {
+        if (wanted.current === selection && !(reason instanceof TypeError)) setError(failureOf('modelSet', reason));
+      }
+      if (wanted.current === selection && selectionChanged.current) {
+        await load(selection);
+        if (wanted.current === selection) {
+          selectionChanged.current = false;
+          onChanged();
+        }
+      }
+      if (wanted.current === selection && settled) {
+        wanted.current = null;
+        setChosen(null);
+      }
+      setReplacingIncompleteCustom(false);
+    });
   };
 
   // files half-way through a download, per set: they can be resumed by choosing the set, or deleted
@@ -133,11 +168,20 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   const failure = error === 'offline' ? null : error;
   if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
   return (
-    <fieldset disabled={offline} className="min-w-0">
+    <fieldset disabled={offline || replacingIncompleteCustom} className="min-w-0">
       <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled connectionShownByParent={connectionShownByParent}
-        onSelect={id => { setChosen(id); if (profiles.find(entry => entry.id === id)?.ready) void settle(id); }}
+        onSelect={id => {
+          const selection = { profile_id: id };
+          wanted.current = selection;
+          setChosen(id);
+          settle(selection);
+        }}
         onChanged={() => { void load(); onChanged(); }}
-        onReady={() => { if (selectedId) void settle(selectedId); }}
+        onReady={() => {
+          if (!wanted.current && selectedId) wanted.current = { profile_id: selectedId };
+          const selection = wanted.current;
+          if (selection && 'profile_id' in selection) settle(selection);
+        }}
         onRemove={manage ? id => setRemoving(catalog.profiles.find(entry => entry.id === id) ?? null) : undefined}
         partial={id => partialIds(id).length > 0}
         onDiscardPartial={manage ? id => void remove(partialIds(id)) : undefined} />

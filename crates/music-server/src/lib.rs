@@ -192,8 +192,12 @@ struct AppState {
     /// the running job's progress.
     engine_log: engine_log::EngineLog,
     model_manager: ModelManager,
-    selected_profile_id: Arc<RwLock<Option<String>>>,
-    selected_component_ids: Arc<RwLock<Option<Vec<String>>>>,
+    model_selection: Arc<RwLock<ModelSelection>>,
+    // The transfer can finish before activation; another install must not replace its job in between.
+    model_download: Arc<tokio::sync::Mutex<()>>,
+    model_activation: Arc<RwLock<Option<ModelDownloadActivation>>>,
+    community_activation: Arc<RwLock<()>>,
+    karaoke_activation: Arc<RwLock<()>>,
     /// The file in `models/yue2-cpp/own` that the engine runs in place of the set's backbone; none runs the set's.
     own_backbone: Arc<RwLock<Option<String>>>,
     /// Downloads of community models (`community`) into `models/yue2-cpp/own`.
@@ -912,12 +916,21 @@ struct EngineResultResponse {
     body: Vec<u8>,
 }
 
-#[derive(Debug, Deserialize)]
-struct SetupSelectRequest {
+#[derive(Debug, Clone, Deserialize)]
+struct ModelSelection {
     #[serde(default)]
     profile_id: Option<String>,
     #[serde(default)]
     component_ids: Option<Vec<String>>,
+}
+
+impl ModelSelection {
+    fn install_target(self) -> Option<InstallRequest> {
+        if let Some(component_ids) = self.component_ids {
+            return Some(InstallRequest { profile_id: None, component_ids });
+        }
+        self.profile_id.map(|profile_id| InstallRequest { profile_id: Some(profile_id), component_ids: vec![] })
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -1827,8 +1840,14 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
             &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")),
             PRIMARY_MUSIC_ENGINE_ID,
         )),
-        selected_profile_id: Arc::new(RwLock::new(selected_profile_id)),
-        selected_component_ids: Arc::new(RwLock::new(selected_component_ids)),
+        model_selection: Arc::new(RwLock::new(ModelSelection {
+            profile_id: selected_profile_id,
+            component_ids: selected_component_ids,
+        })),
+        model_download: Arc::default(),
+        model_activation: Arc::default(),
+        community_activation: Arc::default(),
+        karaoke_activation: Arc::default(),
         own_backbone: Arc::new(RwLock::new(persisted.as_ref().and_then(|settings| settings.own_backbone.clone()))),
         community_downloads,
         rvc_quick: Arc::default(),
@@ -2297,10 +2316,11 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                 let running = !engine_is_paused(&state)
                     && (state.music_server.health().await || engine_at_work(&state).await);
                 // A changed runtime or model selection can resolve a prior failure.
+                let selection = state.model_selection.read().await.clone();
                 let retry_key = (
                     state.engine_options.read().await.clone(),
-                    state.selected_profile_id.read().await.clone(),
-                    state.selected_component_ids.read().await.clone(),
+                    selection.profile_id,
+                    selection.component_ids,
                     state.own_backbone.read().await.clone(),
                 );
                 start_backoff.observe(&retry_key);
@@ -3643,25 +3663,33 @@ async fn assistant_runtime_remove(
     State(state): State<AppState>,
     Json(request): Json<AssistantAssetRequest>,
 ) -> Result<Json<assistant_runtime::RuntimeStatus>, (StatusCode, Json<ApiError>)> {
-    // "managed" from the panel means the whole thing: whichever llama.cpp build
-    // is on disk, and the model that was chosen with it.
-    let ids: Vec<String> = if request.asset_id == "managed" || request.asset_id == "cuda" || request.asset_id == "cpu" {
-        let chosen = state.assistant.read().await.managed_model.clone();
-        ["llama-cuda", "llama-cuda-runtime", "llama-cuda12", "llama-cuda12-runtime", "llama-vulkan", "llama-cpu"].iter().filter(|id| assistant_runtime::asset(id).is_some()).map(|id| id.to_string()).chain(chosen).collect()
-    } else {
-        vec![request.asset_id.clone()]
-    };
-    ensure_settings_file_not_corrupt(&state)?;
-    for id in &ids {
-        state
-            .assistant_runtime
-            .remove(id)
-            .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-    }
-    persist_studio_settings(&state, |settings| {
-        settings.assistant.managed_model = None;
-        Ok(())
-    }).await?;
+    let runtime = &state.assistant_runtime;
+    after_settings_saved(
+        persist_studio_settings(&state, |settings| {
+            let ids: Vec<String> = match request.asset_id.as_str() {
+                "managed" | "cuda" | "cpu" => {
+                    ["llama-cuda", "llama-cuda-runtime", "llama-cuda12", "llama-cuda12-runtime", "llama-vulkan", "llama-cpu"]
+                        .into_iter().filter(|id| assistant_runtime::asset(id).is_some()).map(str::to_owned)
+                        .chain(settings.assistant.managed_model.take()).collect()
+                }
+                _ => vec![request.asset_id],
+            };
+            for id in &ids {
+                if assistant_runtime::asset(id).is_none() {
+                    return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown assistant asset: {id}")));
+                }
+            }
+            settings.assistant.managed_model = None;
+            Ok(ids)
+        }),
+        |ids: Vec<String>| async move {
+            for id in ids {
+                runtime.remove(&id)
+                    .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+            }
+            Ok(())
+        },
+    ).await?;
     Ok(Json(state.assistant_runtime.status().await))
 }
 
@@ -8968,12 +8996,11 @@ async fn selected_yue_base_fingerprints(state: &AppState) -> Result<(String, Str
 /// The weights the selected set resolves to, as paths the engine can open. Training and dataset preparation run on
 /// these, whatever own model the songs use.
 async fn set_engine_models(state: &AppState) -> Result<music_engine::yue_server::YueModelFiles, String> {
-    let selected_component_ids = state.selected_component_ids.read().await.clone();
-    let selected_profile_id = state.selected_profile_id.read().await.clone();
-    let files = match (selected_component_ids, selected_profile_id) {
-        (Some(ids), _) => state.model_manager.installed_component_files(&ids),
-        (None, Some(profile_id)) => state.model_manager.installed_profile_files(&profile_id),
-        (None, None) => return Err("no model set is selected; choose one in Settings - Models".into()),
+    let target = effective_install_target(state).await
+        .ok_or("no model set is selected; choose one in Settings - Models")?;
+    let files = match target.profile_id {
+        Some(id) => state.model_manager.installed_profile_files(&id),
+        None => state.model_manager.installed_component_files(&target.component_ids),
     }
     .map_err(|error| error.to_string())?;
     let root = state.model_manager.models_directory();
@@ -10238,6 +10265,16 @@ fn replace_studio_settings_file(path: &std::path::Path, settings: &impl Serializ
 
 type SettingsResult<T> = Result<T, (StatusCode, Json<ApiError>)>;
 
+async fn after_settings_saved<T, F>(
+    save: impl std::future::Future<Output = SettingsResult<T>>,
+    effect: impl FnOnce(T) -> F,
+) -> SettingsResult<()>
+where
+    F: std::future::Future<Output = SettingsResult<()>>,
+{
+    effect(save.await?).await
+}
+
 async fn snapshot_setting<T: Clone>(setting: &RwLock<T>) -> T {
     setting.read().await.clone()
 }
@@ -10275,12 +10312,13 @@ async fn write_studio_settings<T>(
         }
         _ => None,
     };
+    let selection = state.model_selection.read().await.clone();
     let mut settings = PersistedStudioSettings {
         assistant: snapshot_setting(&state.assistant).await,
         lyrics_sync: snapshot_setting(&state.lyrics_sync_config).await,
         configuration: snapshot_setting(&state.configuration).await,
-        selected_profile_id: snapshot_setting(&state.selected_profile_id).await,
-        selected_component_ids: snapshot_setting(&state.selected_component_ids).await,
+        selected_profile_id: selection.profile_id,
+        selected_component_ids: selection.component_ids,
         own_backbone: snapshot_setting(&state.own_backbone).await,
         cover_templates: Some(snapshot_setting(&state.cover_templates).await),
         cover_template_default: snapshot_setting(&state.cover_template_default).await,
@@ -10320,8 +10358,10 @@ async fn write_studio_settings<T>(
                 *options = settings.engine_options;
                 live.gpu_reselect.store(settings.gpu_reselect, std::sync::atomic::Ordering::Relaxed);
             }
-            *live.selected_profile_id.blocking_write() = settings.selected_profile_id;
-            *live.selected_component_ids.blocking_write() = settings.selected_component_ids;
+            *live.model_selection.blocking_write() = ModelSelection {
+                profile_id: settings.selected_profile_id,
+                component_ids: settings.selected_component_ids,
+            };
             *live.own_backbone.blocking_write() = settings.own_backbone;
             *live.configuration.blocking_write() = settings.configuration;
             *live.lyrics_sync_config.blocking_write() = settings.lyrics_sync;
@@ -10386,21 +10426,19 @@ fn save_studio_settings_file(
 /// yet, so the manager falls back to the hardware recommendation for progress
 /// reporting only — it still never downloads anything on its own.
 async fn effective_install_target(state: &AppState) -> Option<InstallRequest> {
-    if let Some(component_ids) = state.selected_component_ids.read().await.clone() {
-        return Some(InstallRequest { profile_id: None, component_ids });
-    }
-    state
-        .selected_profile_id
-        .read()
-        .await
-        .clone()
-        .map(|profile_id| InstallRequest { profile_id: Some(profile_id), component_ids: vec![] })
+    state.model_selection.read().await.clone().install_target()
 }
 
-async fn compose_setup_status(state: &AppState, manager_status: model_manager::ManagerStatus) -> Value {
+async fn compose_setup_status(state: &AppState, mut manager_status: model_manager::ManagerStatus) -> Value {
+    if let (Some(activation), Some(job)) = (
+        state.model_activation.read().await.as_ref(),
+        &mut manager_status.active,
+    ) {
+        activation.report(job);
+    }
     let mut status = serde_json::to_value(manager_status).unwrap_or_else(|_| serde_json::json!({}));
-    let selected_profile_id = state.selected_profile_id.read().await.clone();
-    let selected_component_ids = state.selected_component_ids.read().await.clone();
+    let ModelSelection { profile_id: selected_profile_id, component_ids: selected_component_ids } =
+        state.model_selection.read().await.clone();
     let selected_set_ready = match (&selected_profile_id, &selected_component_ids) {
         (_, Some(component_ids)) => state.model_manager.installed_component_files(component_ids).is_ok(),
         (Some(profile_id), None) => state.model_manager.installed_profile_files(profile_id).is_ok(),
@@ -11034,8 +11072,11 @@ fn set_progress(downloader: &crate::downloads::Downloader, set: &[&'static lyric
 }
 
 async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
+    let activation = state.karaoke_activation.try_write();
     let config = state.lyrics_sync_config.read().await.clone();
-    let status = state.lyrics_sync.status(&config).await;
+    let mut status = state.lyrics_sync.status(&config).await;
+    hold_download_success(&mut status.active_download, activation.is_err());
+    drop(activation);
     let name = match config.provider {
         lyrics_sync::AsrProvider::Whisper => "whisper",
         _ => "parakeet",
@@ -11207,7 +11248,11 @@ async fn karaoke_install(
         } else {
             None
         };
+        let activation = state.karaoke_activation.clone().read_owned().await;
+        let mut status = state.lyrics_sync.status(&config).await;
+        hold_download_success(&mut status.active_download, true);
         tokio::spawn(async move {
+            let _activation = activation;
             let downloader = sync.downloader();
             let request_id = downloader.reserve_attempt();
             if let Some(build) = server {
@@ -11226,21 +11271,19 @@ async fn karaoke_install(
                 // appears once it is on disk, without a second trip to Settings.
                 Ok(_) => {
                     if let Some(provider) = recogniser {
-                        if let Err((_, Json(error))) = persist_studio_settings(&installed_state, |settings| {
+                        save_download_selection(downloader, "karaoke", request_id, persist_studio_settings(&installed_state, |settings| {
                             let config = &mut settings.lyrics_sync;
                             if config.provider == lyrics_sync::AsrProvider::None {
                                 config.provider = provider;
                             }
                             config.enabled = true;
                             Ok(())
-                        }).await {
-                            eprintln!("[ERROR] the installed karaoke recogniser could not be selected: {}", error.error);
-                        }
+                        })).await;
                     }
                 }
             }
         });
-        return Ok(Json(state.lyrics_sync.status(&config).await));
+        return Ok(Json(status));
     }
 
     let asset = lyrics_sync::asset(&request.asset_id)
@@ -13611,6 +13654,9 @@ async fn setup_download(
     Json(request): Json<SetupDownloadRequest>,
 ) -> Result<(StatusCode, Json<model_manager::DownloadJob>), (StatusCode, Json<ApiError>)> {
     ensure_settings_file_not_corrupt(&state)?;
+    let download = state.model_download.clone().try_lock_owned()
+        .map_err(|_| api_error(StatusCode::CONFLICT, "a model download is already running".into()))?;
+    let mut activation = state.model_activation.write().await;
     let job = state
         .model_manager
         .install(InstallRequest {
@@ -13619,37 +13665,75 @@ async fn setup_download(
         })
         .await
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+    *activation = Some(ModelDownloadActivation { job_id: job.id.clone(), error: None });
+    drop(activation);
     let state_for_completion = state.clone();
     let job_id = job.id.clone();
-    tokio::spawn(async move { persist_completed_download_profile(state_for_completion, job_id).await });
+    tokio::spawn(async move {
+        let _download = download;
+        persist_completed_download_profile(state_for_completion, job_id).await;
+    });
     Ok((StatusCode::ACCEPTED, Json(job)))
+}
+
+struct ModelDownloadActivation {
+    job_id: String,
+    error: Option<String>,
+}
+
+impl ModelDownloadActivation {
+    fn record_failure(&mut self, failure: (StatusCode, Json<ApiError>)) {
+        let (_, Json(error)) = failure;
+        let message = format!("The downloaded set could not be selected: {}", error.error);
+        studio_log!("[ERROR] {message}");
+        self.error = Some(message);
+    }
+
+    fn report(&self, job: &mut model_manager::DownloadJob) {
+        if job.id == self.job_id && matches!(job.status, model_manager::DownloadStatus::Completed) {
+            if let Some(error) = &self.error {
+                job.status = model_manager::DownloadStatus::Failed;
+                job.error = Some(error.clone());
+            } else {
+                job.status = model_manager::DownloadStatus::Downloading;
+            }
+        }
+    }
 }
 
 async fn persist_completed_download_profile(state: AppState, job_id: String) {
     loop {
-        let Some(job) = state.model_manager.download_job(&job_id).await else { return; };
+        let Some(job) = state.model_manager.download_job(&job_id).await else { break };
         match job.status {
             model_manager::DownloadStatus::Completed => {
-                if let Err((_, Json(error))) = persist_studio_settings(&state, |settings| {
+                let saved = persist_studio_settings(&state, |settings| {
                     if let Some(profile_id) = job.profile_id.or_else(|| model_manager::profile_matching(&job.component_ids).map(str::to_owned)) {
                         settings.selected_profile_id = Some(profile_id);
                         settings.selected_component_ids = None;
-                    } else if state.model_manager.installed_component_files(&job.component_ids).is_ok() {
+                    } else {
+                        state.model_manager.installed_component_files(&job.component_ids)
+                            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
                         settings.selected_profile_id = None;
                         settings.selected_component_ids = Some(job.component_ids);
                     }
                     Ok(())
-                }).await {
-                    studio_log!("[ERROR] the downloaded set was not saved as selected: {}", error.error);
-                    return;
+                }).await;
+                let mut activation = state.model_activation.write().await;
+                match saved {
+                    Ok(()) => {
+                        *activation = None;
+                        drop(activation);
+                        tokio::spawn(async move { reload_engine_if_models_changed(&state).await });
+                    }
+                    Err(error) => activation.as_mut().expect("download has no activation").record_failure(error),
                 }
-                reload_engine_if_models_changed(&state).await;
                 return;
             }
-            model_manager::DownloadStatus::Cancelled | model_manager::DownloadStatus::Failed => return,
+            model_manager::DownloadStatus::Cancelled | model_manager::DownloadStatus::Failed => break,
             model_manager::DownloadStatus::Downloading => tokio::time::sleep(std::time::Duration::from_millis(250)).await,
         }
     }
+    *state.model_activation.write().await = None;
 }
 
 /// Uses a set that is already on disk.
@@ -13660,7 +13744,7 @@ async fn persist_completed_download_profile(state: AppState, job_id: String) {
 /// missing file rather than failing at generation time.
 async fn setup_select(
     State(state): State<AppState>,
-    Json(request): Json<SetupSelectRequest>,
+    Json(request): Json<ModelSelection>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let matched = request.component_ids.as_deref().and_then(model_manager::profile_matching).map(str::to_owned);
     let selection = if let Some(profile_id) = request.profile_id.filter(|value| !value.trim().is_empty()).or(matched) {
@@ -13670,7 +13754,7 @@ async fn setup_select(
         }
         state.model_manager.installed_profile_files(&profile_id)
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-        SetupSelectRequest { profile_id: Some(profile_id), component_ids: None }
+        ModelSelection { profile_id: Some(profile_id), component_ids: None }
     } else {
         let ids = request.component_ids.unwrap_or_default();
         if ids.is_empty() {
@@ -13680,7 +13764,7 @@ async fn setup_select(
             .model_manager
             .installed_component_files(&ids)
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-        SetupSelectRequest { profile_id: None, component_ids: Some(ids) }
+        ModelSelection { profile_id: None, component_ids: Some(ids) }
     };
     persist_studio_settings(&state, |settings| {
         settings.selected_profile_id = selection.profile_id;
@@ -13705,7 +13789,7 @@ struct SetupPresetRequest {
 /// Whether the studio runs as the Ruach Studio preset sets it: their decoder in the chosen set and their fine-tune,
 /// in either quantisation, singing in place of the set's model.
 async fn preset_in_use(state: &AppState) -> bool {
-    let decoder = state.selected_component_ids.read().await.as_ref().is_some_and(|ids| ids.iter().any(|id| id == model_manager::PRESET_DECODER));
+    let decoder = state.model_selection.read().await.component_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == model_manager::PRESET_DECODER));
     let own = state.own_backbone.read().await.clone();
     decoder
         && own.is_some_and(|file| {
@@ -13720,44 +13804,53 @@ async fn setup_preset(State(state): State<AppState>, Json(request): Json<SetupPr
     if request.id != "ruach" {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown preset {}: ruach is the one there is", request.id)));
     }
-    let picked = state.selected_component_ids.read().await.clone();
-    let profile = state.selected_profile_id.read().await.clone();
-    let base = match (picked, profile) {
+    let download_conflict = || api_error(StatusCode::CONFLICT, "a model is downloading; wait for it or cancel it, then choose the preset".into());
+    let _download = state.model_download.try_lock().map_err(|_| download_conflict())?;
+    let community = state.community_activation.clone().try_write_owned().map_err(|_| download_conflict())?;
+    let selection = state.model_selection.read().await.clone();
+    let base = match (selection.component_ids, selection.profile_id) {
         (Some(ids), _) => ids,
         (None, Some(profile)) => model_manager::profile_components(&profile),
         (None, None) => return Err(api_error(StatusCode::CONFLICT, "no model set is selected; choose one in Settings - Models first".into())),
     };
     let ids = model_manager::with_decoder(&base, model_manager::PRESET_DECODER);
     state.model_manager.installed_component_files(&ids).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
-    // nothing is changed while a download is under way: the preset is taken whole or not at all
     let set_downloading = state.model_manager.status(None).await.active.is_some_and(|job| matches!(job.status, model_manager::DownloadStatus::Downloading));
     if set_downloading || state.community_downloads.active().await.is_some_and(|progress| !progress.done) {
-        return Err(api_error(StatusCode::CONFLICT, "a model is downloading; wait for it or cancel it, then choose the preset".into()));
+        return Err(download_conflict());
     }
     let (chosen, download) = own_model_choice(&state, OwnModelRequest {
         file: None, community: Some(model_manager::PRESET_MODEL.into()), quant: None,
     }).await?;
-    ensure_settings_file_not_corrupt(&state)?;
-    if state.model_manager.decoder_to_fetch(None, Some(&ids)).is_some() {
-        state.model_manager.install(model_manager::InstallRequest {
-            profile_id: None, component_ids: ids.clone(),
-        }).await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
-    }
-    persist_studio_settings(&state, |settings| {
-        settings.selected_profile_id = None;
-        settings.selected_component_ids = Some(ids);
-        if download.is_none() {
-            settings.own_backbone = chosen;
-        }
-        Ok(())
-    }).await?;
-    if let Some(file) = download {
-        download_own_model(&state, file);
-    }
-    {
-        let state = state.clone();
-        tokio::spawn(async move { reload_engine_if_models_changed(&state).await });
-    }
+    let background = state.clone();
+    after_settings_saved(
+        persist_studio_settings(&state, |settings| {
+            settings.selected_profile_id = None;
+            settings.selected_component_ids = Some(ids.clone());
+            if download.is_none() {
+                settings.own_backbone = chosen;
+            }
+            Ok(ids)
+        }),
+        |ids: Vec<String>| async move {
+            let manager = &background.model_manager;
+            let decoder = if manager.decoder_to_fetch(None, Some(&ids)).is_some() {
+                manager.install(InstallRequest { profile_id: None, component_ids: ids })
+                    .await.map(|_| ()).map_err(|error| {
+                        api_error(StatusCode::CONFLICT, format!("The preset was saved, but its decoder download did not start: {error}"))
+                    })
+            } else {
+                Ok(())
+            };
+            if let (Ok(()), Some(file)) = (&decoder, download) {
+                download_own_model(&background, file, community);
+            } else {
+                drop(community);
+            }
+            tokio::spawn(async move { reload_engine_if_models_changed(&background).await });
+            decoder
+        },
+    ).await?;
     let target = effective_install_target(&state).await;
     let manager_status = state.model_manager.status(target).await;
     Ok(Json(serde_json::to_value(compose_setup_status(&state, manager_status).await).unwrap_or(Value::Null)))
@@ -13769,7 +13862,11 @@ async fn setup_preset(State(state): State<AppState>, Json(request): Json<SetupPr
 async fn own_model_status(State(state): State<AppState>) -> Json<Value> {
     let folder = own_models_folder(&state);
     let files = own_model_files(&folder);
+    let activation = state.community_activation.try_read();
     let selected = state.own_backbone.read().await.clone();
+    let mut download = state.community_downloads.active().await;
+    hold_download_success(&mut download, activation.is_err());
+    drop(activation);
     let missing = selected.as_ref().is_some_and(|name| !files.iter().any(|(file, _)| file == name));
     let card_quant = community::file(community::catalog()[0].id, None, hardware::hardware().total_vram_gb).map(|file| file.quant);
     let community: Vec<Value> = community::catalog()
@@ -13799,7 +13896,7 @@ async fn own_model_status(State(state): State<AppState>) -> Json<Value> {
         "missing": missing,
         "community": community,
         "card_quant": card_quant,
-        "download": state.community_downloads.active().await,
+        "download": download,
     }))
 }
 
@@ -13824,7 +13921,9 @@ async fn own_model_select(State(state): State<AppState>, Json(request): Json<Own
     let (chosen, download) = own_model_choice(&state, request).await?;
     if let Some(file) = download {
         ensure_settings_file_not_corrupt(&state)?;
-        download_own_model(&state, file);
+        let activation = state.community_activation.clone().try_write_owned()
+            .map_err(|_| api_error(StatusCode::CONFLICT, "a community model is downloading; wait for it or cancel it".into()))?;
+        download_own_model(&state, file, activation);
     } else {
         persist_studio_settings(&state, |settings| {
             settings.own_backbone = chosen;
@@ -13867,21 +13966,47 @@ async fn own_model_choice(state: &AppState, request: OwnModelRequest) -> Setting
     Ok((chosen, None))
 }
 
-fn download_own_model(state: &AppState, file: &'static community::File) {
+fn hold_download_success(progress: &mut Option<downloads::DownloadProgress>, activation_pending: bool) {
+    if let Some(progress) = progress.as_mut().filter(|progress| activation_pending && progress.error.is_none()) {
+        progress.done = false;
+    }
+}
+
+async fn save_download_selection(
+    downloader: &downloads::Downloader,
+    scope: &str,
+    request_id: downloads::RequestId,
+    save: impl std::future::Future<Output = SettingsResult<()>>,
+) -> bool {
+    if let Err((_, Json(error))) = save.await {
+        let error = format!("The downloaded model could not be selected: {}", error.error);
+        studio_log!("[ERROR] {scope}: {error}");
+        downloader.fail_attempt(scope, request_id, error);
+        return false;
+    }
+    true
+}
+
+fn download_own_model(state: &AppState, file: &'static community::File, activation: tokio::sync::OwnedRwLockWriteGuard<()>) {
     let background = state.clone();
     tokio::spawn(async move {
-        match background.community_downloads.install_all("community", &[&file.asset]).await {
+        let downloader = &background.community_downloads;
+        let request_id = downloader.reserve_attempt();
+        let selected = match downloader.install_all_for_attempt("community", request_id, &[&file.asset], None).await {
             Ok(()) => {
-                if let Err((_, Json(error))) = persist_studio_settings(&background, |settings| {
+                save_download_selection(downloader, "community", request_id, persist_studio_settings(&background, |settings| {
                     settings.own_backbone = Some(file.asset.relative_path.to_string());
                     Ok(())
-                }).await {
-                    studio_log!("[ERROR] the own model {} was downloaded but not saved as chosen: {}", file.asset.relative_path, error.error);
-                    return;
-                }
-                reload_engine_if_models_changed(&background).await;
+                })).await
             }
-            Err(error) => studio_log!("[ERROR] the community model {} did not download: {error:#}", file.asset.relative_path),
+            Err(error) => {
+                studio_log!("[ERROR] the community model {} did not download: {error:#}", file.asset.relative_path);
+                false
+            }
+        };
+        drop(activation);
+        if selected {
+            reload_engine_if_models_changed(&background).await;
         }
     });
 }
@@ -14144,11 +14269,10 @@ async fn update_plan(state: &AppState) -> Result<update_screen::Plan, (StatusCod
     let separation = state.separation_config.read().await.runtime;
     let midi = tool_device_of(state, "midi").await;
     let karaoke = state.lyrics_sync_config.read().await.clone();
-    let picked = state.selected_component_ids.read().await.clone();
-    let profile = state.selected_profile_id.read().await.clone();
+    let selection = state.model_selection.read().await.clone();
     let state = state.clone();
     tokio::task::spawn_blocking(move || {
-        let decoder = state.model_manager.decoder_to_fetch(profile.as_deref(), picked.as_deref());
+        let decoder = state.model_manager.decoder_to_fetch(selection.profile_id.as_deref(), selection.component_ids.as_deref());
         update_plan_now(&state, separation, midi, &karaoke, decoder)
     })
         .await
@@ -14249,6 +14373,8 @@ async fn run_update(state: &AppState, rows: &[update_screen::Row], hint: &mut Op
         let ids: Vec<&str> = rows.iter().filter(|row| row.part == part).flat_map(|row| row.ids.iter().copied()).collect();
         match (part, update_downloader(state, part)) {
             (update_screen::Part::Models, _) => {
+                let _download = state.model_download.try_lock()
+                    .map_err(|_| anyhow::anyhow!("a model download is already running"))?;
                 for id in &ids {
                     state.model_manager.fetch_optional(id).await?;
                 }
@@ -15467,7 +15593,7 @@ async fn watch_card_memory(state: AppState, job_id: String) {
 fn spawn_job_watcher(state: AppState, job_id: String, vulkan_gpu: Option<String>) {
     tokio::spawn(async move {
         // the parts as they were when the song started: the person may switch sets while it is made
-        let parts_at_start = state.selected_component_ids.read().await.clone().unwrap_or_default();
+        let parts_at_start = state.model_selection.read().await.component_ids.clone().unwrap_or_default();
         let mut started = None;
         // the hub holds its asks back while a song is made
         if let Some(hub) = &state.hub {
@@ -15837,7 +15963,7 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
     // a song of the person's own model counts as the set `own`, its file named on the song only
     let own_model = state.own_backbone.read().await.clone();
     let kv_cache = *state.kv_cache_running.read().await;
-    let profile_id = if own_model.is_some() { Some("own".to_string()) } else { state.selected_profile_id.read().await.clone() };
+    let profile_id = if own_model.is_some() { Some("own".to_string()) } else { state.model_selection.read().await.profile_id.clone() };
     // The engine's defaults fill whatever the request left out, so a stored
     // track records every value it was made with, not only the ones typed.
     let engine_defaults = state.music_server.props().await.ok().and_then(|props| props.get("defaults").cloned());
@@ -17293,23 +17419,33 @@ mod tests {
     use axum::http::Method;
     use std::time::Duration;
 
+    fn settings_for_save_test() -> PersistedStudioSettings {
+        serde_json::from_value(serde_json::json!({
+            "configuration": initial_configuration(),
+            "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
+            "assistant": AssistantConfig::default(),
+        })).unwrap()
+    }
+
+    fn block_settings_replacement(directory: &std::path::Path, settings: &PersistedStudioSettings) -> PathBuf {
+        let path = directory.join("settings.json");
+        replace_studio_settings_file(&path, settings).unwrap();
+        fs::create_dir(path.with_extension("json.part")).unwrap();
+        path
+    }
+
     fn assert_settings_write_refused(edit: impl Fn(&mut PersistedStudioSettings, &std::path::Path)) {
         for expected in ["settings_corrupt", "settings_save_failed"] {
             let directory = tempfile::tempdir().unwrap();
-            let path = directory.path().join("settings.json");
-            let mut current: PersistedStudioSettings = serde_json::from_value(serde_json::json!({
-                "configuration": initial_configuration(),
-                "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
-                "assistant": AssistantConfig::default(),
-            })).unwrap();
+            let mut current = settings_for_save_test();
             let before = serde_json::to_value(&current).unwrap();
-            let problem = if expected == "settings_corrupt" {
+            let (path, problem) = if expected == "settings_corrupt" {
+                let path = directory.path().join("settings.json");
                 fs::write(&path, b"{").unwrap();
-                load_studio_settings(&path, || panic!("Corrupt settings cannot select a GPU")).unwrap().problem
+                let problem = load_studio_settings(&path, || panic!("Corrupt settings cannot select a GPU")).unwrap().problem;
+                (path, problem)
             } else {
-                replace_studio_settings_file(&path, &current).unwrap();
-                fs::create_dir(path.with_extension("json.part")).unwrap();
-                None
+                (block_settings_replacement(directory.path(), &current), None)
             };
             let original = fs::read(&path).unwrap();
             let mut staged = current.clone();
@@ -17322,6 +17458,151 @@ mod tests {
             assert_eq!(serde_json::to_value(&current).unwrap(), before);
             assert_eq!(fs::read(path).unwrap(), original);
         }
+    }
+
+    #[tokio::test]
+    async fn managed_assistant_files_survive_a_refused_settings_save() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = assistant_runtime::AssistantRuntime::new(directory.path());
+        let model = assistant_runtime::assets().into_iter()
+            .find(|asset| asset.kind == assistant_runtime::AssetKind::Model).unwrap();
+        let file = runtime.path_of(model);
+        fs::create_dir_all(file.parent().unwrap()).unwrap();
+        fs::write(&file, b"assistant weights").unwrap();
+        let mut settings = settings_for_save_test();
+        settings.assistant.managed_model = Some(model.id.to_owned());
+        let path = block_settings_replacement(directory.path(), &settings);
+        let original = fs::read(&path).unwrap();
+        let id = settings.assistant.managed_model.take().unwrap();
+
+        let (_, Json(error)) = after_settings_saved(
+            async { save_studio_settings_update(&path, None, settings, |_| {}).map(|()| id) },
+            |id: String| async move {
+                runtime.remove(&id).unwrap();
+                Ok(())
+            },
+        ).await.unwrap_err();
+        assert_eq!(error.code, Some("settings_save_failed"));
+        assert_eq!(fs::read(&path).unwrap(), original);
+        assert_eq!(fs::read(&file).unwrap(), b"assistant weights");
+    }
+
+    #[tokio::test]
+    async fn refusing_to_save_the_ruach_preset_does_not_start_its_decoder() {
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings_for_save_test();
+        settings.selected_profile_id = Some("light".to_owned());
+        let path = block_settings_replacement(directory.path(), &settings);
+        let original = fs::read(&path).unwrap();
+        let ids = vec![model_manager::PRESET_DECODER.to_owned()];
+        settings.selected_profile_id = None;
+        settings.selected_component_ids = Some(ids.clone());
+        let mut started = Vec::<String>::new();
+
+        let (_, Json(error)) = after_settings_saved(
+            async { save_studio_settings_update(&path, None, settings, |_| {}).map(|()| ids) },
+            |ids| {
+                started = ids;
+                std::future::ready(Ok(()))
+            },
+        ).await.unwrap_err();
+        assert_eq!(error.code, Some("settings_save_failed"));
+        assert!(started.is_empty());
+        assert_eq!(fs::read(&path).unwrap(), original);
+    }
+
+    #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+    async fn generation_always_resolves_a_set_during_profile_to_custom_switches() {
+        let profile = ModelSelection { profile_id: Some("light".to_owned()), component_ids: None };
+        let ids = vec!["backbone-q8".to_owned(), "vae-f32".to_owned()];
+        let custom = ModelSelection { profile_id: None, component_ids: Some(ids.clone()) };
+        let live = Arc::new(RwLock::new(profile.clone()));
+        let switches = tokio::spawn({
+            let live = live.clone();
+            async move {
+                for _ in 0..64 {
+                    *live.write().await = custom.clone();
+                    tokio::task::yield_now().await;
+                    *live.write().await = profile.clone();
+                }
+                *live.write().await = custom;
+            }
+        });
+        for _ in 0..64 {
+            let target = live.read().await.clone().install_target().expect("selected set disappeared");
+            match target.profile_id.as_deref() {
+                Some("light") => assert!(target.component_ids.is_empty()),
+                None => assert_eq!(target.component_ids, ids),
+                other => panic!("unexpected profile {other:?}"),
+            }
+            tokio::task::yield_now().await;
+        }
+        switches.await.unwrap();
+        assert_eq!(live.read().await.clone().install_target().unwrap().component_ids, ids);
+    }
+
+    #[test]
+    fn model_set_is_not_completed_before_activation_and_failed_save_is_reported() {
+        use model_manager::DownloadStatus;
+        let directory = tempfile::tempdir().unwrap();
+        let mut settings = settings_for_save_test();
+        let path = block_settings_replacement(directory.path(), &settings);
+        settings.selected_profile_id = Some("light".to_owned());
+        let job = model_manager::DownloadJob {
+            id: "set".to_owned(), profile_id: settings.selected_profile_id.clone(),
+            component_ids: vec![], status: DownloadStatus::Completed,
+            downloaded_bytes: 100, total_bytes: 100, error: None,
+        };
+        let mut activation = ModelDownloadActivation { job_id: job.id.clone(), error: None };
+        let mut pending = job.clone();
+        activation.report(&mut pending);
+        assert!(matches!(pending.status, DownloadStatus::Downloading));
+        let error = save_studio_settings_update(&path, None, settings, |_| {}).unwrap_err();
+        activation.record_failure(error);
+        let mut failed = job;
+        activation.report(&mut failed);
+        assert!(matches!(failed.status, DownloadStatus::Failed));
+        assert!(failed.error.unwrap().starts_with("The downloaded set could not be selected:"));
+        assert_eq!(failed.downloaded_bytes, failed.total_bytes);
+    }
+
+    #[tokio::test]
+    async fn community_and_karaoke_downloads_expose_a_failed_selection_save() {
+        static MODEL: downloads::Asset = downloads::Asset {
+            id: "fixture", label: "Fixture", kind: downloads::AssetKind::Model,
+            url: "https://example.invalid/fixture.bin", relative_path: "fixture.bin",
+            bytes: 7, unzip_into: None, marker: "", pick: &[], vram_gb: None, note: "",
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let downloader = downloads::Downloader::new(directory.path().to_path_buf());
+        fs::write(downloader.path_of(&MODEL), b"fixture").unwrap();
+        let settings = settings_for_save_test();
+        let path = block_settings_replacement(directory.path(), &settings);
+        let original = fs::read(&path).unwrap();
+        for scope in ["community", "karaoke"] {
+            let request_id = downloader.reserve_attempt();
+            downloader.install_all_for_attempt(scope, request_id, &[&MODEL], None).await.unwrap();
+            let mut progress = downloader.active_for(scope).await;
+            assert!(progress.as_ref().unwrap().done);
+            hold_download_success(&mut progress, true);
+            assert!(!progress.unwrap().done);
+            let mut staged = settings.clone();
+            if scope == "community" {
+                staged.own_backbone = Some(MODEL.relative_path.to_owned());
+            } else {
+                staged.lyrics_sync.provider = lyrics_sync::AsrProvider::Parakeet;
+                staged.lyrics_sync.enabled = true;
+            }
+            assert!(!save_download_selection(&downloader, scope, request_id, async {
+                save_studio_settings_update(&path, None, staged, |_| {})
+            }).await);
+            let failed = downloader.active_for(scope).await.unwrap();
+            assert!(failed.done);
+            assert_eq!(failed.asset_id, MODEL.id);
+            assert!(failed.error.unwrap().starts_with("The downloaded model could not be selected:"));
+        }
+        assert!(downloader.is_installed(&MODEL));
+        assert_eq!(fs::read(path).unwrap(), original);
     }
 
     #[test]

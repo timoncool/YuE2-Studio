@@ -12,11 +12,18 @@ vi.mock('../services/studioQueries', () => ({ useStudioConnection: () => ({ offl
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
-it.each([true, false])('selects the saved custom set (ready: %s) and switches to the recommended set in one click', async customReady => {
+it.each([
+  { customReady: true, reselectCustom: false },
+  { customReady: false, reselectCustom: false },
+  { customReady: true, reselectCustom: true },
+])('uses server readiness ($customReady) and respects the last choice (reselect custom: $reselectCustom)', async ({ customReady, reselectCustom }) => {
   const host = document.createElement('div');
   document.body.append(host);
   const root = createRoot(host);
   const onChanged = vi.fn();
+  const customIds = customReady ? ['custom-backbone', 'vae', 'optional-decoder', 'optional-transcriber'] : ['custom-backbone', 'vae'];
+  let finishProfileSelection!: () => void;
+  const profileSelection = new Promise<void>(resolve => { finishProfileSelection = resolve; });
   let selectedProfileId: string | null = null;
   const request = vi.fn<typeof fetch>(async (url, options) => {
     if (url === apiUrl('/setup/catalog')) return Response.json({
@@ -26,11 +33,16 @@ it.each([true, false])('selects the saved custom set (ready: %s) and switches to
     });
     if (url === apiUrl('/setup/status')) return Response.json({
       selected_profile_id: selectedProfileId,
-      selected_component_ids: selectedProfileId ? ['light-backbone', 'vae'] : ['custom-backbone', 'vae'],
-      installed_components: customReady ? ['custom-backbone', 'light-backbone', 'vae'] : ['light-backbone', 'vae'],
+      selected_component_ids: selectedProfileId ? null : customIds,
+      // Optional parts are absent in both cases; only the server knows the implicit companion is required.
+      installed_components: ['custom-backbone', 'light-backbone', 'vae', ...(customReady ? ['companion-v9'] : [])],
+      ready: selectedProfileId !== null || customReady,
     });
     if (url === apiUrl('/setup/select') && options?.method === 'POST') {
-      selectedProfileId = JSON.parse(String(options.body)).profile_id;
+      const selection = JSON.parse(String(options.body));
+      if (selection.profile_id && reselectCustom) await profileSelection;
+      if (!selection.profile_id) expect(selection.component_ids).toEqual(customIds);
+      selectedProfileId = selection.profile_id ?? null;
       return Response.json({});
     }
     throw new Error(`Unexpected request: ${url}`);
@@ -53,13 +65,30 @@ it.each([true, false])('selects the saved custom set (ready: %s) and switches to
       expect(host.querySelector('[role="alert"]')).toBeNull();
       expect(host.querySelector('[role="status"]')?.textContent).toBe('Ready to create');
     } else {
-      expect(host.querySelector('[role="alert"]')?.textContent).toBe('Still to download: custom-backbone.gguf.');
+      expect(host.querySelector('[role="alert"]')?.textContent).toBe('Custom compatible set: not downloaded');
+      expect(host.querySelector('[role="status"]')).toBeNull();
     }
 
     await act(async () => recommended.click());
     expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toEqual([
       [apiUrl('/setup/select'), expect.objectContaining({ body: JSON.stringify({ profile_id: 'light' }) })],
     ]);
+    if (reselectCustom) {
+      expect(recommended.checked).toBe(true);
+      await act(async () => custom.click());
+      expect(custom.checked).toBe(true);
+      expect(onChanged).not.toHaveBeenCalled();
+      expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
+      await act(async () => finishProfileSelection());
+      expect(request.mock.calls.filter(([, options]) => options?.method === 'POST').map(([, options]) => JSON.parse(String(options?.body)))).toEqual([
+        { profile_id: 'light' }, { component_ids: customIds },
+      ]);
+      expect(onChanged).toHaveBeenCalledOnce();
+      expect(selectedProfileId).toBeNull();
+      expect(group.contains(customLabel)).toBe(true);
+      expect(custom.checked).toBe(true);
+      return;
+    }
     expect(onChanged).toHaveBeenCalledOnce();
     expect(recommended.checked).toBe(true);
     expect(group.contains(customLabel)).toBe(false);

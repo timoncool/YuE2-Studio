@@ -359,6 +359,15 @@ fn merge_takes(target: &mut Song, patch: &Song, whole_category: bool) -> Result<
         target.audio_path = Some(file.to_owned());
         metadata.insert("active_version".to_owned(), active.clone());
         changed = true;
+    } else if metadata.get("active_version").is_none_or(Value::is_null) {
+        if let Some((_, id)) = target.audio_path.as_deref().and_then(|audio| {
+            metadata.get("audio_versions").and_then(Value::as_array)?.iter()
+                .filter_map(|take| Some((take["file"].as_str()?, take["id"].as_str()?)))
+                .find(|(file, _)| *file == base_name(audio))
+        }) {
+            metadata.insert("active_version".to_owned(), json!(id));
+            changed = true;
+        }
     }
     Ok(changed)
 }
@@ -1082,9 +1091,10 @@ mod tests {
         let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
         fs::create_dir_all(old.media_dir())?;
         fs::write(old.media_dir().join("a.wav"), b"take A")?;
+        fs::write(old.media_dir().join("original.wav"), b"original")?;
         old.legacy_transaction(|tx| {
             tx.execute("INSERT INTO songs VALUES('old','Song','a.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
-                [json!({"active_version": "a", "audio_versions": [
+                [json!({"original_audio_path": "original.wav", "active_version": "a", "audio_versions": [
                     {"id": "a", "file": "a.wav"}, {"id": "b", "file": "b.wav"}
                 ]}).to_string()])?;
             Ok(())
@@ -1104,7 +1114,7 @@ mod tests {
         assert_eq!(backfill["errors"], json!([{"song_id": "old", "title": "Song", "kind": "version", "file": "b.wav", "code": "missing"}]));
         let song = new.get_song(&before.id)?.context("Missing destination song after backfill")?;
         assert_eq!(song.audio_path, before.audio_path);
-        assert!(song.metadata.get("active_version").is_none());
+        assert_eq!(song.metadata["active_version"], "a");
         assert_eq!(song.metadata["audio_versions"].as_array().unwrap().len(), 1);
         assert_eq!(song.metadata["audio_versions"][0]["id"], "a");
         assert!(new.list_songs()?.iter().any(|song| song.title == "Other"));
@@ -1115,8 +1125,15 @@ mod tests {
         assert_eq!(recovered["errors"], json!([]));
         let song = new.get_song(&before.id)?.context("Missing destination song after retry")?;
         assert_eq!(song.audio_path, before.audio_path);
-        assert!(song.metadata.get("active_version").is_none());
+        assert_eq!(song.metadata["active_version"], "a");
         assert_eq!(song.metadata["audio_versions"][1]["id"], "b");
+        let take_a = new.media_path_for_song(&song).context("Missing playing take A")?;
+        let (song, deleted) = new.remove_song_version(&song.id, "a")?.context("Missing destination song")?;
+        let deleted = deleted.context("Missing file to delete for take A")?;
+        assert_eq!(deleted.canonicalize()?, take_a);
+        fs::remove_file(deleted)?;
+        assert_eq!(song.metadata["active_version"], "original");
+        assert_eq!(fs::read(new.media_path_for_song(&song).context("Missing playing original")?)?, b"original");
         Ok(())
     }
 
