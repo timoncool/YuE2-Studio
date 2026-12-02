@@ -15961,10 +15961,10 @@ mod tests {
         }
         assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, song.metadata);
 
-        let (status, liked_earlier) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":true,"liked_at":"100"}"#).await;
+        let (status, liked_earlier) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":true,"liked_at":"0"}"#).await;
         assert_eq!(status, StatusCode::OK);
         let stamp = &liked_earlier["metadata"]["liked_at"];
-        assert_eq!(stamp, "100");
+        assert_eq!(stamp, "0");
         assert_eq!(library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await.0, StatusCode::OK);
         let (status, before) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
         assert_eq!(status, StatusCode::OK);

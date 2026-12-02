@@ -285,9 +285,14 @@ fn rvc_catalog_match(voice: &Value, args: &Value) -> bool {
         && args["has_sample"].as_bool().is_none_or(|requested| requested == voice["sample_audio_url"].is_string())
 }
 
+fn mcp_rating_level(value: &Value) -> Option<u8> {
+    let level = value.as_f64()?;
+    ((1.0..=5.0).contains(&level) && level.fract() == 0.0).then_some(level as u8)
+}
+
 fn min_rating(args: &Value) -> Result<Option<u8>, &'static str> {
     args.get("min_rating")
-        .map(|value| crate::rating_level(value).ok_or("min_rating must be an integer from 1 to 5"))
+        .map(|value| mcp_rating_level(value).ok_or("min_rating must be an integer from 1 to 5"))
         .transpose()
 }
 
@@ -672,7 +677,7 @@ fn journal_facts(name: &str, args: &Value) -> Option<(&'static str, &'static str
     if name == "library_song_rate" {
         return match args.get("rating")? {
             Value::Null => Some(("unrated", "song")),
-            value if crate::rating_level(value).is_some() => Some(("rated", "song")),
+            value if mcp_rating_level(value).is_some() => Some(("rated", "song")),
             _ => None,
         };
     }
@@ -784,7 +789,8 @@ async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
     };
     let mut line = json!({ "source": "agent", "verb": verb, "kind": kind, "target": target });
     if verb == "rated" {
-        line["text"] = Value::String(args["rating"].to_string());
+        let level = mcp_rating_level(&args["rating"]).expect("rated journal entries have a valid level");
+        line["text"] = Value::String(level.to_string());
     }
     let written = match send(Method::POST, "/v1/journal".into(), line) {
         Ok(call) => call_route(call).await,
@@ -2133,7 +2139,11 @@ fn tools() -> &'static [Tool] {
                 }), &["song_id", "rating"]),
                 call: |args| {
                     let song_id = segment(&text(args, "song_id")?);
-                    let rating = args.get("rating").ok_or("'rating' is required")?;
+                    let rating = match args.get("rating") {
+                        Some(Value::Null) => None,
+                        Some(value) => Some(mcp_rating_level(value).ok_or("invalid_rating: rating must be an integer from 1 to 5 or null")?),
+                        None => return Err("'rating' is required".into()),
+                    };
                     send(Method::PUT, format!("/v1/library/songs/{song_id}/rating"), json!({ "rating": rating }))
                 },
             },
@@ -4256,12 +4266,14 @@ mod tests {
         let missing = call(rate.name, json!({ "song_id": high.id })).await;
         assert_eq!(missing["isError"], true);
         assert!(missing["content"][0]["text"].as_str().unwrap().contains("'rating' is required"));
-        let invalid = call(rate.name, json!({ "song_id": high.id, "rating": 2.5 })).await;
-        assert_eq!(invalid["isError"], true);
-        assert!(invalid["content"][0]["text"].as_str().unwrap().contains("invalid_rating"));
+        for rating in [json!(2.5), json!(0.0), json!(6.0), json!("4")] {
+            let invalid = call(rate.name, json!({ "song_id": high.id, "rating": rating })).await;
+            assert_eq!(invalid["isError"], true);
+            assert!(invalid["content"][0]["text"].as_str().unwrap().contains("invalid_rating"));
+        }
         assert!(library.journal(10).unwrap().is_empty());
 
-        let rated = call(rate.name, json!({ "song_id": high.id, "rating": 4 })).await;
+        let rated = call(rate.name, json!({ "song_id": high.id, "rating": 4.0 })).await;
         assert_eq!(rated["isError"], false, "{rated}");
         assert_eq!(rated["structuredContent"]["metadata"]["rating"], 4);
         let listed = call("library_songs_list", json!({ "query": "DEMO" })).await;
@@ -4283,7 +4295,7 @@ mod tests {
 
         make_song(&format!("Demo {}", "x".repeat(LIMIT)));
         for response_format in ["concise", "detailed"] {
-            let filtered = call("library_songs_list", json!({ "min_rating": 4, "query": "Demo", "response_format": response_format })).await;
+            let filtered = call("library_songs_list", json!({ "min_rating": 4.0, "query": "Demo", "response_format": response_format })).await;
             let rows = filtered["structuredContent"].as_array().unwrap();
             assert_eq!(rows.len(), 1);
             assert_eq!(rows[0]["id"], high.id);
