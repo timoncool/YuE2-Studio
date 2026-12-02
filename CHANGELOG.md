@@ -8,6 +8,7 @@ Windows build.
 ### Added
 
 - **Use the studio in Hungarian**: choose Magyar in Settings, or let Studio follow a Hungarian system language. The window, news, genre and style hints and the audio editor are in Hungarian. Built on the community translation by infomanus-no1, completed for everything added since.
+- **Use the studio in German**: choose Deutsch in Settings, or let Studio follow a German system language. The window, hints, error messages and the songbook's syllables are in German. From [pull request #622](https://github.com/timoncool/YuE2-Studio/pull/622) by Th3Tyr0x, completed for everything added since 5.0.0.
 - **Train LoRA on Linux** ([#603](https://github.com/timoncool/YuE2-Studio/issues/603)): the training pack installs a Linux build of the HOT-Step trainer for CUDA 13 or CUDA 12, chosen by your card and driver, instead of refusing the Windows build. Reported by rio-800.
 - **Search the recordings of a training dataset** ([#590](https://github.com/timoncool/YuE2-Studio/issues/590)): find a recording by title, lyrics or style across all pages, with Ctrl+F, a clear button and a line when nothing matches. The dataset no longer has to be shown on one long page to search it.
 
