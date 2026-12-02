@@ -60,9 +60,9 @@ describe('About: the author and support', () => {
 
   it('says "free" once on the whole page in every language and names no page in the text', () => {
     expect(ru.aboutAuthorLede).toBe('Я делаю приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт.');
-    expect(ru.supportLine).toBe('Студия бесплатна. Ваша поддержка помогает мне её развивать.');
+    expect(ru.supportLine).toBe('Музыку я люблю всю жизнь, а из инструментов освоил только варган. Мне хочется, чтобы любой мог сделать свою песню дома, без подписки. Поэтому студию я выкладываю бесплатно.\n\nЕсли она вам пригодилась, поддержите меня. На ваши донаты я оплачиваю инструменты для следующих версий. Всех обнял!');
     expect(ru.supportPageButton).toBe('Все способы поддержки с инструкциями');
-    const free = [[en, /\bfree\b/gi], [ru, /бесплатн/gi], [zh, /免费/g], [ja, /無料/g], [ko, /무료/g]] as const;
+    const free = [[en, /\bfree\b/gi], [ru, /бесплатн/gi], [zh, /免费/g], [ja, /無料/g], [ko, /무료/g], [pt, /gratuit/gi]] as const;
     for (const [strings, word] of free) {
       const page = [strings.localAIMusicGenerator, strings.problemTitle, strings.aboutAuthor, strings.aboutAuthorLede, strings.supportTheAuthor,
         strings.supportLine, ...SUPPORT_KEYS.map(key => strings[key])].join('\n');
@@ -80,24 +80,30 @@ describe('About: the author and support', () => {
   it('keeps every payment method and currency from the author’s GitHub widget in all six languages', () => {
     const international = 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · ';
     for (const [strings, regional] of [
-      [en, 'Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay'],
-      [ru, 'Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay'],
-      [zh, 'Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay'],
-      [ja, 'Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay'],
-      [ko, 'Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay'],
-      [pt, 'Visa / Mastercard de qualquer país (USD, EUR) · cartões russos (Mir) · SBP · SberPay'],
+      [en, 'Visa / Mastercard from any country (USD, EUR) · RUB — Russian cards (Mir) · SBP · SberPay'],
+      [ru, 'Visa / Mastercard из любой страны (USD, EUR) · RUB — карты РФ («Мир») · СБП · SberPay'],
+      [zh, 'Visa / Mastercard，任何国家（美元 USD、欧元 EUR）· RUB：俄罗斯银行卡（Mir）· SBP · SberPay'],
+      [ja, 'Visa / Mastercard（どの国からでも、USD・EUR）· RUB：ロシアのカード（Mir）· SBP · SberPay'],
+      [ko, 'Visa / Mastercard 어느 나라에서나 (USD, EUR) · RUB — 러시아 카드 (Mir) · SBP · SberPay'],
+      [pt, 'Visa / Mastercard de qualquer país (USD, EUR) · RUB — cartões russos (Mir) · SBP · SberPay'],
     ] as const) {
       expect(strings.supportAnyCountryMethods).toBe(international + (strings === ru ? '«Мир» · СБП' : 'Mir · SBP'));
       expect(strings.supportCisMethods).toBe(regional);
+      for (const currency of ['USD', 'EUR', 'RUB']) expect(strings.supportCisMethods).toContain(currency);
     }
   });
 
   it.each([en, ru, zh, ja, ko, pt])('renders both full method lists inside their payment links', async strings => {
     windowLanguage.strings = strings;
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);
+    const paragraphs = [...host.querySelectorAll('p')].map(p => p.textContent);
+    expect(paragraphs).toHaveLength(2);
+    expect(paragraphs.join('\n\n')).toBe(strings.supportLine);
     const choices = host.querySelectorAll('.grid > a');
     expect(choices[0].textContent).toContain(strings.supportAnyCountryMethods);
+    expect(choices[0].textContent).toContain('RUB · USD · EUR');
     expect(choices[1].textContent).toContain(strings.supportCisMethods);
+    for (const currency of ['USD', 'EUR', 'RUB']) expect(choices[1].textContent).toContain(currency);
     expect(host.querySelector('details, [hidden], [aria-expanded]')).toBeNull();
   });
 
@@ -112,7 +118,7 @@ describe('About: the author and support', () => {
     const choices = [...host.querySelectorAll('.grid > a')];
     expect(choices).toEqual(links.slice(0, 2));
     expect(choices.map(choice => [...choice.querySelectorAll(':scope > span > span')].map(span => span.textContent))).toEqual([
-      ['supportAnyCountry', 'supportAnyCountryDetail', 'supportAnyCountryMethods'],
+      ['supportAnyCountry', 'supportAnyCountryDetail', 'RUB · USD · EUR', 'supportAnyCountryMethods'],
       ['supportCis', 'supportCisDetail', 'supportCisMethods'],
     ]);
     expect(links[2].textContent).toBe('supportPageButton');

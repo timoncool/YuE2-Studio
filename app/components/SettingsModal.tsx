@@ -289,7 +289,6 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
 
                 <section aria-labelledby="about-support" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700/50">
                   <h4 id="about-support" className={ABOUT_HEADING}>{t('supportTheAuthor')}</h4>
-                  <p className="text-sm leading-5">{t('supportLine')}</p>
                   <SupportAuthor donatePage={`${STUDIO_SITE_URL}donate.html`} />
                 </section>
               </div>
