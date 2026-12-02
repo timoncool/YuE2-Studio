@@ -29,6 +29,7 @@ export const en = {
     journalVerb_liked: 'Liked',
     journalVerb_unliked: 'Like taken back',
     journalVerb_rated: 'Rated {n} of 5',
+    journalVerb_ratedWithoutLevel: 'Rated',
     journalVerb_unrated: 'Rating cleared',
     journalKind_library: 'library',
     journalKind_song: 'song',

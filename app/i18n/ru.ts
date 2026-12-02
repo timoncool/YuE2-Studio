@@ -29,6 +29,7 @@ export const ru = {
     journalVerb_liked: 'Отмечено «Нравится»',
     journalVerb_unliked: 'Снято «Нравится»',
     journalVerb_rated: 'Оценка {n} из 5',
+    journalVerb_ratedWithoutLevel: 'Поставлена оценка',
     journalVerb_unrated: 'Оценка снята',
     journalKind_library: 'библиотека',
     journalKind_song: 'песня',

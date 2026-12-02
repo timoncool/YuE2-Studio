@@ -29,6 +29,7 @@ export const ko = {
     journalVerb_liked: '좋아요 표시',
     journalVerb_unliked: '좋아요 취소',
     journalVerb_rated: '평점 {n}/5',
+    journalVerb_ratedWithoutLevel: '평점 매김',
     journalVerb_unrated: '평점 해제',
     journalKind_library: '라이브러리',
     journalKind_song: '곡',

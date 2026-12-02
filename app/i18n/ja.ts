@@ -29,6 +29,7 @@ export const ja = {
   journalVerb_liked: 'いいね',
   journalVerb_unliked: 'いいねを取り消し',
   journalVerb_rated: '評価 {n}/5',
+  journalVerb_ratedWithoutLevel: '評価を設定',
   journalVerb_unrated: '評価を解除',
   journalKind_library: 'ライブラリ',
   journalKind_song: '曲',

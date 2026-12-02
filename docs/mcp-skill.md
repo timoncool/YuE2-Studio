@@ -87,8 +87,11 @@ connected and the address to paste.
   `library_song_rate` takes `song_id` and a required `rating`: an integer from 1
   to 5 also likes the song if needed and records `rated` in the journal, with the
   level as text (for example, `"4"`). Explicit `rating: null` clears only the
-  rating and records `unrated`. To remove both the like and the rating, use
-  `library_song_like` with `liked: false` (journal: `unliked`).
+  rating, leaves the like in place, and records `unrated`. To remove the like,
+  use `library_song_like` with `liked: false` (journal: `unliked`). The tool is
+  marked destructive because unliking also clears any saved rating. Before
+  unliking, tell the user that both the like and any saved rating will be removed
+  and wait for confirmation. `liked: true` does not set or clear a rating.
   Compact rows from `library_liked` and `library_songs_list` show the stored
   `rating` or `null`. Use `library_songs_list` with `min_rating` (1–5) to exclude
   songs below that level and songs without a rating.

@@ -36,7 +36,15 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
       return t(`journalService_${line.verb}` as TranslationKey).replace('{name}', () => line.target).replace('{n}', () => line.text);
     }
     if (line.source !== 'agent') return line.text;
-    const verb = t(`journalVerb_${line.verb}` as TranslationKey).replace('{n}', () => line.text);
+    let verb: string;
+    if (line.verb === 'rated') {
+      const level = line.text;
+      verb = typeof level === 'string' && level.length === 1 && /^[1-5]$/.test(level)
+        ? t('journalVerb_rated').replace('{n}', () => Number(level).toLocaleString(language))
+        : t('journalVerb_ratedWithoutLevel');
+    } else {
+      verb = t(`journalVerb_${line.verb}` as TranslationKey).replace('{n}', () => line.text);
+    }
     const kind = t(`journalKind_${line.kind}` as TranslationKey);
     return (line.target ? t('journalLine') : t('journalLineNoName'))
       .replace('{verb}', () => verb)

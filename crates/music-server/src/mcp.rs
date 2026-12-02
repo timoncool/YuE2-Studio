@@ -488,7 +488,7 @@ fn annotations(name: &str) -> Value {
     // reads whose names the rules above miss: create_form names the create page
     const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "score_check", "score_fix", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
     // writes over what was stored, so the earlier content is gone: a client asks first
-    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "library_song_rate", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
+    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "library_song_rate", "library_song_like", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
     let changes = CHANGES.iter().any(|verb| name.split('_').any(|word| word == *verb));
     let read_only = READ_NAMES.contains(&name) || !changes && (READS.iter().any(|part| name.ends_with(part) || name.contains(&format!("{part}_"))) || name.starts_with("writing_"));
     let destructive = name.ends_with("_delete") || name.ends_with("_remove") || name == "processing_discard" || name.ends_with("_cancel") || name.contains("_cancel_") || OVERWRITES.contains(&name);
@@ -2158,7 +2158,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "library_song_like",
-                description: "Like a library song (liked true, the default) without setting a rating, or take the like back (liked false), which also clears its rating and journals unliked.",
+                description: "Like a library song (liked true, the default) without setting a rating. Before calling with liked: false, tell the user that both the like and any saved rating will be removed, and wait for the user's confirmation. Unliking journals unliked.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "liked": { "type": "boolean" } }), &["song_id"]),
                 call: |args| send(Method::PUT, format!("/v1/library/songs/{}/liked", segment(&text(args, "song_id")?)), json!({ "liked": args.get("liked").and_then(Value::as_bool).unwrap_or(true) })),
             },
@@ -4346,9 +4346,16 @@ mod tests {
         assert_eq!((rate.schema)()["properties"]["rating"]["type"], json!(["integer", "null"]));
         assert!(rate.description.contains("rating: null") && rate.description.contains("unrated"));
         assert_eq!(annotations(rate.name)["destructiveHint"], true);
-        assert_eq!(annotations("library_song_like")["destructiveHint"], false);
+        let like = tools().iter().find(|tool| tool.name == "library_song_like").unwrap();
+        assert_eq!((like.schema)()["required"], json!(["song_id"]));
+        assert_eq!((like.schema)()["properties"]["liked"]["type"], "boolean");
+        assert!(like.description.contains(concat!(
+            "Before calling with liked: false, tell the user that both the like and any saved rating will be removed, ",
+            "and wait for the user's confirmation."
+        )));
+        assert_eq!(annotations(like.name)["destructiveHint"], true);
         for hint in ["readOnlyHint", "idempotentHint", "openWorldHint"] {
-            assert_eq!(annotations(rate.name)[hint], annotations("library_song_like")[hint]);
+            assert_eq!(annotations(rate.name)[hint], annotations(like.name)[hint]);
         }
 
         let missing = call(rate.name, json!({ "song_id": high.id })).await;
@@ -4400,15 +4407,25 @@ mod tests {
         assert_eq!(cleared["isError"], false, "{cleared}");
         assert_eq!(cleared["structuredContent"]["metadata"]["liked"], true);
         assert!(cleared["structuredContent"]["metadata"].get("rating").is_none());
-        let unliked = call("library_song_like", json!({ "song_id": high.id, "liked": false })).await;
+        let new_like = make_song("New like");
+        let liked = call(like.name, json!({ "song_id": new_like.id })).await;
+        assert_eq!(liked["isError"], false, "{liked}");
+        assert_eq!(liked["structuredContent"]["metadata"]["liked"], true);
+        assert!(liked["structuredContent"]["metadata"].get("rating").is_none());
+        let unliked = call(like.name, json!({ "song_id": low.id, "liked": false })).await;
         assert_eq!(unliked["isError"], false, "{unliked}");
-        assert!(unliked["structuredContent"]["metadata"].get("liked").is_none());
+        for field in ["liked", "liked_at", "rating"] {
+            assert!(unliked["structuredContent"]["metadata"].get(field).is_none(), "{field}: {unliked}");
+        }
         let journal = library.journal(10).unwrap();
-        assert_eq!(journal.len(), 3);
-        for (line, (verb, text)) in journal.iter().zip([("unliked", ""), ("unrated", ""), ("rated", "4")]) {
+        assert_eq!(journal.len(), 4);
+        for (line, (verb, target, text)) in journal.iter().zip([
+            ("unliked", &low.title, ""), ("liked", &new_like.title, ""),
+            ("unrated", &high.title, ""), ("rated", &high.title, "4"),
+        ]) {
             assert_eq!(line.source, "agent");
             assert_eq!(line.kind, "song");
-            assert_eq!(line.target, high.title);
+            assert_eq!(&line.target, target);
             assert_eq!(line.verb, verb);
             assert_eq!(line.text, text);
         }
@@ -4637,10 +4654,10 @@ mod tests {
 
     #[test]
     fn a_tool_that_writes_over_what_was_stored_is_destructive() {
-        for name in ["library_song_update", "playlist_update", "stems_split", "karaoke_make", "midi_transcribe", "dataset_prepare", "cover_set_from_file", "library_song_delete"] {
+        for name in ["library_song_update", "library_song_like", "playlist_update", "stems_split", "karaoke_make", "midi_transcribe", "dataset_prepare", "cover_set_from_file", "library_song_delete"] {
             assert_eq!(annotations(name)["destructiveHint"], true, "{name}");
         }
-        for name in ["song_create", "playlist_create", "library_song_like", "library_version_select", "settings_set"] {
+        for name in ["song_create", "playlist_create", "library_version_select", "settings_set"] {
             assert_eq!(annotations(name)["destructiveHint"], false, "{name}");
         }
         assert_eq!(annotations("library_liked")["readOnlyHint"], true, "reading the liked songs changes nothing");

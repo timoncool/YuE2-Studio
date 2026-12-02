@@ -29,6 +29,7 @@ export const zh = {
     journalVerb_liked: '已喜欢',
     journalVerb_unliked: '已取消喜欢',
     journalVerb_rated: '评分 {n}/5',
+    journalVerb_ratedWithoutLevel: '已评分',
     journalVerb_unrated: '已清除评分',
     journalKind_library: '曲库',
     journalKind_song: '歌曲',

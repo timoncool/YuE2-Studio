@@ -30,6 +30,7 @@ export const pt = {
     journalVerb_liked: 'Gosto',
     journalVerb_unliked: 'Gosto retirado',
     journalVerb_rated: 'Avaliação {n} de 5',
+    journalVerb_ratedWithoutLevel: 'Avaliação atribuída',
     journalVerb_unrated: 'Avaliação removida',
     journalKind_library: 'biblioteca',
     journalKind_song: 'música',
