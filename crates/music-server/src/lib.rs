@@ -2473,7 +2473,7 @@ async fn library_song(State(state): State<AppState>,Path(id):Path<String>)->Resu
 /// Refuses new work on a song that is in the bin, by its name, until it is restored.
 fn refuse_trashed(song: &library::Song) -> Result<(), (StatusCode, Json<ApiError>)> {
     if library::is_trashed(song) {
-        return Err(api_error(StatusCode::CONFLICT, trashed_song_message(song)));
+        return Err(typed_coded_error(StatusCode::CONFLICT, "song_trashed", trashed_song_message(song)));
     }
     Ok(())
 }
@@ -4667,7 +4667,7 @@ fn hotstep_trainer_uses_cuda12_on_eligible_windows_cards_only() {
 
 async fn card_free_of_training(state: &AppState, what: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
     if state.training.active_run().await.is_some() {
-        return Err(api_error(StatusCode::CONFLICT, format!("a LoRA is training on the card; {what} once it finishes")));
+        return Err(typed_coded_error(StatusCode::CONFLICT, "card_busy_training", format!("a LoRA is training on the card; {what} once it finishes")));
     }
     evict_kept_models(state, &format!("to {what}")).await;
     Ok(())
@@ -5398,14 +5398,25 @@ struct Activity {
     state: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
     detail: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<&'static str>,
 }
 
 /// Notes what is happening, keeping only the recent past.
-async fn note_activity(state: &AppState, song_id: &str, title: &str, kind: &'static str, phase: &'static str, detail: Option<String>) {
-    let mut activity = state.activity.write().await;
+async fn note_activity(
+    activity: &RwLock<Vec<Activity>>,
+    song_id: &str,
+    title: &str,
+    kind: &'static str,
+    phase: &'static str,
+    detail: Option<String>,
+    code: Option<&'static str>,
+) {
+    let mut activity = activity.write().await;
     if let Some(existing) = activity.iter_mut().find(|entry| entry.song_id == song_id && entry.kind == kind) {
         existing.state = phase;
         existing.detail = detail;
+        existing.code = code;
         existing.title = title.to_string();
     } else {
         activity.push(Activity {
@@ -5414,6 +5425,7 @@ async fn note_activity(state: &AppState, song_id: &str, title: &str, kind: &'sta
             kind,
             state: phase,
             detail,
+            code,
         });
     }
     let overflow = activity.len().saturating_sub(20);
@@ -5469,7 +5481,7 @@ async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::L
     if ready(state) {
         return Ok(());
     }
-    note_activity(state, song_id, title, "karaoke", "running", Some("karaoke.downloading".into())).await;
+    note_activity(&state.activity, song_id, title, "karaoke", "running", Some("karaoke.downloading".into()), None).await;
     let outcome = async {
         // CrisperWhisper runs in audio.cpp's server, which the tools share.
         if config.provider == lyrics_sync::AsrProvider::Whisper {
@@ -5493,19 +5505,21 @@ async fn ensure_local_recogniser_named(state: &AppState, config: &lyrics_sync::L
                 _ = progress_tick.tick() => {
                     if let Some(progress) = downloader.active_for("karaoke").await.filter(|progress| !progress.done) {
                         let percent = (progress.downloaded_bytes * 100).checked_div(progress.total_bytes).unwrap_or(0).min(100);
-                        note_activity(state, song_id, title, "karaoke", "running", Some(format!("karaoke.downloading {percent}%"))).await;
+                        note_activity(&state.activity, song_id, title, "karaoke", "running", Some(format!("karaoke.downloading {percent}%")), None).await;
                     }
                 }
             }
         }
-        anyhow::ensure!(ready(state), "karaoke.model-missing");
+        anyhow::ensure!(ready(state), KARAOKE_MODEL_MISSING);
         Ok(())
     }.await;
-    let problem = outcome.as_ref().err().map(|error| format!("{error:#}"));
-    if let Some(error) = &problem {
-        eprintln!("could not fetch the karaoke recogniser: {error}");
+    match &outcome {
+        Ok(()) => note_activity(&state.activity, song_id, title, "karaoke", "done", None, None).await,
+        Err(error) => {
+            eprintln!("could not fetch the karaoke recogniser: {error:#}");
+            note_activity(&state.activity, song_id, title, "karaoke", "failed", Some(format!("{error:#}")), Some(KARAOKE_MODEL_MISSING)).await;
+        }
     }
-    note_activity(state, song_id, title, "karaoke", if outcome.is_ok() { "done" } else { "failed" }, problem).await;
     outcome
 }
 
@@ -5534,28 +5548,28 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
     let Some(audio) = state.library.media_path_for_song(&song) else { return };
     let audio = audio.display().to_string();
 
-    note_activity(&state, &song_id, &song.title, "karaoke", "running", None).await;
+    note_activity(&state.activity, &song_id, &song.title, "karaoke", "running", None, None).await;
     let words = karaoke_words(&state, &config, std::path::PathBuf::from(&audio), None).await;
     let words = match words {
         Ok(words) => words,
         Err(error) => {
             eprintln!("no karaoke for {song_id}: {error}");
-            note_activity(&state, &song_id, &song.title, "karaoke", "failed", Some(format!("{error:#}"))).await;
+            note_activity(&state.activity, &song_id, &song.title, "karaoke", "failed", Some(format!("{error:#}")), nothing_heard_code(&error)).await;
             return;
         }
     };
     let lines = lyrics_sync::align_lyrics_words(&words, &song.lyrics);
     if lines.is_empty() {
-        let reason = "karaoke.no-match";
+        let reason = KARAOKE_NO_MATCH;
         eprintln!("no karaoke for {song_id}: {reason}");
-        note_activity(&state, &song_id, &song.title, "karaoke", "failed", Some(reason.to_string())).await;
+        note_activity(&state.activity, &song_id, &song.title, "karaoke", "failed", Some(reason.to_string()), Some(reason)).await;
         return;
     }
     match state.library.set_song_lrc(&song_id, &lyrics_sync::enhanced_lrc(&lines)) {
-        Ok(_) => note_activity(&state, &song_id, &song.title, "karaoke", "done", None).await,
+        Ok(_) => note_activity(&state.activity, &song_id, &song.title, "karaoke", "done", None, None).await,
         Err(error) => {
             eprintln!("could not store karaoke for {song_id}: {error}");
-            note_activity(&state, &song_id, &song.title, "karaoke", "failed", Some(format!("{error:#}"))).await;
+            note_activity(&state.activity, &song_id, &song.title, "karaoke", "failed", Some(format!("{error:#}")), Some(LRC_SAVE_FAILED)).await;
         }
     }
 }
@@ -5571,16 +5585,16 @@ async fn draw_cover_for(state: AppState, song_id: String) {
         return;
     }
     let title = state.library.get_song(&song_id).ok().flatten().map(|song| song.title).unwrap_or_default();
-    note_activity(&state, &song_id, &title, "cover", "running", None).await;
+    note_activity(&state.activity, &song_id, &title, "cover", "running", None, None).await;
     match draw_cover(&state, &song_id).await {
         Ok(()) => {
             work_ended(&state, "cover", Ok(()), false);
-            note_activity(&state, &song_id, &title, "cover", "done", None).await
+            note_activity(&state.activity, &song_id, &title, "cover", "done", None, None).await
         }
         Err(error) => {
             work_ended(&state, "cover", Err(&format!("{error:#}")), false);
             eprintln!("no cover for {song_id}: {error}");
-            note_activity(&state, &song_id, &title, "cover", "failed", Some(format!("{error:#}"))).await;
+            note_activity(&state.activity, &song_id, &title, "cover", "failed", Some(format!("{error:#}")), None).await;
         }
     }
 }
@@ -10052,7 +10066,7 @@ async fn karaoke_words(
     language: Option<String>,
 ) -> anyhow::Result<Vec<(f64, String)>> {
     let heard = recognise_track(state, config, mix.clone(), language.clone()).await;
-    if !heard.as_ref().err().is_some_and(nothing_heard) {
+    if heard.as_ref().err().and_then(nothing_heard_code).is_none() {
         return heard;
     }
     let vocal = match separate_vocal_for_recognition(state, &mix).await {
@@ -10069,15 +10083,25 @@ async fn karaoke_words(
     // silent too, the track really has nothing sung and that answer stands.
     match retry {
         Ok(words) => Ok(words),
-        Err(error) if nothing_heard(&error) => heard,
+        Err(error) if nothing_heard_code(&error).is_some() => heard,
         Err(error) => Err(error),
     }
 }
 
 /// A recogniser that heard nothing to time, locally or in the cloud.
-fn nothing_heard(error: &anyhow::Error) -> bool {
+fn nothing_heard_code(error: &anyhow::Error) -> Option<&'static str> {
     let text = format!("{error:#}");
-    text.contains(lyrics_sync::NO_WORDS) || text.contains(lyrics_sync::NO_TIMINGS)
+    [lyrics_sync::NO_WORDS, lyrics_sync::NO_TIMINGS]
+        .into_iter()
+        .find(|code| text.contains(*code))
+}
+
+fn recogniser_failure(error: anyhow::Error) -> (StatusCode, Json<ApiError>) {
+    let detail = error.to_string();
+    match nothing_heard_code(&error) {
+        Some(code) => typed_coded_error(StatusCode::BAD_GATEWAY, code, detail),
+        None => api_error(StatusCode::BAD_GATEWAY, detail),
+    }
 }
 
 /// The words the chosen recogniser hears in a recording, each with its moment: the clock karaoke
@@ -10089,12 +10113,10 @@ async fn recognised_words(
     path: std::path::PathBuf,
     language: Option<String>,
 ) -> Result<Vec<(f64, String)>, (StatusCode, Json<ApiError>)> {
-    if config.provider == lyrics_sync::AsrProvider::None {
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.no-recogniser".into()));
-    }
+    require_lyrics_recogniser(config.provider)?;
     karaoke_words(state, config, path, language)
         .await
-        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, error.to_string()))
+        .map_err(recogniser_failure)
 }
 
 /// HOT-Step's "match sections to score" for a cover: the source recording (an uploaded file or a
@@ -10161,6 +10183,37 @@ async fn match_score_sections(
     Ok(Json(serde_json::to_value(proposal).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?))
 }
 
+const KARAOKE_MODEL_MISSING: &str = "karaoke.model-missing";
+const KARAOKE_NO_MATCH: &str = "karaoke.no-match";
+const LRC_SAVE_FAILED: &str = "lrc_save_failed";
+
+fn require_lyrics_recogniser(provider: lyrics_sync::AsrProvider) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if provider == lyrics_sync::AsrProvider::None {
+        return Err(karaoke_error(StatusCode::CONFLICT, "karaoke.no-recogniser"));
+    }
+    Ok(())
+}
+
+fn require_karaoke_enabled(config: &lyrics_sync::LyricsSyncConfig) -> Result<(), (StatusCode, Json<ApiError>)> {
+    if !config.available() {
+        return Err(karaoke_error(StatusCode::CONFLICT, "karaoke.off"));
+    }
+    Ok(())
+}
+
+fn karaoke_song(library: &library::Library, id: &str) -> Result<library::Song, (StatusCode, Json<ApiError>)> {
+    let song = library
+        .get_song(id)
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "no such song"))?;
+    refuse_trashed(&song)?;
+    Ok(song)
+}
+
+fn karaoke_audio(path: Option<PathBuf>) -> Result<PathBuf, (StatusCode, Json<ApiError>)> {
+    path.ok_or_else(|| typed_coded_error(StatusCode::BAD_REQUEST, "song_no_audio", "this track has no audio to listen to"))
+}
+
 /// Times one track's own lyrics and stores the result with it.
 ///
 /// Recognition is CPU or GPU bound and takes tens of seconds, so it runs on a
@@ -10174,28 +10227,17 @@ async fn create_song_karaoke(
     if matches!(config.provider, lyrics_sync::AsrProvider::Whisper | lyrics_sync::AsrProvider::Parakeet) {
         card_free_of_training(&state, "make karaoke").await?;
     }
-    if !config.available() {
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.off".into()));
-    }
-    let song = state
-        .library
-        .get_song(&id)
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "no such song".into()))?;
-    refuse_trashed(&song)?;
-    let audio = state
-        .library
-        .media_path_for_song(&song)
-        .map(|path| path.to_string_lossy().into_owned())
-        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no audio to listen to".into()))?;
+    require_karaoke_enabled(&config)?;
+    let song = karaoke_song(&state.library, &id)?;
+    let audio = karaoke_audio(state.library.media_path_for_song(&song))?.to_string_lossy().into_owned();
     if !auto_title::has_sung_lines(&song.lyrics) {
-        return Err(api_error(StatusCode::BAD_REQUEST, "karaoke.instrumental".into()));
+        return Err(karaoke_error(StatusCode::BAD_REQUEST, "karaoke.instrumental"));
     }
     // Pressing the button on a track is the instruction to time it. If the
     // chosen local recogniser is not on disk yet, that is a download to start,
     // not a refusal to hand back.
     if ensure_local_recogniser(&state, &config, &id).await.is_err() {
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.model-missing".into()));
+        return Err(karaoke_error(StatusCode::CONFLICT, KARAOKE_MODEL_MISSING));
     }
 
     let words = match recognised_words(&state, &config, std::path::PathBuf::from(&audio), request.language.clone()).await {
@@ -10211,17 +10253,19 @@ async fn create_song_karaoke(
     // drifts off the singing immediately.
     let lines = lyrics_sync::align_lyrics_words(&words, &song.lyrics);
     if lines.is_empty() {
-        work_ended(&state, "karaoke", Err("karaoke.no-match"), false);
-        return Err(api_error(StatusCode::BAD_GATEWAY, "karaoke.no-match".into()));
+        work_ended(&state, "karaoke", Err(KARAOKE_NO_MATCH), false);
+        return Err(karaoke_error(StatusCode::BAD_GATEWAY, KARAOKE_NO_MATCH));
     }
     let lrc = lyrics_sync::enhanced_lrc(&lines);
-    store_karaoke(|| state.library.set_song_lrc(&id, &lrc).map(|_| ()), |ended| work_ended(&state, "karaoke", ended, false))
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error))?;
+    store_karaoke(|| state.library.set_song_lrc(&id, &lrc).map(|_| ()), |ended| work_ended(&state, "karaoke", ended, false))?;
     Ok(Json(serde_json::json!({ "lrc": lrc, "lines": lines.len(), "provider": config.provider })))
 }
 
 /// Stores a karaoke that was made, and counts it made only once it is stored.
-fn store_karaoke(save: impl FnOnce() -> anyhow::Result<()>, ended: impl FnOnce(Result<(), &str>)) -> Result<(), String> {
+fn store_karaoke(
+    save: impl FnOnce() -> anyhow::Result<()>,
+    ended: impl FnOnce(Result<(), &str>),
+) -> Result<(), (StatusCode, Json<ApiError>)> {
     match save() {
         Ok(()) => {
             ended(Ok(()));
@@ -10230,7 +10274,7 @@ fn store_karaoke(save: impl FnOnce() -> anyhow::Result<()>, ended: impl FnOnce(R
         Err(error) => {
             let reason = error.to_string();
             ended(Err(&reason));
-            Err(reason)
+            Err(typed_coded_error(StatusCode::INTERNAL_SERVER_ERROR, LRC_SAVE_FAILED, reason))
         }
     }
 }
@@ -10263,25 +10307,15 @@ async fn recognise_lyrics(
     Json(mut request): Json<RecogniseLyricsRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let config = state.lyrics_sync_config.read().await.clone();
-    if config.provider == lyrics_sync::AsrProvider::None {
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.no-recogniser".into()));
-    }
+    require_lyrics_recogniser(config.provider)?;
     if matches!(config.provider, lyrics_sync::AsrProvider::Whisper | lyrics_sync::AsrProvider::Parakeet) {
         card_free_of_training(&state, "recognise lyrics").await?;
     }
-    if !config.available() {
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.off".into()));
-    }
+    require_karaoke_enabled(&config)?;
     let (audio, sent) = match (&request.song_id, request.audio_base64.take()) {
         (Some(id), _) => {
-            let song = state
-                .library
-                .get_song(id)
-                .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-                .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "no such song".into()))?;
-            refuse_trashed(&song)?;
-            let path = cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals"))
-                .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no audio to listen to".into()))?;
+            let song = karaoke_song(&state.library, id)?;
+            let path = karaoke_audio(cover_lyrics_source(&state.library, &song, stem_path(&state, id, "vocals")))?;
             (path, false)
         }
         (None, Some(encoded)) => {
@@ -10311,7 +10345,7 @@ async fn recognise_lyrics(
         if sent {
             std::fs::remove_file(&audio).ok();
         }
-        return Err(api_error(StatusCode::CONFLICT, "karaoke.model-missing".into()));
+        return Err(karaoke_error(StatusCode::CONFLICT, KARAOKE_MODEL_MISSING));
     }
     let heard = recognised_words(&state, &config, audio.clone(), request.language.clone()).await;
     if sent {
@@ -10319,7 +10353,7 @@ async fn recognise_lyrics(
             eprintln!("[ERROR] could not remove the recording {}: {error}", audio.display());
         }
     }
-    let lyrics = prepare::recognised_lyrics(&heard?).ok_or_else(|| api_error(StatusCode::BAD_GATEWAY, lyrics_sync::NO_WORDS.to_string()))?;
+    let lyrics = prepare::recognised_lyrics(&heard?).ok_or_else(|| karaoke_error(StatusCode::BAD_GATEWAY, lyrics_sync::NO_WORDS))?;
     Ok(Json(serde_json::json!({ "text": lyrics, "provider": config.provider })))
 }
 
@@ -15789,6 +15823,13 @@ fn api_error(status: StatusCode, error: String) -> (StatusCode, Json<ApiError>) 
     (status, Json(ApiError { error, code: None }))
 }
 
+fn typed_coded_error(status: StatusCode, code: &'static str, error: impl Into<String>) -> (StatusCode, Json<ApiError>) {
+    (status, Json(ApiError { error: error.into(), code: Some(code) }))
+}
+
+fn karaoke_error(status: StatusCode, code: &'static str) -> (StatusCode, Json<ApiError>) {
+    typed_coded_error(status, code, code)
+}
 
 /// A refusal the window words in the person's language: a stable `code`, and the system's words in `error`.
 pub(crate) fn coded_error(status: StatusCode, code: &str, error: impl Into<String>) -> (StatusCode, Json<Value>) {
@@ -16522,11 +16563,93 @@ mod tests {
     fn a_karaoke_that_was_not_stored_is_not_counted_made() {
         let mut counted = Vec::new();
         let failed = store_karaoke(|| Err(anyhow::anyhow!("disk full")), |ended| counted.push(ended.map_err(str::to_string)));
-        assert_eq!(failed, Err("disk full".into()));
+        assert_karaoke_failure(failed.unwrap_err(), StatusCode::INTERNAL_SERVER_ERROR, "lrc_save_failed", "disk full");
         assert_eq!(counted, vec![Err("disk full".to_string())]);
         counted.clear();
-        assert_eq!(store_karaoke(|| Ok(()), |ended| counted.push(ended.map_err(str::to_string))), Ok(()));
+        store_karaoke(|| Ok(()), |ended| counted.push(ended.map_err(str::to_string))).unwrap();
         assert_eq!(counted, vec![Ok(())]);
+    }
+
+    fn assert_karaoke_failure(failure: (StatusCode, Json<ApiError>), status: StatusCode, code: &str, error: &str) {
+        assert_eq!(failure.0, status);
+        assert_eq!(serde_json::to_value(failure.1.0).unwrap(), serde_json::json!({ "error": error, "code": code }));
+    }
+
+    #[test]
+    fn karaoke_refusals_keep_the_legacy_error_alongside_the_code() {
+        let disabled = lyrics_sync::LyricsSyncConfig {
+            provider: lyrics_sync::AsrProvider::OpenRouter,
+            ..Default::default()
+        };
+        assert_karaoke_failure(require_karaoke_enabled(&disabled).unwrap_err(), StatusCode::CONFLICT, "karaoke.off", "karaoke.off");
+        assert_karaoke_failure(
+            require_lyrics_recogniser(lyrics_sync::AsrProvider::None).unwrap_err(),
+            StatusCode::CONFLICT, "karaoke.no-recogniser", "karaoke.no-recogniser",
+        );
+        for (status, code, legacy) in [
+            (StatusCode::BAD_REQUEST, "karaoke.instrumental", "karaoke.instrumental"),
+            (StatusCode::CONFLICT, KARAOKE_MODEL_MISSING, "karaoke.model-missing"),
+            (StatusCode::BAD_GATEWAY, KARAOKE_NO_MATCH, "karaoke.no-match"),
+        ] {
+            assert_karaoke_failure(karaoke_error(status, code), status, legacy, legacy);
+        }
+
+        let root = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(root.path().join("library.sqlite"), root.path().join("media")).unwrap();
+        let song = library.create_song(library::SongInput {
+            title: "Harbour".into(),
+            audio_path: None,
+            caption: String::new(),
+            lyrics: String::new(),
+            metadata: Value::Null,
+            generation_settings: Value::Null,
+            engine_id: "manual".into(),
+            profile_id: None,
+            replay_request: None,
+            audio_codes: None,
+            source: "manual".into(),
+        }).unwrap();
+        assert_karaoke_failure(
+            karaoke_song(&library, "missing").err().expect("missing song"),
+            StatusCode::NOT_FOUND, "song_not_found", "no such song",
+        );
+        let found = karaoke_song(&library, &song.id).unwrap();
+        assert_karaoke_failure(
+            karaoke_audio(library.media_path_for_song(&found)).unwrap_err(),
+            StatusCode::BAD_REQUEST, "song_no_audio", "this track has no audio to listen to",
+        );
+        library.set_song_trashed(&song.id, true, None).unwrap();
+        assert_karaoke_failure(
+            karaoke_song(&library, &song.id).err().expect("trashed song"),
+            StatusCode::CONFLICT, "song_trashed",
+            "\"Harbour\" is in the library's bin; restore it in Library - Bin to work with it",
+        );
+    }
+
+    #[tokio::test]
+    async fn karaoke_activity_keeps_failure_detail_and_clears_stale_codes() {
+        let activity = RwLock::new(Vec::new());
+        for phase in ["running", "done"] {
+            note_activity(
+                &activity, "song", "Harbour", "karaoke", "failed",
+                Some("download failed: disk full".into()), Some(KARAOKE_MODEL_MISSING),
+            ).await;
+            let entries = serde_json::to_value(&*activity.read().await).unwrap();
+            assert_eq!(entries, serde_json::json!([{
+                "song_id": "song", "title": "Harbour", "kind": "karaoke", "state": "failed",
+                "detail": "download failed: disk full", "code": "karaoke.model-missing",
+            }]));
+            note_activity(&activity, "song", "Harbour", "karaoke", phase, None, None).await;
+            let entries = serde_json::to_value(&*activity.read().await).unwrap();
+            assert_eq!(entries, serde_json::json!([{
+                "song_id": "song", "title": "Harbour", "kind": "karaoke", "state": phase,
+            }]));
+        }
+        note_activity(&activity, "song", "Harbour", "cover", "failed", Some("no cover".into()), None).await;
+        let entries = serde_json::to_value(&*activity.read().await).unwrap();
+        assert_eq!(entries[1], serde_json::json!({
+            "song_id": "song", "title": "Harbour", "kind": "cover", "state": "failed", "detail": "no cover",
+        }));
     }
 
     /// Every file the editor page loads has to be embedded; a missing
@@ -17661,10 +17784,23 @@ mod tests {
     /// A cloud answer without timed words gets the buried-vocal hearing as a local "no words" does, and is not the
     /// "no words" that marks a dataset song instrumental.
     #[test]
-    fn a_cloud_answer_without_timings_is_heard_again_but_not_called_instrumental() {
-        assert!(nothing_heard(&anyhow::anyhow!("{}", lyrics_sync::NO_WORDS)));
-        assert!(nothing_heard(&anyhow::anyhow!("{}", lyrics_sync::NO_TIMINGS)));
-        assert!(!nothing_heard(&anyhow::anyhow!("the recogniser stopped: out of memory")));
+    fn karaoke_recogniser_failure_distinguishes_no_words_from_no_timings() {
+        for (sentinel, legacy) in [
+            (lyrics_sync::NO_WORDS, "karaoke.no-words"),
+            (lyrics_sync::NO_TIMINGS, "karaoke.no-timings"),
+        ] {
+            let error = anyhow::anyhow!(sentinel);
+            assert_eq!(nothing_heard_code(&error), Some(legacy));
+            assert_karaoke_failure(recogniser_failure(error), StatusCode::BAD_GATEWAY, legacy, legacy);
+        }
+        let wrapped = anyhow::anyhow!(lyrics_sync::NO_WORDS).context("recognition failed");
+        assert_karaoke_failure(recogniser_failure(wrapped), StatusCode::BAD_GATEWAY, "karaoke.no-words", "recognition failed");
+        let detail = "the recogniser stopped: song_not_found";
+        let error = anyhow::anyhow!(detail);
+        assert_eq!(nothing_heard_code(&error), None);
+        let (status, Json(error)) = recogniser_failure(error);
+        assert_eq!(status, StatusCode::BAD_GATEWAY);
+        assert_eq!(serde_json::to_value(error).unwrap(), serde_json::json!({ "error": detail }));
         assert!(!lyrics_sync::NO_TIMINGS.contains(lyrics_sync::NO_WORDS), "dataset preparation tells them apart by NO_WORDS");
     }
 
