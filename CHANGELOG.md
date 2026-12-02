@@ -23,6 +23,8 @@ Windows build.
 - **Start a song from the notes you just transcribed**: use Song from notes in the MIDI result to bring those notes into Create without exporting and importing the MIDI yourself.
 - **Put recognised words into the lyrics field**: send the transcript from the recognition result straight to Create when the selected model takes lyrics. Cancelling the transfer leaves the transcript available.
 - **Jump to a line or word by clicking the karaoke lyrics** ([#601](https://github.com/timoncool/YuE2-Studio/issues/601)): select a line to hear it from the start, or a timed word to hear it from there, including in the fullscreen player.
+- **Compare and rate songs side by side** ([#609](https://github.com/timoncool/YuE2-Studio/issues/609)): open Compare from a song's menu or select two playable songs in the library. Switch between them at the same playback position, keep one, or move the other to the bin. Rate songs in the comparison, library, player or song details, and sort or filter the library by rating.
+- **Start a score from your own melody**: hum or play a melody, import MIDI, pick a recording, compose from scratch, or continue an existing score. Before you create a song, the score card tells you if the engine cannot sing the score and offers a fix.
 
 ### Changed
 
@@ -51,6 +53,12 @@ Windows build.
 - **Get clearer errors and more usable controls throughout the studio**: warnings and failures say what happened and keep raw messages under Details. Where available, Retry, Diagnostics and Report a problem are next to the error. Searchable choices, visible focus, larger targets and layouts that fit narrow windows make controls easier to use. Cancelled downloads no longer show as errors.
 - **Find new items in the sidebar**: News shows the number of new items so you can tell when there is something to read.
 - **Find first-song instructions, current screens and speed figures in the guides**: the README links to platform guides and a gallery of the updated studio, while the site puts speed by graphics card in view and groups detailed benchmarks, extra samples and reviews together. The Portuguese README uses European Portuguese.
+- **Edit score parts without losing the full MIDI** ([#614](https://github.com/timoncool/YuE2-Studio/issues/614)): apply edits to vocal, instrument and chord tracks while keeping chord symbols and sections. The editor keeps the full MIDI alongside the notation when you reopen the score and identifies unreadable chords by bar and beat.
+- **Queue vocal replacements and preview a fragment first**: replacements from Voices, the song menu or MCP wait their turn, can be cancelled, and survive a restart. Seed-VC and SoulX install with progress and Cancel. Voice training takes its name from the dataset and installs the voice when training finishes.
+- **Control DJ access and stem separation** ([#595](https://github.com/timoncool/YuE2-Studio/issues/595)): show or hide DJ in the sidebar without removing it from the player bar. Stem separation shows its current stage and offers Cancel while running or Retry after a failure.
+- **Get one ready notification for a single-song job**: the first song can announce itself early; the final notice reports the track count for a multi-song job without repeating a single-song notice.
+- **Give active engines more time to start**: Studio waits while the engine is doing startup work instead of stopping after a fixed minute. If startup stalls, the error includes the last line of the startup log.
+- **Reorder songs in playlists and albums**: move a song up or down without moving hidden songs out of place.
 
 ### Fixed
 
@@ -71,6 +79,14 @@ Windows build.
 - **ACE-Step detects the vocal language from the words**: Auto uses the script of the lyrics, or of the idea when the planner writes the song, instead of forcing English. The ACE-Step form, synthesis choices and source card also have Portuguese labels.
 - **Albums and DJ mode use your interface language**: DJ controls and album actions are translated in all studio languages. The album page refers to albums rather than playlists, and its Back button no longer covers the artwork.
 - **Native RVC converts full-length songs** ([#619](https://github.com/timoncool/YuE2-Studio/issues/619)): long vocals are converted in overlapping sections and joined without changing their timing against the accompaniment.
+- **Video exports keep more detail in moving backgrounds** ([#593](https://github.com/timoncool/YuE2-Studio/issues/593)): WebCodecs uses a higher default bitrate with variable bitrate and quality mode. WebAssembly export captures higher-quality frames and uses a higher-quality H.264 setting.
+- **LoRA model downloads no longer hold up Create** ([#611](https://github.com/timoncool/YuE2-Studio/issues/611)): required models download before training takes the engine. A failed download offers Retry, and the captioner download can be cancelled.
+- **Recognise cover lyrics from the saved vocal** ([#604](https://github.com/timoncool/YuE2-Studio/issues/604)): Studio uses the saved vocal stem for covers. OpenRouter receives chunks split at quiet points, and Studio puts the recognised words back on the original timeline.
+- **See why the audio.cpp server did not start** ([#600](https://github.com/timoncool/YuE2-Studio/issues/600)): Studio distinguishes a Windows launch refusal from an engine exit, skips unused library paths, and keeps the failed server's output after a restart.
+- **Playback keeps its sound after a render**: Studio keeps one playback audio graph, and renaming the playing song no longer breaks seeking from the lyrics.
+- **See why a microphone take ended without saving**: the recorder reports a lost input device or failed save instead of silently resetting.
+- **Automatic covers stop retrying a refused key or missing credits**: change the OpenRouter key or complete a successful manual retry to resume automatic covers.
+- **The audio editor follows the Studio language**: AudioMass menus, dialogs, titles and help are available in all six Studio languages.
 
 ## 2026-11-21 — 5.0.0
 
