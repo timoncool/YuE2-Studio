@@ -1,7 +1,7 @@
 import React from 'react';
 import { AudioLines, ChevronRight, Drum, Guitar, MicVocal, Music, Piano } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import type { TranslationKey } from '../i18n/translations';
+import { stemNameKey } from '../services/stemName';
 import { stemOf } from '../services/songStems';
 import type { Song } from '../types';
 
@@ -18,7 +18,7 @@ export function useStemName(): (song: Song) => string {
   const { t } = useI18n();
   return song => {
     const stem = stemOf(song) ?? 'other';
-    return t(`stem_${stem}` as TranslationKey) || stem;
+    return t(stemNameKey(stem));
   };
 }
 

@@ -27,6 +27,7 @@ const model = { id: 'apollo', label: 'Apollo', bytes: 66_398_592, note: 'Apollo 
 const ready = { model, runtime_installed: true, ready: true, missing_bytes: 0, error: null, download: null, run: null };
 const missing = { ...ready, ready: false, model: { ...model, installed: false }, missing_bytes: 66_398_592 };
 const copy = restoreToolStrings.en;
+const devices = { tools: { restore: { device: 'auto', build: 'CUDA 13', error: null, card: 'CUDA 13' } } };
 
 function serve(status: unknown, answers: Record<string, { status: number; body: unknown }> = {}) {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
@@ -75,17 +76,50 @@ describe('RestoreTool', () => {
   });
 
   it.each([
-    { installed: true, modelState: 'Downloaded', total: '128 MB' },
-    { installed: false, modelState: 'Weight files · 63 MB', total: '191 MB' },
-  ])('reports model weights separately from the runtime download when installed=$installed', async ({ installed, modelState, total }) => {
+    { installed: true, total: '128 MB' },
+    { installed: false, total: '191 MB' },
+  ])('says on the model card what the header and the button say when the weights are installed=$installed', async ({ installed, total }) => {
     const runtimeBytes = 128 * 1024 * 1024;
     serve({ ...missing, model: { ...model, installed }, runtime_installed: false,
       missing_bytes: runtimeBytes + (installed ? 0 : model.bytes) });
     await open();
     const modelCard = host.querySelector('button[role="radio"]');
-    expect(modelCard?.textContent).toContain(modelState);
-    expect(modelCard?.textContent).not.toContain(total);
+    expect(modelCard?.lastElementChild?.textContent).toBe(`Needs a download · ${total}`);
+    expect(host.querySelector('header')?.textContent).toContain(`Needs a download · ${total}`);
     expect(button('Download Apollo')?.textContent).toContain(total);
+  });
+
+  it('says nothing about the download on the model card while it is going', async () => {
+    serve({ ...missing, download: { downloaded_bytes: 1024, total_bytes: missing.missing_bytes, done: false, error: null } });
+    await open();
+    expect(host.querySelector('button[role="radio"]')?.textContent).toBe(`Apollo${copy.modelHint}`);
+  });
+
+  it('shows the refusal of the service by its code instead of crashing on its body, and clears it when the service answers', async () => {
+    let refuse = true;
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/v1/tools/devices') return Response.json(devices);
+      return refuse ? Response.json({ error: 'restore state is locked' }, { status: 500 }) : Response.json(ready);
+    }));
+    await open();
+    const note = () => host.querySelector('[role="alert"]');
+    expect(note()?.textContent).toContain('Could not read the state of the tool');
+    expect(note()?.textContent).toContain('The service replied with status 500.');
+    expect(host.querySelector('button[role="radio"]')?.textContent).toBe(`Apollo${copy.modelHint}`);
+
+    refuse = false;
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
+    expect(note()).toBeNull();
+    expect(host.querySelector('button[role="radio"]')?.lastElementChild?.textContent).toBe('Downloaded');
+  });
+
+  it('shows a lost connection as a failure of reading the state', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === '/v1/tools/devices') return Response.json(devices);
+      throw new TypeError('Failed to fetch');
+    }));
+    await open();
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not read the state of the tool');
   });
 
   it('warns above the enabled Restore button and focuses it when choosing the original', async () => {
@@ -186,7 +220,6 @@ describe('RestoreTool', () => {
   });
 
   it.each([true, false])('hands off download progress focus only if it still has focus: %s', async keepProgressFocus => {
-    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
     serve({ ...missing, download: { downloaded_bytes: 1024, total_bytes: missing.missing_bytes, done: false, error: null } });
     await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
     await click(button(copy.chooseSource));
@@ -195,7 +228,7 @@ describe('RestoreTool', () => {
     const modelCard = host.querySelector<HTMLButtonElement>('button[role="radio"]')!;
     if (!keepProgressFocus) modelCard.focus();
     serve(ready);
-    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 1100)); });
     const restore = button('restoreStart')!;
     expect(restore.disabled).toBe(false);
     expect(document.activeElement).toBe(keepProgressFocus ? restore : modelCard);

@@ -8,6 +8,7 @@ import { SoundEffectsTool } from './SoundEffectsTool';
 import { MidiTool } from './midi/MidiTool';
 import { StudioToolsPanel } from './StudioToolsPanel';
 import { ToolModelPicker } from './ToolModelPicker';
+import { toolDevicesFixture } from './toolDevicesFixture';
 
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key, language: 'en' }),
@@ -50,13 +51,13 @@ afterEach(() => {
 });
 
 describe('ToolModelPicker', () => {
-  it('labels the restore model file size as weights rather than the total download', () => {
+  it('says the same on the card of any tool: the size is what the header and the button name', () => {
     const [restore] = renderPicker({
       tool: 'restore',
-      models: [{ id: 'apollo', name: 'Apollo', installed: false, bytes: 63 * 1024 * 1024 }],
+      models: [{ id: 'apollo', name: 'Apollo', installed: false, bytes: 191 * 1024 * 1024 }],
       value: 'apollo',
     });
-    expect(restore.lastElementChild?.textContent).toBe('Weight files · 63 MB');
+    expect(restore.lastElementChild?.textContent).toBe('Needs a download · 191 MB');
   });
 
   it('shows the download state and size only when supplied', () => {
@@ -154,7 +155,7 @@ describe('Model download status from the tool APIs', () => {
   async function renderMidi(status: unknown) {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
       if (url === '/v1/midi') return Response.json(status);
-      if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+      if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
       throw new Error(`Unexpected request: ${url}`);
     }));
     await act(async () => root.render(<MidiTool songId="" songTitle="" />));
@@ -182,19 +183,19 @@ describe('Model download status from the tool APIs', () => {
     expect(host.textContent).toContain('Download MuScriptor (midisize_small) — 363 MB');
   });
 
-  it.each(['set', 'audio.cpp'])('only hides MIDI download details for the model identified during the %s phase', async assetId => {
+  it.each(['set', 'audio.cpp'])('hides the download state of every missing MIDI model during the %s phase', async assetId => {
     const [small, medium, vocal] = await renderMidi({
       ...midiStatus,
       download: { model_id: 'small', asset_id: assetId, downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
     });
     expect(small.lastElementChild?.textContent).toBe('midiHint_all');
-    expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
+    expect(medium.lastElementChild?.textContent).toBe('midiHint_all');
     expect(vocal.lastElementChild?.textContent).toBe('Downloaded');
     expect(host.querySelector('header')?.textContent).toContain('Downloading MuScriptor (midisize_small)');
 
     act(() => medium.click());
     expect(medium.getAttribute('aria-checked')).toBe('true');
-    expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
+    expect(medium.lastElementChild?.textContent).toBe('midiHint_all');
     expect(host.textContent).toContain('Downloading MuScriptor (midisize_small)');
     expect(host.textContent).not.toContain('Downloading MuScriptor (midisize_medium)');
   });
@@ -204,8 +205,8 @@ describe('Model download status from the tool APIs', () => {
       ...midiStatus,
       download: { asset_id: 'muscriptor-small-model', downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
     });
-    expect(small.lastElementChild?.textContent).toBe('Needs a download · 63 MB');
-    expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
+    expect(small.lastElementChild?.textContent).toBe('midiHint_all');
+    expect(medium.lastElementChild?.textContent).toBe('midiHint_all');
     expect(host.querySelector('header')?.textContent).toContain('Downloading… · 1 MB / 63 MB');
     expect(host.textContent).not.toContain('Downloading MuScriptor');
   });
@@ -219,7 +220,7 @@ describe('Model download status from the tool APIs', () => {
       }
       if (url === '/v1/separation/status') return Response.json(readStatus(engine));
       if (url === '/v1/library/songs') return Response.json([]);
-      if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+      if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
       if (['/v1/midi', '/v1/openrouter/catalog', '/v1/openrouter/settings', '/v1/karaoke/status'].includes(url)) {
         return Response.json({});
       }
@@ -240,7 +241,7 @@ describe('Model download status from the tool APIs', () => {
         card: null,
         missing_bytes: engine === 'htdemucs' && !weightsInstalled ? 63 * mib : 0,
     }));
-    expect(htdemucs.lastElementChild?.textContent).toContain('HT-Demucs');
+    expect(htdemucs.lastElementChild?.textContent).toBe('Needs a download');
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
 
     await act(async () => htdemucs.click());
@@ -291,7 +292,7 @@ describe('Model download status from the tool APIs', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === url) return Response.json(model);
-      if (path === '/v1/tools/devices') return Response.json({ tools: {} });
+      if (path === '/v1/tools/devices') return Response.json(toolDevicesFixture);
       throw new Error(`Unexpected request: ${path}`);
     }));
     await act(async () => root.render(<Tool control="" busy={false} onGenerate={vi.fn()} />));
@@ -327,7 +328,7 @@ describe('Model download status from the tool APIs', () => {
     };
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
       if (path === url) return Response.json(status);
-      if (path === '/v1/tools/devices') return Response.json({ tools: {} });
+      if (path === '/v1/tools/devices') return Response.json(toolDevicesFixture);
       throw new Error(`Unexpected request: ${path}`);
     }));
     await act(async () => root.render(<Tool control="" busy={false} onGenerate={vi.fn()} />));

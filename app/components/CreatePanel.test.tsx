@@ -13,6 +13,7 @@ import { rvcApplyStrings } from '../i18n/rvcApply';
 import { rvcQuickStrings } from '../i18n/rvcQuick';
 import { voicesPageStrings } from '../i18n/voicesPage';
 import { yue2 } from '../i18n/yue2';
+import { toolDevicesFixture } from './toolDevicesFixture';
 
 const bridgeCommands = new Map<string, (args: Record<string, unknown>) => unknown>();
 const composeScore = vi.fn();
@@ -3061,6 +3062,8 @@ describe('tool result navigation', () => {
         if (url === '/v1/library/playlists') return Response.json([]);
         if (url === '/v1/music/jobs' || url === '/v1/music/jobs/ended') return Response.json([]);
         if (url === '/v1/mic') return Response.json({ recording: false });
+        if (/^\/v1\/library\/songs\/[^/]+\/stems$/.test(url)) return Response.json({ stems: [] });
+        if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
         if (url.startsWith('/v1/hub/state?')) return Response.json({ items: [], telemetry: { enabled: false, acknowledged: true } });
         if (url === '/setup/update') return Response.json({ plan: { show: false, updated: [], added: [] } });
       }

@@ -8,6 +8,7 @@ const bundled = catalogue.voices;
 import { I18nProvider } from '../context/I18nContext';
 import { VoicesPage } from './VoicesPage';
 import { MidiTool } from './midi/MidiTool';
+import { toolDevicesFixture } from './toolDevicesFixture';
 
 vi.mock('./TrainingPanel', () => ({ TrainingPanel: () => null }));
 
@@ -197,7 +198,7 @@ it('makes a song only from MIDI loaded for the selected track', async () => {
   const secondMidi = new Promise<Response>(resolve => { finishSecondMidi = resolve; });
   const fetchStudio = vi.fn(async (url: string) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === '/v1/library/songs/first/midi') return Response.json(notes);
     if (url === '/v1/library/songs/second/midi') return secondMidi;
     if (url === '/v1/library/songs/second') return Response.json({ id: 'second', title: 'Second track' });
@@ -260,7 +261,7 @@ it.each([
       run = { song_id: 'source-song', stage: 'reading', done: false };
       return Response.json({});
     }
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === '/v1/library/songs/source-song/midi') return readMidi();
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -333,7 +334,7 @@ it('clears the MIDI read error and discards a pending retry after deletion', asy
     .mockResolvedValueOnce(new Response(null, { status: 404 }));
   const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === midiUrl) {
       if (request?.method === 'DELETE') return new Response(null, { status: 204 });
       return readMidi();
@@ -392,7 +393,7 @@ it('clears the deleted preview without aborting the newly selected track’s rea
   const secondRead = new Promise<Response>(resolve => { finishSecondRead = resolve; });
   const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === firstUrl) return request?.method === 'DELETE' ? deletion : Response.json(midi);
     if (url === secondUrl) return secondRead;
     throw new Error(`Unexpected request: ${url}`);
@@ -451,7 +452,7 @@ it('loads a replacement saved while the MIDI delete response is pending', async 
     .mockResolvedValueOnce(Response.json(replacement));
   const fetchStudio = vi.fn(async (url: string, request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === midiUrl) return request?.method === 'DELETE' ? deletion : readMidi();
     throw new Error(`Unexpected request: ${url}`);
   });
@@ -498,7 +499,7 @@ it('keeps the selected track’s MIDI when a previous track responds late', asyn
   const firstMidi = new Promise<Response>(resolve => { finishFirstMidi = resolve; });
   const fetchStudio = vi.fn(async (url: string, _request?: RequestInit) => {
     if (url === '/v1/midi') return Response.json({ run: null, sizes: [] });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === '/v1/library/songs/first/midi') return firstMidi;
     if (url === '/v1/library/songs/second/midi') return Response.json({ ...midi, notes: [firstNote, secondNote] });
     throw new Error(`Unexpected request: ${url}`);

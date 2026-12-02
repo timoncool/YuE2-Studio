@@ -1422,6 +1422,7 @@ export const zh = {
     replaceStemsConfirm: '替换分轨',
     stem_guitar: '吉他',
     stem_piano: '钢琴',
+    stem_unknown: '音轨',
     coversSection: '封面',
     coversSectionHint: '为没有封面的曲目提供照片、图案或生成封面',
     coverTemplatesHint: '模板就是风格，只写一次。其余由曲目填充：{title}、{style}、{excerpt}、{lyrics} 和 {duration} 会替换为该曲目的真实内容。新封面从默认模板开始。',

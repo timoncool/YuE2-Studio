@@ -1416,6 +1416,7 @@ export const en = {
     replaceStemsConfirm: 'Replace the stems',
     stem_guitar: 'Guitar',
     stem_piano: 'Piano',
+    stem_unknown: 'Part',
     coversSection: 'Cover art',
     coversSectionHint: 'A photo, a pattern or a generated cover for tracks without one',
     coverTemplatesHint: 'A template is the look, written once. The track fills in the rest: {title}, {style}, {excerpt}, {lyrics} and {duration} are replaced with what the track actually has. The default is what a new cover starts from.',

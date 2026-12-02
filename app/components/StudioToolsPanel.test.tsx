@@ -13,6 +13,7 @@ import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import { libraryChanged, queryClient } from '../services/studioQueries';
 import type { NativeLibrarySong } from '../types';
 import { StudioToolsPanel } from './StudioToolsPanel';
+import { toolDevicesFixture } from './toolDevicesFixture';
 
 vi.mock('./NewsPage', () => ({ NewsPage: () => null }));
 vi.mock('./CreatePanel', () => ({ CreatePanel: () => null }));
@@ -41,7 +42,8 @@ it('restores each Recognise entry’s last picked track and transcript with Back
     if (url === '/v1/mic') return Response.json({ recording: false, devices: [] });
     if (url === '/v1/karaoke/status') return Response.json({ provider: 'whisper' });
     if (url === '/v1/separation/status') return Response.json({ ready: true, model: { installed: true } });
-    if (url === '/v1/tools/devices') return Response.json({ tools: {} });
+    if (/^\/v1\/library\/songs\/[^/]+\/stems$/.test(url)) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
     if (url === '/v1/lyrics/recognise') return recognise(JSON.parse(String(init?.body)).song_id);
     return Response.json({});
   });
@@ -139,6 +141,7 @@ it.each(['after lookup', 'during lookup', 'cached replacement', 'file restoratio
     });
     if (url === '/v1/restore/start') return start(init);
     if (url === '/v1/separation/status') return Response.json({ ready: true, model: { installed: true } });
+    if (/^\/v1\/library\/songs\/[^/]+\/stems$/.test(url)) return Response.json({ stems: [] });
     return Response.json({});
   });
 

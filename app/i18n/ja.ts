@@ -1420,6 +1420,7 @@ export const ja = {
     replaceStemsConfirm: 'ステムを置き換える',
     stem_guitar: 'ギター',
     stem_piano: 'ピアノ',
+    stem_unknown: 'パート',
     coversSection: 'ジャケット',
     coversSectionHint: 'カバーのない曲に写真・模様・生成カバー',
     coverTemplatesHint: 'テンプレートは一度だけ書くスタイルです。残りは曲が埋めます：{title}、{style}、{excerpt}、{lyrics}、{duration} はその曲の実データに置き換わります。新しいジャケットは既定のテンプレートから始まります。',

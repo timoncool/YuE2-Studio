@@ -1426,6 +1426,7 @@ export const ru = {
     replaceStemsConfirm: 'Заменить стемы',
     stem_guitar: 'Гитара',
     stem_piano: 'Пианино',
+    stem_unknown: 'Дорожка',
     coversSection: 'Обложки',
     coversSectionHint: 'Фото, узор или генерация для треков без обложки',
     coverTemplatesHint: 'Шаблон — это стиль, написанный один раз. Остальное подставляет трек: {title}, {style}, {excerpt}, {lyrics} и {duration} заменяются реальными данными. С базового шаблона начинается каждая новая обложка.',

@@ -1,3 +1,5 @@
+import { knownStemKey } from './stemName';
+
 /** A run of a tool as the service reports it: the song it works on and whether it has ended. */
 export interface ToolRun {
   song_id: string | null;
@@ -60,8 +62,8 @@ export function stemForRestore(songs: Derived[], chosenId: string, label: (key: 
 
   const stem = chosen.settings?.stem;
   const name = typeof stem === 'string' && stem ? stem : 'other';
-  const key = `stem_${name}`;
-  const text = label(key);
+  const key = knownStemKey(name);
+  const text = key === null ? '' : label(key);
   const stemLabel = text === key ? '' : text;
 
   const visited = new Set([chosenId]);

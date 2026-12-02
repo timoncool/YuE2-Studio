@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { SELF_READ, useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
+import { useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
+import { readOk, readStatus, sameFailure, statusFailure } from '../services/toolStatus';
+import { stemNameKey } from '../services/stemName';
 import { karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { AudioWaveform, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, FileAudio, KeyboardMusic, Loader2, Piano, Play, Scissors, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -29,7 +31,7 @@ import { CatalogSegments } from './kit/Catalog';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
-import { ErrorNote } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, type Failure } from './kit/ErrorNote';
 import { failureStrings } from '../i18n/failures';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
@@ -129,8 +131,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const settingsRevision = useRef(0);
   // separating again replaces the stems the song has: asked first
   const [confirmReplace, setConfirmReplace] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
+  const [statusError, setStatusError] = useState<Failure | null>(null);
   const [asrError, setAsrError] = useState<string | null>(null);
+  const [asrCatalogError, setAsrCatalogError] = useState<Failure | null>(null);
   const [processError, setProcessError] = useState<string | null>(null);
   const [tool, setTool] = useState<ToolId>(() => initialTool ?? rememberedTool());
   const [listOnly, setListOnly] = useState(!initialTool);
@@ -185,14 +189,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       const playable = list.filter(song => song.audio_path);
       setSongs(playable);
       setSongsError(null);
-      const runOf = (path: string) =>
-        fetch(path, { headers: SELF_READ })
-          .then(response => response.json() as Promise<{ run?: ToolRun | null }>)
-          .then(body => body.run ?? null)
-          .catch((error: unknown) => {
-            console.error(`[ERROR] the run at ${path} was not read:`, error);
-            return null;
-          });
+      const runOf = (path: string) => readStatus<{ run: ToolRun | null }>(path).then(body => body.run);
       const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
       setSongId(current => current || toolsSongOnOpen(playable.map(song => song.id), runs));
     } catch (failure) {
@@ -217,52 +214,53 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 
   useEffect(() => {
     void loadSongs();
-    void fetch('/v1/openrouter/catalog')
-      .then(response => response.json())
-      .then((body: { models?: CatalogModel[] }) => {
-        const recognisers = (body.models ?? []).filter(model => model.capabilities.includes('speech_to_text'));
+    void readStatus<{ models: CatalogModel[] }>('/v1/openrouter/catalog')
+      .then(body => {
+        const recognisers = body.models.filter(model => model.capabilities.includes('speech_to_text'));
         setAsrModels(recognisers);
         setAsrModel(current => current || recognisers[0]?.id || '');
+        setAsrCatalogError(null);
       })
-      .catch(() => undefined);
+      .catch((problem: unknown) => setAsrCatalogError(statusFailure('openRouterCatalog', problem)));
   }, [loadSongs]);
 
   // The separation state, and which stems the chosen track already has.
   const refresh = useCallback(async () => {
     const revision = settingsRevision.current;
-    const response = await fetch('/v1/separation/status', { headers: SELF_READ });
-    if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-    const separation: SeparationStatus = await response.json();
+    const separation = await readStatus<SeparationStatus>('/v1/separation/status');
     if (revision !== settingsRevision.current) return;
-    setStatus(separation);
     if (songId) {
-      const body = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { headers: SELF_READ }).then(response => response.json());
-      setStems(body.stems ?? []);
+      const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
+      if (revision !== settingsRevision.current) return;
+      setStems(body.stems);
     }
+    setStatus(separation);
   }, [songId]);
 
   useEffect(() => {
-    return poll(() => refresh().catch(() => undefined), 1000);
+    return poll(async () => {
+      try {
+        await refresh();
+        setStatusError(null);
+      } catch (problem) {
+        setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
+      }
+    }, 1000);
   }, [refresh]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch('/v1/separation/settings', {
+      await readOk(await fetch('/v1/separation/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(next),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `${t('error')} (${response.status})`);
-      }
+      }));
       settingsRevision.current += 1;
-      setStatus(null);
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(statusFailure('componentSave', problem));
     } finally {
       setBusy(false);
     }
@@ -273,14 +271,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     setError(null);
     try {
       const path = action === 'install' ? '/v1/separation/install' : '/v1/separation/runtime/cancel';
-      const response = await fetch(path, { method: 'POST' });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `${t('error')} (${response.status})`);
-      }
+      await readOk(await fetch(path, { method: 'POST' }));
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(statusFailure(action === 'install' ? 'component' : 'componentCancel', problem));
     } finally {
       setBusy(false);
     }
@@ -297,14 +291,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `Separation could not start (${response.status})`);
-      }
+      await readOk(await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' }));
       await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(statusFailure('separate', problem));
     } finally {
       setBusy(false);
     }
@@ -369,7 +359,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
     (status.model.installed || (settings.runtime === 'cuda' && status.card === null)));
   const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem') : settings.stems.length === 0 ? page.whichStems : null;
-  const stemLabel = (stem: string) => t(`stem_${stem}` as never) || stem;
+  const stemLabel = (stem: string) => t(stemNameKey(stem));
   const openSettings = (detail: string) => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail }));
   const languages = ['ru', 'en', 'uk', 'be', 'kk', 'zh', 'ja', 'ko', 'pt', 'es', 'de', 'fr', 'it', 'pl', 'cs', 'nl', 'sv', 'fi', 'no', 'da', 'tr', 'el', 'he', 'ar', 'fa', 'hi', 'id', 'vi', 'th', 'hu', 'ro', 'bg', 'sr', 'hr', 'lt', 'lv', 'et'];
   const languageName = (code: string) => { try { return new Intl.DisplayNames([language], { type: 'language' }).of(code) ?? code; } catch { return code; } };
@@ -469,8 +459,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               onEdit={stem => void openAudioEditor(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`))}
             />
           )}
-          error={(run?.error || error || download?.error || status?.download?.error) && <>
-            <ErrorNote text={failureStrings[language].separate} detail={run?.error || error || status?.download?.error} />
+          error={(run?.error || error || statusError || download?.error || status?.download?.error) && <>
+            {(run?.error || download?.error || status?.download?.error) && <ErrorNote text={failureStrings[language].separate} detail={run?.error || status?.download?.error} />}
+            {error && <FailureNote failure={error} />}
+            {statusError && <FailureNote compact failure={statusError} />}
             {status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} />}
           </>}
           footer={status && <>{page.model}: {status.model.label}</>}>
@@ -481,17 +473,17 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
                 { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
               ] as const).map(model => {
-                if (!status || model.id !== status.engine) {
-                  // The inactive engine's readiness also depends on the runtime for the chosen device.
-                  return { ...model, installed: status?.engines?.[model.id]?.ready ? true : undefined };
-                }
+                if (!status || model.id !== status.engine) return { ...model, installed: status?.engines?.[model.id]?.ready };
                 if (status.ready) return { ...model, installed: true };
                 if (downloadingSelected || serverMissing) return model;
                 return { ...model, installed: false, bytes: status.missing_bytes || undefined };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
-              onDeviceChange={() => { settingsRevision.current += 1; setStatus(null); void refresh(); }} />
-            {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
+              onDeviceChange={() => {
+                settingsRevision.current += 1;
+                void refresh().catch(problem => setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem))));
+              }} />
+{status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
               <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
                 {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
               </SecondaryButton>
@@ -570,7 +562,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               </div>
             </div>
           )}
-          error={asrError && <ErrorNote text={failureStrings[language].recognise} detail={asrError} />}>
+          error={(asrError || asrCatalogError) && <>
+            {asrError && <ErrorNote text={failureStrings[language].recognise} detail={asrError} />}
+            {asrCatalogError && <FailureNote compact failure={asrCatalogError} />}
+          </>}>
           <div className="grid">
             <FieldLabel hidden>{page.recogniseWay}</FieldLabel>
             <CatalogSegments<'karaoke' | 'openrouter'> fill label={page.recogniseWay} value={asrWay} onChange={setChosenWay}

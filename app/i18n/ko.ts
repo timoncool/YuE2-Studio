@@ -1422,6 +1422,7 @@ export const ko = {
     replaceStemsConfirm: '스템 교체',
     stem_guitar: '기타',
     stem_piano: '피아노',
+    stem_unknown: '파트',
     coversSection: '커버',
     coversSectionHint: '커버 없는 트랙에 사진·무늬·생성 커버',
     coverTemplatesHint: '템플릿은 한 번만 쓰는 스타일입니다. 나머지는 트랙이 채웁니다: {title}, {style}, {excerpt}, {lyrics}, {duration} 이 실제 데이터로 바뀝니다. 새 커버는 기본 템플릿에서 시작합니다.',

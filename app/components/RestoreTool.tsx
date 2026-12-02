@@ -3,7 +3,8 @@ import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, Play, Sparkles, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
-import { SELF_READ } from '../services/studioQueries';
+import { poll } from '../services/poll';
+import { readStatus, sameFailure, statusFailure } from '../services/toolStatus';
 import { ConfirmDialog } from './ConfirmDialog';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 import { ToolResult } from './kit/ToolResult';
@@ -63,6 +64,7 @@ export const RestoreTool: React.FC<{
   const [status, setStatus] = useState<RestoreStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [statusError, setStatusError] = useState<Failure | null>(null);
   const [replaceSongId, setReplaceSongId] = useState<string | null>(null);
   if (replaceSongId !== null && replaceSongId !== songId) setReplaceSongId(null);
 
@@ -84,19 +86,22 @@ export const RestoreTool: React.FC<{
   useEffect(() => {
     let alive = true;
     let wasRunning = false;
-    const read = async () => {
-      const next: RestoreStatus = await fetch('/v1/restore', { headers: SELF_READ }).then(response => response.json());
-      if (!alive) return;
-      setStatus(next);
-      const running = Boolean(next.run && !next.run.done);
-      if (wasRunning && !running) finished.current();
-      wasRunning = running;
-    };
-    void read().catch(() => undefined);
-    const timer = window.setInterval(() => void read().catch(() => undefined), 1000);
+    const stop = poll(async () => {
+      try {
+        const next = await readStatus<RestoreStatus>('/v1/restore');
+        if (!alive) return;
+        setStatus(next);
+        setStatusError(null);
+        const running = Boolean(next.run && !next.run.done);
+        if (wasRunning && !running) finished.current();
+        wasRunning = running;
+      } catch (problem) {
+        if (alive) setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
+      }
+    }, 1000);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, []);
 
@@ -207,14 +212,16 @@ export const RestoreTool: React.FC<{
         )}
         {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('restoreStopped')}</p>}
       </>}
-      error={failure && <>
-        <FailureNote failure={failureOf(status?.download?.error && failure === status.download.error ? 'component' : 'restore', failure)} />
+      error={(failure || statusError) && <>
+        {failure && <FailureNote failure={failureOf(status?.download?.error && failure === status.download.error ? 'component' : 'restore', failure)} />}
+        {statusError && <FailureNote compact failure={statusError} />}
         {status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={page.download('Apollo', size(status.missing_bytes))} />}
       </>}
       footer={<>{page.model}: Apollo (JusperLee) · {page.license} CC BY-SA 4.0</>}>
       <ToolModelPicker tool="restore" value="apollo" disabled={running}
         models={[{
-          id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status?.model.bytes, installed: status?.model.installed,
+          id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status && !status.ready && !download ? status.missing_bytes : undefined,
+          installed: status ? (status.ready ? true : download ? undefined : false) : undefined,
         }]} />
     </ToolCard>
   );

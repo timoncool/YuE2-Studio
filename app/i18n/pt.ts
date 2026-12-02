@@ -1315,6 +1315,7 @@ export const pt = {
     replaceStemsConfirm: 'Substituir as pistas',
     stem_guitar: 'Guitarra',
     stem_piano: 'Piano',
+    stem_unknown: 'Faixa',
     coversSection: 'Capas',
     coversSectionHint: 'Uma foto, um padrão ou uma capa gerada para as faixas que não têm',
     coverTemplatesHint: 'Um modelo é o visual, escrito uma vez. A faixa preenche o resto: {title}, {style}, {excerpt}, {lyrics} e {duration} são trocados pelo que a faixa tem. O predefinido é o ponto de partida de uma capa nova.',

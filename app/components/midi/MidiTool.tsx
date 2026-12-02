@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
-import { SELF_READ } from '../../services/studioQueries';
+import { poll } from '../../services/poll';
+import { readOk, readStatus, sameFailure, statusFailure } from '../../services/toolStatus';
 import { Download, Loader2, Music, PencilLine, Piano, Play, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { saveFile } from '../../services/saveFile';
@@ -13,6 +14,7 @@ import { WorkProgress } from '../WorkProgress';
 import { ManualRuntimeArchive, type RuntimeArchive } from '../ManualDownloads';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { PrimaryButton, SecondaryButton } from '../kit/Buttons';
+import { Notice } from '../kit/Notice';
 import { ActionReason, ToolCard, ToolState } from '../kit/ToolCard';
 import { FieldLabel } from '../kit/FieldLabel';
 import { ToolModelPicker } from '../ToolModelPicker';
@@ -82,6 +84,8 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
   const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
   const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
+  const [statusError, setStatusError] = useState<Failure | null>(null);
+  const [removeError, setRemoveError] = useState<Failure | null>(null);
   const activeSongId = useRef<string | null>(null);
   const songMidiRequest = useRef<AbortController | null>(null);
   const songMidiRevision = useRef(0);
@@ -110,15 +114,14 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
     songMidiRequest.current = request;
     try {
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { signal: request.signal });
-      if (!response.ok && response.status !== 404) throw new Error(`HTTP ${response.status}`);
-      const midi: SongMidi | null = response.status === 404 ? null : await response.json();
+      const midi = response.status === 404 ? null : await readOk<SongMidi>(response);
       if (request.signal.aborted) return;
       setSongMidi(midi && { ...midi, songId, revision: ++songMidiRevision.current });
       setMidiReadError(null);
     } catch (reason) {
       if (request.signal.aborted) return;
       setSongMidi(previous => previous?.songId === songId ? previous : null);
-      setMidiReadError(failureOf('midiFiles', reason));
+      setMidiReadError(statusFailure('midiFiles', reason));
     } finally {
       if (songMidiRequest.current === request) songMidiRequest.current = null;
     }
@@ -127,6 +130,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   useEffect(() => {
     activeSongId.current = songId;
     setMidiReadError(null);
+    setRemoveError(null);
     void loadSongMidi();
     return () => {
       activeSongId.current = null;
@@ -152,23 +156,26 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   useEffect(() => {
     let alive = true;
     let wasRunning = false;
-    const read = async () => {
-      const next: MidiStatus = await fetch('/v1/midi', { headers: SELF_READ }).then(response => response.json());
-      if (!alive) return;
-      setStatus(next);
-      const mine = next.run?.song_id === songId ? next.run : null;
-      if (mine && !mine.done && mine.stage === 'transcribing') {
-        const body = await fetch('/v1/midi/notes', { headers: SELF_READ }).then(response => response.json());
-        if (alive) setLiveNotes(body.notes ?? []);
+    const stop = poll(async () => {
+      try {
+        const next = await readStatus<MidiStatus>('/v1/midi');
+        if (!alive) return;
+        setStatus(next);
+        const mine = next.run?.song_id === songId ? next.run : null;
+        if (mine && !mine.done && mine.stage === 'transcribing') {
+          const body = await readStatus<{ notes: HeardNote[] }>('/v1/midi/notes');
+          if (alive) setLiveNotes(body.notes);
+        }
+        if (alive) setStatusError(null);
+        if (wasRunning && mine?.done) void loadSongMidi();
+        wasRunning = Boolean(mine && !mine.done);
+      } catch (problem) {
+        if (alive) setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
       }
-      if (wasRunning && mine?.done) void loadSongMidi();
-      wasRunning = Boolean(mine && !mine.done);
-    };
-    void read().catch(() => undefined);
-    const timer = window.setInterval(() => void read().catch(() => undefined), 1000);
+    }, 1000);
     return () => {
       alive = false;
-      window.clearInterval(timer);
+      stop();
     };
   }, [songId, loadSongMidi]);
 
@@ -194,8 +201,15 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   };
 
   const remove = async () => {
-    const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
-    if (!response.ok || activeSongId.current === null) return;
+    setRemoveError(null);
+    try {
+      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
+      if (!response.ok) await readOk(response);
+    } catch (problem) {
+      if (activeSongId.current === songId) setRemoveError(statusFailure('midiRemove', problem));
+      return;
+    }
+    if (activeSongId.current === null) return;
     setSongMidi(previous => previous?.songId === songId ? null : previous);
     if (activeSongId.current === songId) {
       setMidiReadError(null);
@@ -211,14 +225,13 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
     setCoverError(null);
     try {
       const response = await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songMidi.songId)}`), { signal: request.signal });
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      const body: NativeLibrarySong = await response.json();
+      const body = await readOk<NativeLibrarySong>(response);
       if (!request.signal.aborted) {
         const song = mapNativeLibrarySong(body);
         window.dispatchEvent(new CustomEvent('yue:cover-midi', { detail: { song } }));
       }
     } catch (reason) {
-      if (!request.signal.aborted) setCoverError(failureOf('songs', reason));
+      if (!request.signal.aborted) setCoverError(statusFailure('songs', reason));
     } finally {
       coverRequest.current = null;
       setReadingCover(false);
@@ -290,20 +303,20 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
         action={action}
         result={<>
           {batch && (
-            <div className="rounded-lg border border-zinc-200 px-3 py-2 text-xs text-zinc-600 dark:border-white/10 dark:text-zinc-300">
-              <div className="flex min-w-0 items-center gap-2">
-                {batchActive && <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" />}
-                <span className="shrink-0 font-semibold tabular-nums">{t('midiBatchProgress').replace('{done}', String(batch.done)).replace('{total}', String(batch.total))}</span>
-                {batchActive && status?.run?.title && <span className="min-w-0 truncate text-zinc-500 dark:text-zinc-400">· {status.run.title}</span>}
-                {batchActive && <SecondaryButton className="ml-auto" onClick={() => void post('/v1/midi/cancel', {})}><Square size={10} /> {t('midiStop')}</SecondaryButton>}
-              </div>
-              {batch.queued.includes(songId) && <p className="mt-1 text-zinc-500 dark:text-zinc-400">{t('midiBatchQueuedHere')}</p>}
+            <Notice tone={batch.failed.length > 0 ? 'warn' : 'info'} role={null}
+              text={<>
+                {batchActive && <Loader2 size={13} className="mr-1.5 inline animate-spin" aria-hidden />}
+                <span className="font-semibold tabular-nums">{t('midiBatchProgress').replace('{done}', String(batch.done)).replace('{total}', String(batch.total))}</span>
+                {batchActive && status?.run?.title && <> · {status.run.title}</>}
+              </>}
+              action={batchActive ? { label: t('midiStop'), run: () => void post('/v1/midi/cancel', {}) } : undefined}>
+              {batch.queued.includes(songId) && <p>{t('midiBatchQueuedHere')}</p>}
               {batch.failed.length > 0 && (
-                <ul className="mt-1 space-y-0.5 text-rose-600 wrap-anywhere dark:text-rose-300">
+                <ul className="space-y-0.5 wrap-anywhere">
                   {batch.failed.map(line => <li key={line}>{line}</li>)}
                 </ul>
               )}
-            </div>
+            </Notice>
           )}
           {running && run?.stage === 'transcribing' && (
             <MidiPlayer key={`live-${songId}`} notes={liveNotes} sourceAudioUrl={audioUrl} live chunks={{ done: run.chunks_done, total: run.chunks_total }} />
@@ -329,8 +342,10 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           )}
           {!running && run?.stage === 'stopped' && !error && <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('midiStopped')}</p>}
         </>}
-        error={(failure || midiReadError) && <>
+        error={(failure || midiReadError || statusError || removeError) && <>
           {failure && <FailureNote failure={failureOf(!run?.error && !error ? 'component' : 'midiNotes', failure)} />}
+          {statusError && <FailureNote compact failure={statusError} />}
+          {removeError && <FailureNote compact failure={removeError} onClose={() => setRemoveError(null)} />}
           {midiReadError && <FailureNote compact failure={midiReadError}
             action={{ label: errorNoteStrings[language].retry, run: () => void loadSongMidi() }} />}
           {needsInstall && status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={installLabel} />}
@@ -339,14 +354,15 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           : <>{page.model}: MuScriptor (Kyutai, Mirelo) · {page.license} CC BY-NC 4.0 — <span className="text-zinc-700 dark:text-zinc-200">{page.nonCommercial}</span></>}>
         <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running}
           models={status ? status.sizes.map(entry => {
-            const installed = status.tool_installed && entry.installed ? true
-              : runtimeAvailable && entry.id !== downloadingSize ? false : undefined;
+            const present = status.tool_installed && entry.installed;
+            const missing = present ? 0 : entry.missing_bytes;
+            const installed = present ? true : !runtimeAvailable || download ? undefined : false;
             return {
               id: entry.id,
               name: tt(`midiSize_${entry.id}`),
               hint: tt(entry.id === 'vocal' ? 'midiHint_vocal' : 'midiHint_all'),
               installed,
-              bytes: installed === false ? entry.missing_bytes : undefined,
+              bytes: installed === false ? missing : undefined,
             };
           }) : []}
           note={recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
