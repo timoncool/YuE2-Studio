@@ -5052,12 +5052,25 @@ async fn start_separation(
 }
 
 /// Stops the separation of this song at work.
-async fn cancel_separation(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    if !SeparationRun::stoppable(&*state.separation_run.read().await, &id) {
+async fn cancel_separation(State(control): State<SeparationControl>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if !SeparationRun::stoppable(&*control.run.read().await, &id) {
         return Err(typed_coded_error(StatusCode::CONFLICT, "no_separation_running", "this song is not being separated"));
     }
-    state.separation_stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    control.stop.store(true, std::sync::atomic::Ordering::Relaxed);
     Ok(Json(serde_json::json!({ "cancelled": true, "song_id": id })))
+}
+
+/// The two things a stop of the separation reads and sets.
+#[derive(Clone)]
+struct SeparationControl {
+    run: Arc<RwLock<Option<SeparationRun>>>,
+    stop: Arc<std::sync::atomic::AtomicBool>,
+}
+
+impl axum::extract::FromRef<AppState> for SeparationControl {
+    fn from_ref(state: &AppState) -> Self {
+        Self { run: state.separation_run.clone(), stop: state.separation_stop.clone() }
+    }
 }
 
 
@@ -16120,6 +16133,33 @@ mod tests {
         assert!(!SeparationRun::stoppable(&run, "s2"));
         run.as_mut().unwrap().finish(Err(anyhow::anyhow!("stopped")), None, true);
         assert!(!SeparationRun::stoppable(&run, "s1"));
+    }
+
+    #[tokio::test]
+    async fn stems_delete_answers_409_no_separation_running_unless_that_song_is_being_separated() {
+        let control = SeparationControl { run: Arc::new(RwLock::new(None)), stop: Arc::new(std::sync::atomic::AtomicBool::new(false)) };
+        let app = Router::new().route("/v1/library/songs/{id}/stems", axum::routing::delete(cancel_separation)).with_state(control.clone());
+        let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error["code"], "no_separation_running");
+        assert!(!control.stop.load(std::sync::atomic::Ordering::Relaxed), "a refused stop does not stop the next separation");
+
+        *control.run.write().await = Some(SeparationRun::queued("s1"));
+        let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s2/stems", "").await;
+        assert_eq!(status, StatusCode::CONFLICT, "the run belongs to another song");
+        assert_eq!(error["code"], "no_separation_running");
+        assert!(!control.stop.load(std::sync::atomic::Ordering::Relaxed));
+
+        let (status, stopped) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(stopped, serde_json::json!({ "cancelled": true, "song_id": "s1" }));
+        assert!(control.stop.load(std::sync::atomic::Ordering::Relaxed));
+
+        control.stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        control.run.write().await.as_mut().unwrap().finish(Err(anyhow::anyhow!("stopped")), None, true);
+        let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
+        assert_eq!(status, StatusCode::CONFLICT, "a run that has ended cannot be stopped");
+        assert_eq!(error["code"], "no_separation_running");
     }
 
     #[tokio::test]
