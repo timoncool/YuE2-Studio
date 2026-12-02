@@ -4180,7 +4180,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             }
           >
             <div className="mb-3 space-y-1">
-              <Switch checked={instrumental} onChange={value => void switchInstrumental(value)} label={tt('instrumentalOnly')} hint={instrumental ? tt('instrumentalOnlyHint') : undefined} />
+              <Switch checked={instrumental} onChange={value => void switchInstrumental(value)} label={tt('instrumentalOnly')} hint={instrumental ? tt('instrumentalOnlyHint') : undefined} hintMore={instrumental ? tt('instrumentalOnlyHintMore') : undefined} />
               {instrumentalLoraLoading && <p className="flex items-center gap-1.5 text-[11px] leading-5 text-pink-600 dark:text-pink-300"><Loader2 size={12} className="animate-spin" />{tt('instrumentalLoraLoading')}</p>}
             </div>
             <div className="mb-2 flex flex-wrap gap-1">
