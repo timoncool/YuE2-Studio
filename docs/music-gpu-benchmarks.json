@@ -1,0 +1,3821 @@
+{
+  "method": {
+    "host": "Windows 11 build 26100 · Ryzen 9 9950X3D · RTX 4090 24 GB · driver 617.42",
+    "cold": "server process launch through receipt of first encoded WAV; on-disk model cache retained",
+    "warm": "median of three requests to the same process through receipt of encoded WAV",
+    "memory": "200 ms sampling; whole RTX 4090 including desktop; process tree summed RSS; pre-launch GPU reading when recorded. Warm pre-request VRAM is the median of three whole-card readings immediately before warm requests",
+    "quality": "PCM16 RMS and trailing windows below -60 dBFS; these are level and duration checks, not a listening study",
+    "groups": {
+      "YuE2": "Text-to-song uses the same style, words, seed and 32 steps. The audio.cpp request fixes 750 semantic tokens. Replay supplies the same 100 semantic tokens and two steps to both engines. Native VAE is F32 and audio.cpp VAE is F16 in both workloads.",
+      "ACE-Step 1.5": "Same prompt, seed 42, 30 s, eight Euler steps, CFG 1, shift 3 and 110 BPM. The native CUDA take has 5 s quiet at the end; the audio.cpp take has none. Model packing and audible outputs differ.",
+      "MiniMax Music3": "Same prompt, lyrics, seed 424242, target 3.2 s and two steps. Native Quality and audio.cpp Q8_0 share LM, depth, DiT and conditioning weights, with different vocoders and runtime controls. Native Minimal uses lower quantization.",
+      "Stable Audio 3": "Same prompt, seed 42, target 4 s and four steps. HOT-Step Medium and audio.cpp Small Music have different model sizes and precision."
+    },
+    "resident_memory": "Windows 11, RTX 4090, driver 617.42, CUDA 13. Median of three idle snapshots of the server process tree after one conditioning request with models kept loaded. WDDM Dedicated Usage is summed across adapters for the tree. RSS is the sum of resident system memory for the tree."
+  },
+  "rows": [
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 9.735000000000582,
+      "warm_median_seconds": 5.1664777000041795,
+      "cold_vram_peak_bytes": 8240357376,
+      "cold_vram_baseline_bytes": 2081714176,
+      "cold_vram_increase_bytes": 6158643200,
+      "cold_rss_peak_bytes": 3609632768,
+      "warm_vram_peak_bytes": 8478482432,
+      "warm_rss_peak_bytes": 868798464,
+      "warm_audio_seconds_per_second": 5.806405912996082,
+      "runs": [
+        {
+          "wall_seconds": 9.735000000000582,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.232476200006204,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.1664777000041795,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.131400099999155,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.430118967880812,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "67f434c92fe2fbcab5204110f59d05162258f25fb8b33e212ef1ccfd83004b8f",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68",
+        "ggml-cuda.dll": "b5f6dee6a566d450f78d26c94f901de702136e83fb0a8a38420ede2754e5d1b0",
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "yue2-892b9b0-bench-CUDA0-from-lyrics-cublas-13.5.1.27-30s-summary.json",
+      "warm_pre_request_vram_bytes": 8239800320
+    },
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 11.218999999997322,
+      "warm_median_seconds": 5.155323999999382,
+      "cold_vram_peak_bytes": 8206508032,
+      "cold_vram_baseline_bytes": 2037805056,
+      "cold_vram_increase_bytes": 6168702976,
+      "cold_rss_peak_bytes": 3601235968,
+      "warm_vram_peak_bytes": 8437194752,
+      "warm_rss_peak_bytes": 854851584,
+      "warm_audio_seconds_per_second": 5.818968248488409,
+      "runs": [
+        {
+          "wall_seconds": 11.218999999997322,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.155323999999382,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.139524799997162,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        },
+        {
+          "wall_seconds": 5.236154500002158,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "9a4722fed0863ca0ef5c2e6f280ab635665fa704ae4c78ce5cc6f890d29c0012"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.430118967880812,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "67f434c92fe2fbcab5204110f59d05162258f25fb8b33e212ef1ccfd83004b8f",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "ggml-cuda.dll": "104924958bd0067a796b1b079b83d2b27b45f7446c994d42f000f308f3b4d1b1",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "native-4090-cuda12-residency/timing-yue2-cuda12/yue2-892b9b0-bench-CUDA0-from-lyrics-cublas-12.9.1.4-30s-summary.json",
+      "warm_pre_request_vram_bytes": 8195301376
+    },
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 16.60899999999674,
+      "warm_median_seconds": 5.86104940000223,
+      "cold_vram_peak_bytes": 8796696576,
+      "cold_vram_baseline_bytes": 2556719104,
+      "cold_vram_increase_bytes": 6239977472,
+      "cold_rss_peak_bytes": 3309891584,
+      "warm_vram_peak_bytes": 9788616704,
+      "warm_rss_peak_bytes": 449171456,
+      "warm_audio_seconds_per_second": 5.1183098143918135,
+      "runs": [
+        {
+          "wall_seconds": 16.60899999999674,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "ef24c31428c0f52a58b0d9290acd542f86bab3da9eccb8233c152df36ba2a31d"
+        },
+        {
+          "wall_seconds": 6.370305100004771,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "ef24c31428c0f52a58b0d9290acd542f86bab3da9eccb8233c152df36ba2a31d"
+        },
+        {
+          "wall_seconds": 5.86104940000223,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "ef24c31428c0f52a58b0d9290acd542f86bab3da9eccb8233c152df36ba2a31d"
+        },
+        {
+          "wall_seconds": 5.774102499999572,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "ef24c31428c0f52a58b0d9290acd542f86bab3da9eccb8233c152df36ba2a31d"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.693301784274432,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "67f434c92fe2fbcab5204110f59d05162258f25fb8b33e212ef1ccfd83004b8f",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "yue2-892b9b0-bench-Vulkan0-from-lyrics-30s-summary.json",
+      "warm_pre_request_vram_bytes": 9521262592
+    },
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 16.807483599997795,
+      "warm_median_seconds": 7.441160200000013,
+      "cold_vram_peak_bytes": 7537082368,
+      "cold_vram_baseline_bytes": 2511687680,
+      "cold_vram_increase_bytes": 5025394688,
+      "cold_rss_peak_bytes": 6701576192,
+      "warm_vram_peak_bytes": 7993507840,
+      "warm_rss_peak_bytes": 7645696000,
+      "warm_audio_seconds_per_second": 4.031450185236788,
+      "runs": [
+        {
+          "wall_seconds": 16.807483599997795,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.441160200000013,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.420381100000668,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.450792600000568,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -19.228064067585734,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "600fe184dd4ed83cd307eacbfeb42f2f9bd8ced0eac3b6911107d71d0d609aea",
+      "archive_sha256": "2bc5134d06521ec388a0e55be4d1db2e7abf4c0795fb02d3ce5b724f419df33e",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "5b4eefe1ab841a8833141e829c8e82dca6b854d3aab753cf0e606ebc58be809d",
+      "request_sha256_scope": "captured request file",
+      "module_names": [],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "acpp-41242418-yue2-matrix-cuda13-from-lyrics-30s-summary.json",
+      "warm_pre_request_vram_bytes": 3397517312
+    },
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 19.54621240000415,
+      "warm_median_seconds": 7.956720599991968,
+      "cold_vram_peak_bytes": 7232081920,
+      "cold_vram_baseline_bytes": 2236375040,
+      "cold_vram_increase_bytes": 4995706880,
+      "cold_rss_peak_bytes": 6625099776,
+      "warm_vram_peak_bytes": 7718965248,
+      "warm_rss_peak_bytes": 7644934144,
+      "warm_audio_seconds_per_second": 3.770229994841964,
+      "runs": [
+        {
+          "wall_seconds": 19.54621240000415,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.987780600000406,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.884819899991271,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        },
+        {
+          "wall_seconds": 7.956720599991968,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "7a65a781d6747cef533d142658b5f6ae8f29e4372ee3dd92a488ca7e8ad109e8"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -19.228064067585734,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "afc31eb6f6942c145bd2586e3238d0552fe9d42214f74e1b817426b9c984075c",
+      "archive_sha256": "8ba29571580148b2cfe053174edccd7d195355553bc5d955158d805c84574b22",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "5b4eefe1ab841a8833141e829c8e82dca6b854d3aab753cf0e606ebc58be809d",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "3e65c83fd5bae4ecaa53a13ef7e7fe3b44debf72da87a28e2ed70e697c3ae149",
+        "ggml-cpu-cascadelake.dll": "f56e2b63be7d46c27f989ba816e0834a62a05ed26e870d48be0a67b1ade99e14",
+        "ggml-cuda.dll": "f335341f4d1dffb53dd31b80411512d034ef072959be564a34a03a21c8c9d2d6",
+        "ggml.dll": "b777b4b86a669b63e8883fdb98f5fcfd7ad76d5432c0bf356dfc70d560c4c94f"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121-d058/yue2-from-lyrics-30s-cuda12/summary.json",
+      "warm_pre_request_vram_bytes": 3114225664
+    },
+    {
+      "family": "YuE2",
+      "workload": "30 s · 32 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 28.258135199997923,
+      "warm_median_seconds": 10.285576199996285,
+      "cold_vram_peak_bytes": 6916571136,
+      "cold_vram_baseline_bytes": 2076459008,
+      "cold_vram_increase_bytes": 4840112128,
+      "cold_rss_peak_bytes": 7352852480,
+      "warm_vram_peak_bytes": 7676002304,
+      "warm_rss_peak_bytes": 7415562240,
+      "warm_audio_seconds_per_second": 2.9165761920734687,
+      "runs": [
+        {
+          "wall_seconds": 28.258135199997923,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "e865a6fbda176b8e118f3eff564e2710471ca502d63c4bf50ea03510b46e4b0f"
+        },
+        {
+          "wall_seconds": 11.18486159999884,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "e865a6fbda176b8e118f3eff564e2710471ca502d63c4bf50ea03510b46e4b0f"
+        },
+        {
+          "wall_seconds": 10.285576199996285,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "e865a6fbda176b8e118f3eff564e2710471ca502d63c4bf50ea03510b46e4b0f"
+        },
+        {
+          "wall_seconds": 10.184411100002762,
+          "audio_seconds": 29.998666666666665,
+          "wav_sha256": "e865a6fbda176b8e118f3eff564e2710471ca502d63c4bf50ea03510b46e4b0f"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -22.049130891362832,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "16212788618aab3a2eb43b5aa97b134b262400c3ba28cc20c6449d5b88d3789a",
+      "archive_sha256": "511376280120401284977200ab1c51c684bbb24bf2a75b9e1b2c7bebdd628e3a",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "5b4eefe1ab841a8833141e829c8e82dca6b854d3aab753cf0e606ebc58be809d",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/yue2-from-lyrics-30s-vulkan/summary.json",
+      "warm_pre_request_vram_bytes": 2728361984
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 6.061999999998079,
+      "warm_median_seconds": 0.1402206999991904,
+      "cold_vram_peak_bytes": 6914105344,
+      "cold_vram_baseline_bytes": 2069164032,
+      "cold_vram_increase_bytes": 4844941312,
+      "cold_rss_peak_bytes": 3598565376,
+      "warm_vram_peak_bytes": 6918561792,
+      "warm_rss_peak_bytes": 831209472,
+      "warm_audio_seconds_per_second": 28.51694982759146,
+      "runs": [
+        {
+          "wall_seconds": 6.061999999998079,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.17225100000359816,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.1402206999991904,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.1105981000000611,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.318306721287431,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "4a2509d760d1713037da0df9c793f45cc6270daf9e95dc287c3729b55d49360b",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68",
+        "ggml-cuda.dll": "b5f6dee6a566d450f78d26c94f901de702136e83fb0a8a38420ede2754e5d1b0",
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "yue2-892b9b0-bench-CUDA0-cublas-13.5.1.27-summary.json",
+      "warm_pre_request_vram_bytes": 6912270336
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 7.481951599998865,
+      "warm_median_seconds": 0.38299909999477677,
+      "cold_vram_peak_bytes": 6746644480,
+      "cold_vram_baseline_bytes": 2541662208,
+      "cold_vram_increase_bytes": 4204982272,
+      "cold_rss_peak_bytes": 6268706816,
+      "warm_vram_peak_bytes": 7130423296,
+      "warm_rss_peak_bytes": 6237384704,
+      "warm_audio_seconds_per_second": 10.440407475425397,
+      "runs": [
+        {
+          "wall_seconds": 7.481951599998865,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.38288570000440814,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.38299909999477677,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.3966777000023285,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -21.292220439726126,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "600fe184dd4ed83cd307eacbfeb42f2f9bd8ced0eac3b6911107d71d0d609aea",
+      "archive_sha256": "2bc5134d06521ec388a0e55be4d1db2e7abf4c0795fb02d3ce5b724f419df33e",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "27a482dfa075e1095552d7a0da45dbf4dd9ddac0acb65ec81eb2ec1c6a19713a",
+      "request_sha256_scope": "captured request file",
+      "module_names": [],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "acpp-41242418-yue2-matrix-cuda13-replay-summary.json",
+      "warm_pre_request_vram_bytes": 3248070656
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 4.312000000005355,
+      "warm_median_seconds": 0.11045240000385093,
+      "cold_vram_peak_bytes": 6907092992,
+      "cold_vram_baseline_bytes": 2070605824,
+      "cold_vram_increase_bytes": 4836487168,
+      "cold_rss_peak_bytes": 3588341760,
+      "warm_vram_peak_bytes": 6912729088,
+      "warm_rss_peak_bytes": 820805632,
+      "warm_audio_seconds_per_second": 36.20262363268932,
+      "runs": [
+        {
+          "wall_seconds": 4.312000000005355,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.0833245000030729,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.11045240000385093,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        },
+        {
+          "wall_seconds": 0.12504289999924367,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.318306721287431,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "4a2509d760d1713037da0df9c793f45cc6270daf9e95dc287c3729b55d49360b",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "ggml-cuda.dll": "104924958bd0067a796b1b079b83d2b27b45f7446c994d42f000f308f3b4d1b1",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "yue2-892b9b0-bench-CUDA0-cublas-12.9.1.4-summary.json",
+      "warm_pre_request_vram_bytes": 6907092992
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 7.869277499994496,
+      "warm_median_seconds": 0.42011369999090675,
+      "cold_vram_peak_bytes": 6940762112,
+      "cold_vram_baseline_bytes": 2534912000,
+      "cold_vram_increase_bytes": 4405850112,
+      "cold_rss_peak_bytes": 6189572096,
+      "warm_vram_peak_bytes": 7135928320,
+      "warm_rss_peak_bytes": 6228828160,
+      "warm_audio_seconds_per_second": 9.518058246501404,
+      "runs": [
+        {
+          "wall_seconds": 7.869277499994496,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.42011369999090675,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.4247363000031328,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        },
+        {
+          "wall_seconds": 0.40583150000020396,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "af85d41cbed92a03429c869dfb841c2081c5f0f22ed25b1f0d8c6301a94a6e2a"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -21.292220439726126,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "afc31eb6f6942c145bd2586e3238d0552fe9d42214f74e1b817426b9c984075c",
+      "archive_sha256": "8ba29571580148b2cfe053174edccd7d195355553bc5d955158d805c84574b22",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "27a482dfa075e1095552d7a0da45dbf4dd9ddac0acb65ec81eb2ec1c6a19713a",
+      "request_sha256_scope": "captured request file",
+      "module_names": [],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "acpp-41242418-yue2-matrix-cuda12-replay-summary.json",
+      "warm_pre_request_vram_bytes": 3253379072
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "yue2.cpp",
+      "revision": "892b9b0",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F32 VAE; NAR v9",
+      "cold_seconds": 13.76600000000326,
+      "warm_median_seconds": 0.2517487000004621,
+      "cold_vram_peak_bytes": 7026110464,
+      "cold_vram_baseline_bytes": 2548969472,
+      "cold_vram_increase_bytes": 4477140992,
+      "cold_rss_peak_bytes": 4103516160,
+      "warm_vram_peak_bytes": 7026110464,
+      "warm_rss_peak_bytes": 365670400,
+      "warm_audio_seconds_per_second": 15.88356431099476,
+      "runs": [
+        {
+          "wall_seconds": 13.76600000000326,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "54580dd3475f23dfa21d7e176dad6b867574920afe38838d91566b646804b7de"
+        },
+        {
+          "wall_seconds": 0.26808470000105444,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "54580dd3475f23dfa21d7e176dad6b867574920afe38838d91566b646804b7de"
+        },
+        {
+          "wall_seconds": 0.2517487000004621,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "54580dd3475f23dfa21d7e176dad6b867574920afe38838d91566b646804b7de"
+        },
+        {
+          "wall_seconds": 0.23367510001116898,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "54580dd3475f23dfa21d7e176dad6b867574920afe38838d91566b646804b7de"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.305970353961055,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+        "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "4a2509d760d1713037da0df9c793f45cc6270daf9e95dc287c3729b55d49360b",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "f404c0245c71abf1f64dc712ad71ff0c003147368901c105d80f24d1721bf6d9",
+        "ggml-cpu-cascadelake.dll": "778d257d7b45af60111ed49461569363ea4fad27f8f7c909c47178f5b2a0715d",
+        "ggml-vulkan.dll": "a1494a58417fe56b4c173c9b9b35d590d8db008053c3a4c716a0f105096420d8",
+        "ggml.dll": "11aeb15dcf6a08ef06e673471fb76371faaa691b47b435dd1cf45b6a2e6141f6"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "yue2-892b9b0-bench-Vulkan0-summary.json",
+      "warm_pre_request_vram_bytes": 7025717248
+    },
+    {
+      "family": "YuE2",
+      "workload": "100 tokens · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "3B Q8_0 + F16 VAE; NAR v9",
+      "cold_seconds": 8.372764800005825,
+      "warm_median_seconds": 0.9736551999958465,
+      "cold_vram_peak_bytes": 6770782208,
+      "cold_vram_baseline_bytes": 2539958272,
+      "cold_vram_increase_bytes": 4230823936,
+      "cold_rss_peak_bytes": 5726593024,
+      "warm_vram_peak_bytes": 6847590400,
+      "warm_rss_peak_bytes": 6570283008,
+      "warm_audio_seconds_per_second": 4.106861101017819,
+      "runs": [
+        {
+          "wall_seconds": 8.372764800005825,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "9027c30048d4ea0f0810b1a2a064bcef629e65d41c03206ce1c01eb9a4a4f96e"
+        },
+        {
+          "wall_seconds": 0.962054800009355,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "9027c30048d4ea0f0810b1a2a064bcef629e65d41c03206ce1c01eb9a4a4f96e"
+        },
+        {
+          "wall_seconds": 0.9736551999958465,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "9027c30048d4ea0f0810b1a2a064bcef629e65d41c03206ce1c01eb9a4a4f96e"
+        },
+        {
+          "wall_seconds": 0.9800334999890765,
+          "audio_seconds": 3.998666666666667,
+          "wav_sha256": "9027c30048d4ea0f0810b1a2a064bcef629e65d41c03206ce1c01eb9a4a4f96e"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -21.313361375875232,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "16212788618aab3a2eb43b5aa97b134b262400c3ba28cc20c6449d5b88d3789a",
+      "archive_sha256": "511376280120401284977200ab1c51c684bbb24bf2a75b9e1b2c7bebdd628e3a",
+      "weight_sha256": {
+        "sidecars/yue2-generation-config.json": "203830cebde6e3644eb291925362990d198e66c3b6006cd11f1aaa21904bcc61",
+        "sidecars/yue2-model-config.json": "ad3477bbef890bf98ae196c1e4b44779494a6231c4ab66f32708eabadf265329",
+        "sidecars/yue2-qwen.tiktoken": "b2b1b8dfb5cc5f024bafc373121c6aba3f66f9a5a0269e243470a1de16a33186",
+        "sidecars/yue2-vae-config.json": "f0191bb9694009956de44e0c361a6f1334760be4c8f848e599bde242a54a0970",
+        "yue2-3b-q8_0.gguf": "52be345b5155bf9ef0b2411e7df8d1d2b8e13b6d977a2f70c35612ec69b1f591",
+        "yue2-vae-f16.gguf": "d4f4a05d8f291ae820cd1e43609da3fa91b56465810091a2b08c3350b751719d",
+        "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+      },
+      "request_sha256": "27a482dfa075e1095552d7a0da45dbf4dd9ddac0acb65ec81eb2ec1c6a19713a",
+      "request_sha256_scope": "captured request file",
+      "module_names": [],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "acpp-41242418-yue2-matrix-vulkan-replay-summary.json",
+      "warm_pre_request_vram_bytes": 3098046464
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "acestep.cpp",
+      "revision": "d058cd8",
+      "backend": "CUDA 13",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Turbo Q8_0 + BF16 embedder/VAE",
+      "cold_seconds": 4.0460000000020955,
+      "warm_median_seconds": 0.45738240001082886,
+      "cold_vram_peak_bytes": 10593341440,
+      "cold_vram_baseline_bytes": 2232229888,
+      "cold_vram_increase_bytes": 8361111552,
+      "cold_rss_peak_bytes": 2293657600,
+      "warm_vram_peak_bytes": 10688696320,
+      "warm_rss_peak_bytes": 1054777344,
+      "warm_audio_seconds_per_second": 65.59063050806006,
+      "runs": [
+        {
+          "wall_seconds": 4.0460000000020955,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.4540128999942681,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.47392869999748655,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.45738240001082886,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -17.022032781105406,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 5.0
+      },
+      "binary_sha256": "db8b02bb1d598e4ab849f8134ed6e88869945835a59bfe85f9554d30848c67c0",
+      "archive_sha256": "35a4512224cd3e8ac73cf51e08a708727a4d0b3268a2f7ac32eaf26fe3348efa",
+      "weight_sha256": {
+        "acestep-v15-turbo-Q8_0.gguf": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+        "Qwen3-Embedding-0.6B-BF16.gguf": "6f57900773fbd447b2943bc8126e2dc68ed009151ba89a47c14d1be05d4c73df",
+        "vae-BF16.gguf": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"
+      },
+      "request_sha256": "0b210c21ccc4bd3a7598d88f8979a21397880763a24e614785e264be166c98ee",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-cuda.dll": "c7cf591fbc60d557fd866c8d80f60188f739775a8050172f2b2c27122532d49d",
+        "ggml-base.dll": "fd138496dfe256080a58fa162288441374a56edbc888151b79ca04a069ab9140",
+        "ggml-cpu-cascadelake.dll": "ae2debbcbf17bc36fa6e101e836fa146caf0f7d4c41f4900f3b188d32508a9e7",
+        "ggml-vulkan.dll": "90edd11fae0205d7c613411e613b1fa6f862e81606963316f718b62db4e8f3a1",
+        "ggml.dll": "4a68894b4352d1787a64b638cdcfd836ccb3d4e58443970c8a334124af8700c2",
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "music-gpu-20261121-d058/ace-native-timing-cuda13/ace-d058cd8-bench-CUDA0-cublas-13.5.1.27-30s-summary.json",
+      "warm_pre_request_vram_bytes": 10615623680
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "acestep.cpp",
+      "revision": "d058cd8",
+      "backend": "CUDA 12",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Turbo Q8_0 + BF16 embedder/VAE",
+      "cold_seconds": 7.51600000000326,
+      "warm_median_seconds": 0.4087292000040179,
+      "cold_vram_peak_bytes": 10601009152,
+      "cold_vram_baseline_bytes": 2223316992,
+      "cold_vram_increase_bytes": 8377692160,
+      "cold_rss_peak_bytes": 2225680384,
+      "warm_vram_peak_bytes": 10662023168,
+      "warm_rss_peak_bytes": 1052553216,
+      "warm_audio_seconds_per_second": 73.39823041687526,
+      "runs": [
+        {
+          "wall_seconds": 7.51600000000326,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.4228165000095032,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.4066552000003867,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        },
+        {
+          "wall_seconds": 0.4087292000040179,
+          "audio_seconds": 30.0,
+          "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -17.022032781105406,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 5.0
+      },
+      "binary_sha256": "db8b02bb1d598e4ab849f8134ed6e88869945835a59bfe85f9554d30848c67c0",
+      "archive_sha256": "35a4512224cd3e8ac73cf51e08a708727a4d0b3268a2f7ac32eaf26fe3348efa",
+      "weight_sha256": {
+        "acestep-v15-turbo-Q8_0.gguf": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+        "Qwen3-Embedding-0.6B-BF16.gguf": "6f57900773fbd447b2943bc8126e2dc68ed009151ba89a47c14d1be05d4c73df",
+        "vae-BF16.gguf": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"
+      },
+      "request_sha256": "0b210c21ccc4bd3a7598d88f8979a21397880763a24e614785e264be166c98ee",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "ggml-cuda.dll": "4c40050b47edb21ef420e4c3918e3b4366444c335cab516b69264aa3f2aaa415",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "fd138496dfe256080a58fa162288441374a56edbc888151b79ca04a069ab9140",
+        "ggml-cpu-cascadelake.dll": "ae2debbcbf17bc36fa6e101e836fa146caf0f7d4c41f4900f3b188d32508a9e7",
+        "ggml-vulkan.dll": "90edd11fae0205d7c613411e613b1fa6f862e81606963316f718b62db4e8f3a1",
+        "ggml.dll": "4a68894b4352d1787a64b638cdcfd836ccb3d4e58443970c8a334124af8700c2"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "music-gpu-20261121-d058/ace-native-timing-cuda12/ace-d058cd8-bench-CUDA0-cublas-12.9.1.4-30s-summary.json",
+      "warm_pre_request_vram_bytes": 10614706176
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "acestep.cpp",
+      "revision": "d058cd8",
+      "backend": "Vulkan",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Turbo Q8_0 + BF16 embedder/VAE",
+      "cold_seconds": 4.844000000011874,
+      "warm_median_seconds": 0.4339691000059247,
+      "cold_vram_peak_bytes": 9367281664,
+      "cold_vram_baseline_bytes": 2260377600,
+      "cold_vram_increase_bytes": 7106904064,
+      "cold_rss_peak_bytes": 1418227712,
+      "warm_vram_peak_bytes": 9368264704,
+      "warm_rss_peak_bytes": 216621056,
+      "warm_audio_seconds_per_second": 69.12934584418667,
+      "runs": [
+        {
+          "wall_seconds": 4.844000000011874,
+          "audio_seconds": 30.0,
+          "wav_sha256": "60c737caf757184f6d86335aa31312fc9168129d0fd3625d4c69bd38ab339dfd"
+        },
+        {
+          "wall_seconds": 0.3934651000017766,
+          "audio_seconds": 30.0,
+          "wav_sha256": "60c737caf757184f6d86335aa31312fc9168129d0fd3625d4c69bd38ab339dfd"
+        },
+        {
+          "wall_seconds": 0.45507979999820236,
+          "audio_seconds": 30.0,
+          "wav_sha256": "60c737caf757184f6d86335aa31312fc9168129d0fd3625d4c69bd38ab339dfd"
+        },
+        {
+          "wall_seconds": 0.4339691000059247,
+          "audio_seconds": 30.0,
+          "wav_sha256": "60c737caf757184f6d86335aa31312fc9168129d0fd3625d4c69bd38ab339dfd"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -16.917930983719035,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "db8b02bb1d598e4ab849f8134ed6e88869945835a59bfe85f9554d30848c67c0",
+      "archive_sha256": "35a4512224cd3e8ac73cf51e08a708727a4d0b3268a2f7ac32eaf26fe3348efa",
+      "weight_sha256": {
+        "acestep-v15-turbo-Q8_0.gguf": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+        "Qwen3-Embedding-0.6B-BF16.gguf": "6f57900773fbd447b2943bc8126e2dc68ed009151ba89a47c14d1be05d4c73df",
+        "vae-BF16.gguf": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"
+      },
+      "request_sha256": "0b210c21ccc4bd3a7598d88f8979a21397880763a24e614785e264be166c98ee",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "fd138496dfe256080a58fa162288441374a56edbc888151b79ca04a069ab9140",
+        "ggml-cpu-cascadelake.dll": "ae2debbcbf17bc36fa6e101e836fa146caf0f7d4c41f4900f3b188d32508a9e7",
+        "ggml-vulkan.dll": "90edd11fae0205d7c613411e613b1fa6f862e81606963316f718b62db4e8f3a1",
+        "ggml.dll": "4a68894b4352d1787a64b638cdcfd836ccb3d4e58443970c8a334124af8700c2"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "music-gpu-20261121-d058/ace-native-timing-vulkan/ace-d058cd8-bench-Vulkan0-30s-summary.json",
+      "warm_pre_request_vram_bytes": 9367150592
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "Turbo Q8_0, packed GGUF",
+      "cold_seconds": 10.511972699998296,
+      "warm_median_seconds": 1.3874551000044448,
+      "cold_vram_peak_bytes": 11197067264,
+      "cold_vram_baseline_bytes": 2077573120,
+      "cold_vram_increase_bytes": 9119494144,
+      "cold_rss_peak_bytes": 2767888384,
+      "warm_vram_peak_bytes": 11373686784,
+      "warm_rss_peak_bytes": 969105408,
+      "warm_audio_seconds_per_second": 21.622321327662345,
+      "runs": [
+        {
+          "wall_seconds": 10.511972699998296,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.391385299997637,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.3874551000044448,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.3792954000018653,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.23911114542207,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "600fe184dd4ed83cd307eacbfeb42f2f9bd8ced0eac3b6911107d71d0d609aea",
+      "archive_sha256": "2bc5134d06521ec388a0e55be4d1db2e7abf4c0795fb02d3ce5b724f419df33e",
+      "weight_sha256": {
+        "ace-step-1.5-turbo-q8_0.gguf": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+      },
+      "request_sha256": "21903407ae7737a00a47c84b51867f71b2e0457969ef8d774c6c2ff97f603029",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/ace_step-matrix-30-cuda13/summary.json",
+      "warm_pre_request_vram_bytes": 11252183040
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "Turbo Q8_0, packed GGUF",
+      "cold_seconds": 11.398041100008413,
+      "warm_median_seconds": 1.5357112000056077,
+      "cold_vram_peak_bytes": 11350347776,
+      "cold_vram_baseline_bytes": 2226200576,
+      "cold_vram_increase_bytes": 9124147200,
+      "cold_rss_peak_bytes": 2861559808,
+      "warm_vram_peak_bytes": 11507650560,
+      "warm_rss_peak_bytes": 958832640,
+      "warm_audio_seconds_per_second": 19.534922972425058,
+      "runs": [
+        {
+          "wall_seconds": 11.398041100008413,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.5372805999941193,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.52386370000022,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        },
+        {
+          "wall_seconds": 1.5357112000056077,
+          "audio_seconds": 30.0,
+          "wav_sha256": "e63656bbfa610ae3602fe38352ba061c758b23e6171a67dd8cbda26498311220"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.23911114542207,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "afc31eb6f6942c145bd2586e3238d0552fe9d42214f74e1b817426b9c984075c",
+      "archive_sha256": "8ba29571580148b2cfe053174edccd7d195355553bc5d955158d805c84574b22",
+      "weight_sha256": {
+        "ace-step-1.5-turbo-q8_0.gguf": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+      },
+      "request_sha256": "21903407ae7737a00a47c84b51867f71b2e0457969ef8d774c6c2ff97f603029",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "3e65c83fd5bae4ecaa53a13ef7e7fe3b44debf72da87a28e2ed70e697c3ae149",
+        "ggml-cpu-cascadelake.dll": "f56e2b63be7d46c27f989ba816e0834a62a05ed26e870d48be0a67b1ade99e14",
+        "ggml-cuda.dll": "f335341f4d1dffb53dd31b80411512d034ef072959be564a34a03a21c8c9d2d6",
+        "ggml.dll": "b777b4b86a669b63e8883fdb98f5fcfd7ad76d5432c0bf356dfc70d560c4c94f"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121-d058/ace_step-matrix-30-cuda12/summary.json",
+      "warm_pre_request_vram_bytes": 11403055104
+    },
+    {
+      "family": "ACE-Step 1.5",
+      "workload": "30 s · 8 Euler steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "Turbo Q8_0, packed GGUF",
+      "cold_seconds": 21.74577860000136,
+      "warm_median_seconds": 2.2374885999961407,
+      "cold_vram_peak_bytes": 10979704832,
+      "cold_vram_baseline_bytes": 2070921216,
+      "cold_vram_increase_bytes": 8908783616,
+      "cold_rss_peak_bytes": 4943495168,
+      "warm_vram_peak_bytes": 11076386816,
+      "warm_rss_peak_bytes": 3014983680,
+      "warm_audio_seconds_per_second": 13.4078895418961,
+      "runs": [
+        {
+          "wall_seconds": 21.74577860000136,
+          "audio_seconds": 30.0,
+          "wav_sha256": "2bfaf1befaecebe6def06a77d9d4b7bff4ca89470351b553a8a5d8b57d828e5e"
+        },
+        {
+          "wall_seconds": 2.2303963999947882,
+          "audio_seconds": 30.0,
+          "wav_sha256": "2bfaf1befaecebe6def06a77d9d4b7bff4ca89470351b553a8a5d8b57d828e5e"
+        },
+        {
+          "wall_seconds": 2.2808912999971653,
+          "audio_seconds": 30.0,
+          "wav_sha256": "2bfaf1befaecebe6def06a77d9d4b7bff4ca89470351b553a8a5d8b57d828e5e"
+        },
+        {
+          "wall_seconds": 2.2374885999961407,
+          "audio_seconds": 30.0,
+          "wav_sha256": "2bfaf1befaecebe6def06a77d9d4b7bff4ca89470351b553a8a5d8b57d828e5e"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.210297441239934,
+        "sample_rate_hz": 48000,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "16212788618aab3a2eb43b5aa97b134b262400c3ba28cc20c6449d5b88d3789a",
+      "archive_sha256": "511376280120401284977200ab1c51c684bbb24bf2a75b9e1b2c7bebdd628e3a",
+      "weight_sha256": {
+        "ace-step-1.5-turbo-q8_0.gguf": "1f0015f81c10a1182531e6207c7aeaa060b8cad3470a2f88daa3cb74ed636e63"
+      },
+      "request_sha256": "21903407ae7737a00a47c84b51867f71b2e0457969ef8d774c6c2ff97f603029",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/ace_step-matrix-30-vulkan/summary.json",
+      "warm_pre_request_vram_bytes": 10978459648
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "CUDA 13",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Minimal Q3_K_M / Q4_K_M + F32 vocoder",
+      "cold_seconds": 8.390999999988708,
+      "warm_median_seconds": 1.1161167999962345,
+      "cold_vram_peak_bytes": 10017832960,
+      "cold_vram_baseline_bytes": 2227097600,
+      "cold_vram_increase_bytes": 7790735360,
+      "cold_rss_peak_bytes": 4756283392,
+      "warm_vram_peak_bytes": 10017964032,
+      "warm_rss_peak_bytes": 1092575232,
+      "warm_audio_seconds_per_second": 2.8605821220351735,
+      "runs": [
+        {
+          "wall_seconds": 8.390999999988708,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.099836299996241,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.1185870000044815,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.1161167999962345,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -13.33091112704658,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+        "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+      },
+      "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-cuda.dll": "bb1019e3f347df267834797e5b05666fa25f9a6bb5c404617f73f05586984729",
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436",
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-cuda13-minimal/mm3-46c4c90-bench-CUDA0-cublas-13.5.1.27-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 10017832960
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "CUDA 12",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Minimal Q3_K_M / Q4_K_M + F32 vocoder",
+      "cold_seconds": 6.1560000000026776,
+      "warm_median_seconds": 1.119231899996521,
+      "cold_vram_peak_bytes": 10014294016,
+      "cold_vram_baseline_bytes": 2229440512,
+      "cold_vram_increase_bytes": 7784853504,
+      "cold_rss_peak_bytes": 4860960768,
+      "warm_vram_peak_bytes": 10014294016,
+      "warm_rss_peak_bytes": 1091026944,
+      "warm_audio_seconds_per_second": 2.8526204124295065,
+      "runs": [
+        {
+          "wall_seconds": 6.1560000000026776,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.1015525000111666,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.131662799991318,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        },
+        {
+          "wall_seconds": 1.119231899996521,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -13.33091112704658,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+        "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+      },
+      "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "ggml-cuda.dll": "9b5b060195428e2800bb6a6f4a4fac2aa306618aa94602250e4d31aac6576833",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-cuda12-minimal/mm3-46c4c90-bench-CUDA0-cublas-12.9.1.4-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 10014294016
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "CUDA 13",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Quality Q8_0 + F32 vocoder",
+      "cold_seconds": 13.76600000000326,
+      "warm_median_seconds": 1.769422700002906,
+      "cold_vram_peak_bytes": 16335798272,
+      "cold_vram_baseline_bytes": 2227441664,
+      "cold_vram_increase_bytes": 14108356608,
+      "cold_rss_peak_bytes": 9503281152,
+      "warm_vram_peak_bytes": 16376430592,
+      "warm_rss_peak_bytes": 1091715072,
+      "warm_audio_seconds_per_second": 1.804398555623307,
+      "runs": [
+        {
+          "wall_seconds": 13.76600000000326,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.830223199998727,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.769422700002906,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.6936996000004,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -13.42118499052479,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+      },
+      "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-cuda.dll": "bb1019e3f347df267834797e5b05666fa25f9a6bb5c404617f73f05586984729",
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436",
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-cuda13-quality/mm3-46c4c90-bench-CUDA0-quality-q8-cublas-13.5.1.27-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 16335732736
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "CUDA 12",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Quality Q8_0 + F32 vocoder",
+      "cold_seconds": 8.078000000008615,
+      "warm_median_seconds": 1.730091999997967,
+      "cold_vram_peak_bytes": 16296247296,
+      "cold_vram_baseline_bytes": 2232848384,
+      "cold_vram_increase_bytes": 14063398912,
+      "cold_rss_peak_bytes": 9230217216,
+      "warm_vram_peak_bytes": 16304439296,
+      "warm_rss_peak_bytes": 1071087616,
+      "warm_audio_seconds_per_second": 1.8454184888295464,
+      "runs": [
+        {
+          "wall_seconds": 8.078000000008615,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.730091999997967,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.7820064999978058,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        },
+        {
+          "wall_seconds": 1.7190550999948755,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "0c5d305b2574b1584a14c690a82ec0dcccd3f37d1637e57dd303b85b2e219b97"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -13.42118499052479,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+      },
+      "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "ggml-cuda.dll": "9b5b060195428e2800bb6a6f4a4fac2aa306618aa94602250e4d31aac6576833",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-cuda12-quality/mm3-46c4c90-bench-CUDA0-quality-q8-cublas-12.9.1.4-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 16301752320
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "Vulkan",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Minimal Q3_K_M / Q4_K_M + F32 vocoder",
+      "cold_seconds": 6.092999999993481,
+      "warm_median_seconds": 1.5118603000009898,
+      "cold_vram_peak_bytes": 9631518720,
+      "cold_vram_baseline_bytes": 2233602048,
+      "cold_vram_increase_bytes": 7397916672,
+      "cold_rss_peak_bytes": 4701995008,
+      "warm_vram_peak_bytes": 9637613568,
+      "warm_rss_peak_bytes": 502652928,
+      "warm_audio_seconds_per_second": 2.1117981364880376,
+      "runs": [
+        {
+          "wall_seconds": 6.092999999993481,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94cc722e207ab462bcb6c761a9a9775beec5c14abbdb2e5df9e2710e10b23bd9"
+        },
+        {
+          "wall_seconds": 1.4743588999990607,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94cc722e207ab462bcb6c761a9a9775beec5c14abbdb2e5df9e2710e10b23bd9"
+        },
+        {
+          "wall_seconds": 1.5118603000009898,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94cc722e207ab462bcb6c761a9a9775beec5c14abbdb2e5df9e2710e10b23bd9"
+        },
+        {
+          "wall_seconds": 1.534235200000694,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94cc722e207ab462bcb6c761a9a9775beec5c14abbdb2e5df9e2710e10b23bd9"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -11.470594700469714,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+        "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+      },
+      "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-vulkan-minimal/mm3-46c4c90-bench-Vulkan0-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 9631256576
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "46c4c90",
+      "backend": "Vulkan",
+      "stage": "5.0 published runtime pin (#436)",
+      "weight_profile": "Quality Q8_0 + F32 vocoder",
+      "cold_seconds": 9.531000000002678,
+      "warm_median_seconds": 1.9216499000031035,
+      "cold_vram_peak_bytes": 15913373696,
+      "cold_vram_baseline_bytes": 2227965952,
+      "cold_vram_increase_bytes": 13685407744,
+      "cold_rss_peak_bytes": 8868274176,
+      "warm_vram_peak_bytes": 15926480896,
+      "warm_rss_peak_bytes": 495292416,
+      "warm_audio_seconds_per_second": 1.6614596468207758,
+      "runs": [
+        {
+          "wall_seconds": 9.531000000002678,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "26bff0e841b81a5ce3d29574c59cd34f4123cd89a10998be091efcb12d742fb0"
+        },
+        {
+          "wall_seconds": 1.9422260999999708,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "26bff0e841b81a5ce3d29574c59cd34f4123cd89a10998be091efcb12d742fb0"
+        },
+        {
+          "wall_seconds": 1.8780162000039127,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "26bff0e841b81a5ce3d29574c59cd34f4123cd89a10998be091efcb12d742fb0"
+        },
+        {
+          "wall_seconds": 1.9216499000031035,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "26bff0e841b81a5ce3d29574c59cd34f4123cd89a10998be091efcb12d742fb0"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -13.90441192072418,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "archive_sha256": "251b1e28155fad92424af1683a78871af54b47c5cacb3c5976517696169e3652",
+      "weight_sha256": {
+        "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+      },
+      "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "caeae788d035d5e9124f1108528b954a87155aaff9d5b1a03104c046f39a66bb",
+        "ggml-cpu-cascadelake.dll": "7bebf24f101b5b91378b9ebc5613c2fd8a47c71303ff0bf7aa7cb2f952772851",
+        "ggml-vulkan.dll": "e91d85c66cf4ba45b09ab3fe6e2a1f8aa452476b0206c893912e8874b04b3a7b",
+        "ggml.dll": "55335a6c79c400867a7866eb820636a0574dd6d19c612c40b1eb8a5fe9e88436"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "minimax-46c4c90-rtx-4090/timing-vulkan-quality/mm3-46c4c90-bench-Vulkan0-quality-q8-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 15918616576
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "f476b0e",
+      "backend": "CUDA 13",
+      "stage": "published MiniMax 4.0.3",
+      "weight_profile": "Minimal Q3_K_M / Q4_K_M + F32",
+      "cold_seconds": 7.312000000005355,
+      "warm_median_seconds": 1.2565829000013764,
+      "cold_vram_peak_bytes": 10009817088,
+      "cold_vram_baseline_bytes": 2083831808,
+      "cold_vram_increase_bytes": 7925985280,
+      "cold_rss_peak_bytes": 4899000320,
+      "warm_vram_peak_bytes": 10011193344,
+      "warm_rss_peak_bytes": 984993792,
+      "warm_audio_seconds_per_second": 2.5408142703269627,
+      "runs": [
+        {
+          "wall_seconds": 7.312000000005355,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "d39e83b1e5f9c20c7a141f30703517b2fabe3eb34d3e15b9c48840091cfab54d"
+        },
+        {
+          "wall_seconds": 1.2565829000013764,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "d39e83b1e5f9c20c7a141f30703517b2fabe3eb34d3e15b9c48840091cfab54d"
+        },
+        {
+          "wall_seconds": 1.3172381999975187,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "d39e83b1e5f9c20c7a141f30703517b2fabe3eb34d3e15b9c48840091cfab54d"
+        },
+        {
+          "wall_seconds": 1.2339127999948687,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "d39e83b1e5f9c20c7a141f30703517b2fabe3eb34d3e15b9c48840091cfab54d"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -16.68637200725626,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "ef2283bc6d2be5ec2b56549cc1989add6939150270b67f90cef67a11f11ea522",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+        "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+      },
+      "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-cuda.dll": "f3dce0020d5dae584944d1371f6de3c318c83ffa6aa777d6c4b08a37af0c2312",
+        "ggml-base.dll": "a6cb363a487d956a0694727dd438b9839be3da8d3c0a4681bef280e23e3a630c",
+        "ggml-cpu-cascadelake.dll": "1803c380b02e3fcae21a4a8f26ee7638b4c2cdb5bcc0afc770e5540b087b78aa",
+        "ggml-vulkan.dll": "02e7c748dbd10506c47679082af6b15644b510c47dfe7076a81c9ab8b8c2c18e",
+        "ggml.dll": "9d85db24556ed4b55dc5d87bc3004b9295119cee4c110820f2e3fbf79127ae83",
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "mm3-f476b0e-bench-CUDA0-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 10009489408
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "f476b0e",
+      "backend": "CUDA 13",
+      "stage": "published MiniMax 4.0.3",
+      "weight_profile": "Quality Q8_0 + F32 vocoder",
+      "cold_seconds": 9.156000000002678,
+      "warm_median_seconds": 1.8523276999985683,
+      "cold_vram_peak_bytes": 16296603648,
+      "cold_vram_baseline_bytes": 2087387136,
+      "cold_vram_increase_bytes": 14209216512,
+      "cold_rss_peak_bytes": 9572392960,
+      "warm_vram_peak_bytes": 16297586688,
+      "warm_rss_peak_bytes": 967725056,
+      "warm_audio_seconds_per_second": 1.723638729893638,
+      "runs": [
+        {
+          "wall_seconds": 9.156000000002678,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "6817e3ab758772443e9f410deb6deb410fb5b81f24009edc9d5ac5bf99dd8ebc"
+        },
+        {
+          "wall_seconds": 1.808876800001599,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "6817e3ab758772443e9f410deb6deb410fb5b81f24009edc9d5ac5bf99dd8ebc"
+        },
+        {
+          "wall_seconds": 1.8523276999985683,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "6817e3ab758772443e9f410deb6deb410fb5b81f24009edc9d5ac5bf99dd8ebc"
+        },
+        {
+          "wall_seconds": 1.8600562999999966,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "6817e3ab758772443e9f410deb6deb410fb5b81f24009edc9d5ac5bf99dd8ebc"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -18.31588519582749,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "ef2283bc6d2be5ec2b56549cc1989add6939150270b67f90cef67a11f11ea522",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+      },
+      "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-cuda.dll": "f3dce0020d5dae584944d1371f6de3c318c83ffa6aa777d6c4b08a37af0c2312",
+        "ggml-base.dll": "a6cb363a487d956a0694727dd438b9839be3da8d3c0a4681bef280e23e3a630c",
+        "ggml-cpu-cascadelake.dll": "1803c380b02e3fcae21a4a8f26ee7638b4c2cdb5bcc0afc770e5540b087b78aa",
+        "ggml-vulkan.dll": "02e7c748dbd10506c47679082af6b15644b510c47dfe7076a81c9ab8b8c2c18e",
+        "ggml.dll": "9d85db24556ed4b55dc5d87bc3004b9295119cee4c110820f2e3fbf79127ae83",
+        "cublas64_13.dll": "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63",
+        "cublasLt64_13.dll": "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "mm3-f476b0e-bench-CUDA0-quality-q8-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 16296603648
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "f476b0e",
+      "backend": "Vulkan",
+      "stage": "published MiniMax 4.0.3",
+      "weight_profile": "Minimal Q3_K_M / Q4_K_M + F32",
+      "cold_seconds": 7.343000000000757,
+      "warm_median_seconds": 1.9866045000017039,
+      "cold_vram_peak_bytes": 9624387584,
+      "cold_vram_baseline_bytes": 2075607040,
+      "cold_vram_increase_bytes": 7548780544,
+      "cold_rss_peak_bytes": 4653768704,
+      "warm_vram_peak_bytes": 9626451968,
+      "warm_rss_peak_bytes": 484954112,
+      "warm_audio_seconds_per_second": 1.6071360777495458,
+      "runs": [
+        {
+          "wall_seconds": 7.343000000000757,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "9dc70eee01a55f488cf9d657c3b9d5ca4298fa4a79dc3bc45de2ead39d18da5c"
+        },
+        {
+          "wall_seconds": 1.981583299995691,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "9dc70eee01a55f488cf9d657c3b9d5ca4298fa4a79dc3bc45de2ead39d18da5c"
+        },
+        {
+          "wall_seconds": 1.9866045000017039,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "9dc70eee01a55f488cf9d657c3b9d5ca4298fa4a79dc3bc45de2ead39d18da5c"
+        },
+        {
+          "wall_seconds": 1.9884832999960054,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "9dc70eee01a55f488cf9d657c3b9d5ca4298fa4a79dc3bc45de2ead39d18da5c"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.512948660815901,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "ef2283bc6d2be5ec2b56549cc1989add6939150270b67f90cef67a11f11ea522",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+        "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+      },
+      "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "a6cb363a487d956a0694727dd438b9839be3da8d3c0a4681bef280e23e3a630c",
+        "ggml-cpu-cascadelake.dll": "1803c380b02e3fcae21a4a8f26ee7638b4c2cdb5bcc0afc770e5540b087b78aa",
+        "ggml-vulkan.dll": "02e7c748dbd10506c47679082af6b15644b510c47dfe7076a81c9ab8b8c2c18e",
+        "ggml.dll": "9d85db24556ed4b55dc5d87bc3004b9295119cee4c110820f2e3fbf79127ae83"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "mm3-f476b0e-bench-Vulkan0-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 9624387584
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "minimaxmusic.cpp",
+      "revision": "f476b0e",
+      "backend": "Vulkan",
+      "stage": "published MiniMax 4.0.3",
+      "weight_profile": "Quality Q8_0 + F32 vocoder",
+      "cold_seconds": 16.04699999999866,
+      "warm_median_seconds": 2.2945939999990514,
+      "cold_vram_peak_bytes": 16036495360,
+      "cold_vram_baseline_bytes": 2075410432,
+      "cold_vram_increase_bytes": 13961084928,
+      "cold_rss_peak_bytes": 8963469312,
+      "warm_vram_peak_bytes": 16042262528,
+      "warm_rss_peak_bytes": 705212416,
+      "warm_audio_seconds_per_second": 1.3914199044247721,
+      "runs": [
+        {
+          "wall_seconds": 16.04699999999866,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4e47317e4ae4426b05cffd9c27a20e12e1713e5fef20132d0fa2d62031d097a7"
+        },
+        {
+          "wall_seconds": 2.2945939999990514,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4e47317e4ae4426b05cffd9c27a20e12e1713e5fef20132d0fa2d62031d097a7"
+        },
+        {
+          "wall_seconds": 2.280006900000444,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "6fe26a18b8336dfdec648ebdd4de17abb4e20190b568effa927d66324864402a"
+        },
+        {
+          "wall_seconds": 2.299963499994192,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "4e47317e4ae4426b05cffd9c27a20e12e1713e5fef20132d0fa2d62031d097a7"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -16.50175219325886,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "ef2283bc6d2be5ec2b56549cc1989add6939150270b67f90cef67a11f11ea522",
+      "archive_sha256": null,
+      "weight_sha256": {
+        "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+        "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+      },
+      "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+      "request_sha256_scope": "canonical JSON from captured native request",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "ggml-base.dll": "a6cb363a487d956a0694727dd438b9839be3da8d3c0a4681bef280e23e3a630c",
+        "ggml-cpu-cascadelake.dll": "1803c380b02e3fcae21a4a8f26ee7638b4c2cdb5bcc0afc770e5540b087b78aa",
+        "ggml-vulkan.dll": "02e7c748dbd10506c47679082af6b15644b510c47dfe7076a81c9ab8b8c2c18e",
+        "ggml.dll": "9d85db24556ed4b55dc5d87bc3004b9295119cee4c110820f2e3fbf79127ae83"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "mm3-f476b0e-bench-Vulkan0-quality-q8-3.2s-summary.json",
+      "warm_pre_request_vram_bytes": 16036888576
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "LM/depth/DiT Q8_0",
+      "cold_seconds": 14.604441700001189,
+      "warm_median_seconds": 8.720402099999774,
+      "cold_vram_peak_bytes": 11782008832,
+      "cold_vram_baseline_bytes": 2077442048,
+      "cold_vram_increase_bytes": 9704566784,
+      "cold_rss_peak_bytes": 9524101120,
+      "warm_vram_peak_bytes": 11787251712,
+      "warm_rss_peak_bytes": 9779064832,
+      "warm_audio_seconds_per_second": 0.36612345710210065,
+      "runs": [
+        {
+          "wall_seconds": 14.604441700001189,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.878209200003766,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.720402099999774,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.602646499995899,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -38.749758516805684,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "600fe184dd4ed83cd307eacbfeb42f2f9bd8ced0eac3b6911107d71d0d609aea",
+      "archive_sha256": "2bc5134d06521ec388a0e55be4d1db2e7abf4c0795fb02d3ce5b724f419df33e",
+      "weight_sha256": {
+        "condition_encoder.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "config/condition_encoder.json": "1cdea3f36506719128ae4a29cdfff74b1134e607eb4a504ce6d810568fac8263",
+        "config/language_model.json": "34ded58fcd5e8181557f1417e76af9f3e95109a5ce113a4771fd16f8625b53c0",
+        "config/rvq_depth_decoder.json": "b38c7f72d4b2fa8667442071f9e4a63ca5a7b5d0859e5e64ee7f79c4bc64520c",
+        "config/transformer.json": "f60856be934127a8b8223510aff2e38a9efd8bbdbc230c3d3339b96e2cb12f00",
+        "config/vocoder.json": "4161afd07ba7d5b949e29c8a7a005592259fba73e9110b6ece9dfd38d3489eac",
+        "config.json": "1ffcff67d916d5519d1ef9a36853232ee6bcb7e14a936623c4e85559f5dce106",
+        "language_model_q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "rvq_depth_decoder_q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5",
+        "tokenizer/tokenizer.json": "b1537fa9e59a537276ecbc2e12d0438edff635a1f4a4948e679774b5feb3e610",
+        "tokenizer/tokenizer_config.json": "1689852cc9c45010de040c8302a8acdc0d2c4c6c740dd7e9dd0a8c704e16eada",
+        "transformer_q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "vocoder.gguf": "5d40e6d52349d50d2aeaaaf6ba934afbf490e4cbc1ba5bb715c3133ea45cdca4"
+      },
+      "request_sha256": "79b901afe9ac4cb6cc69f159dad5d8ca42d1cc69f7fd733299d607f7c9a347dc",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/minimax_music3-legacy-q8-cuda13/summary.json",
+      "warm_pre_request_vram_bytes": 2649567232
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "LM/depth/DiT Q8_0",
+      "cold_seconds": 14.59704700000293,
+      "warm_median_seconds": 8.436326999988523,
+      "cold_vram_peak_bytes": 11935649792,
+      "cold_vram_baseline_bytes": 2294177792,
+      "cold_vram_increase_bytes": 9641472000,
+      "cold_rss_peak_bytes": 9321406464,
+      "warm_vram_peak_bytes": 11934666752,
+      "warm_rss_peak_bytes": 9609060352,
+      "warm_audio_seconds_per_second": 0.37845187416000814,
+      "runs": [
+        {
+          "wall_seconds": 14.59704700000293,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.814207200004603,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.436326999988523,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        },
+        {
+          "wall_seconds": 8.112315899998066,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "94d17081cb13f5d72b7993968e66bb545f6b68495b73abb7cde5ab56fde5c8bc"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -38.749758516805684,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "afc31eb6f6942c145bd2586e3238d0552fe9d42214f74e1b817426b9c984075c",
+      "archive_sha256": "8ba29571580148b2cfe053174edccd7d195355553bc5d955158d805c84574b22",
+      "weight_sha256": {
+        "condition_encoder.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "config/condition_encoder.json": "1cdea3f36506719128ae4a29cdfff74b1134e607eb4a504ce6d810568fac8263",
+        "config/language_model.json": "34ded58fcd5e8181557f1417e76af9f3e95109a5ce113a4771fd16f8625b53c0",
+        "config/rvq_depth_decoder.json": "b38c7f72d4b2fa8667442071f9e4a63ca5a7b5d0859e5e64ee7f79c4bc64520c",
+        "config/transformer.json": "f60856be934127a8b8223510aff2e38a9efd8bbdbc230c3d3339b96e2cb12f00",
+        "config/vocoder.json": "4161afd07ba7d5b949e29c8a7a005592259fba73e9110b6ece9dfd38d3489eac",
+        "config.json": "1ffcff67d916d5519d1ef9a36853232ee6bcb7e14a936623c4e85559f5dce106",
+        "language_model_q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "rvq_depth_decoder_q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5",
+        "tokenizer/tokenizer.json": "b1537fa9e59a537276ecbc2e12d0438edff635a1f4a4948e679774b5feb3e610",
+        "tokenizer/tokenizer_config.json": "1689852cc9c45010de040c8302a8acdc0d2c4c6c740dd7e9dd0a8c704e16eada",
+        "transformer_q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "vocoder.gguf": "5d40e6d52349d50d2aeaaaf6ba934afbf490e4cbc1ba5bb715c3133ea45cdca4"
+      },
+      "request_sha256": "79b901afe9ac4cb6cc69f159dad5d8ca42d1cc69f7fd733299d607f7c9a347dc",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {
+        "cublas64_12.dll": "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb",
+        "cublasLt64_12.dll": "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a",
+        "cudart64_12.dll": "760c38928bbe5759f7b31ed6692599eb7ec83cedd5702e84c2b72028a89837e1",
+        "ggml-base.dll": "3e65c83fd5bae4ecaa53a13ef7e7fe3b44debf72da87a28e2ed70e697c3ae149",
+        "ggml-cpu-cascadelake.dll": "f56e2b63be7d46c27f989ba816e0834a62a05ed26e870d48be0a67b1ade99e14",
+        "ggml-cuda.dll": "f335341f4d1dffb53dd31b80411512d034ef072959be564a34a03a21c8c9d2d6",
+        "ggml.dll": "b777b4b86a669b63e8883fdb98f5fcfd7ad76d5432c0bf356dfc70d560c4c94f"
+      },
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121-d058/minimax_music3-legacy-q8-cuda12/summary.json",
+      "warm_pre_request_vram_bytes": 2784137216
+    },
+    {
+      "family": "MiniMax Music3",
+      "workload": "3.2 s · 2 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "Vulkan",
+      "stage": "5.0 candidate",
+      "weight_profile": "LM/depth/DiT Q8_0",
+      "cold_seconds": 17.620746299995517,
+      "warm_median_seconds": 10.478240000004007,
+      "cold_vram_peak_bytes": 11433869312,
+      "cold_vram_baseline_bytes": 2070200320,
+      "cold_vram_increase_bytes": 9363668992,
+      "cold_rss_peak_bytes": 9295351808,
+      "warm_vram_peak_bytes": 11704500224,
+      "warm_rss_peak_bytes": 9318174720,
+      "warm_audio_seconds_per_second": 0.30470229391301545,
+      "runs": [
+        {
+          "wall_seconds": 17.620746299995517,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "46a60c7ba44e3da1a515071e6119ad74e7e1532f12e06c460a1d338a7bb28f95"
+        },
+        {
+          "wall_seconds": 11.077929099999892,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "46a60c7ba44e3da1a515071e6119ad74e7e1532f12e06c460a1d338a7bb28f95"
+        },
+        {
+          "wall_seconds": 10.478240000004007,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "46a60c7ba44e3da1a515071e6119ad74e7e1532f12e06c460a1d338a7bb28f95"
+        },
+        {
+          "wall_seconds": 10.349188400003186,
+          "audio_seconds": 3.1927437641723357,
+          "wav_sha256": "46a60c7ba44e3da1a515071e6119ad74e7e1532f12e06c460a1d338a7bb28f95"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -19.53333261647852,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.0
+      },
+      "binary_sha256": "16212788618aab3a2eb43b5aa97b134b262400c3ba28cc20c6449d5b88d3789a",
+      "archive_sha256": "511376280120401284977200ab1c51c684bbb24bf2a75b9e1b2c7bebdd628e3a",
+      "weight_sha256": {
+        "condition_encoder.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+        "config/condition_encoder.json": "1cdea3f36506719128ae4a29cdfff74b1134e607eb4a504ce6d810568fac8263",
+        "config/language_model.json": "34ded58fcd5e8181557f1417e76af9f3e95109a5ce113a4771fd16f8625b53c0",
+        "config/rvq_depth_decoder.json": "b38c7f72d4b2fa8667442071f9e4a63ca5a7b5d0859e5e64ee7f79c4bc64520c",
+        "config/transformer.json": "f60856be934127a8b8223510aff2e38a9efd8bbdbc230c3d3339b96e2cb12f00",
+        "config/vocoder.json": "4161afd07ba7d5b949e29c8a7a005592259fba73e9110b6ece9dfd38d3489eac",
+        "config.json": "1ffcff67d916d5519d1ef9a36853232ee6bcb7e14a936623c4e85559f5dce106",
+        "language_model_q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+        "rvq_depth_decoder_q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5",
+        "tokenizer/tokenizer.json": "b1537fa9e59a537276ecbc2e12d0438edff635a1f4a4948e679774b5feb3e610",
+        "tokenizer/tokenizer_config.json": "1689852cc9c45010de040c8302a8acdc0d2c4c6c740dd7e9dd0a8c704e16eada",
+        "transformer_q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+        "vocoder.gguf": "5d40e6d52349d50d2aeaaaf6ba934afbf490e4cbc1ba5bb715c3133ea45cdca4"
+      },
+      "request_sha256": "79b901afe9ac4cb6cc69f159dad5d8ca42d1cc69f7fd733299d607f7c9a347dc",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-vulkan.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/minimax_music3-legacy-q8-vulkan/summary.json",
+      "warm_pre_request_vram_bytes": 2569502720
+    },
+    {
+      "family": "Stable Audio 3",
+      "workload": "4 s · 4 steps",
+      "engine": "HOT-Step",
+      "revision": "cdef1b0d67af",
+      "backend": "CUDA 12.8",
+      "stage": "HOT-Step v1.5.2",
+      "weight_profile": "Medium BF16/F16",
+      "cold_seconds": 6.736600999996881,
+      "warm_median_seconds": 0.25441460000001825,
+      "cold_vram_peak_bytes": 9984192512,
+      "cold_vram_baseline_bytes": 2074886144,
+      "cold_vram_increase_bytes": 7909306368,
+      "cold_rss_peak_bytes": 3031855104,
+      "warm_vram_peak_bytes": 9989369856,
+      "warm_rss_peak_bytes": 750841856,
+      "warm_audio_seconds_per_second": 15.722368134532031,
+      "runs": [
+        {
+          "wall_seconds": 6.736600999996881,
+          "audio_seconds": 4.0,
+          "wav_sha256": "0616c8dc14af8c63979426734be92f86efd29d23f9309649d2439938fff15d21"
+        },
+        {
+          "wall_seconds": 0.25441460000001825,
+          "audio_seconds": 4.0,
+          "wav_sha256": "0616c8dc14af8c63979426734be92f86efd29d23f9309649d2439938fff15d21"
+        },
+        {
+          "wall_seconds": 0.2815199999968172,
+          "audio_seconds": 4.0,
+          "wav_sha256": "0616c8dc14af8c63979426734be92f86efd29d23f9309649d2439938fff15d21"
+        },
+        {
+          "wall_seconds": 0.23623640000005253,
+          "audio_seconds": 4.0,
+          "wav_sha256": "0616c8dc14af8c63979426734be92f86efd29d23f9309649d2439938fff15d21"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -14.926158268768399,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.2
+      },
+      "binary_sha256": "6f0e60524eb50eea44a11ebb606482c376b0657bc524b2c1d5c21f3861061582",
+      "archive_sha256": "a7a0d836dd053c74a3aeb5eb40014bbbf079f7f04dbf387423fa2f24a9a6e446",
+      "weight_sha256": {
+        "sa3-dit-BF16.gguf": "550ecd0f7dd7b8bd30c3da8e6370e39393898fd1c9eace3e10714f5102e80492",
+        "sa3-same-dec-F16.gguf": "c9e6ec019d0aa834c575e839f331ddca90cc3e080a8fddfcfd57db058b308a69",
+        "sa3-same-enc-F16.gguf": "465257fdea87aa80a3fe77459e6130a6eeeb230e4249aea5854edb6ce63fc7a5",
+        "sa3-text-enc-BF16.gguf": "9945540fe3d89d3a2736c7125cf9e677775013607e7a53840a7f2deed055a3ef",
+        "onnx/sa3/special_tokens_map.json": "baec30ea10906f16adb8c18af7a34023002c1746542612b8b41c9f09e1351351",
+        "onnx/sa3/tokenizer.json": "7794135caa3ea73918949c902a781cc61dab674a4b59c17d85931c77c1114cbd",
+        "onnx/sa3/tokenizer_config.json": "9546baec0dfefec0e29873edea9488ecde153f846e18c06ea48cb44587bf408f"
+      },
+      "request_sha256": "50140581a1af9132eeb38858fbe52cd8923c63e6f86763544c542019c04e7b5c",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "keep-loaded",
+      "summary_id": "music-gpu-20261121a/hotstep-sa3-cuda12.8/summary.json",
+      "warm_pre_request_vram_bytes": 9984585728
+    },
+    {
+      "family": "Stable Audio 3",
+      "workload": "4 s · 4 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 12",
+      "stage": "5.0 candidate",
+      "weight_profile": "Small Music Q8_0",
+      "cold_seconds": 1.258596599996963,
+      "warm_median_seconds": 0.07816270000330405,
+      "cold_vram_peak_bytes": 3796971520,
+      "cold_vram_baseline_bytes": 2081210368,
+      "cold_vram_increase_bytes": 1715761152,
+      "cold_rss_peak_bytes": 1257680896,
+      "warm_vram_peak_bytes": 3807457280,
+      "warm_rss_peak_bytes": 1269387264,
+      "warm_audio_seconds_per_second": 51.17530484273079,
+      "runs": [
+        {
+          "wall_seconds": 1.258596599996963,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.07816270000330405,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.08196609999868087,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.07768699999724049,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -15.50201976946045,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.3
+      },
+      "binary_sha256": "afc31eb6f6942c145bd2586e3238d0552fe9d42214f74e1b817426b9c984075c",
+      "archive_sha256": "8ba29571580148b2cfe053174edccd7d195355553bc5d955158d805c84574b22",
+      "weight_sha256": {
+        "stable-audio-3-small-music-q8_0.gguf": "a6d9176e11b857409b28cf5a69f4fefd8f3e61907b3b10d867f1f4c0a7eb9418"
+      },
+      "request_sha256": "afa3ad454dc1af7e9f69c5ad56bb18550c7b75e887afc553d607c322d810a371",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_12.dll",
+        "cublasLt64_12.dll",
+        "cudart64_12.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/stable_audio-cuda12/summary.json",
+      "warm_pre_request_vram_bytes": 3807457280
+    },
+    {
+      "family": "Stable Audio 3",
+      "workload": "4 s · 4 steps",
+      "engine": "audio.cpp",
+      "revision": "41242418",
+      "backend": "CUDA 13",
+      "stage": "5.0 candidate",
+      "weight_profile": "Small Music Q8_0",
+      "cold_seconds": 1.892949299995962,
+      "warm_median_seconds": 0.071431999997003,
+      "cold_vram_peak_bytes": 3792678912,
+      "cold_vram_baseline_bytes": 2070364160,
+      "cold_vram_increase_bytes": 1722314752,
+      "cold_rss_peak_bytes": 1268252672,
+      "warm_vram_peak_bytes": 3803164672,
+      "warm_rss_peak_bytes": 1279905792,
+      "warm_audio_seconds_per_second": 55.997312131367224,
+      "runs": [
+        {
+          "wall_seconds": 1.892949299995962,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.071431999997003,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.06456189999880735,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        },
+        {
+          "wall_seconds": 0.08446989999356447,
+          "audio_seconds": 4.0,
+          "wav_sha256": "636c06efe5a43fa8cfa1ef7ecb9a7ee4a136ba6e9e31ce3117be4eb924343774"
+        }
+      ],
+      "audio_levels": {
+        "rms_dbfs": -15.50201976946045,
+        "sample_rate_hz": 44100,
+        "window_ms": 100,
+        "activity_threshold_dbfs": -60,
+        "trailing_quiet_seconds": 0.3
+      },
+      "binary_sha256": "600fe184dd4ed83cd307eacbfeb42f2f9bd8ced0eac3b6911107d71d0d609aea",
+      "archive_sha256": "2bc5134d06521ec388a0e55be4d1db2e7abf4c0795fb02d3ce5b724f419df33e",
+      "weight_sha256": {
+        "stable-audio-3-small-music-q8_0.gguf": "a6d9176e11b857409b28cf5a69f4fefd8f3e61907b3b10d867f1f4c0a7eb9418"
+      },
+      "request_sha256": "afa3ad454dc1af7e9f69c5ad56bb18550c7b75e887afc553d607c322d810a371",
+      "request_sha256_scope": "captured request file",
+      "module_names": [
+        "cublas64_13.dll",
+        "cublasLt64_13.dll",
+        "ggml-base.dll",
+        "ggml-cpu-cascadelake.dll",
+        "ggml-cuda.dll",
+        "ggml.dll"
+      ],
+      "module_sha256": {},
+      "driver": "617.42",
+      "memory_sample_interval_ms": 200,
+      "retention": "lazy first load; reused process and session",
+      "summary_id": "music-gpu-20261121a/stable_audio-cuda13/summary.json",
+      "warm_pre_request_vram_bytes": 3803164672
+    }
+  ],
+  "published_residency": {
+    "67f59c1": {
+      "label": "YuE2 Studio v4.1.1 · yue2.cpp 67f59c1 · 3B Q8_0 + F32 VAE · 100 tokens · 2 steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 3.998666666666667,
+      "binary_sha256": "83b8bec4b65a64346835d3accba74428829ea519d535df7b0b5dba1134c5e000",
+      "cuda_dll_sha256": "2abeb24d7e1ee67d3d34a4f86da5d4210beb3f40f51a7f1b2288c2017cb2a967",
+      "wav_sha256": "6b5d88ba910f69a23ba27361a2ec3d765a0d45c6662d50dce9ace110118291d2",
+      "dedicated_gpu_bytes": 4951703552,
+      "rss_bytes": 699314176,
+      "receipt": "published-windows-engine-residency/yue2-67f59c1-bench-CUDA0-resident.json"
+    },
+    "9eb75e8": {
+      "label": "ACE-Step Studio v4.0.2 · acestep.cpp 9eb75e8 · Turbo Q8_0 + BF16 embedder/VAE · 30 s · 8 Euler steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 30.0,
+      "binary_sha256": "c348690c34082bb35c106b608fab4a69ea834357b22c23a44b30cb0505be09de",
+      "cuda_dll_sha256": "c0e42793849a907e1936f6339e086a0f3e848e2417cc9af58f05201b1751f48e",
+      "wav_sha256": "df33cc99aa1d9cbea0b176dffc76f85708823c4a2a7a05e1720f9b04b4219b7e",
+      "dedicated_gpu_bytes": 10209296384,
+      "rss_bytes": 842551296,
+      "receipt": "published-windows-engine-residency/ace-9eb75e8-bench-CUDA0-published-ace-engine-resident-30s-resident.json"
+    },
+    "f476b0e": {
+      "label": "MiniMax Music3 Studio v4.0.3 · minimaxmusic.cpp f476b0e · Minimal Q3_K_M / Q4_K_M + F32 · 3.2 s · 2 steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 3.1927437641723357,
+      "binary_sha256": "ef2283bc6d2be5ec2b56549cc1989add6939150270b67f90cef67a11f11ea522",
+      "cuda_dll_sha256": "f3dce0020d5dae584944d1371f6de3c318c83ffa6aa777d6c4b08a37af0c2312",
+      "wav_sha256": "d39e83b1e5f9c20c7a141f30703517b2fabe3eb34d3e15b9c48840091cfab54d",
+      "dedicated_gpu_bytes": 7933886464,
+      "rss_bytes": 952889344,
+      "receipt": "published-windows-engine-residency/mm3-f476b0e-bench-CUDA0-3.2s-resident.json",
+      "timing_summary_id": "mm3-f476b0e-bench-CUDA0-3.2s-summary.json"
+    }
+  },
+  "radeon_pair": {
+    "source_sha": "5e7273db060e7fd42e4b0a132de76a1a88106734",
+    "run": 44471892853,
+    "input_sha256": "a6d9176e11b857409b28cf5a69f4fefd8f3e61907b3b10d867f1f4c0a7eb9418",
+    "request": {
+      "model": "test",
+      "request": {
+        "text": "Instrumental pop, clean piano and drums with a steady beat.",
+        "duration_seconds": 4,
+        "num_inference_steps": 4,
+        "seed": 42
+      }
+    },
+    "card": "AMD Radeon(TM) Graphics gfx1036",
+    "wddm_sample_interval_s": 1,
+    "results": [
+      {
+        "backend": "HIP",
+        "cold_seconds": 4.609000000004016,
+        "warm_median_seconds": 2.9530000000013388,
+        "samples": 14,
+        "wddm_peak_sampled_bytes": {
+          "shared": 41938944,
+          "dedicated": 1493766144
+        },
+        "runs": [
+          {
+            "seconds": 4.0,
+            "wall_seconds": 4.609000000004016,
+            "sha256": "f41cd5db9248d6729ba4992e801011d0a451a372b755290d1d81a0299e062010"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 2.937000000005355,
+            "sha256": "f41cd5db9248d6729ba4992e801011d0a451a372b755290d1d81a0299e062010"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 2.9530000000013388,
+            "sha256": "f41cd5db9248d6729ba4992e801011d0a451a372b755290d1d81a0299e062010"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 2.9530000000013388,
+            "sha256": "f41cd5db9248d6729ba4992e801011d0a451a372b755290d1d81a0299e062010"
+          }
+        ]
+      },
+      {
+        "backend": "Vulkan",
+        "cold_seconds": 6.2810000000026776,
+        "warm_median_seconds": 3.4539999999979045,
+        "samples": 18,
+        "wddm_peak_sampled_bytes": {
+          "shared": 412282880,
+          "dedicated": 1259773952
+        },
+        "runs": [
+          {
+            "seconds": 4.0,
+            "wall_seconds": 6.2810000000026776,
+            "sha256": "84e364bc3821021eb09442cd0466295fcdb264bb498758bd3ca6efa5f53b4808"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 3.4690000000045984,
+            "sha256": "84e364bc3821021eb09442cd0466295fcdb264bb498758bd3ca6efa5f53b4808"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 3.4530000000013388,
+            "sha256": "84e364bc3821021eb09442cd0466295fcdb264bb498758bd3ca6efa5f53b4808"
+          },
+          {
+            "seconds": 4.0,
+            "wall_seconds": 3.4539999999979045,
+            "sha256": "84e364bc3821021eb09442cd0466295fcdb264bb498758bd3ca6efa5f53b4808"
+          }
+        ]
+      }
+    ]
+  },
+  "native_radeon_pair": {
+    "card": "AMD Radeon Graphics gfx1036 (Windows UMA)",
+    "seconds": 11.998666666666667,
+    "seed": 721,
+    "steps": 4,
+    "model": "YuE2-3B-Q8_0 + YuE2-Vae-F32",
+    "fp16_clamp": true,
+    "keep_loaded": true,
+    "input_sha256": "b14df09344257d75173de09d2f554ed14981e5a32d6f1427c1681bf4f8ed8161",
+    "results": [
+      {
+        "backend": "HIP",
+        "revision": "188d13b3d619cc0fd13f47db9ff64e0bd815d577",
+        "process_start_to_first_wav_s": 22.749047299999802,
+        "warm_median_s": 18.482913100000587,
+        "wddm": {
+          "dedicated_bytes": 305758208,
+          "shared_bytes": 4713738240,
+          "samples": 101
+        },
+        "runs": [
+          {
+            "request_to_wav_s": 22.230372699996224,
+            "sha256": "c7e2b449839bec35bb4376f3ab2a66801680ae770566266772c22accc2176d41",
+            "rms_pcm16": 4576.201307324434
+          },
+          {
+            "request_to_wav_s": 18.82593220000126,
+            "sha256": "c7e2b449839bec35bb4376f3ab2a66801680ae770566266772c22accc2176d41",
+            "rms_pcm16": 4576.201307324434
+          },
+          {
+            "request_to_wav_s": 18.482913100000587,
+            "sha256": "c7e2b449839bec35bb4376f3ab2a66801680ae770566266772c22accc2176d41",
+            "rms_pcm16": 4576.201307324434
+          },
+          {
+            "request_to_wav_s": 18.467746099995566,
+            "sha256": "c7e2b449839bec35bb4376f3ab2a66801680ae770566266772c22accc2176d41",
+            "rms_pcm16": 4576.201307324434
+          }
+        ]
+      },
+      {
+        "backend": "Vulkan",
+        "revision": "892b9b0311512a1c45e42d6403881d17a991b87c",
+        "process_start_to_first_wav_s": 30.9231054999982,
+        "warm_median_s": 24.438130299997283,
+        "wddm": {
+          "dedicated_bytes": 1957871616,
+          "shared_bytes": 2776113152,
+          "samples": 135
+        },
+        "runs": [
+          {
+            "request_to_wav_s": 30.40311639999709,
+            "sha256": "a2b19766c85f61f37230a3a2afbc738679156021bcdf2ec033171969ccb9c68b",
+            "rms_pcm16": 4595.932598953961
+          },
+          {
+            "request_to_wav_s": 24.471306899999036,
+            "sha256": "a2b19766c85f61f37230a3a2afbc738679156021bcdf2ec033171969ccb9c68b",
+            "rms_pcm16": 4595.932598953961
+          },
+          {
+            "request_to_wav_s": 24.33128880000004,
+            "sha256": "a2b19766c85f61f37230a3a2afbc738679156021bcdf2ec033171969ccb9c68b",
+            "rms_pcm16": 4595.932598953961
+          },
+          {
+            "request_to_wav_s": 24.438130299997283,
+            "sha256": "a2b19766c85f61f37230a3a2afbc738679156021bcdf2ec033171969ccb9c68b",
+            "rms_pcm16": 4595.932598953961
+          }
+        ]
+      }
+    ]
+  },
+  "candidate_residency": {
+    "892b9b0": {
+      "label": "YuE2 · yue2.cpp 892b9b0 · 3B Q8_0 + F32 VAE; NAR v9 · 100 tokens · 2 steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 3.998666666666667,
+      "binary_sha256": "9d4fb00ef3c35da6f3833130246d010831075bcb1fdc049301b4cbf9e84c9e00",
+      "cuda_dll_sha256": "b5f6dee6a566d450f78d26c94f901de702136e83fb0a8a38420ede2754e5d1b0",
+      "wav_sha256": "284bbb500b2c82d09cd4dd31f4cc9dbdfccd071c45208e47927af7ed36843084",
+      "dedicated_gpu_bytes": 4832165888,
+      "rss_bytes": 822652928,
+      "receipt": "native-4090-cuda12-residency/resident-yue2-cuda13/yue2-892b9b0-bench-CUDA0-cublas-13.5.1.27-resident.json",
+      "timing_summary_id": "yue2-892b9b0-bench-CUDA0-cublas-13.5.1.27-summary.json"
+    },
+    "d058cd8": {
+      "label": "ACE-Step 1.5 · acestep.cpp d058cd8 · Turbo Q8_0 + BF16 embedder/VAE · 30 s · 8 Euler steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 30.0,
+      "binary_sha256": "db8b02bb1d598e4ab849f8134ed6e88869945835a59bfe85f9554d30848c67c0",
+      "cuda_dll_sha256": "c7cf591fbc60d557fd866c8d80f60188f739775a8050172f2b2c27122532d49d",
+      "wav_sha256": "36774b4e4e83e60f0d283ce114a19e792cec7cc74fb8e997826a0cf6e178871e",
+      "dedicated_gpu_bytes": 8370077696,
+      "rss_bytes": 984317952,
+      "receipt": "music-gpu-20261121-d058/ace-native-resident-cuda13/ace-d058cd8-bench-CUDA0-cublas-13.5.1.27-30s-resident.json",
+      "timing_summary_id": "music-gpu-20261121-d058/ace-native-timing-cuda13/ace-d058cd8-bench-CUDA0-cublas-13.5.1.27-30s-summary.json"
+    },
+    "46c4c90": {
+      "label": "MiniMax Music3 · minimaxmusic.cpp 46c4c90 · Minimal Q3_K_M / Q4_K_M + F32 vocoder · 3.2 s · 2 steps",
+      "backend": "CUDA 13",
+      "audio_seconds": 3.1927437641723357,
+      "binary_sha256": "9930df98f8bda4e63fe2742a8bd472fffaae60b24eb47aa00127208b7efd6335",
+      "cuda_dll_sha256": "bb1019e3f347df267834797e5b05666fa25f9a6bb5c404617f73f05586984729",
+      "wav_sha256": "4fa0e1cd3fb2892f4d81be554ca927730155d725a0332568b2c96b3490cc4504",
+      "dedicated_gpu_bytes": 7784988672,
+      "rss_bytes": 1077616640,
+      "receipt": "minimax-46c4c90-rtx-4090/resident-cuda13-minimal/mm3-46c4c90-bench-CUDA0-cublas-13.5.1.27-3.2s-resident.json",
+      "timing_summary_id": "minimax-46c4c90-rtx-4090/timing-cuda13-minimal/mm3-46c4c90-bench-CUDA0-cublas-13.5.1.27-3.2s-summary.json"
+    }
+  },
+  "wsl2_linux": {
+    "host": "Windows 11 · WSL2 Ubuntu · Linux 6.6.114.1-microsoft-standard-WSL2 · RTX 4090 · driver 617.42",
+    "model_storage": "Windows volume via DrvFS",
+    "cold": "server process launch through receipt of the first WAV response; on-disk cache retained",
+    "warm": "median of three requests to the same process through receipt of WAV",
+    "memory": "whole-card nvidia-smi at nominal 200 ms plus call overhead and boundary samples; Linux process-tree RSS",
+    "rows": [
+      {
+        "label": "YuE2 · yue2.cpp 892b9b0 · 3B Q8_0 + F32 VAE; NAR v9 · 30 s · 32 steps",
+        "backend": "CUDA 13",
+        "revision": "892b9b0",
+        "runs": [
+          {
+            "wall_seconds": 31.134416508000868,
+            "vram_before_request": 2044723200,
+            "vram_after_request": 7858028544,
+            "rss_before_request": 448004096,
+            "rss_after_request": 1115398144,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 132,
+            "rss_peak_bytes": 3768942592,
+            "vram_peak_bytes": 7858028544
+          },
+          {
+            "wall_seconds": 5.544334149999486,
+            "vram_before_request": 7854882816,
+            "vram_after_request": 7848591360,
+            "rss_before_request": 1115398144,
+            "rss_after_request": 1127333888,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 24,
+            "rss_peak_bytes": 1127333888,
+            "vram_peak_bytes": 8089763840
+          },
+          {
+            "wall_seconds": 5.438679335005872,
+            "vram_before_request": 7848591360,
+            "vram_after_request": 7844397056,
+            "rss_before_request": 1127333888,
+            "rss_after_request": 1139302400,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 24,
+            "rss_peak_bytes": 1139302400,
+            "vram_peak_bytes": 8087666688
+          },
+          {
+            "wall_seconds": 5.49058949600294,
+            "vram_before_request": 7844397056,
+            "vram_after_request": 7845445632,
+            "rss_before_request": 1139302400,
+            "rss_after_request": 1151238144,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 23,
+            "rss_peak_bytes": 1151238144,
+            "vram_peak_bytes": 8087666688
+          }
+        ],
+        "version": "892b9b0 (2026-11-20)",
+        "server_sha256": "46afaf03319abb58e71e21931b092ee806490b069bea44e2cf9cb9cd94bc67dd",
+        "ggml_cuda_sha256": "b7ebd78188fd70f3d3ad5731b7d8bd6651bee25080a0085506c592ffb7a53f4a",
+        "linux_runtime_sha256": {
+          "libcudart.so.13": "9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe",
+          "libcublas.so.13": "01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680",
+          "libcublasLt.so.13": "93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3"
+        },
+        "archive_sha256": "114c800538fb4ac20c79536cacd7d8b4781eae01fda6bf97ab834dd89f80abd5",
+        "request_sha256": "67f434c92fe2fbcab5204110f59d05162258f25fb8b33e212ef1ccfd83004b8f",
+        "weights": {
+          "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+          "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+          "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+        },
+        "prelaunch_vram_bytes": 1639972864,
+        "warm_median_seconds": 5.49058949600294,
+        "cold_vram_increase_bytes": 6218055680
+      },
+      {
+        "label": "YuE2 · yue2.cpp 892b9b0 · 3B Q8_0 + F32 VAE; NAR v9 · 100 tokens · 2 steps",
+        "backend": "CUDA 13",
+        "revision": "892b9b0",
+        "runs": [
+          {
+            "wall_seconds": 24.46053300499625,
+            "vram_before_request": 2049966080,
+            "vram_after_request": 6524239872,
+            "rss_before_request": 449241088,
+            "rss_after_request": 1039151104,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 104,
+            "rss_peak_bytes": 3756494848,
+            "vram_peak_bytes": 6524239872
+          },
+          {
+            "wall_seconds": 0.15797628200380132,
+            "vram_before_request": 6524239872,
+            "vram_after_request": 6524239872,
+            "rss_before_request": 1039151104,
+            "rss_after_request": 1040773120,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 1,
+            "rss_peak_bytes": 1040773120,
+            "vram_peak_bytes": 6524239872
+          },
+          {
+            "wall_seconds": 0.15811252599814907,
+            "vram_before_request": 6524239872,
+            "vram_after_request": 6530531328,
+            "rss_before_request": 1040773120,
+            "rss_after_request": 1042526208,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 1,
+            "rss_peak_bytes": 1042526208,
+            "vram_peak_bytes": 6530531328
+          },
+          {
+            "wall_seconds": 0.15806701400288148,
+            "vram_before_request": 6530531328,
+            "vram_after_request": 6530531328,
+            "rss_before_request": 1042526208,
+            "rss_after_request": 1044144128,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 0,
+            "rss_peak_bytes": 1044144128,
+            "vram_peak_bytes": 6530531328
+          }
+        ],
+        "version": "892b9b0 (2026-11-20)",
+        "server_sha256": "46afaf03319abb58e71e21931b092ee806490b069bea44e2cf9cb9cd94bc67dd",
+        "ggml_cuda_sha256": "b7ebd78188fd70f3d3ad5731b7d8bd6651bee25080a0085506c592ffb7a53f4a",
+        "linux_runtime_sha256": {
+          "libcudart.so.13": "9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe",
+          "libcublas.so.13": "01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680",
+          "libcublasLt.so.13": "93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3"
+        },
+        "archive_sha256": "114c800538fb4ac20c79536cacd7d8b4781eae01fda6bf97ab834dd89f80abd5",
+        "request_sha256": "4a2509d760d1713037da0df9c793f45cc6270daf9e95dc287c3729b55d49360b",
+        "weights": {
+          "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+          "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+          "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+        },
+        "prelaunch_vram_bytes": 1637875712,
+        "warm_median_seconds": 0.15806701400288148,
+        "cold_vram_increase_bytes": 4886364160
+      },
+      {
+        "label": "ACE-Step 1.5 · acestep.cpp 6e0e414 · Turbo Q8_0 + BF16 embedder/VAE · 30 s · 8 Euler steps",
+        "backend": "CUDA 13",
+        "revision": "6e0e414",
+        "runs": [
+          {
+            "wall_seconds": 20.569099451997317,
+            "vram_before_request": 2042626048,
+            "vram_after_request": 10062135296,
+            "rss_before_request": 434282496,
+            "rss_after_request": 1065598976,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 88,
+            "rss_peak_bytes": 2360430592,
+            "vram_peak_bytes": 10062135296
+          },
+          {
+            "wall_seconds": 0.3763452689963742,
+            "vram_before_request": 10062135296,
+            "vram_after_request": 10078912512,
+            "rss_before_request": 1065598976,
+            "rss_after_request": 1102942208,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 2,
+            "rss_peak_bytes": 1102942208,
+            "vram_peak_bytes": 10078912512
+          },
+          {
+            "wall_seconds": 0.3170882820049883,
+            "vram_before_request": 10078912512,
+            "vram_after_request": 10095689728,
+            "rss_before_request": 1102942208,
+            "rss_after_request": 1134489600,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 1,
+            "rss_peak_bytes": 1134489600,
+            "vram_peak_bytes": 10095689728
+          },
+          {
+            "wall_seconds": 0.31830170499597443,
+            "vram_before_request": 10095689728,
+            "vram_after_request": 10120855552,
+            "rss_before_request": 1134489600,
+            "rss_after_request": 1174441984,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 1,
+            "rss_peak_bytes": 1174441984,
+            "vram_peak_bytes": 10120855552
+          }
+        ],
+        "version": "6e0e414 (2026-11-20)",
+        "server_sha256": "8c3a2e8175cecf9acde0ecff8938a7f8f1ad3bbf67d50a4bb42bc3970efc6cdc",
+        "ggml_cuda_sha256": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c",
+        "linux_runtime_sha256": {
+          "libcudart.so.13": "9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe",
+          "libcublas.so.13": "01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680",
+          "libcublasLt.so.13": "93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3"
+        },
+        "archive_sha256": "7b469046baa52b666f3b97d5eee7c6673354ec8d89ceeb66ed1f559dd41f6de2",
+        "request_sha256": "0b210c21ccc4bd3a7598d88f8979a21397880763a24e614785e264be166c98ee",
+        "weights": {
+          "acestep-v15-turbo-Q8_0.gguf": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+          "Qwen3-Embedding-0.6B-BF16.gguf": "6f57900773fbd447b2943bc8126e2dc68ed009151ba89a47c14d1be05d4c73df",
+          "vae-BF16.gguf": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"
+        },
+        "prelaunch_vram_bytes": 1634729984,
+        "warm_median_seconds": 0.31830170499597443,
+        "cold_vram_increase_bytes": 8427405312
+      },
+      {
+        "label": "MiniMax Music3 · minimaxmusic.cpp b79d37f · Minimal Q3_K_M / Q4_K_M + F32 vocoder · 3.2 s · 2 steps",
+        "backend": "CUDA 13",
+        "revision": "b79d37f",
+        "runs": [
+          {
+            "wall_seconds": 35.09613603800244,
+            "vram_before_request": 2046820352,
+            "vram_after_request": 9469689856,
+            "rss_before_request": 449097728,
+            "rss_after_request": 1120727040,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 149,
+            "rss_peak_bytes": 5061050368,
+            "vram_peak_bytes": 9469689856
+          },
+          {
+            "wall_seconds": 1.0805594430057681,
+            "vram_before_request": 9469689856,
+            "vram_after_request": 9465495552,
+            "rss_before_request": 1120727040,
+            "rss_after_request": 1150427136,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 4,
+            "rss_peak_bytes": 1150427136,
+            "vram_peak_bytes": 9469689856
+          },
+          {
+            "wall_seconds": 1.0909607900030096,
+            "vram_before_request": 9465495552,
+            "vram_after_request": 9464446976,
+            "rss_before_request": 1150427136,
+            "rss_after_request": 1151578112,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 4,
+            "rss_peak_bytes": 1151578112,
+            "vram_peak_bytes": 9465495552
+          },
+          {
+            "wall_seconds": 1.1829128179961117,
+            "vram_before_request": 9475981312,
+            "vram_after_request": 9466544128,
+            "rss_before_request": 1151578112,
+            "rss_after_request": 1154830336,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 5,
+            "rss_peak_bytes": 1154830336,
+            "vram_peak_bytes": 9475981312
+          }
+        ],
+        "version": "b79d37f (2026-11-20)",
+        "server_sha256": "af42fe542204731658bdc540f31e9c14b40a6f330e7bbf19b0d326a7d8653012",
+        "ggml_cuda_sha256": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c",
+        "linux_runtime_sha256": {
+          "libcudart.so.13": "9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe",
+          "libcublas.so.13": "01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680",
+          "libcublasLt.so.13": "93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3"
+        },
+        "archive_sha256": "e1195be1bdc2dfa2d88fab565881193c38fe5a6132b3fd95745df2a877890520",
+        "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+        "weights": {
+          "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+          "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+          "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+          "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+          "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+        },
+        "prelaunch_vram_bytes": 1633681408,
+        "warm_median_seconds": 1.0909607900030096,
+        "cold_vram_increase_bytes": 7836008448
+      },
+      {
+        "label": "MiniMax Music3 · minimaxmusic.cpp b79d37f · Quality Q8_0 + F32 vocoder · 3.2 s · 2 steps",
+        "backend": "CUDA 13",
+        "revision": "b79d37f",
+        "runs": [
+          {
+            "wall_seconds": 65.31920650399843,
+            "vram_before_request": 2047868928,
+            "vram_after_request": 15751708672,
+            "rss_before_request": 449277952,
+            "rss_after_request": 1098805248,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 275,
+            "rss_peak_bytes": 9615249408,
+            "vram_peak_bytes": 15751708672
+          },
+          {
+            "wall_seconds": 1.6974824119970435,
+            "vram_before_request": 15751708672,
+            "vram_after_request": 15752757248,
+            "rss_before_request": 1098805248,
+            "rss_after_request": 1128505344,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 8,
+            "rss_peak_bytes": 1128505344,
+            "vram_peak_bytes": 15752757248
+          },
+          {
+            "wall_seconds": 1.6935385289980331,
+            "vram_before_request": 15752757248,
+            "vram_after_request": 15752757248,
+            "rss_before_request": 1128505344,
+            "rss_after_request": 1129656320,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 8,
+            "rss_peak_bytes": 1129656320,
+            "vram_peak_bytes": 15752757248
+          },
+          {
+            "wall_seconds": 1.7470952169969678,
+            "vram_before_request": 15752757248,
+            "vram_after_request": 15752757248,
+            "rss_before_request": 1129656320,
+            "rss_after_request": 1132908544,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 7,
+            "rss_peak_bytes": 1132908544,
+            "vram_peak_bytes": 15760097280
+          }
+        ],
+        "version": "b79d37f (2026-11-20)",
+        "server_sha256": "af42fe542204731658bdc540f31e9c14b40a6f330e7bbf19b0d326a7d8653012",
+        "ggml_cuda_sha256": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c",
+        "linux_runtime_sha256": {
+          "libcudart.so.13": "9f92e4c3f7e14d0fed69ef876a45d4255a2dc88cb552a673a90ce881c26282fe",
+          "libcublas.so.13": "01dd70979e68625846e9a5edcba531d3798498b866aa1c925cc25d60f63fe680",
+          "libcublasLt.so.13": "93c275af70b6d39fbd9b78cbc925ad9a9a0a81189aaec1521a951119ebe72da3"
+        },
+        "archive_sha256": "e1195be1bdc2dfa2d88fab565881193c38fe5a6132b3fd95745df2a877890520",
+        "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+        "weights": {
+          "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+          "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+          "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+          "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+          "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+        },
+        "prelaunch_vram_bytes": 1656750080,
+        "warm_median_seconds": 1.6974824119970435,
+        "cold_vram_increase_bytes": 14094958592
+      },
+      {
+        "label": "YuE2 · yue2.cpp 892b9b0 · 3B Q8_0 + F32 VAE; NAR v9 · 30 s · 32 steps",
+        "backend": "CUDA 12",
+        "revision": "892b9b0",
+        "runs": [
+          {
+            "wall_seconds": 37.918732475998695,
+            "vram_before_request": 2047868928,
+            "vram_after_request": 7844397056,
+            "rss_before_request": 414019584,
+            "rss_after_request": 1086656512,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 160,
+            "rss_peak_bytes": 3745079296,
+            "vram_peak_bytes": 7844397056
+          },
+          {
+            "wall_seconds": 5.538391998001316,
+            "vram_before_request": 7843348480,
+            "vram_after_request": 7856979968,
+            "rss_before_request": 1086656512,
+            "rss_after_request": 1098592256,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 24,
+            "rss_peak_bytes": 1098592256,
+            "vram_peak_bytes": 8082423808
+          },
+          {
+            "wall_seconds": 5.492947266997362,
+            "vram_before_request": 7849639936,
+            "vram_after_request": 7844397056,
+            "rss_before_request": 1098592256,
+            "rss_after_request": 1077043200,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 24,
+            "rss_peak_bytes": 1098608640,
+            "vram_peak_bytes": 8085569536
+          },
+          {
+            "wall_seconds": 5.542449204003788,
+            "vram_before_request": 7844397056,
+            "vram_after_request": 7849639936,
+            "rss_before_request": 1077043200,
+            "rss_after_request": 1088974848,
+            "wav_sha256": "3d2f1d7f9708dc32a405cdffc9e92f61cfad8bc65c7be490c80e3009eb4f3c4c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1439936,
+            "audio_seconds": 29.998666666666665,
+            "rms_dbfs": -14.428510368539541,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "710c029d99f0bdc6ed075480cf293f62bf2789444ca2d600b01c980569680a32",
+            "samples": 24,
+            "rss_peak_bytes": 1088974848,
+            "vram_peak_bytes": 8086618112
+          }
+        ],
+        "version": "892b9b0 (2026-11-20)",
+        "server_sha256": "46afaf03319abb58e71e21931b092ee806490b069bea44e2cf9cb9cd94bc67dd",
+        "ggml_cuda_sha256": "f8113a69039ec44c884955526026d48501032eefa170f0c072f1a60d3fc1be42",
+        "linux_runtime_sha256": {
+          "libcudart.so.12": "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7",
+          "libcublas.so.12": "d63456d94f1b8e2408a8a9538c8740eb474c9eba48a84f420b15e2e10fbcd048",
+          "libcublasLt.so.12": "96ddf4891ca4f4ed1475966783a9185df2abd64a81c3cc713b96d036696fc541"
+        },
+        "archive_sha256": "114c800538fb4ac20c79536cacd7d8b4781eae01fda6bf97ab834dd89f80abd5",
+        "request_sha256": "67f434c92fe2fbcab5204110f59d05162258f25fb8b33e212ef1ccfd83004b8f",
+        "weights": {
+          "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+          "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+          "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+        },
+        "prelaunch_vram_bytes": 1636827136,
+        "warm_median_seconds": 5.538391998001316,
+        "cold_vram_increase_bytes": 6207569920
+      },
+      {
+        "label": "YuE2 · yue2.cpp 892b9b0 · 3B Q8_0 + F32 VAE; NAR v9 · 100 tokens · 2 steps",
+        "backend": "CUDA 12",
+        "revision": "892b9b0",
+        "runs": [
+          {
+            "wall_seconds": 24.667060790001415,
+            "vram_before_request": 2043674624,
+            "vram_after_request": 6524239872,
+            "rss_before_request": 413552640,
+            "rss_after_request": 1070133248,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 105,
+            "rss_peak_bytes": 3730931712,
+            "vram_peak_bytes": 6524239872
+          },
+          {
+            "wall_seconds": 0.1578360569983488,
+            "vram_before_request": 6524239872,
+            "vram_after_request": 6524239872,
+            "rss_before_request": 1070133248,
+            "rss_after_request": 1071742976,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 1,
+            "rss_peak_bytes": 1071742976,
+            "vram_peak_bytes": 6524239872
+          },
+          {
+            "wall_seconds": 0.15837411700340454,
+            "vram_before_request": 6525288448,
+            "vram_after_request": 6531579904,
+            "rss_before_request": 1071742976,
+            "rss_after_request": 1073344512,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 1,
+            "rss_peak_bytes": 1073344512,
+            "vram_peak_bytes": 6531579904
+          },
+          {
+            "wall_seconds": 0.15818876899720635,
+            "vram_before_request": 6531579904,
+            "vram_after_request": 6531579904,
+            "rss_before_request": 1073344512,
+            "rss_after_request": 1074966528,
+            "wav_sha256": "1ab7f21c74e7334875272c06f0a5ecb6884c4a9ddf16e2df1cf8ab338fd65e7c",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 191936,
+            "audio_seconds": 3.998666666666667,
+            "rms_dbfs": -14.323088576378316,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "aa1c46c29400b979e8ac0bb302555538d2726b31614a9c9f3136b3aabb7111d0",
+            "samples": 1,
+            "rss_peak_bytes": 1074966528,
+            "vram_peak_bytes": 6531579904
+          }
+        ],
+        "version": "892b9b0 (2026-11-20)",
+        "server_sha256": "46afaf03319abb58e71e21931b092ee806490b069bea44e2cf9cb9cd94bc67dd",
+        "ggml_cuda_sha256": "f8113a69039ec44c884955526026d48501032eefa170f0c072f1a60d3fc1be42",
+        "linux_runtime_sha256": {
+          "libcudart.so.12": "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7",
+          "libcublas.so.12": "d63456d94f1b8e2408a8a9538c8740eb474c9eba48a84f420b15e2e10fbcd048",
+          "libcublasLt.so.12": "96ddf4891ca4f4ed1475966783a9185df2abd64a81c3cc713b96d036696fc541"
+        },
+        "archive_sha256": "114c800538fb4ac20c79536cacd7d8b4781eae01fda6bf97ab834dd89f80abd5",
+        "request_sha256": "4a2509d760d1713037da0df9c793f45cc6270daf9e95dc287c3729b55d49360b",
+        "weights": {
+          "YuE2-3B-Q8_0.gguf": "41121ce97786d7795a325bcf123ca196956c03bb252c9e75384cfc1f2fc19e6b",
+          "YuE2-Vae-F32.gguf": "93e49dfb1970e89ad64cacb17cf13b5d05f6bb30ef7ed3adae3050bcb728638a",
+          "nar_lora_joint_v9.safetensors": "585f303da1d5252d228d1e8ac6d4c4d11d970df9297406935cc8bdafa49cfa7e"
+        },
+        "prelaunch_vram_bytes": 1654652928,
+        "warm_median_seconds": 0.15818876899720635,
+        "cold_vram_increase_bytes": 4869586944
+      },
+      {
+        "label": "ACE-Step 1.5 · acestep.cpp 6e0e414 · Turbo Q8_0 + BF16 embedder/VAE · 30 s · 8 Euler steps",
+        "backend": "CUDA 12",
+        "revision": "6e0e414",
+        "runs": [
+          {
+            "wall_seconds": 20.825491332994716,
+            "vram_before_request": 2043674624,
+            "vram_after_request": 10062135296,
+            "rss_before_request": 404807680,
+            "rss_after_request": 1042726912,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 89,
+            "rss_peak_bytes": 2323124224,
+            "vram_peak_bytes": 10062135296
+          },
+          {
+            "wall_seconds": 0.31707333799568005,
+            "vram_before_request": 10062135296,
+            "vram_after_request": 10071572480,
+            "rss_before_request": 1042726912,
+            "rss_after_request": 1080078336,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 2,
+            "rss_peak_bytes": 1080078336,
+            "vram_peak_bytes": 10152312832
+          },
+          {
+            "wall_seconds": 0.3184800810049637,
+            "vram_before_request": 10072621056,
+            "vram_after_request": 10088349696,
+            "rss_before_request": 1080078336,
+            "rss_after_request": 1111629824,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 2,
+            "rss_peak_bytes": 1111629824,
+            "vram_peak_bytes": 10164895744
+          },
+          {
+            "wall_seconds": 0.36887721300445264,
+            "vram_before_request": 10088349696,
+            "vram_after_request": 10113515520,
+            "rss_before_request": 1111629824,
+            "rss_after_request": 1151598592,
+            "wav_sha256": "5ee98d1f145995890047c143624677f09681a561d9ecb6a0545ebfa2707e0d44",
+            "channels": 2,
+            "rate": 48000,
+            "frames": 1440000,
+            "audio_seconds": 30.0,
+            "rms_dbfs": -17.051355895388557,
+            "trailing_quiet_seconds": 5.25,
+            "pcm_sha256": "2fb283fa67a0b128085a233c0ed78b18fc530f4934655b76f28ae1ac91f37af8",
+            "samples": 1,
+            "rss_peak_bytes": 1151598592,
+            "vram_peak_bytes": 10113515520
+          }
+        ],
+        "version": "6e0e414 (2026-11-20)",
+        "server_sha256": "8c3a2e8175cecf9acde0ecff8938a7f8f1ad3bbf67d50a4bb42bc3970efc6cdc",
+        "ggml_cuda_sha256": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
+        "linux_runtime_sha256": {
+          "libcudart.so.12": "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7",
+          "libcublas.so.12": "d63456d94f1b8e2408a8a9538c8740eb474c9eba48a84f420b15e2e10fbcd048",
+          "libcublasLt.so.12": "96ddf4891ca4f4ed1475966783a9185df2abd64a81c3cc713b96d036696fc541"
+        },
+        "archive_sha256": "7b469046baa52b666f3b97d5eee7c6673354ec8d89ceeb66ed1f559dd41f6de2",
+        "request_sha256": "0b210c21ccc4bd3a7598d88f8979a21397880763a24e614785e264be166c98ee",
+        "weights": {
+          "acestep-v15-turbo-Q8_0.gguf": "288f708a61cfc241013a98a62f98ba331f83fe34d0d3559acdd9b0f6a2f7cd6b",
+          "Qwen3-Embedding-0.6B-BF16.gguf": "6f57900773fbd447b2943bc8126e2dc68ed009151ba89a47c14d1be05d4c73df",
+          "vae-BF16.gguf": "0599862ac5d15cd308e1d2e368373aea6c02e25ebd1737ad4a4562a0901b0ef8"
+        },
+        "prelaunch_vram_bytes": 1639972864,
+        "warm_median_seconds": 0.3184800810049637,
+        "cold_vram_increase_bytes": 8422162432
+      },
+      {
+        "label": "MiniMax Music3 · minimaxmusic.cpp b79d37f · Minimal Q3_K_M / Q4_K_M + F32 vocoder · 3.2 s · 2 steps",
+        "backend": "CUDA 12",
+        "revision": "b79d37f",
+        "runs": [
+          {
+            "wall_seconds": 37.674370195003576,
+            "vram_before_request": 2049966080,
+            "vram_after_request": 9477029888,
+            "rss_before_request": 412999680,
+            "rss_after_request": 1100869632,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 159,
+            "rss_peak_bytes": 5053865984,
+            "vram_peak_bytes": 9477029888
+          },
+          {
+            "wall_seconds": 1.0806562189973192,
+            "vram_before_request": 9477029888,
+            "vram_after_request": 9475981312,
+            "rss_before_request": 1100869632,
+            "rss_after_request": 1115561984,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 4,
+            "rss_peak_bytes": 1123872768,
+            "vram_peak_bytes": 9477029888
+          },
+          {
+            "wall_seconds": 1.080232648004312,
+            "vram_before_request": 9475981312,
+            "vram_after_request": 9474932736,
+            "rss_before_request": 1115561984,
+            "rss_after_request": 1116712960,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 4,
+            "rss_peak_bytes": 1125023744,
+            "vram_peak_bytes": 9475981312
+          },
+          {
+            "wall_seconds": 1.1319883099931758,
+            "vram_before_request": 9474932736,
+            "vram_after_request": 9462349824,
+            "rss_before_request": 1116712960,
+            "rss_after_request": 1136746496,
+            "wav_sha256": "03b9b0c50dd81a656ec54f081de1b2bbe7e58919be3441f27a802d0f2b232947",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.293114039330387,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "a068225c521357b0a748dbc5b23b1e3337c2778b0e57adfa141d0a340edc1f70",
+            "samples": 5,
+            "rss_peak_bytes": 1136746496,
+            "vram_peak_bytes": 9474932736
+          }
+        ],
+        "version": "b79d37f (2026-11-20)",
+        "server_sha256": "af42fe542204731658bdc540f31e9c14b40a6f330e7bbf19b0d326a7d8653012",
+        "ggml_cuda_sha256": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
+        "linux_runtime_sha256": {
+          "libcudart.so.12": "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7",
+          "libcublas.so.12": "d63456d94f1b8e2408a8a9538c8740eb474c9eba48a84f420b15e2e10fbcd048",
+          "libcublasLt.so.12": "96ddf4891ca4f4ed1475966783a9185df2abd64a81c3cc713b96d036696fc541"
+        },
+        "archive_sha256": "e1195be1bdc2dfa2d88fab565881193c38fe5a6132b3fd95745df2a877890520",
+        "request_sha256": "08bf3f3eb1cbbde18f9a92178542b3dbeee45347b637bacae2f31c8509d1f619",
+        "weights": {
+          "mm3-lm-Q3_K_M.gguf": "65a1ee35212547a95ed19067c5b3bc3492725d55e754729e693e4141396064a5",
+          "mm3-dit-Q3_K_M.gguf": "f1a67119c34ede23e27240d3ebd630fa492247e1d0184263574482302ab48f3f",
+          "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+          "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+          "mm3-depth-Q4_K_M.gguf": "77e729d6e0599ed7928a3c0f13a36e1d3ef5f7de9259eaf01a19445549fa958e"
+        },
+        "prelaunch_vram_bytes": 1643118592,
+        "warm_median_seconds": 1.0806562189973192,
+        "cold_vram_increase_bytes": 7833911296
+      },
+      {
+        "label": "MiniMax Music3 · minimaxmusic.cpp b79d37f · Quality Q8_0 + F32 vocoder · 3.2 s · 2 steps",
+        "backend": "CUDA 12",
+        "revision": "b79d37f",
+        "runs": [
+          {
+            "wall_seconds": 86.02021760999924,
+            "vram_before_request": 2047868928,
+            "vram_after_request": 15753805824,
+            "rss_before_request": 413143040,
+            "rss_after_request": 1078927360,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 361,
+            "rss_peak_bytes": 9566052352,
+            "vram_peak_bytes": 15753805824
+          },
+          {
+            "wall_seconds": 1.7448839959979523,
+            "vram_before_request": 15753805824,
+            "vram_after_request": 15752757248,
+            "rss_before_request": 1078927360,
+            "rss_after_request": 1108627456,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 7,
+            "rss_peak_bytes": 1108627456,
+            "vram_peak_bytes": 15753805824
+          },
+          {
+            "wall_seconds": 1.6946917179957381,
+            "vram_before_request": 15753805824,
+            "vram_after_request": 15746465792,
+            "rss_before_request": 1108627456,
+            "rss_after_request": 1109778432,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 7,
+            "rss_peak_bytes": 1109778432,
+            "vram_peak_bytes": 15753805824
+          },
+          {
+            "wall_seconds": 1.7478122289976454,
+            "vram_before_request": 15746465792,
+            "vram_after_request": 15749611520,
+            "rss_before_request": 1109778432,
+            "rss_after_request": 1113030656,
+            "wav_sha256": "ee54f513ee02d205ef187cd61553f804adcf3c9e7d5ff33c57a5e9fb19ed1f09",
+            "channels": 2,
+            "rate": 44100,
+            "frames": 140800,
+            "audio_seconds": 3.1927437641723357,
+            "rms_dbfs": -13.363920950533544,
+            "trailing_quiet_seconds": 0.0,
+            "pcm_sha256": "33bc1f90b0a6d678a883e8a57194804489e3664cdfaa95d62cbce3bdd04d08bc",
+            "samples": 8,
+            "rss_peak_bytes": 1113030656,
+            "vram_peak_bytes": 15749611520
+          }
+        ],
+        "version": "b79d37f (2026-11-20)",
+        "server_sha256": "af42fe542204731658bdc540f31e9c14b40a6f330e7bbf19b0d326a7d8653012",
+        "ggml_cuda_sha256": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
+        "linux_runtime_sha256": {
+          "libcudart.so.12": "256e6409e4f06f618e1fb53d4844a6b81cdded1013afa8ade40c22f99eb133b7",
+          "libcublas.so.12": "d63456d94f1b8e2408a8a9538c8740eb474c9eba48a84f420b15e2e10fbcd048",
+          "libcublasLt.so.12": "96ddf4891ca4f4ed1475966783a9185df2abd64a81c3cc713b96d036696fc541"
+        },
+        "archive_sha256": "e1195be1bdc2dfa2d88fab565881193c38fe5a6132b3fd95745df2a877890520",
+        "request_sha256": "3b0f6866020daf48e178cb38a91d53895fe9f50c16848b958a8923afe989e75c",
+        "weights": {
+          "MiniMax-Music3-language_model-Q8_0.gguf": "9ffa190eb5892c5c0829014dc3070b9ce8d2464636bbaae884b08f1bf6de0ad3",
+          "MiniMax-Music3-transformer-Q8_0.gguf": "cbadca0600f325ba9263ea4dcf0d71d0361abf0733303398b9995fbadac6b38e",
+          "MiniMax-Music3-condition_encoder-F32.gguf": "ebb69ec6e6d730b4dcc48ba1b51da4f201514cbaaa7cae0c8d6259d3b178efb0",
+          "MiniMax-Music3-vocoder-F32.gguf": "4eaa451e54fa755cfe7b0fd15b0bfe64458db35b822e1d250488d0a2a363507d",
+          "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf": "7da73a953747f3f40857ba266a53eeb5487adbe473d4e7a53c99d5eaf9e5c3d5"
+        },
+        "prelaunch_vram_bytes": 1641021440,
+        "warm_median_seconds": 1.7448839959979523,
+        "cold_vram_increase_bytes": 14112784384
+      }
+    ]
+  }
+}
