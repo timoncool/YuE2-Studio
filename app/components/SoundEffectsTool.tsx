@@ -69,7 +69,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const inRange = Boolean(limit && duration.trim() && seconds >= limit.min && seconds <= limit.max);
   const reason = !description.trim() ? page.describeSound : limit && !inRange ? `${page.duration}: ${page.range(new Intl.NumberFormat(language).format(limit.min), new Intl.NumberFormat(language).format(limit.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(deviceValidated && status?.ready && inRange && !reason);
-  const installed = installing ? undefined : status?.ready ? true : download ? false : undefined;
+  const installed = installing ? undefined : status?.ready ? true : download || runtimeMissing ? false : undefined;
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
     state={status && !installing && (status.ready ? deviceValidated && <ToolState tone="ready">{page.ready}</ToolState>

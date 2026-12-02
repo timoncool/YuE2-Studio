@@ -301,7 +301,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   return (
     <div ref={cardRef}>
       <ToolCard icon={<Piano size={17} />} title={t('midiTitle')}
-        state={status && (progressLabel && (downloadingSize || needsInstall) ? <ToolState tone="busy">{progressLabel}</ToolState>
+        state={status && (progressLabel && !chosenInstalled && (downloadingSize || needsInstall) ? <ToolState tone="busy">{progressLabel}</ToolState>
           : !runtimeAvailable ? <ToolState tone="blocked">{page.unavailable}</ToolState>
           : chosenSize && (chosenInstalled ? <ToolState tone="ready">{page.ready}</ToolState>
             : <ToolState tone="missing">{missingSize ? page.needsDownload(missingSize) : page.needsDownloadShort}</ToolState>))}
@@ -358,17 +358,16 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
         </>}
         footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>
           : <>{page.model}: MuScriptor (Kyutai, Mirelo) · {page.license} CC BY-NC 4.0 — <span className="text-zinc-700 dark:text-zinc-200">{page.nonCommercial}</span></>}>
-        <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running}
+        <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running || busy}
           models={status ? status.sizes.map(entry => {
             const present = status.tool_installed && entry.installed;
-            const missing = present ? 0 : entry.missing_bytes;
             const installed = present ? true : !runtimeAvailable || download ? undefined : false;
             return {
               id: entry.id,
               name: tt(`midiSize_${entry.id}`),
               hint: tt(entry.id === 'vocal' ? 'midiHint_vocal' : 'midiHint_all'),
               installed,
-              bytes: installed === false ? missing : undefined,
+              bytes: installed === false ? entry.missing_bytes : undefined,
             };
           }) : []}
           note={recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (

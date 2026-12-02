@@ -43,7 +43,7 @@ export function ToolModelPicker<T extends string>({ tool, models, value, onChang
   };
   return (
     <div className="grid gap-3">
-      <div role="radiogroup" aria-label={page.model} className="grid">
+      <div role="radiogroup" aria-label={page.model} aria-disabled={disabled || undefined} className="grid">
         <FieldLabel>{page.model}</FieldLabel>
         <div className={`grid gap-2 ${columns}`}>
           {models.map((model, index) => {

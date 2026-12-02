@@ -92,7 +92,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const download = canInstall && status.missing_bytes > 0;
   const runtimeMissing = canInstall && status.missing.includes('audio.cpp runtime');
   const installFailed = !status?.ready && status?.download?.error && status.download.error !== 'cancelled';
-  const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download ? false : undefined;
+  const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download || runtimeMissing ? false : undefined;
   const [queued, setQueued] = useState(false);
 
   async function generate(): Promise<boolean> {

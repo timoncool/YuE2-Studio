@@ -125,6 +125,7 @@ describe('ToolModelPicker', () => {
     const [first] = renderPicker({ onChange });
     first.focus();
     const buttons = renderPicker({ disabled: true, onChange });
+    expect(host.querySelector('[role="radiogroup"]')?.getAttribute('aria-disabled')).toBe('true');
     for (const button of buttons) {
       expect(button.getAttribute('aria-disabled')).toBe('true');
       expect(button.hasAttribute('disabled')).toBe(false);
@@ -198,6 +199,12 @@ describe('Model download status from the tool APIs', () => {
     expect(medium.lastElementChild?.textContent).toBe('midiHint_all');
     expect(host.textContent).toContain('Downloading MuScriptor (midisize_small)');
     expect(host.textContent).not.toContain('Downloading MuScriptor (midisize_medium)');
+
+    act(() => vocal.click());
+    expect(vocal.getAttribute('aria-checked')).toBe('true');
+    expect(host.querySelector('header')?.textContent).toContain('Ready');
+    expect(host.querySelector('header')?.textContent).not.toContain('Downloading');
+    expect(host.textContent).toContain('Downloading MuScriptor (midisize_small)');
   });
 
   it('shows neutral MIDI progress without guessing which model is downloading', async () => {
@@ -280,6 +287,28 @@ describe('Model download status from the tool APIs', () => {
     expect(roformer.lastElementChild?.textContent).toBe('Needs a download');
   });
 
+  it.each([
+    { missingBytes: 63 * mib, weightsInstalled: true, state: 'Needs a download · 63 MB', action: 'Download HT-Demucs — 63 MB' },
+    { missingBytes: 0, weightsInstalled: false, state: 'Needs a download', action: 'download' },
+    { missingBytes: undefined, weightsInstalled: false, state: 'Needs a download', action: 'download' },
+  ])('uses the same separator download state and action when missing_bytes is $missingBytes', async ({ missingBytes, weightsInstalled, state, action }) => {
+    const [htdemucs] = await renderSeparators(engine => ({
+      engine,
+      engines: { roformer: { ready: true }, htdemucs: { ready: false } },
+      model: { label: 'HT-Demucs', bytes: 400 * mib, installed: engine === 'roformer' || weightsInstalled },
+      settings: { engine, runtime: 'cpu', stems: [] },
+      ready: engine === 'roformer',
+      card: null,
+      missing_bytes: missingBytes,
+    }));
+    expect(htdemucs.lastElementChild?.textContent).toBe('Needs a download');
+
+    await act(async () => htdemucs.click());
+    expect(htdemucs.lastElementChild?.textContent).toBe(state);
+    expect(htdemucs.closest('section')?.querySelector('header')?.lastElementChild?.textContent).toBe(state);
+    expect(Array.from(host.querySelectorAll('button')).some(button => button.textContent === action)).toBe(true);
+  });
+
   it.each(['roformer', 'set'])('keeps the selected separator download size when a transfer reports %s', async assetId => {
     const [htdemucs, roformer] = await renderSeparators(engine => ({
       engine,
@@ -351,7 +380,7 @@ describe('Model download status from the tool APIs', () => {
       missing: ['audio.cpp runtime'],
       missing_bytes: 0,
       installable: true,
-      installing: true,
+      installing: false,
       duration_seconds: { min: 1, max: 30, default: 10 },
     };
     vi.stubGlobal('fetch', vi.fn(async (path: string) => {
@@ -361,6 +390,14 @@ describe('Model download status from the tool APIs', () => {
     }));
     await act(async () => root.render(<Tool control="" busy={false} onGenerate={vi.fn()} />));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(modelCards()[0].lastElementChild?.textContent).toBe('Needs a download');
+    expect(host.querySelector('header')?.textContent).toContain('Needs a download');
+
+    status = { ...status, installing: true };
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['catalogue', url], exact: true });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
     expect(modelCards()[0].textContent).toBe('Audio model');
 
     status = { ...status, ready: true, installing: false, missing: [] };

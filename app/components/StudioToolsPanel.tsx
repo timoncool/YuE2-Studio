@@ -373,8 +373,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     chosenIsStem && page.isStem,
     derivedBy(chosen, 'restore') && page.restored,
   ].filter(Boolean).join(' · ');
+  const stemMissingBytes = status?.missing_bytes;
+  const stemMissingSize = stemMissingBytes && stemMissingBytes > 0 ? bytesText(stemMissingBytes) : undefined;
   const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
-    (status.model.installed || (settings.runtime === 'cuda' && status.card === null)));
+    ((status.model.installed && !stemMissingSize) || (settings.runtime === 'cuda' && status.card === null)));
   const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem') : settings.stems.length === 0 ? page.whichStems : null;
   const stemLabel = (stem: string) => t(stemNameKey(stem));
   const openSettings = (detail: string) => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail }));
@@ -434,7 +436,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
           state={status && (downloadingModel ? <ToolState tone="busy">{downloadLabel}</ToolState>
             : status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
               : serverMissing ? <ToolState tone="blocked">{page.unavailable}</ToolState>
-                : <ToolState tone="missing">{page.needsDownload(bytesText(status.missing_bytes ?? status.model.bytes))}</ToolState>)}
+                : <ToolState tone="missing">{stemMissingSize ? page.needsDownload(stemMissingSize) : page.needsDownloadShort}</ToolState>)}
           description={status?.engine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
           action={<>
           {download && downloadLabel && (downloadingModel || !status?.ready) ? (
@@ -447,7 +449,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             </div>
           ) : status && !status.ready && !serverMissing ? (
             <PrimaryButton disabled={busy} onClick={() => void changeStemDownload('install')}>
-              <Download size={14} />{page.download(status.model.label, bytesText(status.missing_bytes ?? status.model.bytes))}
+              <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
             </PrimaryButton>
           ) : (
             <>
@@ -501,7 +503,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                 }
                 if (status.ready) return { ...model, installed: true };
                 if (downloadingSelectedAsset || serverMissing) return model;
-                return { ...model, installed: false, bytes: status.missing_bytes || undefined };
+                return { ...model, installed: false, bytes: stemMissingBytes };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
               onDeviceChange={() => { settingsRevision.current += 1; void readState(); }} />

@@ -100,9 +100,20 @@ it('keeps the initiating separator in the header across the audio.cpp handoff an
     expectProgress(runtime);
     expect(header()?.textContent).not.toContain(page.unavailable);
 
-    const roformer = [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(item => item.textContent?.startsWith(page.sepVocal));
-    await act(async () => roformer!.click());
+    const modelCards = host.querySelectorAll<HTMLButtonElement>(`[role="radiogroup"][aria-label="${page.model}"] [role="radio"]`);
+    const [htdemucs, roformer] = modelCards;
+    htdemucs.focus();
+    pendingStatus.pause = true;
+    await act(async () => {
+      htdemucs.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true, cancelable: true }));
+    });
+    expect(document.activeElement).toBe(roformer);
+    expect(roformer.getAttribute('aria-disabled')).toBe('true');
+    expect(Array.from(modelCards, card => card.tabIndex)).toEqual([0, -1]);
+    await act(async () => pendingStatus.release!());
     expect(roformer?.getAttribute('aria-checked')).toBe('true');
+    expect(document.activeElement).toBe(roformer);
+    expect(Array.from(modelCards, card => card.tabIndex)).toEqual([-1, 0]);
     expectProgress(runtime);
     expect(header()?.textContent).not.toContain('RoFormer');
 
