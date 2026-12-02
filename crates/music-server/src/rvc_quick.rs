@@ -147,6 +147,9 @@ pub(super) struct Queue {
     pub(super) installer: rvc_apply::Installer,
 }
 
+/// How many jobs of each kind the queue remembers, in memory and on disk.
+const HISTORY: usize = 50;
+
 struct History {
     path: PathBuf,
     jobs: BTreeMap<String, Entry>,
@@ -167,14 +170,23 @@ impl History {
     fn restore(path: PathBuf) -> anyhow::Result<Self> {
         let mut jobs = BTreeMap::new();
         match std::fs::File::open(&path) {
-            Ok(file) => {
-                for progress in serde_json::from_reader::<_, Vec<Progress>>(file)
-                    .context("Reading the vocal replacement queue")?
-                    .into_iter().filter(|progress| progress.kind == Kind::Take)
-                {
-                    jobs.insert(progress.id.clone(), Entry::from(progress));
+            Ok(file) => match serde_json::from_reader::<_, Vec<Progress>>(file) {
+                Ok(saved) => {
+                    for progress in saved.into_iter().filter(|progress| progress.kind == Kind::Take) {
+                        jobs.insert(progress.id.clone(), Entry::from(progress));
+                    }
                 }
-            }
+                Err(error) => {
+                    let aside = path.with_extension("corrupt.json");
+                    std::fs::rename(&path, &aside).with_context(|| {
+                        format!("Setting aside the unreadable vocal replacement queue ({error})")
+                    })?;
+                    eprintln!(
+                        "[ERROR] The vocal replacement queue was unreadable ({error}); kept as {}",
+                        aside.display()
+                    );
+                }
+            },
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("Opening the vocal replacement queue"),
         }
@@ -196,7 +208,7 @@ impl History {
         let queue: Vec<_> = self.jobs.values().rev()
             .map(|entry| &entry.progress)
             .filter(|job| job.kind == Kind::Take)
-            .take(50)
+            .take(HISTORY)
             .collect();
         let parent = self.path.parent().context("Missing queue directory")?;
         std::fs::create_dir_all(parent)?;
@@ -205,6 +217,18 @@ impl History {
         file.as_file().sync_all()?;
         file.persist(&self.path).context("Saving the vocal replacement queue")?;
         Ok(())
+    }
+
+    /// Memory keeps what the disk keeps: the last `HISTORY` finished jobs of each kind; running ones are never dropped.
+    fn evict_finished(&mut self) {
+        for kind in [Kind::Take, Kind::Preview] {
+            let finished: Vec<String> = self.jobs.values().rev()
+                .filter(|entry| entry.progress.kind == kind && !entry.progress.status.active())
+                .skip(HISTORY).map(|entry| entry.progress.id.clone()).collect();
+            for id in finished {
+                self.jobs.remove(&id);
+            }
+        }
     }
 
     fn update(&mut self, progress: Progress) -> anyhow::Result<()> {
@@ -621,6 +645,7 @@ impl Queue {
             store.jobs.remove(&progress.id);
             return Err(internal(error));
         }
+        store.evict_finished();
         let run = progress.status.active().then_some(run);
         Ok((progress, run))
     }
@@ -898,42 +923,13 @@ async fn process_reference(
     state: &AppState, run: &Arc<Run>, original: &crate::library::Song,
     progress: &Progress, reference: &Reference, upload_id: &str,
 ) -> Result<(), Failure> {
-    let input = serde_json::from_value(json!({
-        "song_id": original.id, "upload_id": upload_id, "model": reference.model.id(),
-    })).map_err(internal)?;
-    let (status, Json(mut take)) = crate::seed_vc::convert(state.clone(), input, Some(run.clone()))
-        .await.map_err(|(status, Json(error))| {
-            let code = if error.error.starts_with("Install the SoulX") {
-                "sample_component_missing"
-            } else if error.error.starts_with("Install the Seed-VC") {
-                "engine_missing"
-            } else {
-                "conversion_failed"
-            };
-            coded_error(status, code, error.error)
-        })?;
-    if status == StatusCode::BAD_REQUEST {
-        return Err(sample_too_short());
-    }
-    let commit = run.commit().map_err(|_| cancelled())?;
-    let id = take["song_id"].as_str().ok_or_else(|| internal("Missing reference take ID"))?;
-    let saved = state.library.get_song(id).map_err(internal)?
-        .ok_or_else(|| internal("Missing reference take"))?;
-    let mut metadata = saved.metadata;
-    let settings = &mut metadata["derived"]["settings"];
-    settings["quick"] = json!(true);
-    settings["reference"] = reference.key();
-    settings["effective_backend"] = json!(Backend::AudioCpp);
-    state.library.update_song(id, crate::library::SongInput {
-        title: format!("{} · {}", original.title, progress.label),
-        audio_path: None, caption: saved.caption, lyrics: saved.lyrics, metadata,
-        generation_settings: saved.generation_settings, engine_id: saved.engine_id,
-        profile_id: saved.profile_id, replay_request: None, audio_codes: None, source: saved.source,
-    }).map_err(internal)?.ok_or_else(|| internal("Missing reference take"))?;
-    take["requested_backend"] = Value::Null;
-    take["effective_backend"] = json!(Backend::AudioCpp);
-    take["fallback_reason"] = Value::Null;
-    commit.complete(take).map_err(internal)
+    let input = crate::seed_vc::Apply::new(original.id.clone(), upload_id.to_owned(), reference.model.id());
+    let queued = crate::seed_vc::Queued {
+        run: run.clone(), label: progress.label.clone(), reference: reference.key(),
+    };
+    crate::seed_vc::convert(state.clone(), input, Some(queued)).await
+        .map_err(|(status, Json(error))| coded_error(status, &error.code, error.error))?;
+    Ok(())
 }
 
 async fn prepare_stems(
@@ -1216,6 +1212,85 @@ mod tests {
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
         request.kind = Kind::Take;
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
+    }
+
+    #[test]
+    fn an_unreadable_queue_file_is_kept_aside_and_the_queue_starts_empty() {
+        let scratch = tempfile::tempdir().unwrap();
+        let file = scratch.path().join("rvc/quick.json");
+        std::fs::create_dir_all(file.parent().unwrap()).unwrap();
+        std::fs::write(&file, b"{not json").unwrap();
+        let queue = Queue::default();
+        queue.restore(scratch.path()).unwrap();
+        assert!(queue.list(scratch.path()).unwrap().is_empty());
+        assert!(!file.exists());
+        assert_eq!(std::fs::read(scratch.path().join("rvc/quick.corrupt.json")).unwrap(), b"{not json");
+    }
+
+    #[test]
+    fn memory_keeps_only_the_latest_finished_jobs_of_each_kind() {
+        let scratch = tempfile::tempdir().unwrap();
+        let library = library(scratch.path());
+        let queue = Queue::default();
+        for num in 0..60 {
+            let item = Progress { id: format!("take-{num:02}"), status: Stage::Completed, ..progress() };
+            queue.register(scratch.path(), &library, item).unwrap();
+        }
+        let running = Progress { id: "take-99".into(), ..progress() };
+        queue.register(scratch.path(), &library, running).unwrap();
+        let jobs = queue.list(scratch.path()).unwrap();
+        assert_eq!(jobs.len(), 51);
+        assert_eq!(jobs[0].id, "take-99");
+        assert_eq!(jobs[1].id, "take-59");
+        assert_eq!(jobs.last().unwrap().id, "take-10");
+    }
+
+    #[test]
+    fn a_queued_sample_take_is_named_keyed_and_completed_at_one_boundary() {
+        let scratch = tempfile::tempdir().unwrap();
+        let library = library(scratch.path());
+        let wav = crate::audio_pcm::wav_f32_bytes(&audio_post::Stereo::new(
+            vec![0.25; 100], vec![0.5; 100], 44_100,
+        )).unwrap();
+        let original = library.import_audio_song(AudioImportInput {
+            title: "Song".into(), caption: String::new(), lyrics: String::new(), metadata: Value::Null,
+            generation_settings: Value::Null, engine_id: "yue2".into(), profile_id: None,
+            source: "yue2".into(), audio_extension: "wav".into(), audio: wav.clone(),
+        }).unwrap().song;
+        let reference: Reference = serde_json::from_value(json!({
+            "song_id": "sample", "start_seconds": 1.0, "end_seconds": 8.0, "title": "Anna",
+            "separate": true, "model": "seed_vc",
+        })).unwrap();
+        let mut job = Progress {
+            song_id: original.id.clone(), voice_id: None, label: "по образцу «Anna»".into(), ..progress()
+        };
+        job.request.reference = Some(reference.clone());
+        let queue = Queue::default();
+        let (_, run) = queue.register(scratch.path(), &library, job.clone()).unwrap();
+        let run = run.unwrap();
+        let queued = crate::seed_vc::Queued {
+            run: run.clone(), label: job.label.clone(), reference: reference.key(),
+        };
+        let (song, commit) = crate::seed_vc::save_take(
+            &library, &original, crate::seed_vc::Converter::SeedVc, Some(&queued), wav, 1.0, 10.0, 0,
+        ).unwrap();
+        assert_eq!(song.title, "Song · по образцу «Anna»");
+        commit.unwrap().complete(json!({"song_id": song.id})).unwrap();
+        assert_eq!(run.progress().status, Stage::Completed);
+        assert_eq!(saved_take(&library, &job).unwrap().unwrap()["song_id"], song.id);
+
+        let mut again = Progress { id: "stopped".into(), ..job.clone() };
+        again.request.reseparate = true;
+        let (_, stopped) = queue.register(scratch.path(), &library, again).unwrap();
+        let stopped = stopped.unwrap();
+        stopped.cancel().unwrap();
+        let queued = crate::seed_vc::Queued {
+            run: stopped, label: job.label.clone(), reference: reference.key(),
+        };
+        assert!(crate::seed_vc::save_take(
+            &library, &original, crate::seed_vc::Converter::SeedVc, Some(&queued), Vec::new(), 1.0, 10.0, 0,
+        ).is_err());
+        assert_eq!(library.list_songs().unwrap().len(), 2);
     }
 
     #[test]

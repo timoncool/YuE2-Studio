@@ -22,7 +22,16 @@ use crate::{
 const KEEP: Duration = Duration::from_secs(30 * 60);
 const CAPACITY: usize = 6;
 const MAX_SECONDS: f64 = 15.0;
-const NEAR_END: &str = "Слишком близко к концу.";
+#[derive(Debug)]
+pub(super) struct NearEnd;
+
+impl std::fmt::Display for NearEnd {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Слишком близко к концу.")
+    }
+}
+
+impl std::error::Error for NearEnd {}
 
 #[derive(Default)]
 pub(super) struct Cache(Mutex<VecDeque<CachedAudio>>);
@@ -111,10 +120,9 @@ impl Range {
         let rate = source.rate as f64;
         let start = (self.start * rate).round() as usize;
         let end = ((self.end * rate).round() as usize).min(source.frames());
-        anyhow::ensure!(
-            end.saturating_sub(start) >= (rate / 2.0) as usize,
-            NEAR_END
-        );
+        if end.saturating_sub(start) < (rate / 2.0) as usize {
+            return Err(NearEnd.into());
+        }
         let pad = (rate / 2.0) as usize;
         let left = start.saturating_sub(pad);
         let right = end.saturating_add(pad).min(source.frames());
@@ -264,20 +272,7 @@ pub(super) async fn render(
 }
 
 fn conversion_refusal((status, Json(error)): crate::rvc_voices::ApiFailure) -> Failure {
-    let code = if error.error == NEAR_END {
-        "preview_near_end"
-    } else {
-        match error.code {
-            Some(code) => code,
-            None => "conversion_failed",
-        }
-    };
-    let status = if code == "preview_near_end" {
-        StatusCode::BAD_REQUEST
-    } else {
-        status
-    };
-    coded_error(status, code, error.error)
+    coded_error(status, error.code.unwrap_or("conversion_failed"), error.error)
 }
 
 pub(super) fn range_error() -> Failure {
@@ -457,10 +452,9 @@ mod tests {
         let temp = tempfile::tempdir().unwrap();
         let audio = audio_post::Stereo::new(vec![0.25; 2000], vec![0.0; 2000], 1000);
         let result = Range::new(1.51, 2.51).unwrap().stage(&audio, temp.path());
-        let failure = crate::api_error(StatusCode::BAD_GATEWAY, result.err().unwrap().to_string());
-        let (status, Json(error)) = conversion_refusal(failure);
-        assert_eq!(status, StatusCode::BAD_REQUEST);
-        assert_eq!(error, json!({"code": "preview_near_end", "error": "Слишком близко к концу."}));
+        let error = result.err().unwrap();
+        assert!(error.is::<NearEnd>());
+        assert_eq!(error.to_string(), "Слишком близко к концу.");
         assert!(!temp.path().join("preview-input.wav").exists());
     }
 

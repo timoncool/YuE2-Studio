@@ -217,25 +217,24 @@ pub(super) struct Apply {
     /// `seed_vc`, or `soulx_singer_svc` for SoulX-Singer's singing conversion; Seed-VC when absent.
     #[serde(default)]
     model: Option<String>,
-    #[serde(skip)]
-    queue_take: Option<QueueTake>,
-}
-
-struct QueueTake {
-    label: String,
-    reference: Value,
 }
 
 impl Apply {
-    pub(super) fn with_queue_take(mut self, label: String, reference: Value) -> Self {
-        self.queue_take = Some(QueueTake { label, reference });
-        self
+    pub(super) fn new(song_id: String, upload_id: String, model: &str) -> Self {
+        Self { song_id, upload_id, model: Some(model.to_owned()) }
     }
+}
+
+/// A conversion run by the queue: the job that owns the cancel/commit boundary and the take's name and sample key.
+pub(super) struct Queued {
+    pub(super) run: Arc<rvc_quick::Run>,
+    pub(super) label: String,
+    pub(super) reference: Value,
 }
 
 /// A converter of a vocal to the voice of a sample: the model the studio runs and how it is asked.
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Converter {
+pub(super) enum Converter {
     SeedVc,
     SoulX,
 }
@@ -298,9 +297,9 @@ pub(super) async fn apply(
 pub(super) async fn convert(
     state: AppState,
     input: Apply,
-    run: Option<Arc<rvc_quick::Run>>,
+    queued: Option<Queued>,
 ) -> Result<(StatusCode, Json<Value>), (StatusCode, Json<ConversionError>)> {
-    convert_inner(state, input, run).await.map_err(|(status, Json(error))| {
+    convert_inner(state, input, queued).await.map_err(|(status, Json(error))| {
         (status, Json(serde_json::from_value(error).expect("coded voice conversion error")))
     })
 }
@@ -308,8 +307,9 @@ pub(super) async fn convert(
 async fn convert_inner(
     state: AppState,
     input: Apply,
-    run: Option<Arc<rvc_quick::Run>>,
+    queued: Option<Queued>,
 ) -> Result<(StatusCode, Json<Value>), rvc_quick::Failure> {
+    let run = queued.as_ref().map(|queued| queued.run.clone());
     let original = rvc_quick::source_song(&state, &input.song_id)?;
     let source = rvc_quick::source_audio(&state, &original)?;
     let vocal = stem_path(&state, &original.id, "vocals");
@@ -363,10 +363,7 @@ async fn convert_inner(
             format!("Install the {} model and its runtime components first.", converter.name()),
         ));
     }
-    let queue_take = input.queue_take;
-    if run.is_some() && queue_take.is_none() {
-        return Err(rvc_quick::internal("The queued sample is missing its take metadata."));
-    }
+    let queue_take = queued;
     let queue_run = run.clone();
     let result = tokio::task::spawn_blocking(move || {
         let _lease = lease;
@@ -454,33 +451,10 @@ async fn convert_inner(
         }
         let protected = mix_protecting_pauses(&mut backing, &vocals, &converted)?;
         let audio = audio_pcm::wav_f32_bytes(&backing)?;
-        let mut options = json!({
-            "model": converter.name(), "reference_seconds": seconds, "protected_frames": protected,
-        });
-        let label = if let Some(queue_take) = &queue_take {
-            options["quick"] = json!(true);
-            options["reference"] = queue_take.reference.clone();
-            options["effective_backend"] = json!(rvc_apply::Backend::AudioCpp);
-            queue_take.label.as_str()
-        } else {
-            converter.name()
-        };
-        let commit = queue_run.as_ref().map(|run| run.commit()).transpose()?;
-        let song = state.library.import_audio_song(library::AudioImportInput {
-            title: format!("{} · {}", original.title, label),
-            caption: original.caption.clone(),
-            lyrics: original.lyrics.clone(),
-            metadata: json!({
-                "derived": derivation(&original, converter.id(), options),
-                "duration_seconds": frames as f64 / f64::from(rate)
-            }),
-            generation_settings: Value::Null,
-            engine_id: converter.id().into(),
-            profile_id: Some(match converter { Converter::SeedVc => PROFILE, Converter::SoulX => audio_cpp_soulx::PROFILE }.into()),
-            source: converter.id().into(),
-            audio_extension: "wav".into(),
-            audio,
-        })?.song;
+        let (song, commit) = save_take(
+            &state.library, &original, converter, queue_take.as_ref(),
+            audio, frames as f64 / f64::from(rate), seconds, protected,
+        )?;
         if let Err(error) = cover_like(&state, &original, &song.id) {
             studio_log!("[{}] Could not copy the cover: {error:#}", converter.name());
         }
@@ -504,6 +478,48 @@ async fn convert_inner(
             coded_error(StatusCode::BAD_GATEWAY, "conversion_failed", format!("{error:#}"))
         }
     })?
+}
+
+/// Writes the converted song into the library. A queued conversion passes the queue's commit boundary first and
+/// returns it still held, so the caller completes the job only after the take is fully written.
+pub(super) fn save_take<'a>(
+    library: &library::Library,
+    original: &library::Song,
+    converter: Converter,
+    queued: Option<&'a Queued>,
+    audio: Vec<u8>,
+    duration_seconds: f64,
+    reference_seconds: f64,
+    protected_frames: usize,
+) -> anyhow::Result<(library::Song, Option<rvc_quick::Commit<'a>>)> {
+    let mut options = json!({
+        "model": converter.name(), "reference_seconds": reference_seconds, "protected_frames": protected_frames,
+    });
+    let label = if let Some(queued) = queued {
+        options["quick"] = json!(true);
+        options["reference"] = queued.reference.clone();
+        options["effective_backend"] = json!(rvc_apply::Backend::AudioCpp);
+        queued.label.as_str()
+    } else {
+        converter.name()
+    };
+    let commit = queued.map(|queued| queued.run.commit()).transpose()?;
+    let song = library.import_audio_song(library::AudioImportInput {
+        title: format!("{} · {}", original.title, label),
+        caption: original.caption.clone(),
+        lyrics: original.lyrics.clone(),
+        metadata: json!({
+            "derived": derivation(original, converter.id(), options),
+            "duration_seconds": duration_seconds
+        }),
+        generation_settings: Value::Null,
+        engine_id: converter.id().into(),
+        profile_id: Some(match converter { Converter::SeedVc => PROFILE, Converter::SoulX => audio_cpp_soulx::PROFILE }.into()),
+        source: converter.id().into(),
+        audio_extension: "wav".into(),
+        audio,
+    })?.song;
+    Ok((song, commit))
 }
 
 /// The longest voice sample the converters take, in seconds.

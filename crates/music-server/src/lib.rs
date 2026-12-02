@@ -1828,6 +1828,9 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     let _ = ENGINE_AT_EXIT.set(state.engine.clone());
     processing::clear_workspace(state.library.media_dir());
     state.training.recover();
+    if let Err(error) = state.rvc_quick.restore(update_data_root(&state)) {
+        eprintln!("[ERROR] the vocal replacement queue was not restored: {error:#}");
+    }
     if let Some(hub) = state.hub.clone() {
         state.training.on_run_ended(Box::new(move |ended, stopped| count_work_ended(&hub, "training", ended.as_ref().map(|_| ()).map_err(String::as_str), stopped)));
     }

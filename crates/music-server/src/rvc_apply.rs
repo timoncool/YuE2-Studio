@@ -351,7 +351,8 @@ async fn process_conversion(
         effective
     } else if matches!(request.backend, Backend::VocalFastRs | Backend::VocalFastMetal) {
         let reason = native.expect_err("a ready explicit native backend would be effective");
-        return Err(coded_error(StatusCode::CONFLICT, native_refusal_code(&reason), reason));
+        let code = native_refusal_code(update_data_root(&state), request.backend == Backend::VocalFastMetal);
+        return Err(coded_error(StatusCode::CONFLICT, code, reason));
     } else {
         build?;
         return Err(coded_error(StatusCode::CONFLICT, "engine_missing", "Install the RVC conversion components first."));
@@ -482,6 +483,8 @@ async fn process_conversion(
     }).await.map_err(internal)?.map_err(|error| {
         if error.is::<StemMismatch>() {
             coded_error(StatusCode::CONFLICT, "stem_mismatch", "Вокал отделён от другой версии песни.")
+        } else if error.is::<rvc_audition::NearEnd>() {
+            coded_error(StatusCode::BAD_REQUEST, "preview_near_end", error.to_string())
         } else {
             bad_gateway(format!("{error:#}"))
         }
@@ -649,21 +652,13 @@ fn validate_native_reply(reply: &audio_post::Stereo) -> anyhow::Result<()> {
     Ok(())
 }
 
-fn native_refusal_code(reason: &str) -> &'static str {
-    if reason.contains("Apple Silicon") {
-        "engine_needs_apple_silicon"
-    } else if reason.contains("requires x86-64") {
-        "engine_needs_x86_64"
-    } else if reason.contains("requires an NVIDIA RTX GPU") {
-        "engine_needs_rtx"
-    } else if reason.contains("R580 or newer") {
-        "driver_below_580"
-    } else if reason.contains("R575 or newer") {
-        "driver_below_575"
-    } else if reason.contains("Install the native RVC runtime") {
-        "engine_missing"
-    } else {
-        "conversion_failed"
+fn native_refusal_code(data_root: &FsPath, metal: bool) -> &'static str {
+    if let Some(code) = crate::rvc_fast_install::refusal_code(metal) {
+        return code;
+    }
+    match crate::rvc_fast_install::installed_worker(data_root, metal) {
+        Ok(None) => "engine_missing",
+        _ => "conversion_failed",
     }
 }
 
@@ -1007,17 +1002,18 @@ mod tests {
 
     #[test]
     fn native_refusals_keep_distinct_codes() {
-        for (reason, code) in [
-            ("Metal RVC requires Apple Silicon and macOS 13 or newer.", "engine_needs_apple_silicon"),
-            ("TensorRT-RTX requires x86-64 Windows or Linux.", "engine_needs_x86_64"),
-            ("This TensorRT-RTX component requires an NVIDIA RTX GPU.", "engine_needs_rtx"),
-            ("Update the NVIDIA graphics driver to R580 or newer.", "driver_below_580"),
-            ("Update the NVIDIA graphics driver to R575 or newer.", "driver_below_575"),
-            ("Install the native RVC runtime and acoustic models first.", "engine_missing"),
-            ("The worker stopped.", "conversion_failed"),
-        ] {
-            assert_eq!(native_refusal_code(reason), code);
+        let empty = tempfile::tempdir().unwrap();
+        if cfg!(target_os = "macos") {
+            assert_eq!(crate::rvc_fast_install::refusal_code(true), None);
+        } else {
+            assert_eq!(native_refusal_code(empty.path(), true), "engine_needs_apple_silicon");
         }
+        let plain = native_refusal_code(empty.path(), false);
+        assert!(matches!(
+            plain,
+            "engine_missing" | "engine_needs_rtx" | "engine_needs_x86_64" | "engine_needs_apple_silicon"
+                | "driver_below_580" | "driver_below_575"
+        ), "{plain}");
         assert_eq!(check_options(25, 0.5).unwrap_err().1.0["code"], "invalid_request");
         assert_eq!(check_options(0, -0.1).unwrap_err().1.0["code"], "invalid_request");
     }

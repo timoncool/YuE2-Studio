@@ -290,6 +290,11 @@ pub(crate) fn selected_backend(metal: bool) -> Option<RuntimeBackend> {
     selected(metal).ok().map(|runtime| runtime.backend)
 }
 
+/// The code of why the fast engine cannot run on this machine, if it cannot.
+pub(crate) fn refusal_code(metal: bool) -> Option<&'static str> {
+    selected(metal).err().map(Unsupported::code)
+}
+
 fn assets(runtime: &'static RuntimeComponent) -> [&'static Asset; 3] {
     [&runtime.asset, &HUBERT, &RMVPE]
 }
