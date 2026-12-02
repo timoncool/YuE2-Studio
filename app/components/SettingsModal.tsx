@@ -267,8 +267,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             )}
 
             {section === 'about' && (
-              <div className="max-w-xl space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
-                <div className="space-y-0.5">
+              <div className="space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
+                <div className="max-w-xl space-y-0.5">
                   <p className="text-zinc-900 dark:text-white">YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
                   <p className="text-xs">{t('localAIMusicGenerator')}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
@@ -283,13 +283,13 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                     <h4 id="about-author" className={ABOUT_HEADING}>{t('aboutAuthor')}</h4>
                     <p className="font-medium text-zinc-900 dark:text-white">Nerual Dreming</p>
                   </div>
-                  <p className="text-xs leading-5">{t('aboutAuthorLede')}</p>
+                  <p className="max-w-xl text-xs leading-5">{t('aboutAuthorLede')}</p>
                   <AuthorLinks />
                 </section>
 
                 <section aria-labelledby="about-support" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700/50">
                   <h4 id="about-support" className={ABOUT_HEADING}>{t('supportTheAuthor')}</h4>
-                  <p className="text-xs leading-5">{t('supportLine')}</p>
+                  <p className="text-sm leading-5">{t('supportLine')}</p>
                   <SupportAuthor donatePage={`${STUDIO_SITE_URL}donate.html`} />
                 </section>
               </div>

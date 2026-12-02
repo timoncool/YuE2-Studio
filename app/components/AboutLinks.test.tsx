@@ -2,8 +2,8 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 
-const windowLanguage = vi.hoisted(() => ({ current: 'en' }));
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: windowLanguage.current }) }));
+const windowLanguage = vi.hoisted(() => ({ current: 'en', strings: {} as Record<string, string> }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => windowLanguage.strings[key] ?? key, language: windowLanguage.current }) }));
 
 const { AuthorLinks, AUTHOR_LINKS, ABOUT_LINK } = await import('./AuthorLinks');
 const { en } = await import('../i18n/en');
@@ -22,6 +22,7 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   windowLanguage.current = 'en';
+  windowLanguage.strings = {};
 });
 
 async function show(node: React.ReactNode) {
@@ -32,7 +33,7 @@ async function show(node: React.ReactNode) {
 }
 
 const WALLET_ADDRESSES = ['TQST9Lp2TjK6FiVkn4fwfGUee7NmkxEE7C', '1E7dHL22RpyhJGVpcvKdbyZgksSYkYeEBC', '0xb5db65adf478983186d4897ba92fe2c25c594a0c'];
-const SUPPORT_KEYS = ['supportAnyCountry', 'supportAnyCountryDetail', 'supportCis', 'supportCisDetail', 'supportPageButton'] as const;
+const SUPPORT_KEYS = ['supportAnyCountry', 'supportAnyCountryDetail', 'supportAnyCountryMethods', 'supportCis', 'supportCisDetail', 'supportCisMethods', 'supportPageButton'] as const;
 const SERVICE_NAMES = /lava|boosty|dalink/i;
 const DONATE_PAGE = 'https://timoncool.github.io/YuE2-Studio/donate.html';
 
@@ -59,7 +60,7 @@ describe('About: the author and support', () => {
 
   it('says "free" once on the whole page in every language and names no page in the text', () => {
     expect(ru.aboutAuthorLede).toBe('Я делаю приложения, которые работают на вашем компьютере: музыка, озвучка, голос и не только. Весь исходный код открыт.');
-    expect(ru.supportLine).toBe('Всё здесь бесплатно. Донаты оплачивают время, которое на это уходит.');
+    expect(ru.supportLine).toBe('Студия бесплатна. Ваша поддержка помогает мне её развивать.');
     expect(ru.supportPageButton).toBe('Все способы поддержки с инструкциями');
     const free = [[en, /\bfree\b/gi], [ru, /бесплатн/gi], [zh, /免费/g], [ja, /無料/g], [ko, /무료/g]] as const;
     for (const [strings, word] of free) {
@@ -76,6 +77,30 @@ describe('About: the author and support', () => {
     }
   });
 
+  it('keeps every payment method and currency from the author’s GitHub widget in all six languages', () => {
+    const international = 'Visa · Mastercard · Apple Pay · PayPal · JCB · Diners Club · Discover · PIX · SEPA · iDEAL / Wero · Bancontact · MB WAY · ';
+    for (const [strings, regional] of [
+      [en, 'Visa / Mastercard from any country (USD, EUR) · Russian cards (Mir) · SBP · SberPay'],
+      [ru, 'Visa / Mastercard из любой страны (USD, EUR) · карты РФ («Мир») · СБП · SberPay'],
+      [zh, 'Visa / Mastercard，任何国家（美元、欧元）· 俄罗斯银行卡（Mir）· SBP · SberPay'],
+      [ja, 'Visa / Mastercard（どの国からでも、USD・EUR）· ロシアのカード（Mir）· SBP · SberPay'],
+      [ko, 'Visa / Mastercard 어느 나라에서나 (USD, EUR) · 러시아 카드 (Mir) · SBP · SberPay'],
+      [pt, 'Visa / Mastercard de qualquer país (USD, EUR) · cartões russos (Mir) · SBP · SberPay'],
+    ] as const) {
+      expect(strings.supportAnyCountryMethods).toBe(international + (strings === ru ? '«Мир» · СБП' : 'Mir · SBP'));
+      expect(strings.supportCisMethods).toBe(regional);
+    }
+  });
+
+  it.each([en, ru, zh, ja, ko, pt])('renders both full method lists inside their payment links', async strings => {
+    windowLanguage.strings = strings;
+    await show(<SupportAuthor donatePage={DONATE_PAGE} />);
+    const choices = host.querySelectorAll('.grid > a');
+    expect(choices[0].textContent).toContain(strings.supportAnyCountryMethods);
+    expect(choices[1].textContent).toContain(strings.supportCisMethods);
+    expect(host.querySelector('details, [hidden], [aria-expanded]')).toBeNull();
+  });
+
   it('offers two payment choices by region and a text link to all ways to support', async () => {
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);
     const links = [...host.querySelectorAll('a')];
@@ -86,9 +111,9 @@ describe('About: the author and support', () => {
     ]);
     const choices = [...host.querySelectorAll('.grid > a')];
     expect(choices).toEqual(links.slice(0, 2));
-    expect(choices.map(choice => [...choice.querySelectorAll('span > span')].map(span => span.textContent))).toEqual([
-      ['supportAnyCountry', 'supportAnyCountryDetail'],
-      ['supportCis', 'supportCisDetail'],
+    expect(choices.map(choice => [...choice.querySelectorAll(':scope > span > span')].map(span => span.textContent))).toEqual([
+      ['supportAnyCountry', 'supportAnyCountryDetail', 'supportAnyCountryMethods'],
+      ['supportCis', 'supportCisDetail', 'supportCisMethods'],
     ]);
     expect(links[2].textContent).toBe('supportPageButton');
     expect(links[2].classList.contains('underline')).toBe(true);
