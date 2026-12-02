@@ -79,8 +79,9 @@ connected and the address to paste.
   studio's Activity journal as what was done, to what and its name; a job is written as
   started. Reads, the window's own controls (`ui_*`, the player, the create form, the video
   editor, the visualizer) and answers that store nothing leave no line. A tool that writes
-  over what was stored (a song or playlist edit, a dataset prepared again, stems made again,
-  karaoke, MIDI, a cover) is marked destructive, so your client asks the user first.
+  over what was stored (a song or playlist edit, a song rating, a dataset prepared again,
+  stems made again, karaoke, MIDI, a cover) is marked destructive, so your client asks
+  the user first.
 - **A like lives with the song**: `library_liked` (the latest like first) and
   `library_song_like` work without the window open. A like alone has no rating.
   `library_song_rate` takes `song_id` and a required `rating`: an integer from 1
