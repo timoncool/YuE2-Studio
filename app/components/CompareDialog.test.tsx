@@ -9,13 +9,14 @@ type CompareProps = {
   original: string;
   processed: string;
   labels: [string, string];
+  initialSide: 'before' | 'after';
   note: React.ReactNode;
   onSideChange: (side: 'before' | 'after') => void;
   onSideError: (side: 'before' | 'after', transport: { position: number; playing: boolean }) => void;
   action: (side: 'before' | 'after') => React.ReactNode;
 };
 let compare: CompareProps | undefined;
-let heard: 'before' | 'after' = 'after';
+let heard: 'before' | 'after' = 'before';
 vi.mock('./kit/AudioCompare', () => ({
   AudioCompare: (props: CompareProps) => {
     compare = props;
@@ -35,7 +36,7 @@ let root: Root;
 
 beforeEach(() => {
   compare = undefined;
-  heard = 'after';
+  heard = 'before';
   prefer.mockClear();
   patchLists.mockClear();
   host = document.createElement('div');
@@ -98,9 +99,10 @@ it('is a dialog titled by the comparison, with A on the song it came from and th
   expect(document.querySelector('[role="dialog"][aria-modal="true"]')?.textContent).toContain('compareTitle');
   expect(document.querySelector<HTMLInputElement>('input[aria-label="A"]')!.value).toBe('Song a');
   expect(document.querySelector<HTMLInputElement>('input[aria-label="B"]')!.value).toBe('Song c');
-  expect(compare?.processed).toBe('/a.flac');
-  expect(compare?.original).toBe('/c.flac');
-  expect(compare?.labels).toEqual(['B', 'A']);
+  expect(compare?.original).toBe('/a.flac');
+  expect(compare?.processed).toBe('/c.flac');
+  expect(compare?.labels).toEqual(['A', 'B']);
+  expect(compare?.initialSide).toBe('before');
 });
 
 it('lists the variants of the job first, then the playlist, then the newest, and never offers A on B', () => {
@@ -124,7 +126,7 @@ it('keeps the heard side with a like when the songs share no playlist, and is le
 });
 
 it('makes the heard side the preferred take of the playlist both songs are in', async () => {
-  heard = 'before';
+  heard = 'after';
   const handlers = mount({ request: { a: songs[0], b: songs[2], playlistId: 'pl' }, playlists: [playlist] });
   await act(async () => { press('compareKeep'); });
   expect(prefer).toHaveBeenCalledWith('pl', 'b');
@@ -151,7 +153,7 @@ it('puts the other song in the bin and closes, and names a failed save with a re
 
 it('names a song that does not open and offers another', () => {
   mount();
-  act(() => compare!.onSideError('before', { position: 0, playing: false }));
+  act(() => compare!.onSideError('after', { position: 0, playing: false }));
   expect(document.querySelector('[role="alert"]')?.textContent).toContain('compareSongError');
   expect(document.querySelector('[data-testid="compare"]')).not.toBeNull();
   press('compareChooseAnother');
@@ -177,7 +179,7 @@ it('rates the heard side with 1-5 and takes the level back with 0', () => {
   const handlers = mount({ songs: songs.map(song => (song.id === 'a' ? { ...song, liked: true, rating: 2 } : song)) });
   key('3');
   expect(handlers.onRate).toHaveBeenLastCalledWith('a', 3);
-  expect(compare?.original).toBe('/c.flac');
+  expect(compare?.original).toBe('/a.flac');
   key('0');
   expect(handlers.onRate).toHaveBeenLastCalledWith('a', null);
   expect(document.querySelector('[data-testid="compare"]')?.textContent).toContain('compareRatingHint');
@@ -185,35 +187,35 @@ it('rates the heard side with 1-5 and takes the level back with 0', () => {
 
 it('moves B on to the next song after B is rated, and says when the variants are over', () => {
   const handlers = mount({ songs: songs.map(song => (song.id === 'c' ? { ...song, liked: true, rating: 1 } : song)) });
-  act(() => compare!.onSideChange('before'));
+  act(() => compare!.onSideChange('after'));
   key('0');
   expect(handlers.onRate).toHaveBeenLastCalledWith('c', null);
-  expect(compare?.original).toBe('/c.flac');
+  expect(compare?.processed).toBe('/c.flac');
 
   for (const next of ['b', 'x', 'p', 'z']) {
     key('4');
-    expect(compare?.original).toBe(`/${next}.flac`);
+    expect(compare?.processed).toBe(`/${next}.flac`);
     expect(document.querySelector('[role="status"]')).toBeNull();
   }
   key('5');
   expect(document.querySelector('[role="status"]')?.textContent).toBe('compareRatingEnd');
-  expect(compare?.original).toBe('/z.flac');
-  expect(compare?.processed).toBe('/a.flac');
+  expect(compare?.processed).toBe('/z.flac');
+  expect(compare?.original).toBe('/a.flac');
 });
 
 it('rates only one B take when a rating key is held', () => {
   const handlers = mount();
-  act(() => compare!.onSideChange('before'));
+  act(() => compare!.onSideChange('after'));
 
   key('4');
   key('4', document.body, true);
   key('4', document.body, true);
   expect(handlers.onRate).toHaveBeenCalledExactlyOnceWith('c', 4);
-  expect(compare?.original).toBe('/b.flac');
+  expect(compare?.processed).toBe('/b.flac');
 
   key('4');
   expect(handlers.onRate).toHaveBeenNthCalledWith(2, 'b', 4);
-  expect(compare?.original).toBe('/x.flac');
+  expect(compare?.processed).toBe('/x.flac');
 });
 
 it('leaves the digits to a text field and to an open menu', () => {

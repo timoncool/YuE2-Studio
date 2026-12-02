@@ -194,18 +194,18 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
           action={{ label: t('compareRetry'), run: () => void save(saveError.action), disabled: !canCompare || saving }} />}
         {hasAudioPair ? (
           <AudioCompare
-            original={liveB.audioUrl} processed={liveA.audioUrl} labels={['B', 'A']}
-            onSideChange={side => setHeardSide(side === 'after' ? 'A' : 'B')}
+            original={liveA.audioUrl} processed={liveB.audioUrl} labels={['A', 'B']} initialSide="before"
+            onSideChange={side => setHeardSide(side === 'before' ? 'A' : 'B')}
             note={canCompare ? <>
               <p className="mt-2 text-[11px] text-zinc-500">{t('compareRatingHint')}</p>
               {listEnded && <p role="status" className="mt-1 text-[11px] text-zinc-500">{t('compareRatingEnd')}</p>}
             </> : false}
-            onSideError={side => setFailedAudio(previous => side === 'after'
+            onSideError={side => setFailedAudio(previous => side === 'before'
               ? { ...previous, A: liveA.id }
               : { ...previous, B: liveB.id })}
             action={side => {
               if (!canCompare) return <div className="mt-3 flex justify-end"><SecondaryButton onClick={onClose}>{t('close')}</SecondaryButton></div>;
-              const [active, other, activeSide, otherSide] = side === 'after'
+              const [active, other, activeSide, otherSide] = side === 'before'
                 ? [liveA, liveB, 'A', 'B'] as const
                 : [liveB, liveA, 'B', 'A'] as const;
               return (
@@ -213,7 +213,6 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
                   <SecondaryButton disabled={saving} onClick={() => { onOpenLibrary(active); onClose(); }}>
                     {t('compareOpenLibrary')}
                   </SecondaryButton>
-                  <SecondaryButton onClick={onClose}>{t('close')}</SecondaryButton>
                   <SecondaryButton disabled={saving} onClick={() => void save({ kind: 'trash', run: () => onTrash(other) })}>
                     {t('compareTrash').replace('{side}', otherSide)}
                   </SecondaryButton>

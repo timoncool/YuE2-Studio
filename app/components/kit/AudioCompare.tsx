@@ -20,13 +20,15 @@ export const AudioCompare: React.FC<{
   onSideChange?: (side: Side) => void;
   /** Replaces the usual hint under the player. */
   note?: React.ReactNode;
-}> = ({ original, processed, labels, action, onSideError, onSideChange, note }) => {
+  /** The side heard first; the processed one unless said. */
+  initialSide?: Side;
+}> = ({ original, processed, labels, action, onSideError, onSideChange, note, initialSide = 'after' }) => {
   const { language, t } = useI18n();
   const words = toolResultStrings[language];
   const sideLabels = { before: labels?.[0] ?? t('processBefore'), after: labels?.[1] ?? t('processAfter') };
   const before = useRef<HTMLAudioElement | null>(null);
   const after = useRef<HTMLAudioElement | null>(null);
-  const [side, setSide] = useState<Side>('after');
+  const [side, setSide] = useState<Side>(initialSide);
   const [playing, setPlaying] = useState(false);
   const [time, setTime] = useState(0);
   const [durations, setDurations] = useState<Record<Side, number>>({ before: 0, after: 0 });

@@ -29,7 +29,7 @@ it.each(['B', 'A'])('keeps the healthy take playing when %s fails', async failed
       <CompareDialog request={{ a, b }} songs={[a, b]} playlists={[]}
         onLike={vi.fn()} onUnlike={vi.fn()} onRate={vi.fn()} onTrash={vi.fn()} onOpenLibrary={vi.fn()} onClose={vi.fn()} />,
     ));
-    const [audioB, audioA] = document.querySelectorAll('audio');
+    const [audioA, audioB] = document.querySelectorAll('audio');
     const [failed, healthy] = failedSide === 'B' ? [audioB, audioA] : [audioA, audioB];
     const healthySide = failedSide === 'B' ? 'A' : 'B';
     const playHealthy = vi.spyOn(healthy, 'play').mockResolvedValue();
