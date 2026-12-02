@@ -51,6 +51,17 @@ describe('stemForRestore', () => {
     expect(stemForRestore([stem], 'stem', label)).toEqual({ stem: 'Instrumental', sourceId: null });
     expect(stemForRestore([restored, stem], 'stem', label)).toEqual({ stem: 'Instrumental', sourceId: null });
   });
+
+  it('follows older stems separated from stems to the original song', () => {
+    const nested = { id: 'nested', metadata: { derived: { tool: 'stems', from: 'stem', settings: { stem: 'other' } } } };
+    expect(stemForRestore([source, stem, nested], 'nested', label)).toEqual({ stem: 'Other', sourceId: 'src' });
+    expect(stemForRestore([stem, nested], 'nested', label)).toEqual({ stem: 'Other', sourceId: null });
+  });
+
+  it('does not offer a song when the stem ancestry loops', () => {
+    const loop = { id: 'src', metadata: { derived: { tool: 'stems', from: 'stem' } } };
+    expect(stemForRestore([stem, loop], 'stem', label)).toEqual({ stem: 'Instrumental', sourceId: null });
+  });
 });
 
 describe('libraryFailure', () => {

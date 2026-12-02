@@ -62,8 +62,21 @@ export function stemForRestore(songs: Derived[], chosenId: string, label: (key: 
   const name = typeof stem === 'string' && stem ? stem : 'other';
   const key = `stem_${name}`;
   const text = label(key);
-  const source = songs.find(song => song.id === chosen.from);
-  return { stem: text === key ? '' : text, sourceId: source && !derivedBy(source, 'restore') ? source.id : null };
+  const stemLabel = text === key ? '' : text;
+
+  const visited = new Set([chosenId]);
+  let from = chosen.from;
+  while (typeof from === 'string' && from && !visited.has(from)) {
+    const source = songs.find(song => song.id === from);
+    if (!source) break;
+    const parent = derivation(source);
+    if (parent?.tool !== 'stems') {
+      return { stem: stemLabel, sourceId: parent?.tool === 'restore' ? null : source.id };
+    }
+    visited.add(source.id);
+    from = parent.from;
+  }
+  return { stem: stemLabel, sourceId: null };
 }
 
 /** Why the library did not answer: its status, and its body only when it said something. */

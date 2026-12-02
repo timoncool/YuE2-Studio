@@ -65,6 +65,7 @@ export const RestoreTool: React.FC<{
   const [confirmReplace, setConfirmReplace] = useState(false);
   const mainButton = useRef<HTMLButtonElement>(null);
   const downloadProgress = useRef<HTMLDivElement>(null);
+  const actionArea = useRef<HTMLDivElement>(null);
   const finished = useRef(onDone);
   finished.current = onDone;
 
@@ -119,7 +120,7 @@ export const RestoreTool: React.FC<{
         : download ? <ToolState tone="busy">{page.downloading('Apollo', size(download.downloaded_bytes), size(download.total_bytes))}</ToolState>
           : <ToolState tone="missing">{page.needsDownload(size(status.missing_bytes))}</ToolState>)}
       description={copy.description}
-      action={<>
+      action={<div ref={actionArea} tabIndex={-1}>
         {chosenStem !== null && !running && (
           <div className="mb-3">
             <Notice tone="warn" variant="box" role="status"
@@ -129,7 +130,9 @@ export const RestoreTool: React.FC<{
                 label: copy.chooseSource,
                 run: () => {
                   onChooseSong(stemSourceId);
-                  (mainButton.current ?? downloadProgress.current)?.focus();
+                  const button = mainButton.current;
+                  const target = button && !button.disabled ? button : downloadProgress.current ?? actionArea.current;
+                  target?.focus();
                 },
               }} />
           </div>
@@ -167,7 +170,7 @@ export const RestoreTool: React.FC<{
             />
           </>
         )}
-      </>}
+      </div>}
       result={<>
         {!running && run?.stage === 'done' && run.library_song && (
           <>
@@ -186,8 +189,7 @@ export const RestoreTool: React.FC<{
       footer={<>{page.model}: Apollo (JusperLee) · {page.license} CC BY-SA 4.0</>}>
       <ToolModelPicker tool="restore" value="apollo" disabled={running}
         models={[{
-          id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status?.missing_bytes || undefined,
-          installed: status ? (status.ready ? true : download ? undefined : false) : undefined,
+          id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status?.model.bytes, installed: status?.model.installed,
         }]} />
     </ToolCard>
   );

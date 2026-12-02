@@ -31,7 +31,7 @@ function serve(status: unknown, answers: Record<string, { status: number; body: 
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
     calls.push({ path, body: init?.body ? JSON.parse(String(init.body)) : undefined });
     const answer = path === '/v1/restore' ? { status: 200, body: status } : path === '/v1/tools/devices' ? { status: 200, body: { tools: { restore: { device: 'auto', build: 'CUDA 13', error: null, card: 'CUDA 13' } } } } : answers[path] ?? { status: 200, body: { started: true } };
-    return new Response(JSON.stringify(answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } });
+    return new Response(JSON.stringify(await answer.body), { status: answer.status, headers: { 'Content-Type': 'application/json' } });
   }));
 }
 
@@ -39,8 +39,14 @@ async function open(props: Partial<React.ComponentProps<typeof RestoreTool>> = {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<RestoreTool songId="s1" songTitle="Song" restoredId={null} chosenIsRestored={false}
-    chosenStem={null} stemSourceId={null} onChooseSong={vi.fn()} onDone={() => undefined} {...props} />));
+  function Card() {
+    const [original, setOriginal] = React.useState<string | null>(null);
+    return <RestoreTool songTitle="Song" restoredId={null} chosenIsRestored={false} onDone={() => undefined} {...props}
+      songId={original ?? props.songId ?? 's1'} chosenStem={original ? null : props.chosenStem ?? null}
+      stemSourceId={original ? null : props.stemSourceId ?? null}
+      onChooseSong={id => { props.onChooseSong?.(id); setOriginal(id); }} />;
+  }
+  await act(async () => root.render(<Card />));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
@@ -62,6 +68,20 @@ describe('RestoreTool', () => {
     expect(calls.some(call => call.path === '/v1/restore/install')).toBe(true);
   });
 
+  it.each([
+    { installed: true, modelState: 'Downloaded', total: '128 MB' },
+    { installed: false, modelState: 'Weight files · 63 MB', total: '191 MB' },
+  ])('reports model weights separately from the runtime download when installed=$installed', async ({ installed, modelState, total }) => {
+    const runtimeBytes = 128 * 1024 * 1024;
+    serve({ ...missing, model: { ...model, installed }, runtime_installed: false,
+      missing_bytes: runtimeBytes + (installed ? 0 : model.bytes) });
+    await open();
+    const modelCard = host.querySelector('button[role="radio"]');
+    expect(modelCard?.textContent).toContain(modelState);
+    expect(modelCard?.textContent).not.toContain(total);
+    expect(button('Download Apollo')?.textContent).toContain(total);
+  });
+
   it('warns above the enabled Restore button and focuses it when choosing the original', async () => {
     serve(ready);
     const onChooseSong = vi.fn();
@@ -75,7 +95,25 @@ describe('RestoreTool', () => {
 
     await click(button(copy.chooseSource));
     expect(onChooseSong).toHaveBeenCalledWith('src');
+    expect(stemNotice()).toBeUndefined();
     expect(document.activeElement).toBe(restore);
+  });
+
+  it.each(['loading', 'installing'])('keeps focus in the action area while %s disables the primary button', async phase => {
+    const pending = new Promise(() => {});
+    serve(phase === 'loading' ? pending : missing, { '/v1/restore/install': { status: 200, body: pending } });
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
+    const primary = button(phase === 'loading' ? 'restoreStart' : 'Download Apollo')!;
+    if (phase === 'installing') await click(primary);
+    expect(primary.disabled).toBe(true);
+
+    const chooseSource = button(copy.chooseSource)!;
+    chooseSource.focus();
+    const actionArea = chooseSource.closest('[tabindex="-1"]');
+    expect(actionArea?.contains(primary)).toBe(true);
+    await click(chooseSource);
+    expect(stemNotice()).toBeUndefined();
+    expect(document.activeElement).toBe(actionArea);
   });
 
   it('warns without advice or a choice when the original is not available', async () => {
