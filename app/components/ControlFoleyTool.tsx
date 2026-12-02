@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
-import { queryClient, readJson } from '../services/studioQueries';
+import { queryClient, readJson, useCatalogue } from '../services/studioQueries';
 import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 import { Clapperboard, FileVideo } from 'lucide-react';
@@ -15,6 +15,8 @@ import { ToolModelPicker } from './ToolModelPicker';
 import { FieldHint, FieldLabel } from './kit/FieldLabel';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { formatSize } from '../services/fileSize';
+
+const catalogueUrl = '/v1/tools/controlfoley/model';
 
 const strings = {
   en: { description: 'Makes the sound for a video — steps, hits, ambience — from the picture itself and, if you like, a short description.', chooseVideo: 'Choose a video', heading: 'Sound from video', source: 'Original video', prompt: 'Sound description (optional)', limit: 'Seconds from the start of the video', create: 'Generate sound', error: 'Could not import the video.', ffmpeg: 'Install FFmpeg and make it available on the Studio computer’s PATH.' },
@@ -31,6 +33,7 @@ type Model = {
   missing: string[];
   missing_bytes: number;
   installable?: boolean;
+  installing?: boolean;
   license_url: string;
   duration_seconds: { min: number; max: number; default: number };
 };
@@ -46,7 +49,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const common = musicSourceStrings[language];
   const model = useQuery({
     queryKey: ['controlfoley-model'],
-    queryFn: () => readJson<Model>('/v1/tools/controlfoley/model'),
+    queryFn: () => readJson<Model>(catalogueUrl),
   }, queryClient);
   const [source, setSource] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -55,6 +58,9 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<{ detail: string; generating: boolean } | null>(null);
   const status = model.data;
+  const catalogue = useCatalogue(catalogueUrl, { enabled: false });
+  const liveModel = catalogue.data?.models.find(row => row.id === 'controlfoley');
+  const installing = liveModel?.installing ?? status?.installing;
   const page = toolsPageStrings[language];
   const limits = status?.duration_seconds;
   const filled = useRef(false);
@@ -65,7 +71,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const reason = noFfmpeg ? text.ffmpeg : !source ? page.chooseVideo : limits && !inRange ? `${page.foleySeconds}: ${page.range(new Intl.NumberFormat(language).format(limits.min), new Intl.NumberFormat(language).format(limits.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason && !uploading);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
-  const installed = status?.ready ? true : download ? false : undefined;
+  const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download ? false : undefined;
   const [queued, setQueued] = useState(false);
 
   async function generate(): Promise<boolean> {
@@ -99,7 +105,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   }
 
   return <ToolCard icon={<Clapperboard size={17} />} title={text.heading}
-    state={status && (status.ready && !noFfmpeg ? <ToolState tone="ready">{page.ready}</ToolState>
+    state={status && !installing && (status.ready && !noFfmpeg ? <ToolState tone="ready">{page.ready}</ToolState>
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
@@ -107,9 +113,9 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void model.refetch() }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
-      : download ? <>
+      : download || installing ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
-            target={{ catalogue: '/v1/tools/controlfoley/model', installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
+            target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
             language={language} onInstalled={() => void model.refetch()} />
           {noFfmpeg && <ActionReason>{text.ffmpeg}</ActionReason>}
         </>

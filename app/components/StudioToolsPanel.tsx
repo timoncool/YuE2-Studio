@@ -324,7 +324,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     chosenIsStem && page.isStem,
     derivedBy(chosen, 'restore') && page.restored,
   ].filter(Boolean).join(' · ');
-  const serverMissing = Boolean(status && status.engine !== 'roformer' && status.model.installed && !status.ready);
+  const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
+    (status.model.installed || (settings.runtime === 'cuda' && status.card === null)));
   const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem') : settings.stems.length === 0 ? page.whichStems : null;
   const stemLabel = (stem: string) => t(`stem_${stem}` as never) || stem;
   const openSettings = (detail: string) => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail }));

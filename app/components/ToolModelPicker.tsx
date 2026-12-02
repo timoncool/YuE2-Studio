@@ -2,6 +2,7 @@ import React from 'react';
 import { Check } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { toolsPageStrings } from '../i18n/toolsPage';
+import { nativeMusicSourceStrings } from '../i18n/musicSource';
 import { formatSize } from '../services/fileSize';
 import { FieldLabel } from './kit/FieldLabel';
 import { radioKeyDown } from './kit/radioKeys';
@@ -48,8 +49,11 @@ export function ToolModelPicker<T extends string>({ tool, models, value, onChang
           {models.map((model, index) => {
             const on = model.id === value;
             const size = model.bytes && model.bytes > 0 ? formatSize(model.bytes, language) : undefined;
+            // Restore supplies the model file size, not the remaining download including its runtime.
+            const missing = size && tool === 'restore' ? `${nativeMusicSourceStrings[language].weightFiles} · ${size}`
+              : size ? page.needsDownload(size) : page.needsDownloadShort;
             const state = model.installed === true ? page.modelInstalled
-              : model.installed === false ? (size ? page.needsDownload(size) : page.needsDownloadShort)
+              : model.installed === false ? missing
                 : size;
             return (
               <button key={model.id} type="button" role="radio" aria-checked={on} aria-disabled={disabled || undefined}

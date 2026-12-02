@@ -19,6 +19,7 @@ import { ToolModelPicker } from '../ToolModelPicker';
 import { errorNoteStrings } from '../../i18n/errorNote';
 import { toolsPageStrings } from '../../i18n/toolsPage';
 import { toolResultStrings } from '../../i18n/toolResult';
+import { musicSourceStrings } from '../../i18n/musicSource';
 import { formatSize } from '../../services/fileSize';
 
 /**
@@ -60,7 +61,7 @@ interface MidiStatus {
   tool_installed: boolean;
   sizes: MidiSize[];
   default_size: MidiSize['id'];
-  download: { asset_id?: string; downloaded_bytes: number; total_bytes: number; done: boolean; error: string | null; manual_archive?: RuntimeArchive | null } | null;
+  download: { model_id?: MidiSize['id']; downloaded_bytes: number; total_bytes: number; done: boolean; error: string | null; manual_archive?: RuntimeArchive | null } | null;
   run: MidiRun | null;
   license: string;
 }
@@ -225,10 +226,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   };
 
   const download = status?.download && !status.download.done ? status.download : null;
-  // A shared runtime transfer or aggregate set doesn't identify the model it was requested for.
-  const downloadingSize = status?.sizes.find(({ id }) => id === 'vocal'
-    ? download?.asset_id === 'rosvot'
-    : download?.asset_id === `muscriptor-${id}-model` || download?.asset_id === `muscriptor-${id}-config`)?.id;
+  const downloadingSize = status?.sizes.find(entry => entry.id === download?.model_id)?.id;
   const percent = run?.stage === 'downloading' && download
     ? Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)
     : run && run.chunks_total > 0
@@ -247,11 +245,13 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const reason = !songId ? page.chooseTrack : null;
   const failure = run?.error || error || (needsInstall ? status?.download?.error : null);
   const installLabel = missingSize ? page.download(modelName, missingSize) : t('download');
-  const progressLabel = download && page.downloading(
-    downloadingSize === 'vocal' ? 'ROSVOT' : downloadingSize ? `MuScriptor (${tt(`midiSize_${downloadingSize}`).toLowerCase()})` : t('midiTitle'),
-    bytesText(download.downloaded_bytes),
-    bytesText(download.total_bytes),
-  );
+  const progressLabel = download && (downloadingSize
+    ? page.downloading(
+      downloadingSize === 'vocal' ? 'ROSVOT' : `MuScriptor (${tt(`midiSize_${downloadingSize}`).toLowerCase()})`,
+      bytesText(download.downloaded_bytes),
+      bytesText(download.total_bytes),
+    )
+    : musicSourceStrings[language].transferStages.downloading);
 
   const action = needsInstall && !running ? (download && progressLabel ? (
     <div className="flex items-end gap-2">
@@ -284,7 +284,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
       <ToolCard icon={<Piano size={17} />} title={t('midiTitle')}
         state={status && (!runtimeAvailable ? <ToolState tone="blocked">{page.unavailable}</ToolState>
           : chosenSize && (chosenInstalled ? <ToolState tone="ready">{page.ready}</ToolState>
-            : progressLabel && downloadingSize === chosen ? <ToolState tone="busy">{progressLabel}</ToolState>
+            : progressLabel && (!downloadingSize || downloadingSize === chosen) ? <ToolState tone="busy">{progressLabel}</ToolState>
               : <ToolState tone="missing">{missingSize ? page.needsDownload(missingSize) : page.needsDownloadShort}</ToolState>))}
         description={sung ? tt('midiHint_vocal') : t('midiHint')}
         action={action}

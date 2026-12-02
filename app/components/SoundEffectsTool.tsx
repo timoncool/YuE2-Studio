@@ -2,7 +2,7 @@ import React, { useEffect, useRef, useState } from 'react';
 import { ErrorNote } from './kit/ErrorNote';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
-import { SELF_READ } from '../services/studioQueries';
+import { SELF_READ, useCatalogue } from '../services/studioQueries';
 import { apiUrl } from '../services/apiBase';
 import { nativeMusicSourceStrings, musicSourceStrings } from '../i18n/musicSource';
 import { AudioCppModelInstall } from './HeartMuLaControls';
@@ -13,6 +13,8 @@ import { ToolModelPicker } from './ToolModelPicker';
 import { FieldHint, FieldLabel } from './kit/FieldLabel';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { formatSize } from '../services/fileSize';
+
+const catalogueUrl = '/v1/tools/sound-effects/model';
 
 const strings = {
   en: { heading: 'Sound effects', description: 'Sound description (English or Chinese)', create: 'Generate sound effect', checking: 'Checking MOSS-SoundEffect…', unavailable: 'MOSS-SoundEffect is unavailable.', saved: 'Sound effects are saved in the library.' },
@@ -30,6 +32,7 @@ type Status = {
   missing: string[];
   missing_bytes: number;
   installable?: boolean;
+  installing?: boolean;
   license_url: string;
   duration_seconds: { min: number; max: number; default: number };
 };
@@ -48,12 +51,15 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const [status, setStatus] = useState<Status>();
   const [error, setError] = useState(false);
   const [revision, refresh] = useState(0);
+  const catalogue = useCatalogue(catalogueUrl, { enabled: false });
+  const liveModel = catalogue.data?.models.find(row => row.id === status?.id);
+  const installing = liveModel?.installing ?? status?.installing;
 
   useEffect(() => {
     const abort = new AbortController();
     setStatus(undefined);
     setError(false);
-    void fetch(apiUrl('/v1/tools/sound-effects/model'), { headers: SELF_READ, signal: abort.signal })
+    void fetch(apiUrl(catalogueUrl), { headers: SELF_READ, signal: abort.signal })
       .then(response => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         return response.json() as Promise<Status>;
@@ -72,10 +78,10 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const reason = !description.trim() ? page.describeSound : limit && !inRange ? `${page.duration}: ${page.range(new Intl.NumberFormat(language).format(limit.min), new Intl.NumberFormat(language).format(limit.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
-  const installed = status?.ready ? true : download ? false : undefined;
+  const installed = installing ? undefined : status?.ready ? true : download ? false : undefined;
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
-    state={status && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
+    state={status && !installing && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
@@ -83,8 +89,8 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
         <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => { setError(false); refresh(value => value + 1); } }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
-      : download ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
-          target={{ catalogue: '/v1/tools/sound-effects/model', installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
+      : download || installing ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
+          target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
           language={language} onInstalled={() => refresh(value => value + 1)} />
       : !status.ready ? <p role="status" className="text-xs">{model.unavailable}</p>
       : <>

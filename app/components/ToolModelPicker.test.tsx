@@ -2,6 +2,9 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { queryClient } from '../services/studioQueries';
+import { ControlFoleyTool } from './ControlFoleyTool';
+import { SoundEffectsTool } from './SoundEffectsTool';
 import { MidiTool } from './midi/MidiTool';
 import { StudioToolsPanel } from './StudioToolsPanel';
 import { ToolModelPicker } from './ToolModelPicker';
@@ -42,10 +45,20 @@ beforeEach(() => {
 afterEach(() => {
   act(() => root.unmount());
   host.remove();
+  queryClient.clear();
   vi.unstubAllGlobals();
 });
 
 describe('ToolModelPicker', () => {
+  it('labels the restore model file size as weights rather than the total download', () => {
+    const [restore] = renderPicker({
+      tool: 'restore',
+      models: [{ id: 'apollo', name: 'Apollo', installed: false, bytes: 63 * 1024 * 1024 }],
+      value: 'apollo',
+    });
+    expect(restore.lastElementChild?.textContent).toBe('Weight files · 63 MB');
+  });
+
   it('shows the download state and size only when supplied', () => {
     const bytes = 63 * 1024 * 1024;
     const [installed, sized, unsized, unknown, sizeOnly] = renderPicker({ models: [
@@ -169,14 +182,15 @@ describe('Model download status from the tool APIs', () => {
     expect(host.textContent).toContain('Download MuScriptor (midisize_small) — 363 MB');
   });
 
-  it('only hides MIDI download details for the model identified by active progress', async () => {
+  it.each(['set', 'audio.cpp'])('only hides MIDI download details for the model identified during the %s phase', async assetId => {
     const [small, medium, vocal] = await renderMidi({
       ...midiStatus,
-      download: { asset_id: 'muscriptor-small-model', downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
+      download: { model_id: 'small', asset_id: assetId, downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
     });
     expect(small.lastElementChild?.textContent).toBe('midiHint_all');
     expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
     expect(vocal.lastElementChild?.textContent).toBe('Downloaded');
+    expect(host.querySelector('header')?.textContent).toContain('Downloading MuScriptor (midisize_small)');
 
     act(() => medium.click());
     expect(medium.getAttribute('aria-checked')).toBe('true');
@@ -185,16 +199,18 @@ describe('Model download status from the tool APIs', () => {
     expect(host.textContent).not.toContain('Downloading MuScriptor (midisize_medium)');
   });
 
-  it('keeps MIDI download details visible when progress does not identify the model', async () => {
+  it('shows neutral MIDI progress without guessing which model is downloading', async () => {
     const [small, medium] = await renderMidi({
       ...midiStatus,
-      download: { asset_id: 'set', downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
+      download: { asset_id: 'muscriptor-small-model', downloaded_bytes: mib, total_bytes: 63 * mib, done: false },
     });
     expect(small.lastElementChild?.textContent).toBe('Needs a download · 63 MB');
     expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
+    expect(host.querySelector('header')?.textContent).toContain('Downloading…');
+    expect(host.textContent).not.toContain('Downloading MuScriptor');
   });
 
-  it('does not advertise a download for the inactive separator based on readiness alone', async () => {
+  it.each([true, false])('does not advertise a separator download on an incompatible GPU (weights installed: %s)', async weightsInstalled => {
     let engine = 'roformer';
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/v1/separation/settings' && init?.method === 'PUT') {
@@ -204,11 +220,11 @@ describe('Model download status from the tool APIs', () => {
       if (url === '/v1/separation/status') return Response.json({
         engine,
         engines: { roformer: { ready: true }, htdemucs: { ready: false } },
-        model: { installed: true, label: engine, bytes: 63 * mib },
+        model: { installed: engine === 'roformer' || weightsInstalled, label: engine, bytes: 63 * mib },
         settings: { engine, runtime: 'cuda', stems: [] },
         ready: engine === 'roformer',
         card: null,
-        missing_bytes: 0,
+        missing_bytes: engine === 'htdemucs' && !weightsInstalled ? 63 * mib : 0,
       });
       if (url === '/v1/library/songs') return Response.json([]);
       if (url === '/v1/tools/devices') return Response.json({ tools: {} });
@@ -226,7 +242,47 @@ describe('Model download status from the tool APIs', () => {
     await act(async () => htdemucs.click());
     expect(htdemucs.getAttribute('aria-checked')).toBe('true');
     expect(host.textContent).toContain('Unavailable on this computer');
+    expect(host.textContent).not.toContain('Needs a download');
     expect(htdemucs.lastElementChild?.textContent).toContain('HT-Demucs');
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
+  });
+
+  it.each([
+    { id: 'moss_soundeffect', url: '/v1/tools/sound-effects/model', Tool: SoundEffectsTool },
+    { id: 'controlfoley', url: '/v1/tools/controlfoley/model', Tool: ControlFoleyTool },
+  ])('clears the $id download label when the installer reports an active transfer', async ({ id, url, Tool }) => {
+    const model = {
+      id,
+      name: 'Audio model',
+      ready: false,
+      missing: ['weights'],
+      missing_bytes: 63 * mib,
+      installable: true,
+      installing: false,
+      duration_seconds: { min: 1, max: 30, default: 10 },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === url) return Response.json(model);
+      if (path === '/v1/tools/devices') return Response.json({ tools: {} });
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    await act(async () => root.render(<Tool control="" busy={false} onGenerate={vi.fn()} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(modelCards()[0].lastElementChild?.textContent).toBe('Needs a download · 63 MB');
+
+    const queryKey = ['catalogue', url];
+    const active = { ...model, installing: true, download: { downloaded_bytes: mib, total_bytes: 63 * mib, done: false } };
+    await act(async () => {
+      queryClient.setQueryData(queryKey, { models: [active] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(modelCards()[0].textContent).toBe('Audio model');
+    expect(host.querySelector('header')?.textContent).not.toContain('Needs a download');
+
+    await act(async () => {
+      queryClient.setQueryData(queryKey, { models: [model] });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(modelCards()[0].lastElementChild?.textContent).toBe('Needs a download · 63 MB');
   });
 });
