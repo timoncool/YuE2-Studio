@@ -139,6 +139,25 @@ describe('score draft session', () => {
     expect(cell.record).toMatchObject({ abc: 'A from one' });
   });
 
+  it('does not overwrite a newer draft when Create becomes visible again', async () => {
+    const { cell, store } = memoryStore();
+    const returning = new ScoreDraftSession(store, 'A');
+    const other = new ScoreDraftSession(store, 'A');
+    await returning.load();
+    await returning.commit(await returning.base(), { abc: 'A from returning tab', midi: bytes(1) });
+    await other.load();
+    const newer = await other.commit(await other.base(), { abc: 'A from other tab', midi: bytes(2) });
+
+    await returning.load();
+    expect(cell.record).toBe(newer);
+
+    returning.replaceAbc('A from returning tab, edited again');
+    await returning.settled();
+    expect(returning.getView()).toMatchObject({ status: 'conflict', error: expect.any(DraftConflict) });
+    expect(cell.record).toBe(newer);
+    expect(first(cell.record!.midi)).toEqual([2]);
+  });
+
   it('reloads the record after a conflict and follows it', async () => {
     const { cell, store } = memoryStore({ draftId: 'd1', revision: 'r1', abc: 'A', midi: null });
     const one = new ScoreDraftSession(store, 'A');
@@ -206,6 +225,50 @@ describe('score draft session', () => {
 });
 
 describe('IndexedDB draft store', () => {
+  it('creates draft IDs and revisions without randomUUID on a plain-HTTP LAN origin', async () => {
+    vi.stubGlobal('crypto', { getRandomValues: crypto.getRandomValues.bind(crypto) });
+    let record: ScoreDraft | undefined;
+    const db = {
+      close: vi.fn(),
+      transaction() {
+        const transaction = {
+          oncomplete: vi.fn(),
+          objectStore: () => ({
+            get() {
+              const request = { result: record, onsuccess: vi.fn() };
+              queueMicrotask(() => request.onsuccess());
+              return request;
+            },
+            put(next: ScoreDraft) {
+              record = next;
+              queueMicrotask(() => transaction.oncomplete());
+            },
+          }),
+        };
+        return transaction;
+      },
+    };
+    vi.stubGlobal('indexedDB', {
+      open() {
+        const request = { result: db, onsuccess: vi.fn() };
+        queueMicrotask(() => request.onsuccess());
+        return request;
+      },
+    });
+
+    const uuid = /^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$/;
+    const session = new ScoreDraftSession(idbDraftStore, 'A');
+    expect(await session.load()).toMatchObject({ status: 'ready', draftId: expect.stringMatching(uuid) });
+    const written = await session.commit(await session.base(), { abc: 'A with MIDI', midi: bytes(1) });
+    expect(written.revision).toMatch(uuid);
+
+    session.replaceAbc('B');
+    await session.settled();
+    expect(record).toMatchObject({ abc: 'B', midi: null, draftId: expect.stringMatching(uuid), revision: expect.stringMatching(uuid) });
+    expect(record!.draftId).not.toBe(written.draftId);
+    expect(record!.revision).not.toBe(written.revision);
+  });
+
   it('names a window without IndexedDB instead of pretending there is a draft', async () => {
     vi.stubGlobal('indexedDB', undefined);
     await expect(idbDraftStore.read()).rejects.toBeInstanceOf(DraftStoreError);

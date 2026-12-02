@@ -40,6 +40,15 @@ const DATABASE = 'yue2-score-draft';
 const STORE = 'drafts';
 const CELL = 'create';
 
+function newDraftToken(): string {
+  // Unlike randomUUID, getRandomValues is available on plain-HTTP LAN origins.
+  const bytes = crypto.getRandomValues(new Uint8Array(16));
+  bytes[6] = (bytes[6] & 0x0f) | 0x40;
+  bytes[8] = (bytes[8] & 0x3f) | 0x80;
+  const hex = Array.from(bytes, byte => byte.toString(16).padStart(2, '0')).join('');
+  return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+}
+
 function failure(action: string, error: unknown): DraftStoreError {
   const reason = error instanceof DOMException ? `${error.name}: ${error.message}` : error instanceof Error ? error.message : String(error);
   return new DraftStoreError(`${action}: ${reason}`);
@@ -88,7 +97,7 @@ export const idbDraftStore: DraftStore = {
     const db = await openDatabase();
     try {
       return await new Promise<ScoreDraft>((resolve, reject) => {
-        const written: ScoreDraft = { ...next, revision: crypto.randomUUID() };
+        const written: ScoreDraft = { ...next, revision: newDraftToken() };
         let conflict = false;
         const transaction = db.transaction(STORE, 'readwrite');
         const cell = transaction.objectStore(STORE);
@@ -143,7 +152,7 @@ export type EditorBase = { generation: number; draftId: string; revision: string
  */
 export class ScoreDraftSession {
   private status: SessionStatus = 'loading';
-  private draftId: string = crypto.randomUUID();
+  private draftId: string = newDraftToken();
   private abc: string;
   private midi: ArrayBuffer | null = null;
   private revision: string | null = null;
@@ -186,6 +195,7 @@ export class ScoreDraftSession {
   /** Reads the record, or seeds it once from the ABC the form already had. Resolves with the record the session now follows. */
   load(follow = false): Promise<SessionView> {
     return this.exclusive(async () => {
+      if (this.loaded && !follow) return this.snapshot;
       try {
         let record = await this.store.read();
         const untouched = follow || this.generation === 0;
@@ -220,7 +230,6 @@ export class ScoreDraftSession {
   /** Reads the record again, dropping what this tab held that the record does not. */
   reload(): Promise<SessionView> {
     this.pending = null;
-    this.loaded = false;
     this.generation++;
     this.status = 'loading';
     this.publish();
@@ -242,7 +251,7 @@ export class ScoreDraftSession {
   /** The ABC changed under the same draft: the complete MIDI belongs to the old ABC, so it goes. */
   replaceAbc(abc: string): void {
     if (abc === this.abc) return;
-    this.mutate({ draftId: this.midi ? crypto.randomUUID() : this.draftId, abc, midi: null });
+    this.mutate({ draftId: this.midi ? newDraftToken() : this.draftId, abc, midi: null });
   }
 
   /** Waits until every local change that can be written has been. */
