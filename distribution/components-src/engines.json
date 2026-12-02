@@ -3,6 +3,23 @@
   {
    "engine": "acestep-cpp",
    "platform": "windows-x86_64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-windows-universal-x64.zip",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-windows-universal-x64.zip",
+   "bytes": 484633220,
+   "sha256": "031fb0c5c3632cc33d91c5bee3c0b97c5f936cd4d1d33f0060cf741baecffa7a",
+   "executable": "ace-server.exe",
+   "required": {
+    "ace-server.exe": "4eba143c53898cc530be788f2edef7eef15847f640954432b73b7337bee13cf8",
+    "cuda12/ggml-cuda.dll": "4c40050b47edb21ef420e4c3918e3b4366444c335cab516b69264aa3f2aaa415",
+    "cuda13/ggml-cuda.dll": "c7cf591fbc60d557fd866c8d80f60188f739775a8050172f2b2c27122532d49d",
+    "ggml-vulkan.dll": "90edd11fae0205d7c613411e613b1fa6f862e81606963316f718b62db4e8f3a1"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "windows-x86_64",
    "revision": "d058cd86564abbad2d1d49a1d79e3eae87688d2a",
    "directory": "acestep-cpp-d058cd86564a",
    "archive": "ace-runtime-d058cd8-windows-universal-x64.zip",
@@ -32,6 +49,22 @@
     "ace-server.exe": "a76e1d60dadb3ffdcf128e7266f81e2924316ae80731a194871acdfef4704858",
     "cuda12/ggml-cuda.dll": "4c40050b47edb21ef420e4c3918e3b4366444c335cab516b69264aa3f2aaa415",
     "cuda13/ggml-cuda.dll": "c7cf591fbc60d557fd866c8d80f60188f739775a8050172f2b2c27122532d49d"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "linux-x86_64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-linux-x64.tar.gz",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-linux-x64.tar.gz",
+   "bytes": 491251700,
+   "sha256": "45e87c7f991f0fdb8babaaab15a9dff19eeaef59014c11257b9186628c198cb8",
+   "executable": "ace-server",
+   "required": {
+    "ace-server": "b46c3123554e9c1631c6c14d56936cf8539125fbc0e2e482bdf4651080c74523",
+    "cuda12/libggml-cuda.so": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
+    "cuda13/libggml-cuda.so": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c"
    }
   },
   {
