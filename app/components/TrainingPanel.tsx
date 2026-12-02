@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
+import { CatalogSearch } from './kit/Catalog';
 import { Disclosure } from './kit/Disclosure';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { ErrorNote } from './kit/ErrorNote';
@@ -506,11 +507,19 @@ const SongsStep: React.FC<{
   const { t, tt, songs } = useStrings();
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(0);
-  const [showAll, setShowAll] = useState(false);
-  const pages = Math.max(1, Math.ceil(dataset.items.length / DATASET_PAGE_SIZE));
+  const [query, setQuery] = useState('');
+  const searchContainer = useRef<HTMLDivElement>(null);
+  const { language } = useI18n();
+  const words = trainingPanelStrings[language];
+  const searchTerm = query.trim().toLocaleLowerCase(language);
+  const rows = dataset.items.map(item => ({ item, status: songState(item, job, dataset.id, tt) }));
+  const matchingRows = searchTerm ? rows.filter(({ item }) =>
+    [item.title, item.lyrics, item.style].some(text => text.toLocaleLowerCase(language).includes(searchTerm))
+  ) : rows;
+  const pages = Math.max(1, Math.ceil(matchingRows.length / DATASET_PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
-  const offset = showAll ? 0 : currentPage * DATASET_PAGE_SIZE;
-  const last = showAll ? dataset.items.length : Math.min(offset + DATASET_PAGE_SIZE, dataset.items.length);
+  const offset = currentPage * DATASET_PAGE_SIZE;
+  const last = Math.min(offset + DATASET_PAGE_SIZE, matchingRows.length);
   useEffect(() => {
     if (page !== currentPage) setPage(currentPage);
   }, [page, currentPage]);
@@ -518,16 +527,28 @@ const SongsStep: React.FC<{
     setOpen(null);
     setPage(next);
   };
+  const changeQuery = (value: string) => {
+    setQuery(value);
+    changePage(0);
+  };
+  useEffect(() => {
+    const focusSearch = (event: KeyboardEvent) => {
+      if (event.defaultPrevented || !(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey || event.key.toLowerCase() !== 'f') return;
+      const input = searchContainer.current?.querySelector<HTMLInputElement>('input[type="search"]');
+      if (!input) return;
+      event.preventDefault();
+      input.focus();
+    };
+    window.addEventListener('keydown', focusSearch);
+    return () => window.removeEventListener('keydown', focusSearch);
+  }, []);
   const [picking, setPicking] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
-  const { language } = useI18n();
-  const words = trainingPanelStrings[language];
   const [describing, setDescribing] = useState<string[]>([]);
   const mine = job && job.dataset === dataset.id ? job : null;
   const jobBusy = Boolean(job && !job.finished) || Boolean(state.active);
   const listenReady = Boolean(state.listen?.ready);
-  const states = dataset.items.map(item => songState(item, job, dataset.id, tt));
-  const ready = states.filter(entry => entry.kind === 'ready').length;
+  const ready = rows.filter(({ status }) => status.kind === 'ready').length;
   const total = dataset.items.reduce((sum, item) => sum + item.seconds, 0);
   const exclude = dataset.items.map(item => item.source.replace(/^song:/, ''));
   const working = Boolean(mine && !mine.finished);
@@ -546,7 +567,7 @@ const SongsStep: React.FC<{
     }
   };
 
-  if (dataset.items.length === 0 && !adding) {
+  if (dataset.items.length === 0 && !adding && !query) {
     return (
       <div className="space-y-3">
         <TrainingDropZone onPicked={onAdd}>
@@ -641,21 +662,32 @@ const SongsStep: React.FC<{
           </div>
         )}
 
+        <div ref={searchContainer} className="mt-3 flex items-center gap-2 [&_input::-webkit-search-cancel-button]:hidden">
+          <CatalogSearch value={query} onChange={changeQuery} label={words.searchRecordings} />
+          {query && (
+            <button type="button" className={OUTLINE} aria-label={words.clearSearch} title={words.clearSearch} onClick={() => {
+              searchContainer.current?.querySelector<HTMLInputElement>('input[type="search"]')?.focus();
+              changeQuery('');
+            }}><X size={14} /></button>
+          )}
+        </div>
+        {searchTerm && matchingRows.length === 0 && (
+          <p role="status" className="mt-3 text-sm text-zinc-500">{words.noSearchResults}</p>
+        )}
         <div className="mt-3 divide-y divide-zinc-200 dark:divide-white/10">
-          {dataset.items.slice(offset, last).map((item, visibleIndex) => {
-            const index = offset + visibleIndex;
+          {matchingRows.slice(offset, last).map(({ item, status }) => {
             const expanded = open === item.id;
             return (
               <div key={item.id}>
                 <div className="flex items-center gap-3 py-2">
                   <button type="button" onClick={() => setOpen(expanded ? null : item.id)} className="flex min-w-0 flex-1 items-center gap-3 text-left" aria-expanded={expanded}>
                     <ChevronDown size={14} className={`shrink-0 text-zinc-400 transition-transform ${expanded ? 'rotate-180' : ''}`} />
-                    <StateIcon state={states[index]} />
+                    <StateIcon state={status} />
                     <span className="min-w-0 flex-1">
                       <span className="block truncate text-sm text-zinc-900 dark:text-zinc-100">{item.title}</span>
                       {!expanded && (
-                        <span className={`block truncate text-[11px] ${states[index].kind === 'ready' ? 'text-zinc-500' : states[index].kind === 'working' ? 'text-pink-600 dark:text-pink-300' : states[index].kind === 'queued' ? 'text-zinc-500' : 'text-amber-600 dark:text-amber-300'}`}>
-                          {states[index].kind === 'ready' ? `${item.instrumental ? `${t('trainingInstrumental')} · ` : ''}${item.style}` : states[index].text}
+                        <span className={`block truncate text-[11px] ${status.kind === 'ready' ? 'text-zinc-500' : status.kind === 'working' ? 'text-pink-600 dark:text-pink-300' : status.kind === 'queued' ? 'text-zinc-500' : 'text-amber-600 dark:text-amber-300'}`}>
+                          {status.kind === 'ready' ? `${item.instrumental ? `${t('trainingInstrumental')} · ` : ''}${item.style}` : status.text}
                         </span>
                       )}
                     </span>
@@ -663,7 +695,7 @@ const SongsStep: React.FC<{
                   <span className="shrink-0 text-[11px] tabular-nums text-zinc-500">{clock(item.seconds)}</span>
                   <button
                     type="button"
-                    disabled={states[index].kind === 'working'}
+                    disabled={status.kind === 'working'}
                     onClick={() => void deleteItem(dataset.id, item.id).then(onChanged).catch(problem => onError(errorText(problem)))}
                     className="shrink-0 p-1 text-zinc-400 hover:text-rose-500 disabled:opacity-40"
                     title={t('trainingDelete')}
@@ -676,7 +708,7 @@ const SongsStep: React.FC<{
                     datasetId={dataset.id}
                     item={item}
                     styleKind={state.item_style}
-                    state={states[index]}
+                    state={status}
                     listenReady={listenReady}
                     jobBusy={jobBusy}
                     describing={describing.includes(item.id)}
@@ -690,26 +722,13 @@ const SongsStep: React.FC<{
             );
           })}
         </div>
-        {pages > 1 && (
-          <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
-            {!showAll && (
-              <nav aria-label={t('trainingDatasets')} className="flex flex-1 items-center justify-between gap-3">
-                <button type="button" className={OUTLINE} aria-label={t('trainingPreviousPage')} disabled={currentPage === 0}
-                  onClick={() => changePage(currentPage - 1)}><ChevronLeft size={15} /></button>
-                <span className="text-xs tabular-nums text-zinc-500" aria-live="polite">{offset + 1}–{last} / {dataset.items.length}</span>
-                <button type="button" className={OUTLINE} aria-label={t('trainingNextPage')} disabled={currentPage + 1 >= pages}
-                  onClick={() => changePage(currentPage + 1)}><ChevronRight size={15} /></button>
-              </nav>
-            )}
-            <button type="button" className={OUTLINE} onClick={() => {
-              setOpen(null);
-              setShowAll(!showAll);
-            }}>
-              {showAll ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
-              {showAll ? words.trainingShowByPages : words.trainingShowAllSongs}
-            </button>
-          </div>
-        )}
+        {pages > 1 && <nav aria-label={t('trainingDatasets')} className="mt-3 flex items-center justify-between gap-3">
+          <button type="button" className={OUTLINE} aria-label={t('trainingPreviousPage')} disabled={currentPage === 0}
+            onClick={() => changePage(currentPage - 1)}><ChevronLeft size={15} /></button>
+          <span className="text-xs tabular-nums text-zinc-500" aria-live="polite">{offset + 1}–{last} / {matchingRows.length}</span>
+          <button type="button" className={OUTLINE} aria-label={t('trainingNextPage')} disabled={currentPage + 1 >= pages}
+            onClick={() => changePage(currentPage + 1)}><ChevronRight size={15} /></button>
+        </nav>}
         <div className="mt-3">
           <DropZone onPicked={onAdd} disabled={Boolean(adding)} title={t('trainingDropMore')} />
         </div>

@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { expect, it, vi } from 'vitest';
 import { TrainingPanel } from './TrainingPanel';
 
 vi.mock('../context/I18nContext', () => ({
@@ -164,103 +164,59 @@ it('displays Burn training progress and offers to retry the installation of a vo
   }
 });
 
-it('shows a second page of a long dataset without changing which songs it contains', async () => {
-  const items = Array.from({ length: 26 }, (_, index) => ({
+it('searches across dataset pages and returns to page one when the query changes', async () => {
+  const items = Array.from({ length: 60 }, (_, index) => ({
     id: `item-${index + 1}`, title: `Recording ${index + 1}`, source: `item-${index + 1}.wav`,
-    seconds: 12, lyrics_state: 'done', style_state: 'done', style: 'Ready',
+    seconds: 12, lyrics: index === 53 ? 'Midnight chorus' : '', lyrics_state: 'done',
+    style: index === 58 ? 'Bossa nova' : 'Ready', style_state: 'done',
   }));
   const state = { runs: [], datasets: [{ id: 'set', name: 'Paged dataset', items }],
     recipe_defaults: {}, recipe_fields: [], pack: [], listen: { ready: true } };
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async () => Response.json(state));
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   try {
     await act(async () => root.render(<TrainingPanel />));
+    const shortcut = () => new KeyboardEvent('keydown', { key: 'f', ctrlKey: true, cancelable: true });
+    expect(window.dispatchEvent(shortcut())).toBe(true);
     const open = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Paged dataset'))!;
     await act(async () => open.click());
-    expect(host.textContent).toContain('1–25 / 26');
+    expect(host.textContent).toContain('1–25 / 60');
     expect(host.textContent).not.toContain('Recording 26');
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="trainingNextPage"]')!.click());
-    expect(host.textContent).toContain('26–26 / 26');
-    expect(host.textContent).toContain('Recording 26');
+    const next = () => act(async () => host.querySelector<HTMLButtonElement>('[aria-label="trainingNextPage"]')!.click());
+    const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
+    const typeQuery = (value: string) => act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(search, value);
+      search.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    expect(window.dispatchEvent(shortcut())).toBe(false);
+    expect(document.activeElement).toBe(search);
+    await next();
+    await typeQuery('Recording');
+    expect(host.textContent).toContain('1–25 / 60');
+    await typeQuery(' RECORDING 47 ');
+    expect(host.textContent).toContain('Recording 47');
     expect(host.textContent).not.toContain('Recording 25');
-    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="trainingPreviousPage"]')!.click());
+    await typeQuery('MIDNIGHT');
+    expect(host.textContent).toContain('Recording 54');
+    await typeQuery('bossa');
+    expect(host.textContent).toContain('Recording 59');
+    await typeQuery('no such recording');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('No results found');
+    await act(async () => host.querySelector<HTMLButtonElement>('[aria-label="Clear search"]')!.click());
+    expect(search.value).toBe('');
+    expect(host.textContent).toContain('1–25 / 60');
     expect(host.textContent).toContain('Recording 25');
+    await next();
+    await next();
+    expect(host.textContent).toContain('51–60 / 60');
   } finally {
     await act(async () => root.unmount());
     host.remove();
     vi.unstubAllGlobals();
   }
-});
-
-describe('dataset list display mode', () => {
-  const host = document.createElement('div');
-  let root: ReturnType<typeof createRoot>;
-  const showAllLabel = 'Show all recordings on one page';
-  const showByPagesLabel = 'Browse by page';
-  const button = (label: string) => [...host.querySelectorAll('button')]
-    .find(button => button.textContent?.trim() === label);
-  const navigation = () => host.querySelector('nav[aria-label="trainingDatasets"]');
-  const recordings = () => [...host.querySelectorAll('button[aria-expanded] span.block.truncate.text-sm')]
-    .map(title => title.textContent);
-  const titles = (count: number) => Array.from({ length: count }, (_, index) => `Recording ${index + 1}`);
-  const openDataset = async (count: number) => {
-    const items = titles(count).map((title, index) => ({
-      id: `item-${index + 1}`, title, source: `item-${index + 1}.wav`,
-      seconds: 12, lyrics_state: 'done', style_state: 'done', style: 'Ready',
-    }));
-    const state = { runs: [], datasets: [{ id: 'set', name: 'Paged dataset', items }],
-      recipe_defaults: {}, recipe_fields: [], pack: [], listen: { ready: true } };
-    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-    vi.stubGlobal('fetch', async () => Response.json(state));
-    root = createRoot(host);
-    await act(async () => root.render(<TrainingPanel />));
-    const open = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Paged dataset'))!;
-    await act(async () => open.click());
-  };
-
-  afterEach(async () => {
-    await act(async () => root.unmount());
-    vi.unstubAllGlobals();
-  });
-
-  it('starts with the first page and offers to show all recordings', async () => {
-    await openDataset(26);
-    expect(recordings()).toEqual(titles(25));
-    expect(navigation()?.textContent).toBe('1–25 / 26');
-    expect(button(showAllLabel)).toBeDefined();
-  });
-
-  it('puts every recording in the DOM and closes the expanded row in all-recordings mode', async () => {
-    await openDataset(26);
-    const firstRecording = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
-      .find(button => button.textContent?.includes('Recording 1Ready'))!;
-    await act(async () => firstRecording.click());
-    expect(firstRecording.getAttribute('aria-expanded')).toBe('true');
-    await act(async () => button(showAllLabel)!.click());
-    expect(recordings()).toEqual(titles(26));
-    expect(firstRecording.getAttribute('aria-expanded')).toBe('false');
-    expect(navigation()).toBeNull();
-    expect(host.textContent).not.toContain('/ 26');
-    expect(button(showByPagesLabel)).toBeDefined();
-  });
-
-  it('restores pagination when leaving all-recordings mode', async () => {
-    await openDataset(26);
-    await act(async () => button(showAllLabel)!.click());
-    await act(async () => button(showByPagesLabel)!.click());
-    expect(navigation()?.textContent).toBe('1–25 / 26');
-    expect(recordings()).toEqual(titles(25));
-  });
-
-  it('does not offer a display mode switch when all recordings fit on one page', async () => {
-    await openDataset(25);
-    expect(recordings()).toEqual(titles(25));
-    expect(navigation()).toBeNull();
-    expect(button(showAllLabel)).toBeUndefined();
-    expect(button(showByPagesLabel)).toBeUndefined();
-  });
 });
 
 it.each([undefined, 'ruach-rs-tw-2.0x0.75'])('starts the trainer with training base %s', async base => {
