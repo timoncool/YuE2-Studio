@@ -578,6 +578,7 @@ function AppContent() {
     try { localStorage.setItem('studio.legacyLibraryOfferSeen', '1'); } catch { /* Private window. */ }
   };
   const [currentView, setCurrentView] = useState<View>('create');
+  const [searchQuery, setSearchQuery] = useState('');
   useEffect(() => {
     if (!recogniseReturn) return;
     if (currentView === 'tools' && !recogniseReturn.used) {
@@ -1959,6 +1960,8 @@ function AppContent() {
       case 'search':
         return (
           <SearchPage
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
             songs={librarySongs}
             playlists={playlists}
             onPlaySong={playSong}
