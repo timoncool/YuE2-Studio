@@ -22,7 +22,7 @@ import { CatalogSegments } from './kit/Catalog';
 import Combobox from './kit/Combobox';
 import { Disclosure } from './kit/Disclosure';
 import type { NoteAction } from './kit/ErrorNote';
-import { FieldHint, FieldLabel } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
 import { RefTrim } from './kit/RefTrim';
 import { Select } from './kit/Select';
 import { SliderField } from './kit/SliderField';
@@ -321,23 +321,29 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
 
   return (
     <div className={`${CARD} space-y-4`}>
+      <div className="grid gap-5 md:grid-cols-2">
       <SoundSource place="voice-replace-song" label={text.song} hint={text.songHint} sources={['library', 'file']} value={pick} onChange={next => {
         setPick(next); setJob(null); setPreview(null); setFailure(null);
       }} disabled={busy} />
 
-      <div className="grid gap-2">
+      <div className="grid content-start text-xs">
         <FieldLabel>{text.voiceKind}</FieldLabel>
-        <CatalogSegments<'voice' | 'sample'> value={kind} onChange={setKind} label={text.voiceKind}
-          options={[{ value: 'voice', label: text.kindReady }, { value: 'sample', label: text.kindSample }]} />
+        <FieldHint>{text.voiceHint}</FieldHint>
+        <div className="mb-2">
+          <CatalogSegments<'voice' | 'sample'> fill value={kind} onChange={setKind} label={text.voiceKind}
+            options={[{ value: 'voice', label: text.kindReady }, { value: 'sample', label: text.kindSample }]} />
+        </div>
         {kind === 'voice' ? (
-          <div className="grid content-start text-xs">
-            <Combobox label={text.voice} value={voice?.id ?? ''} placeholder={voices && voices.length === 0 ? text.noVoices : text.chooseVoice}
-              onChange={id => chooseLastRvcVoice(id)}
-              options={(voices ?? []).map(item => ({ value: item.id, label: voiceName(item), cover: null }))} />
-            {!offerVoiceDownload && <button type="button" onClick={onOpenPick}
-              className="mt-1.5 justify-self-start text-xs font-semibold text-pink-600 hover:underline dark:text-pink-300">
-              {voices && voices.length === 0 ? text.pickVoice : `＋ ${text.pickMore}`}
-            </button>}
+          <div className="flex min-w-0 items-center gap-2">
+            <div className="min-w-0 flex-1">
+              <Combobox label={text.voice} value={voice?.id ?? ''} placeholder={voices && voices.length === 0 ? text.noVoices : text.chooseVoice}
+                inputClassName={`${FIELD_CONTROL} font-semibold placeholder:font-normal`}
+                onChange={id => chooseLastRvcVoice(id)}
+                options={(voices ?? []).map(item => ({ value: item.id, label: voiceName(item), cover: null }))} />
+            </div>
+            {!offerVoiceDownload && <SecondaryButton onClick={onOpenPick} className="shrink-0">
+              {voices && voices.length === 0 ? text.pickVoice : text.pickMore}
+            </SecondaryButton>}
           </div>
         ) : (
           <div className="grid gap-2">
@@ -358,6 +364,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
             )}
           </div>
         )}
+      </div>
       </div>
 
       <Disclosure title={text.settings}>
@@ -403,9 +410,9 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
 
       {trainingActive && <p role="status" className="text-xs text-zinc-600 dark:text-zinc-300">{text.trainingNow}</p>}
 
-      <div>
-        <div id={replaceHintId} role="status">
-          {blockedReason && <p className="mb-2 text-right text-xs text-zinc-600 dark:text-zinc-300">{apply[blockedReason]}</p>}
+      <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-zinc-200 pt-4 dark:border-white/10">
+        <div id={replaceHintId} role="status" className="min-w-0 flex-1 basis-48">
+          {blockedReason && <p className="text-xs text-zinc-600 dark:text-zinc-300">{apply[blockedReason]}</p>}
         </div>
         <div className="flex flex-wrap items-center justify-end gap-2">
           {kind === 'voice' && voice && pick && (

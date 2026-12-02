@@ -36,6 +36,6 @@ it('names the page and its tabs in all six languages without an explanation line
     expect(Object.keys(words).sort()).toEqual(Object.keys(voiceReplaceStrings.ru).sort());
     expect(voicesPageStrings[language].heading).toBe(voicesPageStrings[language].nav);
   }
-  expect(voiceReplaceStrings.ru.tabReplace).toBe('Заменить вокал');
+  expect(voiceReplaceStrings.ru.tabReplace).toBe('Замена');
   expect(voicesPageStrings.ru.heading).toBe('Замена вокала');
 });

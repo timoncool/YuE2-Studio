@@ -1,8 +1,8 @@
 import type { Language } from './translations';
 
 const ru = {
-  tabReplace: 'Заменить вокал', tabPick: 'Подобрать голос', tabTrain: 'Обучить свой голос',
-  song: 'Песня', songHint: 'Любая песня с вокалом.',
+  tabReplace: 'Замена', tabPick: 'Голоса', tabTrain: 'Свой голос',
+  song: 'Песня', songHint: 'Любая песня с вокалом.', voiceHint: 'Готовый голос из каталога или образец 10–25 секунд.',
   voiceKind: 'Голос', kindReady: 'Готовый голос', kindSample: 'По образцу',
   voice: 'Голос', chooseVoice: 'Выберите голос', pickMore: 'Подобрать ещё', noVoices: 'Голосов пока нет.', pickVoice: 'Подобрать голос',
   sample: 'Образец', sampleHint: '10–25 секунд одного голоса без музыки — речь или пение.', samplePiece: 'Возьмём {from}–{to}', samplePieceChange: 'Изменить отрезок',
@@ -31,8 +31,8 @@ const ru = {
 type Words = typeof ru;
 
 const en: Words = {
-  tabReplace: 'Replace vocal', tabPick: 'Pick a voice', tabTrain: 'Train your voice',
-  song: 'Song', songHint: 'Any song with a vocal.',
+  tabReplace: 'Replace', tabPick: 'Voices', tabTrain: 'Your voice',
+  song: 'Song', songHint: 'Any song with a vocal.', voiceHint: 'A ready voice from the catalogue, or a 10–25 second sample.',
   voiceKind: 'Voice', kindReady: 'Ready voice', kindSample: 'From a sample',
   voice: 'Voice', chooseVoice: 'Choose a voice', pickMore: 'Pick more', noVoices: 'No voices yet.', pickVoice: 'Pick a voice',
   sample: 'Sample', sampleHint: '10–25 seconds of one voice without music — speech or singing.', samplePiece: 'We take {from}–{to}', samplePieceChange: 'Change the piece',
@@ -59,8 +59,8 @@ const en: Words = {
 };
 
 const ja: Words = {
-  tabReplace: 'ボーカルを置き換え', tabPick: '声を選ぶ', tabTrain: '自分の声を学習',
-  song: '曲', songHint: 'ボーカルのある曲なら何でも。',
+  tabReplace: '置き換え', tabPick: '声', tabTrain: '自分の声',
+  song: '曲', songHint: 'ボーカルのある曲なら何でも。', voiceHint: 'カタログの声か、10〜25 秒のサンプル。',
   voiceKind: '声', kindReady: '用意された声', kindSample: 'サンプルから',
   voice: '声', chooseVoice: '声を選ぶ', pickMore: 'さらに選ぶ', noVoices: 'まだ声がありません。', pickVoice: '声を選ぶ',
   sample: 'サンプル', sampleHint: '音楽なしで一人の声を 10〜25 秒——話し声でも歌声でも。', samplePiece: '{from}–{to} を使います', samplePieceChange: '区間を変更',
@@ -87,8 +87,8 @@ const ja: Words = {
 };
 
 const ko: Words = {
-  tabReplace: '보컬 바꾸기', tabPick: '목소리 고르기', tabTrain: '내 목소리 학습',
-  song: '곡', songHint: '보컬이 있는 곡이면 무엇이든.',
+  tabReplace: '바꾸기', tabPick: '목소리', tabTrain: '내 목소리',
+  song: '곡', songHint: '보컬이 있는 곡이면 무엇이든.', voiceHint: '카탈로그의 목소리 또는 10–25초 샘플.',
   voiceKind: '목소리', kindReady: '준비된 목소리', kindSample: '샘플로',
   voice: '목소리', chooseVoice: '목소리 선택', pickMore: '더 고르기', noVoices: '아직 목소리가 없습니다.', pickVoice: '목소리 고르기',
   sample: '샘플', sampleHint: '음악 없이 한 사람의 목소리 10–25초 — 말이나 노래.', samplePiece: '{from}–{to} 구간을 사용합니다', samplePieceChange: '구간 바꾸기',
@@ -115,8 +115,8 @@ const ko: Words = {
 };
 
 const zh: Words = {
-  tabReplace: '替换人声', tabPick: '挑选声音', tabTrain: '训练你的声音',
-  song: '歌曲', songHint: '任何带人声的歌曲。',
+  tabReplace: '替换', tabPick: '声音', tabTrain: '我的声音',
+  song: '歌曲', songHint: '任何带人声的歌曲。', voiceHint: '目录中的现成声音，或 10–25 秒的样本。',
   voiceKind: '声音', kindReady: '现成声音', kindSample: '按样本',
   voice: '声音', chooseVoice: '选择声音', pickMore: '再挑选', noVoices: '还没有声音。', pickVoice: '挑选声音',
   sample: '样本', sampleHint: '10–25 秒、只有一个人的声音、没有音乐——说话或唱歌都可以。', samplePiece: '取 {from}–{to}', samplePieceChange: '更改片段',
@@ -143,8 +143,8 @@ const zh: Words = {
 };
 
 const pt: Words = {
-  tabReplace: 'Trocar o vocal', tabPick: 'Escolher uma voz', tabTrain: 'Treinar a sua voz',
-  song: 'Música', songHint: 'Qualquer música com vocal.',
+  tabReplace: 'Troca', tabPick: 'Vozes', tabTrain: 'A sua voz',
+  song: 'Música', songHint: 'Qualquer música com vocal.', voiceHint: 'Uma voz pronta do catálogo ou uma amostra de 10–25 segundos.',
   voiceKind: 'Voz', kindReady: 'Voz pronta', kindSample: 'Por amostra',
   voice: 'Voz', chooseVoice: 'Escolha uma voz', pickMore: 'Escolher mais', noVoices: 'Ainda não há vozes.', pickVoice: 'Escolher uma voz',
   sample: 'Amostra', sampleHint: '10–25 segundos de uma só voz sem música — fala ou canto.', samplePiece: 'Usaremos {from}–{to}', samplePieceChange: 'Mudar o trecho',
@@ -171,8 +171,8 @@ const pt: Words = {
 };
 
 const hu: Words = {
-  tabReplace: 'Énekhang cseréje', tabPick: 'Hang kiválasztása', tabTrain: 'Saját hang tanítása',
-  song: 'Dal', songHint: 'Bármelyik énekes dal.',
+  tabReplace: 'Csere', tabPick: 'Hangok', tabTrain: 'Saját hang',
+  song: 'Dal', songHint: 'Bármelyik énekes dal.', voiceHint: 'Kész hang a katalógusból vagy 10–25 másodperces minta.',
   voiceKind: 'Hang', kindReady: 'Kész hang', kindSample: 'Mintából',
   voice: 'Hang', chooseVoice: 'Válassz hangot', pickMore: 'További hangok', noVoices: 'Még nincs hang.', pickVoice: 'Hang választása',
   sample: 'Minta', sampleHint: '10–25 másodperc egyetlen hangból, zene nélkül: beszéd vagy ének.', samplePiece: 'Ennyit használunk: {from}–{to}', samplePieceChange: 'Részlet módosítása',
@@ -199,8 +199,8 @@ const hu: Words = {
 };
 
 const de: Words = {
-  tabReplace: 'Gesang ersetzen', tabPick: 'Stimme wählen', tabTrain: 'Deine Stimme trainieren',
-  song: 'Song', songHint: 'Ein beliebiger Song mit Gesang.',
+  tabReplace: 'Ersetzen', tabPick: 'Stimmen', tabTrain: 'Eigene Stimme',
+  song: 'Song', songHint: 'Ein beliebiger Song mit Gesang.', voiceHint: 'Eine fertige Stimme aus dem Katalog oder eine Probe von 10–25 Sekunden.',
   voiceKind: 'Stimme', kindReady: 'Fertige Stimme', kindSample: 'Aus einer Probe',
   voice: 'Stimme', chooseVoice: 'Wähle eine Stimme', pickMore: 'Weitere Stimmen wählen', noVoices: 'Noch keine Stimmen.', pickVoice: 'Stimme wählen',
   sample: 'Probe', sampleHint: '10–25 Sekunden einer einzelnen Stimme ohne Musik – gesprochen oder gesungen.', samplePiece: 'Verwendet wird {from}–{to}', samplePieceChange: 'Ausschnitt ändern',

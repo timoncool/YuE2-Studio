@@ -38,9 +38,9 @@ it('shows the title, no explanation and the three tabs of vocal replacement', as
   expect(host.querySelector('h1')?.textContent).toBe('Vocal replacement');
   expect(host.querySelector('h1')?.nextElementSibling?.getAttribute('role')).toBe('tablist');
   expect([...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent))
-    .toEqual(['Replace vocal', 'Pick a voice', 'Train your voice']);
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
-  openTab('Train your voice');
+    .toEqual(['Replace', 'Voices', 'Your voice']);
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace');
+  openTab('Your voice');
   expect(host.textContent).toContain('training');
 });
 
@@ -50,7 +50,7 @@ it('imports paired RVC files into my voices and selects the new voice', async ()
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/import') ? imported : [original])));
   localStorage.setItem('studio.rvc.voiceId', original.id);
   await render();
-  openTab('Pick a voice');
+  openTab('Voices');
   expect(host.querySelector('[role="radio"][aria-checked="true"]')?.textContent).toBe('Mine');
   const [model, index] = host.querySelectorAll<HTMLInputElement>('input[type="file"]');
   const [modelPick, indexPick] = [...host.querySelectorAll<HTMLButtonElement>('button[aria-describedby]')];
@@ -89,7 +89,7 @@ it('retries a failed voices request and sends people without voices to the catal
   expect(host.querySelector('[role="alert"]')).toBeNull();
   click(buttonNamed('open-pick')!);
   await flush();
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Pick a voice');
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Voices');
   expect(host.textContent).toContain('No voices yet.');
   click(buttonNamed('Pick from the catalogue')!);
   await flush();
@@ -107,7 +107,7 @@ it('installs a catalogue voice into my voices and sings with it', async () => {
   });
   vi.stubGlobal('fetch', request);
   await render();
-  openTab('Pick a voice');
+  openTab('Voices');
   openSegment('Catalogue');
   await flush();
   const row = host.querySelector('li')!;
@@ -122,7 +122,7 @@ it('installs a catalogue voice into my voices and sings with it', async () => {
   expect(host.textContent).toContain('Example Voice');
   expect(localStorage.getItem('studio.rvc.voiceId')).toBe(voice.id);
   click(buttonNamed('Sing with this voice')!);
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace');
 });
 
 it('finds catalogue voices by name or source label, filters by vocal style and pages through the rest', async () => {
@@ -137,7 +137,7 @@ it('finds catalogue voices by name or source label, filters by vocal style and p
   ];
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url.endsWith('/catalog') ? list : [])));
   await render();
-  openTab('Pick a voice');
+  openTab('Voices');
   openSegment('Catalogue');
   await flush();
   const search = host.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -183,7 +183,7 @@ it('keeps the voice on a failed delete and offers it again in the catalogue afte
   vi.stubGlobal('fetch', request);
   localStorage.setItem('studio.rvc.voiceId', voice.id);
   await render();
-  openTab('Pick a voice');
+  openTab('Voices');
   const remove = () => {
     click(host.querySelector('button[aria-label="moreActions: Singer.pth"]')!);
     click([...document.querySelectorAll('[role="menuitem"], [role="option"], button')].find(item => item.textContent === 'delete')!);
@@ -234,9 +234,9 @@ it('names a failed read of the training state and reads it again on retry', asyn
 it('sends a machine without NVIDIA from the training tab to singing by a sample', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/training' ? { datasets: [], runs: [], active: null } : [])));
   await render();
-  openTab('Train your voice');
+  openTab('Your voice');
   click(buttonNamed('training')!);
-  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
+  expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace');
   expect(host.textContent).toContain('kind:sample');
 });
 
@@ -254,7 +254,7 @@ it('shows installation progress at the catalogue voice being installed', async (
     return Response.json([]);
   }));
   await render();
-  openTab('Pick a voice');
+  openTab('Voices');
   openSegment('Catalogue');
   await flush();
   click(host.querySelector<HTMLButtonElement>('button[aria-label="Install Example Voice"]')!);

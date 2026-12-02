@@ -93,21 +93,13 @@ export function RvcBurnTraining({ dataset, busy, records, onStarted, onError }: 
   const download = status?.download;
   const downloadSize = new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 })
     .format((status?.missing_bytes ?? 0) / 1_000_000);
+  const needsPack = Boolean(status && !status.ready && status.installable);
   return <section className={CARD}>
     {!songs && <p role="status">{needsAudio}</p>}
     {status?.cuda === false && <p role="status">{needsCuda}</p>}
-    {status && !status.ready && status.missing.length > 0 && <p className="break-words text-xs" role="status">
-      {components} · {status.installable ? status.missing.join(', ') : status.install_reason ?? status.folder}
+    {status && !status.ready && !status.installable && status.missing.length > 0 && <p className="break-words text-xs" role="status">
+      {components} · {status.install_reason ?? status.folder}
     </p>}
-    {!status?.ready && status?.installable && (installing ? (
-      <div className="mt-3 space-y-2">
-        <p role="status">{labels.installing}</p>
-        {download && !download.done && download.total_bytes > 0 && <progress className="w-full accent-pink-500"
-          value={Math.min(download.downloaded_bytes, download.total_bytes)} max={download.total_bytes} aria-label={labels.installing} />}
-        {download && !download.done && <SecondaryButton onClick={() => void cancelRuntime()}>{t('cancel')}</SecondaryButton>}
-      </div>
-    ) : <SecondaryButton className="mt-3" disabled={busy || starting}
-      onClick={() => void installRuntime()}>{words.trainDownload} · {downloadSize}</SecondaryButton>)}
     {download?.error && <FailureNote failure={failureOf('component', download.error)} />}
     {records && <div className="mt-3">{records}</div>}
     <div className="mt-3 grid gap-1 text-xs">
@@ -124,8 +116,19 @@ export function RvcBurnTraining({ dataset, busy, records, onStarted, onError }: 
         </div>
       </Disclosure>
     </div>
-    <PrimaryButton className="mt-4" disabled={busy || working || !status?.ready || !songs || !valid}
-      onClick={() => void start()}>{words.trainStart}</PrimaryButton>
-    <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{words.trainCloseNote}</p>
+    <div className="mt-4 flex flex-wrap items-center justify-end gap-x-4 gap-y-2 border-t border-zinc-200 pt-4 dark:border-white/10">
+      <p className="min-w-0 flex-1 basis-48 text-xs text-zinc-500 dark:text-zinc-400">{words.trainCloseNote}</p>
+      {needsPack ? (installing ? (
+        <div className="flex items-center gap-3" role="status">
+          <span className="text-xs">{labels.installing}</span>
+          {download && !download.done && download.total_bytes > 0 && <progress className="w-40 accent-pink-500"
+            value={Math.min(download.downloaded_bytes, download.total_bytes)} max={download.total_bytes} aria-label={labels.installing} />}
+          {download && !download.done && <SecondaryButton onClick={() => void cancelRuntime()}>{t('cancel')}</SecondaryButton>}
+        </div>
+      ) : <PrimaryButton disabled={busy || starting}
+        onClick={() => void installRuntime()}>{words.trainDownload} · {downloadSize}</PrimaryButton>
+      ) : <PrimaryButton disabled={busy || working || !status?.ready || !songs || !valid}
+        onClick={() => void start()}>{words.trainStart}</PrimaryButton>}
+    </div>
   </section>;
 }

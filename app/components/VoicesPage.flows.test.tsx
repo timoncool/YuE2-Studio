@@ -52,7 +52,7 @@ it('browses the voice catalogue and chooses an installed RVC voice', async () =>
   try {
     act(() => root.render(<QueryClientProvider client={query}><I18nProvider><VoicesPage /></I18nProvider></QueryClientProvider>));
     await flush();
-    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Pick a voice')!.click());
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Voices')!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(radio => radio.textContent === 'Catalogue')!.click());
     await flush();
     const details = host;
@@ -80,8 +80,8 @@ it('browses the voice catalogue and chooses an installed RVC voice', async () =>
     act(() => { select.dispatchEvent(new MouseEvent('click', { bubbles: true })); });
     expect(localStorage.getItem('studio.rvc.voiceId')).toBe(installed.id);
     expect(fetchStudio.mock.calls.some(([path]) => path === '/v1/rvc/catalog/install')).toBe(false);
-    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace vocal');
-    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Pick a voice')!.click());
+    expect(host.querySelector('[role="tab"][aria-selected="true"]')?.textContent).toBe('Replace');
+    act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="tab"]')].find(tab => tab.textContent === 'Voices')!.click());
     act(() => [...host.querySelectorAll<HTMLButtonElement>('[role="radio"]')].find(radio => radio.textContent === 'Catalogue')!.click());
     await flush();
     const again = host.querySelector<HTMLInputElement>('input[type="search"]')!;
@@ -165,7 +165,7 @@ it('queues the selected RVC voice on the track it was opened for and follows the
     </I18nProvider></QueryClientProvider>));
     await advance(5);
     const tabs = [...host.querySelectorAll('[role="tab"]')].map(tab => tab.textContent);
-    expect(tabs).toEqual(['Replace vocal', 'Pick a voice', 'Train your voice']);
+    expect(tabs).toEqual(['Replace', 'Voices', 'Your voice']);
     expect(host.querySelector('h1')?.nextElementSibling?.tagName).not.toBe('P');
     expect(host.querySelector<HTMLInputElement>('input[role="combobox"]')?.value).toBe(track.title);
     const button = [...host.querySelectorAll('button:not([role="tab"])')].find(entry => entry.textContent === 'Replace vocal') as HTMLButtonElement;
