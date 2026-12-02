@@ -246,7 +246,7 @@ mod tests {
         let cases: Vec<String> = include_str!("../../tests/fixtures/score-check/cases.txt")
             .split("@@@@\n")
             .filter(|case| !case.is_empty())
-            .map(|case| case.replace("<CR>", "\r"))
+            .map(|case| case.replace("<CR>", "\r").replace("<SP>", " ").replace("<TAB>", "\t"))
             .collect();
         let verdicts: Vec<serde_json::Value> = include_str!("../../tests/fixtures/score-check/engine-verdicts.jsonl")
             .lines()

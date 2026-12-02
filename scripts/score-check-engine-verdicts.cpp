@@ -37,8 +37,10 @@ static std::string json(const std::string & s) {
 
 static void emit(const std::string & block) {
     std::string abc = block;
-    for (size_t at; (at = abc.find("<CR>")) != std::string::npos;) {
-        abc.replace(at, 4, "\r");
+    for (auto [token, text] : { std::pair<const char *, const char *>{ "<CR>", "\r" }, { "<SP>", " " }, { "<TAB>", "\t" } }) {
+        for (size_t at; (at = abc.find(token)) != std::string::npos;) {
+            abc.replace(at, std::string(token).size(), text);
+        }
     }
     std::string filled = yue2_score_fill_header(abc);
     printf("{\"problem\":%s,\"filled\":%s,\"filled_problem\":%s}\n", json(yue2_score_problem(abc)).c_str(),
