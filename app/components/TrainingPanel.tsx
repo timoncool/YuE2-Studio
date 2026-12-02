@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
 import { CatalogSearch } from './kit/Catalog';
 import { Disclosure } from './kit/Disclosure';
-import { FIELD_CONTROL } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldHint } from './kit/FieldLabel';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { Skeleton } from './kit/Skeleton';
@@ -749,8 +749,8 @@ const SongsStep: React.FC<{
 };
 
 /** Step two: what will be trained, checked, and the button that starts it. */
-const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void }> = ({ state, recipe, setRecipe, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError }) => {
-  const { t, songs } = useStrings();
+const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; ownModelFile: string | null }> = ({ state, recipe, setRecipe, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError, ownModelFile }) => {
+  const { t, tt, songs } = useStrings();
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
   const { language } = useI18n();
@@ -828,6 +828,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
       {(state.training_bases?.length ?? 0) > 1 && <div className={CARD}>
         <label className="block max-w-sm">
           <span className={LABEL}>{t('trainingBase')}</span>
+          {ownModelFile && <FieldHint>{tt('trainingOnSetModel').replace('{file}', ownModelFile.split(/[\\/]/).pop()!.replace(/\.gguf$/i, ''))}</FieldHint>}
           <Select<string> label={t('trainingBase')} className="mt-1" inputClassName={CONTROL} value={baseId}
             disabled={starting || installingBase || Boolean(baseDownload && !baseDownload.done)}
             onChange={setBaseId}
@@ -1239,10 +1240,14 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const [guideOpen, setGuideOpen] = useState(false);
   // a LoRA trains on the set's backbone even while songs are made on the person's own model
   const [ownModel, setOwnModel] = useState<string | null>(null);
+  const [ownModelNames, setOwnModelNames] = useState<Record<string, string> | null>(null);
   useEffect(() => {
     void fetch('/setup/own-model')
       .then(response => (response.ok ? response.json() : null))
-      .then((body: { selected?: string | null } | null) => setOwnModel(body?.selected ?? null))
+      .then((body: { selected?: string | null; selected_name?: Record<string, string> | null } | null) => {
+        setOwnModel(body?.selected ?? null);
+        setOwnModelNames(body?.selected_name ?? null);
+      })
       .catch((problem: unknown) => console.warn('[training] the own model was not read:', errorText(problem)));
   }, []);
 
@@ -1424,7 +1429,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           <>
             <p className="min-w-0 flex-1 text-sm text-zinc-600 dark:text-zinc-400">
               {t('trainingIntro')}
-              {ownModel && <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">{(t as unknown as (key: string) => string)('trainingOnSetModel').replace('{file}', ownModel.split(/[\\/]/).pop()!.replace(/\.gguf$/i, ''))}</span>}
+              {ownModel && ownModelNames && <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">{tt('trainingOnSetModel').replace('{file}', ownModelNames[language] || ownModelNames.en)}</span>}
             </p>
             <button type="button" onClick={() => setGuideOpen(value => !value)} className={OUTLINE} aria-pressed={guideOpen}><BookOpen size={13} />{t('trainingGuideOpen')}</button>
           </>
@@ -1460,7 +1465,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           onError={setError}
         />
       )}
-      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults} setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))} baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))} dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }} onChanged={replace} onRefresh={() => void refresh()} onError={setError} />}
+      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults} setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))} baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))} dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }} onChanged={replace} onRefresh={() => void refresh()} onError={setError} ownModelFile={ownModelNames ? null : ownModel} />}
       {dataset && step === 'result' && (
         <div className="space-y-3">
           {runs.length === 0 && <p className="text-sm text-zinc-500">{t('trainingNoRuns')}</p>}

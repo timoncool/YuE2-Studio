@@ -2013,7 +2013,7 @@ export const pt = {
     randomExample: 'Aleatório',
     coverBadge: 'versão',
     styleHint: 'Género, ambiente, voz principal, instrumentos, tempo e a língua em que é cantada. Para pronúncia de Portugal, começar por «European Portuguese-language». O modelo lê-o palavra a palavra.',
-    lyricsHintYue: 'Etiquetas de secção sozinhas na sua linha, uma linha em branco entre secções. O modelo planeia a duração à volta das palavras. Em russo, um acento (U+0301, Alt+0769) depois de uma vogal põe a acentuação nesse sítio.',
+    lyricsHintYue: 'Etiquetas de secção sozinhas na linha, uma linha em branco entre secções. Acento em russo: uma marca depois da vogal (Alt+0769), como em «замо́к».',
     scoreCardTitle: 'Partitura',
     openScore: 'Abrir uma partitura .abc',
     clearScore: 'Limpar',

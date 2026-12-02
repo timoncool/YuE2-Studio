@@ -31,7 +31,7 @@ import Combobox from './kit/Combobox';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
 import { ErrorNote, FailureNote, type Failure } from './kit/ErrorNote';
 import { failureStrings } from '../i18n/failures';
-import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
+import { ActionReason, ActionRow, ToolCard, ToolState } from './kit/ToolCard';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { libraryTrackFile } from '../services/libraryFile';
@@ -438,20 +438,22 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               <SecondaryButton disabled={busy} onClick={() => void changeStemDownload('cancel')}>{t('cancelDownload')}</SecondaryButton>
             </div>
           ) : status && !status.ready && !serverMissing ? (
-            <PrimaryButton disabled={busy} onClick={() => void changeStemDownload('install')}>
-              <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
-            </PrimaryButton>
+            <ActionRow>
+              <PrimaryButton disabled={busy} onClick={() => void changeStemDownload('install')}>
+                <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
+              </PrimaryButton>
+            </ActionRow>
           ) : (
-            <>
+            <ActionRow>
+              {serverMissing ? <ActionReason>{t('updateWhyAudiocppServer')} ·{' '}
+                <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{t('changeProfileHint')}</button></ActionReason>
+                : stemsReason && !running && <ActionReason>{stemsReason}</ActionReason>}
               <PrimaryButton onClick={() => (replacing.length > 0 ? setReplaceStemsFor(songId) : void separate())}
                 disabled={!status?.ready || Boolean(stemsReason) || running || busy}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {stems.length > 0 ? t('stemsAgain') : t('stemsStart')}
               </PrimaryButton>
-              {serverMissing ? <ActionReason>{t('updateWhyAudiocppServer')} ·{' '}
-                <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{t('changeProfileHint')}</button></ActionReason>
-                : stemsReason && !running && <ActionReason>{stemsReason}</ActionReason>}
-            </>
+            </ActionRow>
           )}
           {running && <WorkProgress label={t('stemsRunning')} percent={percent} elapsedMs={run?.elapsed_ms} />}
           </>}
@@ -475,8 +477,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             {error && <FailureNote failure={error} />}
             {statusError && <FailureNote compact failure={statusError} />}
             {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} />}
-          </>}
-          footer={status && <>{page.model}: {status.model.label}</>}>
+          </>}>
 <div className="grid">
             <ToolModelPicker<'htdemucs' | 'roformer'> tool="stems" value={settings.engine ?? status?.engine ?? 'htdemucs'}
               onChange={engine => void saveSettings({ ...settings, engine })} disabled={busy || running || !status}
@@ -552,13 +553,15 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
           <ToolCard icon={<FileAudio size={17} />} title={page.recognise}
           description={page.recogniseIntro}
           action={<>
-            <PrimaryButton onClick={() => void transcribe()} disabled={Boolean(asrReason) || asrBusy}>
-              {asrBusy ? <Loader2 size={14} className="animate-spin" /> : <FileAudio size={14} />} {page.recognise}
-            </PrimaryButton>
-            {asrReason && <ActionReason>{asrReason}{asrWay === 'openrouter' && !cloudReady && <>{' '}
-              <button type="button" onClick={() => openSettings('cloud')} className="underline underline-offset-2">{page.configure}</button></>}
-              {asrWay === 'karaoke' && !karaokeRecogniser && <>{' '}
-              <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{page.configure}</button></>}</ActionReason>}
+            <ActionRow>
+              {asrReason && <ActionReason>{asrReason}{asrWay === 'openrouter' && !cloudReady && <>{' '}
+                <button type="button" onClick={() => openSettings('cloud')} className="underline underline-offset-2">{page.configure}</button></>}
+                {asrWay === 'karaoke' && !karaokeRecogniser && <>{' '}
+                <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{page.configure}</button></>}</ActionReason>}
+              <PrimaryButton onClick={() => void transcribe()} disabled={Boolean(asrReason) || asrBusy}>
+                {asrBusy ? <Loader2 size={14} className="animate-spin" /> : <FileAudio size={14} />} {page.recognise}
+              </PrimaryButton>
+            </ActionRow>
           </>}
           result={asrText && (
             <div className="grid gap-2">
@@ -601,7 +604,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       );
       case 'process': return (
         <ToolCard icon={<Wand2 size={17} />} title={t('processTitle')} description={t('processHint')}
-          action={<>
+          action={<ActionRow>
+            {!songId && <ActionReason>{page.chooseTrack}</ActionReason>}
             <PrimaryButton disabled={!songId}
               onClick={() => {
                 if (!songId) return;
@@ -613,24 +617,23 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               }}>
               <Wand2 size={14} /> {t('processMenu')}
             </PrimaryButton>
-            {!songId && <ActionReason>{page.chooseTrack}</ActionReason>}
-          </>}
+          </ActionRow>}
           error={processError && <ErrorNote text={failureStrings[language].process} detail={processError} />} />
       );
       case 'editor': return (
         <ToolCard icon={<SlidersHorizontal size={17} />} title={t('audioEditor')} description={t('audioEditorIntro')}
-          action={<>
+          action={<ActionRow>
+            {!songId ? <ActionReason>{page.chooseTrack}</ActionReason> : stems.length > 0 && <ActionReason>{page.editorStems}</ActionReason>}
             <PrimaryButton disabled={!songId} onClick={() => { if (songId) void openAudioEditor(apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`)); }}>
               <SlidersHorizontal size={14} /> {t('openTrackInEditor')}
             </PrimaryButton>
-            {!songId ? <ActionReason>{page.chooseTrack}</ActionReason> : stems.length > 0 && <ActionReason>{page.editorStems}</ActionReason>}
-          </>} />
+          </ActionRow>} />
       );
       case 'effects': return onGenerateEffect ? <SoundEffectsTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
       case 'foley': return onGenerateEffect ? <ControlFoleyTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
       case 'midi-editor': return (
         <ToolCard icon={<KeyboardMusic size={17} />} title={t('midiEdTitle')} description={t('midiEdIntro')}
-          action={<PrimaryButton onClick={() => setMidiEditorOpen(true)}><KeyboardMusic size={14} /> {t('midiEdOpen')}</PrimaryButton>} />
+          action={<ActionRow><PrimaryButton onClick={() => setMidiEditorOpen(true)}><KeyboardMusic size={14} /> {t('midiEdOpen')}</PrimaryButton></ActionRow>} />
       );
     }
   })();

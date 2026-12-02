@@ -11,7 +11,7 @@ import { FieldLabel } from './kit/FieldLabel';
 export type DeviceToolId = 'stems' | 'midi' | 'restore' | 'recognise' | 'effects' | 'foley' | 'voice';
 export type ToolDeviceSavePhase = 'start' | 'success' | 'failure';
 
-type ToolDeviceState = { device: Device; build: string | null; error: string | null; auto: string | null; card: string | null };
+type ToolDeviceState = { device: Device; build: string | null; error: string | null; auto: string | null; card: string | null; card_error?: string | null };
 type ToolDevices = Record<DeviceToolId, ToolDeviceState>;
 type DeviceView = {
   state: ToolDeviceState | null;
@@ -147,7 +147,7 @@ export const ToolDevice: React.FC<{
       <FieldLabel>{t('separationRuntime')}</FieldLabel>
       <fieldset disabled={disabled || saving || !state}>
         <DevicePicker value={state ? state.device : 'auto'} onChange={device => void choose(device)}
-          cardAvailable={cardAvailable ?? hasCard}
+          cardAvailable={cardAvailable ?? hasCard} cardReason={state?.card_error ?? undefined}
           detail={{ auto: buildName(state?.auto), cuda: hasCard ? buildName(state?.card) : undefined }} />
       </fieldset>
       {error?.saving && <div className="mt-1.5"><ErrorNote compact text={serviceErrorStrings[language].toolDeviceSaveFailed} detail={error.detail} reason={error.reason} /></div>}

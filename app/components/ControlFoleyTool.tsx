@@ -10,7 +10,7 @@ import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSourc
 import { AudioCppModelInstall, useAudioInstallDevice, type AudioInstallAttempt } from './HeartMuLaControls';
 import { Clapperboard, FileVideo } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
-import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
+import { ActionReason, ActionRow, ToolCard, ToolState } from './kit/ToolCard';
 import { ToolModelPicker } from './ToolModelPicker';
 import { FieldHint, FieldLabel } from './kit/FieldLabel';
 import { toolsPageStrings } from '../i18n/toolsPage';
@@ -145,17 +145,16 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       : catalogue.isError ? null
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
       : !status.ready && !noFfmpeg ? <p role="status" className="text-xs">{modelText.unavailable}</p>
-      : <>
-        <PrimaryButton disabled={!canCreate} onClick={() => void generate().then(ok => setQueued(ok))}>{text.create}</PrimaryButton>
+      : <ActionRow>
         <ActionReason>{reason ?? (queued ? page.inLibrary : '')}</ActionReason>
-      </>}
+        <PrimaryButton disabled={!canCreate} onClick={() => void generate().then(ok => setQueued(ok))}>{text.create}</PrimaryButton>
+      </ActionRow>}
       {catalogue.isError && <div className="flex flex-wrap items-center gap-2 text-xs">
         <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
       </div>}
     </>}
     error={error && <ErrorNote text={error.generating ? serviceErrorStrings[language].foleyGenerateFailed : text.error}
-      detail={error.detail} onClose={() => setError(null)} />}
-    footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
+      detail={error.detail} onClose={() => setError(null)} />}>
     {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceSavePhase={deviceInstall.onDeviceSavePhase}
       models={[{ id: 'controlfoley', name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <div className="grid text-xs">

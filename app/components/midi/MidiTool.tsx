@@ -15,7 +15,7 @@ import { ManualRuntimeArchive, type RuntimeArchive } from '../ManualDownloads';
 import { ConfirmDialog } from '../ConfirmDialog';
 import { PrimaryButton, SecondaryButton } from '../kit/Buttons';
 import { Notice } from '../kit/Notice';
-import { ActionReason, ToolCard, ToolState } from '../kit/ToolCard';
+import { ActionReason, ActionRow, ToolCard, ToolState } from '../kit/ToolCard';
 import { FieldLabel } from '../kit/FieldLabel';
 import { ToolModelPicker } from '../ToolModelPicker';
 import { errorNoteStrings } from '../../i18n/errorNote';
@@ -285,19 +285,21 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
       <SecondaryButton disabled={busy} onClick={() => void post('/v1/midi/cancel', {})}>{t('cancelDownload')}</SecondaryButton>
     </div>
   ) : needsInstall && !running ? (
-    <PrimaryButton disabled={busy} onClick={() => void post('/v1/midi/install', { size: chosen })}>
-      <Download size={14} />{installLabel}
-    </PrimaryButton>
+    <ActionRow>
+      <PrimaryButton disabled={busy} onClick={() => void post('/v1/midi/install', { size: chosen })}>
+        <Download size={14} />{installLabel}
+      </PrimaryButton>
+    </ActionRow>
   ) : (
     <>
-      <div className="flex flex-wrap gap-2">
+      <ActionRow>
+        {reason && <ActionReason>{reason}</ActionReason>}
+        {running && <SecondaryButton onClick={() => void post('/v1/midi/cancel', {})}><Square size={12} /> {t('midiStop')}</SecondaryButton>}
         <PrimaryButton onClick={transcribe} disabled={!runtimeAvailable || Boolean(reason) || running || busy || batchActive}>
           {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
           {songMidi ? t('midiAgain') : t('midiStart')}
         </PrimaryButton>
-        {running && <SecondaryButton onClick={() => void post('/v1/midi/cancel', {})}><Square size={12} /> {t('midiStop')}</SecondaryButton>}
-      </div>
-      {reason && <ActionReason>{reason}</ActionReason>}
+      </ActionRow>
       {running && run && <WorkProgress label={tt(`midiStage_${run.stage}`)} percent={percent} elapsedMs={run.elapsed_ms} />}
     </>
   );
@@ -359,9 +361,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           {midiReadError && <FailureNote compact failure={midiReadError}
             action={{ label: errorNoteStrings[language].retry, run: () => void loadSongMidi() }} />}
           {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} retryLabel={installLabel} />}
-        </>}
-        footer={sung ? <>{page.model}: ROSVOT (Ruiqi Li), RMVPE · {page.license} MIT, Apache 2.0</>
-          : <>{page.model}: MuScriptor (Kyutai, Mirelo) · {page.license} CC BY-NC 4.0 — <span className="text-zinc-700 dark:text-zinc-200">{page.nonCommercial}</span></>}>
+        </>}>
         <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running || busy}
           models={status ? status.sizes.map(entry => {
             const present = status.tool_installed && entry.installed;
@@ -374,12 +374,16 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               bytes: installed === false ? entry.missing_bytes : undefined,
             };
           }) : []}
-          note={recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
-          <p className="flex flex-wrap items-center gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
-            {tt('midiPickVocal')}
-            <SecondaryButton disabled={running} onClick={() => setSize('vocal')}>{tt('midiPickVocalAction')}</SecondaryButton>
-          </p>
-        )} />
+          note={<>
+            {!sung && <Notice tone="warn" variant="plain" role={null}
+              text={page.nonCommercial.charAt(0).toLocaleUpperCase(language) + page.nonCommercial.slice(1)} />}
+            {recorded && chosen !== 'vocal' && status?.sizes.some(entry => entry.id === 'vocal') && (
+              <p className="flex flex-wrap items-center gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
+                {tt('midiPickVocal')}
+                <SecondaryButton disabled={running} onClick={() => setSize('vocal')}>{tt('midiPickVocalAction')}</SecondaryButton>
+              </p>
+            )}
+          </>} />
       </ToolCard>
       {deleteSongId !== null && deleteSongId === songMidi?.songId && (
         <ConfirmDialog isOpen title={page.midiDeleteTitle} message={page.midiDeleteMessage} confirmLabel={page.midiDelete}

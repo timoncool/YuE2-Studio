@@ -257,7 +257,7 @@ const DjDeckPanel: React.FC<{
         <button type="button" disabled={!state.song} onClick={() => { if (!mixer.sync(index)) onTap(index); }} className={button} title={s.syncHint}>{s.sync}</button>
         <button type="button" disabled={!state.song} onClick={() => deck.seek(0)} className={button} title={s.backToStart} aria-label={s.backToStart}><RotateCcw size={14} /></button>
       </div>
-      <div className="mt-3 flex flex-wrap items-center justify-center gap-3 rounded-xl border border-white/5 bg-black/20 p-2">
+      <div className="mt-3 flex flex-wrap items-center justify-center gap-3 rounded-xl border border-white/5 bg-black/20 p-2 lg:[@media(max-height:1000px)]:[zoom:0.58]">
         <JogWheel deck={deck} side={side} color={color} />
         <DjPitchFader deck={deck} side={side} color={color} />
         <div className="flex min-w-[118px] max-w-[160px] flex-1 flex-col justify-center gap-4">
@@ -791,7 +791,7 @@ export const DjMode: React.FC<{
               <span className="font-black text-rose-400">B</span>
               <span className="text-xs text-zinc-400">{Math.round((1 - mixer.getCrossfade()) * 100)}% / {Math.round(mixer.getCrossfade() * 100)}%</span>
             </div>
-            <div className="grid min-h-[300px] grid-cols-1 gap-3 lg:h-[42%] lg:min-h-[260px] lg:shrink-0 lg:grid-cols-[185px_minmax(360px,1fr)_245px] [&>*]:lg:min-h-0">
+            <div className="grid min-h-[300px] grid-cols-1 gap-3 lg:h-[42%] lg:min-h-[260px] lg:[@media(max-height:1000px)]:h-[34%] lg:[@media(max-height:1000px)]:min-h-[220px] lg:shrink-0 lg:grid-cols-[185px_minmax(360px,1fr)_245px] [&>*]:lg:min-h-0">
               <nav className="min-h-0 rounded-xl border border-white/10 bg-[#17181d] p-2" aria-label={s.folders}>
                 <div className="mb-2 flex items-center gap-2 px-2 text-xs font-bold text-white"><FolderOpen size={14} /> {s.myLibrary}</div>
                 {navigateButton('all', s.allSongs, libraryPlayable.filter(song => stemOf(song) === null).length)}

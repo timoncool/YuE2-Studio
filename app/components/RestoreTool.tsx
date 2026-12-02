@@ -11,7 +11,7 @@ import { ToolResult } from './kit/ToolResult';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { Notice } from './kit/Notice';
-import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
+import { ActionReason, ActionRow, ToolCard, ToolState } from './kit/ToolCard';
 import { ToolModelPicker } from './ToolModelPicker';
 import { restoreToolStrings } from '../i18n/restoreTool';
 import { toolsPageStrings } from '../i18n/toolsPage';
@@ -174,19 +174,21 @@ export const RestoreTool: React.FC<{
             <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={11} />{t('cancelDownload')}</SecondaryButton>
           </div>
         ) : (
-          <PrimaryButton ref={mainButton} onClick={() => void post('/v1/restore/install', {})} disabled={busy}>
-            <Download size={14} />{page.download('Apollo', size(status.missing_bytes))}
-          </PrimaryButton>
+          <ActionRow>
+            <PrimaryButton ref={mainButton} onClick={() => void post('/v1/restore/install', {})} disabled={busy}>
+              <Download size={14} />{page.download('Apollo', size(status.missing_bytes))}
+            </PrimaryButton>
+          </ActionRow>
         )) : (
           <>
-            <div className="flex flex-wrap items-center gap-2">
+            <ActionRow>
+              {reason && !running && <ActionReason>{reason}</ActionReason>}
+              {running && <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={12} /> {t('restoreStop')}</SecondaryButton>}
               <PrimaryButton ref={mainButton} onClick={() => (restoredId ? setReplacement({ songId, restoredId }) : void start())} disabled={!canStart}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {replaces ? t('restoreAgain') : t('restoreStart')}
               </PrimaryButton>
-              {running && <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={12} /> {t('restoreStop')}</SecondaryButton>}
-            </div>
-            {reason && !running && <ActionReason>{reason}</ActionReason>}
+            </ActionRow>
             {running && run && <WorkProgress label={t('restoreRunning').replace('{title}', run.title)} percent={null} elapsedMs={Math.max(0, Date.now() - run.started_ms)} />}
             <ConfirmDialog
               isOpen={canConfirmReplace}
@@ -217,8 +219,7 @@ export const RestoreTool: React.FC<{
         {failure && <FailureNote failure={failureOf(status?.download?.error && failure === status.download.error ? 'component' : 'restore', failure)} />}
         {statusError && <FailureNote compact failure={statusError} />}
         {status?.download?.error && <ManualRuntimeArchive archive={status.download.manual_archive} retryLabel={page.download('Apollo', size(status.missing_bytes))} />}
-      </>}
-      footer={<>{page.model}: Apollo (JusperLee) · {page.license} CC BY-SA 4.0</>}>
+      </>}>
       <ToolModelPicker tool="restore" value="apollo" disabled={running}
         models={[{
           id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status && !status.ready && !download ? status.missing_bytes : undefined,

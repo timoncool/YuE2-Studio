@@ -202,7 +202,7 @@ describe('RestoreTool', () => {
     await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
     const download = button('Download Apollo');
     expect(download).toBeDefined();
-    expect(stemNotice()?.nextElementSibling).toBe(download);
+    expect(stemNotice()?.nextElementSibling).toBe(download?.parentElement);
     await click(button(copy.chooseSource));
     expect(document.activeElement).toBe(download);
   });

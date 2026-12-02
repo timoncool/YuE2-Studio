@@ -56,3 +56,17 @@ it('re-enables the previous device choice and shows HTTP 500 after a failed save
     '/v1/tools/devices',
   ]);
 });
+
+it('says why the card is not offered, in the title of its choice and in a line under the row', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+    tools: { recognise: { device: 'auto', build: 'cpu', error: null, auto: 'cpu', card: null, card_error: 'No NVIDIA card was found.' } },
+  })));
+
+  await act(async () => root.render(<ToolDevice tool="recognise" />));
+
+  const card = [...host.querySelectorAll('button')].find(button => button.textContent === 'separationRuntimeGpu')!;
+  expect(card.disabled).toBe(true);
+  expect(card.title).toBe('No NVIDIA card was found.');
+  const hint = host.querySelector(`#${CSS.escape(card.getAttribute('aria-describedby')!)}`);
+  expect(hint?.textContent).toBe('No NVIDIA card was found.');
+});

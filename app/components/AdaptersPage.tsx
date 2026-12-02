@@ -1,5 +1,6 @@
 import { NumberField } from './NumberField';
-import { FIELD_CONTROL } from './kit/FieldLabel';
+import { FIELD_CONTROL, FieldHint, FieldLabel } from './kit/FieldLabel';
+import { Dialog } from './kit/Dialog';
 import { saveFile } from '../services/saveFile';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckSquare, ChevronDown, Download, ExternalLink, FileUp, FolderOpen, Heart, Layers, Loader2, Pencil, Search, Square, Trash2, X } from 'lucide-react';
@@ -449,6 +450,7 @@ export function AdaptersPage(): React.ReactElement {
   const [error, setError] = useState<Failure | null>(null);
   const [importName, setImportName] = useState('');
   const [importing, setImporting] = useState(false);
+  const [importOpen, setImportOpen] = useState(false);
   const [deleting, setDeleting] = useState<InstalledAdapter | null>(null);
   const [selected, setSelected] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
@@ -527,6 +529,7 @@ export function AdaptersPage(): React.ReactElement {
       setError(failureOf('loraImport', problem));
     } finally {
       setImporting(false);
+      setImportOpen(false);
       if (filePicker.current) filePicker.current.value = '';
     }
   };
@@ -619,37 +622,43 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'installed' && (
           <>
-            <section className={CARD}>
-              <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-                <FolderOpen size={17} className="text-pink-500" /> {t('adaptersImport')}
-              </div>
-              <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('adaptersImportHint')}</p>
-              <div className="mt-3 flex flex-col gap-2 sm:flex-row">
-                <input
-                  value={importName}
-                  onChange={event => setImportName(event.target.value)}
-                  placeholder={t('adaptersImportName')}
-                  aria-label={t('adaptersImportName')}
-                  className={CONTROL}
-                />
-                <PrimaryButton onClick={() => filePicker.current?.click()} disabled={importing} className="shrink-0">
-                  {importing ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
-                  {importing ? t('adaptersImporting') : t('adaptersImport')}
-                </PrimaryButton>
-                <SecondaryButton onClick={() => void importFolder()} disabled={importing} className="shrink-0 self-center" title={t('adaptersFolderHint')}>
-                  <FolderOpen size={14} />
-                  {t('adaptersFolder')}
-                </SecondaryButton>
-                <input
-                  ref={filePicker}
-                  type="file"
-                  multiple
-                  accept=".safetensors,.json"
-                  className="hidden"
-                  onChange={event => void importFiles(Array.from(event.target.files ?? []))}
-                />
-              </div>
-            </section>
+            <div className="flex flex-wrap justify-end gap-2">
+              <SecondaryButton onClick={() => setImportOpen(true)} disabled={importing}>
+                {importing ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
+                {importing ? t('adaptersImporting') : t('adaptersImport')}
+              </SecondaryButton>
+              <SecondaryButton onClick={() => void importFolder()} disabled={importing} title={t('adaptersFolderHint')}>
+                <FolderOpen size={14} />
+                {t('adaptersFolder')}
+              </SecondaryButton>
+              <input
+                ref={filePicker}
+                type="file"
+                multiple
+                accept=".safetensors,.json"
+                className="hidden"
+                onChange={event => void importFiles(Array.from(event.target.files ?? []))}
+              />
+            </div>
+            {importOpen && (
+              <Dialog title={t('adaptersImport')} closeLabel={t('adaptersCancel')} onClose={() => setImportOpen(false)}>
+                <div className="px-5 py-4">
+                  <label className="block">
+                    <FieldLabel>{t('adaptersImportName')}</FieldLabel>
+                    <FieldHint>{t('adaptersImportHint')}</FieldHint>
+                    <input
+                      value={importName}
+                      onChange={event => setImportName(event.target.value)}
+                      className={CONTROL}
+                    />
+                  </label>
+                  <PrimaryButton onClick={() => filePicker.current?.click()} className="mt-4">
+                    <FileUp size={14} />
+                    {t('adaptersImport')}
+                  </PrimaryButton>
+                </div>
+              </Dialog>
+            )}
 
             {state && !state.engine_checked && state.installed.some(adapter => adapter.slots.length === 0) && (
               <Notice variant="plain" role={null} text={t('adaptersEngineOff')} />

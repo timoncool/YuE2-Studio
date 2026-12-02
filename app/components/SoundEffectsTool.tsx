@@ -7,7 +7,7 @@ import { nativeMusicSourceStrings, musicSourceStrings } from '../i18n/musicSourc
 import { AudioCppModelInstall, useAudioInstallDevice } from './HeartMuLaControls';
 import { AudioWaveform } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
-import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
+import { ActionReason, ActionRow, ToolCard, ToolState } from './kit/ToolCard';
 import { ToolModelPicker } from './ToolModelPicker';
 import { FieldHint, FieldLabel } from './kit/FieldLabel';
 import { toolsPageStrings } from '../i18n/toolsPage';
@@ -88,20 +88,19 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
       : catalogueFailed ? null
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
       : !status.ready ? <p role="status" className="text-xs">{model.unavailable}</p>
-      : <>
+      : <ActionRow>
+        <ActionReason>{deviceValidated ? reason ?? page.inLibrary : text.checking}</ActionReason>
         <PrimaryButton disabled={!canCreate}
           onClick={() => {
             if (!canCreate) return;
             onGenerate({ music_source: { kind: 'audio_cpp', model: status.id }, style: description.trim(),
               lyrics: '', duration_seconds: seconds, output_format: 'wav32' });
           }}>{text.create}</PrimaryButton>
-        <ActionReason>{deviceValidated ? reason ?? page.inLibrary : text.checking}</ActionReason>
-      </>}
+      </ActionRow>}
       {catalogueFailed && <div className="flex flex-wrap items-center gap-2 text-xs">
         <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
       </div>}
-    </>}
-    footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
+    </>}>
     {status && <ToolModelPicker tool="effects" value={status.id} onDeviceSavePhase={deviceInstall.onDeviceSavePhase}
       models={[{ id: status.id, name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <label className="grid text-xs">

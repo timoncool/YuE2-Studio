@@ -1948,7 +1948,7 @@ export const de = {
   randomExample: "Zufällig",
   coverBadge: "Cover",
   styleHint: "Genre, Stimmung, Leadstimme, Instrumente, Tempo und die Sprache, in der gesungen wird. Das Modell liest es Wort für Wort.",
-  lyricsHintYue: "Abschnitts-Tags allein in ihrer Zeile, eine Leerzeile zwischen Abschnitten. Das Modell plant die Länge anhand der Wörter. Im Russischen setzt ein Betonungszeichen (U+0301, Alt+0769) nach einem Vokal die Betonung dorthin.",
+  lyricsHintYue: "Abschnitts-Tags allein in ihrer Zeile, eine Leerzeile zwischen Abschnitten. Betonung im Russischen: ein Zeichen nach dem Vokal (Alt+0769), wie in «замо́к».",
   scoreCardTitle: "Partitur (ABC)",
   openScore: ".abc-Partitur öffnen",
   clearScore: "Partitur leeren",

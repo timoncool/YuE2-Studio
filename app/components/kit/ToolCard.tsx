@@ -12,17 +12,22 @@ export function ToolState({ tone, children }: { tone: keyof typeof TONES; childr
   return <span className={`shrink-0 rounded-full px-2 py-0.5 text-xs font-medium ${TONES[tone]}`}>{children}</span>;
 }
 
-/** Why the main action waits, under it: «Выберите трек», «Опишите звук». */
+/** Why the main action waits, to the left of it in an ActionRow: «Выберите трек», «Опишите звук». */
 export function ActionReason({ children }: { children: ReactNode }) {
-  return <p className="mt-1.5 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{children}</p>;
+  return <p className="mr-auto min-w-0 flex-1 basis-48 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{children}</p>;
+}
+
+/** The row of a tool's actions: the reason or state on the left, the buttons on the right, the main one last. */
+export function ActionRow({ children }: { children: ReactNode }) {
+  return <div className="flex flex-wrap items-center justify-end gap-x-4 gap-y-2">{children}</div>;
 }
 
 /**
  * One tool on the Tools page, the same frame for each: header with the model's state, what it makes, its inputs in
- * one column, one action slot (download first, then the action, then its progress), the result, the error of this
- * tool, and one footer line about the model.
+ * one column, one action slot under a divider (download first, then the action, then its progress), the result and
+ * the error of this tool.
  */
-export function ToolCard({ icon, title, state, description, children, action, result, error, footer }: {
+export function ToolCard({ icon, title, state, description, children, action, result, error }: {
   icon: ReactNode;
   title: string;
   state?: ReactNode;
@@ -31,7 +36,6 @@ export function ToolCard({ icon, title, state, description, children, action, re
   action?: ReactNode;
   result?: ReactNode;
   error?: ReactNode;
-  footer?: ReactNode;
 }) {
   const heading = useId();
   return (
@@ -43,10 +47,9 @@ export function ToolCard({ icon, title, state, description, children, action, re
       </header>
       {description && <p className="mt-1 text-sm leading-[22px] text-zinc-700 dark:text-zinc-300">{description}</p>}
       {children && <div className="mt-4 grid gap-4">{children}</div>}
-      {action && <div className="mt-5">{action}</div>}
+      {action && <div className="mt-5 grid gap-3 border-t border-zinc-200 pt-4 dark:border-white/10">{action}</div>}
       {result && <div className="mt-4">{result}</div>}
       {error && <div className="mt-4">{error}</div>}
-      {footer && <p className="mt-4 border-t border-zinc-200 pt-3 text-xs text-zinc-600 dark:border-white/10 dark:text-zinc-400">{footer}</p>}
     </section>
   );
 }

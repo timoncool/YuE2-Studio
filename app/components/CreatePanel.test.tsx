@@ -289,6 +289,47 @@ it('opens engine management for the current engine and retains the Create draft'
   expect(sent).toHaveLength(0);
 });
 
+it.each(['popover', 'sidebar', 'event'])('closes the model settings popover when Settings opens from %s', async source => {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/setup/catalog') return Response.json({ components: [], profiles: [] });
+    if (url === '/setup/update') return Response.json({
+      plan: { version: '5.0.1', updated: [], added: [], retired: [], download: 0, freed: 0, show: false },
+      job: null,
+    });
+    if (url.startsWith('/v1/hub/state?')) return Response.json({ items: [], telemetry: { acknowledged: true } });
+    if (url.startsWith('/setup/own-model')) return Response.json({ files: [], community: [] });
+    if (['/v1/library/playlists', '/v1/music/jobs', '/v1/music/jobs/ended'].includes(url)) return Response.json([]);
+    return Response.json({});
+  }));
+  const originalUrl = window.location.href;
+  const originalState = window.history.state;
+  window.history.replaceState(null, '', '/');
+  try {
+    await act(async () => root.render(<AuthProvider><ResponsiveProvider><App /></ResponsiveProvider></AuthProvider>));
+    openModelSettings();
+    const popoverSelector = '[role="dialog"][aria-label="Model settings"]';
+    const popover = document.querySelector(popoverSelector);
+    expect(popover).not.toBeNull();
+
+    if (source === 'popover') {
+      click([...popover!.querySelectorAll('button')].find(button => button.textContent?.startsWith('Models and engines'))!);
+    } else if (source === 'sidebar') {
+      click(host.querySelector('aside button[title="Models and engines"]')!);
+    } else {
+      act(() => { window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models' })); });
+    }
+    await flush();
+
+    const settings = host.querySelector('[role="dialog"][aria-modal="true"]');
+    expect(settings?.querySelector('#settings-page-title')?.textContent).toBe('Models and engines');
+    expect(document.querySelector(popoverSelector)).toBeNull();
+  } finally {
+    act(() => root.render(null));
+    queryClient.clear();
+    window.history.replaceState(originalState, '', originalUrl);
+  }
+});
+
 it('sends the chosen library backing with the same score and words', async () => {
   const abc = 'X:1\nM:4/4\nL:1/16\nQ:1/4=120\nK:C\nV: Vocal\n"C"z16|';
   librarySongs = [{ id: 'backing', title: 'Instrumental recording', audioUrl: '/test.wav' } as Song];
@@ -1391,7 +1432,7 @@ describe('Create score card', () => {
     act(() => root.render(panel({})));
     await flush();
     expect(host.textContent).toContain('scoreEmptyTitle');
-    expect(host.textContent).toContain('scoreEmptyHint');
+    expect(host.textContent).not.toContain('scoreEmptyHint');
     expect(abcField()).toBeNull();
     expect(buttonNamed('composeScore')).toBeDefined();
     click(buttonNamed('scoreOwnMelodyMenu')!);

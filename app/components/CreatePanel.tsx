@@ -629,6 +629,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const writingText = songWritingStrings[language];
   const tt = t as unknown as (key: string) => string;
   const musicStrings = musicSourceStrings[language];
+  const [modelSettingsKey, setModelSettingsKey] = useState(0);
+  useLayoutEffect(() => {
+    const resetPicker = () => setModelSettingsKey(key => key + 1);
+    window.addEventListener('yue:settings-opened', resetPicker);
+    return () => window.removeEventListener('yue:settings-opened', resetPicker);
+  }, []);
   const cloud = musicEngine === 'openrouter';
   const nativeEngine = isProfileMusicEngine(musicEngine) ? musicEngine : undefined;
   const [aceTask, setAceTask] = useState(newAceTask);
@@ -3216,7 +3222,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </p>
         {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
           <>
-            <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('coverScoreDifference')}</p>
             {fileProblem?.field === 'score' && <div className="mt-2">
               <ErrorNote compact text={fileProblem.text} action={{ label: tt('scoreChooseAnother'), run: () => openMelodySource('abc'), disabled: scoreEditsDisabled }} />
             </div>}
@@ -3337,15 +3342,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 }} />
               {midiImportOptions[language].keep}
             </label>}
-            {!hasScore && !editingEmptyAbc && <div className="mt-3">
-              <p className="text-sm font-semibold">{tt('scoreEmptyTitle')}</p>
-              <p className="mt-1 text-xs text-zinc-500">{tt('scoreEmptyHint')}</p>
-            </div>}
+            {!hasScore && !editingEmptyAbc && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreEmptyTitle')}</p>}
             <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
               <SecondaryButton
                 onClick={() => void runComposition()}
                 disabled={scoreEditsDisabled || !ready}
-                className={!hasScore ? 'min-h-9 border-pink-300! text-pink-700! dark:border-pink-400/50! dark:text-pink-300! max-md:min-h-11' : ''}
+                className="max-md:min-h-11"
               >
                 <FileMusic size={13} aria-hidden />
                 {hasScore ? tt('composeScoreAgain') : tt('composeScore')}
@@ -3364,8 +3366,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 : <PickerPill key={hasScore ? 'existing' : 'empty'} label={hasScore ? tt('scoreMore') : tt('scoreOwnMelodyMenu')}
                   align={hasScore ? 'right' : 'left'} showLabel={false} sheet
                   icon={hasScore ? <Ellipsis size={16} aria-hidden /> : undefined} value={hasScore ? undefined : tt('scoreOwnMelodyMenu')}
-                  className={hasScore ? '[&>button]:w-full @[480px]:[&>button]:w-9'
-                    : '[&>button]:border-pink-300! [&>button]:bg-transparent! [&>button]:py-1.5 [&>button>span]:text-xs! [&>button>span]:text-pink-700! dark:[&>button]:border-pink-400/50! dark:[&>button>span]:text-pink-300!'}>
+                  className={hasScore ? '[&>button]:w-full @[480px]:[&>button]:w-9' : undefined}>
                   {close => <ScoreSourceMenu existing={hasScore} t={tt} close={close} onPick={openMelodySource} onClear={clearScore} />}
                 </PickerPill>}
             </div>
@@ -3551,7 +3552,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 })}
               </>}
             </PickerPill>
-            {modelHasSettings && <PickerPill kind="dialog" className="min-w-0 max-w-[45%] shrink" label={settingsShowsEngine ? musicStrings.engineShort : musicStrings.modelSettings}
+            {modelHasSettings && <PickerPill key={modelSettingsKey} kind="dialog" className="min-w-0 max-w-[45%] shrink" label={settingsShowsEngine ? musicStrings.engineShort : musicStrings.modelSettings}
               showLabel={settingsShowsEngine} align="right" value={settingsValue}>
               {() => <div className="space-y-3 p-1">{modelSettings}</div>}
             </PickerPill>}
@@ -4472,13 +4473,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             >
               {t('profile')}: <b className="text-zinc-700 underline decoration-dotted underline-offset-2 dark:text-zinc-200">{profileLabel}</b>
             </button>
-            {catalog?.version && <span className="font-mono text-[10px] text-zinc-400">yue2.cpp {catalog.version.split(' ')[0]}</span>}
           </div>
           {setup?.hardware?.recommended && <>
             <p className="px-1 text-[10px] text-zinc-400">
               {setup.hardware.gpuName}{setup.hardware.totalVramGb ? `, ${formatSize(setup.hardware.totalVramGb * 1024 ** 3, language)}` : ''} · {t('recommendedForMachine')}{' '}
               {recommendedLabel}
-              {recommendedPrecision && recommendedPrecision !== recommendedBackbone.id && ` · ${recommendedPrecision}`}
             </p>
             {!scoreShowsCatalogueAlert && catalogueAlert}
           </>}

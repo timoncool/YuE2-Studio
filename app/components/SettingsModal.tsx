@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { BarChart3, Bell, Boxes, Bug, Cloud, Gauge, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useAuth } from '../context/AuthContext';
@@ -83,6 +83,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
   const [modelsVisited, setModelsVisited] = useState(false);
   const modelSelection = useRef<SetupSelection>(null);
   const [savingModels, setSavingModels] = useState(false);
+  useLayoutEffect(() => {
+    if (isOpen) window.dispatchEvent(new Event('yue:settings-opened'));
+  }, [isOpen]);
   useEffect(() => {
     if (!isOpen) setModelsVisited(false);
     else if (section === 'models') setModelsVisited(true);
