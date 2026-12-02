@@ -1,6 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
+import { libraryChanged, readNativeSongs, useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
 import { readOk, readStatus, sameFailure, statusFailure } from '../services/toolStatus';
 import { stemNameKey } from '../services/stemName';
 import { karaokeReason, recogniseLyricsFrom, type LyricsHeardFrom } from '../services/karaoke';
@@ -15,12 +14,11 @@ import { transcribeWithNativeOpenRouter } from '../services/nativeOpenRouter';
 import { apiUrl } from '../services/apiBase';
 import { openAudioEditor } from '../services/audioEditor';
 import { StemMixer } from './StemMixer';
-import { loadNativeLibrarySongs, mapNativeLibrarySong } from '../services/nativeLibrary';
+import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import type { NativeLibrarySong, YueRequest } from '../types';
 import { ControlFoleyTool } from './ControlFoleyTool';
 import { SoundEffectsTool } from './SoundEffectsTool';
-import { stemOf } from '../services/songStems';
-import { derivedBy, libraryFailure, restoredOf, stemForRestore, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
+import { derivedBy, restoredOf, stemForRestore, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
 import { RestoreTool } from './RestoreTool';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MidiTool } from './midi/MidiTool';
@@ -91,16 +89,6 @@ const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
 const transcriptSources = new Map<string, LyricsHeardFrom>();
 const recognitionRuns = new Map<string, number>();
-const restoreLibraryKey = ['library', 'restore-sources'] as const;
-
-async function readNativeSongs(signal?: AbortSignal): Promise<NativeLibrarySong[]> {
-  const response = await fetch('/v1/library/songs', signal ? { signal, cache: 'no-store' } : undefined);
-  if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-  const body = await response.json();
-  const list = Array.isArray(body) ? body : body?.songs;
-  if (!Array.isArray(list)) throw new Error('Invalid native library response');
-  return list;
-}
 
 const rememberedTool = (): ToolId => {
   try {
@@ -128,11 +116,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [songId, setSongId] = useState(initialSongId ?? '');
   const [trackPick, setTrackPick] = useState<SoundPick | null>(null);
   const [status, setStatus] = useState<SeparationStatus | null>(null);
-  const [stems, setStems] = useState<string[]>([]);
+  const [nativeStems, setNativeStems] = useState<{ songId: string; stems: string[] } | null>(null);
+  const stems = nativeStems?.songId === songId ? nativeStems.stems : [];
   const [busy, setBusy] = useState(false);
   const settingsRevision = useRef(0);
+  const stemReadRevision = useRef(0);
   // separating again replaces the stems the song has: asked first
-  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replaceStemsFor, setReplaceStemsFor] = useState<string | null>(null);
+  if (replaceStemsFor !== null && replaceStemsFor !== songId) setReplaceStemsFor(null);
   const [error, setError] = useState<Failure | null>(null);
   const [statusError, setStatusError] = useState<Failure | null>(null);
   const [asrError, setAsrError] = useState<string | null>(null);
@@ -140,27 +131,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [processError, setProcessError] = useState<string | null>(null);
   const [tool, setTool] = useState<ToolId>(() => initialTool ?? rememberedTool());
   const [listOnly, setListOnly] = useState(!initialTool);
-  const restoreLibrary = useLibrarySongs(tool === 'restore');
-  const restoreSources = useQuery({
-    queryKey: restoreLibraryKey,
-    queryFn: ({ signal }) => readNativeSongs(signal),
-    enabled: tool === 'restore',
-    staleTime: 0,
-    refetchOnMount: 'always',
-  });
-  const queryClient = useQueryClient();
-  useEffect(() => {
-    if (tool !== 'restore') return;
-    return queryClient.getQueryCache().subscribe(event => {
-      if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
-      const { query } = event;
-      if (query.options.queryFn !== loadNativeLibrarySongs && query.queryKey !== restoreLibraryKey) return;
-      // Revert the invalidation too, so another change can interrupt the replacement read.
-      if (query.state.data === undefined && query.state.fetchStatus === 'fetching') {
-        void query.cancel({ silent: true, revert: true });
-      }
-    });
-  }, [queryClient, tool]);
+  const isRestore = tool === 'restore';
+  const restoreLibrary = useLibrarySongs(isRestore, true);
+  const restoreSongs = useMemo(() => restoreLibrary.data?.filter(song => song.audioUrl && !song.isGenerating), [restoreLibrary.data]);
   useEffect(() => { if (initialTool) { setTool(initialTool); setListOnly(false); } }, [initialTool]);
   const choose = (next: ToolId) => {
     setTool(next);
@@ -185,29 +158,43 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   // an empty list before the library has answered is not "no songs"
   const [songsLoaded, setSongsLoaded] = useState(false);
   const [songsError, setSongsError] = useState<string | null>(null);
+  const chooseSongOnOpen = useCallback(async (playable: string[]) => {
+    const runOf = (path: string) => readStatus<{ run: ToolRun | null }>(path).then(body => body.run);
+    const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
+    setSongId(current => current || toolsSongOnOpen(playable, runs));
+  }, []);
   const loadSongs = useCallback(async () => {
     try {
       const list = await readNativeSongs();
       const playable = list.filter(song => song.audio_path);
       setSongs(playable);
       setSongsError(null);
-      const runOf = (path: string) => readStatus<{ run: ToolRun | null }>(path).then(body => body.run);
-      const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
-      setSongId(current => current || toolsSongOnOpen(playable.map(song => song.id), runs));
+      await chooseSongOnOpen(playable.map(song => song.id));
     } catch (failure) {
       setSongsError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setSongsLoaded(true);
     }
-  }, []);
+  }, [chooseSongOnOpen]);
+
+  const restoreOpened = useRef(false);
+  useEffect(() => {
+    if (!isRestore || restoreOpened.current || !restoreSongs || restoreLibrary.isFetching || restoreLibrary.isError) return;
+    restoreOpened.current = true;
+    if (!songId) {
+      void chooseSongOnOpen(restoreSongs.map(song => song.id)).catch((failure: unknown) => {
+        setStatusError(statusFailure('toolStatus', failure));
+      });
+    }
+  }, [isRestore, restoreSongs, restoreLibrary.isFetching, restoreLibrary.isError, songId, chooseSongOnOpen]);
 
   // a song made while the page is open is chosen in the picker before this list knows it
   const reloadedFor = useRef('');
   useEffect(() => {
-    if (!songId || !songsLoaded || reloadedFor.current === songId || songs.some(song => song.id === songId)) return;
+    if (isRestore || !songId || !songsLoaded || reloadedFor.current === songId || songs.some(song => song.id === songId)) return;
     reloadedFor.current = songId;
     void loadSongs();
-  }, [songId, songsLoaded, songs, loadSongs]);
+  }, [isRestore, songId, songsLoaded, songs, loadSongs]);
 
   // A track handed over by a menu wins over whatever was chosen here before.
   useEffect(() => {
@@ -215,7 +202,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   }, [initialSongId]);
 
   useEffect(() => {
-    void loadSongs();
+    if (!isRestore) void loadSongs();
+  }, [isRestore, loadSongs]);
+
+  useEffect(() => {
     void readStatus<{ models: CatalogModel[] }>('/v1/openrouter/catalog')
       .then(body => {
         const recognisers = body.models.filter(model => model.capabilities.includes('speech_to_text'));
@@ -224,18 +214,19 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
         setAsrCatalogError(null);
       })
       .catch((problem: unknown) => setAsrCatalogError(statusFailure('openRouterCatalog', problem)));
-  }, [loadSongs]);
+  }, []);
 
   // The separation state, and which stems the chosen track already has.
   const refresh = useCallback(async () => {
     const revision = settingsRevision.current;
+    const stemRead = ++stemReadRevision.current;
     const separation = await readStatus<SeparationStatus>('/v1/separation/status');
     if (revision !== settingsRevision.current) return;
     setStatus(separation);
     if (songId) {
       const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
-      if (revision !== settingsRevision.current) return;
-      setStems(body.stems);
+      if (revision !== settingsRevision.current || stemRead !== stemReadRevision.current) return;
+      setNativeStems({ songId, stems: body.stems });
     }
   }, [songId]);
 
@@ -286,14 +277,8 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     setBusy(false);
   };
 
-  // a stem is a part of a song already: there is nothing in it to separate
-  const chosenIsStem = useMemo(() => {
-    const chosen = songs.find(song => song.id === songId);
-    return chosen ? stemOf(mapNativeLibrarySong(chosen)) !== null : false;
-  }, [songs, songId]);
-
   const separate = async () => {
-    if (!songId) return;
+    if (stemsReason) return;
     setBusy(true);
     setError(null);
     try {
@@ -363,21 +348,26 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const installFailure = status?.download?.error && status.download.error !== 'cancelled' &&
     (!status.download.engine || status.download.engine === status.engine) ? status.download : null;
   const chosen = songs.find(song => song.id === songId);
-  const restoreSongs = restoreLibrary.data?.filter(song => song.audioUrl && !song.isGenerating);
-  const libraryError = tool === 'restore' ? (restoreSources.error || restoreLibrary.error)?.message : songsError;
-  const libraryEmpty = tool === 'restore'
+  const restoreTrack = restoreSongs?.find(song => song.id === songId);
+  const chosenIsStem = derivedBy(restoreTrack, 'stems') || (!isRestore && derivedBy(chosen, 'stems'));
+  const libraryError = isRestore ? restoreLibrary.error?.message : songsError;
+  const libraryEmpty = isRestore
     ? restoreLibrary.isSuccess && restoreSongs?.length === 0
     : songsLoaded && !songsError && songs.length === 0;
   const facts = [
     stems.length > 0 && page.hasStems(stems.length),
     chosenIsStem && page.isStem,
-    derivedBy(chosen, 'restore') && page.restored,
+    derivedBy(isRestore ? restoreTrack : chosen, 'restore') && page.restored,
   ].filter(Boolean).join(' · ');
   const stemMissingBytes = status?.missing_bytes;
   const stemMissingSize = stemMissingBytes && stemMissingBytes > 0 ? bytesText(stemMissingBytes) : undefined;
   const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
     ((status.model.installed && !stemMissingSize) || (settings.runtime === 'cuda' && status.card === null)));
-  const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem') : settings.stems.length === 0 ? page.whichStems : null;
+  const missingStemTrackReason = songsError ? failureStrings[language].songs : songsLoaded ? t('songNotFound') : t('loadingSong');
+  const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem')
+    : !restoreTrack?.metadata && !chosen ? missingStemTrackReason
+    : nativeStems?.songId !== songId ? t('loadingSong')
+    : settings.stems.length === 0 ? page.whichStems : null;
   const stemLabel = (stem: string) => t(stemNameKey(stem));
   const openSettings = (detail: string) => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail }));
   const languages = ['ru', 'en', 'uk', 'be', 'kk', 'zh', 'ja', 'ko', 'pt', 'es', 'de', 'fr', 'it', 'pl', 'cs', 'nl', 'sv', 'fi', 'no', 'da', 'tr', 'el', 'he', 'ar', 'fa', 'hi', 'id', 'vi', 'th', 'hu', 'ro', 'bg', 'sr', 'hr', 'lt', 'lv', 'et'];
@@ -408,13 +398,13 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
         <div className="min-w-0 flex-1 basis-64">
           <SoundSource place="tools-track" label={page.track} hint={page.trackHint}
-            value={trackPick?.songId === songId ? trackPick : songId ? { songId, title: chosen?.title ?? '', origin: 'library' } : null}
+            value={trackPick?.songId === songId ? trackPick : songId ? { songId, title: (isRestore ? restoreTrack : chosen ?? restoreTrack)?.title ?? '', origin: 'library' } : null}
             onChange={pick => {
               setTrackPick(pick);
               setSongId(pick?.songId ?? '');
               if (pick) {
                 if (tool === 'recognise') onRecogniseSongChange?.(pick.songId);
-                if (pick.origin !== 'library') void loadSongs();
+                if (pick.origin !== 'library' && !isRestore) void loadSongs();
               }
             }}
             titleFor={() => `${soundSourceStrings[language].recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`} />
@@ -422,7 +412,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
         {facts && <span className="text-xs text-zinc-600 dark:text-zinc-300">{facts}</span>}
       </div>
       {libraryError && <div className="mt-2"><ErrorNote compact text={failureStrings[language].songs} detail={libraryError} action={{ label: t('refresh'), run: () => {
-        if (tool === 'restore') { void restoreLibrary.refetch(); void restoreSources.refetch(); }
+        if (isRestore) void restoreLibrary.refetch();
         else void loadSongs();
       } }} /></div>}
       {libraryEmpty && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</p>}
@@ -453,7 +443,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             </PrimaryButton>
           ) : (
             <>
-              <PrimaryButton onClick={() => (replacing.length > 0 ? setConfirmReplace(true) : void separate())}
+              <PrimaryButton onClick={() => (replacing.length > 0 ? setReplaceStemsFor(songId) : void separate())}
                 disabled={!status?.ready || Boolean(stemsReason) || running || busy}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {stems.length > 0 ? t('stemsAgain') : t('stemsStart')}
@@ -532,34 +522,31 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
             </div>
           </div>
           <ConfirmDialog
-            isOpen={confirmReplace}
+            isOpen={replaceStemsFor !== null && replaceStemsFor === songId && !stemsReason}
             title={t('replaceStemsTitle')}
             message={t('replaceStemsMessage').replace('{stems}', () => replacing.map(stemLabel).join(', '))}
             confirmLabel={t('replaceStemsConfirm')}
-            onConfirm={() => { setConfirmReplace(false); void separate(); }}
-            onCancel={() => setConfirmReplace(false)}
+            onConfirm={() => { setReplaceStemsFor(null); void separate(); }}
+            onCancel={() => setReplaceStemsFor(null)}
           />
         </ToolCard>
       );
       case 'midi': return <MidiTool songId={songId} songTitle={chosen?.title ?? ''} recorded={chosen?.metadata?.recorded === true} />;
       case 'restore': {
-        const restoreTrack = restoreSongs?.find(song => song.id === songId);
-        const sources = restoreSources.data?.filter(song => song.audio_path);
-        const source = sources?.find(song => song.id === songId);
-        const { stem, sourceId } = sources ? stemForRestore(sources, songId, key => t(key as never))
+        const { stem, sourceId } = restoreSongs ? stemForRestore(restoreSongs, songId, key => t(key as never))
           : { stem: null, sourceId: null };
-        const restoredId = sources ? restoredOf(sources, songId) : null;
+        const restoredId = restoreSongs ? restoredOf(restoreSongs, songId) : null;
         let trackUnavailableReason: string | null = null;
         if (songId) {
-          if (restoreLibrary.isError || restoreSources.isError) trackUnavailableReason = failureStrings[language].songs;
-          else if (restoreLibrary.isPending || restoreLibrary.isFetching || restoreSources.isPending || restoreSources.isFetching) {
+          if (restoreLibrary.isError) trackUnavailableReason = failureStrings[language].songs;
+          else if (restoreLibrary.isPending || restoreLibrary.isFetching) {
             trackUnavailableReason = t('loadingSong');
-          } else if (!restoreTrack || !source) trackUnavailableReason = t('songNotFound');
+          } else if (!restoreTrack?.metadata) trackUnavailableReason = t('songNotFound');
         }
-        return <RestoreTool key={restoredId} songId={songId} songTitle={restoreTrack?.title ?? ''} restoredId={restoredId}
+        return <RestoreTool songId={songId} songTitle={restoreTrack?.title ?? ''} restoredId={restoredId}
           trackUnavailableReason={trackUnavailableReason}
-          chosenIsRestored={derivedBy(source, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
-          onDone={() => { void loadSongs(); void restoreLibrary.refetch(); void restoreSources.refetch(); }} />;
+          chosenIsRestored={derivedBy(restoreTrack, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
+          onDone={libraryChanged} />;
       }
       case 'recognise': return (
           <ToolCard icon={<FileAudio size={17} />} title={page.recognise}

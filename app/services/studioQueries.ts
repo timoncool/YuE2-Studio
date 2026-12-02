@@ -1,7 +1,9 @@
-import { QueryClient, useQuery, type Query } from '@tanstack/react-query';
-import type { Playlist, Song } from '../types';
+import { QueryClient, useQuery, useQueryClient, type Query } from '@tanstack/react-query';
+import { useLayoutEffect } from 'react';
+import type { NativeLibrarySong, Playlist, Song } from '../types';
 import { apiUrl } from './apiBase';
-import { listTrash, loadNativeLibrarySongs, loadNativePlaylists } from './nativeLibrary';
+import { listTrash, loadNativePlaylists, mapNativeLibrarySong, setNativeSongNote } from './nativeLibrary';
+import { libraryFailure } from './toolsSong';
 
 /**
  * The window's shared reads of the studio service. What several screens show
@@ -235,14 +237,65 @@ export async function changeCoverLook(change: Partial<Pick<CoverLook, 'photo' | 
 
 const libraryKey = ['library'] as const;
 const librarySongsKey = [...libraryKey, 'songs'] as const;
+const librarySongsFilter = { queryKey: librarySongsKey, exact: true };
 const libraryPlaylistsKey = [...libraryKey, 'playlists'] as const;
+
+type LibrarySong = Song & { metadata?: { derived: unknown } };
+const needsLibraryLineage = (song: LibrarySong) => Boolean(song.audioUrl && !song.isGenerating && !song.metadata);
+const generationNoteWrites = new Map<string, { note: string }>();
+
+export async function saveGenerationSongNote(songId: string, note: string): Promise<Song> {
+  const write = { note };
+  generationNoteWrites.set(songId, write);
+  try {
+    return await setNativeSongNote(songId, note);
+  } finally {
+    if (generationNoteWrites.get(songId) === write) generationNoteWrites.delete(songId);
+  }
+}
+
+export async function readNativeSongs(signal?: AbortSignal): Promise<NativeLibrarySong[]> {
+  const response = await fetch('/v1/library/songs', signal ? { signal, cache: 'no-store' } : undefined);
+  if (!response.ok) {
+    const body = await response.text();
+    throw new Error(body.trim() ? libraryFailure(response.status, body) : `Native library request failed (${response.status})`);
+  }
+  const body = await response.json();
+  const list = Array.isArray(body) ? body : body?.songs;
+  if (!Array.isArray(list)) throw new Error('Invalid native library response');
+  return list;
+}
 
 /**
  * The library's songs, newest first. Everything that writes a song says so,
  * so a read is kept until then rather than repeated for every screen showing it.
  */
-export function useLibrarySongs(enabled = true) {
-  return useQuery({ queryKey: librarySongsKey, queryFn: loadNativeLibrarySongs, staleTime: Infinity, enabled });
+export function useLibrarySongs(enabled = true, refreshOnOpen = false) {
+  const client = useQueryClient();
+  useLayoutEffect(() => {
+    if (!enabled || !refreshOnOpen) return;
+    // The opening fetch must not join a request that predates Restore.
+    void client.cancelQueries({ ...librarySongsFilter, fetchStatus: 'fetching' });
+  }, [client, enabled, refreshOnOpen]);
+  return useQuery({
+    queryKey: librarySongsKey,
+    queryFn: async ({ signal }): Promise<LibrarySong[]> => {
+      const nativeSongs = await readNativeSongs(signal);
+      return nativeSongs.map(song => {
+        const mapped = mapNativeLibrarySong(song);
+        const pending = generationNoteWrites.get(song.id);
+        return {
+          ...mapped,
+          note: pending ? pending.note : mapped.note,
+          // Keep lineage even for a file restored without a library parent.
+          metadata: { derived: song.metadata?.derived },
+        };
+      });
+    },
+    staleTime: refreshOnOpen ? 0 : Infinity,
+    refetchOnMount: refreshOnOpen ? 'always' : true,
+    enabled,
+  });
 }
 
 export function useLibraryPlaylists() {
@@ -262,6 +315,10 @@ export function useLibraryTrashedSongs(enabled = true) {
 
 /** Something was written into the library: every screen showing it reads it again. */
 export function libraryChanged(): void {
+  // Invalidation alone deduplicates against an in-flight read without a snapshot.
+  if (queryClient.getQueryData(librarySongsKey) === undefined) {
+    void queryClient.cancelQueries({ ...librarySongsFilter, fetchStatus: 'fetching' });
+  }
   void queryClient.invalidateQueries({ queryKey: libraryKey });
 }
 
@@ -274,11 +331,27 @@ export function playlistsChanged(): Promise<void> {
  * read has landed there is nothing to apply it to, so the library is read.
  */
 export function updateLibrarySongs(change: (songs: Song[]) => Song[]): void {
-  if (queryClient.getQueryData(librarySongsKey) === undefined) {
+  const query = queryClient.getQueryCache().find<LibrarySong[]>(librarySongsFilter);
+  if (!query || query.state.data === undefined) {
     libraryChanged();
     return;
   }
-  queryClient.setQueryData<Song[]>(librarySongsKey, songs => songs && change(songs));
+  const current = query.state.data;
+  const cachedById = new Map(current.map(song => [song.id, song]));
+  const updated = change(current).map((song: LibrarySong) => {
+    const cached = cachedById.get(song.id);
+    if (song.metadata || !cached?.metadata) return song;
+    // Mapped mutation responses omit raw lineage even when it hasn't changed.
+    if (song.derived?.tool !== cached.derived?.tool || song.derived?.from !== cached.derived?.from ||
+      song.derived?.settings?.stem !== cached.derived?.settings?.stem) return song;
+    return { ...song, metadata: cached.metadata };
+  });
+  // A local edit is not a successful server refresh.
+  if (query.state.status === 'error') query.setState({ data: updated });
+  else queryClient.setQueryData(librarySongsKey, updated);
+  if (updated.some(needsLibraryLineage)) {
+    void queryClient.invalidateQueries(librarySongsFilter);
+  }
 }
 
 export function updateLibraryPlaylists(change: (playlists: Playlist[]) => Playlist[]): void {
@@ -290,8 +363,8 @@ export function updateLibraryPlaylists(change: (playlists: Playlist[]) => Playli
 }
 
 /** The library as this window last read it, for code outside a component. */
-export function librarySongsNow(): Song[] | undefined {
-  return queryClient.getQueryData<Song[]>(librarySongsKey);
+export function librarySongsNow(): LibrarySong[] | undefined {
+  return queryClient.getQueryData<LibrarySong[]>(librarySongsKey);
 }
 
 const LIBRARY_READ_GAP_MS = 2_000;

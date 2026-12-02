@@ -8,8 +8,8 @@ import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { songErrorText } from '../i18n/songErrors';
 import type { Song, YueJob, YueProgress, YueRequest } from '../types';
 import { followEngineProgress, stageDetail, type StageClock } from './engineProgress';
-import { mapNativeLibrarySong, setNativeSongNote } from './nativeLibrary';
-import { hubStateChanged, playlistsChanged, queryClient, readJson, updateLibraryPlaylists, updateLibrarySongs, useLibrarySongs } from './studioQueries';
+import { mapNativeLibrarySong } from './nativeLibrary';
+import { hubStateChanged, playlistsChanged, queryClient, readJson, saveGenerationSongNote, updateLibraryPlaylists, updateLibrarySongs, useLibrarySongs } from './studioQueries';
 
 /**
  * The songs being made, as cards in the list. A card follows its engine job
@@ -64,7 +64,7 @@ function takePendingNote(cardId: string, made: Song[], onError: (message: string
   pendingNotes.delete(cardId);
   if (!note || made.length === 0) return undefined;
   const ids = new Set(made.map(song => song.id));
-  for (const song of made) setNativeSongNote(song.id, note).catch((error: Error) => onError(error.message));
+  for (const song of made) saveGenerationSongNote(song.id, note).catch((error: Error) => onError(error.message));
   updateLibrarySongs(songs => songs.map(song => (ids.has(song.id) ? { ...song, note } : song)));
   return note;
 }

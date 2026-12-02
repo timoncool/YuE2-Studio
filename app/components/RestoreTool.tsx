@@ -65,8 +65,9 @@ export const RestoreTool: React.FC<{
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [statusError, setStatusError] = useState<Failure | null>(null);
-  const [replaceSongId, setReplaceSongId] = useState<string | null>(null);
-  if (replaceSongId !== null && replaceSongId !== songId) setReplaceSongId(null);
+  const [replacement, setReplacement] = useState<{ songId: string; restoredId: string } | null>(null);
+  const matchesReplacement = replacement?.songId === songId && replacement.restoredId === restoredId;
+  if (replacement && !matchesReplacement) setReplacement(null);
 
   const mainButton = useRef<HTMLButtonElement>(null);
   const downloadProgress = useRef<HTMLDivElement>(null);
@@ -138,7 +139,7 @@ export const RestoreTool: React.FC<{
   const replaces = Boolean(restoredId);
   const reason = !songId ? page.chooseTrack : chosenIsRestored ? t('restoreOfRestored') : trackUnavailableReason;
   const canStart = Boolean(status?.ready) && !running && !busy && !reason;
-  const canConfirmReplace = replaceSongId === songId && canStart && replaces;
+  const canConfirmReplace = matchesReplacement && canStart;
   const failure = run?.error || error || status?.error || status?.download?.error;
 
   return (
@@ -179,7 +180,7 @@ export const RestoreTool: React.FC<{
         )) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <PrimaryButton ref={mainButton} onClick={() => (replaces ? setReplaceSongId(songId) : void start())} disabled={!canStart}>
+              <PrimaryButton ref={mainButton} onClick={() => (restoredId ? setReplacement({ songId, restoredId }) : void start())} disabled={!canStart}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {replaces ? t('restoreAgain') : t('restoreStart')}
               </PrimaryButton>
@@ -193,10 +194,10 @@ export const RestoreTool: React.FC<{
               message={t('restoreReplaceMessage')}
               confirmLabel={t('restoreReplaceConfirm')}
               onConfirm={() => {
-                setReplaceSongId(null);
+                setReplacement(null);
                 if (canConfirmReplace) void start();
               }}
-              onCancel={() => setReplaceSongId(null)}
+              onCancel={() => setReplacement(null)}
             />
           </>
         )}
