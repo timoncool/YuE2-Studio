@@ -780,10 +780,19 @@ fn change_target(kind: &str, args: &Value, before: &str, reply: &str) -> String 
 
 /// Writes an agent's change into the studio's journal, where the person reads it.
 async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
+    if matches!(name, "rvc_apply_install_cancel" | "seed_vc_install_cancel") {
+        match serde_json::from_str::<Value>(reply).map(|result| result["newly_cancelled"].as_bool()) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => return,
+            _ => {
+                eprintln!("[ERROR] missing or invalid newly_cancelled in the reply for {name}");
+                return;
+            }
+        }
+    }
     let outcome_field = match name {
         "rvc_voice_remove" => Some("removed"),
         "playlist_select_preferred_take" => Some("changed"),
-        "rvc_apply_install_cancel" | "seed_vc_install_cancel" => Some("cancelled"),
         _ => None,
     };
     if outcome_field.is_some_and(|field| serde_json::from_str::<Value>(reply).is_ok_and(|result| result[field] == false)) {
@@ -4310,7 +4319,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn library_rating_tools_filter_compact_results_and_write_the_journal() {
+    async fn library_rating_and_converter_install_cancel_tools_write_the_journal() {
         let folder = tempfile::tempdir().unwrap();
         let library = crate::library::Library::open_at(":memory:".into(), folder.path().join("media")).unwrap();
         let make_song = |title: &str| library.create_song(serde_json::from_value(json!({
@@ -4323,15 +4332,27 @@ mod tests {
         library.set_song_liked_at(&without_rating.id, true, Some("100")).unwrap().unwrap();
         library.set_song_rating(&low.id, Some(3)).unwrap().unwrap();
         library.set_song_rating(&unrelated.id, Some(5)).unwrap().unwrap();
+        let rvc_installer = std::sync::Arc::new(crate::rvc_apply::Installer::default());
+        let rvc_cancel = {
+            let installer = rvc_installer.clone();
+            let downloader = std::sync::Arc::new(crate::downloads::Downloader::new(folder.path().join("models")));
+            move || {
+                let installer = installer.clone();
+                let downloader = downloader.clone();
+                async move { installer.cancel(&downloader).await }
+            }
+        };
         let app = Router::new()
             .route("/v1/library/songs", axum::routing::get(crate::library_songs))
             .route("/v1/library/songs/{id}", axum::routing::get(crate::library_song))
             .route("/v1/library/songs/{id}/rating", axum::routing::put(crate::set_library_song_rating))
             .route("/v1/library/songs/{id}/liked", axum::routing::put(crate::set_library_song_liked))
             .route("/v1/library/liked", axum::routing::get(crate::library_liked))
+            .route("/v1/rvc/apply/setup", axum::routing::delete(rvc_cancel))
+            .route("/v1/seed-vc/install", axum::routing::delete(crate::seed_vc::cancel_install))
             .route("/v1/journal", axum::routing::post(crate::write_journal))
             .with_state(library.clone());
-        assert!(API.set(app).is_ok(), "the test needs its own studio router");
+        assert!(API.set(app.clone()).is_ok(), "the test needs its own studio router");
 
         let call = |name: &str, arguments: Value| {
             let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
@@ -4430,12 +4451,57 @@ mod tests {
             assert_eq!(line.text, text);
         }
 
-        for (index, tool) in ["rvc_apply_install_cancel", "seed_vc_install_cancel"].into_iter().enumerate() {
-            journal_change(tool, &json!({}), "", r#"{"cancelled":false}"#).await;
-            assert_eq!(library.journal(10).unwrap().len(), journal.len() + index, "{tool}");
-            journal_change(tool, &json!({}), "", r#"{"cancelled":true}"#).await;
+        let _seed_fixture = crate::seed_vc::MOCK_INSTALL_LOCK.lock().await;
+        let check_cancel = |tool, cancelled, newly_cancelled| async move {
+            let reply = call(tool, json!({})).await;
+            assert_eq!(reply["isError"], false, "{tool}: {reply}");
+            assert_eq!(reply["structuredContent"], json!({
+                "cancelled": cancelled, "newly_cancelled": newly_cancelled,
+            }), "{tool}");
+        };
+        for (tool, path) in [
+            ("rvc_apply_install_cancel", "/v1/rvc/apply/setup"),
+            ("seed_vc_install_cancel", "/v1/seed-vc/install"),
+        ] {
+            let rvc_installer = &rvc_installer;
+            let set_installing = |installing: bool| async move {
+                if tool == "rvc_apply_install_cancel" {
+                    rvc_installer.set_mock_install(installing).await;
+                } else {
+                    let attempt = installing.then(|| {
+                        (crate::seed_vc::Converter::SeedVc, tokio::sync::watch::channel(false).0)
+                    });
+                    crate::seed_vc::set_mock_install(attempt).await;
+                }
+            };
+            let before = library.journal(10).unwrap().len();
+            check_cancel(tool, false, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before, "{tool}");
+
+            set_installing(true).await;
+            check_cancel(tool, true, true).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            check_cancel(tool, true, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            set_installing(false).await;
+
+            set_installing(true).await;
+            let request = Request::builder().method(Method::DELETE).uri(path).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{tool}");
+            let bytes = axum::body::to_bytes(response.into_body(), LIMIT).await.unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply, json!({"cancelled": true, "newly_cancelled": true}), "{tool}");
+            check_cancel(tool, true, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            set_installing(false).await;
+
+            set_installing(true).await;
+            check_cancel(tool, true, true).await;
+            set_installing(false).await;
             let entries = library.journal(10).unwrap();
-            assert_eq!(entries.len(), journal.len() + index + 1, "{tool}");
+            assert_eq!(entries.len(), before + 2, "{tool}");
+            assert_eq!(entries[0].source, "agent");
             assert_eq!(entries[0].verb, "cancelled");
             assert_eq!(entries[0].kind, "download");
         }

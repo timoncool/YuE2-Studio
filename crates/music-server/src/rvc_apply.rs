@@ -29,6 +29,24 @@ pub(super) struct Installer {
     state: tokio::sync::Mutex<InstallState>,
 }
 
+impl Installer {
+    pub(super) async fn cancel(&self, downloader: &downloads::Downloader) -> Json<Value> {
+        let installer = self.state.lock().await;
+        if let Some(attempt) = &installer.attempt {
+            let newly_cancelled = attempt.cancel();
+            downloader.cancel_for(INSTALL_SCOPE).await;
+            Json(json!({"cancelled": true, "newly_cancelled": newly_cancelled}))
+        } else {
+            Json(json!({"cancelled": false, "newly_cancelled": false}))
+        }
+    }
+
+    #[cfg(test)]
+    pub(super) async fn set_mock_install(&self, installing: bool) {
+        self.state.lock().await.attempt = installing.then(|| Arc::new(InstallAttempt::default()));
+    }
+}
+
 #[derive(Default)]
 struct InstallState {
     attempt: Option<Arc<InstallAttempt>>,
@@ -42,9 +60,10 @@ struct InstallAttempt {
 }
 
 impl InstallAttempt {
-    fn cancel(&self) {
-        self.cancelled.store(true, Ordering::Relaxed);
+    fn cancel(&self) -> bool {
+        let newly_cancelled = !self.cancelled.swap(true, Ordering::Relaxed);
         self.wake.notify_one();
+        newly_cancelled
     }
 
     fn cancelled(&self) -> bool {
@@ -117,14 +136,7 @@ fn download_failure(cancelled: bool, outcome: anyhow::Result<()>) -> Option<(&'s
 }
 
 pub(super) async fn cancel_install(State(state): State<AppState>) -> Json<Value> {
-    let installer = state.rvc_quick.installer.state.lock().await;
-    if let Some(attempt) = &installer.attempt {
-        attempt.cancel();
-        state.separator.downloader().cancel_for(INSTALL_SCOPE).await;
-        Json(json!({"cancelled": true}))
-    } else {
-        Json(json!({"cancelled": false}))
-    }
+    state.rvc_quick.installer.cancel(state.separator.downloader()).await
 }
 
 async fn setup_status(state: &AppState) -> Value {
@@ -1019,7 +1031,7 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn installer_progress_reports_both_phases_and_cancellation() {
+    async fn rvc_install_cancel_reports_progress_for_both_phases() {
         let phase = |asset: &str, downloaded_bytes, done| downloads::DownloadProgress {
             asset_id: asset.into(),
             scope: Some(INSTALL_SCOPE.into()),
@@ -1041,7 +1053,8 @@ mod tests {
         assert_eq!(model["asset_id"], "model");
 
         let attempt = InstallAttempt::default();
-        attempt.cancel();
+        assert!(attempt.cancel());
+        assert!(!attempt.cancel());
         tokio::time::timeout(std::time::Duration::from_secs(1), attempt.wake.notified()).await.unwrap();
         let (code, detail) = download_failure(attempt.cancelled(), Ok(())).unwrap();
         let mut cancelled = phase("model", 175, true);

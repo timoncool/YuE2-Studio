@@ -190,10 +190,19 @@ pub(super) async fn install(
 
 pub(super) async fn cancel_install() -> Json<Value> {
     let installer = INSTALL.lock().await;
-    if let Some(cancel) = &installer.cancel {
-        cancel.send_replace(true);
-    }
-    Json(json!({"cancelled": installer.cancel.is_some()}))
+    let newly_cancelled = installer.cancel.as_ref().is_some_and(|cancel| !cancel.send_replace(true));
+    Json(json!({"cancelled": installer.cancel.is_some(), "newly_cancelled": newly_cancelled}))
+}
+
+#[cfg(test)]
+pub(super) static MOCK_INSTALL_LOCK: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
+
+#[cfg(test)]
+pub(super) async fn set_mock_install(attempt: Option<(Converter, tokio::sync::watch::Sender<bool>)>) {
+    *INSTALL.lock().await = match attempt {
+        Some((converter, cancel)) => InstallState { converter: Some(converter), cancel: Some(cancel), code: None },
+        None => InstallState::default(),
+    };
 }
 
 fn download_failure(cancelled: bool, result: anyhow::Result<()>) -> Option<(&'static str, String)> {
@@ -623,24 +632,19 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn delete_cancels_the_job_even_before_the_first_transfer() {
+    async fn install_cancel_stops_the_job_even_before_the_first_transfer() {
+        let _fixture = MOCK_INSTALL_LOCK.lock().await;
         let (cancel, receiver) = tokio::sync::watch::channel(false);
-        let mut installer = INSTALL.lock().await;
-        *installer = InstallState {
-            converter: Some(Converter::SoulX),
-            cancel: Some(cancel),
-            code: None,
-        };
-        let progress = installer.progress(None, Converter::SoulX.asset().bytes);
+        set_mock_install(Some((Converter::SoulX, cancel))).await;
+        let progress = INSTALL.lock().await.progress(None, Converter::SoulX.asset().bytes);
         assert_eq!(progress["done"], false);
         assert_eq!(progress["scope"], SCOPE);
         assert_eq!(progress["total_bytes"], Converter::SoulX.asset().bytes);
-        drop(installer);
 
-        assert_eq!(cancel_install().await.0["cancelled"], true);
+        assert_eq!(cancel_install().await.0, json!({"cancelled": true, "newly_cancelled": true}));
         assert!(*receiver.borrow());
         assert_eq!(download_failure(true, Ok(())).unwrap().0, "download_cancelled");
-        *INSTALL.lock().await = InstallState::default();
+        set_mock_install(None).await;
         assert_eq!(cancel_install().await.0["cancelled"], false);
     }
 
