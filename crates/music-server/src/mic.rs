@@ -180,33 +180,41 @@ pub fn level() -> f32 {
     f32::from_bits(peak_cell().load(Ordering::Relaxed))
 }
 
-fn device_name(d: &cpal::Device) -> Option<String> {
-    use cpal::traits::DeviceTrait;
-    d.description().ok().map(|desc| desc.name().to_string())
+#[derive(serde::Serialize)]
+pub struct InputDevice {
+    id: String,
+    name: String,
 }
 
 /// The microphones, the system's default first.
-pub fn input_devices() -> Vec<String> {
-    use cpal::traits::HostTrait;
+pub fn input_devices() -> Vec<InputDevice> {
+    use cpal::traits::{DeviceTrait, HostTrait};
     let host = cpal::default_host();
-    let def = host.default_input_device().and_then(|d| device_name(&d));
-    let mut names = Vec::new();
-    if let Some(n) = &def {
-        names.push(n.clone());
-    }
-    if let Ok(devs) = host.input_devices() {
-        for d in devs {
-            if let Some(n) = device_name(&d) {
-                if Some(&n) != def.as_ref() {
-                    names.push(n);
-                }
+    let inputs = match host.input_devices() {
+        Ok(devices) => Some(devices),
+        Err(error) => {
+            eprintln!("[ERROR] could not enumerate microphone inputs: {error}");
+            None
+        }
+    };
+    let mut devices: Vec<InputDevice> = Vec::new();
+    for device in host.default_input_device().into_iter().chain(inputs.into_iter().flatten()) {
+        let (id, description) = match device.id().and_then(|id| Ok((id, device.description()?))) {
+            Ok(info) => info,
+            Err(error) => {
+                eprintln!("[ERROR] could not identify a microphone input: {error}");
+                continue;
             }
+        };
+        let id = id.to_string();
+        if !devices.iter().any(|listed| listed.id == id) {
+            devices.push(InputDevice { id, name: description.name().to_string() });
         }
     }
-    names
+    devices
 }
 
-/// Starts recording into a WAV at `path`; `device` is a microphone's name, none for the system's; `limit` is the
+/// Starts recording into a WAV at `path`; `device` is a microphone's ID, none for the system's; `limit` is the
 /// longest the take may run, in seconds.
 pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>) -> Result<(), Refusal> {
     let mut guard = recorder().lock().map_err(|_| Refusal::new("unavailable", "the recorder is poisoned"))?;
@@ -261,12 +269,14 @@ pub fn start(path: &std::path::Path, device: Option<String>, limit: Option<f64>)
         let host = cpal::default_host();
         let wanted = device;
         let device = match &wanted {
-            Some(name) => host.input_devices().ok().and_then(|mut it| it.find(|d| device_name(d).is_some_and(|n| &n == name))),
+            Some(id) => id.parse::<cpal::DeviceId>().ok()
+                .and_then(|id| host.device_by_id(&id))
+                .filter(DeviceTrait::supports_input),
             None => host.default_input_device(),
         };
         let Some(device) = device else {
             let missing = match &wanted {
-                Some(name) => Refusal::new("device_gone", format!("The microphone {name} is not connected.")),
+                Some(id) => Refusal::new("device_gone", format!("The microphone {id} is not connected.")),
                 None => Refusal::new("no_device", "No microphone was found on this computer."),
             };
             let _ = ready_tx.send(Err(missing));

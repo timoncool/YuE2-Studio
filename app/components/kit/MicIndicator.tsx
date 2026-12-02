@@ -4,6 +4,7 @@ import { useI18n } from '../../context/I18nContext';
 import { errorNoteStrings } from '../../i18n/errorNote';
 import { serviceErrorStrings } from '../../i18n/ruFixServiceErrors';
 import { soundSourceStrings } from '../../i18n/soundSource';
+import { MIC_FAILURE_EVENT, type MicFailureDetail } from '../../services/mic';
 import { PERSON_ONLY, byPerson } from '../../services/person';
 import { SecondaryButton } from './Buttons';
 import { micProblemText, micRecordingTitle, readMicStatus, recordingTime, stopMic, type MicState } from './SoundSource';
@@ -15,6 +16,15 @@ export function MicIndicator() {
   const [mic, setMic] = useState<MicState | null>(null);
   const [stopping, setStopping] = useState(false);
   const [failure, setFailure] = useState<{ message: string; detail?: string; showDetails?: boolean } | null>(null);
+
+  useEffect(() => {
+    const reportFailure = (event: Event) => {
+      const { problem } = (event as CustomEvent<MicFailureDetail>).detail;
+      setFailure({ message: micProblemText(language, problem, '', 0), detail: problem.detail });
+    };
+    window.addEventListener(MIC_FAILURE_EVENT, reportFailure);
+    return () => window.removeEventListener(MIC_FAILURE_EVENT, reportFailure);
+  }, [language]);
 
   useEffect(() => {
     if (stopping) return;
@@ -59,7 +69,7 @@ export function MicIndicator() {
         }
         const problem = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
         const least = body.min_seconds;
-        const message = micProblemText(language, problem, mic.devices[0] ?? '', seconds, least ? { min: least, good: least, max: least } : undefined);
+        const message = micProblemText(language, problem, mic.devices[0]?.name ?? '', seconds, least ? { min: least, good: least, max: least } : undefined);
         const action = { label: errorNoteStrings[language].details, onClick: () => setFailure({ message, detail: problem.detail, showDetails: true }) };
         window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
         return;

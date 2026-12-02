@@ -8,8 +8,8 @@ import { serviceErrorStrings } from '../../i18n/ruFixServiceErrors';
 import type { Language } from '../../i18n/translations';
 import { apiUrl } from '../../services/apiBase';
 import { AUDIO_ACCEPT, AUDIO_EXTENSIONS } from '../../services/audioFiles';
+import { MIC_FAILURE_EVENT, type MicFailureDetail, type MicProblem } from '../../services/mic';
 import { PERSON_ONLY, byPerson } from '../../services/person';
-import { responseJson } from '../../services/rvcVoices';
 import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
 import type { Song } from '../../types';
 import { SecondaryButton } from './Buttons';
@@ -51,33 +51,51 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
   }
 }
 
-export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
+export type MicState = { devices: { id: string; name: string }[]; recording: boolean; seconds: number | null; level: number; full: boolean };
 type MicStatus = MicState & { code?: string; error?: string };
 type MicStopBody = { song_id?: string; title?: string; seconds?: number; code?: string; error?: string; min_seconds?: number };
 type SavedMicTake = Pick<MicStopBody, 'title' | 'seconds'> & { song_id: string };
 type MicSavedDetail = SavedMicTake & { takeId: symbol };
-type Problem = { code: string; detail?: string; filename?: string; minSeconds?: number; interrupted?: boolean };
+type Problem = MicProblem & { filename?: string; minSeconds?: number; interrupted?: boolean };
 
 const MIC_SAVED_EVENT = 'yue:mic-saved';
+const MIC_INTERRUPTED_EVENT = 'yue:mic-interrupted';
 // The take outlives the form; only the instance holding its token can select it.
 let activeMicTake: symbol | null = null;
 let startingMic = false;
 let stoppingMic = false;
+let statusRead = 0;
+let appliedStatusRead = 0;
+let reportedMicFailure = false;
 
 export async function readMicStatus(signal?: AbortSignal) {
-  const takeId = stoppingMic ? null : activeMicTake;
+  const takeId = activeMicTake;
+  const read = ++statusRead;
+  const canTrack = !startingMic && !stoppingMic;
   const response = await fetch(apiUrl('/v1/mic'), signal && { signal });
   if (!response.ok) throw new Error(`HTTP ${response.status}`);
   const state = await response.json() as MicStatus;
-  if (typeof state.recording !== 'boolean') throw new Error('Invalid microphone state');
-  if (takeId && takeId === activeMicTake && !stoppingMic && !signal?.aborted && !state.recording) activeMicTake = null;
+  if (typeof state.recording !== 'boolean' || !Array.isArray(state.devices)) throw new Error('Invalid microphone state');
+  if (canTrack && takeId === activeMicTake && !startingMic && !stoppingMic && !signal?.aborted && read > appliedStatusRead) {
+    appliedStatusRead = read;
+    if (!state.recording) activeMicTake = null;
+    const failed = !state.recording && Boolean(state.code || state.error);
+    const firstFailure = failed && !reportedMicFailure;
+    reportedMicFailure = failed;
+    if (firstFailure) {
+      const detail: MicFailureDetail = { takeId, problem: { code: state.code || 'unavailable', detail: state.error } };
+      const unclaimed = !takeId || window.dispatchEvent(new CustomEvent(MIC_INTERRUPTED_EVENT, { cancelable: true, detail }));
+      if (unclaimed) window.dispatchEvent(new CustomEvent(MIC_FAILURE_EVENT, { detail }));
+    }
+  }
   return state;
 }
 
-export function stopMic(request: { title: string; discard?: boolean; min_seconds?: number }, expectedTake?: symbol) {
+export function stopMic(request: { title: string; discard?: boolean }, expectedTake?: symbol) {
   if (startingMic || stoppingMic || (expectedTake && expectedTake !== activeMicTake)) return null;
   const takeId = activeMicTake;
   stoppingMic = true;
+  appliedStatusRead = statusRead;
   return fetch(apiUrl('/v1/mic/stop'), {
     method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
   }).then(async response => {
@@ -169,10 +187,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const mounted = useRef(false);
   const cancelPendingStart = useRef<(() => void) | null>(null);
   const ownedTake = useRef<symbol | null>(null);
-  const replacedTake = useRef<string | null>(null);
   const busy = phase !== 'idle' || uploading !== null;
-  const fileDisabled = disabled || busy;
-  const draggingFile = over && !fileDisabled;
+  const sourceDisabled = disabled || busy;
+  const draggingFile = over && !sourceDisabled;
   const elsewhere = phase === 'idle' && mic?.recording === true;
 
   const readMic = useCallback(async (signal?: AbortSignal) => {
@@ -181,7 +198,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       if (signal?.aborted) return null;
       setMic(state);
       setProblem(current => (current?.code === 'mic_status' ? null : current));
-      setDevice(current => current || state.devices[0] || '');
+      setDevice(current => current || state.devices[0]?.id || '');
       return state;
     } catch (failure) {
       if (!signal?.aborted) {
@@ -227,18 +244,12 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     };
   }, []);
 
-  const selectTake = useCallback(async (body: SavedMicTake, replacedSongId: string | null) => {
-    const songToTrash = replacedSongId === body.song_id ? null : replacedSongId;
+  const selectTake = useCallback((body: SavedMicTake) => {
     setProblem(current => current?.code === 'unavailable' ? null : current);
     try {
       onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
-      if (songToTrash) {
-        await responseJson(await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songToTrash)}`), { method: 'DELETE' }));
-      }
     } catch (failure) {
       setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
-    } finally {
-      if (songToTrash) window.dispatchEvent(new CustomEvent('yue:library-changed'));
     }
   }, [onChange, text.recordingTitle]);
 
@@ -246,22 +257,34 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     const saved = (event: Event) => {
       const take = (event as CustomEvent<MicSavedDetail>).detail;
       if (ownedTake.current !== take.takeId) return;
-      const replacedSongId = replacedTake.current;
       ownedTake.current = null;
-      replacedTake.current = null;
       setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
       setPhase('idle');
       setQuietSince(null);
-      void selectTake(take, replacedSongId);
+      selectTake(take);
+    };
+    const interrupted = (event: Event) => {
+      const { takeId, problem } = (event as CustomEvent<MicFailureDetail>).detail;
+      if (ownedTake.current !== takeId) return;
+      event.preventDefault();
+      ownedTake.current = null;
+      setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
+      setPhase('idle');
+      setQuietSince(null);
+      setProblem({ ...problem, interrupted: true });
     };
     window.addEventListener(MIC_SAVED_EVENT, saved);
-    return () => window.removeEventListener(MIC_SAVED_EVENT, saved);
+    window.addEventListener(MIC_INTERRUPTED_EVENT, interrupted);
+    return () => {
+      window.removeEventListener(MIC_SAVED_EVENT, saved);
+      window.removeEventListener(MIC_INTERRUPTED_EVENT, interrupted);
+    };
   }, [selectTake]);
 
   const stop = useCallback(async (discard = false) => {
     let requested = false;
     try {
-      const request = stopMic({ discard, title: titleFor?.() ?? micRecordingTitle(language), min_seconds: need?.min }, ownedTake.current ?? undefined);
+      const request = stopMic({ discard, title: titleFor?.() ?? micRecordingTitle(language) }, ownedTake.current ?? undefined);
       if (!request) return;
       requested = true;
       if (mounted.current) setPhase('saving');
@@ -269,7 +292,6 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       if (!response.ok) {
         if (body.code === 'not_recording') {
           ownedTake.current = null;
-          replacedTake.current = null;
           setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
           window.dispatchEvent(new CustomEvent('yue:library-changed'));
           return;
@@ -283,13 +305,12 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       }
       if (discard || !body.song_id) {
         ownedTake.current = null;
-        replacedTake.current = null;
         if (!discard) {
           setProblem({ code: 'recording_song_missing' });
         }
         return;
       }
-      if (!takeId && mounted.current) await selectTake({ ...body, song_id: body.song_id }, null);
+      if (!takeId && mounted.current) selectTake({ ...body, song_id: body.song_id });
       window.dispatchEvent(new CustomEvent('yue:library-changed'));
     } catch (failure) {
       setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
@@ -300,7 +321,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         void readMic();
       }
     }
-  }, [language, need?.min, readMic, selectTake, titleFor]);
+  }, [language, readMic, selectTake, titleFor]);
 
   useEffect(() => {
     if (phase !== 'recording') return;
@@ -315,10 +336,6 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         if (controller.signal.aborted || stoppingMic || !state || ownedTake.current !== takeId) return;
         if (!state.recording) {
           ownedTake.current = null;
-          replacedTake.current = null;
-          if (state.code || state.error) {
-            setProblem({ code: state.code || 'unavailable', detail: state.error, interrupted: true });
-          }
           setPhase(current => current === 'recording' ? 'idle' : current);
           setQuietSince(null);
           return;
@@ -342,14 +359,20 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       setPhase('idle');
       return;
     }
+    if (!device) {
+      setProblem({ code: 'mic_status', detail: 'Invalid microphone state' });
+      setPhase('idle');
+      return;
+    }
     startingMic = true;
+    appliedStatusRead = statusRead;
     let cancelled = false;
     const cancelStart = () => { cancelled = true; };
     cancelPendingStart.current = cancelStart;
     try {
       const response = await fetch(apiUrl('/v1/mic/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device: device || undefined, limit_seconds: need?.max, min_seconds: need?.min }),
+        body: JSON.stringify({ device, limit_seconds: need?.max, min_seconds: need?.min }),
       });
       if (!response.ok) {
         const body = await response.json() as { code?: string; error?: string };
@@ -357,6 +380,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         return;
       }
       const takeId = Symbol();
+      reportedMicFailure = false;
       activeMicTake = takeId;
       ownedTake.current = takeId;
     } catch (failure) {
@@ -379,7 +403,6 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     if (!byPerson(event)) return;
     setProblem(null);
     ownedTake.current = null;
-    replacedTake.current = value?.origin === 'mic' ? value.songId : null;
     setCount(3);
     setPhase('countdown');
     let left = 3;
@@ -456,7 +479,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     good: Math.max(need?.good ?? minSeconds, minSeconds),
     max: need?.max ?? minSeconds,
   };
-  const problemText = problem && micProblemText(language, problem, device, seconds, problemNeed);
+  const deviceName = mic?.devices.find(input => input.id === device)?.name ?? '';
+  const problemText = problem && micProblemText(language, problem, deviceName, seconds, problemNeed);
   const problemDetail = problem?.code === 'mic_status' && problem.detail ? text.failed(problem.detail) : problem?.detail;
 
   const elapsed = recordingTime(seconds);
@@ -472,7 +496,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       {showLabel && <FieldLabel>{label}</FieldLabel>}
       {hint && <FieldHint>{hint}</FieldHint>}
       {sources.length > 1 && (
-        <fieldset disabled={disabled || busy} className="mb-2">
+        <fieldset disabled={sourceDisabled} className="mb-2">
           <CatalogSegments<SoundSourceKind> fill label={label} value={source} onChange={next => { setProblem(null); setSource(next); }}
             options={sources.map(kind => ({ value: kind, label: text[kind] }))} />
         </fieldset>
@@ -489,9 +513,15 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
           {text.emptyLibrary[4]}
         </p>
       ) : (
-        <LibrarySongPicker label={label} showLabel={false} value={value?.origin === 'library' ? value.songId : ''} placeholder={text.findTrack} none={none} missing={missing}
-          controlClassName={FIELD_CONTROL} exclude={exclude}
-          onChange={(id, song) => onChange(id ? { songId: id, title: song?.title ?? '', origin: 'library', song } : null)} />
+        <fieldset disabled={sourceDisabled} className="min-w-0">
+          {/* The portaled list is outside the fieldset, so close it when the field locks. */}
+          <LibrarySongPicker key={sourceDisabled ? 'locked' : 'editable'} label={label} showLabel={false}
+            value={value?.origin === 'library' ? value.songId : ''} placeholder={text.findTrack} none={none} missing={missing}
+            controlClassName={FIELD_CONTROL} exclude={exclude}
+            onChange={(id, song) => {
+              if (!sourceDisabled) onChange(id ? { songId: id, title: song?.title ?? '', origin: 'library', song } : null);
+            }} />
+        </fieldset>
       ))}
 
       {source === 'mic' && (
@@ -500,7 +530,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
             <p role="status" className="flex items-center gap-2 text-[13px] text-zinc-600 dark:text-zinc-400"><Loader2 size={13} className="animate-spin" />{text.searching}</p>
           ) : mic.devices.length > 1 && (
             <Select<string> label={text.microphone} value={device} disabled={disabled || busy} onChange={setDevice}
-              options={mic.devices.map(name => ({ value: name, label: name }))} />
+              options={mic.devices.map(({ id, name }) => ({ value: id, label: name }))} />
           )}
           <p className="text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{checklist ?? text.checklist}</p>
           {remote && <Notice variant="plain" role={null} text={text.remote} />}
@@ -547,13 +577,13 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       {source === 'file' && (
         <div
           onDragOver={event => {
-            if (fileDisabled) return;
+            if (sourceDisabled) return;
             event.preventDefault();
             setOver(true);
           }}
           onDragLeave={() => setOver(false)}
           onDrop={event => {
-            if (fileDisabled) return;
+            if (sourceDisabled) return;
             event.preventDefault();
             setOver(false);
             const file = event.dataTransfer.files[0];

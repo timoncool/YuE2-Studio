@@ -3,11 +3,12 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { soundSourceStrings } from '../../i18n/soundSource';
 import { apiUrl } from '../../services/apiBase';
+import { MIC_FAILURE_EVENT } from '../../services/mic';
 import * as person from '../../services/person';
 import { MicIndicator } from './MicIndicator';
 import { SoundSource, type MicState } from './SoundSource';
 
-vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }) }));
+vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 vi.mock('../LibrarySongPicker', () => ({ LibrarySongPicker: () => null, useFinishedSongs: () => ({ songs: [], loaded: true }) }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -15,11 +16,11 @@ const text = soundSourceStrings.en;
 const fetchMock = vi.fn<typeof fetch>();
 let host: HTMLDivElement;
 let root: Root;
-let mic: MicState;
+let mic: MicState & { code?: string; error?: string };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  mic = { devices: ['Test microphone'], recording: false, seconds: null, level: 0.3, full: false };
+  mic = { devices: [{ id: 'test-input', name: 'Test microphone' }], recording: false, seconds: null, level: 0.3, full: false };
   fetchMock.mockReset().mockImplementation(async (url) => {
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     throw new Error(`Unexpected request: ${url}`);
@@ -182,6 +183,46 @@ it('refreshes the library without a toast if the take was already stopped elsewh
   expect(host.childElementCount).toBe(0);
 });
 
+it.each([
+  { stays: false, code: 'mic_device_lost', message: text.micDeviceLost },
+  { stays: false, code: 'recording_save_failed', message: text.micSaveFailed },
+  { stays: true, code: 'recording_save_failed', message: text.micSaveFailed },
+])('reports $code exactly once (owner remains mounted: $stays)', async ({ stays, code, message }) => {
+  const onChange = vi.fn();
+  const detail = 'Recorder callback failed';
+  const dispatch = vi.spyOn(window, 'dispatchEvent');
+  const screen = (showPicker: boolean) => <>
+    <MicIndicator />
+    {showPicker && <div id="owner"><SoundSource place="owner" label="Owner" sources={['mic']} value={null} onChange={onChange} /></div>}
+  </>;
+  await mount(screen(true));
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  fetchMock.mockImplementation(async url => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = { ...mic, recording: true, seconds: 4 };
+      return Response.json({ recording: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  act(() => button(text.record)!.click());
+  await advance(3000);
+  if (!stays) await mount(screen(false));
+
+  mic = { ...mic, recording: false, seconds: null, code, error: detail };
+  await advance(1000);
+  const alerts = host.querySelectorAll('[role="alert"]');
+  expect(alerts).toHaveLength(1);
+  expect(alerts[0].textContent).toContain(message);
+  expect(Boolean(alerts[0].closest('#owner'))).toBe(stays);
+  expect(button(text.micStop)).toBeUndefined();
+  if (stays) await mount(screen(false));
+  await advance(4000);
+
+  expect(dispatch.mock.calls.filter(([event]) => event.type === MIC_FAILURE_EVENT)).toHaveLength(stays ? 0 : 1);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
 it('shows the same silent recording error as the recorder', async () => {
   mic = { ...mic, recording: true, seconds: 7 };
   await mount(<MicIndicator />);
@@ -206,7 +247,7 @@ it('says a four-second take can be kept with a one-second minimum and a ten-seco
     need={{ min: 1, good: 10, max: 25 }} value={null} onChange={onChange} />);
   fetchMock.mockImplementationOnce(async (url, request) => {
     expect(url).toBe(apiUrl('/v1/mic/start'));
-    expect(JSON.parse(String(request?.body))).toEqual({ device: 'Test microphone', limit_seconds: 25, min_seconds: 1 });
+    expect(JSON.parse(String(request?.body))).toEqual({ device: 'test-input', limit_seconds: 25, min_seconds: 1 });
     mic = { ...mic, recording: true, seconds: 4 };
     return Response.json({ recording: true });
   });

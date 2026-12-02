@@ -4,11 +4,17 @@ import { afterEach, beforeEach, expect, it, vi } from 'vitest';
 import { apiUrl } from '../../services/apiBase';
 import { AUDIO_ACCEPT } from '../../services/audioFiles';
 import * as person from '../../services/person';
+import { TrainingPanel } from '../TrainingPanel';
 import { SoundSource, type SoundPick } from './SoundSource';
 
 const { useLibrarySongs } = vi.hoisted(() => ({ useLibrarySongs: vi.fn() }));
-vi.mock('../../services/studioQueries', () => ({ useLibrarySongs }));
-vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }) }));
+vi.mock('../../services/studioQueries', async importOriginal => ({
+  ...await importOriginal<typeof import('../../services/studioQueries')>(),
+  useLibrarySongs,
+}));
+vi.mock('../../context/I18nContext', () => ({
+  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => String(count) }),
+}));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -85,6 +91,31 @@ it('does not highlight or import a drop while disabled', () => {
   expect(fetchAudio).not.toHaveBeenCalled();
 });
 
+it('locks the library picker and closes its open list while the source is disabled', () => {
+  const onChange = vi.fn();
+  const song = { id: 's1', title: 'Reference track', audioUrl: '/s1.wav', ditModel: 'imported-audio' };
+  useLibrarySongs.mockReturnValue({ isSuccess: true, data: [song], error: null });
+  const libraryInput = () => host.querySelector<HTMLInputElement>('[role=combobox]')!;
+  const libraryOption = () => document.querySelector<HTMLElement>('[role=option]')!;
+
+  mount({ sources: ['library'], onChange });
+  act(() => libraryInput().click());
+  const openOption = libraryOption();
+  expect(openOption.textContent).toBe(song.title);
+
+  mount({ sources: ['library'], onChange, disabled: true });
+  expect(libraryInput().closest('fieldset')?.disabled).toBe(true);
+  expect(libraryInput().getAttribute('aria-expanded')).toBe('false');
+  expect(libraryOption()).toBeNull();
+  act(() => openOption.click());
+  expect(onChange).not.toHaveBeenCalled();
+
+  mount({ sources: ['library'], onChange });
+  act(() => libraryInput().click());
+  act(() => libraryOption().click());
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: song.id, title: song.title, origin: 'library', song });
+});
+
 it('shows the library load failure and retries the query', () => {
   const refetch = vi.fn();
   useLibrarySongs.mockReturnValue({ isSuccess: false, error: new Error('Library unavailable'), refetch });
@@ -107,7 +138,7 @@ it('omits the excluded track from the library options', () => {
   expect([...document.querySelectorAll('[role=option]')].map(option => option.textContent)).toEqual(['Other track']);
 });
 
-const recordingMic = { devices: ['Test microphone'], recording: true, seconds: 2, level: 0.5, full: false };
+const recordingMic = { devices: [{ id: 'test-input', name: 'Test microphone' }], recording: true, seconds: 2, level: 0.5, full: false };
 const idleMic = { ...recordingMic, recording: false, seconds: null, level: 0 };
 const originalTake: SoundPick = { songId: 'original', title: 'Original take', origin: 'mic', seconds: 5 };
 const micButton = (label: string) => [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
@@ -270,7 +301,7 @@ it('discards a pending start that succeeds after explicit cancellation', async (
   expect(host.textContent).toContain(originalTake.title);
 });
 
-it('moves the original take to the bin only after saving the replacement', async () => {
+it('selects the replacement without moving the original library track to the bin', async () => {
   vi.useFakeTimers();
   const onChange = vi.fn();
   let finishSave!: (response: Response) => void;
@@ -284,7 +315,6 @@ it('moves the original take to the bin only after saving the replacement', async
       return Response.json({ recording: true });
     }
     if (url === apiUrl('/v1/mic/stop')) return save;
-    if (url === originalUrl) return Response.json({ trashed: true });
     throw new Error(`Unexpected request: ${url}`);
   });
   vi.stubGlobal('fetch', fetchMic);
@@ -297,13 +327,150 @@ it('moves the original take to the bin only after saving the replacement', async
   await act(async () => micButton('Stop').click());
 
   expect(fetchMic).toHaveBeenCalledWith(apiUrl('/v1/mic/stop'), expect.objectContaining({ method: 'POST' }));
-  expect(fetchMic).not.toHaveBeenCalledWith(originalUrl, { method: 'DELETE' });
+  expect(fetchMic).not.toHaveBeenCalledWith(originalUrl, expect.objectContaining({ method: 'DELETE' }));
   expect(onChange).not.toHaveBeenCalled();
 
   mic = idleMic;
   await act(async () => finishSave(Response.json({ song_id: 'new', title: 'New take', seconds: 2 })));
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'new', title: 'New take', origin: 'mic', seconds: 2 });
-  expect(fetchMic).toHaveBeenCalledWith(originalUrl, { method: 'DELETE' });
+  expect(fetchMic.mock.calls.filter(([, request]) => request?.method === 'DELETE')).toEqual([]);
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
+it('stops from another picker without imposing its minimum on a take started without one', async () => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  const otherOnChange = vi.fn();
+  const start = vi.fn();
+  const stop = vi.fn();
+  const saved = { song_id: 'take', title: 'Saved take', seconds: 2 };
+  let mic = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      start(JSON.parse(String(options?.body)));
+      mic = recordingMic;
+      return Response.json({ recording: true });
+    }
+    if (url === apiUrl('/v1/mic/stop')) {
+      const request = JSON.parse(String(options?.body));
+      stop(request);
+      mic = idleMic;
+      if (request.min_seconds > saved.seconds) {
+        return Response.json({ code: 'too_short', min_seconds: request.min_seconds }, { status: 400 });
+      }
+      return Response.json(saved);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  const screen = (showOther: boolean) => <>
+    <SoundSource place="owner" label="Owner" sources={['mic']} value={null} onChange={onChange} />
+    {showOther && <div id="other"><SoundSource place="other" label="Other" sources={['mic']}
+      need={{ min: 8, good: 10, max: 20 }} value={null} onChange={otherOnChange} /></div>}
+  </>;
+  await act(async () => root.render(screen(false)));
+  const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  expect(start).toHaveBeenCalledExactlyOnceWith({ device: 'test-input' });
+
+  await act(async () => root.render(screen(true)));
+  const otherStop = [...host.querySelectorAll<HTMLButtonElement>('#other button')].find(button => button.textContent === 'Stop')!;
+  trusted.mockReturnValueOnce(true);
+  await act(async () => otherStop.click());
+
+  expect(stop).toHaveBeenCalledExactlyOnceWith({ discard: false, title: expect.any(String) });
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 2 });
+  expect(otherOnChange).not.toHaveBeenCalled();
+});
+
+it('starts the selected input by ID when both microphones have the same name', async () => {
+  vi.useFakeTimers();
+  const devices = [idleMic.devices[0], { id: 'second-input', name: idleMic.devices[0].name }];
+  const start = vi.fn();
+  const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
+    if (url === apiUrl('/v1/mic')) return Response.json({ ...idleMic, devices });
+    if (url === apiUrl('/v1/mic/start')) {
+      start(JSON.parse(String(options?.body)));
+      return Response.json({ code: 'device_gone' }, { status: 409 });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'] }));
+
+  act(() => host.querySelector<HTMLElement>('[role=combobox]')!.click());
+  const options = [...document.querySelectorAll<HTMLElement>('[role=option]')];
+  expect(options.map(option => option.textContent)).toEqual(['Test microphone', 'Test microphone']);
+  act(() => options[1].click());
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+  expect(start).toHaveBeenCalledExactlyOnceWith({ device: 'second-input' });
+  expect(host.querySelector('[role=alert]')?.textContent).toContain('Test microphone');
+});
+
+it('shows a failed training media fetch and retries with the already saved recording', async () => {
+  const saved = { song_id: 'training-take', title: 'Training take', seconds: 5 };
+  const dataset = { id: 'dataset', name: 'Training dataset', items: [] };
+  const create = vi.fn();
+  const upload = vi.fn();
+  let mediaReads = 0;
+  let mic = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async (url, options) => {
+    if (url === '/setup/own-model') return Response.json({ selected: null });
+    if (url === '/v1/training') {
+      return Response.json({ datasets: create.mock.calls.length ? [dataset] : [], runs: [], listen: { ready: true } });
+    }
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = { ...recordingMic, seconds: saved.seconds };
+      return Response.json({ recording: true });
+    }
+    if (url === apiUrl('/v1/mic/stop')) {
+      mic = idleMic;
+      return Response.json(saved);
+    }
+    if (url === apiUrl('/v1/library/media/training-take')) {
+      mediaReads++;
+      if (mediaReads === 1) return new Response(null, { status: 503 });
+      return new Response('audio', { headers: { 'Content-Type': 'audio/wav' } });
+    }
+    if (url === '/v1/training/datasets') {
+      create(options?.method);
+      return Response.json(dataset);
+    }
+    if (url === '/v1/training/datasets/dataset/files') {
+      upload(options?.body);
+      return Response.json(dataset);
+    }
+    if (url === '/v1/training/datasets/dataset/prepare') return Response.json({});
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => root.render(<TrainingPanel />));
+  await vi.waitFor(() => expect(micButton('trainingRecordMic')).toBeDefined());
+  await act(async () => micButton('trainingRecordMic').click());
+  await vi.waitFor(() => expect(micButton('Record')?.disabled).toBe(false));
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+  trusted.mockReturnValueOnce(true);
+  await act(async () => micButton('Stop').click());
+
+  await vi.waitFor(() => expect(host.querySelector('[role=alert]')?.textContent).toContain('Could not read the file'));
+  expect(mediaReads).toBe(1);
+  expect(create).not.toHaveBeenCalled();
+
+  await act(async () => micButton('Retry').click());
+  await vi.waitFor(() => expect(upload).toHaveBeenCalledOnce());
+  expect(mediaReads).toBe(2);
+  expect(fetchMic.mock.calls.filter(([url]) => url === apiUrl('/v1/mic/start'))).toHaveLength(1);
+  expect(create).toHaveBeenCalledExactlyOnceWith('POST');
+  expect(host.querySelector('[role=alert]')).toBeNull();
 });
 
 it.each([

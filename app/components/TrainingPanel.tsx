@@ -20,7 +20,7 @@ import { StemPlayer } from './kit/StemPlayer';
 import { TrainingGuide } from './TrainingGuide';
 import { DropZone, LibraryPicker } from './TrainingSources';
 import { Select } from './kit/Select';
-import { SoundSource } from './kit/SoundSource';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { RvcCodedNote } from './RvcCodedNote';
@@ -909,7 +909,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
 };
 
 /** The datasets as cards, and the drop zone that makes a new one. */
-const DatasetList: React.FC<{ state: TrainingState; busy: boolean; onOpen: (id: string) => void; onNew: (files: PickedFile[]) => void; onImport: (files: File[]) => void; importing: boolean }> = ({ state, busy, onOpen, onNew, onImport, importing }) => {
+const DatasetList: React.FC<{ state: TrainingState; busy: boolean; onOpen: (id: string) => void; onNew: (files: PickedFile[]) => void; onRecording: (take: SoundPick) => void; onImport: (files: File[]) => void; importing: boolean }> = ({ state, busy, onOpen, onNew, onRecording, onImport, importing }) => {
   const { t, songs } = useStrings();
   const { language } = useI18n();
   const [recordingMic, setRecordingMic] = useState(false);
@@ -925,9 +925,9 @@ const DatasetList: React.FC<{ state: TrainingState; busy: boolean; onOpen: (id: 
       </TrainingDropZone>
       {recordingMic && (
         <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-          <SoundSource place="training-mic" label={t('trainingRecordMic')} sources={['mic']} need={{ min: 3, good: 30, max: 600 }} value={null}
+          <SoundSource place="training-mic" label={t('trainingRecordMic')} sources={['mic']} need={{ min: 3, good: 30, max: 600 }} value={null} disabled={busy}
             titleFor={() => `${soundSourceStrings[language].recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
-            onChange={pick => { if (pick) void libraryTrackFile(pick.songId, pick.title).then(file => onNew([{ file, folder: '' }])); }} />
+            onChange={pick => { if (pick) onRecording(pick); }} />
         </div>
       )}
       {state.datasets.length > 0 && (
@@ -1227,6 +1227,8 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const { language } = useI18n();
   const [state, setState] = useState<TrainingState | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [loadingRecording, setLoadingRecording] = useState(false);
+  const [recordingError, setRecordingError] = useState<{ take: SoundPick; detail: string } | null>(null);
   const [openId, setOpenId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('songs');
   const [recipes, setRecipes] = useState<Record<string, Recipe>>({});
@@ -1288,6 +1290,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   };
 
   const createFrom = async (files: PickedFile[]) => {
+    setRecordingError(null);
     try {
       const made = await createDataset(nameFromPicked(files) || t('trainingNewDataset'), '');
       await refresh();
@@ -1296,6 +1299,19 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
       await addAndPrepare(made.id, files);
     } catch (problem) {
       setError(errorText(problem));
+    }
+  };
+
+  const createFromRecording = async (take: SoundPick) => {
+    setRecordingError(null);
+    setLoadingRecording(true);
+    try {
+      const file = await libraryTrackFile(take.songId, take.title);
+      await createFrom([{ file, folder: '' }]);
+    } catch (problem) {
+      setRecordingError({ take, detail: errorText(problem) });
+    } finally {
+      setLoadingRecording(false);
     }
   };
 
@@ -1416,7 +1432,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
       </div>
       {guideOpen && <TrainingGuide onClose={() => setGuideOpen(false)} />}
 
-      {!dataset && <DatasetList state={state} busy={Boolean(adding)} onOpen={id => { setOpenId(id); setStep(state.runs.some(run => run.dataset_id === id && run.status === 'running') ? 'result' : 'songs'); }} onNew={files => void createFrom(files)} onImport={files => void importFolder(files)} importing={importing} />}
+      {!dataset && <DatasetList state={state} busy={Boolean(adding) || loadingRecording} onOpen={id => { setOpenId(id); setStep(state.runs.some(run => run.dataset_id === id && run.status === 'running') ? 'result' : 'songs'); }} onNew={files => void createFrom(files)} onRecording={take => void createFromRecording(take)} onImport={files => void importFolder(files)} importing={importing} />}
 
       {jobFailures.map(failure => (
         <ErrorNote key={`${failure.step}:${failure.error}`} compact
@@ -1454,6 +1470,9 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
 
       {loadError}
       {error && <ErrorNote text={error} onClose={() => setError(null)} />}
+      {!dataset && recordingError && <ErrorNote text={failureStrings[language].fileRead} detail={recordingError.detail}
+        action={{ label: words.retry, run: () => void createFromRecording(recordingError.take) }}
+        onClose={() => setRecordingError(null)} />}
 
       <ConfirmDialog
         isOpen={deleting !== null}
