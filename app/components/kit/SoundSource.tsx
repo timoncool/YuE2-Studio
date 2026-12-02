@@ -52,8 +52,44 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
 }
 
 export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
-type MicStatus = MicState & { code?: string; error?: string; song_id?: string; title?: string };
+type MicStatus = MicState & { code?: string; error?: string };
+type MicStopBody = { song_id?: string; title?: string; seconds?: number; code?: string; error?: string; min_seconds?: number };
+type SavedMicTake = Pick<MicStopBody, 'title' | 'seconds'> & { song_id: string };
+type MicSavedDetail = SavedMicTake & { takeId: symbol };
 type Problem = { code: string; detail?: string; filename?: string; minSeconds?: number; interrupted?: boolean };
+
+const MIC_SAVED_EVENT = 'yue:mic-saved';
+// The take outlives the form; only the instance holding its token can select it.
+let activeMicTake: symbol | null = null;
+let startingMic = false;
+let stoppingMic = false;
+
+export async function readMicStatus(signal?: AbortSignal) {
+  const takeId = stoppingMic ? null : activeMicTake;
+  const response = await fetch(apiUrl('/v1/mic'), signal && { signal });
+  if (!response.ok) throw new Error(`HTTP ${response.status}`);
+  const state = await response.json() as MicStatus;
+  if (typeof state.recording !== 'boolean') throw new Error('Invalid microphone state');
+  if (takeId && takeId === activeMicTake && !stoppingMic && !signal?.aborted && !state.recording) activeMicTake = null;
+  return state;
+}
+
+export function stopMic(request: { title: string; discard?: boolean; min_seconds?: number }, expectedTake?: symbol) {
+  if (startingMic || stoppingMic || (expectedTake && expectedTake !== activeMicTake)) return null;
+  const takeId = activeMicTake;
+  stoppingMic = true;
+  return fetch(apiUrl('/v1/mic/stop'), {
+    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(request),
+  }).then(async response => {
+    const body = await response.json() as MicStopBody;
+    if (response.ok || body.code === 'not_recording') activeMicTake = null;
+    if (response.ok && !request.discard && body.song_id && takeId) {
+      const detail: MicSavedDetail = { takeId, song_id: body.song_id, title: body.title, seconds: body.seconds };
+      window.dispatchEvent(new CustomEvent(MIC_SAVED_EVENT, { detail }));
+    }
+    return { response, body, takeId };
+  }).finally(() => { stoppingMic = false; });
+}
 
 export function micRecordingTitle(language: Language) {
   const stamp = new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -130,7 +166,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const player = useRef<HTMLAudioElement | null>(null);
   const picker = useRef<HTMLInputElement>(null);
   const countdown = useRef<number | null>(null);
-  const cancelTake = useRef<(() => void) | null>(null);
+  const mounted = useRef(false);
+  const cancelPendingStart = useRef<(() => void) | null>(null);
+  const ownedTake = useRef<symbol | null>(null);
   const replacedTake = useRef<string | null>(null);
   const busy = phase !== 'idle' || uploading !== null;
   const fileDisabled = disabled || busy;
@@ -139,7 +177,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
   const readMic = useCallback(async (signal?: AbortSignal) => {
     try {
-      const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicStatus;
+      const state = await readMicStatus(signal);
       if (signal?.aborted) return null;
       setMic(state);
       setProblem(current => (current?.code === 'mic_status' ? null : current));
@@ -178,91 +216,114 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       audio.currentTime = 0;
     };
   }, [value?.songId]);
-  useLayoutEffect(() => () => {
-    if (countdown.current !== null) {
-      window.clearInterval(countdown.current);
-      countdown.current = null;
-      setPhase('idle');
-    }
-    cancelTake.current?.();
+  useLayoutEffect(() => {
+    mounted.current = true;
+    return () => {
+      mounted.current = false;
+      if (countdown.current !== null) {
+        window.clearInterval(countdown.current);
+        countdown.current = null;
+      }
+    };
   }, []);
 
-  const stop = useCallback(async (discard = false) => {
-    cancelTake.current = null;
-    const replacedSongId = phase === 'recording' ? replacedTake.current : null;
-    replacedTake.current = null;
-    setPhase('saving');
+  const selectTake = useCallback(async (body: SavedMicTake, replacedSongId: string | null) => {
+    const songToTrash = replacedSongId === body.song_id ? null : replacedSongId;
+    setProblem(current => current?.code === 'unavailable' ? null : current);
     try {
-      const response = await fetch(apiUrl('/v1/mic/stop'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ discard, title: titleFor?.() ?? micRecordingTitle(language), min_seconds: need?.min }),
-      });
-      const body = await response.json().catch(() => null) as {
-        song_id?: string; title?: string; seconds?: number; code?: string; error?: string; min_seconds?: number;
-      } | null;
+      onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
+      if (songToTrash) {
+        await responseJson(await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(songToTrash)}`), { method: 'DELETE' }));
+      }
+    } catch (failure) {
+      setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+    } finally {
+      if (songToTrash) window.dispatchEvent(new CustomEvent('yue:library-changed'));
+    }
+  }, [onChange, text.recordingTitle]);
+
+  useLayoutEffect(() => {
+    const saved = (event: Event) => {
+      const take = (event as CustomEvent<MicSavedDetail>).detail;
+      if (ownedTake.current !== take.takeId) return;
+      const replacedSongId = replacedTake.current;
+      ownedTake.current = null;
+      replacedTake.current = null;
+      setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
+      setPhase('idle');
+      setQuietSince(null);
+      void selectTake(take, replacedSongId);
+    };
+    window.addEventListener(MIC_SAVED_EVENT, saved);
+    return () => window.removeEventListener(MIC_SAVED_EVENT, saved);
+  }, [selectTake]);
+
+  const stop = useCallback(async (discard = false) => {
+    let requested = false;
+    try {
+      const request = stopMic({ discard, title: titleFor?.() ?? micRecordingTitle(language), min_seconds: need?.min }, ownedTake.current ?? undefined);
+      if (!request) return;
+      requested = true;
+      if (mounted.current) setPhase('saving');
+      const { response, body, takeId } = await request;
       if (!response.ok) {
-        if (body?.code === 'not_recording') {
+        if (body.code === 'not_recording') {
+          ownedTake.current = null;
+          replacedTake.current = null;
           setMic(current => current && { ...current, recording: false, seconds: null, level: 0, full: false });
           window.dispatchEvent(new CustomEvent('yue:library-changed'));
           return;
         }
         setProblem({
-          code: body?.code ?? 'unavailable',
-          detail: body?.error ?? String(response.status),
-          minSeconds: body?.min_seconds,
+          code: body.code ?? 'unavailable',
+          detail: body.error ?? String(response.status),
+          minSeconds: body.min_seconds,
         });
         return;
       }
-      if (!discard) {
-        if (!body?.song_id) {
+      if (discard || !body.song_id) {
+        ownedTake.current = null;
+        replacedTake.current = null;
+        if (!discard) {
           setProblem({ code: 'recording_song_missing' });
-          return;
         }
-        setProblem(current => current?.code === 'unavailable' ? null : current);
-        onChange({ songId: body.song_id, title: body.title ?? text.recordingTitle, origin: 'mic', seconds: body.seconds });
-        try {
-          if (replacedSongId && replacedSongId !== body.song_id) {
-            await responseJson(await fetch(apiUrl(`/v1/library/songs/${encodeURIComponent(replacedSongId)}`), { method: 'DELETE' }));
-          }
-        } finally {
-          window.dispatchEvent(new CustomEvent('yue:library-changed'));
-        }
+        return;
       }
+      if (!takeId && mounted.current) await selectTake({ ...body, song_id: body.song_id }, null);
+      window.dispatchEvent(new CustomEvent('yue:library-changed'));
     } catch (failure) {
       setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
     } finally {
-      setPhase('idle');
-      setQuietSince(null);
-      void readMic();
+      if (requested && mounted.current) {
+        setPhase('idle');
+        setQuietSince(null);
+        void readMic();
+      }
     }
-  }, [language, need?.min, onChange, phase, readMic, text.recordingTitle, titleFor]);
+  }, [language, need?.min, readMic, selectTake, titleFor]);
 
   useEffect(() => {
     if (phase !== 'recording') return;
-    let active = true;
+    const takeId = ownedTake.current;
+    const controller = new AbortController();
     let reading = false;
     const timer = window.setInterval(() => {
-      if (!active || reading) return;
+      if (stoppingMic || reading) return;
       reading = true;
-      void readMic().then(state => {
+      void readMic(controller.signal).then(state => {
         reading = false;
-        if (!active || !state) return;
+        if (controller.signal.aborted || stoppingMic || !state || ownedTake.current !== takeId) return;
         if (!state.recording) {
-          active = false;
-          cancelTake.current = null;
+          ownedTake.current = null;
           replacedTake.current = null;
           if (state.code || state.error) {
             setProblem({ code: state.code || 'unavailable', detail: state.error, interrupted: true });
-          } else if (state.song_id) {
-            onChange({ songId: state.song_id, title: state.title ?? text.recordingTitle, origin: 'mic', seconds: state.seconds ?? undefined });
-            window.dispatchEvent(new CustomEvent('yue:library-changed'));
           }
           setPhase(current => current === 'recording' ? 'idle' : current);
           setQuietSince(null);
           return;
         }
         if (state.full) {
-          active = false;
           void stop();
           return;
         }
@@ -270,45 +331,54 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       });
     }, 150);
     return () => {
-      active = false;
+      controller.abort();
       window.clearInterval(timer);
     };
-  }, [onChange, phase, readMic, stop, text.recordingTitle]);
+  }, [phase, readMic, stop]);
 
   const begin = async () => {
+    if (startingMic || stoppingMic) {
+      setProblem({ code: 'busy' });
+      setPhase('idle');
+      return;
+    }
+    startingMic = true;
     let cancelled = false;
     const cancelStart = () => { cancelled = true; };
-    cancelTake.current = cancelStart;
+    cancelPendingStart.current = cancelStart;
     try {
       const response = await fetch(apiUrl('/v1/mic/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ device: device || undefined, limit_seconds: need?.max, min_seconds: need?.min }),
       });
-      const body = await response.json().catch(() => null) as { code?: string; error?: string } | null;
       if (!response.ok) {
-        if (!cancelled) setProblem({ code: body?.code ?? 'unavailable', detail: body?.error ?? String(response.status) });
+        const body = await response.json() as { code?: string; error?: string };
+        if (mounted.current) setProblem({ code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) });
         return;
       }
-      if (cancelled) {
-        await stop(true);
-        return;
-      }
-      cancelTake.current = () => { void stop(true); };
+      const takeId = Symbol();
+      activeMicTake = takeId;
+      ownedTake.current = takeId;
+    } catch (failure) {
+      if (mounted.current) setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
+      return;
+    } finally {
+      startingMic = false;
+      cancelPendingStart.current = null;
+      if (mounted.current && !ownedTake.current) setPhase('idle');
+    }
+    if (cancelled) {
+      await stop(true);
+    } else if (mounted.current) {
       setPhase('recording');
       void readMic();
-    } catch (failure) {
-      if (!cancelled) setProblem({ code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) });
-    } finally {
-      if (cancelTake.current === cancelStart) {
-        cancelTake.current = null;
-        setPhase('idle');
-      }
     }
   };
 
   const record = (event: React.MouseEvent) => {
     if (!byPerson(event)) return;
     setProblem(null);
+    ownedTake.current = null;
     replacedTake.current = value?.origin === 'mic' ? value.songId : null;
     setCount(3);
     setPhase('countdown');
@@ -325,8 +395,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const cancelCountdown = () => {
     if (countdown.current) window.clearInterval(countdown.current);
     countdown.current = null;
-    if (cancelTake.current) {
-      cancelTake.current();
+    if (cancelPendingStart.current) {
+      cancelPendingStart.current();
       setPhase('saving');
     } else setPhase('idle');
   };
@@ -445,10 +515,13 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
             {phase === 'countdown' ? (
               <SecondaryButton onClick={cancelCountdown}>{text.cancel}</SecondaryButton>
             ) : phase === 'recording' || elsewhere ? (
-              <button type="button" {...PERSON_ONLY} onClick={event => { if (byPerson(event)) void stop(); }}
-                className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 max-md:min-h-11">
-                <Square size={12} aria-hidden />{text.stop}
-              </button>
+              <>
+                <button type="button" {...PERSON_ONLY} onClick={event => { if (byPerson(event)) void stop(); }}
+                  className="inline-flex min-h-9 items-center gap-1.5 rounded-lg bg-rose-600 px-3 text-xs font-semibold text-white hover:bg-rose-700 max-md:min-h-11">
+                  <Square size={12} aria-hidden />{text.stop}
+                </button>
+                {phase === 'recording' && <SecondaryButton {...PERSON_ONLY} onClick={event => { if (byPerson(event)) void stop(true); }}>{text.cancel}</SecondaryButton>}
+              </>
             ) : phase === 'saving' ? (
               <SecondaryButton disabled><Loader2 size={12} className="animate-spin" />{text.saving}</SecondaryButton>
             ) : (

@@ -45,7 +45,7 @@ const button = (label: string) => [...host.querySelectorAll('button')].find(item
 it('renders nothing when the microphone is idle', async () => {
   await mount(<MicIndicator />);
 
-  expect(fetchMock).toHaveBeenCalledWith(apiUrl('/v1/mic'));
+  expect(fetchMock).toHaveBeenCalledWith(apiUrl('/v1/mic'), { signal: expect.any(AbortSignal) });
   expect(host.childElementCount).toBe(0);
 });
 
@@ -105,6 +105,65 @@ it('stops and keeps the take, then refreshes the library and shows a success toa
   expect(toast.detail).toEqual({ message: text.micSaved, type: 'success' });
   expect(host.childElementCount).toBe(0);
 });
+
+it.each(['stayed on the form', 'navigated away', 'navigated away during start'])(
+  'keeps a form recording stopped from the indicator when the user %s', async navigation => {
+    const onChange = vi.fn();
+    const otherOnChange = vi.fn();
+    const saveRequest = vi.fn();
+    let completeStart!: (response: Response) => void;
+    let completeSave!: (response: Response) => void;
+    const starting = new Promise<Response>(resolve => { completeStart = resolve; });
+    const saving = new Promise<Response>(resolve => { completeSave = resolve; });
+    fetchMock.mockImplementation(async (url, request) => {
+      if (url === apiUrl('/v1/mic')) return Response.json(mic);
+      if (url === apiUrl('/v1/mic/start')) return starting;
+      if (url === apiUrl('/v1/mic/stop')) {
+        saveRequest(JSON.parse(String(request?.body)));
+        mic = { ...mic, recording: false, seconds: null };
+        return saving;
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    const screen = (showImport: boolean) => <>
+      <MicIndicator />
+      {showImport && <SoundSource place="library-record" label="Import recording" sources={['mic']} value={null} onChange={onChange} />}
+      <SoundSource place="other-form" label="Other form" sources={['mic']} value={null} onChange={otherOnChange} />
+    </>;
+    await mount(screen(true));
+    const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+    act(() => button(text.record)!.click());
+    await advance(3000);
+    expect(fetchMock).toHaveBeenCalledWith(apiUrl('/v1/mic/start'), expect.objectContaining({ method: 'POST' }));
+    if (navigation === 'navigated away during start') await mount(screen(false));
+    await act(async () => {
+      mic = { ...mic, recording: true, seconds: 7 };
+      completeStart(Response.json({ recording: true }));
+    });
+    if (navigation === 'navigated away') await mount(screen(false));
+    await advance(1000);
+    expect(saveRequest).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('0:07');
+
+    const refresh = vi.fn();
+    window.addEventListener('yue:library-changed', refresh, { once: true });
+    trusted.mockReturnValueOnce(true);
+    await act(async () => button(text.micStop)!.click());
+    expect(saveRequest).toHaveBeenCalledExactlyOnceWith({ title: expect.stringMatching(/^Recording · .+/) });
+    await advance(150);
+    expect(onChange).not.toHaveBeenCalled();
+    await act(async () => completeSave(Response.json({ song_id: 'take', title: 'Saved take', seconds: 7 })));
+
+    expect(refresh).toHaveBeenCalledOnce();
+    if (navigation === 'stayed on the form') {
+      expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'take', title: 'Saved take', origin: 'mic', seconds: 7 });
+      expect(button(text.record)?.disabled).toBe(false);
+    } else {
+      expect(onChange).not.toHaveBeenCalled();
+    }
+    expect(otherOnChange).not.toHaveBeenCalled();
+  },
+);
 
 it('refreshes the library without a toast if the take was already stopped elsewhere', async () => {
   mic = { ...mic, recording: true, seconds: 7 };

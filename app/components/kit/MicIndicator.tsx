@@ -4,10 +4,9 @@ import { useI18n } from '../../context/I18nContext';
 import { errorNoteStrings } from '../../i18n/errorNote';
 import { serviceErrorStrings } from '../../i18n/ruFixServiceErrors';
 import { soundSourceStrings } from '../../i18n/soundSource';
-import { apiUrl } from '../../services/apiBase';
 import { PERSON_ONLY, byPerson } from '../../services/person';
 import { SecondaryButton } from './Buttons';
-import { micProblemText, micRecordingTitle, recordingTime, type MicState } from './SoundSource';
+import { micProblemText, micRecordingTitle, readMicStatus, recordingTime, stopMic, type MicState } from './SoundSource';
 import { Toast } from '../Toast';
 
 export function MicIndicator() {
@@ -19,19 +18,16 @@ export function MicIndicator() {
 
   useEffect(() => {
     if (stopping) return;
-    let active = true;
+    const controller = new AbortController();
     let reading = false;
     const readMic = async () => {
       if (reading) return;
       reading = true;
       try {
-        const response = await fetch(apiUrl('/v1/mic'));
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const state = await response.json() as MicState;
-        if (typeof state.recording !== 'boolean') throw new Error('Invalid microphone state');
-        if (active) setMic(state);
+        const state = await readMicStatus(controller.signal);
+        if (!controller.signal.aborted) setMic(state);
       } catch (failure) {
-        if (active) console.error('[ERROR] Could not read microphone state:', failure);
+        if (!controller.signal.aborted) console.error('[ERROR] Could not read microphone state:', failure);
       } finally {
         reading = false;
       }
@@ -39,7 +35,7 @@ export function MicIndicator() {
     void readMic();
     const timer = window.setInterval(() => void readMic(), 1000);
     return () => {
-      active = false;
+      controller.abort();
       window.clearInterval(timer);
     };
   }, [stopping]);
@@ -49,14 +45,12 @@ export function MicIndicator() {
 
   const stop = async (event: React.MouseEvent) => {
     if (!mic?.recording || !byPerson(event)) return;
-    setStopping(true);
-    setFailure(null);
     try {
-      const response = await fetch(apiUrl('/v1/mic/stop'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ title: micRecordingTitle(language) }),
-      });
-      const body = await response.json() as { song_id?: string; code?: string; error?: string; min_seconds?: number };
+      const request = stopMic({ title: micRecordingTitle(language) });
+      if (!request) return;
+      setStopping(true);
+      setFailure(null);
+      const { response, body } = await request;
       if (!response.ok) {
         if (body.code === 'not_recording') {
           setMic(null);

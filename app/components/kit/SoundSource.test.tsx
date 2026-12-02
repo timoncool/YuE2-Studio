@@ -163,11 +163,11 @@ it.each([
   expect(onChange).not.toHaveBeenCalled();
 });
 
-it.each(['poll', 'stop'])('selects the saved take without an error after successful %s', async completion => {
+it('selects the saved take without an error when it reaches the recording limit', async () => {
   vi.useFakeTimers();
   const onChange = vi.fn();
   const saved = { song_id: 'saved', title: 'Saved take', seconds: 2 };
-  let mic: typeof idleMic & Partial<typeof saved> = idleMic;
+  let mic = idleMic;
   const fetchMic = vi.fn<typeof fetch>(async url => {
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
@@ -186,14 +186,14 @@ it.each(['poll', 'stop'])('selects the saved take without an error after success
   act(() => micButton('Record').click());
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
 
-  mic = completion === 'poll' ? { ...idleMic, ...saved } : { ...recordingMic, full: true };
+  mic = { ...recordingMic, full: true };
   await act(async () => { await vi.advanceTimersByTimeAsync(150); });
 
   expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'saved', title: 'Saved take', origin: 'mic', seconds: 2 });
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('discards an owned recording when the sound source unmounts', async () => {
+it('discards an owned recording only after a trusted Cancel click', async () => {
   vi.useFakeTimers();
   const onChange = vi.fn();
   const discard = vi.fn();
@@ -216,14 +216,18 @@ it('discards an owned recording when the sound source unmounts', async () => {
   act(() => micButton('Record again').click());
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
-  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  const trusted = vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
   act(() => micButton('Record again').click());
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(micButton('Stop')).toBeDefined();
 
-  await act(async () => root.render(null));
+  await act(async () => micButton('Cancel').click());
+  expect(discard).not.toHaveBeenCalled();
+  trusted.mockReturnValueOnce(true);
+  await act(async () => micButton('Cancel').click());
   expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
   expect(onChange).not.toHaveBeenCalled();
+  expect(host.textContent).toContain(originalTake.title);
 });
 
 it('does not stop a recording it did not start when unmounted', async () => {
@@ -235,7 +239,7 @@ it('does not stop a recording it did not start when unmounted', async () => {
   expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
 });
 
-it.each(['Cancel', 'unmount'])('discards a pending start that succeeds after %s', async action => {
+it('discards a pending start that succeeds after explicit cancellation', async () => {
   vi.useFakeTimers();
   const onChange = vi.fn();
   let finishStart!: (response: Response) => void;
@@ -257,14 +261,13 @@ it.each(['Cancel', 'unmount'])('discards a pending start that succeeds after %s'
   await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
   expect(fetchMic).toHaveBeenCalledWith(apiUrl('/v1/mic/start'), expect.objectContaining({ method: 'POST' }));
 
-  if (action === 'Cancel') act(() => micButton('Cancel').click());
-  else act(() => root.render(null));
+  act(() => micButton('Cancel').click());
   expect(discard).not.toHaveBeenCalled();
   await act(async () => finishStart(Response.json({ recording: true })));
   expect(discard).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ discard: true }));
   expect(onChange).not.toHaveBeenCalled();
   expect(micButton('Stop')).toBeUndefined();
-  if (action === 'Cancel') expect(host.textContent).toContain(originalTake.title);
+  expect(host.textContent).toContain(originalTake.title);
 });
 
 it('moves the original take to the bin only after saving the replacement', async () => {
