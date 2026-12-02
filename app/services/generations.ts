@@ -359,6 +359,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
         finish(running, job);
       } else if (job.status === 'failed' || job.status === 'cancelled') {
         leftEarly.current.delete(jobId);
+        announcedEarly.current.delete(jobId);
         // the cards leave with the running jobs and one comes back from the ended ones
         removeCards(running);
         void queryClient.invalidateQueries({ queryKey: endedJobsKey });
@@ -472,6 +473,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       return;
     }
     stopped.current.add(jobId);
+    announcedEarly.current.delete(jobId);
     // a stopped job of several tracks is one stopped card: the tracks it finished are songs already
     setCards(prev => {
       let marked = false;

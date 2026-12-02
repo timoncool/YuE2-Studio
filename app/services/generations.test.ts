@@ -19,12 +19,16 @@ it.each([
   { name: 'three tracks in Chinese', language: 'zh', count: 3, earlyCounts: [1], notices: ['曲目已完成', '3 首曲目已完成'] },
   { name: 'three tracks in Japanese', language: 'ja', count: 3, earlyCounts: [1], notices: ['トラック完成', '3 トラック完成'] },
   { name: 'three tracks in Korean', language: 'ko', count: 3, earlyCounts: [1], notices: ['트랙 완료', '3개 트랙 완료'] },
-])('announces readiness for $name', async ({ language, count, earlyCounts, notices }) => {
+  { name: 'three tracks of the local engine', language: 'en', count: 3, earlyCounts: [1], notices: ['Track ready', '3 tracks ready'], engine: 'yue2-cpp' },
+  { name: 'a single track of the local engine handed over early', language: 'en', count: 1, earlyCounts: [1], notices: ['Track ready'], engine: 'yue2-cpp' },
+] satisfies { name: string; language: string; count: number; earlyCounts: number[]; notices: string[]; engine?: string }[])('announces readiness for $name', async ({ language, count, earlyCounts, notices, ...rest }) => {
+  const engine = 'engine' in rest ? rest.engine : 'openrouter';
+  vi.stubGlobal('EventSource', class { onmessage = null; close() {} });
   const root = createRoot(document.createElement('div'));
   const notify = vi.fn();
   const onFinished = vi.fn();
   const job: YueJob = {
-    id: 'ready-job', engine_id: 'openrouter', submitted_at: 1, status: 'running', phase: 'running',
+    id: 'ready-job', engine_id: engine, submitted_at: 1, status: 'running', phase: 'running',
     message: '', style: '', lyrics: '', duration_seconds: 12, generation_settings: { lm_batch_size: count },
   };
   const tracks = Array.from({ length: count }, (_, index) => {
@@ -75,6 +79,57 @@ it.each([
     await refetchJobs();
     expect(onFinished).toHaveBeenCalledOnce();
     expect(notify.mock.calls).toEqual(notices.map(message => [message, 'success']));
+  } finally {
+    act(() => root.unmount());
+    queryClient.clear();
+    if (previousLanguage === null) localStorage.removeItem('language');
+    else localStorage.setItem('language', previousLanguage);
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each(['failed', 'cancelled'] as const)('announces an early track again when a job that ended as %s comes back', async ended => {
+  vi.stubGlobal('EventSource', class { onmessage = null; close() {} });
+  const root = createRoot(document.createElement('div'));
+  const notify = vi.fn();
+  const job: YueJob = {
+    id: 'ended-job', engine_id: 'openrouter', submitted_at: 1, status: 'running', phase: 'running',
+    message: '', style: '', lyrics: '', duration_seconds: 12, generation_settings: {},
+  };
+  const track = (id: string) => ({
+    id, audio_url: '', song: { id, title: id, caption: '', lyrics: '', created_at: '2026-01-01T00:00:00Z', metadata: { job_id: job.id }, engine_id: 'yue2' },
+  });
+  let listed: YueJob[] = [{ ...job, songs: [track('first')] }];
+  vi.stubGlobal('fetch', async (path: string) => {
+    if (path === '/v1/music/jobs') return Response.json(listed);
+    if (path === `/v1/music/jobs/${job.id}`) return Response.json({ ...job, status: ended });
+    return Response.json([]);
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const previousLanguage = localStorage.getItem('language');
+  localStorage.setItem('language', 'en');
+  function Editor() {
+    useGenerations({ enabled: true, notify, onFinished: () => {} });
+    return null;
+  }
+  const refetchJobs = () => act(async () => {
+    await queryClient.refetchQueries({ queryKey: ['music', 'jobs'], exact: true });
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  try {
+    await act(async () => root.render(createElement(QueryClientProvider, { client: queryClient },
+      createElement(I18nProvider, { children: createElement(Editor) }))));
+    await refetchJobs();
+    expect(notify.mock.calls).toEqual([['Track ready', 'success']]);
+
+    listed = [];
+    await refetchJobs();
+    await refetchJobs();
+    expect(notify).toHaveBeenCalledTimes(2);
+
+    listed = [{ ...job, songs: [track('second')] }];
+    await refetchJobs();
+    expect(notify.mock.calls.filter(call => call[0] === 'Track ready')).toHaveLength(2);
   } finally {
     act(() => root.unmount());
     queryClient.clear();
