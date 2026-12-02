@@ -151,7 +151,7 @@ use music_core::{Capability, EngineDescriptor, ExecutionMode, StudioConfiguratio
 use model_manager::{InstallRequest, ModelManager};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use tokio::sync::RwLock;
+use tokio::sync::{Notify, RwLock, watch};
 use tower::ServiceExt;
 use tower_http::{services::ServeFile, set_header::SetResponseHeaderLayer, trace::TraceLayer};
 
@@ -261,7 +261,7 @@ struct AppState {
     /// The separation run in progress, if any. One at a time: the model wants
     /// the whole machine for a minute, and two runs would only make both slow.
     separation_run: Arc<RwLock<Option<SeparationRun>>>,
-    separation_stop: Arc<std::sync::atomic::AtomicBool>,
+    separation_stop: Arc<(AtomicBool, Notify)>,
     stem_revisions: StemRevisions,
     /// Songs made again after the card ran out of memory, by job, with the KV cache they were made again with.
     memory_retries: Arc<RwLock<HashMap<String, u32>>>,
@@ -292,7 +292,7 @@ struct AppState {
     midi: Arc<midi::Transcriber>,
     midi_run: Arc<RwLock<Option<midi::Run>>>,
     midi_notes: Arc<RwLock<Vec<midi::Note>>>,
-    midi_stop: Arc<(std::sync::atomic::AtomicBool, tokio::sync::Notify)>,
+    midi_stop: Arc<(Arc<AtomicBool>, Notify)>,
     /// Restoring a compressed track with Apollo: the run at work or the last one, and its stop signal.
     restore_run: Arc<RwLock<Option<RestoreRun>>>,
     restore_stop: Arc<std::sync::atomic::AtomicBool>,
@@ -1765,7 +1765,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         acpp: acpp.clone(),
         acpp_install_builds: Arc::default(),
         separation_run: Arc::new(RwLock::new(None)),
-        separation_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        separation_stop: Arc::new((AtomicBool::new(false), Notify::new())),
         stem_revisions: StemRevisions::default(),
         memory_retries: Arc::new(RwLock::new(HashMap::new())),
         tracks_kept: Arc::new(RwLock::new(HashMap::new())),
@@ -1781,7 +1781,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         midi: Arc::new(midi::Transcriber::new(&studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")), acpp.clone())),
         midi_run: Arc::new(RwLock::new(None)),
         midi_notes: Arc::new(RwLock::new(Vec::new())),
-        midi_stop: Arc::new((std::sync::atomic::AtomicBool::new(false), tokio::sync::Notify::new())),
+        midi_stop: Arc::new((Arc::new(AtomicBool::new(false)), Notify::new())),
         restore_run: Arc::new(RwLock::new(None)),
         restore_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         adapters: Arc::new(adapters::AdapterLibrary::new(
@@ -3051,7 +3051,6 @@ struct ToolInstaller<T> {
     target_key: &'static str,
     download_scope: String,
     state: tokio::sync::Mutex<ToolInstallState<T>>,
-    finished: tokio::sync::Notify,
 }
 
 struct ToolInstallState<T> {
@@ -3098,6 +3097,28 @@ struct ToolInstall<T> {
     target: T,
     stop: Arc<AtomicBool>,
     phase: ToolInstallPhase,
+    completion: watch::Sender<Option<Result<(), String>>>,
+}
+
+type ToolInstallCompletion = watch::Receiver<Option<Result<(), String>>>;
+
+async fn wait_for_tool_install(mut completion: ToolInstallCompletion) -> anyhow::Result<()> {
+    let outcome = completion.wait_for(Option::is_some).await.context("download ended without a result")?;
+    outcome.as_ref().expect("download has finished").clone().map_err(anyhow::Error::msg)
+}
+
+async fn cancellable_tool_install<T>(
+    stop: &AtomicBool, signal: &Notify, waiting: impl std::future::Future<Output = anyhow::Result<T>>,
+) -> anyhow::Result<T> {
+    let cancelled = signal.notified();
+    anyhow::ensure!(!stop.load(Ordering::Relaxed), "cancelled");
+    let outcome = tokio::select! {
+        biased;
+        _ = cancelled => anyhow::bail!("cancelled"),
+        outcome = waiting => outcome,
+    };
+    anyhow::ensure!(!stop.load(Ordering::Relaxed), "cancelled");
+    outcome
 }
 
 enum ToolInstallPhase {
@@ -3119,7 +3140,9 @@ impl<T: Serialize> ToolInstall<T> {
         } else {
             progress.error = outcome.as_ref().err().map(|error| format!("{error:#}"));
         }
+        let outcome = progress.error.clone().map_or(Ok(()), Err);
         self.phase = ToolInstallPhase::Finished(progress);
+        self.completion.send_replace(Some(outcome));
     }
 
     fn report(&self, mut progress: downloads::DownloadProgress, scope: &str, target_key: &str) -> Value {
@@ -3141,36 +3164,36 @@ impl<T: Serialize> ToolInstaller<T> {
         Self {
             scope, target_key, download_scope: format!("{scope}-install"),
             state: tokio::sync::Mutex::new(ToolInstallState { attempt: None, latest: ToolDownloadSource::Tracked }),
-            finished: tokio::sync::Notify::new(),
         }
     }
 
-    async fn begin(&self, target: T, weights: &downloads::Downloader, assets: &[&downloads::Asset]) -> anyhow::Result<Arc<AtomicBool>> {
-        let mut current = self.lock_idle(None).await?;
-        Ok(self.start(&mut current, target, weights, assets).await)
-    }
-
-    async fn lock_idle(&self, cancellation: Option<&(AtomicBool, tokio::sync::Notify)>) -> anyhow::Result<tokio::sync::MutexGuard<'_, ToolInstallState<T>>> {
+    async fn lock_for_install<R>(
+        &self, missing: impl Fn() -> Option<R>,
+    ) -> anyhow::Result<Option<(tokio::sync::MutexGuard<'_, ToolInstallState<T>>, R)>> {
         loop {
-            let finished = self.finished.notified();
-            let cancelled = cancellation.map(|(_, signal)| signal.notified());
             let current = self.state.lock().await;
-            anyhow::ensure!(!cancellation.is_some_and(|(stop, _)| stop.load(Ordering::Relaxed)), "cancelled");
-            if current.attempt.as_ref().is_none_or(ToolInstall::finished) {
-                return Ok(current);
-            }
+            let Some(missing) = missing() else { return Ok(None) };
+            let Some(attempt) = current.attempt.as_ref().filter(|attempt| !attempt.finished()) else {
+                return Ok(Some((current, missing)));
+            };
+            let completion = attempt.completion.subscribe();
             drop(current);
-            let Some(cancelled) = cancelled else { anyhow::bail!("another {} download is already running", self.scope) };
-            tokio::select! { _ = finished => {}, _ = cancelled => anyhow::bail!("cancelled") }
+            wait_for_tool_install(completion).await?;
         }
     }
 
-    async fn start(&self, current: &mut ToolInstallState<T>, target: T, weights: &downloads::Downloader, assets: &[&downloads::Asset]) -> Arc<AtomicBool> {
+    async fn start(
+        &self, current: &mut ToolInstallState<T>, target: T, weights: &downloads::Downloader,
+        assets: &[&downloads::Asset], run_stop: Option<&Arc<AtomicBool>>,
+    ) -> Arc<AtomicBool> {
         weights.clear_finished(&self.download_scope).await;
         let (asset_id, total_bytes) = if let [asset] = assets { (asset.id, asset.bytes) }
             else { (downloads::SET, assets.iter().map(|asset| asset.bytes).sum()) };
-        let stop = Arc::new(AtomicBool::new(false));
-        current.attempt = Some(ToolInstall { target, stop: stop.clone(), phase: ToolInstallPhase::Weights(self.pending(asset_id, total_bytes)) });
+        let stop = run_stop.cloned().unwrap_or_else(|| Arc::new(AtomicBool::new(false)));
+        current.attempt = Some(ToolInstall {
+            target, stop: stop.clone(), phase: ToolInstallPhase::Weights(self.pending(asset_id, total_bytes)),
+            completion: watch::channel(None).0,
+        });
         current.latest = ToolDownloadSource::Tracked;
         stop
     }
@@ -3230,7 +3253,6 @@ impl<T: Serialize> ToolInstaller<T> {
         let attempt = current.attempt.as_mut().expect("install has not started");
         let progress = self.phase_progress(state, weights, &attempt.phase).await;
         attempt.complete(progress.transfer, outcome);
-        self.finished.notify_waiters();
     }
 
     async fn untracked(&self, state: &AppState, weights: &downloads::Downloader) -> UntrackedToolDownloads {
@@ -3267,10 +3289,17 @@ impl<T: Serialize> ToolInstaller<T> {
         Some(value)
     }
 
-    async fn cancel(&self, state: &AppState, weights: &downloads::Downloader) {
+    async fn cancel(&self, state: &AppState, weights: &downloads::Downloader, only_stop: Option<&Arc<AtomicBool>>) {
         let current = self.state.lock().await;
-        let untracked = self.untracked(state, weights).await;
-        match current.source(&untracked) {
+        let source = if let Some(stop) = only_stop {
+            if !current.attempt.as_ref().is_some_and(|attempt| Arc::ptr_eq(&attempt.stop, stop)) {
+                return;
+            }
+            ToolDownloadSource::Tracked
+        } else {
+            current.source(&self.untracked(state, weights).await)
+        };
+        match source {
             ToolDownloadSource::Tracked => if let Some(attempt) = current.attempt.as_ref().filter(|attempt| !attempt.finished()) {
                 attempt.stop.store(true, Ordering::Relaxed);
                 weights.cancel_for(&self.download_scope).await;
@@ -3530,7 +3559,7 @@ fn htdemucs_installed(state: &AppState, runtime: lyrics_sync::OnnxFlavour) -> bo
 /// Two panels can be downloading at once, and until this existed the only way
 /// to stop one of them was to close the studio.
 async fn cancel_separation_download(State(state): State<AppState>) -> Json<Value> {
-    state.separator.install.cancel(&state, state.separator.downloader()).await;
+    state.separator.install.cancel(&state, state.separator.downloader(), None).await;
     Json(serde_json::json!({ "cancelled": true }))
 }
 
@@ -3592,8 +3621,14 @@ async fn install_separation_asset(
         if set.len() < 2 {
             return Err(api_error(StatusCode::BAD_REQUEST, "Mel-Band RoFormer has no build for this platform; HT-Demucs separates here".into()));
         }
-        let stop = state.separator.install.begin(separation::Engine::Roformer, state.separator.downloader(), &set).await
-            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+        let installer = &state.separator.install;
+        let Some((mut slot, ())) = installer.lock_for_install(|| (!state.separator.roformer_installed(gpu)).then_some(())).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
+        else {
+            return Ok(Json(serde_json::json!({ "started": true })));
+        };
+        let stop = installer.start(&mut slot, separation::Engine::Roformer, state.separator.downloader(), &set, None).await;
+        drop(slot);
         let libraries = roformer_library_sources(&state);
         tokio::spawn(async move {
             let separator = &state.separator;
@@ -3620,8 +3655,14 @@ async fn install_separation_asset(
     if let Some(wanted) = htdemucs {
         let build = separation_build(wanted).map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
         let assets = [separation::model()];
-        let stop = state.separator.install.begin(separation::Engine::Htdemucs, state.separator.downloader(), &assets).await
-            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+        let installer = &state.separator.install;
+        let Some((mut slot, ())) = installer.lock_for_install(|| (!state.separator.is_installed() || !state.acpp.installed(build)).then_some(())).await
+            .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
+        else {
+            return Ok(Json(serde_json::json!({ "started": true })));
+        };
+        let stop = installer.start(&mut slot, separation::Engine::Htdemucs, state.separator.downloader(), &assets, None).await;
+        drop(slot);
         tokio::spawn(async move {
             let separator = &state.separator;
             let outcome = async {
@@ -5390,12 +5431,24 @@ async fn start_separation(
         }
     }
     let roformer_gpu = roformer_on_card(&state, wanted_runtime);
-    if engine == separation::Engine::Roformer && !state.separator.roformer_installed(roformer_gpu) {
-        return Err(api_error(StatusCode::BAD_REQUEST, "Mel-Band RoFormer is not installed yet: Settings - Models - Stems".into()));
-    }
-    if engine == separation::Engine::Htdemucs && !htdemucs_installed(&state, wanted_runtime) {
-        return Err(api_error(StatusCode::BAD_REQUEST, "HT-Demucs is not installed yet: Settings - Models - Stems".into()));
-    }
+    let installed = move |state: &AppState| match engine {
+        separation::Engine::Roformer => state.separator.roformer_installed(roformer_gpu),
+        separation::Engine::Htdemucs => htdemucs_installed(state, wanted_runtime),
+    };
+    let not_installed = match engine {
+        separation::Engine::Roformer => "Mel-Band RoFormer is not installed yet: Settings - Models - Stems",
+        separation::Engine::Htdemucs => "HT-Demucs is not installed yet: Settings - Models - Stems",
+    };
+    let completion = {
+        let slot = state.separator.install.state.lock().await;
+        if installed(&state) {
+            None
+        } else if let Some(attempt) = slot.attempt.as_ref().filter(|attempt| attempt.target == engine && !attempt.finished()) {
+            Some(attempt.completion.subscribe())
+        } else {
+            return Err(api_error(StatusCode::BAD_REQUEST, not_installed.into()));
+        }
+    };
     let audio_path = state
         .library
         .media_path_for_song(&song)
@@ -5406,35 +5459,51 @@ async fn start_separation(
         if run.as_ref().is_some_and(|run| !run.done) {
             return Err(api_error(StatusCode::CONFLICT, "a track is already being separated".into()));
         }
-        state.separation_stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        state.separation_stop.0.store(false, Ordering::Relaxed);
         *run = Some(SeparationRun::queued(&id));
     }
 
     let wanted = config.stems.clone();
     let background = state.clone();
     let song_id = id.clone();
-    tokio::task::spawn_blocking(move || {
-        let stop = || background.separation_stop.load(std::sync::atomic::Ordering::Relaxed);
-        if let Some(run) = background.separation_run.blocking_write().as_mut() {
-            run.stage = "separating";
-        }
-        let outcome = separate_song_audio(&background, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &stop);
-        let stopped = stop();
+    tokio::spawn(async move {
         let _guard = separation_guard;
-        // still on this thread: the stems are hundreds of megabytes to copy
-        let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
-        let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&background.library, &song_id, stems, model));
-
-        let handle = tokio::runtime::Handle::current();
-        handle.spawn(async move {
-            match &outcome {
-                Ok(_) => work_ended(&background, "stems", Ok(()), false),
-                Err(error) => work_ended(&background, "stems", Err(&format!("{error:#}")), stopped),
+        let preparation = if let Some(completion) = completion {
+            let (stop, signal) = &*background.separation_stop;
+            cancellable_tool_install(stop, signal, wait_for_tool_install(completion)).await.and_then(|()| {
+                anyhow::ensure!(installed(&background), "{not_installed}");
+                Ok(())
+            })
+        } else {
+            Ok(())
+        };
+        let (outcome, library) = match preparation {
+            Err(error) => (Err(error), None),
+            Ok(()) => {
+                let worker = background.clone();
+                match tokio::task::spawn_blocking(move || {
+                    let stop = || worker.separation_stop.0.load(Ordering::Relaxed);
+                    if let Some(run) = worker.separation_run.blocking_write().as_mut() {
+                        run.stage = "separating";
+                    }
+                    let outcome = separate_song_audio(&worker, &song_id, &audio_path, engine, wanted_runtime, roformer_gpu, &wanted, &stop);
+                    let model = if engine == separation::Engine::Roformer { "Mel-Band RoFormer" } else { "HT-Demucs" };
+                    let library = outcome.as_ref().ok().map(|(stems, _)| stems_into_library(&worker.library, &song_id, stems, model));
+                    (outcome, library)
+                }).await {
+                    Ok(result) => result,
+                    Err(error) => (Err(error.into()), None),
+                }
             }
-            if let Some(run) = background.separation_run.write().await.as_mut() {
-                run.finish(outcome, library, stopped);
-            }
-        });
+        };
+        let stopped = background.separation_stop.0.load(Ordering::Relaxed);
+        match &outcome {
+            Ok(_) => work_ended(&background, "stems", Ok(()), false),
+            Err(error) => work_ended(&background, "stems", Err(&format!("{error:#}")), stopped),
+        }
+        if let Some(run) = background.separation_run.write().await.as_mut() {
+            run.finish(outcome, library, stopped);
+        }
     });
 
     Ok(Json(serde_json::json!({ "started": true, "song_id": id })))
@@ -5442,10 +5511,12 @@ async fn start_separation(
 
 /// Stops the separation of this song at work.
 async fn cancel_separation(State(control): State<SeparationControl>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    if !SeparationRun::stoppable(&*control.run.read().await, &id) {
+    let run = control.run.read().await;
+    if !SeparationRun::stoppable(&run, &id) {
         return Err(typed_coded_error(StatusCode::CONFLICT, "no_separation_running", "this song is not being separated"));
     }
-    control.stop.store(true, std::sync::atomic::Ordering::Relaxed);
+    control.stop.0.store(true, Ordering::Relaxed);
+    control.stop.1.notify_waiters();
     Ok(Json(serde_json::json!({ "cancelled": true, "song_id": id })))
 }
 
@@ -5453,7 +5524,7 @@ async fn cancel_separation(State(control): State<SeparationControl>, Path(id): P
 #[derive(Clone)]
 struct SeparationControl {
     run: Arc<RwLock<Option<SeparationRun>>>,
-    stop: Arc<std::sync::atomic::AtomicBool>,
+    stop: Arc<(AtomicBool, Notify)>,
 }
 
 impl axum::extract::FromRef<AppState> for SeparationControl {
@@ -12189,18 +12260,25 @@ struct MidiSizeRequest {
 async fn install_midi(State(state): State<AppState>, Json(input): Json<MidiSizeRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let size = midi_size(input.size.as_deref())?;
     let build = tool_build(&state, "midi").await.map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("{error:#}")))?;
-    let missing = state.midi.missing(size);
-    if missing.is_empty() && state.acpp.installed(build) {
+    let installer = &state.midi.install;
+    let Some((mut slot, missing)) = installer.lock_for_install(|| missing_midi_assets(&state, size, build)).await
+        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?
+    else {
         return Ok(Json(serde_json::json!({ "installed": true, "size": size.id })));
-    }
-    let stop = state.midi.install.begin(size.id, state.midi.downloader(), &missing).await
-        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
+    };
+    let stop = installer.start(&mut slot, size.id, state.midi.downloader(), &missing, None).await;
+    drop(slot);
     tokio::spawn(async move {
         if let Err(error) = install_midi_assets(&state, &missing, build, &stop).await {
             eprintln!("[ERROR] midi: install failed: {error:#}");
         }
     });
     Ok(Json(serde_json::json!({ "started": true, "size": size.id })))
+}
+
+fn missing_midi_assets(state: &AppState, size: &'static midi::Size, build: acpp_server::asset::Build) -> Option<Vec<&'static downloads::Asset>> {
+    let weights = state.midi.missing(size);
+    (!weights.is_empty() || !state.acpp.installed(build)).then_some(weights)
 }
 
 async fn install_midi_assets(state: &AppState, weights: &[&'static downloads::Asset], build: acpp_server::asset::Build, stop: &AtomicBool) -> anyhow::Result<()> {
@@ -12220,11 +12298,16 @@ async fn remove_midi_model(State(state): State<AppState>, Json(input): Json<Midi
     Ok(Json(serde_json::json!({ "removed": size.id, "freed_bytes": freed })))
 }
 
-/// Stops the transcription at work, or the download it waits for.
+/// Stops the transcription and its own download, or a standalone install when no transcription is running.
 async fn cancel_midi(State(state): State<AppState>) -> Json<Value> {
-    state.midi_stop.0.store(true, std::sync::atomic::Ordering::Relaxed);
-    state.midi_stop.1.notify_waiters();
-    state.midi.install.cancel(&state, state.midi.downloader()).await;
+    let transcribing = {
+        let run = state.midi_run.read().await;
+        state.midi_stop.0.store(true, Ordering::Relaxed);
+        state.midi_stop.1.notify_waiters();
+        run.as_ref().is_some_and(|run| !run.done)
+    };
+    let only_stop = transcribing.then_some(&state.midi_stop.0);
+    state.midi.install.cancel(&state, state.midi.downloader(), only_stop).await;
     Json(serde_json::json!({ "cancelled": true }))
 }
 
@@ -12429,17 +12512,17 @@ async fn midi_tempo(state: &AppState, song_id: Option<&str>, audio: &std::path::
 
 async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id: Option<&str>, audio: &std::path::Path, output: &std::path::Path) -> anyhow::Result<usize> {
     let build = tool_build(&state, "midi").await?;
-    if !state.midi.missing(size).is_empty() || !state.acpp.installed(build) {
+    if missing_midi_assets(state, size, build).is_some() {
         // the first use fetches what the tool needs, as the karaoke recogniser does
         set_midi_stage(state, "downloading").await;
-        let mut slot = state.midi.install.lock_idle(Some(&state.midi_stop)).await?;
-        let missing = state.midi.missing(size);
-        if !missing.is_empty() || !state.acpp.installed(build) {
-            let stop = state.midi.install.start(&mut slot, size.id, state.midi.downloader(), &missing).await;
+        let installer = &state.midi.install;
+        let download = installer.lock_for_install(|| missing_midi_assets(state, size, build));
+        if let Some((mut slot, missing)) = cancellable_tool_install(&state.midi_stop.0, &state.midi_stop.1, download).await? {
+            let stop = installer.start(&mut slot, size.id, state.midi.downloader(), &missing, Some(&state.midi_stop.0)).await;
             drop(slot);
             install_midi_assets(state, &missing, build, &stop).await.context("download the MIDI model and runtime")?;
         }
-        if midi_stopped(state) || !state.midi.missing(size).is_empty() || !state.acpp.installed(build) {
+        if midi_stopped(state) || missing_midi_assets(state, size, build).is_some() {
             anyhow::bail!("stopped before everything the transcriber needs had arrived");
         }
     }
@@ -16810,25 +16893,25 @@ mod tests {
 
     #[tokio::test]
     async fn stems_delete_answers_409_no_separation_running_unless_that_song_is_being_separated() {
-        let control = SeparationControl { run: Arc::new(RwLock::new(None)), stop: Arc::new(std::sync::atomic::AtomicBool::new(false)) };
+        let control = SeparationControl { run: Arc::new(RwLock::new(None)), stop: Arc::new((AtomicBool::new(false), Notify::new())) };
         let app = Router::new().route("/v1/library/songs/{id}/stems", axum::routing::delete(cancel_separation)).with_state(control.clone());
         let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
         assert_eq!(status, StatusCode::CONFLICT);
         assert_eq!(error["code"], "no_separation_running");
-        assert!(!control.stop.load(std::sync::atomic::Ordering::Relaxed), "a refused stop does not stop the next separation");
+        assert!(!control.stop.0.load(Ordering::Relaxed), "a refused stop does not stop the next separation");
 
         *control.run.write().await = Some(SeparationRun::queued("s1"));
         let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s2/stems", "").await;
         assert_eq!(status, StatusCode::CONFLICT, "the run belongs to another song");
         assert_eq!(error["code"], "no_separation_running");
-        assert!(!control.stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(!control.stop.0.load(Ordering::Relaxed));
 
         let (status, stopped) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(stopped, serde_json::json!({ "cancelled": true, "song_id": "s1" }));
-        assert!(control.stop.load(std::sync::atomic::Ordering::Relaxed));
+        assert!(control.stop.0.load(Ordering::Relaxed));
 
-        control.stop.store(false, std::sync::atomic::Ordering::Relaxed);
+        control.stop.0.store(false, Ordering::Relaxed);
         control.run.write().await.as_mut().unwrap().finish(Err(anyhow::anyhow!("stopped")), None, true);
         let (status, error) = library_json_request(&app, Method::DELETE, "/v1/library/songs/s1/stems", "").await;
         assert_eq!(status, StatusCode::CONFLICT, "a run that has ended cannot be stopped");
@@ -17769,8 +17852,9 @@ mod tests {
         let installer = &separator.install;
         let weights = separator.downloader();
         let assets = [separation::model()];
-        let stop = installer.begin(Htdemucs, weights, &assets).await.unwrap();
-        assert!(installer.begin(Roformer, weights, &assets).await.is_err());
+        let mut slot = installer.state.lock().await;
+        let stop = installer.start(&mut slot, Htdemucs, weights, &assets, None).await;
+        drop(slot);
         {
             let mut slot = installer.state.lock().await;
             let attempt = slot.attempt.as_mut().unwrap();
@@ -17792,8 +17876,9 @@ mod tests {
             assert_eq!(report["done"], true);
             assert_eq!(report["error"], "cancelled");
         }
-        installer.begin(Roformer, weights, &[separation::roformer_model()]).await.unwrap();
-        assert_eq!(installer.state.lock().await.attempt.as_ref().unwrap().target, Roformer);
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, Roformer, weights, &[separation::roformer_model()], None).await;
+        assert_eq!(slot.attempt.as_ref().unwrap().target, Roformer);
     }
 
     #[tokio::test]
@@ -17802,9 +17887,9 @@ mod tests {
         let installer = ToolInstaller::new("midi", "model_id");
         let weights = downloads::Downloader::new(root.path().to_path_buf());
         let runtime = separation_test_download("audio.cpp", false, None);
-        installer.begin("small", &weights, &[]).await.unwrap();
         {
             let mut slot = installer.state.lock().await;
+            installer.start(&mut slot, "small", &weights, &[], None).await;
             let attempt = slot.attempt.as_mut().unwrap();
             attempt.phase = ToolInstallPhase::Runtime;
             let report = attempt.report(runtime.clone(), installer.scope, installer.target_key);
@@ -17814,10 +17899,10 @@ mod tests {
         }
         weights.fail_attempt(&installer.download_scope, weights.reserve_attempt(), "earlier weight failure".into());
         weights.fail_attempt("midi", weights.reserve_attempt(), "untracked update failure".into());
-        installer.begin("large", &weights, &[]).await.unwrap();
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, "large", &weights, &[], None).await;
         assert!(weights.active_for(&installer.download_scope).await.is_none());
         assert_eq!(weights.active_for("midi").await.unwrap().error.as_deref(), Some("untracked update failure"));
-        let slot = installer.state.lock().await;
         let attempt = slot.attempt.as_ref().unwrap();
         let ToolInstallPhase::Weights(queued) = &attempt.phase else { panic!("retry did not start with weights") };
         let report = attempt.report(queued.clone(), installer.scope, installer.target_key);
@@ -17827,26 +17912,70 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn midi_transcription_waits_for_install_slot_and_can_be_cancelled() {
+    async fn same_scope_download_waits_and_reuses_installed_file() {
         let root = tempfile::tempdir().unwrap();
         let installer = ToolInstaller::new("midi", "model_id");
         let weights = downloads::Downloader::new(root.path().to_path_buf());
-        installer.begin("small", &weights, &[]).await.unwrap();
-        let cancellation = (AtomicBool::new(false), tokio::sync::Notify::new());
-        let mut waiting = std::pin::pin!(installer.lock_idle(Some(&cancellation)));
+        let asset = downloads::Asset { relative_path: "model.bin", ..*separation::model() };
+        let path = weights.path_of(&asset);
+        let missing = || (!weights.is_installed(&asset)).then_some([&asset]);
+        let (mut slot, assets) = installer.lock_for_install(missing).await.unwrap().unwrap();
+        installer.start(&mut slot, "small", &weights, &assets, None).await;
+        drop(slot);
+        let mut waiting = std::pin::pin!(installer.lock_for_install(missing));
         assert!(futures_util::poll!(&mut waiting).is_pending());
-        cancellation.0.store(true, Ordering::Relaxed);
-        cancellation.1.notify_waiters();
-        assert_eq!(waiting.await.err().unwrap().to_string(), "cancelled");
 
-        cancellation.0.store(false, Ordering::Relaxed);
-        let mut waiting = std::pin::pin!(installer.lock_idle(Some(&cancellation)));
+        fs::write(&path, b"model weights").unwrap();
+        installer.state.lock().await.attempt.as_mut().unwrap().complete(installer.pending(asset.id, asset.bytes), &Ok(()));
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, "large", &weights, &[], None).await;
+        drop(slot);
+        assert!(matches!(futures_util::poll!(&mut waiting), std::task::Poll::Ready(Ok(None))));
+        assert!(weights.is_installed(&asset));
+        assert_eq!(fs::read(&path).unwrap(), b"model weights");
+    }
+
+    #[tokio::test]
+    async fn same_scope_waiter_gets_the_failed_attempt_error_even_after_a_retry_starts() {
+        let root = tempfile::tempdir().unwrap();
+        let installer = ToolInstaller::new("midi", "model_id");
+        let weights = downloads::Downloader::new(root.path().to_path_buf());
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, "small", &weights, &[], None).await;
+        drop(slot);
+        let mut waiting = std::pin::pin!(installer.lock_for_install(|| Some(())));
         assert!(futures_util::poll!(&mut waiting).is_pending());
-        installer.state.lock().await.attempt.as_mut().unwrap().complete(installer.pending("set", 0), &Ok(()));
-        installer.finished.notify_waiters();
-        let mut slot = waiting.await.unwrap();
-        installer.start(&mut slot, "large", &weights, &[]).await;
-        assert_eq!(slot.attempt.as_ref().unwrap().target, "large");
+
+        let error = Err(anyhow::anyhow!("disk full").context("download audio.cpp"));
+        installer.state.lock().await.attempt.as_mut().unwrap().complete(installer.pending("audio.cpp", 0), &error);
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, "small", &weights, &[], None).await;
+        drop(slot);
+        let std::task::Poll::Ready(Err(error)) = futures_util::poll!(&mut waiting) else {
+            panic!("waiter did not get the completed attempt's error");
+        };
+        assert_eq!(error.to_string(), "download audio.cpp: disk full");
+    }
+
+    #[tokio::test]
+    async fn midi_transcription_can_cancel_its_wait_without_stopping_the_install() {
+        let root = tempfile::tempdir().unwrap();
+        let installer = ToolInstaller::new("midi", "model_id");
+        let weights = downloads::Downloader::new(root.path().to_path_buf());
+        let mut slot = installer.state.lock().await;
+        let stop = installer.start(&mut slot, "small", &weights, &[], None).await;
+        drop(slot);
+        let cancelled = AtomicBool::new(false);
+        let signal = Notify::new();
+        let mut waiting = std::pin::pin!(cancellable_tool_install(&cancelled, &signal, installer.lock_for_install(|| Some(()))));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+
+        cancelled.store(true, Ordering::Relaxed);
+        signal.notify_waiters();
+        assert_eq!(waiting.await.err().unwrap().to_string(), "cancelled");
+        assert!(!stop.load(Ordering::Relaxed));
+        let slot = installer.state.lock().await;
+        assert!(!slot.attempt.as_ref().unwrap().finished());
     }
 
     #[tokio::test]
@@ -17854,7 +17983,9 @@ mod tests {
         let root = tempfile::tempdir().unwrap();
         let weights = downloads::Downloader::new(root.path().to_path_buf());
         let installer = ToolInstaller::new("separation", "engine");
-        installer.begin(separation::Engine::Htdemucs, &weights, &[]).await.unwrap();
+        let mut slot = installer.state.lock().await;
+        installer.start(&mut slot, separation::Engine::Htdemucs, &weights, &[], None).await;
+        drop(slot);
         installer.start_untracked(ToolDownloadSource::Weights, &weights).await;
         let mut untracked = [
             (ToolDownloadSource::Weights, None), (ToolDownloadSource::RuntimeAsset, None), (ToolDownloadSource::Runtime, None),
