@@ -14,7 +14,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AppState, MusicJobStatus, coded_error, htdemucs_installed, roformer_on_card, rvc_audition,
+    AppState, MusicJobStatus, StemRevisions, coded_error, htdemucs_installed, roformer_on_card, rvc_audition,
     rvc_apply::{self, ApplyRequest, Backend},
     rvc_voices, separate_song_audio, separation, stem_path,
 };
@@ -1028,7 +1028,7 @@ async fn prepare_stems(
                 .collect();
             let stale = (engine == separation::Engine::Htdemucs)
                 .then(|| stem_path(&state, &id, "instrumental"));
-            publish_stems(&stems, stale.as_deref())?;
+            publish_stems(&state.stem_revisions, &stems, stale.as_deref())?;
         }
         Ok(())
     })
@@ -1043,10 +1043,16 @@ fn set_aside_path(path: &FsPath) -> PathBuf {
 
 /// Puts new stems in place all together: the old file of each waits beside it and every one comes back when a
 /// later move fails, so a song never keeps a mix of old and new stems.
-fn publish_stems(stems: &[(PathBuf, PathBuf)], stale: Option<&FsPath>) -> anyhow::Result<()> {
+pub(super) fn publish_stems(
+    revisions: &StemRevisions, stems: &[(PathBuf, PathBuf)], stale: Option<&FsPath>,
+) -> anyhow::Result<()> {
+    let targets = stems.iter().map(|(_, target)| std::path::absolute(target))
+        .collect::<std::io::Result<Vec<_>>>()?;
+    let stale = stale.map(std::path::absolute).transpose()?;
+    let mut revisions = revisions.blocking_lock();
     let mut placed: Vec<(&FsPath, bool)> = Vec::new();
     let moved = (|| -> anyhow::Result<()> {
-        for (staged, target) in stems {
+        for ((staged, _), target) in stems.iter().zip(&targets) {
             let had_earlier = target.try_exists()?;
             if had_earlier {
                 std::fs::rename(target, set_aside_path(target))
@@ -1063,10 +1069,12 @@ fn publish_stems(stems: &[(PathBuf, PathBuf)], stale: Option<&FsPath>) -> anyhow
             if let Err(problem) = std::fs::remove_file(target)
                 && problem.kind() != std::io::ErrorKind::NotFound
             {
+                revisions.remove(*target);
                 left.push(format!("{}: {problem}", target.display()));
                 continue;
             }
             if *had_earlier && let Err(problem) = std::fs::rename(set_aside_path(target), target) {
+                revisions.remove(*target);
                 left.push(format!("{}: {problem}", target.display()));
             }
         }
@@ -1074,14 +1082,20 @@ fn publish_stems(stems: &[(PathBuf, PathBuf)], stale: Option<&FsPath>) -> anyhow
             error.context(format!("the earlier stems were not all put back: {}", left.join("; ")))
         });
     }
+    for target in &targets {
+        revisions.remove(target);
+    }
     for (target, had_earlier) in &placed {
         if *had_earlier {
             std::fs::remove_file(set_aside_path(target))
                 .with_context(|| format!("remove the earlier {}", target.display()))?;
         }
     }
-    if let Some(stale) = stale && stale.try_exists()? {
-        std::fs::remove_file(stale)?;
+    if let Some(stale) = stale {
+        if stale.try_exists()? {
+            std::fs::remove_file(&stale).with_context(|| format!("remove stale {}", stale.display()))?;
+        }
+        revisions.remove(&stale);
     }
     Ok(())
 }
@@ -1416,7 +1430,7 @@ mod tests {
         std::fs::write(&stems[0].1, "old vocals").unwrap();
         let stale = scratch.path().join("song-instrumental.wav");
         std::fs::write(&stale, "old mix").unwrap();
-        publish_stems(&stems, Some(&stale)).unwrap();
+        publish_stems(&StemRevisions::default(), &stems, Some(&stale)).unwrap();
         assert_eq!(std::fs::read_to_string(&stems[0].1).unwrap(), "new vocals");
         assert_eq!(std::fs::read_to_string(&stems[1].1).unwrap(), "new drums");
         assert!(!stale.exists());
@@ -1432,7 +1446,7 @@ mod tests {
         std::fs::remove_file(&stems[1].0).unwrap();
         let stale = scratch.path().join("song-instrumental.wav");
         std::fs::write(&stale, "old mix").unwrap();
-        let error = publish_stems(&stems, Some(&stale)).unwrap_err();
+        let error = publish_stems(&StemRevisions::default(), &stems, Some(&stale)).unwrap_err();
         assert!(format!("{error:#}").contains("song-drums.wav"), "{error:#}");
         assert_eq!(std::fs::read_to_string(scratch.path().join("song-vocals.wav")).unwrap(), "old vocals");
         assert_eq!(std::fs::read_to_string(scratch.path().join("song-drums.wav")).unwrap(), "old drums");

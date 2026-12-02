@@ -139,7 +139,7 @@ use futures_util::StreamExt;
 use axum::{
     extract::{ConnectInfo, DefaultBodyLimit, Multipart, Path, Query, Request, State},
     body::Body,
-    http::{header, StatusCode},
+    http::{header, HeaderValue, StatusCode},
     response::{
         IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
@@ -158,6 +158,14 @@ use tower_http::{services::ServeFile, set_header::SetResponseHeaderLayer, trace:
 const PRIMARY_MUSIC_ENGINE_ID: &str = model_manager::ENGINE_ID;
 /// The program id of CONTRACT.md: the hub registration and the maker named in a track's settings tag.
 const PROGRAM_ID: &str = "yue2";
+
+type StemRevisions = Arc<tokio::sync::Mutex<HashMap<PathBuf, StemRevision>>>;
+
+struct StemRevision {
+    size: u64,
+    modified: std::time::SystemTime,
+    etag: HeaderValue,
+}
 
 #[derive(Clone)]
 struct AppState {
@@ -254,6 +262,7 @@ struct AppState {
     /// the whole machine for a minute, and two runs would only make both slow.
     separation_run: Arc<RwLock<Option<SeparationRun>>>,
     separation_stop: Arc<std::sync::atomic::AtomicBool>,
+    stem_revisions: StemRevisions,
     /// Songs made again after the card ran out of memory, by job, with the KV cache they were made again with.
     memory_retries: Arc<RwLock<HashMap<String, u32>>>,
     /// Tracks of a lost attempt that went to the library while it ran, by the job that makes the songs again: that job
@@ -1757,6 +1766,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         acpp_install_builds: Arc::default(),
         separation_run: Arc::new(RwLock::new(None)),
         separation_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        stem_revisions: StemRevisions::default(),
         memory_retries: Arc::new(RwLock::new(HashMap::new())),
         tracks_kept: Arc::new(RwLock::new(HashMap::new())),
         running_cache_fit: Arc::new(RwLock::new(CacheFit { max_seq: MODEL_CONTEXT, key: None })),
@@ -2615,6 +2625,12 @@ fn trashed_song_message(song: &library::Song) -> String {
 impl axum::extract::FromRef<AppState> for library::Library {
     fn from_ref(state: &AppState) -> Self {
         state.library.clone()
+    }
+}
+
+impl axum::extract::FromRef<AppState> for (library::Library, StemRevisions) {
+    fn from_ref(state: &AppState) -> Self {
+        (state.library.clone(), state.stem_revisions.clone())
     }
 }
 
@@ -5250,21 +5266,51 @@ async fn read_stems(State(state): State<AppState>, Path(id): Path<String>) -> Re
 }
 
 async fn read_stem_audio(
-    State(state): State<AppState>,
+    State((library, revisions)): State<(library::Library, StemRevisions)>,
     Path((id, stem)): Path<(String, String)>,
     request: Request,
 ) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
     if !separation::STEMS.contains(&stem.as_str()) && !separation::ROFORMER_STEMS.contains(&stem.as_str()) {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {stem}")));
     }
-    let path = stem_path(&state, &id, &stem);
-    let exists = tokio::fs::try_exists(&path)
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read stem audio: {error}")))?;
-    if !exists {
-        return Err(api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()));
+    let read_error = |error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("read stem audio: {error}"));
+    let path = std::path::absolute(library_stem_path(&library, &id, &stem)).map_err(read_error)?;
+    let mut revisions = revisions.lock().await;
+    let metadata = match tokio::fs::metadata(&path).await {
+        Ok(metadata) => metadata,
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => {
+            revisions.remove(&path);
+            return Err(api_error(StatusCode::NOT_FOUND, "this track has no such stem yet".into()));
+        }
+        Err(error) => return Err(read_error(error)),
+    };
+    let size = metadata.len();
+    let modified = metadata.modified().map_err(read_error)?;
+    let etag = match revisions.get(&path) {
+        Some(revision) if revision.size == size && revision.modified == modified => revision.etag.clone(),
+        _ => {
+            let etag = HeaderValue::from_str(&format!("\"{}\"", uuid::Uuid::now_v7()))
+                .expect("a quoted UUID is a valid ETag");
+            revisions.insert(path.clone(), StemRevision { size, modified, etag: etag.clone() });
+            etag
+        }
+    };
+    // Open the response's file handle before a publisher can change the path.
+    let mut response = serve_audio_file(&path, request).await;
+    drop(revisions);
+    if matches!(response.status(), StatusCode::OK | StatusCode::PARTIAL_CONTENT) {
+        response.headers_mut().insert(header::ETAG, etag);
+    } else {
+        response.headers_mut().remove(header::ETAG);
     }
-    Ok(serve_audio_file(&path, request).await)
+    Ok(response)
+}
+
+fn write_stem_wav(state: &AppState, path: PathBuf, samples: &[f32]) -> anyhow::Result<()> {
+    let parent = path.parent().context("Missing stem directory")?;
+    let staged = tempfile::NamedTempFile::new_in(parent)?.into_temp_path();
+    separation::write_wav_stereo(&staged, samples)?;
+    rvc_quick::publish_stems(&state.stem_revisions, &[(staged.to_path_buf(), path)], None)
 }
 
 /// Runs the selected separator and writes the requested stems.
@@ -5281,7 +5327,7 @@ fn separate_song_audio(
         let mut written = Vec::new();
         for (name, samples) in [("vocals", vocals), ("instrumental", instrumental)] {
             if wanted.iter().any(|stem| stem == name) {
-                separation::write_wav_stereo(&stem_path(state, song_id, name), &samples)?;
+                write_stem_wav(state, stem_path(state, song_id, name), &samples)?;
                 written.push(name.to_string());
             }
         }
@@ -5295,8 +5341,7 @@ fn separate_song_audio(
         if !wanted.iter().any(|name| name == stem.name) {
             continue;
         }
-        let path = stem_path(state, song_id, stem.name);
-        separation::write_wav_stereo(&path, &stem.samples)?;
+        write_stem_wav(state, stem_path(state, song_id, stem.name), &stem.samples)?;
         written.push(stem.name.to_string());
     }
     Ok((written, ran_on_gpu))
@@ -17085,6 +17130,94 @@ mod tests {
         assert_eq!(missing.status(), StatusCode::NOT_FOUND);
         let body = axum::body::to_bytes(missing.into_body(), 512).await.unwrap();
         assert!(serde_json::from_slice::<Value>(&body).unwrap()["error"].is_string());
+    }
+
+    fn stem_media_fixture() -> (tempfile::TempDir, PathBuf, StemRevisions, Router) {
+        let directory = tempfile::tempdir().unwrap();
+        let media = directory.path().join("media");
+        fs::create_dir(&media).unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), media).unwrap();
+        let path = library_stem_path(&library, "fixture", "vocals");
+        separation::write_wav_stereo(&path, &[0.0, 0.5, -0.5, 1.0]).unwrap();
+        let revisions = StemRevisions::default();
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/stems/{stem}", get(read_stem_audio))
+            .with_state((library, revisions.clone()));
+        (directory, path, revisions, app)
+    }
+
+    #[tokio::test]
+    async fn stem_media_serves_the_same_strong_etag_for_whole_and_ranged_gets() {
+        let (_directory, path, _, app) = stem_media_fixture();
+        let bytes = fs::read(path).unwrap();
+        let url = "/v1/library/songs/fixture/stems/vocals";
+        let request = |uri: &str, range: Option<&str>| {
+            let mut builder = axum::http::Request::builder().uri(uri);
+            if let Some(range) = range {
+                builder = builder.header(header::RANGE, range);
+            }
+            app.clone().oneshot(builder.body(Body::empty()).unwrap())
+        };
+        let full = request(url, None).await.unwrap();
+        assert_eq!(full.status(), StatusCode::OK);
+        let etag = full.headers()[header::ETAG].clone();
+        let quoted = etag.to_str().unwrap();
+        uuid::Uuid::parse_str(quoted.strip_prefix('"').unwrap().strip_suffix('"').unwrap()).unwrap();
+        assert_eq!(axum::body::to_bytes(full.into_body(), 512).await.unwrap().as_ref(), bytes);
+
+        for (range, content_range, expected) in [
+            ("bytes=0-11", "bytes 0-11/52", &bytes[..12]),
+            ("bytes=44-47", "bytes 44-47/52", &bytes[44..48]),
+        ] {
+            let partial = request(url, Some(range)).await.unwrap();
+            assert_eq!(partial.status(), StatusCode::PARTIAL_CONTENT);
+            assert_eq!(partial.headers()[header::ETAG], etag);
+            assert_eq!(partial.headers()[header::CONTENT_RANGE], content_range);
+            assert_eq!(axum::body::to_bytes(partial.into_body(), 512).await.unwrap().as_ref(), expected);
+        }
+
+        let invalid = request(url, Some("bytes=52-")).await.unwrap();
+        assert_eq!(invalid.status(), StatusCode::RANGE_NOT_SATISFIABLE);
+        assert_eq!(invalid.headers()[header::CONTENT_RANGE], "bytes */52");
+        assert!(!invalid.headers().contains_key(header::ETAG));
+
+        for (stem, status, error) in [
+            ("drums", StatusCode::NOT_FOUND, "this track has no such stem yet"),
+            ("unknown", StatusCode::BAD_REQUEST, "unknown stem unknown"),
+        ] {
+            let response = request(&format!("/v1/library/songs/fixture/stems/{stem}"), None).await.unwrap();
+            assert_eq!(response.status(), status);
+            assert!(!response.headers().contains_key(header::ETAG));
+            let body = axum::body::to_bytes(response.into_body(), 512).await.unwrap();
+            assert_eq!(serde_json::from_slice::<Value>(&body).unwrap()["error"], error);
+        }
+    }
+
+    #[tokio::test]
+    async fn stem_media_replacement_changes_the_revision_without_changing_open_responses() {
+        let (directory, path, revisions, app) = stem_media_fixture();
+        let request = || app.clone().oneshot(axum::http::Request::builder()
+            .uri("/v1/library/songs/fixture/stems/vocals").body(Body::empty()).unwrap());
+        let old_bytes = fs::read(&path).unwrap();
+        let old = request().await.unwrap();
+        assert_eq!(old.status(), StatusCode::OK);
+        let modified = fs::metadata(&path).unwrap().modified().unwrap();
+        let staged = directory.path().join("media/replacement.wav");
+        separation::write_wav_stereo(&staged, &[1.0, -0.5, 0.5, 0.0]).unwrap();
+        fs::OpenOptions::new().write(true).open(&staged).unwrap().set_modified(modified).unwrap();
+        let new_bytes = fs::read(&staged).unwrap();
+        assert_eq!(old_bytes.len(), new_bytes.len());
+        assert_ne!(old_bytes, new_bytes);
+        let target = path.clone();
+        tokio::task::spawn_blocking(move || rvc_quick::publish_stems(&revisions, &[(staged, target)], None))
+            .await.unwrap().unwrap();
+        assert_eq!(fs::metadata(&path).unwrap().modified().unwrap(), modified);
+
+        let new = request().await.unwrap();
+        assert_eq!(new.status(), StatusCode::OK);
+        assert_ne!(new.headers()[header::ETAG], old.headers()[header::ETAG]);
+        assert_eq!(axum::body::to_bytes(new.into_body(), 512).await.unwrap().as_ref(), new_bytes);
+        assert_eq!(axum::body::to_bytes(old.into_body(), 512).await.unwrap().as_ref(), old_bytes);
     }
 
     #[test]
