@@ -652,7 +652,7 @@ export function AdaptersPage(): React.ReactElement {
                       className={CONTROL}
                     />
                   </label>
-                  <PrimaryButton onClick={() => filePicker.current?.click()} className="mt-4">
+                  <PrimaryButton onClick={() => filePicker.current?.click()} disabled={importing} className="mt-4">
                     <FileUp size={14} />
                     {t('adaptersImport')}
                   </PrimaryButton>
