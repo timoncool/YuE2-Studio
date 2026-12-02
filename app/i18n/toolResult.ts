@@ -14,7 +14,7 @@ const en = {
   songGone: 'This song is no longer in the library.',
   songOpenFailed: 'Could not open the song',
   noOriginal: 'The original is gone — only the result plays.',
-  saveWav: 'Save WAV',
+  saveFile: 'Save {ext}',
 };
 
 export const toolResultStrings: Record<Language, typeof en> = {
@@ -33,7 +33,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songGone: 'Этой песни уже нет в медиатеке.',
     songOpenFailed: 'Не удалось открыть песню',
     noOriginal: 'Исходного трека нет — играет только результат.',
-    saveWav: 'Сохранить WAV',
+    saveFile: 'Сохранить {ext}',
   },
   zh: {
     result: '结果',
@@ -49,7 +49,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songGone: '这首歌已不在媒体库中。',
     songOpenFailed: '无法打开歌曲',
     noOriginal: '原音轨已不存在，只播放处理结果。',
-    saveWav: '保存 WAV',
+    saveFile: '保存 {ext}',
   },
   ja: {
     result: '結果',
@@ -65,7 +65,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songGone: 'この曲はライブラリにありません。',
     songOpenFailed: '曲を開けませんでした',
     noOriginal: '元のトラックがないため、処理結果のみ再生できます。',
-    saveWav: 'WAV を保存',
+    saveFile: '{ext} を保存',
   },
   ko: {
     result: '결과',
@@ -81,7 +81,7 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songGone: '이 곡은 더 이상 라이브러리에 없습니다.',
     songOpenFailed: '곡을 열 수 없습니다',
     noOriginal: '원본 트랙이 없어 결과만 재생됩니다.',
-    saveWav: 'WAV 저장',
+    saveFile: '{ext} 저장',
   },
   pt: {
     result: 'Resultado',
@@ -97,6 +97,6 @@ export const toolResultStrings: Record<Language, typeof en> = {
     songGone: 'Esta música não está mais na biblioteca.',
     songOpenFailed: 'Não foi possível abrir a música',
     noOriginal: 'A faixa original não está mais disponível — apenas o resultado será reproduzido.',
-    saveWav: 'Salvar WAV',
+    saveFile: 'Salvar {ext}',
   },
 };

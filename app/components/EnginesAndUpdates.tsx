@@ -23,6 +23,8 @@ import { UpdatePlanView, type UpdatePlanHandle } from './UpdateScreen';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
 import { CatalogBadge } from './kit/Catalog';
 import { SecondaryButton } from './kit/Buttons';
+import { FieldHint, FieldLabel } from './kit/FieldLabel';
+import { Switch } from './kit/Switch';
 
 const audioCppCatalogue = '/v1/music/audio-cpp/models';
 const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
@@ -137,8 +139,8 @@ function ModelRows({ engine, catalogue, models, onChanged, offline, setPendingIn
   const hints = musicSourceStrings[language].hintModels as Record<string, string>;
   return (
     <div className="space-y-1.5">
-      <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{text.models}</p>
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{text.modelsHint}</p>
+      <FieldLabel>{text.models}</FieldLabel>
+      <FieldHint>{text.modelsHint}</FieldHint>
       <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 dark:divide-white/5 dark:border-white/10">
         {models.filter(model => model.ready || modelInstallPath(engine, model.install_path)).map(model => {
           const [title, ...rest] = (model.label ?? model.name ?? model.id).split(' · ');
@@ -238,7 +240,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
     try {
       await restartOrRecheck();
     } catch (error) {
-      if (desktop) setRestartFailure(failureOf('studioRestart', error));
+      setRestartFailure(failureOf(desktop ? 'studioRestart' : 'studioRecheck', error));
     } finally {
       setRestarting(false);
     }
@@ -303,10 +305,7 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
           void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
           void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
         }}><RefreshCw size={14} className={`mr-1.5 inline ${!offline && busy ? 'animate-spin' : ''}`} aria-hidden />{text.checkUpdates}</SecondaryButton>
-        {hasUnsupported && <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={showUnsupported} onChange={event => setShowUnsupported(event.target.checked)} />
-          {showUnsupportedEngines[language]}
-        </label>}
+        {hasUnsupported && <Switch label={showUnsupportedEngines[language]} checked={showUnsupported} onChange={setShowUnsupported} />}
       </div>
       {!offline && catalogueWarning && !(refreshUnreachable && componentsFailure) && (
         <Notice tone="warn" text={catalogueWarning} role="status"

@@ -30,7 +30,7 @@ export const StudioOffline: React.FC = () => {
     try {
       await restartOrRecheck();
     } catch (reason) {
-      if (desktop) setError(failureOf('studioRestart', reason));
+      setError(failureOf(desktop ? 'studioRestart' : 'studioRecheck', reason));
     } finally {
       setChecking(false);
     }

@@ -9,6 +9,7 @@ import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
 import { Download } from 'lucide-react';
 
 export interface HeartMuLaOptions {
@@ -67,10 +68,10 @@ export function HeartMuLaControls({values, onChange, language = 'en'}: {
   return (
     <div className="grid grid-cols-2 gap-2">
       {fields.map(({name, placeholder, step}, index) => (
-        <label className="flex min-w-0 flex-col gap-1 text-xs" key={name}>
-          <span>{names[index]}</span>
+        <label className="flex min-w-0 flex-col" key={name}>
+          <FieldLabel>{names[index]}</FieldLabel>
           <input
-            className="w-full rounded border border-white/10 bg-black/20 px-2 py-1"
+            className={FIELD_CONTROL}
             type="number"
             min={name === 'top_k' ? 1 : 0}
             step={step}

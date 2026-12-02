@@ -205,7 +205,7 @@ export const RestoreTool: React.FC<{
         {!running && run?.stage === 'done' && run.library_song && (
           <>
             <p className="mb-2 truncate text-sm font-semibold" title={run.title}>{run.title}</p>
-            <ToolResult songId={run.library_song} title={`${run.title} · restored`}
+            <ToolResult songId={run.library_song} title={t('restoredLabel').replace('{title}', () => run.title)}
               resultUrl={apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`)}
               originalUrl={run.song_id === null ? null : apiUrl(`/v1/library/media/${encodeURIComponent(run.song_id)}`)} fileExt="wav" />
           </>

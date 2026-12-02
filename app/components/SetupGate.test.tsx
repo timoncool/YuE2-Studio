@@ -93,7 +93,7 @@ it('opens upgrades from the notification target and reads per-engine readiness w
     expect(engineCard('hotstep')).toContain('New compatible model');
     expect(host.querySelector('[data-engine="hotstep"]')?.textContent).not.toContain('Invalid install target');
     expect(host.querySelector('[data-engine="rvc"]')).toBeNull();
-    await act(async () => host.querySelector<HTMLInputElement>('label:has(input[type="checkbox"]) input')!.click());
+    await act(async () => host.querySelector<HTMLButtonElement>('button[role="switch"]')!.click());
     expect(host.querySelector('[data-engine="rvc"]')?.textContent).toContain('Unsupported GPU');
     expect(host.querySelector('[data-engine="openrouter"]')).toBeNull();
     openRouterConfigured = true;

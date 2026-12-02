@@ -54,12 +54,12 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
       const [nextCatalog, nextStatus] = await Promise.all([read<Catalog>('/setup/catalog'), read<Status>('/setup/status')]);
       setCatalog(nextCatalog);
       setStatus(nextStatus);
-      setError(current => current === 'offline' || current?.key === 'modelList' ? null : current);
+      setError(current => current === 'offline' || current?.key === 'yueSets' ? null : current);
     } catch (reason) {
       setError(current => {
-        if (current && current !== 'offline' && current.key !== 'modelList') return current;
+        if (current && current !== 'offline' && current.key !== 'yueSets') return current;
         if (reason instanceof TypeError) return current ?? 'offline';
-        return failureOf('modelList', reason);
+        return failureOf('yueSets', reason);
       });
     }
   }, []);

@@ -1346,7 +1346,7 @@ export const ja = {
     restoreReplaceMessage: 'このトラックの既存の復元版は新しいものに置き換えられます。',
     restoreReplaceConfirm: 'もう一度復元',
     restoreRunning: '{title} を復元中',
-    restoredLabel: '{title} · restored',
+    restoredLabel: '{title} · 修復済み',
     restoreStopped: '復元を停止しました。',
     restoreLicense: 'Apollo（JusperLee）、重み CC BY-SA 4.0。audio.cpp で動作します。',
     separationInstallGpu: 'グラフィックカードを設定',

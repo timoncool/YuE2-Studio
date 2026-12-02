@@ -1348,7 +1348,7 @@ export const ko = {
     restoreReplaceMessage: '이 트랙에 이미 있는 복원본은 새 것으로 바뀝니다.',
     restoreReplaceConfirm: '다시 복원',
     restoreRunning: '{title} 복원 중',
-    restoredLabel: '{title} · restored',
+    restoredLabel: '{title} · 복원됨',
     restoreStopped: '복원을 멈췄습니다.',
     restoreLicense: 'Apollo(JusperLee), 가중치 CC BY-SA 4.0. audio.cpp에서 실행됩니다.',
     separationInstallGpu: '그래픽 카드 설정',

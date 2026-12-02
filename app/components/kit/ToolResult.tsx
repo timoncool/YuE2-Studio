@@ -43,7 +43,7 @@ export function ToolResult({ songId, title, resultUrl, originalUrl, fileExt, act
           </SecondaryButton>
           {actions}
           <SecondaryButton onClick={() => void saveFile(`${title}.${fileExt}`, { url: resultUrl })}>
-            <Download size={14} aria-hidden />{words.saveWav}
+            <Download size={14} aria-hidden />{words.saveFile.replace('{ext}', fileExt.toUpperCase())}
           </SecondaryButton>
         </div>
       </div>

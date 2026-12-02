@@ -111,13 +111,21 @@ it('plays just the result without a notice if there is no original', async () =>
   expect(host.textContent).not.toContain(words.noOriginal);
 });
 
+it('names the save by the file it makes', async () => {
+  await act(async () => root.render(<ToolResult {...props} fileExt="flac" />));
+  const save = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Save FLAC');
+  expect(save).toBeDefined();
+  await act(async () => save!.click());
+  expect(saveFile).toHaveBeenLastCalledWith(`${props.title}.flac`, { url: props.resultUrl });
+});
+
 it('opens the result in the library, places custom actions next, and saves the named WAV', async () => {
   const onShowSong = vi.fn();
   window.addEventListener('yue:show-song', onShowSong);
   try {
     await act(async () => root.render(<ToolResult {...props} actions={<button type="button">Custom action</button>} />));
     const [open, custom, save] = Array.from(host.querySelectorAll('button')).filter(button => button.textContent);
-    expect([open.textContent, custom.textContent, save.textContent]).toEqual([words.openInLibrary, 'Custom action', words.saveWav]);
+    expect([open.textContent, custom.textContent, save.textContent]).toEqual([words.openInLibrary, 'Custom action', 'Save WAV']);
     await act(async () => open.click());
     expect(onShowSong).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ detail: { songId: props.songId } }));
     await act(async () => save.click());
