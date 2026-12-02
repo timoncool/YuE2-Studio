@@ -108,8 +108,8 @@ const ru: MidiEditorStrings = {
 const zh: MidiEditorStrings = {
   midiEdTitle: 'MIDI 编辑器',
   midiEdTitleOf: 'MIDI 编辑器 — {title}',
-  midiEdIntro: '用 MIDI 键盘弹奏并录入一段演奏，在多轨钢琴卷帘上绘制和编辑音符，设置速度和乐器，然后将歌曲保存到曲库，或将其作为翻唱的基础。编辑器是 signal，一款开源的 MIDI 音序器。',
-  midiEdIntroMore: 'Set the tempo and instruments in the same multitrack editor. It uses signal, an open-source MIDI sequencer.',
+  midiEdIntro: '用 MIDI 键盘录入声部，或在钢琴卷帘上绘制音符，再保存歌曲或将其作为翻唱的基础。',
+  midiEdIntroMore: '这是多轨编辑器，速度和乐器也在这里设置。编辑器是 signal，一款开源 MIDI 音序器。',
   midiEdOpen: '打开 MIDI 编辑器',
   midiEdEdit: '编辑 MIDI',
   midiEdUntitled: '新建 MIDI',

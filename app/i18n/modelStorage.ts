@@ -61,8 +61,8 @@ const ru: Strings = {
 const zh: Strings = {
   switchProfileHint: '正在切换到所选模型。引擎会先完成已提交的歌曲。',
   storageTitle: '模型存放位置',
-  storageHint: '模型套装、LoRA 和其他下载内容可以放在另一个磁盘上。工作室会把它们移过去，并在原处留下一个链接，所以一切照常工作；你的歌曲、数据集和训练记录留在原处。',
-  storageHintMore: 'The studio moves the files and leaves a link where they were, so everything keeps working.',
+  storageHint: '模型、LoRA 和下载内容可以放在另一个磁盘上；歌曲、数据集和训练留在原处。',
+  storageHintMore: '工作室会移动文件，并在原处留下链接，因此一切照常工作。',
   storageSpace: '此磁盘可用 {free}，共 {total} · 下载内容占用 {used}',
   storageChange: '移到其他文件夹',
   storageBack: '移回工作室文件夹',

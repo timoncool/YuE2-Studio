@@ -60,7 +60,7 @@ const zh: Strings = {
   hubTelemetryTitle: '匿名统计',
   hubTelemetryCheckbox: '发送匿名使用统计',
   hubTelemetryWhy: '有多少人在用、用来做什么，决定接下来做什么。不含任何个人信息：没有歌词、提示词、音频或文件名——只有计数、用过哪些功能（仅功能名，不含内容）、所用模型组合、版本、我们各程序共用的电脑编号（不可逆哈希，不是系统编号本身）、显卡档次和失败原因；原因中的路径、名称和引号内文字会在发送前于本机删除。',
-  hubTelemetryShort: 'Counts only: which features and models are used, the version, graphics card class and failure reasons. No lyrics, audio or file names.',
+  hubTelemetryShort: '只发送统计数据：用了哪些功能和模型、版本、显卡档次和失败原因。不发送文本、音频或文件名。',
   hubTelemetryWhat: '发送的内容',
   hubTelemetryStats: '查看在线统计',
   hubTelemetryEnabled: '统计已开启',
