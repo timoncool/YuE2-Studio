@@ -2011,13 +2011,13 @@ function AppContent() {
           );
         }
         return (
-          <div className="relative flex h-full min-h-0 min-w-0 w-full overflow-hidden">
-            <div ref={setCreateArea} className="flex min-w-0 flex-1">
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <div ref={setCreateArea} className="flex min-h-0 min-w-0 flex-1">
             {/* Create Panel */}
             <div
               className={`
-                ${mobileShowList ? 'hidden md:block' : 'w-full'}
-                md:block min-h-0 min-w-0 shrink-0 h-full bg-zinc-50 dark:bg-suno-panel relative z-10 transition-colors duration-300
+                ${mobileShowList ? 'hidden md:flex' : 'flex w-full'}
+                min-h-0 min-w-0 shrink-0 flex-col bg-zinc-50 dark:bg-suno-panel relative z-10 transition-colors duration-300
               `}
               style={window.innerWidth >= 768 ? { width: leftPanel.width, maxWidth: `calc(100% - ${LIST_MIN_WIDTH + PANEL_DIVIDER_WIDTH}px)` } : undefined}
             >
@@ -2118,7 +2118,7 @@ function AppContent() {
 
   return (
     <SongActionsProvider value={songActions}>
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
+    <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
       <div className="flex h-11 shrink-0 items-center gap-1 border-b border-zinc-200 bg-white pr-3 dark:border-white/5 dark:bg-suno-sidebar md:hidden">
         <button type="button" onClick={() => setShowLeftSidebar(true)} aria-label={t('expandSidebar')} title={t('expandSidebar')}
           className="inline-flex size-11 shrink-0 items-center justify-center text-zinc-600 hover:text-black dark:text-zinc-300 dark:hover:text-white">

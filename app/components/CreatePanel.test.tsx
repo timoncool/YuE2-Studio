@@ -136,7 +136,7 @@ vi.mock('./SlideToEnable', () => ({
 }));
 
 const { CreatePanel } = await import('./CreatePanel');
-const { useScoreCompositionQueue } = await import('../App');
+const { default: App, useScoreCompositionQueue } = await import('../App');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -4449,6 +4449,48 @@ it.each(integratedPairs)('integrated U3 Create and Reuse $family × $engine', as
 });
 
 describe('the Create button', () => {
+  it('can scroll the fields and the Create footer together in a short window', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/setup/update') return Response.json({ plan: { show: false, added: [], updated: [] } });
+      if (url.startsWith('/v1/hub/state?')) return Response.json({ items: [], telemetry: { acknowledged: true } });
+      if (['/v1/library/playlists', '/v1/music/jobs', '/v1/music/jobs/ended'].includes(url)) return Response.json([]);
+      return Response.json({});
+    }));
+    const originalUrl = window.location.href;
+    const originalState = window.history.state;
+    window.history.replaceState(null, '', '/');
+    try {
+      await act(async () => root.render(<AuthProvider><ResponsiveProvider><App /></ResponsiveProvider></AuthProvider>));
+      await flush();
+
+      const main = host.querySelector('main')!;
+      const button = main.querySelector('footer button[aria-keyshortcuts="Control+Enter Meta+Enter"]')!;
+      const footer = button.closest('footer')!;
+      const scrollport = footer.parentElement!;
+      expect([...scrollport.classList]).toEqual(expect.arrayContaining([
+        'min-h-0', 'flex-1', '[@media(max-height:720px)]:overflow-y-auto',
+      ]));
+      const fields = scrollport.firstElementChild!;
+      expect(fields.querySelector('[data-create-field="style"]')).not.toBeNull();
+      expect([...fields.classList]).toEqual(expect.arrayContaining([
+        'min-h-0', 'overflow-y-auto',
+        '[@media(max-height:720px)]:flex-[1_0_auto]', '[@media(max-height:720px)]:overflow-visible',
+      ]));
+
+      expect(scrollport.closest('.overflow-hidden, .overflow-y-hidden')).toBe(main);
+      const shell = host.firstElementChild!;
+      expect([...shell.classList]).toEqual(expect.arrayContaining(['absolute', 'inset-0', 'flex', 'flex-col']));
+      for (let wrapper = scrollport.parentElement; wrapper && wrapper !== shell; wrapper = wrapper.parentElement) {
+        expect([...wrapper.classList]).toEqual(expect.arrayContaining(['flex', 'min-h-0']));
+        expect(wrapper.classList.contains('h-full')).toBe(false);
+      }
+    } finally {
+      act(() => root.render(null));
+      queryClient.clear();
+      window.history.replaceState(originalState, '', originalUrl);
+    }
+  });
+
   it('takes the person to the style when nothing is written and starts nothing', async () => {
     act(() => root.render(panel({})));
     await flush();

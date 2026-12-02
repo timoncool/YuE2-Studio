@@ -3396,7 +3396,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   );
 
   return (
-    <section className="flex h-full min-h-0 w-full flex-col overflow-hidden bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white"
+    <section className="flex min-h-0 w-full flex-1 flex-col overscroll-contain bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white [@media(max-height:720px)]:overflow-y-auto custom-scrollbar"
       onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
         if (newPlaylistOpen || editorOpen || takeChoiceOpen || pendingLyrics !== null) return;
@@ -3404,7 +3404,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         event.preventDefault();
         submit();
       }}>
-      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar">
+      <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar [@media(max-height:720px)]:flex-[1_0_auto] [@media(max-height:720px)]:overflow-visible">
         <div className="space-y-3 p-4 pb-6">
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
