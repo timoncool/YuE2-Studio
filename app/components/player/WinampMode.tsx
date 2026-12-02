@@ -59,6 +59,7 @@ interface Props {
 type PickerMode = 'load' | 'add' | 'save';
 type Picker = { mode: PickerMode; songIds: string[]; resolve: (tracks: Track[] | null) => void };
 type WinampProblem = {
+  id: number;
   key: 'winampStartFailed' | 'winampWindowFailed' | 'winampSkinNotSharp' | 'winampSkinNotKept' | 'winampSaveFailed';
   detail: string;
 };
@@ -153,6 +154,10 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
   const host = useRef<HTMLDivElement>(null);
   const problemOverlay = useRef<HTMLDivElement>(null);
   const [problem, setProblem] = useState<WinampProblem | null>(null);
+  const reportProblem = (key: WinampProblem['key'], error: unknown) => {
+    const detail = error instanceof Error ? error.message : String(error);
+    setProblem((previous) => ({ id: previous ? previous.id + 1 : 1, key, detail }));
+  };
   const [hint, setHint] = useState(true);
   // LOAD LIST, ADD and SAVE LIST open the studio's own lists over the player
   const [picker, setPicker] = useState<Picker | null>(null);
@@ -204,7 +209,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
     const onWindow = (job: () => Promise<void>) => {
       windowWork = windowWork.then(job).catch((error) => {
         console.error('Winamp window:', error);
-        if (!disposed) setProblem({ key: 'winampWindowFailed', detail: error instanceof Error ? error.message : String(error) });
+        if (!disposed) reportProblem('winampWindowFailed', error);
       });
       return windowWork;
     };
@@ -246,7 +251,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
         const skinCss = document.getElementById('webamp-skin')?.textContent;
         if (skinCss == null) throw new Error("Webamp's skin rules are not on the page");
         sharpStyle.textContent = sharpSkinCss(skinCss, sharp, scale);
-      }).catch((error) => setProblem({ key: 'winampSkinNotSharp', detail: error instanceof Error ? error.message : String(error) }));
+      }).catch((error) => reportProblem('winampSkinNotSharp', error));
     };
 
     // each Winamp window is a layer of its own: one that stands between two screen pixels (235 at
@@ -343,7 +348,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
                 void addWinampSkin(data, data.name.replace(/\.(wsz|zip)$/i, '')).then(async (added) => {
                   setWinampSettings({ skin: added.name });
                   store().dispatch({ type: 'SET_AVAILABLE_SKINS', skins: (await winampSkins()).map(({ name, url }) => ({ name, url })) });
-                }).catch((error) => setProblem({ key: 'winampSkinNotKept', detail: error instanceof Error ? error.message : String(error) }));
+                }).catch((error) => reportProblem('winampSkinNotKept', error));
               }
               return JSZip.loadAsync(data as Blob, options as never);
             },
@@ -634,7 +639,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
       cleanups.push(() => registerWinampControl(null));
     };
 
-    start().catch((error) => setProblem({ key: 'winampStartFailed', detail: error instanceof Error ? error.message : String(error) }));
+    start().catch((error) => reportProblem('winampStartFailed', error));
 
     return () => {
       disposed = true;
@@ -682,7 +687,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
               await onSavePlaylist(picker.songIds, into);
               setNote(t('winampSaved'));
             } catch (error) {
-              setProblem({ key: 'winampSaveFailed', detail: error instanceof Error ? error.message : String(error) });
+              reportProblem('winampSaveFailed', error);
             }
           }}
           onCancel={() => {
@@ -692,8 +697,15 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
         />
       )}
       {problem && (
-        <div ref={problemOverlay} data-winamp-shape className="absolute bottom-3 left-1/2 z-2000 w-max max-w-lg -translate-x-1/2 rounded-lg bg-[var(--color-bg)]">
+        <div
+          ref={problemOverlay}
+          data-winamp-shape
+          className="absolute bottom-3 left-1/2 z-2000 flex max-h-[calc(100%_-_1.5rem)] w-max max-w-[min(var(--container-lg),calc(100%_-_1.5rem))] -translate-x-1/2 flex-col rounded-lg bg-[var(--color-bg)]
+            [&>[role=alert]]:flex [&>[role=alert]]:min-h-0 [&>[role=alert]]:flex-col [&>[role=alert]>div]:shrink-0
+            [&>[role=alert]>p]:min-h-0 [&>[role=alert]>p]:overflow-y-auto [&>[role=alert]>p]:[overflow-wrap:anywhere]"
+        >
           <ErrorNote
+            key={problem.id}
             compact
             text={problem.key === 'winampStartFailed' ? ruFixPlayerDj[language].winampStartFailed : t(problem.key)}
             detail={problem.detail}
