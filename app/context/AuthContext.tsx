@@ -37,12 +37,18 @@ function migrateDisplayName(): void {
 
 /** The name the person chose; empty while they have not, and the window names the profile in its own language. */
 function storedDisplayName(): string {
+  let stored: string;
   try {
-    migrateDisplayName();
-    return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
+    stored = localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
   } catch {
     return '';
   }
+  try {
+    migrateDisplayName();
+  } catch {
+    return localStorage.getItem(DISPLAY_NAME_MIGRATED_KEY) === '1' || stored !== LEGACY_DEFAULT_NAME ? stored : '';
+  }
+  return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }): React.ReactElement {

@@ -224,8 +224,7 @@ it('makes a song only from MIDI loaded for the selected track', async () => {
     expect(makeSong().disabled).toBe(false);
 
     await showTrack('second', 'Second track');
-    expect(makeSong().disabled).toBe(true);
-    await act(async () => makeSong().click());
+    expect(makeSong()).toBeUndefined();
     expect(fetchStudio.mock.calls.some(([url]) => url === '/v1/library/songs/second')).toBe(false);
     expect(onCover).not.toHaveBeenCalled();
 
