@@ -8,6 +8,8 @@ import { I18nProvider } from '../context/I18nContext';
 import { ResponsiveProvider } from '../context/ResponsiveContext';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { en } from '../i18n/en';
+import { restoreToolStrings } from '../i18n/restoreTool';
+import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import { queryClient } from '../services/studioQueries';
 import type { NativeLibrarySong } from '../types';
 import { StudioToolsPanel } from './StudioToolsPanel';
@@ -107,21 +109,25 @@ it('restores each Recognise entry’s last picked track and transcript with Back
   }
 });
 
-it('enables Restore when a library refresh brings back the selected track', async () => {
+it.each(['after lookup', 'during lookup', 'cached replacement', 'file restoration', 'stem of file restoration'] as const)(
+  'checks Restore availability and replacement status: %s', async scenario => {
   const track: NativeLibrarySong = {
     id: 'restored-from-bin', title: 'Returned from Bin', audio_path: 'restored.wav',
     caption: '', lyrics: '', engine_id: 'imported-audio', created_at: '2026-01-01', updated_at: '2026-01-01',
   };
   let finishFirstLookup!: () => void;
   const firstLookup = new Promise<void>(resolve => { finishFirstLookup = resolve; });
-  let returned = false;
-  let listReads = 0;
+  const fileRestoration = { ...track, id: 'file-restoration', metadata: { derived: { tool: 'restore', from_file: 'raw.wav' } } };
+  const stem = { ...track, id: 'stem', metadata: { derived: { tool: 'stems', from: fileRestoration.id, settings: { stem: 'vocals' } } } };
+  const replacement = { ...track, id: 'replacement', metadata: { derived: { tool: 'restore', from: track.id } } };
+  const selectedId = scenario === 'file restoration' ? fileRestoration.id : scenario === 'stem of file restoration' ? stem.id : track.id;
+  let library = scenario === 'cached replacement' ? [track, replacement]
+    : scenario === 'file restoration' || scenario === 'stem of file restoration' ? [fileRestoration, stem] : [];
   const start = vi.fn((_request: RequestInit | undefined) => Response.json({}));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/library/songs') {
-      listReads++;
-      const tracks = returned ? [track] : [];
+      const tracks = library;
       await firstLookup;
       return Response.json(tracks);
     }
@@ -147,32 +153,61 @@ it('enables Restore when a library refresh brings back the selected track', asyn
   try {
     localStorage.setItem('language', 'en');
     localStorage.setItem('studio.soundSource.tools-track', 'library');
+    if (scenario === 'cached replacement') queryClient.setQueryData(['library', 'songs'], [mapNativeLibrarySong(track)]);
     await act(async () => root.render(<QueryClientProvider client={queryClient}><I18nProvider>
-      <StudioToolsPanel initialSongId={track.id} initialTool="restore" />
+      <StudioToolsPanel initialSongId={selectedId} initialTool="restore" />
     </I18nProvider></QueryClientProvider>));
     expect(host.textContent).toContain(en.loadingSong);
     expect(restoreButton()?.disabled).toBe(true);
 
-    await act(async () => finishFirstLookup());
-    await until(() => {
-      expect(listReads).toBeGreaterThanOrEqual(3);
-      expect(host.textContent).toContain(en.songNotFound);
-      expect(restoreButton()?.disabled).toBe(true);
-    });
-    const readsBeforeRefresh = listReads;
-    returned = true;
+    if (scenario === 'cached replacement') {
+      expect(trackInput()?.value).toBe(track.title);
+      await act(async () => finishFirstLookup());
+      const restoreAgain = () => [...host.querySelectorAll<HTMLButtonElement>('main button')]
+        .find(button => button.textContent?.trim() === en.restoreAgain);
+      await until(() => expect(restoreAgain()?.disabled).toBe(false));
+      await act(async () => restoreAgain()!.click());
+      expect(document.body.textContent).toContain(en.restoreReplaceTitle);
+      expect(start).not.toHaveBeenCalled();
+      return;
+    }
+    if (scenario === 'file restoration' || scenario === 'stem of file restoration') {
+      await act(async () => finishFirstLookup());
+      if (scenario === 'file restoration') {
+        await until(() => expect(host.textContent).toContain(en.restoreOfRestored));
+        expect(restoreButton()?.disabled).toBe(true);
+      } else {
+        await until(() => expect(restoreButton()?.disabled).toBe(false));
+        expect(host.textContent).toContain(restoreToolStrings.en.stemText);
+        expect(host.textContent).not.toContain(restoreToolStrings.en.chooseSource);
+      }
+      return;
+    }
+
+    if (scenario === 'after lookup') {
+      await act(async () => finishFirstLookup());
+      await until(() => {
+        expect(host.textContent).toContain(en.songNotFound);
+        expect(restoreButton()?.disabled).toBe(true);
+      });
+    }
+    library = [track];
     await act(async () => window.dispatchEvent(new Event('yue:library-changed')));
+    if (scenario === 'during lookup') {
+      await until(() => expect(queryClient.getQueryState(['library', 'songs'])?.isInvalidated).toBe(true));
+      await act(async () => finishFirstLookup());
+    }
     await until(() => {
       expect(trackInput()?.value).toBe(track.title);
       expect(host.textContent).not.toContain(en.songNotFound);
       expect(restoreButton()?.disabled).toBe(false);
     });
-    expect(listReads - readsBeforeRefresh).toBe(1);
     await act(async () => restoreButton()!.click());
     expect(start).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
       method: 'POST', body: JSON.stringify({ song_id: track.id }),
     }));
   } finally {
+    finishFirstLookup();
     await act(async () => root.unmount());
     host.remove();
     queryClient.clear();
