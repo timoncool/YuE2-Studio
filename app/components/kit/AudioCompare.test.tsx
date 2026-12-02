@@ -7,8 +7,8 @@ import { AudioCompare } from './AudioCompare';
 
 vi.mock('../../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
 vi.mock('../AudioWaveform', () => ({
-  AudioWaveform: ({ url, duration, currentTime }: { url: string; duration: number; currentTime: number }) => (
-    <output>{url} {currentTime}/{duration}</output>
+  AudioWaveform: ({ url, duration, currentTime, onSeek }: { url: string; duration: number; currentTime: number; onSeek: (share: number) => void }) => (
+    <output onClick={() => onSeek(0.5)}>{url} {currentTime}/{duration}</output>
   ),
 }));
 
@@ -137,6 +137,45 @@ it('lets the other recording take the place and the playing of the one it replac
     expect(before.currentTime).toBe(12);
     expect(playBefore).toHaveBeenCalledOnce();
     expect(host.querySelector(`button[aria-label="${pause}"]`)).not.toBeNull();
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+  }
+});
+
+it.each(['keeps playing', 'stays paused'])('applies a seek to a loading replacement and %s', async expectedPlayback => {
+  vi.useFakeTimers();
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const render = (processed: string) => act(async () => root.render(<AudioCompare original="a.wav" processed={processed} />));
+  const clickTransport = (label: string) => act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!.click());
+  const staysPaused = expectedPlayback === 'stays paused';
+  try {
+    await render('first.wav');
+    const [before, after] = host.querySelectorAll('audio');
+    vi.spyOn(before, 'play').mockResolvedValue();
+    const playAfter = vi.spyOn(after, 'play').mockResolvedValue();
+    Object.defineProperty(after, 'duration', { value: 40, configurable: true });
+    await act(async () => after.dispatchEvent(new Event('loadedmetadata')));
+    await clickTransport(play);
+    after.currentTime = 12;
+    await act(async () => { vi.advanceTimersByTime(250); });
+    playAfter.mockClear();
+
+    await render('second.wav');
+    Object.defineProperty(after, 'duration', { value: NaN, configurable: true });
+    if (staysPaused) await clickTransport(pause);
+    await act(async () => host.querySelector('output')!.click());
+    after.currentTime = 0;
+    await act(async () => { vi.advanceTimersByTime(250); });
+    expect(host.querySelector('output')?.textContent).toBe(`${after.getAttribute('src')} 20/40`);
+
+    Object.defineProperty(after, 'duration', { value: 30 });
+    await act(async () => after.dispatchEvent(new Event('loadedmetadata')));
+    expect(after.currentTime).toBe(20);
+    expect(host.querySelector('output')?.textContent).toBe(`${after.getAttribute('src')} 20/30`);
+    expect(playAfter).toHaveBeenCalledTimes(staysPaused ? 0 : 1);
+    expect(host.querySelector(`button[aria-label="${staysPaused ? play : pause}"]`)).not.toBeNull();
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();

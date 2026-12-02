@@ -82,8 +82,8 @@ const press = (text: string) => act(() => {
   expect(button, text).toBeTruthy();
   button!.click();
 });
-const key = (value: string, target: EventTarget = document.body) => {
-  const event = new KeyboardEvent('keydown', { key: value, bubbles: true, cancelable: true });
+const key = (value: string, target: EventTarget = document.body, repeat = false) => {
+  const event = new KeyboardEvent('keydown', { key: value, repeat, bubbles: true, cancelable: true });
   act(() => { target.dispatchEvent(event); });
   return event;
 };
@@ -199,6 +199,21 @@ it('moves B on to the next song after B is rated, and says when the variants are
   expect(document.querySelector('[role="status"]')?.textContent).toBe('compareRatingEnd');
   expect(compare?.original).toBe('/z.flac');
   expect(compare?.processed).toBe('/a.flac');
+});
+
+it('rates only one B take when a rating key is held', () => {
+  const handlers = mount();
+  act(() => compare!.onSideChange('before'));
+
+  key('4');
+  key('4', document.body, true);
+  key('4', document.body, true);
+  expect(handlers.onRate).toHaveBeenCalledExactlyOnceWith('c', 4);
+  expect(compare?.original).toBe('/b.flac');
+
+  key('4');
+  expect(handlers.onRate).toHaveBeenNthCalledWith(2, 'b', 4);
+  expect(compare?.original).toBe('/x.flac');
 });
 
 it('leaves the digits to a text field and to an open menu', () => {

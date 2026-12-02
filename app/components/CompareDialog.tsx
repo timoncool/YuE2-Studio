@@ -157,7 +157,7 @@ export function CompareDialog({ request, songs, playlists, onLike, onUnlike, onR
   useEffect(() => { keys.current = { heardSide, liveA, liveB, canCompare, nextTake, onRate }; });
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
-      if (!/^[0-5]$/.test(event.key) || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
+      if (event.repeat || !/^[0-5]$/.test(event.key) || event.ctrlKey || event.altKey || event.metaKey || event.defaultPrevented) return;
       const target = event.target;
       if (target instanceof HTMLElement && (target.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(target.tagName))) return;
       if (document.querySelector('[role="menu"], [role="listbox"]')) return;

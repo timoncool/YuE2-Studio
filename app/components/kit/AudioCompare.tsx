@@ -42,14 +42,13 @@ export const AudioCompare: React.FC<{
   useEffect(() => { notifySide.current = onSideChange; }, [onSideChange]);
   useEffect(() => notifySide.current?.(side), [side]);
 
-  // a side given another recording keeps the place and the playing it had
-  const clockNow = useRef({ time, playing });
-  useEffect(() => { clockNow.current = { time, playing }; }, [time, playing]);
+  const clockNow = useRef(time);
+  useEffect(() => { clockNow.current = time; }, [time]);
   const heard = useRef({ before: original, after: processed });
-  const carried = useRef<Record<Side, { time: number; playing: boolean } | null>>({ before: null, after: null });
+  const pendingPosition = useRef<Record<Side, number | null>>({ before: null, after: null });
   useEffect(() => {
-    if (heard.current.before !== original) carried.current.before = clockNow.current;
-    if (heard.current.after !== processed) carried.current.after = clockNow.current;
+    if (heard.current.before !== original) pendingPosition.current.before = clockNow.current;
+    if (heard.current.after !== processed) pendingPosition.current.after = clockNow.current;
     heard.current = { before: original, after: processed };
   }, [original, processed]);
 
@@ -67,6 +66,7 @@ export const AudioCompare: React.FC<{
   useEffect(() => {
     if (!playing) return;
     const timer = window.setInterval(() => {
+      if (pendingPosition.current[side] !== null) return;
       const a = before.current;
       const b = after.current;
       if (!a || !b) return;
@@ -115,7 +115,9 @@ export const AudioCompare: React.FC<{
       const [lead, follow] = value === 'after' ? [a, b] : [b, a];
       lead.muted = true;
       const end = durations[value];
-      const position = end > 0 ? Math.min(lead.currentTime, end) : lead.currentTime;
+      const leadPosition = pendingPosition.current[side] ?? lead.currentTime;
+      const position = end > 0 ? Math.min(leadPosition, end) : leadPosition;
+      if (pendingPosition.current[value] !== null) pendingPosition.current[value] = position;
       if (follow.readyState > 0) follow.currentTime = position;
       follow.muted = false;
       setTime(position);
@@ -128,6 +130,8 @@ export const AudioCompare: React.FC<{
     setSide(value);
   };
   const seek = (value: number) => {
+    if (pendingPosition.current.before !== null) pendingPosition.current.before = value;
+    if (pendingPosition.current.after !== null) pendingPosition.current.after = value;
     both().forEach(element => {
       if (element.error) return;
       element.currentTime = Number.isFinite(element.duration) ? Math.min(value, element.duration) : value;
@@ -166,11 +170,13 @@ export const AudioCompare: React.FC<{
       const element = event.currentTarget;
       const length = element.duration;
       setDurations(previous => ({ ...previous, [value]: Number.isFinite(length) ? length : 0 }));
-      const carry = carried.current[value];
-      if (carry) {
-        carried.current[value] = null;
-        element.currentTime = Number.isFinite(length) ? Math.min(carry.time, length) : carry.time;
-        if (carry.playing) playTrack(element);
+      const pending = pendingPosition.current[value];
+      if (pending !== null) {
+        pendingPosition.current[value] = null;
+        const position = Number.isFinite(length) ? Math.min(pending, length) : pending;
+        element.currentTime = position;
+        if (side === value) setTime(position);
+        if (playing) playTrack(element);
       }
     },
     onEnded: (event: React.SyntheticEvent<HTMLAudioElement>) => {
