@@ -216,11 +216,17 @@ async fn fast_status(data_root: &FsPath, metal: bool) -> Result<bool, String> {
         .map_err(|error| format!("The vocal-fast-rs status check stopped: {error}"))?
 }
 
-async fn fast_availability(data_root: &FsPath, metal: bool) -> Result<(), String> {
+async fn fast_availability(
+    data_root: &FsPath,
+    metal: bool,
+    run: Option<Arc<rvc_quick::Run>>,
+) -> Result<(), String> {
     let data_root = data_root.to_path_buf();
-    tokio::task::spawn_blocking(move || rvc_fast::availability(&data_root, metal))
-        .await
-        .map_err(|error| format!("The vocal-fast-rs readiness check stopped: {error}"))?
+    tokio::task::spawn_blocking(move || {
+        rvc_fast::availability(&data_root, metal, &|| run.as_ref().is_some_and(|run| run.cancelled()))
+    })
+    .await
+    .map_err(|error| format!("The vocal-fast-rs readiness check stopped: {error}"))?
 }
 
 async fn selected_build(
@@ -352,8 +358,15 @@ async fn process_conversion(
     let native = if burn.is_some() || request.backend == Backend::AudioCpp {
         Err("audio.cpp was explicitly requested.".into())
     } else {
-        fast_availability(update_data_root(&state), request.backend == Backend::VocalFastMetal).await
+        fast_availability(
+            update_data_root(&state),
+            request.backend == Backend::VocalFastMetal,
+            quick.clone(),
+        ).await
     };
+    if quick.as_ref().is_some_and(|run| run.cancelled()) {
+        return Err(bad_gateway("RVC conversion cancelled."));
+    }
     let build = selected_build(&state).await;
     let audio_build = build.as_ref().ok().copied()
         .filter(|build| model_ready(&state) && state.acpp.installed(*build));
@@ -433,18 +446,19 @@ async fn process_conversion(
             }
             Ok(())
         };
-        let native_convert = || {
-            convert_native(
+        let native_convert = || rvc_fast::with_worker(
+            update_data_root(&state), effective == Backend::VocalFastMetal, &cancelled,
+            |convert_chunk| convert_native(
                 full_native_vocal, backend_input, stage.path(), &cancelled,
                 |fraction| report_progress(Some(fraction)),
                 |vocal| {
-                    rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
+                    convert_chunk(&rvc_fast::Request {
                         vocal, voice: (&weights, &voice_sha256), index: indexed_asset,
                         semitone_shift: request.semitone_shift, retrieval_blend: blend,
-                    }, &cancelled)
+                    })
                 },
-            )
-        };
+            ),
+        );
         let (conversion, effective, fallback_reason) = match effective {
             Backend::VocalFastRs | Backend::VocalFastMetal => match native_convert() {
                 Ok(output) => (output, effective, None),
@@ -515,7 +529,7 @@ async fn process_conversion(
     Ok((StatusCode::CREATED, Json(result)))
 }
 
-fn convert_native(
+pub(super) fn convert_native(
     full_vocal: Option<audio_post::Stereo>,
     backend_input: &FsPath,
     stage: &FsPath,
