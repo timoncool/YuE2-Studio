@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SELF_READ, useKaraokeStatus, useOpenRouterSettings } from '../services/studioQueries';
+import { SELF_READ, useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
 import { karaokeReason, recogniseLyrics } from '../services/karaoke';
 import { AudioWaveform, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, FileAudio, KeyboardMusic, Loader2, Piano, Play, Scissors, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -122,6 +122,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const [processError, setProcessError] = useState<string | null>(null);
   const [tool, setTool] = useState<ToolId>(() => initialTool ?? rememberedTool());
   const [listOnly, setListOnly] = useState(!initialTool);
+  const restoreLibrary = useLibrarySongs(tool === 'restore');
   useEffect(() => { if (initialTool) { setTool(initialTool); setListOnly(false); } }, [initialTool]);
   const choose = (next: ToolId) => {
     setTool(next);
@@ -326,6 +327,11 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     ? page.downloading(status.model.label, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))
     : `${musicSourceStrings[language].transferStages.downloading} · ${bytesText(download.downloaded_bytes)} / ${bytesText(download.total_bytes)}`);
   const chosen = songs.find(song => song.id === songId);
+  const restoreSongs = restoreLibrary.data?.filter(song => song.audioUrl && !song.isGenerating);
+  const libraryError = tool === 'restore' ? restoreLibrary.error?.message : songsError;
+  const libraryEmpty = tool === 'restore'
+    ? restoreLibrary.isSuccess && restoreSongs?.length === 0
+    : songsLoaded && !songsError && songs.length === 0;
   const facts = [
     stems.length > 0 && page.hasStems(stems.length),
     chosenIsStem && page.isStem,
@@ -377,8 +383,11 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
         </div>
         {facts && <span className="text-xs text-zinc-600 dark:text-zinc-300">{facts}</span>}
       </div>
-      {songsError && <div className="mt-2"><ErrorNote compact text={failureStrings[language].songs} detail={songsError} action={{ label: t('refresh'), run: () => void loadSongs() }} /></div>}
-      {songsLoaded && !songsError && songs.length === 0 && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</p>}
+      {libraryError && <div className="mt-2"><ErrorNote compact text={failureStrings[language].songs} detail={libraryError} action={{ label: t('refresh'), run: () => {
+        if (tool === 'restore') void restoreLibrary.refetch();
+        else void loadSongs();
+      } }} /></div>}
+      {libraryEmpty && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</p>}
     </div>
   );
 
@@ -489,12 +498,19 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       );
       case 'midi': return <MidiTool songId={songId} songTitle={chosen?.title ?? ''} recorded={chosen?.metadata?.recorded === true} />;
       case 'restore': {
-        const { stem, sourceId } = stemForRestore(songs, songId, key => t(key as never));
-        const trackUnavailableReason = songId && !chosen ? t(songsLoaded ? 'songNotFound' : 'loadingSong') : null;
-        return <RestoreTool songId={songId} songTitle={chosen?.title ?? ''} restoredId={restoredOf(songs, songId)}
+        const restoreTrack = restoreSongs?.find(song => song.id === songId);
+        const derivations = restoreSongs?.map(({ id, derived }) => ({ id, metadata: { derived } }));
+        const { stem, sourceId } = derivations ? stemForRestore(derivations, songId, key => t(key as never))
+          : { stem: null, sourceId: null };
+        let trackUnavailableReason = null;
+        if (songId && !restoreTrack) {
+          if (restoreLibrary.isError) trackUnavailableReason = failureStrings[language].songs;
+          else trackUnavailableReason = t(restoreLibrary.isSuccess ? 'songNotFound' : 'loadingSong');
+        }
+        return <RestoreTool songId={songId} songTitle={restoreTrack?.title ?? ''} restoredId={derivations ? restoredOf(derivations, songId) : null}
           trackUnavailableReason={trackUnavailableReason}
-          chosenIsRestored={derivedBy(chosen, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
-          onDone={() => void loadSongs()} />;
+          chosenIsRestored={restoreTrack?.derived?.tool === 'restore'} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
+          onDone={() => { void loadSongs(); void restoreLibrary.refetch(); }} />;
       }
       case 'recognise': return (
           <ToolCard icon={<FileAudio size={17} />} title={page.recognise}
