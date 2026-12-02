@@ -529,8 +529,14 @@ fn convert_native(
         anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
         stage_native_window(&input, &path, request_start..request_end)
             .with_context(|| format!("Stage native RVC chunk {chunk}"))?;
-        anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
-        let reply = convert_file(&path).with_context(|| format!("Convert native RVC chunk {chunk}"))?;
+        let reply = if cancelled() {
+            Err(anyhow::anyhow!("Native RVC conversion cancelled."))
+        } else {
+            convert_file(&path).with_context(|| format!("Convert native RVC chunk {chunk}"))
+        };
+        let removed = fs::remove_file(&path);
+        let reply = reply?;
+        removed.with_context(|| format!("Remove staged native RVC chunk {chunk}"))?;
         anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
         validate_native_reply(&reply).with_context(|| format!("Native RVC chunk {chunk}"))?;
         let reply = if reply.rate == input.rate {
@@ -816,6 +822,7 @@ mod tests {
         let output = convert_native(Some(source.clone()), &original, stage.path(), &|| false, |path| {
             assert_ne!(path, original);
             assert_eq!(path.parent(), Some(stage.path()));
+            assert_eq!(fs::read_dir(stage.path())?.count(), 1);
             let bytes = fs::read(path)?;
             assert_eq!(&bytes[..4], b"RIFF");
             assert_eq!(&bytes[8..12], b"WAVE");
@@ -832,6 +839,7 @@ mod tests {
             audio_pcm::decode_stereo(path)
         }).unwrap();
 
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
         assert_eq!(requests, [quiet_cut + 375, frames - quiet_cut + 375]);
         assert_eq!(output.rate, rate);
         assert_eq!((output.left.len(), output.right.len()), (frames, frames));
@@ -969,7 +977,25 @@ mod tests {
         );
         assert!(result.unwrap_err().to_string().contains("cancelled"));
         assert_eq!(calls, 1);
-        assert!(!stage.path().join("native-vocal-2.wav").exists());
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
+    }
+
+    #[test]
+    fn native_chunks_remove_the_staged_input_on_worker_error() {
+        let stage = tempfile::tempdir().unwrap();
+        let source = audio_post::Stereo::new(vec![0.2; 47_137], vec![-0.3; 47_137], 1_000);
+        let mut calls = 0;
+        let error = convert_native(
+            Some(source), FsPath::new("source.wav"), stage.path(), &|| false,
+            |path| {
+                calls += 1;
+                assert!(path.is_file());
+                anyhow::bail!("Worker could not read its input.");
+            },
+        ).unwrap_err();
+        assert!(format!("{error:#}").contains("Worker could not read its input."));
+        assert_eq!(calls, 1);
+        assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
     }
 
     #[test]
