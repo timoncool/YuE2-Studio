@@ -15,6 +15,7 @@ mod auto_title;
 mod tagging;
 mod cover_art;
 mod cover_prompt;
+mod cover_retry;
 mod providers;
 mod openrouter_stream;
 mod native_music_models;
@@ -236,6 +237,7 @@ struct AppState {
     acpp_install_builds: Arc<RuntimeInstallBuilds>,
     /// Draw a cover as soon as a track is finished.
     cover_auto: Arc<RwLock<bool>>,
+    cover_requests: Arc<tokio::sync::Mutex<cover_retry::CoverRetry>>,
     /// Write a track's note, style and generation settings into its file.
     file_tags_settings: Arc<RwLock<bool>>,
     /// How a track without a cover of its own looks, and whether that look is
@@ -1733,6 +1735,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         cover_auto: Arc::new(RwLock::new(
             persisted.as_ref().and_then(|settings| settings.cover_auto).unwrap_or(false),
         )),
+        cover_requests: Arc::default(),
         file_tags_settings: Arc::new(RwLock::new(
             persisted.as_ref().and_then(|settings| settings.file_tags_settings).unwrap_or(true),
         )),
@@ -5880,7 +5883,8 @@ async fn draw_cover_now(
     if let Some(song) = state.library.get_song(&id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))? {
         refuse_trashed(&song)?;
     }
-    match draw_cover(&state, &id).await {
+    let mut retry = state.cover_requests.lock().await;
+    match draw_cover(&state, &id, &mut retry, None).await {
         Ok(()) => {
             work_ended(&state, "cover", Ok(()), false);
             Ok(Json(serde_json::json!({ "drawn": true })))
@@ -6087,18 +6091,21 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
 }
 
 async fn draw_cover_for(state: AppState, song_id: String) {
+    // Check the current key and the last refusal in the same turn as the
+    // request. Tracks finished as a batch all get the answer to the first try.
+    let mut retry = state.cover_requests.lock().await;
     if !*state.cover_auto.read().await {
         return;
     }
-    // Drawing a cover needs a cloud key. Without one there is nothing to try,
-    // and announcing a failure the user cannot act on is noise: the track keeps
-    // the placeholder artwork the library already shows.
-    if credentials::openrouter_api_key().is_none() {
+    let Some((api_key, _)) = credentials::openrouter_api_key() else {
+        return;
+    };
+    if !retry.allows_automatic(&cover_key_fingerprint(&api_key)) {
         return;
     }
     let title = state.library.get_song(&song_id).ok().flatten().map(|song| song.title).unwrap_or_default();
     note_activity(&state.activity, &song_id, &title, "cover", "running", None, None).await;
-    match draw_cover(&state, &song_id).await {
+    match draw_cover(&state, &song_id, &mut retry, Some(api_key)).await {
         Ok(()) => {
             work_ended(&state, "cover", Ok(()), false);
             note_activity(&state.activity, &song_id, &title, "cover", "done", None, None).await
@@ -6112,13 +6119,23 @@ async fn draw_cover_for(state: AppState, song_id: String) {
 }
 
 /// The work itself, with its reasons kept rather than printed.
-async fn draw_cover(state: &AppState, song_id: &str) -> anyhow::Result<()> {
+async fn draw_cover(
+    state: &AppState,
+    song_id: &str,
+    retry: &mut cover_retry::CoverRetry,
+    automatic_key: Option<String>,
+) -> anyhow::Result<()> {
     use anyhow::Context as _;
     let song = state
         .library
         .get_song(song_id)?
         .context("the track is not in the library")?;
-    if song.metadata.get("cover_filename").is_some() {
+    // A manual retry can replace the placeholder pinned after a failed draw.
+    // It still leaves any real cover alone.
+    if song.metadata.get("cover_filename").is_some()
+        && (automatic_key.is_some()
+            || song.metadata.get("cover_placeholder").and_then(Value::as_str).is_none())
+    {
         return Ok(());
     }
     let model = {
@@ -6156,7 +6173,11 @@ async fn draw_cover(state: &AppState, song_id: &str) -> anyhow::Result<()> {
         None => cover_prompt::render(&template, &facts),
     };
     let request = providers::openrouter::request_for(&catalog, Capability::CoverArt, &model, &prompt)?;
-    let answered = execute_openrouter_json(request).await.map_err(|error| anyhow::anyhow!(error))?;
+    let authenticated = match automatic_key {
+        Some(api_key) => providers::openrouter::AuthenticatedOpenRouterRequest { request, api_key },
+        None => providers::openrouter::authenticated_request_for(request)?,
+    };
+    let answered = execute_cover_request(retry, authenticated).await?;
     let first = answered
         .body
         .get("data")
@@ -7118,8 +7139,9 @@ fn preferred_take_counter(engine: &str, metadata: &Value) -> Option<&'static str
 fn a_refused_openrouter_request_says_what_to_do() {
     let credits = openrouter_failure(reqwest::StatusCode::PAYMENT_REQUIRED, "google/gemini", r#"{"error":{"message":"Insufficient credits"}}"#).to_string();
     assert!(credits.contains("no credits left") && credits.ends_with("OpenRouter: Insufficient credits"), "{credits}");
-    let key = openrouter_failure(reqwest::StatusCode::UNAUTHORIZED, "google/gemini", "").to_string();
-    assert_eq!(key, "OpenRouter did not accept the API key. Check it in Settings, Providers.");
+    let key = openrouter_failure(reqwest::StatusCode::UNAUTHORIZED, "google/gemini", "");
+    assert_eq!(key.downcast_ref::<providers::openrouter::HttpFailure>().unwrap().status, reqwest::StatusCode::UNAUTHORIZED);
+    assert_eq!(key.to_string(), "OpenRouter did not accept the API key. Check it in Settings, Providers.");
     let gone = openrouter_failure(reqwest::StatusCode::NOT_FOUND, "old/model", "not json").to_string();
     assert!(gone.contains("no longer offers old/model"), "{gone}");
     assert!(!gone.contains("for url"));
@@ -8763,10 +8785,11 @@ fn openrouter_failure(status: reqwest::StatusCode, model: &str, body: &str) -> a
         code if code >= 500 => format!("OpenRouter could not answer (error {code}). Try again later."),
         code => format!("OpenRouter refused the request (error {code})."),
     };
-    match said {
-        Some(said) => anyhow::anyhow!("{meaning} OpenRouter: {said}"),
-        None => anyhow::anyhow!("{meaning}"),
-    }
+    let message = match said {
+        Some(said) => format!("{meaning} OpenRouter: {said}"),
+        None => meaning,
+    };
+    providers::openrouter::HttpFailure { status, message }.into()
 }
 
 /// Sends an already catalog-validated OpenRouter JSON request. The frontend
@@ -8775,6 +8798,32 @@ async fn execute_openrouter_json(
     request: providers::openrouter::OpenRouterRequest,
 ) -> anyhow::Result<OpenRouterResponse> {
     let authenticated = providers::openrouter::authenticated_request_for(request)?;
+    execute_authenticated_openrouter_json(authenticated).await
+}
+
+fn cover_key_fingerprint(api_key: &str) -> cover_retry::KeyFingerprint {
+    use sha2::{Digest, Sha256};
+    Sha256::digest(api_key.as_bytes()).into()
+}
+
+async fn execute_cover_request(
+    retry: &mut cover_retry::CoverRetry,
+    authenticated: providers::openrouter::AuthenticatedOpenRouterRequest,
+) -> anyhow::Result<OpenRouterResponse> {
+    let key = cover_key_fingerprint(&authenticated.api_key);
+    let result = execute_authenticated_openrouter_json(authenticated).await;
+    let status = match &result {
+        Ok(_) => Some(200),
+        Err(error) => error.downcast_ref::<providers::openrouter::HttpFailure>()
+            .map(|error| error.status.as_u16()),
+    };
+    retry.record(key, status);
+    result
+}
+
+async fn execute_authenticated_openrouter_json(
+    authenticated: providers::openrouter::AuthenticatedOpenRouterRequest,
+) -> anyhow::Result<OpenRouterResponse> {
     // Every cloud request passes through here, so this is where they are all
     // written down: which model, how long, and what came back when it was not
     // a success.
@@ -8855,9 +8904,12 @@ async fn create_openrouter_cover(
         &input.prompt,
     )
     .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-    execute_openrouter_json(request)
-        .await
-        .map(Json)
+    let mut retry = state.cover_requests.lock().await;
+    let answer = match providers::openrouter::authenticated_request_for(request) {
+        Ok(authenticated) => execute_cover_request(&mut retry, authenticated).await,
+        Err(error) => Err(error),
+    };
+    answer.map(Json)
         .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("OpenRouter cover generation failed: {error}")))
 }
 
