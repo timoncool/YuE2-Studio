@@ -115,7 +115,7 @@ describe('Menu', () => {
     expect(document.activeElement).toBe(outside);
   });
 
-  it('dismisses the menu before the dialog and consumes Escape repeats after restoring focus', () => {
+  it.each(['item', 'trigger'])('dismisses the menu from the %s before the dialog and consumes Escape repeats', target => {
     const dialogClose = vi.fn();
     function Example() {
       const [trigger, setTrigger] = useState<HTMLButtonElement | null>(null);
@@ -136,7 +136,13 @@ describe('Menu', () => {
     act(() => trigger.click());
     const item = dialog.querySelector('[role="menuitem"]')!;
     expect(document.activeElement).toBe(item);
-    expect(press(item, 'Escape').defaultPrevented).toBe(true);
+    if (target === 'trigger') {
+      act(() => trigger.focus());
+      expect(document.activeElement).toBe(trigger);
+      expect(dialog.querySelector('[role="menu"]')).not.toBeNull();
+      expect(press(trigger, 'ArrowDown').defaultPrevented).toBe(false);
+    }
+    expect(press(target === 'item' ? item : trigger, 'Escape').defaultPrevented).toBe(true);
     expect(dialog.querySelector('[role="menu"]')).toBeNull();
     expect(document.activeElement).toBe(trigger);
     expect(dialogClose).not.toHaveBeenCalled();
@@ -207,6 +213,72 @@ describe('Menu', () => {
       expect(Number.parseFloat(menu.style.top)).toBeCloseTo((window.innerHeight - 282) / 1.5, 5);
       expect(Number.parseFloat(menu.style.maxWidth)).toBeCloseTo(window.innerWidth / 1.5 - 16, 5);
       expect(Number.parseFloat(menu.style.maxHeight)).toBeCloseTo(window.innerHeight / 1.5 - 16, 5);
+    } finally {
+      rootStyle.zoom = previousZoom;
+    }
+  });
+
+  it('caps a tall menu on the roomier side of the trigger in a short, zoomed viewport', () => {
+    vi.stubGlobal('innerHeight', 300);
+    let anchorBox = new DOMRect(280, 140, 40, 40);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return anchorBox;
+      if (this.getAttribute('role') !== 'menu') return new DOMRect();
+      const top = Number.parseFloat(this.style.top || '0') * 1.5;
+      const height = Math.min(240, Number.parseFloat(this.style.maxHeight) * 1.5);
+      return new DOMRect(0, top, 200, height);
+    });
+    const rootStyle = document.documentElement.style;
+    const previousZoom = rootStyle.zoom;
+    rootStyle.zoom = '1.5';
+    try {
+      act(() => root.render(
+        <Menu anchor={anchor} label="Actions" onClose={vi.fn()}><MenuItem>Action</MenuItem></Menu>,
+      ));
+      const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+      expect(menu.dataset.side).toBe('above');
+      expect(Number.parseFloat(menu.style.maxHeight)).toBeCloseTo(116 / 1.5);
+      expect(menu.getBoundingClientRect().top).toBeCloseTo(12);
+      expect(menu.getBoundingClientRect().bottom).toBeCloseTo(anchorBox.top - 12);
+
+      anchorBox = new DOMRect(280, 70, 40, 40);
+      act(() => { window.dispatchEvent(new Event('resize')); });
+      expect(menu.dataset.side).toBe('below');
+      expect(Number.parseFloat(menu.style.maxHeight)).toBeCloseTo(166 / 1.5);
+      expect(menu.getBoundingClientRect().top).toBeCloseTo(anchorBox.bottom + 12);
+      expect(menu.getBoundingClientRect().bottom).toBeCloseTo(window.innerHeight - 12);
+    } finally {
+      rootStyle.zoom = previousZoom;
+    }
+  });
+
+  it.each(['inline', 'custom portal'])('converts viewport placement for a translated %s at 150%% zoom', mode => {
+    host.style.transform = 'translate(60px, 40px)';
+    const portal = mode === 'inline' ? false : host;
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return new DOMRect(380, 100, 40, 30);
+      if (this.matches('[role="menu"]')) return new DOMRect(90, 60, 300, 180);
+      if (host.contains(this)) return new DOMRect(90, 60, 0, 0);
+      return new DOMRect();
+    });
+    const rootStyle = document.documentElement.style;
+    const previousZoom = rootStyle.zoom;
+    rootStyle.zoom = '1.5';
+    try {
+      act(() => root.render(
+        <Menu anchor={anchor} label="Actions" portal={portal} onClose={vi.fn()}><MenuItem>Action</MenuItem></Menu>,
+      ));
+      const menu = host.querySelector<HTMLElement>('[role="menu"]')!;
+      expect(menu.style.left).toBe('20px');
+      expect(Number.parseFloat(menu.style.top)).toBeCloseTo((142 - 60) / 1.5);
+
+      act(() => root.render(
+        <Menu anchor={null} position={{ x: 48, y: 30 }} label="Actions" portal={portal} onClose={vi.fn()}>
+          <MenuItem>Action</MenuItem>
+        </Menu>,
+      ));
+      expect(menu.style.left).toBe('-28px');
+      expect(menu.style.top).toBe('-20px');
     } finally {
       rootStyle.zoom = previousZoom;
     }
