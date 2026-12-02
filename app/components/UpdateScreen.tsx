@@ -6,10 +6,11 @@ import { ArrowRight, Check, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 import { poll } from '../services/poll';
+import { nativeEngines } from '../services/nativeMusicProfiles';
 import { useQuery } from '@tanstack/react-query';
 import { queryClient, SELF_READ } from '../services/studioQueries';
 import { errorNoteStrings } from '../i18n/errorNote';
-import { updateHintStrings } from '../i18n/updateHints';
+import { updateHintStrings, updateRuntimeLabel } from '../i18n/updateHints';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import type { TranslationKey } from '../i18n/translations';
 
@@ -201,11 +202,14 @@ export const UpdatePlanView: React.FC<{
       )}
     </div>
   );
-  const version = (from: string | null, to: string) => (
-    <span className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-zinc-500">
-      {from && <>{from}<ArrowRight size={11} className="shrink-0" /></>}{to}
+  const version = (from: string | null, to: string, revision = false) => (
+    <span title={revision ? (from ? `${from} → ${to}` : to) : undefined}
+      className="inline-flex min-w-0 items-center gap-1 truncate font-mono text-[10.5px] text-zinc-500">
+      {from && <>{revision ? from.slice(0, 8) : from}<ArrowRight size={11} className="shrink-0" /></>}{revision ? to.slice(0, 8) : to}
     </span>
   );
+  const name = (row: Row) => row.part === 'native_music_runtime' && (row.id === 'acestep-cpp' || row.id === 'minimaxmusic-cpp')
+    ? updateRuntimeLabel[language].replace('{engine}', nativeEngines[row.id]) : row.name;
 
   return (
     <div className="space-y-3">
@@ -234,7 +238,7 @@ export const UpdatePlanView: React.FC<{
       )}
       {!plan && !planError && !quietWhenEmpty && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
-      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, row.name, version(row.from, row.to), size(row), reason(row.reason_code), progress(row))))}
+      {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row))))}
       {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row))))}
       {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
       {showApply && (

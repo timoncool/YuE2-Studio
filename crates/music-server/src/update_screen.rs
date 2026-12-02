@@ -16,6 +16,7 @@ pub const SEEN_FILE: &str = "update-seen.txt";
 #[serde(rename_all = "snake_case")]
 pub enum Part {
     Engine,
+    NativeMusicRuntime,
     Karaoke,
     Separation,
     Midi,
@@ -97,11 +98,11 @@ pub struct Candidate {
     pub label: &'static str,
     pub model: bool,
     pub relative_path: &'static str,
-    pub url: String,
+    pub to: String,
     pub bytes: u64,
     pub downloaded: u64,
-    /// What an earlier release left of it: the URL its record names, or nothing when its files lie there unrecorded.
-    pub earlier: Option<String>,
+    /// The earlier release on disk, when its install record identifies it.
+    pub from: Option<String>,
 }
 
 /// A leftover of former releases, by the name the table of changes knows it, and its files and folders.
@@ -194,8 +195,8 @@ fn rows(candidates: Vec<Candidate>, default_reason: &'static str) -> Vec<Row> {
             part: candidate.part,
             ids: vec![candidate.id],
             name: candidate.label.split(": ").next().unwrap_or(candidate.label).to_string(),
-            from: candidate.earlier.as_deref().map(release_of),
-            to: release_of(&candidate.url),
+            from: candidate.from,
+            to: candidate.to,
             bytes: candidate.bytes,
             download: left,
             reason_code: code,
@@ -307,10 +308,10 @@ mod tests {
             label: "HT-Demucs 6s: model",
             model,
             relative_path,
-            url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/462b4cec041e06ffb3d8fcf0d8c655051b1cd9f5/HTDemucs-6stems-GGUF/htdemucs-6stems-f16.gguf".into(),
+            to: "462b4cec".into(),
             bytes: 100,
             downloaded: 40,
-            earlier: earlier.map(String::from),
+            from: earlier.map(release_of),
         }
     }
 
@@ -370,10 +371,10 @@ mod tests {
             label: "YuE2-VAE-RS x3 decoder",
             model: true,
             relative_path: "VAE-RS/YuE2-VAE-RS-x3_v1-F32.gguf",
-            url: "https://huggingface.co/goldhub/YuE2-VAE-RS-x3/resolve/be7adad4d8f345549cfb59f94af26e9e3ca6ae67/VAE-RS/YuE2-VAE-RS-x3_v1-F32.gguf".into(),
+            to: "be7adad4".into(),
             bytes: 803_056_768,
             downloaded: 3_056_768,
-            earlier: None,
+            from: None,
         };
         let plan = plan(Vec::new(), vec![decoder], Vec::new(), &root, "4.1.0");
         assert_eq!(plan.added.len(), 1);

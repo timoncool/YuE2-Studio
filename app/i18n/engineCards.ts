@@ -1,6 +1,7 @@
 import type { Language } from './translations';
 
 const en = {
+  runtimeUpdateAvailable: 'Engine update available',
   ready: 'Ready',
   noModel: 'Engine installed, no model downloaded',
   notInstalled: 'Not installed',
@@ -32,6 +33,7 @@ const en = {
 export const engineCardText: Record<Language, typeof en> = {
   en,
   de: {
+    runtimeUpdateAvailable: 'Engine-Update verfügbar',
     ready: 'Bereit',
     noModel: 'Engine installiert, kein Modell heruntergeladen',
     notInstalled: 'Nicht installiert',
@@ -60,6 +62,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   ru: {
+    runtimeUpdateAvailable: 'Доступно обновление движка',
     ready: 'Готов',
     noModel: 'Движок есть, модель не скачана',
     notInstalled: 'Не установлен',
@@ -88,6 +91,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   zh: {
+    runtimeUpdateAvailable: '有可用的引擎更新',
     ready: '就绪',
     noModel: '已安装引擎，未下载模型',
     notInstalled: '未安装',
@@ -116,6 +120,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   ja: {
+    runtimeUpdateAvailable: 'エンジンを更新できます',
     ready: '準備完了',
     noModel: 'エンジンあり、モデル未ダウンロード',
     notInstalled: '未インストール',
@@ -144,6 +149,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   ko: {
+    runtimeUpdateAvailable: '엔진 업데이트 가능',
     ready: '준비됨',
     noModel: '엔진 설치됨, 모델 미다운로드',
     notInstalled: '설치되지 않음',
@@ -172,6 +178,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   pt: {
+    runtimeUpdateAvailable: 'Atualização do motor disponível',
     ready: 'Pronto',
     noModel: 'Motor instalado, nenhum modelo baixado',
     notInstalled: 'Não instalado',
@@ -200,6 +207,7 @@ export const engineCardText: Record<Language, typeof en> = {
     },
   },
   hu: {
+    runtimeUpdateAvailable: 'Motorfrissítés érhető el',
     ready: 'Kész', noModel: 'A motor telepítve van, modell nincs letöltve', notInstalled: 'Nincs telepítve', inUse: 'Használatban',
     versionAndFiles: 'Verzió és fájlok', checkUpdates: 'Frissítések keresése', models: 'Modellek',
     modelsHint: 'Minden modell külön töltődik le. Csak azokat tartsd meg, amelyeket használsz.',

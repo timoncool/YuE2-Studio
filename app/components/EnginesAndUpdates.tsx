@@ -42,6 +42,7 @@ const native = [
 type ProfileStatus = {
   engine_installed: boolean;
   adapter_runtime_update?: boolean;
+  runtime_update_available?: boolean;
   selected_executable?: { path: string; source: 'local' | 'managed' } | null;
   profiles?: CatalogueModel[];
   models?: CatalogueModel[];
@@ -354,8 +355,15 @@ export function EnginesAndUpdates({ focus }: { focus?: string }) {
               {runtime?.revision && runtime.revision !== installedRevision && <p>{text.facts.available}: {runtime.revision.slice(0, 12)}</p>}
             </> : undefined}>
             {unsupported && <p className="text-xs text-zinc-500 dark:text-zinc-400">{text.noBuild}</p>}
-            {sets && profile && runtime?.supported && profile.engine_installed && profile.adapter_runtime_update &&
-              <NativeMusicRuntimeInstall engine={engine.id} update onInstalled={refresh} />}
+            {sets && runtime?.supported && (profile?.runtime_update_available || (profile?.engine_installed && profile.adapter_runtime_update)) &&
+              <div className="space-y-2">
+                <p className="text-xs text-zinc-500 dark:text-zinc-400">{text.runtimeUpdateAvailable}</p>
+                <NativeMusicRuntimeInstall engine={engine.id} update onInstalled={() => {
+                  void refresh();
+                  void updatePlan.current?.reload();
+                  void queryClient.invalidateQueries({ queryKey: ['update-plan'] });
+                }} />
+              </div>}
             {statusFailure && <FailureNote compact failure={statusFailure} />}
             {sets && !unsupported && <NativeEngineQuality engine={engine.id} name={engine.name} offline={offline} onChanged={() => void refresh()} />}
             {modelCatalogue?.data && modelCatalogue.data.models.length > 0 && <ModelRows engine={engine.id} catalogue={engine.path}

@@ -1,5 +1,16 @@
 import type { Language } from './translations';
 
+export const updateRuntimeLabel: Record<Language, string> = {
+  en: '{engine} runtime',
+  de: '{engine}-Laufzeit',
+  ru: 'Рантайм {engine}',
+  zh: '{engine} 运行时',
+  ja: '{engine} ランタイム',
+  ko: '{engine} 런타임',
+  pt: 'Ambiente de execução do {engine}',
+  hu: '{engine} futtatókörnyezet',
+};
+
 export const updateHintStrings: Record<Language, { resume: string }> = {
   en: { resume: 'Finished parts stay; the file it stopped on may download again. Press Update to carry on.' },
   de: { resume: 'Fertige Teile bleiben erhalten. Die Datei, bei der der Download abbrach, wird möglicherweise erneut heruntergeladen. Klick auf „Aktualisieren“, um fortzufahren.' },

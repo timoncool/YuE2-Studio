@@ -20,6 +20,24 @@ afterEach(() => {
 });
 
 describe('UpdatePlanView', () => {
+  it('shows the native music runtime, its revisions and its download size in the update plan', async () => {
+    const row = {
+      id: 'minimaxmusic-cpp', part: 'native_music_runtime', ids: ['minimaxmusic-cpp'], name: 'MiniMax runtime',
+      from: 'b79d37f46ae7', to: '46c4c90b6fcc', bytes: 8 * 1024 ** 2, download: 8 * 1024 ** 2,
+      reason_code: 'newer', reason: '',
+    };
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      plan: { version: '5.5.0', updated: [row], added: [], retired: [], download: row.download, freed: 0, show: true }, job: null,
+    })));
+    host = document.createElement('div');
+    root = createRoot(host);
+    await act(async () => root.render(<UpdatePlanView />));
+    expect(host.textContent).toContain('MiniMax Music3 runtime');
+    expect(host.textContent).toContain('8 MB');
+    const revision = host.querySelector(`[title="${row.from} → ${row.to}"]`);
+    expect(revision?.textContent).toBe('b79d37f446c4c90b');
+  });
+
   it.each([undefined, 'window'] as const)('only shows its own network failure outside the models window (%s)', async connection => {
     vi.stubGlobal('fetch', vi.fn().mockRejectedValue(new TypeError('Failed to fetch')));
     host = document.createElement('div');

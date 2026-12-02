@@ -10537,10 +10537,12 @@ fn is_portable_installation() -> bool {
 async fn ace_music_profiles(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let root = native_profile_root()?;
     let installed = ace::resolve_installation(&root);
+    let downloads = state.native_music_downloads.clone();
     native_profile_catalog(&state, move || {
         Ok(serde_json::json!({
             "engine": ace::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
+            "runtime_update_available": native_music_runtime::update_available(&downloads, ace::ENGINE_ID),
             "adapter_runtime_update": installed.adapter_runtime_update(),
             "selected_executable": native_executable_profile(&root, ace::ENGINE_ID, installed.executable()),
             "profiles": installed.profiles()?,
@@ -10551,10 +10553,12 @@ async fn ace_music_profiles(State(state): State<AppState>) -> Result<Json<Value>
 async fn minimax_music_profiles(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let root = native_profile_root()?;
     let installed = native_minimax::Runtime::resolve_installation(&root);
+    let downloads = state.native_music_downloads.clone();
     native_profile_catalog(&state, move || {
         Ok(serde_json::json!({
             "engine": native_minimax::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
+            "runtime_update_available": native_music_runtime::update_available(&downloads, native_minimax::ENGINE_ID),
             "adapter_runtime_update": installed.adapter_runtime_update(&root),
             "selected_executable": native_executable_profile(&root, native_minimax::ENGINE_ID, installed.executable()),
             "profiles": installed.profiles()?,
@@ -14105,7 +14109,7 @@ fn update_catalogue(part: update_screen::Part) -> Vec<&'static downloads::Asset>
             .collect(),
         Part::Listening => training::listen_pack().iter().collect(),
         Part::Audiocpp => acpp::BUILDS.into_iter().flat_map(acpp::assets).collect(),
-        Part::Assistant | Part::Models => Vec::new(),
+        Part::Assistant | Part::Models | Part::NativeMusicRuntime => Vec::new(),
     };
     let mut seen = std::collections::HashSet::new();
     assets.retain(|asset| seen.insert(asset.id));
@@ -14123,7 +14127,7 @@ fn update_downloader(state: &AppState, part: update_screen::Part) -> Option<(&do
         Part::Training => Some((state.training.downloader(), training::SCOPE)),
         Part::Listening => Some((state.training.downloader(), training::LISTEN_SCOPE)),
         Part::Audiocpp => Some((state.acpp.downloader(), "audiocpp")),
-        Part::Assistant | Part::Models => None,
+        Part::Assistant | Part::Models | Part::NativeMusicRuntime => None,
     }
 }
 
@@ -14183,17 +14187,17 @@ fn update_plan_now(
     karaoke: &lyrics_sync::LyricsSyncConfig,
     decoder: Option<model_manager::MissingDecoder>,
 ) -> update_screen::Plan {
-    use update_screen::{Candidate, Part};
+    use update_screen::{Candidate, Part, release_of};
     let of = |part: Part, asset: &'static downloads::Asset, downloader: &downloads::Downloader, earlier: Option<String>| Candidate {
         part,
         id: asset.id,
         label: asset.label,
         model: asset.kind == downloads::AssetKind::Model,
         relative_path: asset.relative_path,
-        url: asset.url.to_string(),
+        to: release_of(asset.url),
         bytes: asset.bytes,
         downloaded: downloader.partial_bytes(asset),
-        earlier,
+        from: earlier.as_deref().map(release_of),
     };
     let mut updated = Vec::new();
     for part in [Part::Engine, Part::Karaoke, Part::Separation, Part::Midi, Part::Training, Part::Listening, Part::Audiocpp] {
@@ -14213,12 +14217,15 @@ fn update_plan_now(
                 label: asset.label,
                 model: asset.kind == assistant_runtime::AssetKind::Model,
                 relative_path: asset.relative_path,
-                url: asset.url.to_string(),
+                to: release_of(asset.url),
                 bytes: asset.bytes,
                 downloaded: assistant.partial_bytes(asset),
-                earlier,
+                from: earlier.as_deref().map(release_of),
             });
         }
+    }
+    for engine in [ace::ENGINE_ID, native_minimax::ENGINE_ID] {
+        updated.extend(native_music_runtime::update_candidate(&state.native_music_downloads, engine));
     }
     let data_root = update_data_root(state);
     let leftovers = retired::leftovers(data_root);
@@ -14231,10 +14238,10 @@ fn update_plan_now(
             label: "YuE2-VAE-RS x3 decoder",
             model: true,
             relative_path: decoder.filename,
-            url: decoder.url,
+            to: release_of(&decoder.url),
             bytes: decoder.bytes,
             downloaded: decoder.partial,
-            earlier: None,
+            from: None,
         });
     }
     let mut take = |part: Part, asset: &'static downloads::Asset, downloader: &downloads::Downloader| {
@@ -14283,6 +14290,12 @@ async fn update_plan(state: &AppState) -> Result<update_screen::Plan, (StatusCod
 async fn update_job_now(state: &AppState) -> Option<update_screen::Job> {
     let mut job = state.update_job.read().await.clone()?;
     for row in job.rows_mut() {
+        if row.part == update_screen::Part::NativeMusicRuntime {
+            if let Some(arrived) = native_music_runtime::arrived_bytes(&state.native_music_downloads, &row.id, &row.to) {
+                row.download = row.bytes.saturating_sub(arrived);
+            }
+            continue;
+        }
         let arrived: u64 = match update_downloader(state, row.part) {
             _ if row.part == update_screen::Part::Models => row.ids.iter().map(|id| state.model_manager.arrived_bytes(id)).sum(),
             Some((downloader, _)) => update_catalogue(row.part)
@@ -14372,6 +14385,11 @@ async fn run_update(state: &AppState, rows: &[update_screen::Row], hint: &mut Op
     for part in parts {
         let ids: Vec<&str> = rows.iter().filter(|row| row.part == part).flat_map(|row| row.ids.iter().copied()).collect();
         match (part, update_downloader(state, part)) {
+            (update_screen::Part::NativeMusicRuntime, _) => {
+                for row in rows.iter().filter(|row| row.part == part) {
+                    native_music_runtime::apply_update(state, &row.id, &row.to).await?;
+                }
+            }
             (update_screen::Part::Models, _) => {
                 let _download = state.model_download.try_lock()
                     .map_err(|_| anyhow::anyhow!("a model download is already running"))?;

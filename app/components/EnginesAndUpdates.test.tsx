@@ -309,6 +309,60 @@ it('shows one offline note, offers retry after three failed reads, and restores 
   }
 });
 
+it.each(['acestep-cpp', 'minimaxmusic-cpp'])('offers and starts a non-blocking runtime update for %s', async engine => {
+  vi.useFakeTimers();
+  const path = `/v1/music/native/${engine}`;
+  let started = false;
+  let installed = false;
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === `${path}/profiles`) return Response.json({
+      engine, engine_installed: true, runtime_update_available: !installed, adapter_runtime_update: false,
+      profiles: [{ id: 'default', label: 'Default', ready: true, missing: [], total_bytes: 100 }],
+    });
+    if (url === `${path}/runtime`) {
+      if (options?.method === 'POST') {
+        started = true;
+        return Response.json({ started: true }, { status: 202 });
+      }
+      return Response.json({ supported: true, installed, bytes: installed ? 0 : 8 * 1024 ** 2,
+        revision: 'current', installed_revision: installed ? 'current' : 'previous',
+        download: started ? { downloaded_bytes: 2, total_bytes: 8, done: installed } : null,
+      });
+    }
+    if (url === '/setup/update') return Response.json({
+      plan: { version: '5.5.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: false }, job: null,
+    });
+    return Response.json({});
+  });
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const advance = async (ms: number) => { await act(async () => { await vi.advanceTimersByTimeAsync(ms); }); };
+  const card = () => host.querySelector(`[data-engine="${engine}"]`)!;
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await advance(5);
+    expect(card().textContent).toContain(engineCardText.en.ready);
+    expect(card().textContent).toContain(engineCardText.en.runtimeUpdateAvailable);
+    const update = [...card().querySelectorAll('button')].find(button => button.textContent?.startsWith('Update'))!;
+    expect(update.textContent).toContain('8 MB');
+    await act(async () => update.click());
+    expect(request).toHaveBeenCalledWith(`${path}/runtime`, { method: 'POST' });
+    await advance(1_000);
+    expect(card().querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('25');
+
+    installed = true;
+    await advance(1_000);
+    await advance(5);
+    expect(card().textContent).not.toContain(engineCardText.en.runtimeUpdateAvailable);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('keeps the native runtime download mounted while reconnect reloads profiles and then starts weights', async () => {
   vi.useFakeTimers();
   const engine = 'acestep-cpp';

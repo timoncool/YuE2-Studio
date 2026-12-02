@@ -16,7 +16,7 @@ use serde_json::{Value, json};
 use crate::{
     AppState, api_error, coded_error,
     downloads::{Asset, AssetKind, Downloader, RequestId},
-    install_record, native_music_models,
+    install_record, native_music_models, update_screen,
 };
 
 pub(super) type SetJobs = BTreeMap<String, SetJob>;
@@ -176,6 +176,44 @@ fn installed_runtime(downloader: &Downloader, engine: &str) -> Option<(&'static 
     host_runtimes(engine).find_map(|runtime| installed_by(downloader, runtime).map(|executable| (runtime, executable)))
 }
 
+fn available_update(downloader: &Downloader, engine: &str) -> Option<(&'static Runtime, &'static Runtime)> {
+    let mut runtimes = host_runtimes(engine);
+    let current = runtimes.next()?;
+    if installed_by(downloader, current).is_some() {
+        return None;
+    }
+    let previous = runtimes.find(|runtime| installed_by(downloader, runtime).is_some())?;
+    Some((previous, current))
+}
+
+pub(super) fn update_available(downloader: &Downloader, engine: &str) -> bool {
+    available_update(downloader, engine).is_some()
+}
+
+pub(super) fn update_candidate(downloader: &Downloader, engine: &str) -> Option<update_screen::Candidate> {
+    let (previous, current) = available_update(downloader, engine)?;
+    Some(update_screen::Candidate {
+        part: update_screen::Part::NativeMusicRuntime,
+        id: current.pin.engine,
+        label: current.asset.label,
+        model: false,
+        relative_path: current.asset.relative_path,
+        to: current.pin.revision.to_owned(),
+        bytes: current.asset.bytes,
+        downloaded: downloader.partial_bytes(&current.asset),
+        from: Some(previous.pin.revision.to_owned()),
+    })
+}
+
+pub(super) fn arrived_bytes(downloader: &Downloader, engine: &str, revision: &str) -> Option<u64> {
+    let runtime = host_runtimes(engine).find(|runtime| runtime.pin.revision == revision)?;
+    Some(if installed_by(downloader, runtime).is_some() {
+        runtime.asset.bytes
+    } else {
+        downloader.partial_bytes(&runtime.asset)
+    })
+}
+
 pub(super) fn selected_executable(data_root: &FsPath, engine: &str, executable: Option<&FsPath>) -> Option<serde_json::Value> {
     let path = executable?;
     let downloads = downloader(data_root);
@@ -308,8 +346,9 @@ pub(super) async fn status(
         return Json(serde_json::json!({ "supported": false })).into_response();
     };
     let downloader = &state.native_music_downloads;
-    let installed_revision = installed_runtime(downloader, &engine).map(|(installed, _)| installed.pin.revision);
-    let installed = installed_revision == Some(runtime.pin.revision);
+    let installed_pin = installed_runtime(downloader, &engine).map(|(installed, _)| &installed.pin);
+    let installed = installed_pin.is_some_and(|pin| pin.url == runtime.pin.url && pin.sha256 == runtime.pin.sha256);
+    let installed_revision = installed_pin.map(|pin| pin.revision);
     let shared = state.engine_runtime.missing(cuda_build());
     let common_bytes: u64 = shared.iter().map(|asset| asset.bytes).sum();
     let archive_bytes = if installed { 0 } else { runtime.pin.bytes };
@@ -343,17 +382,12 @@ pub(super) async fn start(
     };
     let (guard, pin) = match prepare_runtime(&state, &engine, runtime).await {
         Ok(prepared) => prepared,
-        Err(response) => return response,
+        Err(error) => return api_error(StatusCode::CONFLICT, error.to_string()).into_response(),
     };
     tokio::spawn(async move {
         let _guard = guard;
         let _pin = pin;
-        let downloader = &state.native_music_downloads;
-        let request_id = downloader.reserve_attempt();
-        let result = install(&state, &engine, runtime, request_id, None).await;
-        if let Err(error) = result {
-            downloader.fail_attempt(&engine, request_id, format!("{error:#}"));
-        }
+        let _ = install_standalone(&state, &engine, runtime).await;
     });
     (
         StatusCode::ACCEPTED,
@@ -362,18 +396,32 @@ pub(super) async fn start(
         .into_response()
 }
 
+pub(super) async fn apply_update(state: &AppState, engine: &str, revision: &str) -> Result<()> {
+    let runtime = selected(engine).filter(|runtime| runtime.pin.revision == revision)
+        .with_context(|| format!("The runtime pin for {engine} changed; reload the update plan."))?;
+    let (_guard, _pin) = prepare_runtime(state, engine, runtime).await?;
+    install_standalone(state, engine, runtime).await
+}
+
 async fn prepare_runtime(
     state: &AppState, engine: &str, runtime: &'static Runtime,
-) -> Result<(tokio::sync::OwnedMutexGuard<()>, InstallPin), Response> {
-    let guard = state.native_music_setup.clone().try_lock_owned().map_err(|_| api_error(
-        StatusCode::CONFLICT,
-        "A native music runtime installation is already running.".into(),
-    ).into_response())?;
-    let pin = InstallPin::register(runtime)
-        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()).into_response())?;
+) -> Result<(tokio::sync::OwnedMutexGuard<()>, InstallPin)> {
+    let guard = state.native_music_setup.clone().try_lock_owned()
+        .map_err(|_| anyhow::anyhow!("A native music runtime installation is already running."))?;
+    let pin = InstallPin::register(runtime)?;
     state.native_music_downloads.clear_finished(engine).await;
     state.engine_runtime.downloader().clear_finished(engine).await;
     Ok((guard, pin))
+}
+
+async fn install_standalone(state: &AppState, engine: &str, runtime: &'static Runtime) -> Result<()> {
+    let downloader = &state.native_music_downloads;
+    let request_id = downloader.reserve_attempt();
+    let result = install(state, engine, runtime, request_id, None).await;
+    if let Err(error) = &result {
+        downloader.fail_attempt(engine, request_id, format!("{error:#}"));
+    }
+    result
 }
 
 async fn install(
@@ -452,7 +500,8 @@ pub(super) async fn start_set(
     let runtime = selected(&engine).ok_or_else(|| {
         api_error(StatusCode::NOT_FOUND, "No native runtime for this engine and platform.".into()).into_response()
     })?;
-    let (guard, pin) = prepare_runtime(&state, &engine, runtime).await?;
+    let (guard, pin) = prepare_runtime(&state, &engine, runtime).await
+        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()).into_response())?;
     let model = model.to_owned();
     let cancelled = Arc::new(AtomicBool::new(false));
     jobs.insert(engine.clone(), SetJob { model: model.clone(), stage: SetStage::Runtime(cancelled.clone()) });
@@ -678,6 +727,72 @@ mod tests {
         }
     }
 
+    #[cfg(any(
+        all(target_os = "windows", target_arch = "x86_64"),
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    #[test]
+    fn previous_native_runtime_is_offered_until_the_current_pin_is_installed() {
+        for engine in [
+            crate::ace::ENGINE_ID,
+            #[cfg(windows)]
+            crate::native_minimax::ENGINE_ID,
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let downloads = downloader(root.path());
+            let current = selected(engine).unwrap();
+            let previous = host_runtimes(engine).nth(1).unwrap();
+            let plan = || update_screen::plan(
+                update_candidate(&downloads, engine).into_iter().collect(),
+                Vec::new(), Vec::new(), root.path(), "9.9.9",
+            );
+
+            assert!(!update_available(&downloads, engine));
+            assert!(plan().is_empty());
+            let fallback = write_runtime_fixture(&downloads, previous);
+            assert_eq!(installed(root.path(), engine).as_ref(), Some(&fallback));
+            assert!(update_available(&downloads, engine));
+            if engine == crate::ace::ENGINE_ID {
+                assert!(!requires_adapter_update(root.path(), engine, &fallback));
+            }
+            let pending = plan();
+            assert_eq!(pending.updated.len(), 1);
+            let row = &pending.updated[0];
+            assert_eq!(row.part, update_screen::Part::NativeMusicRuntime);
+            assert_eq!(row.id, engine);
+            assert_eq!(row.from.as_deref(), Some(previous.pin.revision));
+            assert_eq!(row.to, current.pin.revision);
+            assert_eq!((row.bytes, row.download, pending.download), (current.pin.bytes, current.pin.bytes, current.pin.bytes));
+            assert!(pending.show);
+
+            let executable = write_runtime_fixture(&downloads, current);
+            assert!(!update_available(&downloads, engine));
+            assert!(plan().is_empty());
+            assert_eq!(arrived_bytes(&downloads, engine, current.pin.revision), Some(current.pin.bytes));
+            assert_eq!(installed(root.path(), engine).as_ref(), Some(&executable));
+            assert!(fallback.is_file());
+        }
+    }
+
+    #[cfg(any(
+        windows,
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    fn write_runtime_fixture(downloads: &Downloader, runtime: &Runtime) -> PathBuf {
+        let folder = downloads.picked_into(&runtime.asset);
+        let files: Vec<_> = runtime.pin.required.keys().map(|name| folder.join(name)).collect();
+        for file in &files {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, b"fixture").unwrap();
+        }
+        install_record::write(
+            &downloads.record_of(&runtime.asset), runtime.pin.url, runtime.pin.sha256, &files, downloads.root(),
+        ).unwrap();
+        folder.join(runtime.pin.executable)
+    }
+
     #[cfg(windows)]
     #[test]
     fn windows_ace_fallback_stays_available_for_requests_without_adapters() {
@@ -699,22 +814,8 @@ mod tests {
         let previous = host_runtimes(engine)
             .find(|runtime| runtime.pin.broken_windows_adapter_paths)
             .unwrap();
-        let folder = downloads.picked_into(&previous.asset);
-        let files: Vec<_> = previous.pin.required.keys().map(|name| folder.join(name)).collect();
-        for file in &files {
-            fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, b"fixture").unwrap();
-        }
-        install_record::write(
-            &downloads.record_of(&previous.asset),
-            previous.pin.url,
-            previous.pin.sha256,
-            &files,
-            downloads.root(),
-        )
-        .unwrap();
-        let fallback = installed(root.path(), engine).unwrap();
-        assert_eq!(fallback, folder.join(previous.pin.executable));
+        let fallback = write_runtime_fixture(&downloads, previous);
+        assert_eq!(installed(root.path(), engine).as_ref(), Some(&fallback));
         let (reported, _) = installed_runtime(&downloads, engine).unwrap();
         assert_eq!(reported.pin.revision, previous.pin.revision);
         assert_ne!(reported.pin.revision, current.pin.revision);
