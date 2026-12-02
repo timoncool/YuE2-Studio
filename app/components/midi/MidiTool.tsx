@@ -246,7 +246,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const download = status?.download && !status.download.done ? status.download : null;
   const downloadingSize = download?.model_id;
   const downloadPercent = download && download.total_bytes > 0 ? Math.round(download.downloaded_bytes / download.total_bytes * 100) : null;
-  const percent = run?.stage === 'downloading' && (!downloadingSize || downloadingSize === run.size)
+  const percent = run?.stage === 'downloading' && downloadingSize === run.size
     ? downloadPercent
     : run && run.chunks_total > 0
       ? Math.round(run.progress * 100)

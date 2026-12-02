@@ -110,6 +110,51 @@ it('names the initiating MIDI size through weights, shared runtime, and a change
   }
 });
 
+it('shows download percentage for a transcription only when the transfer identifies its model', async () => {
+  const songId = 'downloading-track';
+  const run = { song_id: songId, title: 'Downloading track', size: 'small', stage: 'downloading',
+    chunks_done: 0, chunks_total: 0, notes: 0, started_ms: 1000, done: false,
+    error: null, file: null, progress: 0, batch: null };
+  const transfer = { asset_id: 'set', scope: 'midi', downloaded_bytes: 250, total_bytes: 1000, done: false, error: null };
+  let download: typeof transfer & { model_id?: string } = transfer;
+  vi.useFakeTimers();
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => {
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ runtime_build: 'cpu', tool_installed: false,
+      sizes: [{ id: 'small', bytes: 1000, installed: false, missing_bytes: 1000 }], default_size: 'small', download, run });
+    return new Response(null, { status: 404 });
+  });
+
+  const host = document.body.appendChild(document.createElement('div'));
+  const root = createRoot(host);
+  const progress = () => host.querySelector(`[role="progressbar"][aria-label="${en.midiStage_downloading}"]`);
+  try {
+    localStorage.setItem('language', 'en');
+    await act(async () => root.render(<I18nProvider><MidiTool songId={songId} songTitle={run.title} /></I18nProvider>));
+    expect(progress()).not.toBeNull();
+    expect(progress()?.getAttribute('aria-valuenow')).toBeNull();
+
+    download = { ...transfer, model_id: 'large' };
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(progress()?.getAttribute('aria-valuenow')).toBeNull();
+
+    download = { ...transfer, model_id: 'small' };
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(progress()?.getAttribute('aria-valuenow')).toBe('25');
+
+    download = { ...download, asset_id: 'audio.cpp', downloaded_bytes: 500 };
+    await act(async () => vi.advanceTimersByTimeAsync(1000));
+    expect(progress()?.getAttribute('aria-valuenow')).toBe('50');
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    localStorage.removeItem('language');
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  }
+});
+
 it('loads the finished MIDI even when the in-flight status response was stale', async () => {
   const songId = 'quick-track';
   const active = { song_id: songId, title: 'Quick track', size: 'medium', stage: 'transcribing',

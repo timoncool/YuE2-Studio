@@ -274,6 +274,15 @@ impl Downloader {
         self
     }
 
+    #[cfg(test)]
+    pub(crate) async fn hold_test_download(&self, scope: &str, asset: &'static Asset) -> impl Drop {
+        let assets = [DownloadAsset::select(asset)];
+        let mut turn = self.enqueue(scope, assets.to_vec(), None);
+        let mut progress = self.wait_for_turn(&mut turn, None).await.unwrap();
+        self.register_set(&turn.request, &assets, &mut progress).unwrap();
+        turn
+    }
+
     pub fn root(&self) -> &Path {
         &self.root
     }

@@ -2998,7 +2998,7 @@ async fn separation_assets(State(state): State<AppState>) -> Json<Value> {
             "settings": { "runtime": config.runtime, "engine": config.engine },
             // a platform without a BSRoformer.cpp build has no set to install
             "set": { "bytes": bytes, "installed_bytes": installed_bytes, "ready": set.len() > 1 && installed_bytes == bytes, "files": set.len() },
-            "active_download": state.separator.install.progress(&state, downloader).await,
+            "active_download": state.separator.install.progress(RuntimeDownloadSources::from(&state), downloader).await,
             "waiting_for_server": crate::chunked::waiting_for_server(),
         }));
     }
@@ -3029,7 +3029,7 @@ async fn separation_assets(State(state): State<AppState>) -> Json<Value> {
             "files": server.len() + 1,
         },
         "error": build.err().map(|error| error.to_string()),
-        "active_download": state.separator.install.progress(&state, state.separator.downloader()).await,
+        "active_download": state.separator.install.progress(RuntimeDownloadSources::from(&state), state.separator.downloader()).await,
         // Not an error and not a stall: the file server is asking us to wait.
         "waiting_for_server": crate::chunked::waiting_for_server(),
     }))
@@ -3077,6 +3077,7 @@ struct ToolInstaller<T> {
 
 struct ToolInstallState<T> {
     attempt: Option<ToolInstall<T>>,
+    model_asset_target: Option<T>,
     latest: ToolDownloadSource,
 }
 
@@ -3084,11 +3085,12 @@ struct ToolInstallState<T> {
 enum ToolDownloadSource {
     Tracked,
     Weights,
+    ModelAsset,
     RuntimeAsset,
     Runtime,
 }
 
-type UntrackedToolDownloads = [(ToolDownloadSource, Option<ToolDownloadProgress>); 3];
+type UntrackedToolDownloads = [(ToolDownloadSource, Option<ToolDownloadProgress>); 4];
 
 struct ToolDownloadProgress {
     transfer: downloads::DownloadProgress,
@@ -3113,6 +3115,7 @@ impl<T: Serialize> ToolInstallState<T> {
     }
 }
 
+const SEPARATION_MODEL_ASSET_SCOPE: &str = "separation-model-asset";
 const SEPARATION_RUNTIME_ASSET_SCOPE: &str = "separation-runtime-asset";
 
 struct ToolInstall<T> {
@@ -3182,10 +3185,11 @@ impl<T: Serialize> ToolInstall<T> {
 
 impl<T: Serialize> ToolInstaller<T> {
     fn new(scope: &'static str, target_key: &'static str) -> Self {
-        // Bare scopes are also used by asset-by-asset installs and release updates.
         Self {
             scope, target_key, download_scope: format!("{scope}-install"),
-            state: tokio::sync::Mutex::new(ToolInstallState { attempt: None, latest: ToolDownloadSource::Tracked }),
+            state: tokio::sync::Mutex::new(ToolInstallState {
+                attempt: None, model_asset_target: None, latest: ToolDownloadSource::Tracked,
+            }),
         }
     }
 
@@ -3226,10 +3230,17 @@ impl<T: Serialize> ToolInstaller<T> {
         current.latest = source;
     }
 
-    async fn install_asset(&self, source: ToolDownloadSource, downloader: &downloads::Downloader, asset: &'static downloads::Asset) -> anyhow::Result<()> {
+    async fn install_asset(&self, target: Option<T>, downloader: &downloads::Downloader, asset: &'static downloads::Asset) -> anyhow::Result<()> {
         let mut current = self.state.lock().await;
-        let scope = if source == ToolDownloadSource::RuntimeAsset { SEPARATION_RUNTIME_ASSET_SCOPE } else { self.scope };
+        let (scope, source) = if target.is_some() {
+            (SEPARATION_MODEL_ASSET_SCOPE, ToolDownloadSource::ModelAsset)
+        } else {
+            (SEPARATION_RUNTIME_ASSET_SCOPE, ToolDownloadSource::RuntimeAsset)
+        };
         downloader.install(scope, asset).await?;
+        if target.is_some() {
+            current.model_asset_target = target;
+        }
         current.latest = source;
         Ok(())
     }
@@ -3261,10 +3272,13 @@ impl<T: Serialize> ToolInstaller<T> {
         }
     }
 
-    async fn phase_progress(&self, state: &AppState, weights: &downloads::Downloader, phase: &ToolInstallPhase) -> ToolDownloadProgress {
+    async fn phase_progress(&self, runtime: RuntimeDownloadSources<'_>, weights: &downloads::Downloader, phase: &ToolInstallPhase) -> ToolDownloadProgress {
         match phase {
             ToolInstallPhase::Weights(pending) => weights.active_for(&self.download_scope).await.unwrap_or_else(|| pending.clone()).into(),
-            ToolInstallPhase::Runtime => acpp_download_progress(state, &self.download_scope, false).await
+            ToolInstallPhase::Runtime if runtime.acpp.installs.waiting_on(&self.download_scope).is_some() => ToolDownloadProgress {
+                transfer: self.pending("audio.cpp", 0), waiting_for_runtime: true,
+            },
+            ToolInstallPhase::Runtime => runtime.own_progress(&self.download_scope).await.map(Into::into)
                 .unwrap_or_else(|| self.pending("audio.cpp", 0).into()),
             ToolInstallPhase::Finished(progress) => progress.clone().into(),
         }
@@ -3273,37 +3287,43 @@ impl<T: Serialize> ToolInstaller<T> {
     async fn finish(&self, state: &AppState, weights: &downloads::Downloader, outcome: &anyhow::Result<()>) {
         let mut current = self.state.lock().await;
         let attempt = current.attempt.as_mut().expect("install has not started");
-        let progress = self.phase_progress(state, weights, &attempt.phase).await;
+        let progress = self.phase_progress(RuntimeDownloadSources::from(state), weights, &attempt.phase).await;
         attempt.complete(progress.transfer, outcome);
     }
 
-    async fn untracked(&self, state: &AppState, weights: &downloads::Downloader) -> UntrackedToolDownloads {
-        let runtime_asset = if self.scope == "separation" {
-            state.acpp.downloader().active_for(SEPARATION_RUNTIME_ASSET_SCOPE).await.map(|mut transfer| {
-                transfer.scope = Some(self.scope.into());
-                transfer.into()
-            })
+    async fn untracked(&self, runtime: RuntimeDownloadSources<'_>, weights: &downloads::Downloader) -> UntrackedToolDownloads {
+        let (model_asset, runtime_asset) = if self.scope == "separation" {
+            (
+                weights.active_for(SEPARATION_MODEL_ASSET_SCOPE).await.map(Into::into),
+                runtime.acpp.downloader().active_for(SEPARATION_RUNTIME_ASSET_SCOPE).await.map(Into::into),
+            )
         } else {
-            None
+            (None, None)
         };
         [
+            (ToolDownloadSource::ModelAsset, model_asset),
             (ToolDownloadSource::RuntimeAsset, runtime_asset),
-            (ToolDownloadSource::Runtime, acpp_download_progress(state, self.scope, true).await),
+            (ToolDownloadSource::Runtime, runtime.progress(self.scope).await),
             (ToolDownloadSource::Weights, weights.active_for(self.scope).await.map(Into::into)),
         ]
     }
 
-    async fn progress(&self, state: &AppState, weights: &downloads::Downloader) -> Option<Value> {
+    async fn progress(&self, runtime: RuntimeDownloadSources<'_>, weights: &downloads::Downloader) -> Option<Value> {
         let current = self.state.lock().await;
-        let untracked = self.untracked(state, weights).await;
+        let untracked = self.untracked(runtime, weights).await;
         let source = current.source(&untracked);
         let (mut value, waiting) = if source == ToolDownloadSource::Tracked {
             let attempt = current.attempt.as_ref()?;
-            let progress = self.phase_progress(state, weights, &attempt.phase).await;
+            let progress = self.phase_progress(runtime, weights, &attempt.phase).await;
             (attempt.report(progress.transfer, self.scope, self.target_key), progress.waiting_for_runtime)
         } else {
-            let progress = untracked.into_iter().find_map(|(kind, progress)| (kind == source).then_some(progress).flatten())?;
-            (serde_json::json!(progress.transfer), progress.waiting_for_runtime)
+            let mut progress = untracked.into_iter().find_map(|(kind, progress)| (kind == source).then_some(progress).flatten())?;
+            progress.transfer.scope = Some(self.scope.into());
+            let mut value = serde_json::json!(progress.transfer);
+            if source == ToolDownloadSource::ModelAsset {
+                value[self.target_key] = serde_json::json!(current.model_asset_target.as_ref().expect("model asset has no install target"));
+            }
+            (value, progress.waiting_for_runtime)
         };
         if waiting {
             value["waiting_for_runtime"] = Value::Bool(true);
@@ -3319,7 +3339,7 @@ impl<T: Serialize> ToolInstaller<T> {
             }
             ToolDownloadSource::Tracked
         } else {
-            current.source(&self.untracked(state, weights).await)
+            current.source(&self.untracked(RuntimeDownloadSources::from(state), weights).await)
         };
         match source {
             ToolDownloadSource::Tracked => if let Some(attempt) = current.attempt.as_ref().filter(|attempt| !attempt.finished()) {
@@ -3328,6 +3348,7 @@ impl<T: Serialize> ToolInstaller<T> {
                 cancel_acpp_download(state, &self.download_scope).await;
             },
             ToolDownloadSource::Weights => { weights.cancel_for(self.scope).await; }
+            ToolDownloadSource::ModelAsset => { weights.cancel_for(SEPARATION_MODEL_ASSET_SCOPE).await; }
             ToolDownloadSource::Runtime => { cancel_acpp_download(state, self.scope).await; }
             ToolDownloadSource::RuntimeAsset => { state.acpp.downloader().cancel_for(SEPARATION_RUNTIME_ASSET_SCOPE).await; }
         }
@@ -3497,54 +3518,67 @@ async fn install_acpp_for_attempt(
 }
 
 async fn acpp_download(state: &AppState, scope: &str) -> Option<downloads::DownloadProgress> {
-    acpp_download_progress(state, scope, true).await.map(|progress| progress.transfer)
+    RuntimeDownloadSources::from(state).progress(scope).await.map(|progress| progress.transfer)
 }
 
-async fn acpp_download_progress(state: &AppState, scope: &str, include_error: bool) -> Option<ToolDownloadProgress> {
-    if let Some(owner) = state.acpp.installs.waiting_on(scope) {
-        let mut shared = None;
-        if let Some(requests) = state.acpp_install_builds.matching(scope, &owner) {
-            let progress = separation_download_progress(
-                state.acpp.downloader().active_for(&owner).await,
-                state.engine_runtime.downloader().active_for(&owner).await,
-            );
-            if state.acpp.installs.waiting_on(scope).as_deref() == Some(owner.as_str())
-                && state.acpp_install_builds.matching(scope, &owner) == Some(requests)
-            {
-                shared = progress.filter(|progress| !progress.done && progress.total_bytes > 0);
+#[derive(Clone, Copy)]
+struct RuntimeDownloadSources<'a> {
+    acpp: &'a acpp::Acpp,
+    cuda: &'a downloads::Downloader,
+    builds: &'a RuntimeInstallBuilds,
+}
+
+impl<'a> From<&'a AppState> for RuntimeDownloadSources<'a> {
+    fn from(state: &'a AppState) -> Self {
+        Self { acpp: &state.acpp, cuda: state.engine_runtime.downloader(), builds: &state.acpp_install_builds }
+    }
+}
+
+impl RuntimeDownloadSources<'_> {
+    async fn own_progress(&self, scope: &str) -> Option<downloads::DownloadProgress> {
+        separation_download_progress(self.acpp.downloader().active_for(scope).await, self.cuda.active_for(scope).await)
+    }
+
+    async fn progress(&self, scope: &str) -> Option<ToolDownloadProgress> {
+        if let Some(owner) = self.acpp.installs.waiting_on(scope) {
+            let mut shared = None;
+            if let Some(requests) = self.builds.matching(scope, &owner) {
+                let progress = self.own_progress(&owner).await;
+                if self.acpp.installs.waiting_on(scope).as_deref() == Some(owner.as_str())
+                    && self.builds.matching(scope, &owner) == Some(requests)
+                {
+                    shared = progress.filter(|progress| !progress.done && progress.total_bytes > 0);
+                }
             }
+            let (downloaded_bytes, total_bytes) = shared.as_ref()
+                .map_or((0, 0), |progress| (progress.downloaded_bytes, progress.total_bytes));
+            let transfer = downloads::DownloadProgress {
+                asset_id: "audio.cpp".into(),
+                scope: Some(scope.into()),
+                downloaded_bytes,
+                total_bytes,
+                done: false,
+                error: None,
+                manual_archive: None,
+            };
+            return Some(ToolDownloadProgress { transfer, waiting_for_runtime: shared.is_none() });
         }
-        let (downloaded_bytes, total_bytes) = shared.as_ref()
-            .map_or((0, 0), |progress| (progress.downloaded_bytes, progress.total_bytes));
-        let transfer = downloads::DownloadProgress {
-            asset_id: "audio.cpp".into(),
-            scope: Some(scope.into()),
-            downloaded_bytes,
-            total_bytes,
-            done: false,
-            error: None,
-            manual_archive: None,
-        };
-        return Some(ToolDownloadProgress { transfer, waiting_for_runtime: shared.is_none() });
+        let progress = self.own_progress(scope).await;
+        if !progress.as_ref().is_some_and(|item| !item.done)
+            && let Some(error) = self.acpp.installs.error_for(scope)
+        {
+            return Some(downloads::DownloadProgress {
+                asset_id: "audio.cpp".into(),
+                scope: Some(scope.into()),
+                downloaded_bytes: progress.as_ref().map_or(0, |item| item.downloaded_bytes),
+                total_bytes: progress.as_ref().map_or(0, |item| item.total_bytes),
+                done: true,
+                error: Some(error),
+                manual_archive: progress.and_then(|item| item.manual_archive),
+            }.into());
+        }
+        progress.map(Into::into)
     }
-    let progress = separation_download_progress(
-        state.acpp.downloader().active_for(scope).await,
-        state.engine_runtime.downloader().active_for(scope).await,
-    );
-    if include_error && !progress.as_ref().is_some_and(|item| !item.done)
-        && let Some(error) = state.acpp.installs.error_for(scope)
-    {
-        return Some(downloads::DownloadProgress {
-            asset_id: "audio.cpp".into(),
-            scope: Some(scope.into()),
-            downloaded_bytes: progress.as_ref().map_or(0, |item| item.downloaded_bytes),
-            total_bytes: progress.as_ref().map_or(0, |item| item.total_bytes),
-            done: true,
-            error: Some(error),
-            manual_archive: progress.and_then(|item| item.manual_archive),
-        }.into());
-    }
-    progress.map(Into::into)
 }
 
 async fn cancel_acpp_download(state: &AppState, scope: &str) -> bool {
@@ -3708,7 +3742,7 @@ async fn install_separation_asset(
     // successful reply, and no amount of error handling in the interface could
     // have shown it.
     if request.asset_id == separation::model().id {
-        state.separator.install.install_asset(ToolDownloadSource::Weights, state.separator.downloader(), separation::model())
+        state.separator.install.install_asset(Some(separation::Engine::Htdemucs), state.separator.downloader(), separation::model())
             .await
             .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     } else if let Some(asset) = [acpp_server::asset::Build::Cuda13, acpp_server::asset::Build::Cuda12, acpp_server::asset::Build::Vulkan, acpp_server::asset::Build::Cpu, acpp_server::asset::Build::Metal]
@@ -3716,7 +3750,7 @@ async fn install_separation_asset(
         .flat_map(acpp::assets)
         .find(|asset| asset.id == request.asset_id)
     {
-        state.separator.install.install_asset(ToolDownloadSource::RuntimeAsset, state.acpp.downloader(), asset)
+        state.separator.install.install_asset(None, state.acpp.downloader(), asset)
             .await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     } else {
         return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown asset {}", request.asset_id)));
@@ -3803,7 +3837,7 @@ async fn separation_status(State(state): State<AppState>) -> Json<Value> {
         },
         "engine": engine,
         "stems": engine_stems(engine),
-        "download": state.separator.install.progress(&state, state.separator.downloader()).await,
+        "download": state.separator.install.progress(RuntimeDownloadSources::from(&state), state.separator.downloader()).await,
         "settings": config,
         "run": with_elapsed(serde_json::to_value(state.separation_run.read().await.clone()).unwrap_or(Value::Null)),
     }))
@@ -4671,7 +4705,7 @@ async fn midi_runtime(State(state): State<AppState>) -> Json<Value> {
             "files": server.len(),
         },
         "error": build.err().map(|error| error.to_string()),
-        "active_download": state.midi.install.progress(&state, state.midi.downloader()).await,
+        "active_download": state.midi.install.progress(RuntimeDownloadSources::from(&state), state.midi.downloader()).await,
         "chosen_model": preferred_midi_size(&state),
     }))
 }
@@ -12409,7 +12443,7 @@ async fn midi_status(State(state): State<AppState>) -> Json<Value> {
         "tool_installed": build.as_ref().is_ok_and(|build| state.midi.server_installed(*build)),
         "sizes": sizes,
         "default_size": preferred_midi_size(&state),
-        "download": state.midi.install.progress(&state, state.midi.downloader()).await,
+        "download": state.midi.install.progress(RuntimeDownloadSources::from(&state), state.midi.downloader()).await,
         "run": run,
         "error": build.err().map(|error| error.to_string()),
         "license": "MuScriptor by Kyutai & Mirelo (arXiv:2607.08168): code MIT, weights CC BY-NC 4.0 - non-commercial use. Run by audio.cpp.",
@@ -18218,36 +18252,71 @@ mod tests {
 
         let root = tempfile::tempdir().unwrap();
         let separator = separation::Separator::new(root.path());
+        let acpp = acpp::Acpp::new(root.path());
+        let cuda = downloads::Downloader::new(root.path().join("cuda"));
+        let builds = RuntimeInstallBuilds::default();
+        let runtime = RuntimeDownloadSources { acpp: &acpp, cuda: &cuda, builds: &builds };
         let installer = &separator.install;
         let weights = separator.downloader();
         let assets = [separation::model()];
-        let mut slot = installer.state.lock().await;
-        let stop = installer.start(&mut slot, Htdemucs, weights, &assets, None).await;
+        let config = separation::SeparationConfig { engine: Htdemucs, ..Default::default() };
+        let (target, _) = separation_install_choice("selected", &config).unwrap();
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        let stop = installer.start(&mut slot, target, weights, &assets, None).await;
         drop(slot);
-        {
-            let mut slot = installer.state.lock().await;
-            let attempt = slot.attempt.as_mut().unwrap();
-            let ToolInstallPhase::Weights(queued) = &attempt.phase else { panic!("weights not queued") };
-            let report = attempt.report(queued.clone(), installer.scope, installer.target_key);
-            assert_eq!(report["engine"], "htdemucs");
-            assert_eq!(report["asset_id"], "htdemucs-6s");
-            attempt.phase = ToolInstallPhase::Runtime;
-            let runtime = separation_test_download("audio.cpp", true, None);
-            let report = attempt.report(runtime.clone(), installer.scope, installer.target_key);
-            assert_eq!(report["engine"], "htdemucs");
-            assert_eq!(report["asset_id"], "audio.cpp");
-            assert_eq!(report["done"], false);
-            stop.store(true, Ordering::Relaxed);
-            attempt.complete(runtime, &Ok(()));
-            let ToolInstallPhase::Finished(done) = &attempt.phase else { panic!("cancel did not finish") };
-            let report = attempt.report(done.clone(), installer.scope, installer.target_key);
-            assert_eq!(report["engine"], "htdemucs");
-            assert_eq!(report["done"], true);
-            assert_eq!(report["error"], "cancelled");
-        }
+        let mut waiting = std::pin::pin!(installer.lock_for_install(|| Some(())));
+        assert!(futures_util::poll!(&mut waiting).is_pending());
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["engine"], "htdemucs");
+        assert_eq!(report["asset_id"], "htdemucs-6s");
+        assert_eq!(report["scope"], "separation");
+        assert_eq!(report["done"], false);
+
+        let server = acpp::assets(acpp_server::asset::Build::Cpu)[0];
+        let _transfer = acpp.downloader().hold_test_download(&installer.download_scope, server).await;
+        installer.state.lock().await.attempt.as_mut().unwrap().phase = ToolInstallPhase::Runtime;
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["engine"], "htdemucs");
+        assert_eq!(report["asset_id"], server.id);
+        assert_eq!(report["total_bytes"], server.bytes);
+        assert_eq!(report["done"], false);
+        stop.store(true, Ordering::Relaxed);
+        let transfer = runtime.own_progress(&installer.download_scope).await.unwrap();
+        installer.state.lock().await.attempt.as_mut().unwrap().complete(transfer, &Ok(()));
+        assert_eq!(waiting.await.err().unwrap().to_string(), "cancelled");
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["engine"], "htdemucs");
+        assert_eq!(report["done"], true);
+        assert_eq!(report["error"], "cancelled");
         let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
         installer.start(&mut slot, Roformer, weights, &[separation::roformer_model()], None).await;
-        assert_eq!(slot.attempt.as_ref().unwrap().target, Roformer);
+        drop(slot);
+        assert_eq!(installer.progress(runtime, weights).await.unwrap()["engine"], "roformer");
+    }
+
+    #[tokio::test]
+    async fn separation_named_weight_asset_does_not_borrow_the_update_scope() {
+        let root = tempfile::tempdir().unwrap();
+        let separator = separation::Separator::new(root.path());
+        let acpp = acpp::Acpp::new(root.path());
+        let cuda = downloads::Downloader::new(root.path().join("cuda"));
+        let builds = RuntimeInstallBuilds::default();
+        let runtime = RuntimeDownloadSources { acpp: &acpp, cuda: &cuda, builds: &builds };
+        let installer = &separator.install;
+        let weights = separator.downloader();
+        let asset = separation::model();
+        installer.start_untracked(ToolDownloadSource::Weights, weights).await;
+        let _update = weights.hold_test_download("separation", asset).await;
+        assert!(installer.progress(runtime, weights).await.unwrap().get("engine").is_none());
+        installer.install_asset(Some(separation::Engine::Htdemucs), weights, asset).await.unwrap();
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["engine"], "htdemucs");
+        assert_eq!(report["asset_id"], asset.id);
+        assert_eq!(report["scope"], "separation");
+        assert!(weights.cancel_for(SEPARATION_MODEL_ASSET_SCOPE).await);
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert!(report.get("engine").is_none());
+        assert_eq!(report["done"], false);
     }
 
     #[tokio::test]
@@ -18278,6 +18347,68 @@ mod tests {
         assert_eq!(report["model_id"], "large");
         assert_eq!(report["done"], false);
         assert!(report["error"].is_null());
+    }
+
+    #[tokio::test]
+    async fn midi_download_reports_requested_size_but_not_another_tools_runtime_bytes() {
+        use acpp_server::asset::Build::Cpu;
+
+        let root = tempfile::tempdir().unwrap();
+        let acpp = Arc::new(acpp::Acpp::new(root.path()));
+        let midi = midi::Transcriber::new(root.path(), acpp.clone());
+        let separator = separation::Separator::new(root.path());
+        let cuda = downloads::Downloader::new(root.path().join("cuda"));
+        let builds = RuntimeInstallBuilds::default();
+        let runtime = RuntimeDownloadSources { acpp: &acpp, cuda: &cuda, builds: &builds };
+        let installer = &midi.install;
+        let weights = midi.downloader();
+        let chosen = midi_size(Some("small")).unwrap();
+        let model = &midi::weight_assets(chosen)[0];
+        let (mut slot, ()) = installer.lock_for_install(|| Some(())).await.unwrap().unwrap();
+        installer.start(&mut slot, chosen.id, weights, &[model], None).await;
+        drop(slot);
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["model_id"], "small");
+        assert_eq!(report["asset_id"], model.id);
+        assert_eq!(report["scope"], "midi");
+
+        let runtime_asset = acpp::assets(Cpu)[0];
+        let owner_scope = "karaoke";
+        let _owner = builds.register(owner_scope, acpp.downloader().reserve_attempt(), Cpu);
+        let finish_owner = Notify::new();
+        let finished = finish_owner.notified();
+        let mut owner = std::pin::pin!(acpp.installs.run(Cpu, owner_scope, |request| async move {
+            finished.await;
+            request.check_cancelled()
+        }, || async {}));
+        assert!(futures_util::poll!(&mut owner).is_pending());
+        let _owner_transfer = acpp.downloader().hold_test_download(owner_scope, runtime_asset).await;
+        assert!(separator.install.progress(runtime, separator.downloader()).await.is_none());
+        assert!(installer.progress(runtime, weights).await.unwrap().get("waiting_for_runtime").is_none());
+
+        installer.state.lock().await.attempt.as_mut().unwrap().phase = ToolInstallPhase::Runtime;
+        let _midi = builds.register(&installer.download_scope, acpp.downloader().reserve_attempt(), Cpu);
+        let mut waiter = std::pin::pin!(acpp.installs.run(Cpu, &installer.download_scope, |_| std::future::pending(), || async {}));
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        assert_eq!(runtime.progress(&installer.download_scope).await.unwrap().transfer.total_bytes, runtime_asset.bytes);
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["model_id"], "small");
+        assert_eq!(report["asset_id"], "audio.cpp");
+        assert_eq!(report["waiting_for_runtime"], true);
+        assert_eq!(report["total_bytes"], 0);
+        assert_eq!(report["done"], false);
+        assert!(separator.install.progress(runtime, separator.downloader()).await.is_none());
+
+        assert!(acpp.installs.cancel(owner_scope));
+        finish_owner.notify_one();
+        assert_eq!(owner.await.unwrap_err().to_string(), "cancelled");
+        assert!(futures_util::poll!(&mut waiter).is_pending());
+        let _midi_transfer = cuda.hold_test_download(&installer.download_scope, runtime_asset).await;
+        let report = installer.progress(runtime, weights).await.unwrap();
+        assert_eq!(report["model_id"], "small");
+        assert_eq!(report["asset_id"], runtime_asset.id);
+        assert_eq!(report["total_bytes"], runtime_asset.bytes);
+        assert!(report.get("waiting_for_runtime").is_none());
     }
 
     #[tokio::test]
@@ -18358,6 +18489,7 @@ mod tests {
         installer.start_untracked(ToolDownloadSource::Weights, &weights).await;
         let mut untracked = [
             (ToolDownloadSource::Weights, None), (ToolDownloadSource::RuntimeAsset, None), (ToolDownloadSource::Runtime, None),
+            (ToolDownloadSource::ModelAsset, None),
         ];
         {
             let mut slot = installer.state.lock().await;
@@ -18379,12 +18511,13 @@ mod tests {
 
     #[test]
     fn separation_live_weights_take_over_when_the_newer_runtime_asset_finishes() {
-        use ToolDownloadSource::{Runtime, RuntimeAsset, Weights};
-        let slot = ToolInstallState::<separation::Engine> { attempt: None, latest: RuntimeAsset };
+        use ToolDownloadSource::{ModelAsset, Runtime, RuntimeAsset, Weights};
+        let slot = ToolInstallState::<separation::Engine> { attempt: None, model_asset_target: None, latest: RuntimeAsset };
         let mut untracked = [
             (RuntimeAsset, Some(separation_test_download("runtime-asset", false, None).into())),
             (Runtime, None),
             (Weights, Some(separation_test_download("htdemucs-6s", false, None).into())),
+            (ModelAsset, None),
         ];
         assert!(slot.source(&untracked) == RuntimeAsset);
         untracked[0].1.as_mut().unwrap().transfer.done = true;
