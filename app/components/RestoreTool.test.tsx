@@ -20,6 +20,7 @@ afterEach(() => {
   host?.remove();
   calls.length = 0;
   vi.unstubAllGlobals();
+  vi.useRealTimers();
 });
 
 const model = { id: 'apollo', label: 'Apollo', bytes: 66_398_592, note: 'Apollo (JusperLee) weights under CC BY-SA 4.0', installed: true };
@@ -35,19 +36,24 @@ function serve(status: unknown, answers: Record<string, { status: number; body: 
   }));
 }
 
-async function open(props: Partial<React.ComponentProps<typeof RestoreTool>> = {}) {
+type CardProps = Partial<React.ComponentProps<typeof RestoreTool>>;
+
+async function open(props: CardProps = {}) {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  function Card() {
+  function Card(props: CardProps) {
     const [original, setOriginal] = React.useState<string | null>(null);
-    return <RestoreTool songTitle="Song" restoredId={null} chosenIsRestored={false} onDone={() => undefined} {...props}
+    return <RestoreTool songTitle="Song" trackUnavailableReason={null} restoredId={null}
+      chosenIsRestored={false} onDone={() => undefined} {...props}
       songId={original ?? props.songId ?? 's1'} chosenStem={original ? null : props.chosenStem ?? null}
       stemSourceId={original ? null : props.stemSourceId ?? null}
       onChooseSong={id => { props.onChooseSong?.(id); setOriginal(id); }} />;
   }
-  await act(async () => root.render(<Card />));
+  const render = async (next: CardProps) => act(async () => root.render(<Card {...next} />));
+  await render(props);
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  return render;
 }
 
 const button = (label: string) => [...document.querySelectorAll('button')].find(entry => entry.textContent?.includes(label));
@@ -91,7 +97,7 @@ describe('RestoreTool', () => {
     const warning = stemNotice();
     expect(warning?.querySelector('p')?.textContent).toBe(copy.stemTitle('Instrumental'));
     expect(warning?.textContent).toContain(`${copy.stemText} ${copy.stemAdvice}`);
-    expect(warning?.parentElement?.nextElementSibling?.contains(restore)).toBe(true);
+    expect(warning?.nextElementSibling?.contains(restore)).toBe(true);
 
     await click(button(copy.chooseSource));
     expect(onChooseSong).toHaveBeenCalledWith('src');
@@ -137,12 +143,32 @@ describe('RestoreTool', () => {
     expect(stemNotice()).toBeUndefined();
   });
 
+  it('waits for track metadata, then warns in the live region that was already mounted', async () => {
+    serve(ready);
+    const render = await open({ songId: 'ordinary' });
+    const region = host.querySelector('[role="status"]');
+    expect(region?.textContent).toBe('');
+
+    await render({ songId: 'stem', trackUnavailableReason: 'loadingSong' });
+    const restore = button('restoreStart')!;
+    expect(restore.disabled).toBe(true);
+    expect(host.textContent).toContain('loadingSong');
+    expect(region?.textContent).toBe('');
+    await click(restore);
+    expect(calls.some(call => call.path === '/v1/restore/start')).toBe(false);
+
+    await render({ songId: 'stem', chosenStem: 'Instrumental' });
+    expect(stemNotice()).toBe(region);
+    expect(region?.textContent).toContain(copy.stemTitle('Instrumental'));
+    expect(restore.disabled).toBe(false);
+  });
+
   it('warns above Download Apollo and focuses it when choosing the original', async () => {
     serve(missing);
     await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
     const download = button('Download Apollo');
     expect(download).toBeDefined();
-    expect(stemNotice()?.parentElement?.nextElementSibling).toBe(download);
+    expect(stemNotice()?.nextElementSibling).toBe(download);
     await click(button(copy.chooseSource));
     expect(document.activeElement).toBe(download);
   });
@@ -152,11 +178,27 @@ describe('RestoreTool', () => {
     await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
     const cancel = button('cancelDownload');
     expect(cancel).toBeDefined();
-    expect(stemNotice()?.parentElement?.nextElementSibling).toBe(cancel?.parentElement);
+    expect(stemNotice()?.nextElementSibling).toBe(cancel?.parentElement);
     const progress = cancel?.previousElementSibling;
     expect(progress?.getAttribute('tabindex')).toBe('-1');
     await click(button(copy.chooseSource));
     expect(document.activeElement).toBe(progress);
+  });
+
+  it.each([true, false])('hands off download progress focus only if it still has focus: %s', async keepProgressFocus => {
+    vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+    serve({ ...missing, download: { downloaded_bytes: 1024, total_bytes: missing.missing_bytes, done: false, error: null } });
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
+    await click(button(copy.chooseSource));
+    expect(document.activeElement).toBe(button('cancelDownload')?.previousElementSibling);
+
+    const modelCard = host.querySelector<HTMLButtonElement>('button[role="radio"]')!;
+    if (!keepProgressFocus) modelCard.focus();
+    serve(ready);
+    await act(async () => { await vi.advanceTimersByTimeAsync(1000); });
+    const restore = button('restoreStart')!;
+    expect(restore.disabled).toBe(false);
+    expect(document.activeElement).toBe(keepProgressFocus ? restore : modelCard);
   });
 
   it('restores the chosen track, and asks first when that replaces an earlier restoration', async () => {
@@ -167,6 +209,24 @@ describe('RestoreTool', () => {
     expect(document.body.textContent).toContain('restoreReplaceMessage');
     await click([...document.querySelectorAll('button')].filter(entry => entry.textContent?.includes('restoreReplaceConfirm')).pop());
     expect(calls.find(call => call.path === '/v1/restore/start')?.body).toEqual({ song_id: 's1' });
+  });
+
+  it.each([true, false])('discards replacement confirmation after changing tracks via the source action: %s', async useSourceAction => {
+    serve(ready);
+    const stem = { songId: 'stem', chosenStem: 'Instrumental', stemSourceId: 'src', restoredId: 'old-stem-result' };
+    const render = await open(stem);
+    await click(button('restoreAgain'));
+    expect(button('restoreReplaceConfirm')).toBeDefined();
+
+    if (useSourceAction) await click(button(copy.chooseSource));
+    else await render({ songId: 'src', restoredId: 'old-original-result' });
+    expect(button('restoreReplaceConfirm')).toBeUndefined();
+    expect(calls.some(call => call.path === '/v1/restore/start')).toBe(false);
+
+    if (!useSourceAction) {
+      await render(stem);
+      expect(button('restoreReplaceConfirm')).toBeUndefined();
+    }
   });
 
   it('does not restore a restored track again', async () => {

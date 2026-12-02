@@ -1,4 +1,4 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, Play, Sparkles, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -45,6 +45,7 @@ export interface RestoreStatus {
 export const RestoreTool: React.FC<{
   songId: string;
   songTitle: string;
+  trackUnavailableReason: string | null;
   /** The track an earlier restoration of the chosen one made, which restoring again replaces. */
   restoredId: string | null;
   /** The chosen track is itself a restoration. */
@@ -54,7 +55,7 @@ export const RestoreTool: React.FC<{
   onChooseSong: (id: string) => void;
   /** A run ended: the library has a new track. */
   onDone: () => void;
-}> = ({ songId, songTitle, restoredId, chosenIsRestored, chosenStem, stemSourceId, onChooseSong, onDone }) => {
+}> = ({ songId, songTitle, trackUnavailableReason, restoredId, chosenIsRestored, chosenStem, stemSourceId, onChooseSong, onDone }) => {
   const { t, language } = useI18n();
   const page = toolsPageStrings[language];
   const copy = restoreToolStrings[language];
@@ -62,10 +63,21 @@ export const RestoreTool: React.FC<{
   const [status, setStatus] = useState<RestoreStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [confirmReplace, setConfirmReplace] = useState(false);
+  const [replaceSongId, setReplaceSongId] = useState<string | null>(null);
+  if (replaceSongId !== null && replaceSongId !== songId) setReplaceSongId(null);
+
   const mainButton = useRef<HTMLButtonElement>(null);
   const downloadProgress = useRef<HTMLDivElement>(null);
+  const focusAfterDownload = useRef(false);
   const actionArea = useRef<HTMLDivElement>(null);
+  const registerDownloadProgress = useCallback((node: HTMLDivElement | null) => {
+    downloadProgress.current = node;
+    if (!node) return;
+    return () => {
+      focusAfterDownload.current = document.activeElement === node;
+      downloadProgress.current = null;
+    };
+  }, []);
   const finished = useRef(onDone);
   finished.current = onDone;
 
@@ -109,9 +121,19 @@ export const RestoreTool: React.FC<{
   const run = status?.run ?? null;
   const running = Boolean(run && !run.done);
   const download = status?.download && !status.download.done ? status.download : null;
+  const showingDownload = Boolean(!status?.ready && download);
+  useLayoutEffect(() => {
+    if (showingDownload || !focusAfterDownload.current) return;
+    focusAfterDownload.current = false;
+    const button = mainButton.current;
+    (button && !button.disabled ? button : actionArea.current)?.focus();
+  }, [showingDownload]);
+
+  const showStemWarning = chosenStem !== null && !running;
   const replaces = Boolean(restoredId);
-  const reason = !songId ? page.chooseTrack : chosenIsRestored ? t('restoreOfRestored') : null;
+  const reason = !songId ? page.chooseTrack : chosenIsRestored ? t('restoreOfRestored') : trackUnavailableReason;
   const canStart = Boolean(status?.ready) && !running && !busy && !reason;
+  const canConfirmReplace = replaceSongId === songId && canStart && replaces;
   const failure = run?.error || error || status?.error || status?.download?.error;
 
   return (
@@ -121,9 +143,9 @@ export const RestoreTool: React.FC<{
           : <ToolState tone="missing">{page.needsDownload(size(status.missing_bytes))}</ToolState>)}
       description={copy.description}
       action={<div ref={actionArea} tabIndex={-1}>
-        {chosenStem !== null && !running && (
-          <div className="mb-3">
-            <Notice tone="warn" variant="box" role="status"
+        <div role="status" className={showStemWarning ? 'mb-3' : undefined}>
+          {showStemWarning && (
+            <Notice tone="warn" variant="box" role={null}
               title={chosenStem === '' ? copy.stemTitleNoName : copy.stemTitle(chosenStem)}
               text={stemSourceId === null ? copy.stemText : `${copy.stemText} ${copy.stemAdvice}`}
               action={stemSourceId === null ? undefined : {
@@ -135,11 +157,11 @@ export const RestoreTool: React.FC<{
                   target?.focus();
                 },
               }} />
-          </div>
-        )}
+          )}
+        </div>
         {status && !status.ready ? (download ? (
           <div className="flex items-end gap-2">
-            <div ref={downloadProgress} tabIndex={-1} className="min-w-0 flex-1">
+            <div ref={registerDownloadProgress} tabIndex={-1} className="min-w-0 flex-1">
               <WorkProgress label={page.downloading('Apollo', size(download.downloaded_bytes), size(download.total_bytes))}
                 percent={Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)} />
             </div>
@@ -152,7 +174,7 @@ export const RestoreTool: React.FC<{
         )) : (
           <>
             <div className="flex flex-wrap items-center gap-2">
-              <PrimaryButton ref={mainButton} onClick={() => (replaces ? setConfirmReplace(true) : void start())} disabled={!canStart}>
+              <PrimaryButton ref={mainButton} onClick={() => (replaces ? setReplaceSongId(songId) : void start())} disabled={!canStart}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
                 {replaces ? t('restoreAgain') : t('restoreStart')}
               </PrimaryButton>
@@ -161,12 +183,15 @@ export const RestoreTool: React.FC<{
             {reason && !running && <ActionReason>{reason}</ActionReason>}
             {running && run && <WorkProgress label={t('restoreRunning').replace('{title}', run.title)} percent={null} elapsedMs={Math.max(0, Date.now() - run.started_ms)} />}
             <ConfirmDialog
-              isOpen={confirmReplace}
+              isOpen={canConfirmReplace}
               title={t('restoreReplaceTitle')}
               message={t('restoreReplaceMessage')}
               confirmLabel={t('restoreReplaceConfirm')}
-              onConfirm={() => { setConfirmReplace(false); void start(); }}
-              onCancel={() => setConfirmReplace(false)}
+              onConfirm={() => {
+                setReplaceSongId(null);
+                if (canConfirmReplace) void start();
+              }}
+              onCancel={() => setReplaceSongId(null)}
             />
           </>
         )}

@@ -490,7 +490,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       case 'midi': return <MidiTool songId={songId} songTitle={chosen?.title ?? ''} recorded={chosen?.metadata?.recorded === true} />;
       case 'restore': {
         const { stem, sourceId } = stemForRestore(songs, songId, key => t(key as never));
+        const trackUnavailableReason = songId && !chosen ? t(songsLoaded ? 'songNotFound' : 'loadingSong') : null;
         return <RestoreTool songId={songId} songTitle={chosen?.title ?? ''} restoredId={restoredOf(songs, songId)}
+          trackUnavailableReason={trackUnavailableReason}
           chosenIsRestored={derivedBy(chosen, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
           onDone={() => void loadSongs()} />;
       }
