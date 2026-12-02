@@ -40,6 +40,9 @@ const SKILL: &str = concat!(
     "\n## Check a score before Create\n\n",
     "- `score_check` takes `abc` and says whether YuE2 will refuse it and whether the problem can be fixed.\n",
     "- `score_fix` takes the same `abc` and the problem's `code` when it is fixable, and returns corrected ABC without changing the create form.\n",
+    "\n## The score card of the create form\n\n",
+    "- `score_open_abc` puts an ABC score into the form; `score_compose_another` adds `count` variants beside it; `score_undo` brings the replaced score back; `score_composition_release` lets go of a song's kept composition so the score can change.\n",
+    "- `create_form_get` shows the state under `score`: `can_undo`, `composition_kept`, `busy`, `variants`.\n",
 );
 const SKILL_URI: &str = "studio://skill";
 const GUIDE_URI: &str = "studio://guide/";
@@ -1604,6 +1607,30 @@ fn tools() -> &'static [Tool] {
                 description: "Press Create on the create page: the song is made from the form as it stands. studio_wait until idle waits for it; create_form_get shows why the form refused, if it did.",
                 schema: || object(json!({ "variations": { "type": "boolean", "description": "Use the local YuE2 score and the same seeds for the alternate performance presets." } }), &[]),
                 call: |args| window("create_submit", args, 15),
+            },
+            Tool {
+                name: "score_open_abc",
+                description: "Put an ABC score into the create form as the score card's \"From an .abc file\" does: the score needs a K: key line; the replaced score can be brought back with score_undo. Refused while the score is a kept composition (score_composition_release first), is being written, or the mode is Without a score. The create page must be open.",
+                schema: || object(json!({ "abc": { "type": "string", "description": "the score in ABC notation, with a K: line" } }), &["abc"]),
+                call: |args| window("score_open_abc", args, 15),
+            },
+            Tool {
+                name: "score_compose_another",
+                description: "Write more scores in the create form, as the score card's \"Compose another\" with its variant count does: count (1 up to the engine's batch, at most 9) variants are added as chips beside the score already there, which stays as the first; nothing is replaced. It starts the work and answers at once; create_form_get shows score.busy and score.variants. Needs the style or the lyrics filled in.",
+                schema: || object(json!({ "count": { "type": "integer", "minimum": 1, "maximum": 9, "description": "how many variants; the form's own count when left out" } }), &[]),
+                call: |args| window("score_compose_another", args, 15),
+            },
+            Tool {
+                name: "score_undo",
+                description: "Bring the previous score back after the create form replaced it (a source from the menu, Continue, Repair, Clear, a kept composition released): the card's \"Return\" button. One step, until the next replacement; create_form_get shows score.can_undo.",
+                schema: nothing,
+                call: |args| window("score_undo", args, 15),
+            },
+            Tool {
+                name: "score_composition_release",
+                description: "Let go of the composition a song's score was taken from (\"Change the melody\" on the score card): the score stays and can be edited and composed on again; score_undo puts the composition back. Refused when the score is not a kept composition (create_form_get shows score.composition_kept).",
+                schema: nothing,
+                call: |args| window("score_composition_release", args, 15),
             },
             // ---------------------------------------------------------------- the player
             Tool {
@@ -4657,6 +4684,11 @@ mod tests {
         const UNJOURNALED: &[&str] = &[
             "create_form_set",
             "create_form_submit",
+            // the form's score card, worked through the window like create_form_set
+            "score_open_abc",
+            "score_compose_another",
+            "score_undo",
+            "score_composition_release",
             "dataset_reveal",
             "models_own_reveal",
             "studio_open_data_folder",
@@ -4938,6 +4970,30 @@ mod tests {
         assert!(stale.is_empty(), "these routes of NOT_TOOLS are reached by a tool: drop them from NOT_TOOLS: {stale:?}");
         let missing: Vec<String> = routes.iter().zip(&covered).filter(|(_, done)| !**done).map(|((method, path), _)| format!("{method} {path}")).collect();
         assert!(missing.is_empty(), "these routes have no tool: give each one, or put it into NOT_TOOLS with why: {missing:?}");
+    }
+
+    #[test]
+    fn the_score_cards_form_tools_reach_the_window_with_their_arguments_and_the_window_answers_each() {
+        let window = include_str!("../../../app/components/CreatePanel.tsx");
+        for (name, arguments) in [
+            ("score_open_abc", json!({ "abc": "X:1\nK:C\nCDEF|" })),
+            ("score_compose_another", json!({ "count": 3 })),
+            ("score_undo", json!({})),
+            ("score_composition_release", json!({})),
+        ] {
+            let tool = tools().iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("{name} is a tool"));
+            let call = (tool.call)(&arguments).unwrap();
+            let Payload::Window { command, args, .. } = call.payload else { panic!("{name} works the window") };
+            assert_eq!(command, name);
+            assert_eq!(args, arguments);
+            assert!(window.contains(&format!("useBridgeCommand('{command}'")), "the create page answers {command}");
+            assert_eq!(annotations(name)["readOnlyHint"], false, "{name} changes the form");
+        }
+        let abc = tools().iter().find(|tool| tool.name == "score_open_abc").unwrap();
+        assert_eq!((abc.schema)()["required"], json!(["abc"]));
+        let count = tools().iter().find(|tool| tool.name == "score_compose_another").unwrap();
+        assert_eq!((count.schema)()["properties"]["count"]["maximum"], 9);
+        assert!(SKILL.contains("score_undo") && SKILL.contains("score_composition_release"));
     }
 
     #[test]

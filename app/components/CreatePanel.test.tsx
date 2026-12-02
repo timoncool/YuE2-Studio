@@ -33,7 +33,7 @@ let useRealScoreSoundSource = false;
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
   useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
-    || key === 'scoreVariant' || key === 'scoreStrayColonsFixed' ? yue2.en[key] : key,
+    || key === 'scoreVariant' || key === 'scoreStrayColonsFixed' || key === 'scoreHeaderFixedLines' ? yue2.en[key] : key,
     songCount: (count: number) => `${count} songs` }),
 }));
 vi.mock('../services/studioQueries', async original => ({
@@ -1093,8 +1093,8 @@ describe('Create score card', () => {
       const missingKey = 'X:1\nCDEF|';
       vi.mocked(fetch).mockImplementation(async (url, options) => {
         if (url === checkPath) return Response.json({ problem: options?.body === JSON.stringify({ abc: missingKey })
-          ? { code: 'header_missing', fields: ['K'], fixable: true } : null });
-        if (url === fixPath) return Response.json({ abc: opening, added: ['K'] });
+          ? { code: 'header_missing', fields: ['K:'], fixable: true } : null });
+        if (url === fixPath) return Response.json({ abc: opening, added: ['K:C'] });
         return Response.json({});
       });
       draft({ abc: missingKey });
@@ -1117,6 +1117,26 @@ describe('Create score card', () => {
       expect(host.textContent).not.toContain('scoreHeaderFixed');
       await advance(500);
       expect(createButton().disabled).toBe(true);
+    });
+
+    it('names a missing meter or note length for what it is and lists what the repair added', async () => {
+      const missingMeter = 'X:1\nL:1/8\nK:C\nV:1\nCDEF|';
+      vi.mocked(fetch).mockImplementation(async (url, options) => {
+        if (url === checkPath) return Response.json({ problem: options?.body === JSON.stringify({ abc: missingMeter })
+          ? { code: 'header_missing', fields: ['M:'], fixable: true } : null });
+        if (url === fixPath) return Response.json({ abc: opening, added: ['M:4/4'] });
+        return Response.json({});
+      });
+      draft({ abc: missingMeter });
+      act(() => root.render(panel({})));
+
+      await advance(500);
+      expect(scoreIssue()?.textContent).toContain('scoreHeaderIncomplete');
+      expect(scoreIssue()?.textContent).not.toContain('scoreHeaderMissing');
+      expect(buttonNamed('scoreAddCMajor')).toBeUndefined();
+      await act(async () => { buttonNamed('scoreAddHeader')!.click(); });
+      expect(host.textContent).toContain('Added to the header: M:4/4');
+      expect(host.textContent).not.toContain('scoreHeaderFixed');
     });
 
     it('reports how many symbols the server removed', async () => {
@@ -1142,7 +1162,7 @@ describe('Create score card', () => {
 
     it('leaves the score untouched when the server rejects a repair', async () => {
       vi.mocked(fetch).mockImplementation(async url => {
-        if (url === checkPath) return Response.json({ problem: { code: 'header_missing', fixable: true } });
+        if (url === checkPath) return Response.json({ problem: { code: 'header_missing', fields: ['K:'], fixable: true } });
         if (url === fixPath) return Response.json({ code: 'score_not_fixable' }, { status: 422 });
         return Response.json({});
       });
@@ -1159,7 +1179,7 @@ describe('Create score card', () => {
 
     it('does not offer a server repair for an unfixable problem', async () => {
       vi.mocked(fetch).mockImplementation(async url => url === checkPath
-        ? Response.json({ problem: { code: 'header_missing', fixable: false } })
+        ? Response.json({ problem: { code: 'header_missing', fields: ['K:'], fixable: false } })
         : Response.json({}));
       draft();
       act(() => root.render(panel({})));
@@ -1170,9 +1190,11 @@ describe('Create score card', () => {
       expect(createButton().disabled).toBe(true);
     });
 
-    it('does not block Create or show a score notice on a network failure', async () => {
+    it('says the check failed, with the reason, instead of passing the score silently; Create stays open', async () => {
+      let broken = true;
       vi.mocked(fetch).mockImplementation(async url => {
-        if (url === checkPath) throw new Error('Network unavailable');
+        if (url === checkPath && broken) throw new Error('Network unavailable');
+        if (url === checkPath) return Response.json({ problem: null });
         return Response.json({});
       });
       draft();
@@ -1181,8 +1203,16 @@ describe('Create score card', () => {
       await advance(500);
       expect(scoreRequests()).toHaveLength(1);
       expect(scoreIssue()).toBeNull();
+      expect(host.textContent).toContain('scoreCheckFailed');
+      click(buttonNamed('Details')!);
+      expect(host.textContent).toContain('Network unavailable');
       expect(createButton().disabled).toBe(false);
       expect(createUnavailable()).toBe(false);
+
+      broken = false;
+      type(abcField()!, completed);
+      await advance(500);
+      expect(host.textContent).not.toContain('scoreCheckFailed');
     });
 
     it.each([{ abc: ' \n ' }, { cot: 'off' }])('skips the check for a draft with %j', async fields => {
@@ -1614,7 +1644,10 @@ describe('Create score card', () => {
     expect(buttonNamed('scoreListen')?.disabled).toBe(false);
     expect(buttonNamed('scoreDownload')?.disabled).toBe(false);
     expect(buttonNamed('cotOff')?.disabled).toBe(false);
+    expect(buttonNamed('cotFull')?.disabled).toBe(true);
+    expect(buttonNamed('cotMelody')?.disabled).toBe(true);
     click(buttonNamed('scoreChangeMelody')!);
+    expect(buttonNamed('cotFull')?.disabled).toBe(false);
     expect(buttonNamed('composeContinue')?.disabled).toBe(false);
     expect(abcField()?.disabled).toBe(false);
     expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { abc: opening } });
@@ -1622,6 +1655,75 @@ describe('Create score card', () => {
     click(buttonNamed('scoreUndo')!);
     expect(buttonNamed('scoreEdit')?.disabled).toBe(true);
     expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { semantic_tokens: '20,33' } });
+  });
+
+  it('lets an agent open an .abc over the score, return it, and refuses a score that is not one', async () => {
+    draft();
+    act(() => root.render(panel({})));
+    await flush();
+    const command = (name: string, args: Record<string, unknown> = {}) => bridgeCommands.get(name)!(args);
+    const score = () => (command('create_get') as { score: Record<string, unknown> }).score;
+    expect(() => command('score_undo')).toThrow('no replaced score');
+    expect(() => command('score_open_abc', { abc: 'CDEF|' })).toThrow('K:');
+    expect(notation()).toBe(opening);
+    expect(score()).toMatchObject({ can_undo: false, composition_kept: false });
+
+    act(() => { command('score_open_abc', { abc: `${another}\n` }); });
+    expect(notation()).toBe(another);
+    expect(host.textContent).toContain('scoreReplaced');
+    expect(score()).toMatchObject({ can_undo: true });
+    act(() => { command('score_undo'); });
+    expect(notation()).toBe(opening);
+    expect(score()).toMatchObject({ can_undo: false });
+    expect(host.textContent).not.toContain('scoreReplaced');
+  });
+
+  it('lets an agent release a kept composition and put it back with score_undo', async () => {
+    const song = { title: 'Kept composition', ditModel: 'yue2-cpp', style: 'folk', lyrics: '', generationParams: {
+      abc: opening, semantic_tokens: '20,33',
+    } } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    const command = (name: string, args: Record<string, unknown> = {}) => bridgeCommands.get(name)!(args);
+    const score = () => (command('create_get') as { score: Record<string, unknown> }).score;
+    expect(score()).toMatchObject({ composition_kept: true });
+    expect(() => command('score_open_abc', { abc: another })).toThrow('score_composition_release');
+    expect(() => command('score_compose_another', { count: 1 })).toThrow('score_composition_release');
+    act(() => { command('score_composition_release'); });
+    expect(score()).toMatchObject({ composition_kept: false, can_undo: true });
+    expect(() => command('score_composition_release')).toThrow('not a kept composition');
+    act(() => { command('score_undo'); });
+    expect(score()).toMatchObject({ composition_kept: true, can_undo: false });
+  });
+
+  it('lets an agent compose another with its own count, beside the score already there', async () => {
+    draft();
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/local-models/music'
+      ? { catalog: { max_batch: 2 } } : {})));
+    composePlans.mockResolvedValueOnce([{ abc: completed }, { abc: another }]);
+    act(() => root.render(panel({})));
+    await flush();
+    const command = (name: string, args: Record<string, unknown> = {}) => bridgeCommands.get(name)!(args);
+    expect(() => command('score_compose_another', { count: 3 })).toThrow('from 1 to 2');
+    expect(() => command('score_compose_another', { count: 1.5 })).toThrow('from 1 to 2');
+    expect(composePlans).not.toHaveBeenCalled();
+    act(() => { command('score_compose_another', { count: 2 }); });
+    await flush();
+    expect(composePlans).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ count: 2 }), expect.any(AbortSignal));
+    expect((command('create_get') as { score: Record<string, unknown> }).score).toMatchObject({ variants: 3, selected_variant: 1, busy: false });
+    expect(host.textContent).not.toContain('scoreReplaced');
+  });
+
+  it('returns the earlier score after a recording is read over it for a cover', async () => {
+    draft();
+    transcribe.mockResolvedValueOnce(another);
+    act(() => root.render(panel({ request: { id: 1, kind: 'transcribe', song: { id: 'a', title: 'A', lyrics: '' } as Song, melodyOnly: true } })));
+    await flush();
+    expect(notation()).toBe(another);
+    expect(host.textContent).toContain('scoreReplaced');
+    click(buttonNamed('scoreUndo')!);
+    expect(notation()).toBe(opening);
+    expect(host.textContent).not.toContain('scoreReplaced');
   });
 
   it.each([{ abc_continue: true }, { continueScore: '1' }])('reads a legacy opening without persisting or submitting the flag (%j)', async legacy => {

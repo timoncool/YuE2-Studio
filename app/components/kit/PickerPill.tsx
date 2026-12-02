@@ -3,7 +3,9 @@ import { createPortal } from 'react-dom';
 import { ChevronDown } from 'lucide-react';
 import { FIELD_HINT_TEXT } from './FieldLabel';
 
-type Place = { left: number; width: number; top?: number; bottom?: number; height: number };
+type Place = { left: number; width: number; top?: number; bottom?: number; height: number; sheet?: boolean };
+
+const SHEET_BELOW = 480;
 
 const FOCUSABLE = 'button:not(:disabled), [href], input:not(:disabled), select:not(:disabled), textarea:not(:disabled), [tabindex]:not([tabindex="-1"])';
 const ITEM = '[role^="menuitem"]:not(:disabled)';
@@ -13,8 +15,9 @@ const ITEM = '[role^="menuitem"]:not(:disabled)';
  * The list is portalled and placed against the window, like Combobox, so a narrow scrolling panel never clips it.
  * `kind="menu"` holds PickerOption items and moves by arrow keys (APG menu button); `kind="dialog"` holds any
  * controls and moves by Tab. `children` gets `close` to call after a pick; focus goes back to the trigger.
+ * With `sheet` the list opens as a sheet along the bottom edge when the window is narrower than 480 px.
  */
-export function PickerPill({ label, value, status, children, className = '', icon, align = 'left', showLabel = true, kind = 'menu', look = 'field' }: {
+export function PickerPill({ label, value, status, children, className = '', icon, align = 'left', showLabel = true, kind = 'menu', look = 'field', sheet = false }: {
   label: string;
   value?: React.ReactNode;
   /** A small mark before the value: ready, starting, failed, needs a download. */
@@ -28,6 +31,7 @@ export function PickerPill({ label, value, status, children, className = '', ico
   kind?: 'menu' | 'dialog';
   /** `split` is the second half of a split button, as tall as the main action beside it. */
   look?: 'field' | 'split' | 'primary' | 'add';
+  sheet?: boolean;
 }) {
   const [open, setOpen] = useState(false);
   const [place, setPlace] = useState<Place | null>(null);
@@ -56,6 +60,10 @@ export function PickerPill({ label, value, status, children, className = '', ico
       if (event?.type === 'scroll' && menu.current?.contains(event.target as Node)) return;
       const r = box.current?.getBoundingClientRect();
       if (!r) return;
+      if (sheet && window.innerWidth < SHEET_BELOW) {
+        setPlace({ left: 0, width: window.innerWidth, bottom: 0, height: Math.min(window.innerHeight * 0.5, 384), sheet: true });
+        return;
+      }
       const width = Math.min(352, window.innerWidth - 16);
       const left = Math.min(Math.max(8, align === 'right' ? r.right - width : r.left), window.innerWidth - width - 8);
       const below = window.innerHeight - r.bottom - 12, above = r.top - 12;
@@ -67,7 +75,7 @@ export function PickerPill({ label, value, status, children, className = '', ico
     window.addEventListener('resize', measure);
     window.addEventListener('scroll', measure, true);
     return () => { window.removeEventListener('resize', measure); window.removeEventListener('scroll', measure, true); };
-  }, [open, align]);
+  }, [open, align, sheet]);
   const placed = Boolean(place);
   useEffect(() => {
     const pane = menu.current;
@@ -124,7 +132,8 @@ export function PickerPill({ label, value, status, children, className = '', ico
       {open && place && createPortal(
         <div ref={menu} id={list} role={kind} aria-label={label} tabIndex={-1} onKeyDown={onKeyDown} onBlur={onBlur}
           style={{ left: place.left, top: place.top, bottom: place.bottom, width: place.width, maxHeight: place.height }}
-          className="fixed z-[80] overflow-y-auto rounded-xl border border-zinc-200 bg-white p-2 shadow-2xl outline-none dark:border-white/10 dark:bg-zinc-900">
+          data-sheet={place.sheet || undefined}
+          className={`fixed z-[80] overflow-y-auto ${place.sheet ? 'rounded-t-xl' : 'rounded-xl'} border border-zinc-200 bg-white p-2 shadow-2xl outline-none dark:border-white/10 dark:bg-zinc-900`}>
           {children(close)}
         </div>,
         document.body,

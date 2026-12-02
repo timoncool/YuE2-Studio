@@ -297,7 +297,7 @@ type ScoreUndo = {
   plans: ScoreVariant[];
   selectedPlan: number;
   origin: ScoreOrigin | null;
-  fix?: { abc: string; removed?: number };
+  fix?: { abc: string; removed?: number; added?: string[] };
 };
 
 /** The words of the form (name, style, lyrics), kept across restarts until Reset clears them. */
@@ -1089,10 +1089,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [queuedScoreComposition]);
   const [compositionStopped, setCompositionStopped] = useState(false);
   const [planCount, setPlanCount] = useState(1);
+  const queuedVariantCount = useRef<number | undefined>(undefined);
   const [plans, setPlans] = useState<ScoreVariant[]>([]);
   const [selectedPlan, setSelectedPlan] = useState(0);
   const [scoreUndo, setScoreUndo] = useState<ScoreUndo | null>(null);
   const [checkedScore, setCheckedScore] = useState<{ abc: string; signal: AbortSignal; problem: ScoreProblem } | null>(null);
+  const [scoreCheckFailure, setScoreCheckFailure] = useState<{ abc: string; detail: string } | null>(null);
   const [scoreFix, setScoreFix] = useState<{ signal: AbortSignal; error?: string } | null>(null);
   const scoreProblemId = React.useId();
   const createScoreReasonId = React.useId();
@@ -1309,9 +1311,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const timer = window.setTimeout(async () => {
       try {
         const { problem } = await checkScore(abc, signal);
-        if (!signal.aborted) setCheckedScore(problem ? { abc, signal, problem } : null);
-      } catch {
-        if (!signal.aborted) setCheckedScore(null);
+        if (signal.aborted) return;
+        setScoreCheckFailure(null);
+        setCheckedScore(problem ? { abc, signal, problem } : null);
+      } catch (reason) {
+        if (signal.aborted) return;
+        setCheckedScore(null);
+        setScoreCheckFailure({ abc, detail: reason instanceof Error ? reason.message : String(reason) });
       }
     }, 500);
     return () => {
@@ -1321,11 +1327,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [abc, checkScoreEnabled]);
   const currentScoreCheck = checkScoreEnabled && checkedScore?.abc === abc && !checkedScore.signal.aborted ? checkedScore : null;
   const scoreProblem = currentScoreCheck?.problem;
+  const keyOnlyMissing = scoreProblem?.fields?.length === 1 && scoreProblem.fields[0] === 'K:';
   const scoreProblemText = scoreProblem && tt({
-    header_missing: 'scoreHeaderMissing',
+    header_missing: keyOnlyMissing ? 'scoreHeaderMissing' : 'scoreHeaderIncomplete',
     no_voice_bars: 'scoreNoVoiceBars',
     stray_colons: 'scoreStrayColons',
   }[scoreProblem.code]);
+  const scoreCheckError = checkScoreEnabled && scoreCheckFailure?.abc === abc ? scoreCheckFailure : null;
   const currentScoreFix = currentScoreCheck && scoreFix?.signal === currentScoreCheck.signal ? scoreFix : null;
   const scoreBusy = composing || waitingToCompose !== null || bedBusy || melodyReading || assisting === 'score'
     || (currentScoreFix !== null && currentScoreFix.error === undefined);
@@ -1494,7 +1502,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
   };
 
-  const replaceScore = (value: string, keepOrigin = false, fix?: { removed?: number }) => {
+  const replaceScore = (value: string, keepOrigin = false, fix?: { removed?: number; added?: string[] }) => {
     setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin,
       fix: fix && { abc: value, ...fix } });
     setAbc(value);
@@ -1535,7 +1543,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     try {
       const fixed = await fixScore(abc, problem.code);
       if (signal.aborted) return;
-      replaceScore(fixed.abc, true, { removed: problem.code === 'stray_colons' ? fixed.removed : undefined });
+      replaceScore(fixed.abc, true, problem.code === 'stray_colons' ? { removed: fixed.removed } : { added: fixed.added });
       setScoreFix(null);
     } catch (reason) {
       if (!signal.aborted) setScoreFix({ signal, error: String(reason) });
@@ -2056,13 +2064,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const score = await transcribe(source, melodyOnly, signal);
       if (signal.aborted) return;
       composeRun.current?.abort();
-      setAbc(score.trimEnd());
-      resetScoreVariants();
-      setScoreOpening(false);
+      cancelQueuedComposition();
+      setCompositionStopped(false);
+      replaceScore(score.trimEnd());
       setScoreCover({ title: name });
       // The model card: covers take a melody-only score in melody mode.
       setCot(melodyOnly ? 'melody' : 'full');
-      setSemanticTokens('');
     } catch (reason) {
       if (!signal.aborted) setError(failText.transcribe, reason);
     } finally {
@@ -2105,16 +2112,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   /** Writes the score alone, so it can be read and edited before a song is sung from it. */
-  const runComposition = async (extend = false, fromQueue = false) => {
+  const runComposition = async (extend = false, fromQueue = false, count?: number) => {
     if (composeRun.current || compositionLocked || bedBusy || melodyReading || assisting === 'score'
       || scoreDisabled || (!fromQueue && waitingToCompose) || (extend && (continueUnavailable || !hasScore))) return;
     if (!ready) { setError(unavailableHint); return; }
     if (!style.trim() && !lyrics.trim()) { setFieldIssue('style'); goToField('style'); return; }
     setCompositionStopped(false);
     if (queueBusy && !fromQueue) {
+      queuedVariantCount.current = count;
       queuedScoreComposition.current = () => {
         setWaitingToCompose(null);
-        void runComposition(extend, true);
+        void runComposition(extend, true, queuedVariantCount.current);
       };
       setWaitingToCompose(extend ? 'extend' : 'compose');
       return;
@@ -2134,7 +2142,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
         const choices = await composePlans({
           style: finishedStyle(style), lyrics: lyrics.replace(/\r\n?/g, '\n').trim(), cot: effectiveCot,
-          lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), count: variantCount,
+          lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), count: count ?? variantCount,
         }, controller.signal);
         if (controller.signal.aborted) return;
         if (!choices.length) {
@@ -2145,6 +2153,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           ? [{ ...plans[selectedPlan], abc, opening: scoreOpening, cover: scoreCover, origin: scoreOrigin }, ...plans.filter((_, index) => index !== selectedPlan)]
           : [];
         setPlans([...earlier, ...choices]);
+        setScoreUndo(null);
         setSelectedPlan(earlier.length);
         setAbc(choices[0].abc);
         setScoreOpening(false);
@@ -2166,7 +2175,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (!waitingToCompose || !queuedScoreComposition.current) return;
     queuedScoreComposition.current = () => {
       setWaitingToCompose(null);
-      void runComposition(waitingToCompose === 'extend', true);
+      void runComposition(waitingToCompose === 'extend', true, queuedVariantCount.current);
     };
   });
 
@@ -2873,7 +2882,55 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     variations: { ready: canVary, presets: variationChoices.map(([name]) => name) },
     style_hints: styleHints,
     assistant_writing: assisting,
+    score: {
+      can_undo: scoreUndo !== null,
+      composition_kept: compositionLocked,
+      busy: scoreBusy,
+      variants: plans.length,
+      selected_variant: selectedPlan,
+      max_variants: variantLimit,
+    },
   }));
+  const scoreEditRefusal = () => {
+    if (scoreDisabled) return 'The mode is Without a score: the score is kept but not used. Set cot to full or melody first.';
+    if (compositionLocked) return 'The score is a kept composition of a song and cannot change: call score_composition_release first.';
+    if (scoreBusy) return 'The score is being written or read: wait for it to finish (score is shown by create_form_get), then call again.';
+    return null;
+  };
+  useBridgeCommand('score_undo', () => {
+    if (!scoreUndo) throw new Error('There is no replaced score to return: Return exists only right after a replacement, until the next one.');
+    if (scoreBusy) throw new Error('The score is being written or read: wait for it to finish, then call again.');
+    undoScore();
+    return { text: 'The previous score is back.' };
+  });
+  useBridgeCommand('score_composition_release', () => {
+    if (!compositionLocked) throw new Error('The score is not a kept composition: nothing to release.');
+    if (scoreBusy) throw new Error('The score is being written or read: wait for it to finish, then call again.');
+    replaceScore(abc, true);
+    return { text: 'The kept composition is released and the score can change; score_undo puts it back.' };
+  });
+  useBridgeCommand('score_compose_another', (args) => {
+    const count = args.count === undefined ? variantCount : Number(args.count);
+    if (!Number.isInteger(count) || count < 1 || count > variantLimit) throw new Error(`count is a whole number from 1 to ${variantLimit}.`);
+    const refusal = scoreEditRefusal();
+    if (refusal) throw new Error(refusal);
+    if (!ready) throw new Error(unavailableHint);
+    if (!style.trim() && !lyrics.trim()) throw new Error('Fill in the style or the lyrics first: the model writes the melody for them.');
+    setPlanCount(count);
+    void runComposition(false, false, count);
+    return { text: `Writing ${count} score${count === 1 ? '' : 's'}; create_form_get shows score.busy and score.variants when done.` };
+  });
+  useBridgeCommand('score_open_abc', (args) => {
+    const text = typeof args.abc === 'string' ? args.abc : '';
+    if (!/^[ \t]*K:[ \t]*\S/m.test(text)) throw new Error('This is not an ABC score: it has no K: key line.');
+    const refusal = scoreEditRefusal();
+    if (refusal) throw new Error(refusal);
+    cancelCoverRead();
+    setFileProblem(current => current?.field === 'score' ? null : current);
+    replaceScore(text.trimEnd());
+    setScoreOrigin({});
+    return { text: 'The score is in the form; score_undo returns the previous one.' };
+  });
   useBridgeCommand('create_set', (args) => {
     const fields = (args.fields && typeof args.fields === 'object' ? args.fields : args) as Record<string, unknown>;
     // every field is checked before any changes, so a refused call leaves the form as it was
@@ -2997,8 +3054,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     >
       <div className="@container">
         <Segments<YueCot> value={effectiveCot} onChange={selectScoreMode} label={tt('cotMode')} options={[
-          { value: 'full', label: tt('cotFull'), marked: scoreDisabled && hasScore },
-          { value: 'melody', label: tt('cotMelody'), marked: scoreDisabled && hasScore },
+          { value: 'full', label: tt('cotFull'), marked: scoreDisabled && hasScore, disabled: compositionLocked },
+          { value: 'melody', label: tt('cotMelody'), marked: scoreDisabled && hasScore, disabled: compositionLocked },
           { value: 'off', label: tt('cotOff') },
         ]} />
         <p className="mt-2 text-[11px] leading-4 text-zinc-500">
@@ -3013,7 +3070,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             {scoreUndo && <div className="mt-3">
               <Notice tone="info" text={tt('scoreReplaced')} action={{ label: tt('scoreUndo'), run: undoScore, disabled: scoreBusy }} />
               {scoreUndo.fix?.abc === abc && <p role="status" className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">
-                {scoreUndo.fix.removed === undefined ? tt('scoreHeaderFixed') : tt('scoreStrayColonsFixed').replace('{n}', String(scoreUndo.fix.removed))}
+                {scoreUndo.fix.removed !== undefined ? tt('scoreStrayColonsFixed').replace('{n}', String(scoreUndo.fix.removed))
+                  : scoreUndo.fix.added?.length === 1 && scoreUndo.fix.added[0] === 'K:C' ? tt('scoreHeaderFixed')
+                    : tt('scoreHeaderFixedLines').replace('{lines}', (scoreUndo.fix.added ?? []).join(', '))}
               </p>}
             </div>}
             {compositionLocked && <div className="mt-3">
@@ -3055,11 +3114,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 editScore(abc.replace(CHORD_SYMBOLS, ''));
               }, disabled: scoreEditsDisabled }} /></div>
             )}
+            {scoreCheckError && <div className="mt-2">
+              <ErrorNote compact text={tt('scoreCheckFailed')} detail={scoreCheckError.detail} />
+            </div>}
             {scoreProblem && <div id={scoreProblemId} data-create-field="score" role="group" aria-label={tt('scoreCardTitle')} tabIndex={-1} className="mt-2">
               <Notice text={scoreProblemText} action={scoreProblem.code === 'no_voice_bars'
                 ? { label: tt('scoreOpenEditor'), run: openScoreEditor, disabled: scoreEditsDisabled }
                 : scoreProblem.fixable ? {
-                  label: tt(scoreProblem.code === 'header_missing' ? 'scoreAddCMajor' : 'scoreRemoveStrayColons'),
+                  label: tt(scoreProblem.code === 'header_missing' ? (keyOnlyMissing ? 'scoreAddCMajor' : 'scoreAddHeader') : 'scoreRemoveStrayColons'),
                   run: () => void repairScore(),
                   disabled: scoreEditsDisabled,
                 } : undefined} />
@@ -3139,21 +3201,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   {hasScore ? <Ellipsis size={16} aria-hidden /> : tt('scoreOwnMelodyMenu')}
                 </SecondaryButton>
                 : <PickerPill key={hasScore ? 'existing' : 'empty'} label={hasScore ? tt('scoreMore') : tt('scoreOwnMelodyMenu')}
-                  align={hasScore ? 'right' : 'left'} showLabel={false}
+                  align={hasScore ? 'right' : 'left'} showLabel={false} sheet
                   icon={hasScore ? <Ellipsis size={16} aria-hidden /> : undefined} value={hasScore ? undefined : tt('scoreOwnMelodyMenu')}
                   className={hasScore ? '[&>button]:w-full @[480px]:[&>button]:w-9'
                     : '[&>button]:border-pink-300! [&>button]:bg-transparent! [&>button]:py-1.5 [&>button>span]:text-xs! [&>button>span]:text-pink-700! dark:[&>button]:border-pink-400/50! dark:[&>button>span]:text-pink-300!'}>
                   {close => <ScoreSourceMenu existing={hasScore} t={tt} close={close} onPick={openMelodySource} onClear={clearScore} />}
                 </PickerPill>}
             </div>
-            <style>{`@media (width < 480px) {
-              [role="menu"]:has(> [data-score-card-menu]) {
-                inset: auto 0 0 !important;
-                width: 100% !important;
-                max-height: min(50dvh, 24rem) !important;
-                border-radius: 0.75rem 0.75rem 0 0;
-              }
-            }`}</style>
             {waitingToCompose && <div className="mt-2">
               <Notice tone="info" text={tt('scoreComposeWaiting')} action={{ label: tt('scoreDontWait'), run: stopComposition }} />
             </div>}
