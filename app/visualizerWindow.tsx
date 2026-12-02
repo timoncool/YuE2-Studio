@@ -132,7 +132,7 @@ const Window: React.FC = () => {
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    <I18nProvider>
+    <I18nProvider documentTitleKey="vizTitle">
       <Window />
     </I18nProvider>
   </React.StrictMode>,

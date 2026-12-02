@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { translations, Language, LANGUAGE_NAMES, TranslationKey } from '../i18n/translations';
+import { ruFixPlayerDj } from '../i18n/ruFixPlayerDj';
 
 interface I18nContextType {
   language: Language;
@@ -16,7 +17,10 @@ const I18nContext: React.Context<I18nContextType | undefined> =
   import.meta.hot?.data.i18nContext ?? createContext<I18nContextType | undefined>(undefined);
 if (import.meta.hot) import.meta.hot.data.i18nContext = I18nContext;
 
-export const I18nProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
+export const I18nProvider: React.FC<{
+  children: ReactNode;
+  documentTitleKey?: 'studioWindowTitle' | 'vizTitle';
+}> = ({ children, documentTitleKey = 'studioWindowTitle' }) => {
   const [language, setLanguage] = useState<Language>(() => {
     const stored = localStorage.getItem('language') as Language;
     if (stored && stored in LANGUAGE_NAMES) return stored;
@@ -24,6 +28,13 @@ export const I18nProvider: React.FC<{ children: ReactNode }> = ({ children }) =>
     if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
     return 'en';
   });
+
+  useEffect(() => {
+    document.title = documentTitleKey === 'studioWindowTitle'
+      ? ruFixPlayerDj[language].studioWindowTitle
+      : translations[language][documentTitleKey] || documentTitleKey;
+    document.documentElement.lang = language;
+  }, [language, documentTitleKey]);
 
   const handleSetLanguage = (lang: Language) => {
     setLanguage(lang);

@@ -1,6 +1,7 @@
 import type { Language } from './translations';
 
 const en = {
+  studioWindowTitle: 'YuE2 Studio - Local AI Songs with Editable Scores',
   winampStartFailed: 'Could not start Winamp',
   eqPreset_flat: 'Flat',
   eqPreset_classical: 'Classical',
@@ -38,6 +39,7 @@ export type EqPresetLabelKey = Extract<keyof typeof en, `eqPreset_${string}`>;
 export const ruFixPlayerDj: Record<Language, typeof en> = {
   en,
   ru: {
+    studioWindowTitle: 'YuE2 Studio — локальная генерация песен ИИ с редактируемыми партитурами',
     winampStartFailed: 'Не удалось запустить Winamp',
     eqPreset_flat: 'Ровный',
     eqPreset_classical: 'Классика',
@@ -70,6 +72,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'Не удалось подготовить программу WebGL для визуализатора',
   },
   zh: {
+    studioWindowTitle: 'YuE2 Studio — 本地 AI 歌曲生成与可编辑乐谱',
     winampStartFailed: '无法启动 Winamp',
     eqPreset_flat: '平直',
     eqPreset_classical: '古典',
@@ -102,6 +105,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '无法准备可视化器的 WebGL 程序',
   },
   ja: {
+    studioWindowTitle: 'YuE2 Studio — 編集可能な楽譜付きのローカルAI楽曲生成',
     winampStartFailed: 'Winamp を起動できませんでした',
     eqPreset_flat: 'フラット',
     eqPreset_classical: 'クラシック',
@@ -134,6 +138,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'ビジュアライザーの WebGL プログラムを準備できませんでした',
   },
   ko: {
+    studioWindowTitle: 'YuE2 Studio — 편집 가능한 악보를 제공하는 로컬 AI 노래 생성',
     winampStartFailed: 'Winamp를 시작하지 못했습니다',
     eqPreset_flat: '플랫',
     eqPreset_classical: '클래식',
@@ -166,6 +171,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '시각화 도구의 WebGL 프로그램을 준비하지 못했습니다',
   },
   pt: {
+    studioWindowTitle: 'YuE2 Studio — Geração local de músicas com IA e partituras editáveis',
     winampStartFailed: 'Não foi possível iniciar o Winamp',
     eqPreset_flat: 'Plano',
     eqPreset_classical: 'Clássica',
