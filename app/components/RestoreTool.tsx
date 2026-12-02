@@ -9,8 +9,10 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 import { ToolResult } from './kit/ToolResult';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { Notice } from './kit/Notice';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
 import { ToolModelPicker } from './ToolModelPicker';
+import { restoreToolStrings } from '../i18n/restoreTool';
 import { toolsPageStrings } from '../i18n/toolsPage';
 import { formatSize } from '../services/fileSize';
 
@@ -47,16 +49,22 @@ export const RestoreTool: React.FC<{
   restoredId: string | null;
   /** The chosen track is itself a restoration. */
   chosenIsRestored: boolean;
+  chosenStem: string | null;
+  stemSourceId: string | null;
+  onChooseSong: (id: string) => void;
   /** A run ended: the library has a new track. */
   onDone: () => void;
-}> = ({ songId, songTitle, restoredId, chosenIsRestored, onDone }) => {
+}> = ({ songId, songTitle, restoredId, chosenIsRestored, chosenStem, stemSourceId, onChooseSong, onDone }) => {
   const { t, language } = useI18n();
   const page = toolsPageStrings[language];
+  const copy = restoreToolStrings[language];
   const size = (bytes: number) => formatSize(bytes, language);
   const [status, setStatus] = useState<RestoreStatus | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [confirmReplace, setConfirmReplace] = useState(false);
+  const mainButton = useRef<HTMLButtonElement>(null);
+  const downloadProgress = useRef<HTMLDivElement>(null);
   const finished = useRef(onDone);
   finished.current = onDone;
 
@@ -110,40 +118,56 @@ export const RestoreTool: React.FC<{
       state={status && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
         : download ? <ToolState tone="busy">{page.downloading('Apollo', size(download.downloaded_bytes), size(download.total_bytes))}</ToolState>
           : <ToolState tone="missing">{page.needsDownload(size(status.missing_bytes))}</ToolState>)}
-      description={t('restoreHint')}
-      action={status && !status.ready ? (download ? (
-        <div className="flex items-end gap-2">
-          <div className="min-w-0 flex-1">
-            <WorkProgress label={page.downloading('Apollo', size(download.downloaded_bytes), size(download.total_bytes))}
-              percent={Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)} />
+      description={copy.description}
+      action={<>
+        {chosenStem !== null && !running && (
+          <div className="mb-3">
+            <Notice tone="warn" variant="box" role="status"
+              title={chosenStem === '' ? copy.stemTitleNoName : copy.stemTitle(chosenStem)}
+              text={stemSourceId === null ? copy.stemText : `${copy.stemText} ${copy.stemAdvice}`}
+              action={stemSourceId === null ? undefined : {
+                label: copy.chooseSource,
+                run: () => {
+                  onChooseSong(stemSourceId);
+                  (mainButton.current ?? downloadProgress.current)?.focus();
+                },
+              }} />
           </div>
-          <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={11} />{t('cancelDownload')}</SecondaryButton>
-        </div>
-      ) : (
-        <PrimaryButton onClick={() => void post('/v1/restore/install', {})} disabled={busy}>
-          <Download size={14} />{page.download('Apollo', size(status.missing_bytes))}
-        </PrimaryButton>
-      )) : (
-        <>
-          <div className="flex flex-wrap items-center gap-2">
-            <PrimaryButton onClick={() => (replaces ? setConfirmReplace(true) : void start())} disabled={!canStart}>
-              {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              {replaces ? t('restoreAgain') : t('restoreStart')}
-            </PrimaryButton>
-            {running && <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={12} /> {t('restoreStop')}</SecondaryButton>}
+        )}
+        {status && !status.ready ? (download ? (
+          <div className="flex items-end gap-2">
+            <div ref={downloadProgress} tabIndex={-1} className="min-w-0 flex-1">
+              <WorkProgress label={page.downloading('Apollo', size(download.downloaded_bytes), size(download.total_bytes))}
+                percent={Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)} />
+            </div>
+            <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={11} />{t('cancelDownload')}</SecondaryButton>
           </div>
-          {reason && !running && <ActionReason>{reason}</ActionReason>}
-          {running && run && <WorkProgress label={t('restoreRunning').replace('{title}', run.title)} percent={null} elapsedMs={Math.max(0, Date.now() - run.started_ms)} />}
-          <ConfirmDialog
-            isOpen={confirmReplace}
-            title={t('restoreReplaceTitle')}
-            message={t('restoreReplaceMessage')}
-            confirmLabel={t('restoreReplaceConfirm')}
-            onConfirm={() => { setConfirmReplace(false); void start(); }}
-            onCancel={() => setConfirmReplace(false)}
-          />
-        </>
-      )}
+        ) : (
+          <PrimaryButton ref={mainButton} onClick={() => void post('/v1/restore/install', {})} disabled={busy}>
+            <Download size={14} />{page.download('Apollo', size(status.missing_bytes))}
+          </PrimaryButton>
+        )) : (
+          <>
+            <div className="flex flex-wrap items-center gap-2">
+              <PrimaryButton ref={mainButton} onClick={() => (replaces ? setConfirmReplace(true) : void start())} disabled={!canStart}>
+                {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                {replaces ? t('restoreAgain') : t('restoreStart')}
+              </PrimaryButton>
+              {running && <SecondaryButton onClick={() => void post('/v1/restore/cancel', {})}><Square size={12} /> {t('restoreStop')}</SecondaryButton>}
+            </div>
+            {reason && !running && <ActionReason>{reason}</ActionReason>}
+            {running && run && <WorkProgress label={t('restoreRunning').replace('{title}', run.title)} percent={null} elapsedMs={Math.max(0, Date.now() - run.started_ms)} />}
+            <ConfirmDialog
+              isOpen={confirmReplace}
+              title={t('restoreReplaceTitle')}
+              message={t('restoreReplaceMessage')}
+              confirmLabel={t('restoreReplaceConfirm')}
+              onConfirm={() => { setConfirmReplace(false); void start(); }}
+              onCancel={() => setConfirmReplace(false)}
+            />
+          </>
+        )}
+      </>}
       result={<>
         {!running && run?.stage === 'done' && run.library_song && (
           <>
@@ -161,7 +185,10 @@ export const RestoreTool: React.FC<{
       </>}
       footer={<>{page.model}: Apollo (JusperLee) · {page.license} CC BY-SA 4.0</>}>
       <ToolModelPicker tool="restore" value="apollo" disabled={running}
-        models={[{ id: 'apollo', name: 'Apollo', hint: page.navRestore, bytes: status?.model.bytes, installed: status?.model.installed }]} />
+        models={[{
+          id: 'apollo', name: 'Apollo', hint: copy.modelHint, bytes: status?.missing_bytes || undefined,
+          installed: status ? (status.ready ? true : download ? undefined : false) : undefined,
+        }]} />
     </ToolCard>
   );
 };

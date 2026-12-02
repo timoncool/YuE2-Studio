@@ -1222,7 +1222,6 @@ export const pt = {
     coverLookProblem: 'Não foi possível obter a última fotografia: {reason}. Essas faixas usam o seu padrão até ser possível.',
     stemsTitle: 'Separar em pistas',
     restoreTitle: 'Restaurar após compressão',
-    restoreHint: 'Remove de uma faixa os artefactos da compressão MP3 e devolve 44,1 kHz nos canais do original. O resultado é uma faixa nova na biblioteca, ao lado da original.',
     restorePurpose: 'Apollo, que remove de uma faixa os artefactos da compressão MP3 (Ferramentas - Restaurar após compressão).',
     restoreFrom: 'O que restaurar',
     restoreFromSong: 'Faixa escolhida acima',

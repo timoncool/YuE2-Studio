@@ -1329,7 +1329,6 @@ export const zh = {
     coverLookProblem: '最近一张照片获取失败：{reason}。在能获取之前，这些曲目使用图案。',
     stemsTitle: '分离为分轨',
     restoreTitle: '压缩后修复',
-    restoreHint: '去除曲目中的 MP3 压缩痕迹，输出 44.1 kHz，声道与原文件相同。结果作为新曲目放在媒体库中原曲旁边。',
     restorePurpose: 'Apollo 去除曲目中的 MP3 压缩痕迹（工具 - 压缩后修复）。',
     restoreFrom: '修复什么',
     restoreFromSong: '上面选中的曲目',

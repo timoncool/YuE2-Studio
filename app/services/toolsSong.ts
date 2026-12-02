@@ -29,9 +29,15 @@ interface Derived {
   metadata?: unknown;
 }
 
-const derivation = (song: Derived | undefined): { from?: unknown; tool?: unknown } | null => {
+interface Derivation {
+  from?: unknown;
+  tool?: unknown;
+  settings?: { stem?: unknown };
+}
+
+const derivation = (song: Derived | undefined): Derivation | null => {
   const derived = (song?.metadata as { derived?: unknown } | null | undefined)?.derived;
-  return derived && typeof derived === 'object' ? (derived as { from?: unknown; tool?: unknown }) : null;
+  return derived && typeof derived === 'object' ? (derived as Derivation) : null;
 };
 
 /** Whether a library track was made by `tool` (the service's `metadata.derived.tool`). */
@@ -46,6 +52,18 @@ export function restoredOf(songs: Derived[], songId: string): string | null {
     const derived = derivation(song);
     return derived?.tool === 'restore' && derived.from === songId;
   })?.id ?? null;
+}
+
+export function stemForRestore(songs: Derived[], chosenId: string, label: (key: string) => string): { stem: string | null; sourceId: string | null } {
+  const chosen = derivation(songs.find(song => song.id === chosenId));
+  if (chosen?.tool !== 'stems') return { stem: null, sourceId: null };
+
+  const stem = chosen.settings?.stem;
+  const name = typeof stem === 'string' && stem ? stem : 'other';
+  const key = `stem_${name}`;
+  const text = label(key);
+  const source = songs.find(song => song.id === chosen.from);
+  return { stem: text === key ? '' : text, sourceId: source && !derivedBy(source, 'restore') ? source.id : null };
 }
 
 /** Why the library did not answer: its status, and its body only when it said something. */

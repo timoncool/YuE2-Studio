@@ -1323,7 +1323,6 @@ export const en = {
     coverLookProblem: 'The last photograph could not be fetched: {reason}. Those tracks wear their pattern until one can.',
     stemsTitle: 'Split into stems',
     restoreTitle: 'Restore after compression',
-    restoreHint: 'Removes the artefacts of MP3 compression from a track and gives 44.1 kHz in the channels of the source. The result is a new track in the library beside it.',
     restorePurpose: 'Apollo, which removes the artefacts of MP3 compression from a track (Tools - Restore after compression).',
     restoreFrom: 'What to restore',
     restoreFromSong: 'Track chosen above',

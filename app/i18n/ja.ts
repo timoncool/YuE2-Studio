@@ -1327,7 +1327,6 @@ export const ja = {
     coverLookProblem: '直近の写真を取得できませんでした: {reason}。取得できるまで該当の曲は模様を使います。',
     stemsTitle: 'ステムに分ける',
     restoreTitle: '圧縮から復元',
-    restoreHint: 'トラックから MP3 圧縮によるアーティファクトを取り除き、元と同じチャンネル数の 44.1 kHz で出力します。結果は新しいトラックとしてライブラリの元トラックの隣に入ります。',
     restorePurpose: 'Apollo はトラックから MP3 圧縮によるアーティファクトを取り除きます（ツール - 圧縮から復元）。',
     restoreFrom: '復元するもの',
     restoreFromSong: '上で選んだトラック',

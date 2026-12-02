@@ -17,7 +17,7 @@ import type { NativeLibrarySong, YueRequest } from '../types';
 import { ControlFoleyTool } from './ControlFoleyTool';
 import { SoundEffectsTool } from './SoundEffectsTool';
 import { stemOf } from '../services/songStems';
-import { derivedBy, libraryFailure, restoredOf, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
+import { derivedBy, libraryFailure, restoredOf, stemForRestore, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
 import { RestoreTool } from './RestoreTool';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MidiTool } from './midi/MidiTool';
@@ -488,8 +488,12 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
         </ToolCard>
       );
       case 'midi': return <MidiTool songId={songId} songTitle={chosen?.title ?? ''} recorded={chosen?.metadata?.recorded === true} />;
-      case 'restore': return <RestoreTool songId={songId} songTitle={chosen?.title ?? ''} restoredId={restoredOf(songs, songId)}
-        chosenIsRestored={derivedBy(chosen, 'restore')} onDone={() => void loadSongs()} />;
+      case 'restore': {
+        const { stem, sourceId } = stemForRestore(songs, songId, key => t(key as never));
+        return <RestoreTool songId={songId} songTitle={chosen?.title ?? ''} restoredId={restoredOf(songs, songId)}
+          chosenIsRestored={derivedBy(chosen, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
+          onDone={() => void loadSongs()} />;
+      }
       case 'recognise': return (
           <ToolCard icon={<FileAudio size={17} />} title={page.recognise}
           description={page.recogniseIntro}

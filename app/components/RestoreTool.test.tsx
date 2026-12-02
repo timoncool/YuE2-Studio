@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { restoreToolStrings } from '../i18n/restoreTool';
 
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key === 'restoreInstall' ? 'Download Apollo · {size}' : key, language: 'en' }),
@@ -23,6 +24,8 @@ afterEach(() => {
 
 const model = { id: 'apollo', label: 'Apollo', bytes: 66_398_592, note: 'Apollo (JusperLee) weights under CC BY-SA 4.0', installed: true };
 const ready = { model, runtime_installed: true, ready: true, missing_bytes: 0, error: null, download: null, run: null };
+const missing = { ...ready, ready: false, model: { ...model, installed: false }, missing_bytes: 66_398_592 };
+const copy = restoreToolStrings.en;
 
 function serve(status: unknown, answers: Record<string, { status: number; body: unknown }> = {}) {
   vi.stubGlobal('fetch', vi.fn(async (path: string, init?: RequestInit) => {
@@ -36,11 +39,13 @@ async function open(props: Partial<React.ComponentProps<typeof RestoreTool>> = {
   host = document.createElement('div');
   document.body.append(host);
   root = createRoot(host);
-  await act(async () => root.render(<RestoreTool songId="s1" songTitle="Song" restoredId={null} chosenIsRestored={false} onDone={() => undefined} {...props} />));
+  await act(async () => root.render(<RestoreTool songId="s1" songTitle="Song" restoredId={null} chosenIsRestored={false}
+    chosenStem={null} stemSourceId={null} onChooseSong={vi.fn()} onDone={() => undefined} {...props} />));
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 }
 
 const button = (label: string) => [...document.querySelectorAll('button')].find(entry => entry.textContent?.includes(label));
+const stemNotice = () => [...host.querySelectorAll('[role="status"]')].find(entry => entry.textContent?.includes(copy.stemText));
 const click = async (element: Element | undefined) => {
   expect(element).toBeDefined();
   await act(async () => { (element as HTMLElement).click(); });
@@ -48,13 +53,72 @@ const click = async (element: Element | undefined) => {
 
 describe('RestoreTool', () => {
   it('names the size before downloading, and restores nothing until Apollo is here', async () => {
-    serve({ ...ready, ready: false, model: { ...model, installed: false }, missing_bytes: 66_398_592 });
+    serve(missing);
     await open();
     expect(button('Download Apollo')?.textContent).toContain('63 MB');
     expect(host.textContent, "the service's English note is not repeated in the window's language").not.toContain(model.note);
     expect(button('restoreStart'), 'the action waits until Apollo is here').toBeUndefined();
     await click(button('Download Apollo'));
     expect(calls.some(call => call.path === '/v1/restore/install')).toBe(true);
+  });
+
+  it('warns above the enabled Restore button and focuses it when choosing the original', async () => {
+    serve(ready);
+    const onChooseSong = vi.fn();
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src', onChooseSong });
+    const restore = button('restoreStart')!;
+    expect(restore.disabled).toBe(false);
+    const warning = stemNotice();
+    expect(warning?.querySelector('p')?.textContent).toBe(copy.stemTitle('Instrumental'));
+    expect(warning?.textContent).toContain(`${copy.stemText} ${copy.stemAdvice}`);
+    expect(warning?.parentElement?.nextElementSibling?.contains(restore)).toBe(true);
+
+    await click(button(copy.chooseSource));
+    expect(onChooseSong).toHaveBeenCalledWith('src');
+    expect(document.activeElement).toBe(restore);
+  });
+
+  it('warns without advice or a choice when the original is not available', async () => {
+    serve(ready);
+    await open({ chosenStem: 'Instrumental' });
+    expect(stemNotice()?.querySelectorAll('p')[1]?.textContent).toBe(copy.stemText);
+    expect(button(copy.chooseSource)).toBeUndefined();
+  });
+
+  it('warns without naming the stem when its name is not translated', async () => {
+    serve(ready);
+    await open({ chosenStem: '' });
+    expect(stemNotice()?.querySelector('p')?.textContent).toBe(copy.stemTitleNoName);
+  });
+
+  it('explains what restoration does without warning about an ordinary track', async () => {
+    serve(ready);
+    await open();
+    expect(host.textContent).toContain(copy.description);
+    expect(host.textContent).toContain(copy.modelHint);
+    expect(stemNotice()).toBeUndefined();
+  });
+
+  it('warns above Download Apollo and focuses it when choosing the original', async () => {
+    serve(missing);
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
+    const download = button('Download Apollo');
+    expect(download).toBeDefined();
+    expect(stemNotice()?.parentElement?.nextElementSibling).toBe(download);
+    await click(button(copy.chooseSource));
+    expect(document.activeElement).toBe(download);
+  });
+
+  it('warns above download progress and focuses the progress rather than Cancel', async () => {
+    serve({ ...missing, download: { downloaded_bytes: 1024, total_bytes: missing.missing_bytes, done: false, error: null } });
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
+    const cancel = button('cancelDownload');
+    expect(cancel).toBeDefined();
+    expect(stemNotice()?.parentElement?.nextElementSibling).toBe(cancel?.parentElement);
+    const progress = cancel?.previousElementSibling;
+    expect(progress?.getAttribute('tabindex')).toBe('-1');
+    await click(button(copy.chooseSource));
+    expect(document.activeElement).toBe(progress);
   });
 
   it('restores the chosen track, and asks first when that replaces an earlier restoration', async () => {
@@ -76,8 +140,9 @@ describe('RestoreTool', () => {
 
   it('shows the run with its time and a stop, then the result to play and save', async () => {
     serve({ ...ready, run: { song_id: 's1', title: 'Song', stage: 'restoring', started_ms: Date.now(), done: false, error: null, used_gpu: null, library_song: null } });
-    await open();
+    await open({ chosenStem: 'Instrumental', stemSourceId: 'src' });
     expect(host.textContent).toContain('restoreRunning');
+    expect(stemNotice()).toBeUndefined();
     await click(button('restoreStop'));
     expect(calls.some(call => call.path === '/v1/restore/cancel')).toBe(true);
 

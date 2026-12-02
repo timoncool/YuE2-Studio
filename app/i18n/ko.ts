@@ -1329,7 +1329,6 @@ export const ko = {
     coverLookProblem: '마지막 사진을 가져오지 못했습니다: {reason}. 가져올 수 있을 때까지 해당 트랙은 무늬를 씁니다.',
     stemsTitle: '스템으로 분리',
     restoreTitle: '압축 후 복원',
-    restoreHint: '트랙에서 MP3 압축 잡음을 없애고 원본과 같은 채널의 44.1 kHz로 내보냅니다. 결과는 라이브러리의 원본 옆에 새 트랙으로 들어갑니다.',
     restorePurpose: 'Apollo는 트랙에서 MP3 압축 잡음을 없앱니다(도구 - 압축 후 복원).',
     restoreFrom: '복원할 대상',
     restoreFromSong: '위에서 고른 트랙',
