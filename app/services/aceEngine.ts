@@ -17,13 +17,14 @@ export type AudioCodes =
 export function readAudioCodes(text: string): AudioCodes {
   const trimmed = text.trim();
   const tokens = trimmed.includes('<|audio_code_');
-  const pieces: string[] = [];
+  let pieces: string[];
   if (tokens) {
     const between = trimmed.replace(AUDIO_CODE_TOKEN, ' ').replace(/[,\s]+/g, '');
     if (between) return { ok: false, problem: 'notCodes', piece: between.slice(0, 40) };
+    pieces = [];
     for (const match of trimmed.matchAll(AUDIO_CODE_TOKEN)) pieces.push(match[1]);
   } else {
-    pieces.push(...trimmed.split(/[,\s]+/).filter(Boolean));
+    pieces = trimmed.split(/[,\s]+/).filter(Boolean);
   }
   const codes: number[] = [];
   for (const piece of pieces) {

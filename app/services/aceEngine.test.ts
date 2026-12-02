@@ -8,6 +8,12 @@ describe('audio codes', () => {
     expect(readAudioCodes('  ')).toEqual({ ok: true, codes: '' });
   });
 
+  it('validates comma-separated lists of 200,000 codes', () => {
+    const prefix = '12,'.repeat(199_999);
+    expect(readAudioCodes(`${prefix}0`)).toEqual({ ok: true, codes: `${prefix}0` });
+    expect(readAudioCodes(`${prefix}64000`)).toEqual({ ok: false, problem: 'foreign', code: 64000 });
+  });
+
   it('names what is not a code of this model', () => {
     expect(readAudioCodes('12, x')).toEqual({ ok: false, problem: 'notCodes', piece: 'x' });
     expect(readAudioCodes('-3')).toEqual({ ok: false, problem: 'notCodes', piece: '-3' });

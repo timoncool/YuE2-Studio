@@ -24,14 +24,22 @@ interface AuthContextType {
 const DISPLAY_NAME_KEY = 'music3.displayName';
 /** What earlier versions wrote when no name was chosen; it is not a name the person gave. */
 const LEGACY_DEFAULT_NAME = 'Local Studio';
+/** Set once the legacy default has been cleared, so a person who later chooses that name keeps it. */
+const DISPLAY_NAME_MIGRATED_KEY = 'music3.displayNameMigrated';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
+
+function migrateDisplayName(): void {
+  if (localStorage.getItem(DISPLAY_NAME_MIGRATED_KEY) === '1') return;
+  if (localStorage.getItem(DISPLAY_NAME_KEY)?.trim() === LEGACY_DEFAULT_NAME) localStorage.removeItem(DISPLAY_NAME_KEY);
+  localStorage.setItem(DISPLAY_NAME_MIGRATED_KEY, '1');
+}
 
 /** The name the person chose; empty while they have not, and the window names the profile in its own language. */
 function storedDisplayName(): string {
   try {
-    const stored = localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
-    return stored === LEGACY_DEFAULT_NAME ? '' : stored;
+    migrateDisplayName();
+    return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
   } catch {
     return '';
   }
@@ -44,6 +52,7 @@ export function AuthProvider({ children }: { children: ReactNode }): React.React
     const clean = next.trim();
     setUsername(clean);
     try {
+      migrateDisplayName();
       if (clean) localStorage.setItem(DISPLAY_NAME_KEY, clean);
       else localStorage.removeItem(DISPLAY_NAME_KEY);
     } catch {

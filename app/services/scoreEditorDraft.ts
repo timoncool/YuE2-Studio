@@ -198,17 +198,17 @@ export class ScoreDraftSession {
       if (this.loaded && !follow) return this.snapshot;
       try {
         let record = await this.store.read();
-        const untouched = follow || this.generation === 0;
-        if (!record && untouched) {
+        if (!record && !this.pending) {
           try {
             record = await this.store.replace(null, { draftId: this.draftId, abc: this.abc, midi: null });
           } catch (error) {
             if (!(error instanceof DraftConflict)) throw error;
             record = await this.store.read();
+            if (!record) throw new DraftStoreError('read the score draft: the record is missing after a first-write conflict.');
           }
         }
         this.revision = record?.revision ?? null;
-        if (record && untouched) {
+        if (record && !this.pending) {
           this.draftId = record.draftId;
           this.abc = record.abc;
           this.midi = record.midi;
@@ -216,7 +216,6 @@ export class ScoreDraftSession {
         this.loaded = true;
         this.status = 'ready';
         this.error = null;
-        if (!untouched) this.pending = { draftId: this.draftId, abc: this.abc, midi: this.midi };
       } catch (error) {
         this.status = 'failed';
         this.error = error instanceof Error ? error : new DraftStoreError(String(error));

@@ -39,6 +39,35 @@ describe('score draft session', () => {
     expect(cell.record).toMatchObject({ abc: 'X:1\nK:C\nC|', midi: null, draftId: view.draftId });
   });
 
+  it('keeps an edit made while the first draft write is pending', async () => {
+    const { cell, writes, store } = memoryStore();
+    let signalSeedStarted!: () => void;
+    let finishSeed!: () => void;
+    const seedStarted = new Promise<void>(resolve => { signalSeedStarted = resolve; });
+    const seedInFlight = new Promise<void>(resolve => { finishSeed = resolve; });
+    const replace = store.replace;
+    vi.spyOn(store, 'replace').mockImplementationOnce(async (expected, next) => {
+      signalSeedStarted();
+      await seedInFlight;
+      return replace(expected, next);
+    });
+
+    const session = new ScoreDraftSession(store, 'A');
+    const loading = session.load();
+    await seedStarted;
+    session.replaceAbc('AB');
+    finishSeed();
+
+    const view = await loading;
+    expect(cell.record).toMatchObject({ abc: 'AB' });
+    expect(view).toMatchObject({ status: 'ready', abc: 'AB' });
+    expect(session.getView()).toBe(view);
+
+    session.replaceAbc(`${view.abc}C`);
+    await session.settled();
+    expect(writes.map(write => write.abc)).toEqual(['A', 'AB', 'ABC']);
+  });
+
   it('follows a record another tab seeded first instead of overwriting it', async () => {
     const { cell, store } = memoryStore({ draftId: 'd1', revision: 'r1', abc: 'from the other tab', midi: bytes(1, 2) });
     const session = new ScoreDraftSession(store, 'old localStorage copy');
