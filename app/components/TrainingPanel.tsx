@@ -506,10 +506,11 @@ const SongsStep: React.FC<{
   const { t, tt, songs } = useStrings();
   const [open, setOpen] = useState<string | null>(null);
   const [page, setPage] = useState(0);
+  const [showAll, setShowAll] = useState(false);
   const pages = Math.max(1, Math.ceil(dataset.items.length / DATASET_PAGE_SIZE));
   const currentPage = Math.min(page, pages - 1);
-  const offset = currentPage * DATASET_PAGE_SIZE;
-  const last = Math.min(offset + DATASET_PAGE_SIZE, dataset.items.length);
+  const offset = showAll ? 0 : currentPage * DATASET_PAGE_SIZE;
+  const last = showAll ? dataset.items.length : Math.min(offset + DATASET_PAGE_SIZE, dataset.items.length);
   useEffect(() => {
     if (page !== currentPage) setPage(currentPage);
   }, [page, currentPage]);
@@ -520,6 +521,7 @@ const SongsStep: React.FC<{
   const [picking, setPicking] = useState(false);
   const [recordingMic, setRecordingMic] = useState(false);
   const { language } = useI18n();
+  const words = trainingPanelStrings[language];
   const [describing, setDescribing] = useState<string[]>([]);
   const mine = job && job.dataset === dataset.id ? job : null;
   const jobBusy = Boolean(job && !job.finished) || Boolean(state.active);
@@ -688,13 +690,26 @@ const SongsStep: React.FC<{
             );
           })}
         </div>
-        {pages > 1 && <nav aria-label={t('trainingDatasets')} className="mt-3 flex items-center justify-between gap-3">
-          <button type="button" className={OUTLINE} aria-label={t('trainingPreviousPage')} disabled={currentPage === 0}
-            onClick={() => changePage(currentPage - 1)}><ChevronLeft size={15} /></button>
-          <span className="text-xs tabular-nums text-zinc-500" aria-live="polite">{offset + 1}–{last} / {dataset.items.length}</span>
-          <button type="button" className={OUTLINE} aria-label={t('trainingNextPage')} disabled={currentPage + 1 >= pages}
-            onClick={() => changePage(currentPage + 1)}><ChevronRight size={15} /></button>
-        </nav>}
+        {pages > 1 && (
+          <div className="mt-3 flex flex-wrap items-center justify-end gap-3">
+            {!showAll && (
+              <nav aria-label={t('trainingDatasets')} className="flex flex-1 items-center justify-between gap-3">
+                <button type="button" className={OUTLINE} aria-label={t('trainingPreviousPage')} disabled={currentPage === 0}
+                  onClick={() => changePage(currentPage - 1)}><ChevronLeft size={15} /></button>
+                <span className="text-xs tabular-nums text-zinc-500" aria-live="polite">{offset + 1}–{last} / {dataset.items.length}</span>
+                <button type="button" className={OUTLINE} aria-label={t('trainingNextPage')} disabled={currentPage + 1 >= pages}
+                  onClick={() => changePage(currentPage + 1)}><ChevronRight size={15} /></button>
+              </nav>
+            )}
+            <button type="button" className={OUTLINE} onClick={() => {
+              setOpen(null);
+              setShowAll(!showAll);
+            }}>
+              {showAll ? <ChevronRight size={15} /> : <ChevronDown size={15} />}
+              {showAll ? words.trainingShowByPages : words.trainingShowAllSongs}
+            </button>
+          </div>
+        )}
         <div className="mt-3">
           <DropZone onPicked={onAdd} disabled={Boolean(adding)} title={t('trainingDropMore')} />
         </div>

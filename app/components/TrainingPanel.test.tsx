@@ -1,7 +1,7 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
-import { expect, it, vi } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { TrainingPanel } from './TrainingPanel';
 
 vi.mock('../context/I18nContext', () => ({
@@ -192,6 +192,75 @@ it('shows a second page of a long dataset without changing which songs it contai
     host.remove();
     vi.unstubAllGlobals();
   }
+});
+
+describe('dataset list display mode', () => {
+  const host = document.createElement('div');
+  let root: ReturnType<typeof createRoot>;
+  const showAllLabel = 'Show all recordings on one page';
+  const showByPagesLabel = 'Browse by page';
+  const button = (label: string) => [...host.querySelectorAll('button')]
+    .find(button => button.textContent?.trim() === label);
+  const navigation = () => host.querySelector('nav[aria-label="trainingDatasets"]');
+  const recordings = () => [...host.querySelectorAll('button[aria-expanded] span.block.truncate.text-sm')]
+    .map(title => title.textContent);
+  const titles = (count: number) => Array.from({ length: count }, (_, index) => `Recording ${index + 1}`);
+  const openDataset = async (count: number) => {
+    const items = titles(count).map((title, index) => ({
+      id: `item-${index + 1}`, title, source: `item-${index + 1}.wav`,
+      seconds: 12, lyrics_state: 'done', style_state: 'done', style: 'Ready',
+    }));
+    const state = { runs: [], datasets: [{ id: 'set', name: 'Paged dataset', items }],
+      recipe_defaults: {}, recipe_fields: [], pack: [], listen: { ready: true } };
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async () => Response.json(state));
+    root = createRoot(host);
+    await act(async () => root.render(<TrainingPanel />));
+    const open = [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Paged dataset'))!;
+    await act(async () => open.click());
+  };
+
+  afterEach(async () => {
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  });
+
+  it('starts with the first page and offers to show all recordings', async () => {
+    await openDataset(26);
+    expect(recordings()).toEqual(titles(25));
+    expect(navigation()?.textContent).toBe('1–25 / 26');
+    expect(button(showAllLabel)).toBeDefined();
+  });
+
+  it('puts every recording in the DOM and closes the expanded row in all-recordings mode', async () => {
+    await openDataset(26);
+    const firstRecording = [...host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]')]
+      .find(button => button.textContent?.includes('Recording 1Ready'))!;
+    await act(async () => firstRecording.click());
+    expect(firstRecording.getAttribute('aria-expanded')).toBe('true');
+    await act(async () => button(showAllLabel)!.click());
+    expect(recordings()).toEqual(titles(26));
+    expect(firstRecording.getAttribute('aria-expanded')).toBe('false');
+    expect(navigation()).toBeNull();
+    expect(host.textContent).not.toContain('/ 26');
+    expect(button(showByPagesLabel)).toBeDefined();
+  });
+
+  it('restores pagination when leaving all-recordings mode', async () => {
+    await openDataset(26);
+    await act(async () => button(showAllLabel)!.click());
+    await act(async () => button(showByPagesLabel)!.click());
+    expect(navigation()?.textContent).toBe('1–25 / 26');
+    expect(recordings()).toEqual(titles(25));
+  });
+
+  it('does not offer a display mode switch when all recordings fit on one page', async () => {
+    await openDataset(25);
+    expect(recordings()).toEqual(titles(25));
+    expect(navigation()).toBeNull();
+    expect(button(showAllLabel)).toBeUndefined();
+    expect(button(showByPagesLabel)).toBeUndefined();
+  });
 });
 
 it.each([undefined, 'ruach-rs-tw-2.0x0.75'])('starts the trainer with training base %s', async base => {

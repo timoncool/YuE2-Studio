@@ -1162,6 +1162,8 @@ export const trainingPanelStrings = {
     revealFailed: 'Could not open the folder.',
     needsDriver: 'Training needs NVIDIA driver {driver} or newer.',
     downloadDriver: 'Download driver',
+    trainingShowAllSongs: 'Show all recordings on one page',
+    trainingShowByPages: 'Browse by page',
   },
   ru: {
     loadFailed: 'Не удалось открыть обучение.',
@@ -1172,6 +1174,8 @@ export const trainingPanelStrings = {
     revealFailed: 'Не удалось открыть папку.',
     needsDriver: 'Для обучения нужен драйвер NVIDIA {driver} или новее.',
     downloadDriver: 'Скачать драйвер',
+    trainingShowAllSongs: 'Показать все записи на одной странице',
+    trainingShowByPages: 'Листать по страницам',
   },
   zh: {
     loadFailed: '无法打开训练。',
@@ -1182,6 +1186,8 @@ export const trainingPanelStrings = {
     revealFailed: '无法打开文件夹。',
     needsDriver: '训练需要 NVIDIA 驱动 {driver} 或更高版本。',
     downloadDriver: '下载驱动',
+    trainingShowAllSongs: '在一页显示所有录音',
+    trainingShowByPages: '分页浏览',
   },
   ja: {
     loadFailed: '学習画面を開けませんでした。',
@@ -1192,6 +1198,8 @@ export const trainingPanelStrings = {
     revealFailed: 'フォルダーを開けませんでした。',
     needsDriver: '学習には NVIDIA ドライバー {driver} 以降が必要です。',
     downloadDriver: 'ドライバーをダウンロード',
+    trainingShowAllSongs: 'すべての録音を1ページに表示',
+    trainingShowByPages: 'ページごとに表示',
   },
   ko: {
     loadFailed: '학습 화면을 열 수 없습니다.',
@@ -1202,6 +1210,8 @@ export const trainingPanelStrings = {
     revealFailed: '폴더를 열 수 없습니다.',
     needsDriver: '학습에는 NVIDIA 드라이버 {driver} 이상이 필요합니다.',
     downloadDriver: '드라이버 다운로드',
+    trainingShowAllSongs: '모든 녹음을 한 페이지에 표시',
+    trainingShowByPages: '페이지별로 보기',
   },
   pt: {
     loadFailed: 'Não foi possível abrir o treino.',
@@ -1212,5 +1222,7 @@ export const trainingPanelStrings = {
     revealFailed: 'Não foi possível abrir a pasta.',
     needsDriver: 'O treino requer o controlador NVIDIA {driver} ou mais recente.',
     downloadDriver: 'Transferir controlador',
+    trainingShowAllSongs: 'Mostrar todas as gravações numa página',
+    trainingShowByPages: 'Navegar por páginas',
   },
 };
