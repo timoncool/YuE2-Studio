@@ -14,6 +14,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 #[derive(Deserialize)]
@@ -77,13 +78,28 @@ fn included(kind: &str, exclude: &HashSet<Category>) -> bool {
     })
 }
 
-/// A transfer is running; the window and agents read it from the list of sources.
-pub(super) static IMPORTING: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+pub(super) static IMPORTING: ImportActivity = ImportActivity(AtomicUsize::new(0));
 
-struct Running;
-impl Drop for Running {
+pub(super) struct ImportActivity(AtomicUsize);
+
+impl ImportActivity {
+    pub(super) fn load(&self, ordering: Ordering) -> bool {
+        self.0.load(ordering) != 0
+    }
+
+    fn start(&self) -> Running<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Running { count: &self.0 }
+    }
+}
+
+struct Running<'a> {
+    count: &'a AtomicUsize,
+}
+
+impl Drop for Running<'_> {
     fn drop(&mut self) {
-        IMPORTING.store(false, std::sync::atomic::Ordering::SeqCst);
+        self.count.fetch_sub(1, Ordering::SeqCst);
     }
 }
 
@@ -91,8 +107,7 @@ pub(crate) async fn import(
     State(state): State<AppState>,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    IMPORTING.store(true, std::sync::atomic::Ordering::SeqCst);
-    let running = Running;
+    let running = IMPORTING.start();
     let result = tokio::task::spawn_blocking(move || {
         let _running = running;
         transfer_selected(&state.library, &request.path, &request.exclude)
@@ -859,6 +874,22 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_status_stays_active_until_both_overlapping_imports_finish() {
+        let activity = ImportActivity(AtomicUsize::new(0));
+        assert!(!activity.load(Ordering::SeqCst));
+
+        let first = activity.start();
+        let second = activity.start();
+        assert!(activity.load(Ordering::SeqCst));
+
+        drop(first);
+        assert!(activity.load(Ordering::SeqCst));
+
+        drop(second);
+        assert!(!activity.load(Ordering::SeqCst));
+    }
 
     #[test]
     fn sidecar_backfill_counts_the_song_and_respects_later_removals() -> Result<()> {
