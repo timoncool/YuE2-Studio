@@ -22,19 +22,28 @@ function Invoke-Native([string]$Failure, [scriptblock]$Command) {
 }
 
 function Assert-Download([string]$Name, $Entry, $PreviousEntries, [string]$Temp) {
-    foreach ($before in $PreviousEntries) {
-        if ($before.url -ceq $Entry.url -and $before.sha256 -eq $Entry.sha256 -and $before.bytes -eq $Entry.bytes) { return }
+    $previousUrls = foreach ($before in $PreviousEntries) {
+        if ($before.sha256 -eq $Entry.sha256 -and $before.bytes -eq $Entry.bytes) {
+            $before.url
+            $before.mirrors
+        }
     }
 
-    Write-Output "[..] checking $Name"
-    try {
-        Invoke-Native "${Name}: $($Entry.url) is not reachable" { curl.exe -fsSL --retry 3 -o $Temp $Entry.url }
-        $length = (Get-Item $Temp).Length
-        $sha = (Get-FileHash -Algorithm SHA256 $Temp).Hash.ToLowerInvariant()
-        if ($length -ne $Entry.bytes -or $sha -ne $Entry.sha256) {
-            throw "[ERROR] ${Name}: served $length bytes, SHA $sha; the table says $($Entry.bytes), $($Entry.sha256)"
-        }
-    } finally { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
+    $urls = @($Entry.url)
+    if ($Entry.mirrors) { $urls += $Entry.mirrors }
+    foreach ($url in $urls) {
+        if ($previousUrls -ccontains $url) { continue }
+
+        Write-Output "[..] checking ${Name}: $url"
+        try {
+            Invoke-Native "${Name}: $url is not reachable" { curl.exe -fsSL --retry 3 -o $Temp $url }
+            $length = (Get-Item $Temp).Length
+            $sha = (Get-FileHash -Algorithm SHA256 $Temp).Hash.ToLowerInvariant()
+            if ($length -ne $Entry.bytes -or $sha -ne $Entry.sha256) {
+                throw "[ERROR] ${Name}: $url served $length bytes, SHA $sha; the table says $($Entry.bytes), $($Entry.sha256)"
+            }
+        } finally { Remove-Item -LiteralPath $Temp -Force -ErrorAction SilentlyContinue }
+    }
 }
 
 $root = Split-Path -Parent $PSScriptRoot
