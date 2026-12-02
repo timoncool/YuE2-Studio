@@ -1376,7 +1376,7 @@ mod tests {
 
     #[tokio::test]
     async fn training_download_failure_finishes_prepare_without_taking_the_engine_lease() {
-        let engine_use = tokio::sync::RwLock::new(());
+        let engine_use = Arc::new(tokio::sync::RwLock::new(()));
         let job = Job {
             dataset: "dataset".into(), items: Some(vec!["track".into()]), lyrics: true,
             skip_asr: false, style: true, language: Some("en".into()), language_resolved: false, train: None, writer: Writer::Studio,
@@ -1386,7 +1386,9 @@ mod tests {
         update(&shared, |status| status.pending.push("track".into()));
         let outcome = run_on_card(
             async {
-                assert!(engine_use.try_write().is_ok());
+                // the engine watchdog starts the engine meanwhile: it takes the very lock the card would
+                let _watchdog = engine_use.clone().try_write_owned().expect("the card is free while downloading");
+                tokio::task::yield_now().await;
                 anyhow::bail!("Hugging Face is unreachable");
             },
             async { panic!("a failed download must not take the card") },
@@ -1403,6 +1405,31 @@ mod tests {
         assert_eq!((failure.item.as_str(), failure.step), ("", "job"));
         assert_eq!(failure.error, "download the speech recogniser: Hugging Face is unreachable");
         assert_eq!(status.retry.as_ref().unwrap().items.as_deref().unwrap(), &[String::from("track")]);
+    }
+
+    #[tokio::test]
+    async fn the_card_is_taken_only_after_the_downloads_and_held_for_the_work() {
+        let engine_use = Arc::new(tokio::sync::RwLock::new(()));
+        let events = Mutex::new(Vec::<&str>::new());
+        let outcome = run_on_card(
+            async {
+                events.lock().unwrap().push("download");
+                assert!(engine_use.clone().try_write_owned().is_ok(), "the lease is free during the download");
+                Ok(())
+            },
+            async {
+                events.lock().unwrap().push("card");
+                engine_use.clone().try_write_owned().ok()
+            },
+            async {
+                events.lock().unwrap().push("work");
+                assert!(engine_use.try_write().is_err(), "the card is held while the work runs");
+                Ok(())
+            },
+        ).await;
+        outcome.unwrap();
+        assert_eq!(*events.lock().unwrap(), ["download", "card", "work"]);
+        assert!(engine_use.try_write().is_ok(), "the card is released after the work");
     }
 
     #[tokio::test]
