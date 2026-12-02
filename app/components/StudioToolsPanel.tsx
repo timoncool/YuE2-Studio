@@ -149,9 +149,9 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       if (event.type !== 'updated' || event.action.type !== 'invalidate') return;
       const { query } = event;
       if (query.options.queryFn !== loadNativeLibrarySongs && query.queryKey !== restoreLibraryKey) return;
-      // Invalidation otherwise reuses the pre-change request when there is no cached data.
+      // Revert the invalidation too, so another change can interrupt the replacement read.
       if (query.state.data === undefined && query.state.fetchStatus === 'fetching') {
-        void query.cancel({ silent: true });
+        void query.cancel({ silent: true, revert: true });
       }
     });
   }, [queryClient, tool]);

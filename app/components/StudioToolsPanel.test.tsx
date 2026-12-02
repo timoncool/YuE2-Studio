@@ -10,7 +10,7 @@ import { toolsPageStrings } from '../i18n/toolsPage';
 import { en } from '../i18n/en';
 import { restoreToolStrings } from '../i18n/restoreTool';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
-import { queryClient } from '../services/studioQueries';
+import { libraryChanged, queryClient } from '../services/studioQueries';
 import type { NativeLibrarySong } from '../types';
 import { StudioToolsPanel } from './StudioToolsPanel';
 
@@ -123,10 +123,12 @@ it.each(['after lookup', 'during lookup', 'cached replacement', 'file restoratio
   const selectedId = scenario === 'file restoration' ? fileRestoration.id : scenario === 'stem of file restoration' ? stem.id : track.id;
   let library = scenario === 'cached replacement' ? [track, replacement]
     : scenario === 'file restoration' || scenario === 'stem of file restoration' ? [fileRestoration, stem] : [];
+  let listReads = 0;
   const start = vi.fn((_request: RequestInit | undefined) => Response.json({}));
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/library/songs') {
+      listReads++;
       const tracks = library;
       await firstLookup;
       return Response.json(tracks);
@@ -191,11 +193,18 @@ it.each(['after lookup', 'during lookup', 'cached replacement', 'file restoratio
         expect(restoreButton()?.disabled).toBe(true);
       });
     }
-    library = [track];
-    await act(async () => window.dispatchEvent(new Event('yue:library-changed')));
     if (scenario === 'during lookup') {
-      await until(() => expect(queryClient.getQueryState(['library', 'songs'])?.isInvalidated).toBe(true));
+      const initialReads = listReads;
+      await act(async () => libraryChanged());
+      expect(listReads).toBeGreaterThan(initialReads);
+      const replacementReads = listReads;
+      library = [track];
+      await act(async () => libraryChanged());
+      expect(listReads).toBeGreaterThan(replacementReads);
       await act(async () => finishFirstLookup());
+    } else {
+      library = [track];
+      await act(async () => window.dispatchEvent(new Event('yue:library-changed')));
     }
     await until(() => {
       expect(trackInput()?.value).toBe(track.title);
