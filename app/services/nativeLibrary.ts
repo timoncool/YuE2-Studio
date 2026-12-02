@@ -29,7 +29,7 @@ interface NativePlaylist {
 
 function nativeDate(value: string): Date {
   const epochSeconds = Number(value);
-  return Number.isFinite(epochSeconds) && epochSeconds > 0 ? new Date(epochSeconds * 1000) : new Date(value);
+  return value === '0' || (Number.isFinite(epochSeconds) && epochSeconds > 0) ? new Date(epochSeconds * 1000) : new Date(value);
 }
 
 function numberMetadata(metadata: Record<string, unknown> | null | undefined, key: string): number | undefined {
@@ -72,6 +72,7 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
   const metadata = song.metadata ?? {};
   const tags = Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : [];
   const seconds = numberMetadata(metadata, 'duration_seconds') ?? numberMetadata(metadata, 'duration');
+  const rating = numberMetadata(metadata, 'rating');
 
   return {
     id: song.id,
@@ -91,6 +92,7 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
     createdAt: nativeDate(song.created_at),
     madeByJob: stringMetadata(metadata, 'job_id'),
     liked: metadata.liked === true,
+    rating: rating !== undefined && Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : undefined,
     recorded: metadata.recorded === true,
     fromPerson: song.source === 'mic' || song.source === 'audio_import',
     note: stringMetadata(metadata, 'note'),
@@ -325,13 +327,26 @@ export async function emptyTrash(): Promise<void> {
 }
 
 /** The thumbs-up, set or taken back in the library; answers with the song as stored. */
-export async function setNativeSongLiked(id: string, liked: boolean): Promise<Song> {
+export async function setNativeSongLiked(id: string, liked: boolean, likedAt?: Date): Promise<Song> {
   const response = await fetch(`/v1/library/songs/${encodeURIComponent(id)}/liked`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ liked }),
+    body: JSON.stringify({
+      liked,
+      liked_at: liked && likedAt ? String(Math.floor(likedAt.getTime() / 1000)) : undefined,
+    }),
   });
   if (!response.ok) throw new Error(`Native like failed (${response.status})`);
+  return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
+}
+
+export async function setNativeSongRating(id: string, rating: number | null): Promise<Song> {
+  const response = await fetch(`/v1/library/songs/${encodeURIComponent(id)}/rating`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ rating }),
+  });
+  if (!response.ok) throw new Error(`Native rating failed (${response.status})`);
   return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
 }
 

@@ -38,6 +38,7 @@ export interface Song {
   audioUrl?: string;
   /** The thumbs-up, kept with the song in the library. */
   liked?: boolean;
+  rating?: number;
   /** Recorded in the studio from the microphone: a voice, a hummed melody, a sample. */
   recorded?: boolean;
   /** A microphone take or an audio file the person added. */
