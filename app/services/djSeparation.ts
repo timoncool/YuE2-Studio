@@ -47,12 +47,12 @@ export async function readDjNativeStems(songId: string): Promise<string[]> {
   const response = await fetch('/v1/library/songs/' + encodeURIComponent(songId) + '/stems');
   await requireDjSeparationResponse(response, 'Could not load native stem information');
   const body: { stems?: string[]; run?: DjSeparationStatus['run'] } = await response.json();
+  if (!Array.isArray(body.stems)) throw new Error('The separator did not return a stem list.');
   // A re-separation can replace a previous six-stem job with a two-stem job.
   // Prefer the latest completed job's files to avoid summing stale channels.
-  if (body.run?.done && !body.run.error && !body.run.code && body.run.song_id === songId && body.run.stems?.length) return body.run.stems;
-  if (!Array.isArray(body.stems)) throw new Error('The separator did not return a stem list.');
+  if (body.run?.done && !body.run.error && !body.run.code && body.run.song_id === songId && body.run.stems.length) return body.run.stems;
   const stems = body.stems;
-  // If both engines left files, prefer the deck's grouped library takes over an ambiguous blend.
+  // Files of both engines on disk are ambiguous; an empty list sends the deck to its grouped library takes.
   return stems.includes('instrumental') && stems.some(name => name !== 'instrumental' && name !== 'vocals') ? [] : stems;
 }
 

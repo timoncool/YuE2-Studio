@@ -16,7 +16,8 @@ import { DjPitchFader } from './DjPitchFader';
 import { cancelDjSeparation, readDjNativeStems, readDjSeparationStatus, startDjSeparation, installDjSeparationEngine, djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
 import { useI18n } from '../../context/I18nContext';
 import { djStemName, djStrings } from '../../i18n/dj';
-import { SecondaryButton } from '../kit/Buttons';
+import { PrimaryButton, SecondaryButton } from '../kit/Buttons';
+import { Dialog } from '../kit/Dialog';
 import { ErrorNote } from '../kit/ErrorNote';
 
 const useDj = () => djStrings[useI18n().language];
@@ -25,7 +26,7 @@ type DeckIndex = 0 | 1;
 type BrowserSource = 'all' | 'unassigned' | 'liked' | 'stems' | `collection:${string}`;
 type SeparationAction =
   | { kind: 'install'; engine: DjSeparationEngine }
-  | { kind: 'separate'; index: DeckIndex; songId: string; engine: DjSeparationEngine }
+  | { kind: 'separate'; index: DeckIndex; songId: string; engine: DjSeparationEngine; replaceConfirmed?: boolean }
   | { kind: 'cancel'; songId: string };
 
 const TIME = (seconds: number): string => {
@@ -343,6 +344,7 @@ export const DjMode: React.FC<{
   const [installingEngine, setInstallingEngine] = useState<DjSeparationEngine | null>(null);
   const [statusError, setStatusError] = useState<string | null>(null);
   const [actionError, setActionError] = useState<{ action: SeparationAction; detail: string } | null>(null);
+  const [replaceAsk, setReplaceAsk] = useState<Extract<SeparationAction, { kind: 'separate' }> | null>(null);
   const [stemLoadErrors, setStemLoadErrors] = useState<Partial<Record<DeckIndex, { songId: string; detail: string } | null>>>({});
   const pendingMix = useRef<Blob | null>(null);
   const finishing = useRef(false);
@@ -580,7 +582,10 @@ export const DjMode: React.FC<{
         if (!djEngineReady(separation, engine)) throw new Error(s.engineNotInstalled);
         const existing = await readDjNativeStems(songId);
         if (deck.state.song?.id !== songId) return;
-        if ((existing.length || deck.state.stems.length) && !window.confirm(s.replaceStems)) return;
+        if ((existing.length || deck.state.stems.length) && !action.replaceConfirmed) {
+          setReplaceAsk(action);
+          return;
+        }
         await startDjSeparation(songId, engine);
         startedHere.current = { songId, engine };
       } else {
@@ -726,6 +731,19 @@ export const DjMode: React.FC<{
           <button className={`${button} flex items-center gap-1.5`} type="button" onClick={leave}><X size={16} /> {s.backToStudio}</button>
         </div>
       </header>
+      {replaceAsk && (
+        <Dialog title={s.stems} closeLabel={s.cancel} onClose={() => setReplaceAsk(null)}>
+          <p className="px-5 py-4 text-sm text-zinc-700 dark:text-zinc-200">{s.replaceStems}</p>
+          <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-3 dark:border-white/10">
+            <SecondaryButton onClick={() => setReplaceAsk(null)}>{s.cancel}</SecondaryButton>
+            <PrimaryButton onClick={() => {
+              const confirmed = { ...replaceAsk, replaceConfirmed: true };
+              setReplaceAsk(null);
+              void runSeparationAction(confirmed);
+            }}>{s.replace}</PrimaryButton>
+          </div>
+        </Dialog>
+      )}
       {error && <p role="alert" className="bg-rose-900/30 px-4 py-1.5 text-xs text-rose-200">{error}</p>}
       {statusError && !mixer?.decks.some(deck => deck.state.song) && <div className="px-4 py-1.5">
         <ErrorNote compact text={s.separationFailed} detail={statusError}
