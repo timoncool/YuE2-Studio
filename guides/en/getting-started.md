@@ -110,6 +110,10 @@ The preview shows the source folder, songs, playlists and space needed on the de
 
 Open an imported song in **Library** to play the original recording. To make a new song with the familiar engine, open **Create** and select the native ACE-Step or MiniMax engine and model.
 
+Keep the old ACE-Step or MiniMax studio with its models, components, LoRA and songs until the import has finished and the songs play in YuE2; remove or uninstall it only after that.
+
+**Which model to start with on a small machine.** On a Mac with an M chip and 16 GB of memory, or a graphics card with 8 GB or less, start with the ACE-Step **light** set; with 24 GB or more on a Mac, or a card with 16 GB or more, YuE2 and MiniMax Music3 run well too. On a MacBook Air with an M3 and 16 GB, a YuE2 light song took 20–30 minutes (sometimes 60–120), an ACE-Step light song 10–20 minutes. This advice comes from [pull request #575](https://github.com/timoncool/YuE2-Studio/pull/575) by john-data-chen.
+
 ### Install Windows runtime archives manually
 
 If a runtime download fails, open the studio data folder from Settings. Download the
