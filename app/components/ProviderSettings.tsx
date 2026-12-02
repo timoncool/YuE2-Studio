@@ -228,19 +228,17 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean | undefined }> = (
       </h4>
       {cloudReady && (
         <div className="flex items-center gap-3">
-          <button
-            type="button"
+          <SecondaryButton
             onClick={() => { setError(null); void loadCatalog(true); }}
             disabled={loadingCatalog}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
           >
             <RefreshCw size={13} className={loadingCatalog ? 'animate-spin' : ''} /> {t('refreshCatalog')}
-          </button>
+          </SecondaryButton>
           {catalog && <span className="text-xs text-zinc-500">{catalog.models.length}</span>}
         </div>
       )}
       {selection && (
-        <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+        <div>
           <div className="flex flex-wrap items-center justify-between gap-2">
             <span className="text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('coverArt')}</span>
             <div className="flex rounded-lg border border-zinc-200 p-0.5 dark:border-white/10">

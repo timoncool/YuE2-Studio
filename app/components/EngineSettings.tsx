@@ -462,7 +462,9 @@ export const EngineSettings: React.FC = () => {
         {setup?.engine_on_processor && <span className="mt-2 block"><Notice variant="plain" role={null} text={tt('engineOnProcessorHint')} /></span>}
       </div>
 
-      <WhereItRuns trainingVram={trainingVram} failure={trainingFailure} />
+      <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+        <WhereItRuns trainingVram={trainingVram} failure={trainingFailure} />
+      </div>
 
       {(showGpuChoice || runningGpu) && (
         <div className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
