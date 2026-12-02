@@ -3886,7 +3886,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
           {mode === 'cover' && (
             <Card title={tt('coverTitle')} icon={<AudioLines size={13} />}>
-              <p className="mb-2 text-[11px] leading-4 text-zinc-500">{tt('coverScoreDifference')}</p>
               <Switch checked={coverMelodyOnly} onChange={setCoverMelodyOnly} label={tt('coverMelodyOnly')} hint={tt('coverMelodyOnlyHint')} />
               {!transcriberReady && (
                 <div className="mt-3"><Notice text={tt('transcriberMissing')}
