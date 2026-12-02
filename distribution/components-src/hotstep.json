@@ -150,33 +150,33 @@
       "marker": "sa3-dit-base-BF16.gguf",
       "note": "HOT-Step Stable Audio 3 CUDA training component."
     },
-    "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll": {
+    "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll": {
       "label": "cublas64_12.dll",
       "kind": "model",
       "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cublas64_12.dll",
       "bytes": 113712640,
       "sha256": "0a60a7ecbf906f7f3842826fecaf412f1587ff6269729339245a1ec224364161",
-      "path": "runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll",
+      "path": "runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll",
       "marker": "cublas64_12.dll",
       "note": "HOT-Step Stable Audio 3 CUDA training component."
     },
-    "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll": {
+    "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll": {
       "label": "cublasLt64_12.dll",
       "kind": "model",
       "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cublasLt64_12.dll",
       "bytes": 692441600,
       "sha256": "a21ddfc1c9cd090ab07d2c6aad235aa4f15fe60fe896d5db28adf7a279c09ef3",
-      "path": "runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll",
+      "path": "runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll",
       "marker": "cublasLt64_12.dll",
       "note": "HOT-Step Stable Audio 3 CUDA training component."
     },
-    "hotstep/runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll": {
+    "hotstep/runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll": {
       "label": "cudart64_12.dll",
       "kind": "model",
       "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cudart64_12.dll",
       "bytes": 573952,
       "sha256": "9d9b868955149875ac4ef43442aaaa8913d4a7b3e4d6dd60ee871626aa045768",
-      "path": "runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll",
+      "path": "runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll",
       "marker": "cudart64_12.dll",
       "note": "HOT-Step Stable Audio 3 CUDA training component."
     },
@@ -320,23 +320,23 @@
       "marker": "vae-BF16.gguf",
       "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
     },
-    "hotstep/runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua": {
+    "hotstep/runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua": {
       "label": "euler.lua",
       "kind": "model",
-      "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/cdef1b0d67afa96b4b202ce69d0aed793af2be2e/engine/plugins/solvers/euler.lua",
+      "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/335e378dca17c253a4a55dc612e9e1bc885e0aaa/engine/plugins/solvers/euler.lua",
       "bytes": 521,
       "sha256": "db90641436e49d2d1f74ebcb26b5919903190b0dc4a4b69b28387885bed4e557",
-      "path": "runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua",
+      "path": "runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua",
       "marker": "euler.lua",
       "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
     },
-    "hotstep/runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua": {
+    "hotstep/runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua": {
       "label": "apg.lua",
       "kind": "model",
-      "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/cdef1b0d67afa96b4b202ce69d0aed793af2be2e/engine/plugins/guidance/apg.lua",
+      "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/335e378dca17c253a4a55dc612e9e1bc885e0aaa/engine/plugins/guidance/apg.lua",
       "bytes": 1073,
       "sha256": "ea804bb957fd99724acb7b199d5214526c350c0355353de155fb8fc5aa869f4b",
-      "path": "runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua",
+      "path": "runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua",
       "marker": "apg.lua",
       "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
     },
@@ -428,9 +428,9 @@
           "pt": "HOT-Step trainer CUDA 12 libraries"
         },
         "roles": {
-          "runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll",
-          "runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll",
-          "runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll"
+          "runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll",
+          "runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll",
+          "runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll"
         }
       },
       {
@@ -501,8 +501,8 @@
           "models/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf": "hotstep/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf",
           "models/ace-step-1.5/Qwen3-Embedding-0.6B-BF16.gguf": "hotstep/ace-step-1.5/Qwen3-Embedding-0.6B-BF16.gguf",
           "models/ace-step-1.5/vae-BF16.gguf": "hotstep/ace-step-1.5/vae-BF16.gguf",
-          "runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua": "hotstep/runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua",
-          "runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua": "hotstep/runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua"
+          "runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua": "hotstep/runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua",
+          "runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua": "hotstep/runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua"
         }
       },
       {

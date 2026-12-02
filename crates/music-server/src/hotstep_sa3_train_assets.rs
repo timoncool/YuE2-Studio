@@ -1,8 +1,8 @@
 use crate::downloads::{Asset, AssetKind, Downloader};
 use std::path::PathBuf;
 
-const FOLDER: &str = "hotstep-1.5.2-cuda12.8";
-const ZIP_URL: &str = "https://github.com/scragnog/HOT-Step-CPP/releases/download/v1.5.2/HOT-Step-CPP-v1.5.2-win-x64-cuda12.8.zip";
+const FOLDER: &str = "hotstep-1.6.0-cuda12.8";
+const ZIP_URL: &str = "https://github.com/scragnog/HOT-Step-CPP/releases/download/v1.6.0/HOT-Step-CPP-v1.6.0-win-x64-cuda12.8.zip";
 pub(super) const BASE: &str = "sa3-dit-base-BF16.gguf";
 
 /// The Stable Audio 3 base the trainer starts from, in the component catalogue's HOT-Step sets.
@@ -19,18 +19,18 @@ fn cuda() -> Vec<&'static Asset> {
 #[cfg(windows)]
 macro_rules! member {
     ($name:literal) => {
-        concat!("app/v1.5.2-cdef1b0d67af-cuda12.8/engine/", $name)
+        concat!("app/v1.6.0-335e378dca17-cuda12.8/engine/", $name)
     };
 }
 
 #[cfg(windows)]
 const TRAINER: Asset = Asset {
-    id: "hotstep-1.5.2-win-cuda12",
-    label: "HOT-Step CUDA 12.8 trainer 1.5.2",
+    id: "hotstep-1.6.0-win-cuda12",
+    label: "HOT-Step CUDA 12.8 trainer 1.6.0",
     kind: AssetKind::Runtime,
     url: ZIP_URL,
-    relative_path: "runtime/HOT-Step-CPP-v1.5.2-win-x64-cuda12.8.zip",
-    bytes: 304_618_168,
+    relative_path: "runtime/HOT-Step-CPP-v1.6.0-win-x64-cuda12.8.zip",
+    bytes: 305_759_165,
     unzip_into: Some(FOLDER),
     marker: "ace-train.exe",
     pick: &[
@@ -111,5 +111,22 @@ pub(super) fn has_size(downloader: &Downloader, asset: &Asset) -> bool {
 }
 
 pub(super) fn sha256(url: &str) -> Option<&'static str> {
-    (url == ZIP_URL).then_some("a7a0d836dd053c74a3aeb5eb40014bbbf079f7f04dbf387423fa2f24a9a6e446")
+    (url == ZIP_URL).then_some("295bf806ea881ae04ea267c94ed5041e883cc359304c187c2b1d45b83046f3f1")
+}
+
+#[cfg(all(test, windows))]
+#[test]
+fn cuda_trainer_matches_the_v1_6_0_release() {
+    let archive = "HOT-Step-CPP-v1.6.0-win-x64-cuda12.8.zip";
+    assert_eq!(TRAINER.url, format!("https://github.com/scragnog/HOT-Step-CPP/releases/download/v1.6.0/{archive}"));
+    assert_eq!(TRAINER.relative_path, format!("runtime/{archive}"));
+    assert_eq!(TRAINER.bytes, 305_759_165);
+    assert_eq!(TRAINER.unzip_into, Some("hotstep-1.6.0-cuda12.8"));
+    let member_prefix = "app/v1.6.0-335e378dca17-cuda12.8/engine/";
+    assert!(TRAINER.pick.iter().all(|member| member.starts_with(member_prefix)));
+    assert!(TRAINER.pick.contains(&"app/v1.6.0-335e378dca17-cuda12.8/engine/ace-train.exe"));
+    assert_eq!(
+        crate::pin_sha::sha256(TRAINER.url),
+        Some("295bf806ea881ae04ea267c94ed5041e883cc359304c187c2b1d45b83046f3f1"),
+    );
 }
