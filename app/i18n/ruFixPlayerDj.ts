@@ -1,6 +1,7 @@
 import type { Language } from './translations';
 
 const en = {
+  winampStartFailed: 'Could not start Winamp',
   eqPreset_flat: 'Flat',
   eqPreset_classical: 'Classical',
   eqPreset_club: 'Club',
@@ -37,6 +38,7 @@ export type EqPresetLabelKey = Extract<keyof typeof en, `eqPreset_${string}`>;
 export const ruFixPlayerDj: Record<Language, typeof en> = {
   en,
   ru: {
+    winampStartFailed: 'Не удалось запустить Winamp',
     eqPreset_flat: 'Ровный',
     eqPreset_classical: 'Классика',
     eqPreset_club: 'Клуб',
@@ -68,6 +70,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'Не удалось подготовить программу WebGL для визуализатора',
   },
   zh: {
+    winampStartFailed: '无法启动 Winamp',
     eqPreset_flat: '平直',
     eqPreset_classical: '古典',
     eqPreset_club: '俱乐部',
@@ -99,6 +102,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '无法准备可视化器的 WebGL 程序',
   },
   ja: {
+    winampStartFailed: 'Winamp を起動できませんでした',
     eqPreset_flat: 'フラット',
     eqPreset_classical: 'クラシック',
     eqPreset_club: 'クラブ',
@@ -130,6 +134,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'ビジュアライザーの WebGL プログラムを準備できませんでした',
   },
   ko: {
+    winampStartFailed: 'Winamp를 시작하지 못했습니다',
     eqPreset_flat: '플랫',
     eqPreset_classical: '클래식',
     eqPreset_club: '클럽',
@@ -161,6 +166,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '시각화 도구의 WebGL 프로그램을 준비하지 못했습니다',
   },
   pt: {
+    winampStartFailed: 'Não foi possível iniciar o Winamp',
     eqPreset_flat: 'Plano',
     eqPreset_classical: 'Clássica',
     eqPreset_club: 'Clube',
