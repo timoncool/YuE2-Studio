@@ -114,22 +114,81 @@ it.each([undefined, 'another-set'])('leaves the YuE2 download when the job profi
   }
 });
 
-it('does not start weights if the runtime becomes installed while cancellation is pending', async () => {
+it.each([
+  { engine: 'acestep-cpp', name: 'ACE-Step' },
+  { engine: 'minimaxmusic-cpp', name: 'MiniMax' },
+] as const)('submits the whole $name set before closing and reattaches without restarting it', async ({ engine, name }) => {
+  vi.useFakeTimers();
+  const selected = { id: 'light', label: 'Light', total_bytes: 100, ready: false, missing: ['backbone'] };
+  const path = `/v1/music/native/${engine}`;
+  let runtimeInstalled = false;
+  let weightsInstalled = false;
+  const request = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === `${path}/profiles/install` && options?.method === 'POST') return Response.json({ installing: true });
+    if (url === `${path}/runtime` && !options?.method) return Response.json({
+      installed: runtimeInstalled,
+      download: { downloaded_bytes: 20, total_bytes: 100, done: runtimeInstalled },
+    });
+    if (url === `${path}/profiles` && !options?.method) return Response.json({
+      engine_installed: runtimeInstalled,
+      profiles: [{ ...selected, ready: weightsInstalled, installing: !weightsInstalled,
+        download: { downloaded_bytes: weightsInstalled ? 100 : 60, total_bytes: 100, done: weightsInstalled } }],
+    });
+    throw new Error(`Unexpected request: ${options?.method} ${url}`);
+  });
+  vi.stubGlobal('fetch', request);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const onReady = vi.fn();
+  const picker = (profile: typeof selected & { installing?: boolean; install_stage?: 'engine' | 'model' }) => (
+    <NativeModelSetPicker engine={engine} name={name} engineInstalled={runtimeInstalled}
+      profiles={[profile]} selected={profile} onSelect={vi.fn()} onChanged={vi.fn()} onReady={onReady} />
+  );
+  try {
+    await act(async () => root.render(picker(selected)));
+    await act(async () => host.querySelector('button')!.click());
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toContain('Downloading the engine');
+    const writes = () => request.mock.calls.filter(([, options]) => options?.method);
+    expect(writes()).toEqual([[`${path}/profiles/install`, expect.objectContaining({
+      method: 'POST', body: JSON.stringify({ model: selected.id }),
+    })]]);
+
+    await act(async () => root.render(null));
+    await act(async () => root.render(picker({ ...selected, installing: true, install_stage: 'engine' })));
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('20');
+    await act(async () => root.render(null));
+    const lastRequestBeforeClosing = request.mock.calls.length;
+    runtimeInstalled = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
+    expect(request).toHaveBeenCalledTimes(lastRequestBeforeClosing);
+
+    await act(async () => root.render(picker({ ...selected, installing: true, install_stage: 'model' })));
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-label')).toContain('Downloading the model');
+    expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('60');
+    weightsInstalled = true;
+    await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+    expect(onReady).toHaveBeenCalledOnce();
+    expect(writes()).toHaveLength(1);
+  } finally {
+    await act(async () => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
+it('cancels the selected set while the runtime stage is still being observed', async () => {
   vi.useFakeTimers();
   let finishPoll!: (response: Response) => void;
   let finishCancel!: (response: Response) => void;
-  let finishMetadata!: (response: Response) => void;
   const runtimePoll = new Promise<Response>(resolve => { finishPoll = resolve; });
   const cancelRequest = new Promise<Response>(resolve => { finishCancel = resolve; });
-  const metadata = new Promise<Response>(resolve => { finishMetadata = resolve; });
   let runtimeReads = 0;
   const request = vi.fn(async (url: string, options?: RequestInit) => {
-    if (!url.endsWith('/runtime')) return Response.json({});
-    if (options?.method === 'POST') return Response.json({ started: true });
-    if (options?.method === 'DELETE') return cancelRequest;
+    if (url.endsWith('/profiles/install') && options?.method === 'POST') return Response.json({ installing: true });
+    if (url.endsWith('/profiles/install') && options?.method === 'DELETE') return cancelRequest;
+    if (!url.endsWith('/runtime') || options?.method) throw new Error(`Unexpected request: ${options?.method} ${url}`);
     runtimeReads += 1;
     if (runtimeReads === 2) return runtimePoll;
-    if (runtimeReads === 3) return metadata;
     return Response.json({ supported: true, installed: false, bytes: 100 });
   });
   vi.stubGlobal('fetch', request);
@@ -148,15 +207,15 @@ it('does not start weights if the runtime becomes installed while cancellation i
     await act(async () => finishPoll(Response.json({ supported: true, installed: true })));
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
     expect(runtimeReads).toBe(2);
-    expect(request.mock.calls.some(([url]) => url.endsWith('/profiles/install'))).toBe(false);
+    expect(request).toHaveBeenCalledWith('/v1/music/native/acestep-cpp/profiles/install', expect.objectContaining({
+      method: 'DELETE', body: JSON.stringify({ model: 'light' }),
+    }));
 
-    await act(async () => finishCancel(Response.json({ cancelled: false })));
-    expect(runtimeReads).toBe(3);
+    await act(async () => finishCancel(Response.json({ cancelled: true })));
     expect(host.querySelector('button')?.textContent).not.toBe('Cancel');
     expect(host.querySelector<HTMLInputElement>('input[type="radio"]')?.disabled).toBe(false);
-    await act(async () => finishMetadata(Response.json({ supported: true, installed: true, bytes: 100 })));
     await act(async () => { await vi.advanceTimersByTimeAsync(2_000); });
-    expect(request.mock.calls.some(([url]) => url.endsWith('/profiles/install'))).toBe(false);
+    expect(request.mock.calls.filter(([, options]) => options?.method === 'POST')).toHaveLength(1);
   } finally {
     await act(async () => root.unmount());
     vi.useRealTimers();

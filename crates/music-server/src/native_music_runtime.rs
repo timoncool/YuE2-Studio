@@ -1,23 +1,38 @@
 use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Path as FsPath, PathBuf};
-use std::sync::Mutex;
+use std::sync::{Arc, Mutex, atomic::{AtomicBool, Ordering}};
 
 use anyhow::{Context, Result, ensure};
 use axum::{
     Json,
     extract::{Path, State},
     http::StatusCode,
-    response::IntoResponse,
+    response::{IntoResponse, Response},
 };
 use serde::Deserialize;
+use serde_json::{Value, json};
 
 use crate::{
-    AppState, api_error,
+    AppState, api_error, coded_error,
     downloads::{Asset, AssetKind, Downloader, RequestId},
-    install_record,
+    install_record, native_music_models,
 };
 
+pub(super) type SetJobs = BTreeMap<String, SetJob>;
+
+#[derive(Clone)]
+pub(super) struct SetJob {
+    model: String,
+    stage: SetStage,
+}
+
+#[derive(Clone)]
+enum SetStage {
+    Runtime(Arc<AtomicBool>),
+    StartingWeights(Arc<tokio::sync::Mutex<()>>),
+    Failed(String),
+}
 
 #[derive(Deserialize)]
 struct Pin<'a> {
@@ -326,29 +341,16 @@ pub(super) async fn start(
         )
         .into_response();
     };
-    let Ok(guard) = state.native_music_setup.clone().try_lock_owned() else {
-        return api_error(
-            StatusCode::CONFLICT,
-            "A native music runtime installation is already running.".into(),
-        )
-        .into_response();
+    let (guard, pin) = match prepare_runtime(&state, &engine, runtime).await {
+        Ok(prepared) => prepared,
+        Err(response) => return response,
     };
-    let pin = match InstallPin::register(runtime) {
-        Ok(pin) => pin,
-        Err(error) => return api_error(StatusCode::CONFLICT, error.to_string()).into_response(),
-    };
-    state.native_music_downloads.clear_finished(&engine).await;
-    state
-        .engine_runtime
-        .downloader()
-        .clear_finished(&engine)
-        .await;
     tokio::spawn(async move {
         let _guard = guard;
         let _pin = pin;
         let downloader = &state.native_music_downloads;
         let request_id = downloader.reserve_attempt();
-        let result = install(&state, &engine, runtime, request_id).await;
+        let result = install(&state, &engine, runtime, request_id, None).await;
         if let Err(error) = result {
             downloader.fail_attempt(&engine, request_id, format!("{error:#}"));
         }
@@ -360,13 +362,31 @@ pub(super) async fn start(
         .into_response()
 }
 
-async fn install(state: &AppState, engine: &str, runtime: &'static Runtime, request_id: RequestId) -> Result<()> {
+async fn prepare_runtime(
+    state: &AppState, engine: &str, runtime: &'static Runtime,
+) -> Result<(tokio::sync::OwnedMutexGuard<()>, InstallPin), Response> {
+    let guard = state.native_music_setup.clone().try_lock_owned().map_err(|_| api_error(
+        StatusCode::CONFLICT,
+        "A native music runtime installation is already running.".into(),
+    ).into_response())?;
+    let pin = InstallPin::register(runtime)
+        .map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()).into_response())?;
+    state.native_music_downloads.clear_finished(engine).await;
+    state.engine_runtime.downloader().clear_finished(engine).await;
+    Ok((guard, pin))
+}
+
+async fn install(
+    state: &AppState, engine: &str, runtime: &'static Runtime, request_id: RequestId,
+    cancelled: Option<&(dyn Fn() -> bool + Sync)>,
+) -> Result<()> {
     if let Some(cuda) = cuda_build() {
         state
             .engine_runtime
-            .install_missing_for(Some(cuda), engine)
+            .install_missing_with_cancel(Some(cuda), engine, cancelled)
             .await?;
     }
+    ensure!(!cancelled.is_some_and(|check| check()), "cancelled");
     let downloader = &state.native_music_downloads;
     let cache = std::env::var_os("STUDIO_NATIVE_RUNTIME_CACHE")
         .map(PathBuf::from)
@@ -378,17 +398,194 @@ async fn install(state: &AppState, engine: &str, runtime: &'static Runtime, requ
                 .install_local_archive_for_attempt(engine, request_id, &runtime.asset, &path)
                 .await
         }
-        None => downloader.install_all_for_attempt(engine, request_id, &[&runtime.asset], None).await,
+        None => downloader.install_all_for_attempt(engine, request_id, &[&runtime.asset], cancelled).await,
     }
+}
+
+fn set_request(body: &Value) -> Result<(&str, Json<native_music_models::InstallRequest>), Response> {
+    let model = body.get("model").and_then(Value::as_str).ok_or_else(|| {
+        api_error(StatusCode::UNPROCESSABLE_ENTITY, "A native model set ID is required.".into()).into_response()
+    })?;
+    let request = serde_json::from_value(body.clone())
+        .map_err(|error| api_error(StatusCode::UNPROCESSABLE_ENTITY, error.to_string()).into_response())?;
+    Ok((model, Json(request)))
+}
+
+pub(super) async fn start_set(
+    State(state): State<AppState>,
+    Path(engine): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    let (model, request) = set_request(&body)?;
+    let root = crate::native_profile_root().map_err(IntoResponse::into_response)?;
+    let installed = match engine.as_str() {
+        crate::ace::ENGINE_ID => crate::ace::resolve_installation(&root).engine_installed(),
+        crate::native_minimax::ENGINE_ID => crate::native_minimax::Runtime::resolve_installation(&root).engine_installed(),
+        _ => return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")).into_response()),
+    };
+    let mut jobs = state.native_music_set_jobs.lock().await;
+    if let Some(job) = jobs.get(&engine).filter(|job| !matches!(job.stage, SetStage::Failed(_))) {
+        if matches!(&job.stage, SetStage::Runtime(cancelled) if cancelled.load(Ordering::Relaxed)) {
+            return Err(api_error(StatusCode::CONFLICT, "The previous native model set installation is still stopping.".into()).into_response());
+        }
+        if job.model == model {
+            let stage = if matches!(job.stage, SetStage::Runtime(_)) { "engine" } else { "model" };
+            return Ok(Json(json!({"installing": true, "install_stage": stage})));
+        }
+        return Err(coded_error(
+            StatusCode::CONFLICT,
+            "native_set_install_busy",
+            format!("The native model set {} is already installing for {engine}.", job.model),
+        ).into_response());
+    }
+    if installed {
+        let Json(mut response) = native_music_models::install(Path(engine.clone()), request).await?;
+        jobs.remove(&engine);
+        if response["installing"] == true {
+            response["install_stage"] = json!("model");
+        }
+        return Ok(Json(response));
+    }
+    if !crate::components::sets(&engine).iter().any(|set| set.id == model) {
+        return Err(api_error(StatusCode::NOT_FOUND, format!("The component catalogue has no {engine} set {model}.")).into_response());
+    }
+    let runtime = selected(&engine).ok_or_else(|| {
+        api_error(StatusCode::NOT_FOUND, "No native runtime for this engine and platform.".into()).into_response()
+    })?;
+    let (guard, pin) = prepare_runtime(&state, &engine, runtime).await?;
+    let model = model.to_owned();
+    let cancelled = Arc::new(AtomicBool::new(false));
+    jobs.insert(engine.clone(), SetJob { model: model.clone(), stage: SetStage::Runtime(cancelled.clone()) });
+    drop(jobs);
+
+    tokio::spawn(async move {
+        let request_id = state.native_music_downloads.reserve_attempt();
+        let is_cancelled = || cancelled.load(Ordering::Relaxed);
+        let result = install(&state, &engine, runtime, request_id, Some(&is_cancelled)).await;
+        let mut jobs = state.native_music_set_jobs.lock().await;
+        let result = if is_cancelled() { Err(anyhow::anyhow!("cancelled")) } else { result };
+        if let Err(error) = result {
+            let error = format!("{error:#}");
+            state.native_music_downloads.fail_attempt(&engine, request_id, error.clone());
+            jobs.insert(engine, SetJob { model, stage: SetStage::Failed(error) });
+            return;
+        }
+
+        // Keep the set reserved until the weights downloader has published its own scoped state.
+        let handoff = Arc::new(tokio::sync::Mutex::new(()));
+        let publishing = handoff.clone().lock_owned().await;
+        jobs.insert(engine.clone(), SetJob { model: model.clone(), stage: SetStage::StartingWeights(handoff) });
+        drop(jobs);
+        drop(pin);
+        drop(guard);
+
+        let response = native_music_models::install(Path(engine.clone()), request).await;
+        let error = match response {
+            Ok(Json(response)) if response["ready"] == true => None,
+            Ok(Json(response)) if response["installing"] == true => {
+                let mut profile = json!([{ "id": model }]);
+                loop {
+                    native_music_models::describe(&engine, &mut profile).await;
+                    if !profile[0]["download"].is_null() {
+                        break;
+                    }
+                    tokio::time::sleep(std::time::Duration::from_millis(50)).await;
+                }
+                None
+            }
+            Ok(_) => Some("Invalid native model installation response".into()),
+            Err(response) => {
+                let status = response.status();
+                let error = match axum::body::to_bytes(response.into_body(), 4096).await {
+                    Ok(body) => format!("{status}: {}", String::from_utf8_lossy(&body)),
+                    Err(error) => format!("{status}: {error}"),
+                };
+                Some(error)
+            }
+        };
+        let mut jobs = state.native_music_set_jobs.lock().await;
+        if let Some(error) = error {
+            jobs.insert(engine, SetJob { model, stage: SetStage::Failed(error) });
+        } else {
+            jobs.remove(&engine);
+        }
+        drop(jobs);
+        drop(publishing);
+    });
+    Ok(Json(json!({"installing": true, "install_stage": "engine"})))
+}
+
+pub(super) async fn describe_sets(state: &AppState, engine: &str, profiles: &mut Value) {
+    let job = state.native_music_set_jobs.lock().await.get(engine).cloned();
+    native_music_models::describe(engine, profiles).await;
+    let Some(job) = job else { return };
+    let Some(row) = profiles.as_array_mut()
+        .and_then(|rows| rows.iter_mut().find(|row| row["id"] == job.model))
+    else { return };
+    match &job.stage {
+        SetStage::Runtime(_) => {
+            row["installing"] = Value::Bool(true);
+            row["install_stage"] = json!("engine");
+            row["download"] = Value::Null;
+        }
+        SetStage::StartingWeights(_) => {
+            row["installing"] = Value::Bool(true);
+            row["install_stage"] = json!("model");
+            row["download"] = Value::Null;
+        }
+        SetStage::Failed(error) => {
+            row["download"] = json!({"downloaded_bytes": 0, "total_bytes": 0, "done": true, "error": error});
+        }
+    }
+}
+
+pub(super) async fn cancel_set(
+    State(state): State<AppState>,
+    Path(engine): Path<String>,
+    Json(body): Json<Value>,
+) -> Result<Json<Value>, Response> {
+    let (model, request) = set_request(&body)?;
+    let mut jobs = state.native_music_set_jobs.lock().await;
+    if let Some(job) = jobs.get(&engine).filter(|job| job.model == model) {
+        match &job.stage {
+            SetStage::Runtime(cancelled) => {
+                cancelled.store(true, Ordering::Relaxed);
+                cancel_runtime_transfers(&state, &engine).await;
+                return Ok(Json(json!({"cancelled": true})));
+            }
+            SetStage::StartingWeights(handoff) => {
+                let handoff = handoff.clone();
+                drop(jobs);
+                let _published = handoff.lock().await;
+                jobs = state.native_music_set_jobs.lock().await;
+            }
+            SetStage::Failed(_) => {}
+        }
+    }
+    let result = native_music_models::cancel(Path(engine), request).await.map_err(IntoResponse::into_response);
+    drop(jobs);
+    result
 }
 
 pub(super) async fn cancel(
     State(state): State<AppState>,
     Path(engine): Path<String>,
 ) -> impl IntoResponse {
-    let cancelled_runtime = state.native_music_downloads.cancel_for(&engine).await;
-    let cancelled_shared = state.engine_runtime.downloader().cancel_for(&engine).await;
-    Json(serde_json::json!({ "cancelled": cancelled_runtime || cancelled_shared }))
+    let jobs = state.native_music_set_jobs.lock().await;
+    let set_cancelled = if let Some(SetJob { stage: SetStage::Runtime(cancelled), .. }) = jobs.get(&engine) {
+        cancelled.store(true, Ordering::Relaxed);
+        true
+    } else {
+        false
+    };
+    let cancelled = cancel_runtime_transfers(&state, &engine).await;
+    Json(json!({ "cancelled": cancelled || set_cancelled }))
+}
+
+async fn cancel_runtime_transfers(state: &AppState, engine: &str) -> bool {
+    let cancelled_runtime = state.native_music_downloads.cancel_for(engine).await;
+    let cancelled_shared = state.engine_runtime.downloader().cancel_for(engine).await;
+    cancelled_runtime || cancelled_shared
 }
 
 #[cfg(test)]

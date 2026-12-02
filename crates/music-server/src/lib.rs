@@ -198,6 +198,7 @@ struct AppState {
     community_downloads: Arc<downloads::Downloader>,
     native_music_downloads: Arc<downloads::Downloader>,
     native_music_setup: Arc<tokio::sync::Mutex<()>>,
+    native_music_set_jobs: Arc<tokio::sync::Mutex<native_music_runtime::SetJobs>>,
     rvc_native_downloads: Arc<downloads::Downloader>,
     rvc_burn_downloads: Arc<downloads::Downloader>,
     rvc_quick: Arc<rvc_quick::Queue>,
@@ -1824,6 +1825,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
             settings_path.parent().expect("settings file has a data directory"),
         )),
         native_music_setup: Arc::default(),
+        native_music_set_jobs: Arc::default(),
         native_music_downloads: Arc::new(native_music_runtime::downloader(
             settings_path.parent().expect("settings file has a data directory"),
         )),
@@ -1957,7 +1959,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/music/native/{engine}/runtime", get(native_music_runtime::status).post(native_music_runtime::start).delete(native_music_runtime::cancel))
         .route("/v1/music/native/minimaxmusic-cpp/profiles", get(minimax_music_profiles))
         .route("/v1/music/native/acestep-cpp/profiles", get(ace_music_profiles))
-        .route("/v1/music/native/{engine}/profiles/install", post(native_music_models::install).delete(native_music_models::cancel))
+        .route("/v1/music/native/{engine}/profiles/install", post(native_music_runtime::start_set).delete(native_music_runtime::cancel_set))
         .route("/v1/engine/logs", get(engine_logs))
         .route("/v1/diagnostics", get(diagnostics::get))
         .route("/v1/diagnostics/report", post(diagnostics::make_report))
@@ -10281,10 +10283,10 @@ fn is_portable_installation() -> bool {
         .is_some_and(|marker| marker.is_file())
 }
 
-async fn ace_music_profiles() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+async fn ace_music_profiles(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let root = native_profile_root()?;
     let installed = ace::resolve_installation(&root);
-    native_profile_catalog(move || {
+    native_profile_catalog(&state, move || {
         Ok(serde_json::json!({
             "engine": ace::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
@@ -10295,10 +10297,10 @@ async fn ace_music_profiles() -> Result<Json<Value>, (StatusCode, Json<ApiError>
     }).await
 }
 
-async fn minimax_music_profiles() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+async fn minimax_music_profiles(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let root = native_profile_root()?;
     let installed = native_minimax::Runtime::resolve_installation(&root);
-    native_profile_catalog(move || {
+    native_profile_catalog(&state, move || {
         Ok(serde_json::json!({
             "engine": native_minimax::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
@@ -10323,6 +10325,7 @@ fn native_executable_profile(root: &std::path::Path, engine: &str, executable: O
 }
 
 async fn native_profile_catalog(
+    state: &AppState,
     read: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let mut catalog = tokio::task::spawn_blocking(read)
@@ -10330,7 +10333,7 @@ async fn native_profile_catalog(
         .map_err(|error| native_profile_error(error.into()))?
         .map_err(native_profile_error)?;
     if let Some(engine) = catalog["engine"].as_str().map(str::to_owned) {
-        native_music_models::describe(&engine, &mut catalog["profiles"]).await;
+        native_music_runtime::describe_sets(state, &engine, &mut catalog["profiles"]).await;
     }
     Ok(Json(catalog))
 }
