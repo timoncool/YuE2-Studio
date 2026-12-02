@@ -751,11 +751,20 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
             if prepare_song(&mut song, &selected_item, &song_ids, &source_media,
                 to.media_dir(), &staging, &skip, &mut errors, true, &mut lost)? {
                 let mut recovered_take = false;
+                let mut sidecars_completed = false;
                 for file in selected_item["files"].as_array().context("Missing file inventory")? {
-                    if file["kind"].as_str().and_then(file_category) == Some(Category::Takes) {
-                        let name = file["name"].as_str().context("Missing filename")?;
-                        remaining.takes.remove(name);
-                        recovered_take = true;
+                    match file["kind"].as_str().and_then(file_category) {
+                        Some(Category::Takes) => {
+                            let name = file["name"].as_str().context("Missing filename")?;
+                            remaining.takes.remove(name);
+                            recovered_take = true;
+                        }
+                        Some(category @ (Category::Stems | Category::Midi | Category::Latents))
+                            if !lost.categories.contains(&category) =>
+                        {
+                            sidecars_completed |= remaining.categories.remove(&category);
+                        }
+                        _ => {}
                     }
                 }
                 remaining.takes.extend(lost.takes);
@@ -763,7 +772,7 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
                     remaining.categories.remove(&Category::Takes);
                     remaining.legacy_takes = false;
                 }
-                backfills.push((song, chosen, remaining, recovered_take));
+                backfills.push((song, chosen, remaining, recovered_take, sidecars_completed));
             }
         }
     }
@@ -783,7 +792,7 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
                 save_pending(tx, &id, &remaining)?;
             }
         }
-        for (patch, chosen, mut remaining, recovered_take) in backfills {
+        for (patch, chosen, mut remaining, recovered_take, sidecars_completed) in backfills {
             if let Some(mut current) = Library::read_song(tx, &patch.id)? {
                 merge_content(&mut current, &patch, &chosen);
                 let takes_changed = recovered_take && merge_takes(&mut current, &patch, chosen.contains(&Category::Takes))?;
@@ -791,11 +800,15 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
                 let count = remaining.categories.len();
                 remaining.categories.retain(|kind| !chosen.contains(kind) || absent(&current, *kind));
                 save_pending(tx, &current.id, &remaining)?;
-                if !takes_changed && remaining.categories.len() == count { continue; }
-                tx.execute("UPDATE songs SET audio_path=?,lyrics=?,metadata_json=?,generation_settings_json=?,replay_request_json=?,audio_codes_json=? WHERE id=?",
-                    params![current.audio_path,current.lyrics,current.metadata.to_string(),current.generation_settings.to_string(),
-                        current.replay_request.map(|v|v.to_string()),current.audio_codes.map(|v|v.to_string()),current.id])?;
-                updated += 1;
+                let song_changed = takes_changed || remaining.categories.len() != count;
+                if song_changed {
+                    tx.execute("UPDATE songs SET audio_path=?,lyrics=?,metadata_json=?,generation_settings_json=?,replay_request_json=?,audio_codes_json=? WHERE id=?",
+                        params![current.audio_path,current.lyrics,current.metadata.to_string(),current.generation_settings.to_string(),
+                            current.replay_request.map(|v|v.to_string()),current.audio_codes.map(|v|v.to_string()),current.id])?;
+                }
+                if song_changed || sidecars_completed {
+                    updated += 1;
+                }
             }
         }
         let mut added_lists=0;
@@ -846,6 +859,50 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn sidecar_backfill_counts_the_song_and_respects_later_removals() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song',NULL,'','','{}','{}','yue2',NULL,NULL,NULL,'native','1','1')", [])?;
+            Ok(())
+        })?;
+        fs::create_dir_all(old.media_dir())?;
+        let suffixes = ["-drums.wav", "-instrumental.wav", ".mid", ".mid.json", ".latent"];
+        for suffix in suffixes {
+            fs::write(old.media_dir().join(format!("old{suffix}")), suffix)?;
+        }
+
+        let excluded = HashSet::from([Category::Stems, Category::Midi, Category::Latents]);
+        assert_eq!(transfer_selected(&new, &source, &excluded)?["added"], 1);
+        let song = new.list_songs()?.remove(0);
+        let pending = || new.legacy_transaction(|tx| pending_content(tx, &song.id))?.context("Missing import receipt");
+        assert!(pending()?.categories == excluded);
+        let target = |suffix| new.media_dir().join(format!("{}{suffix}", song.id));
+        assert!(suffixes.iter().all(|suffix| !target(*suffix).exists()));
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["added"], 0);
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([]));
+        assert!(pending()?.categories.is_empty());
+        for suffix in suffixes {
+            assert_eq!(fs::read(target(suffix))?, suffix.as_bytes());
+            fs::remove_file(target(suffix))?;
+        }
+
+        assert_eq!(super::super::inspect(&source, &new)?["space"]["required_bytes"], 0);
+        let repeat = transfer(&new, &source)?;
+        assert_eq!(repeat["updated"], 0);
+        assert_eq!(repeat["errors"], json!([]));
+        assert!(pending()?.categories.is_empty());
+        assert!(suffixes.iter().all(|suffix| !target(*suffix).exists()));
+        Ok(())
+    }
 
     #[test]
     fn each_missing_take_stays_pending_until_it_can_be_merged() -> Result<()> {
