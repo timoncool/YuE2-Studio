@@ -20,7 +20,7 @@ let mic: MicState & { code?: string; error?: string };
 
 beforeEach(() => {
   vi.useFakeTimers();
-  mic = { devices: [{ id: 'test-input', name: 'Test microphone' }], recording: false, seconds: null, level: 0.3, full: false };
+  mic = { devices: [{ id: 'test-input', name: 'Test microphone' }], recording: false, recording_id: null, seconds: null, level: 0.3, full: false };
   fetchMock.mockReset().mockImplementation(async (url) => {
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     throw new Error(`Unexpected request: ${url}`);

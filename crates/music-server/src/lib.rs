@@ -2495,24 +2495,28 @@ async fn set_library_song_note(State(state): State<AppState>, Path(id): Path<Str
 #[derive(Deserialize)]
 struct LyricsInput {
     lyrics: String,
+    expected_lyrics: Option<String>,
 }
 
 /// The words of a song, written alone: the song is read and stored in one step, so a title or style saved at the same moment stays.
 async fn set_library_song_lyrics(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<LyricsInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
-    let (song, changed) = store_song_lyrics(&state.library, &id, &input.lyrics)?;
+    let (song, changed) = store_song_lyrics(&state.library, &id, &input.lyrics, input.expected_lyrics.as_deref())?;
     after_song_edit(&state, &id, changed).await;
     Ok(Json(song))
 }
 
 /// The song with its new words, and whether they differ from the ones it had.
-fn store_song_lyrics(library: &library::Library, id: &str, lyrics: &str) -> Result<(library::Song, bool), (StatusCode, Json<ApiError>)> {
-    let before = library.get_song(id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.map(|song| song.lyrics);
-    let song = library
-        .set_song_lyrics(id, lyrics)
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found"))?;
-    let changed = before.as_deref() != Some(song.lyrics.as_str());
-    Ok((song, changed))
+fn store_song_lyrics(library: &library::Library, id: &str, lyrics: &str, expected: Option<&str>) -> Result<(library::Song, bool), (StatusCode, Json<ApiError>)> {
+    library
+        .set_song_lyrics(id, lyrics, expected)
+        .map_err(|error| {
+            if error.is::<library::SongLyricsConflict>() {
+                typed_coded_error(StatusCode::CONFLICT, "song_lyrics_changed", error.to_string())
+            } else {
+                api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string())
+            }
+        })?
+        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found"))
 }
 
 /// The thumbs-up: set or take back, kept with the song.
@@ -8436,6 +8440,7 @@ struct EngineGpuCache {
     vulkan_inventory: Result<Vec<VulkanGpu>, String>,
     resolved: Result<EngineOptions, String>,
     tools: Result<EngineOptions, String>,
+    tool_vulkan_physical_index: Option<usize>,
 }
 
 impl EngineGpuCache {
@@ -8453,14 +8458,18 @@ impl EngineGpuCache {
             (Cpu | Hip, _) => Auto,
             _ => backend,
         };
-        let (vulkan_inventory, uma_indices) = match vulkan_inventory.map(Into::into) {
-            Ok(inventory) => (Ok(inventory.cards), inventory.uma_indices),
-            Err(error) => (Err(error), std::collections::BTreeSet::new()),
+        let (vulkan_inventory, uma_indices, physical_indices) = match vulkan_inventory.map(Into::into) {
+            Ok(inventory) => (Ok(inventory.cards), inventory.uma_indices, inventory.physical_indices),
+            Err(error) => (Err(error), std::collections::BTreeSet::new(), HashMap::new()),
         };
         let tool_gpu = if backend == Hip { None } else { gpu.clone() };
         let mut tools = resolve_engine_device(tool_backend, tool_gpu, &cuda_inventory, &vulkan_inventory, query);
-        if let Ok(plan) = &mut tools {
-            plan.resolved_vulkan_uma = plan.resolved_vulkan_gpu.as_ref().is_some_and(|card| uma_indices.contains(&card.index));
+        let mut tool_vulkan_physical_index = None;
+        if let Ok(plan) = &mut tools
+            && let Some(card) = &plan.resolved_vulkan_gpu
+        {
+            plan.resolved_vulkan_uma = uma_indices.contains(&card.index);
+            tool_vulkan_physical_index = physical_indices.get(&card.index).copied();
         }
         let resolved = if matches!(backend, Cpu | Hip) {
             let music = EngineOptions { backend, gpu, ..Default::default() };
@@ -8468,7 +8477,7 @@ impl EngineGpuCache {
         } else {
             tools.clone()
         };
-        Self { cuda_inventory, vulkan_inventory, resolved, tools }
+        Self { cuda_inventory, vulkan_inventory, resolved, tools, tool_vulkan_physical_index }
     }
 }
 
@@ -9669,12 +9678,15 @@ struct VulkanGpu {
 struct VulkanInventory {
     cards: Vec<VulkanGpu>,
     uma_indices: std::collections::BTreeSet<u32>,
+    // The physical indices are those from vkEnumeratePhysicalDevices, before masking or filtering.
+    physical_indices: HashMap<u32, usize>,
 }
 
 #[cfg(test)]
 impl From<Vec<VulkanGpu>> for VulkanInventory {
     fn from(cards: Vec<VulkanGpu>) -> Self {
-        Self { cards, uma_indices: std::collections::BTreeSet::new() }
+        let physical_indices = cards.iter().map(|card| (card.index, card.index as usize)).collect();
+        Self { cards, physical_indices, ..Self::default() }
     }
 }
 
@@ -10003,6 +10015,7 @@ mod vulkan_devices {
                 if integrated_or_uma {
                     inventory.uma_indices.insert(index);
                 }
+                inventory.physical_indices.insert(index, raw_index);
                 inventory.cards.push(VulkanGpu { index, identity, vendor, name, memory_bytes, free_memory_bytes });
             }
             Ok(inventory)
@@ -20003,7 +20016,10 @@ mod tests {
         let third = test_vulkan_gpu(2, "vulkan:10de:NVIDIA", 0x10de, "NVIDIA", 16);
         let chosen = hardware::GpuChoice::Uuid(second.identity.clone());
         let nvidia = hardware::GpuChoice::Uuid(third.identity.clone());
-        let inventory = VulkanInventory { uma_indices: [first.index].into_iter().collect(), cards: vec![second, first, third] };
+        let inventory = VulkanInventory {
+            uma_indices: [first.index].into_iter().collect(),
+            ..vec![second, first, third].into()
+        };
         for (choice, device, limit) in [
             (None, "Vulkan0", Some(1)),
             (Some(chosen), "Vulkan1", Some(8)),

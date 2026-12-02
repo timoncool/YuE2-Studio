@@ -32,9 +32,9 @@ afterEach(() => {
   vi.unstubAllGlobals();
 });
 
-async function show(song: Song) {
+async function show(song: Song, onSongChange?: (song: Song) => void) {
   await act(async () => root.render(
-    <QueryClientProvider client={client}><I18nProvider><KaraokeAction song={song} /></I18nProvider></QueryClientProvider>,
+    <QueryClientProvider client={client}><I18nProvider><KaraokeAction song={song} onSongChange={onSongChange} /></I18nProvider></QueryClientProvider>,
   ));
 }
 
@@ -64,5 +64,38 @@ describe('karaoke recognition and sidebar selection', () => {
 
     await show(firstSong);
     expect(host.textContent).toBe('No words heard.');
+  });
+
+  it('keeps lyrics added during recognition and explains why the transcript was not applied', async () => {
+    let finishRecognition!: (response: Response) => void;
+    const recognised = new Promise<Response>(resolve => { finishRecognition = resolve; });
+    const fetcher = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/v1/karaoke/status') return Response.json({ enabled: true, ready: true, provider: 'parakeet' });
+      if (url === '/v1/lyrics/recognise' && init?.method === 'POST') return recognised;
+      if (url === '/v1/library/songs/first/lyrics' && init?.method === 'PUT') {
+        return Response.json({ code: 'song_lyrics_changed' }, { status: 409 });
+      }
+      throw new Error(`Unexpected request: ${url}`);
+    });
+    vi.stubGlobal('fetch', fetcher);
+
+    const onSongChange = vi.fn();
+    await show({ ...firstSong, lyrics: '  ' }, onSongChange);
+    await act(async () => host.querySelector('button')!.click());
+
+    await show({ ...firstSong, lyrics: 'Handwritten lyrics' }, onSongChange);
+    await act(async () => finishRecognition(Response.json({ text: 'Recognised lyrics', source: 'mix' })));
+
+    const writes = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes.map(([url, init]) => [url, JSON.parse(String(init?.body))])).toEqual([
+      ['/v1/library/songs/first/lyrics', { lyrics: 'Recognised lyrics', expected_lyrics: '  ' }],
+    ]);
+    expect(fetcher.mock.calls.some(([url]) => url === '/v1/library/songs/first')).toBe(false);
+    expect(onSongChange).not.toHaveBeenCalled();
+    expect(host.querySelector('button')?.textContent).toBe('Make karaoke');
+    expect(host.querySelector('[role="status"]')?.textContent).toBe('The recognised words were not applied because the song already has lyrics.');
+
+    await show(secondSong);
+    expect(host.querySelector('[role="status"]')).toBeNull();
   });
 });

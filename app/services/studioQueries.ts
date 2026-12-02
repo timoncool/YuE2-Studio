@@ -38,6 +38,23 @@ export async function readJson<T>(path: string): Promise<T> {
   return (await response.json()) as T;
 }
 
+type StudioHealth = {
+  settings_error?: {
+    code: 'settings_corrupt';
+    error: string;
+    backup_path: string | null;
+    backup_error: string | null;
+  } | null;
+};
+
+export function useStudioHealth(enabled: boolean) {
+  return useQuery({
+    queryKey: ['studio-health'],
+    queryFn: () => readJson<StudioHealth>('/health'),
+    enabled,
+  }, queryClient);
+}
+
 export interface KaraokeStatus {
   enabled?: boolean;
   ready?: boolean;

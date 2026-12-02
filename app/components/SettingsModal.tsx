@@ -6,7 +6,7 @@ import { useI18n } from '../context/I18nContext';
 import { LANGUAGE_NAMES, type Language } from '../i18n/translations';
 import { ProviderSettings } from './ProviderSettings';
 import { Select } from './kit/Select';
-import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { EngineSettings } from './EngineSettings';
 import { EnginesAndUpdates } from './EnginesAndUpdates';
@@ -24,7 +24,7 @@ import { ABOUT_HEADING, ABOUT_LINK, AuthorLinks } from './AuthorLinks';
 import { FIELD_HINT_TEXT } from './kit/FieldLabel';
 import { LINK_CHOICE_TITLE } from './kit/LinkChoice';
 import { SupportAuthor } from './SupportAuthor';
-import { useSetupStatus } from '../services/studioQueries';
+import { useSetupStatus, useStudioHealth } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
 import { djStrings } from '../i18n/dj';
 import { ruFixSettings } from '../i18n/ruFixSettings';
@@ -53,6 +53,16 @@ export function isSettingsTarget(value: unknown): value is string {
 const INPUT =
   'w-full rounded-lg border-2 border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 outline-hidden focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white';
 
+const settingsCorrupt: Record<Language, { message: string; backup: string }> = {
+  en: { message: 'The settings file is corrupt. The studio is using built-in settings and cannot save changes to the file.', backup: 'Backup:' },
+  ru: { message: 'Файл настроек повреждён. Студия использует встроенные настройки и не может сохранить изменения в файл.', backup: 'Резервная копия:' },
+  zh: { message: '设置文件已损坏。工作室正在使用内置设置，无法将更改保存到文件。', backup: '备份：' },
+  ja: { message: '設定ファイルが破損しています。スタジオは組み込みの設定で動作しており、変更をファイルに保存できません。', backup: 'バックアップ：' },
+  ko: { message: '설정 파일이 손상되었습니다. 스튜디오는 기본 제공 설정을 사용 중이며 변경 사항을 파일에 저장할 수 없습니다.', backup: '백업:' },
+  pt: { message: 'O ficheiro de definições está danificado. O estúdio está a usar as definições incorporadas e não pode guardar alterações no ficheiro.', backup: 'Cópia de segurança:' },
+  hu: { message: 'A beállításfájl sérült. A stúdió a beépített beállításokat használja, és nem tudja a módosításokat a fájlba menteni.', backup: 'Biztonsági másolat:' },
+};
+
 interface SettingsModalProps {
   isOpen: boolean;
   target: string;
@@ -77,6 +87,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
     else if (section === 'models') setModelsVisited(true);
   }, [isOpen, section]);
   const reportFacts = useSetupStatus<ReportFacts>().data;
+  const settingsProblem = useStudioHealth(isOpen).data?.settings_error;
+  const corruptText = settingsCorrupt[language];
   const [reporting, setReporting] = useState(false);
   const [showLangInfo, setShowLangInfo] = useState(false);
   const langInfoRef = useRef<HTMLDivElement>(null);
@@ -191,6 +203,11 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-6">
+            {settingsProblem?.code === 'settings_corrupt' && (
+              <ErrorNote compact
+                text={settingsProblem.backup_path ? `${corruptText.message} ${corruptText.backup} ${settingsProblem.backup_path}` : corruptText.message}
+                detail={[settingsProblem.error, settingsProblem.backup_error].filter(Boolean).join('\n')} />
+            )}
             {section === 'account' && (
               <div className="max-w-lg space-y-2">
                 <label className="text-sm text-zinc-500 dark:text-zinc-400">{t('username')}</label>

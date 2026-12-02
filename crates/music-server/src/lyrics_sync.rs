@@ -383,17 +383,27 @@ pub fn parakeet_build(runtime: OnnxFlavour) -> Result<dub_tcpp::Build> {
 
 struct ParakeetTarget {
     build: dub_tcpp::Build,
-    worker_uuid: Option<String>,
+    worker_device: Option<ParakeetWorkerDevice>,
+}
+
+enum ParakeetWorkerDevice {
+    Cuda(String),
+    Vulkan(usize),
 }
 
 impl ParakeetTarget {
     fn worker_command(&self, exe: &Path) -> Option<Command> {
         use music_engine::yue_server::{ChildGpu, apply_child_gpu};
 
-        let uuid = self.worker_uuid.as_deref()?;
+        let device = self.worker_device.as_ref()?;
         let mut command = Command::new(exe);
         command.arg("--lyrics-worker");
-        apply_child_gpu(&mut command, ChildGpu::Cuda(uuid));
+        match device {
+            ParakeetWorkerDevice::Cuda(uuid) => apply_child_gpu(&mut command, ChildGpu::Cuda(uuid)),
+            ParakeetWorkerDevice::Vulkan(physical_index) => {
+                command.env("GGML_VK_VISIBLE_DEVICES", physical_index.to_string());
+            }
+        }
         Some(command)
     }
 }
@@ -428,13 +438,13 @@ pub fn run_worker(args: impl Iterator<Item = OsString>) -> anyhow::Result<()> {
 
 fn parakeet_target(runtime: OnnxFlavour) -> Result<ParakeetTarget> {
     if cfg!(target_os = "macos") {
-        return Ok(ParakeetTarget { build: dub_tcpp::Build::Cpu, worker_uuid: None });
+        return Ok(ParakeetTarget { build: dub_tcpp::Build::Cpu, worker_device: None });
     }
     if !cfg!(any(windows, target_os = "linux")) {
         bail!("transcribe.cpp has no build for this system: choose Whisper");
     }
     if runtime == OnnxFlavour::Cpu {
-        return Ok(ParakeetTarget { build: dub_tcpp::Build::Cpu, worker_uuid: None });
+        return Ok(ParakeetTarget { build: dub_tcpp::Build::Cpu, worker_device: None });
     }
     let cache = crate::ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
     let cache = cache.as_ref().context("GPU plan has not been initialized")?;
@@ -452,15 +462,21 @@ fn parakeet_target_for(
         _ if plan.resolved_vulkan_gpu.is_some() => dub_tcpp::Build::Vulkan,
         _ => dub_tcpp::Build::Cpu,
     };
-    let worker_uuid = if matches!(build, dub_tcpp::Build::Cuda | dub_tcpp::Build::Cuda12) {
-        let card = plan.require_cuda()?;
-        let default = cache.cuda_inventory.as_ref().map_err(|error| anyhow!("{error}"))?
-            .first().context("CUDA plan has no visible default card")?;
-        (!card.uuid.eq_ignore_ascii_case(&default.uuid)).then(|| card.uuid.clone())
-    } else {
-        None
+    let worker_device = match build {
+        dub_tcpp::Build::Cuda | dub_tcpp::Build::Cuda12 => {
+            let card = plan.require_cuda()?;
+            let default = cache.cuda_inventory.as_ref().map_err(|error| anyhow!("{error}"))?
+                .first().context("CUDA plan has no visible default card")?;
+            (!card.uuid.eq_ignore_ascii_case(&default.uuid)).then(|| ParakeetWorkerDevice::Cuda(card.uuid.clone()))
+        }
+        dub_tcpp::Build::Vulkan => {
+            let physical_index = cache.tool_vulkan_physical_index
+                .context("Vulkan plan has no physical device index for the selected card")?;
+            Some(ParakeetWorkerDevice::Vulkan(physical_index))
+        }
+        _ => None,
     };
-    Ok(ParakeetTarget { build, worker_uuid })
+    Ok(ParakeetTarget { build, worker_device })
 }
 
 /// Whether Linux's loader finds `name` without help: the CUDA build of transcribe.cpp looks for cuBLAS beside itself,
@@ -777,7 +793,7 @@ impl LyricsSync {
         cancel: &AtomicBool,
     ) -> Result<()> {
         let target = parakeet_target(runtime)?;
-        if target.worker_uuid.is_some() {
+        if target.worker_device.is_some() {
             return self.parakeet_in_worker(&target, parakeet_model(variant), audio, language, heard, cancel)
                 .map_err(|error| anyhow!("karaoke.parakeet-worker: {error:#}"));
         }
@@ -809,7 +825,7 @@ impl LyricsSync {
         }
 
         let exe = std::env::current_exe()?;
-        let mut command = target.worker_command(&exe).context("the worker has no CUDA device")?;
+        let mut command = target.worker_command(&exe).context("the worker has no selected device")?;
         let engine = self.downloader.runtime_dir(target.build.dir());
         self.link_tcpp_cuda(&engine, target.build)?;
         let weights = dub_tcpp::model_path(&self.downloader.root().join("models"), model);
@@ -1903,7 +1919,8 @@ Third");
 
             let without_cublas = parakeet_target_for(&cache, |_| false).unwrap();
             assert_eq!(without_cublas.build, dub_tcpp::Build::Vulkan);
-            assert!(without_cublas.worker_command(exe).is_none());
+            let command = without_cublas.worker_command(exe).unwrap();
+            assert_eq!(env(&command, "GGML_VK_VISIBLE_DEVICES"), Some(OsStr::new("1")));
             let only_card = plan(vec![card.clone()], selected, UUID);
             let automatic = plan(vec![first.clone(), card.clone()], None, &first.uuid);
             for cache in [only_card, automatic] {
@@ -1921,6 +1938,43 @@ Third");
         assert!(target.worker_command(exe).is_none());
         no_gpu.tools = Err("GPU plan unavailable".into());
         assert!(parakeet_target_for(&no_gpu, all).is_err());
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn parakeet_passes_the_physical_index_of_the_selected_vulkan_card() {
+        use crate::gpu_plan_fixtures::{args, env};
+        use crate::hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::Vulkan;
+        use std::ffi::OsStr;
+
+        let first = crate::VulkanGpu {
+            index: 0, identity: "vulkan:1002:Radeon".into(), vendor: 0x1002, name: "Radeon".into(),
+            memory_bytes: 8 << 30, free_memory_bytes: None,
+        };
+        let second = crate::VulkanGpu {
+            index: 1, identity: "vulkan:8086:Intel".into(), vendor: 0x8086, name: "Intel".into(),
+            memory_bytes: 4 << 30, free_memory_bytes: None,
+        };
+        for (physical_indices, selected, expected_mask) in [
+            ([(0, 2), (1, 0)], Some(second.identity.clone()), "0"),
+            ([(0, 1), (1, 2)], None, "1"),
+        ] {
+            let inventory = crate::VulkanInventory {
+                cards: vec![first.clone(), second.clone()],
+                physical_indices: physical_indices.into_iter().collect(),
+                ..Default::default()
+            };
+            let cache = crate::EngineGpuCache::resolve(
+                Vulkan, selected.map(GpuChoice::Uuid), Ok(vec![]), Ok(inventory),
+                |_, _| panic!("Vulkan must not probe CUDA"),
+            );
+            let target = parakeet_target_for(&cache, |_| false).unwrap();
+            assert_eq!(target.build, dub_tcpp::Build::Vulkan);
+            let command = target.worker_command(Path::new("music-server")).unwrap();
+            assert_eq!(args(&command), ["--lyrics-worker"]);
+            assert_eq!(env(&command, "GGML_VK_VISIBLE_DEVICES"), Some(OsStr::new(expected_mask)));
+        }
     }
 
     #[test]

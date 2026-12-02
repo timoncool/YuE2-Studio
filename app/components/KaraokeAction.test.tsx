@@ -139,7 +139,7 @@ describe('the karaoke action for the song', () => {
     await press('Recognise the words');
     expect(sent('/v1/lyrics/recognise')[0].body).toEqual({ song_id: 's1' });
     expect(sent('/v1/library/songs/s1', 'GET')).toHaveLength(0);
-    expect(sent('/v1/library/songs/s1/lyrics', 'PUT')[0].body).toEqual({ lyrics: 'Hello harbour' });
+    expect(sent('/v1/library/songs/s1/lyrics', 'PUT')[0].body).toEqual({ lyrics: 'Hello harbour', expected_lyrics: '' });
     expect(changed).toHaveBeenCalledWith(expect.objectContaining({ id: 's1', lyrics: 'Hello harbour' }));
     expect(buttons()).toEqual(['Make karaoke']);
   });

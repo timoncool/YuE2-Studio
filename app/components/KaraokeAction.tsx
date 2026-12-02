@@ -6,13 +6,23 @@ import { SecondaryButton } from './kit/Buttons';
 import { WorkProgress } from './WorkProgress';
 import { failureStrings } from '../i18n/failures';
 import { karaokeStatusChanged, useKaraokeStatus } from '../services/studioQueries';
-import { hasSungLines, knownKaraokeReason, recogniseLyricsFrom, refusalReason, saveSongLyrics } from '../services/karaoke';
+import { hasSungLines, knownKaraokeReason, recogniseLyricsFrom, refusalReason } from '../services/karaoke';
 import { toolResultStrings } from '../i18n/toolResult';
 import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
 import { Song } from '../types';
 
 type Step = 'turn-on' | 'download' | 'words' | 'make';
+
+const lyricsConflictText = {
+    en: 'The recognised words were not applied because the song already has lyrics.',
+    ru: 'Распознанные слова не применены: у песни уже есть текст.',
+    zh: '这首歌已有歌词，因此未应用识别出的歌词。',
+    ja: 'この曲にはすでに歌詞があるため、認識した歌詞は反映されませんでした。',
+    ko: '이 곡에 이미 가사가 있어 인식한 가사를 적용하지 않았습니다.',
+    pt: 'A letra reconhecida não foi aplicada porque a música já tem letra.',
+    hu: 'A felismert szöveg nem került mentésre, mert a dalnak már van dalszövege.',
+};
 
 const send = async (url: string, method: 'POST' | 'PUT', body: object): Promise<Record<string, unknown>> => {
     const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
@@ -34,6 +44,7 @@ export const KaraokeAction: React.FC<{
     const [failure, setFailure] = useState<{ text: string; detail: string } | null>(null);
     const [trainingBusy, setTrainingBusy] = useState(false);
     const [nothingHeardSongId, setNothingHeardSongId] = useState<string | null>(null);
+    const [lyricsConflictSongId, setLyricsConflictSongId] = useState<string | null>(null);
     const [heard, setHeard] = useState<{ songId: string; lyrics: string; fromMix: boolean } | null>(null);
 
     const download = status?.active_download ?? null;
@@ -57,12 +68,14 @@ export const KaraokeAction: React.FC<{
         setFailure(null);
         setTrainingBusy(false);
         setNothingHeardSongId(null);
+        setLyricsConflictSongId(null);
         try {
             await work();
         } catch (reason) {
             const message = reason instanceof Error ? reason.message : String(reason);
             if (message === 'card_busy_training') setTrainingBusy(true);
             else if (next === 'words' && message === 'karaoke.no-words') setNothingHeardSongId(song.id);
+            else if (next === 'words' && message === 'song_lyrics_changed') setLyricsConflictSongId(song.id);
             else setFailure({ text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
         } finally {
             setStep(null);
@@ -72,6 +85,7 @@ export const KaraokeAction: React.FC<{
     const provider = status.provider ?? 'none';
     const local = provider === 'parakeet' || provider === 'whisper';
     const note = failure && <ErrorNote compact text={failure.text} detail={failure.detail} onClose={() => setFailure(null)} />;
+    const lyricsConflict = lyricsConflictSongId === song.id && <Notice tone="info" variant="plain" text={lyricsConflictText[language]} />;
 
     if (status.enabled === false) {
         return (
@@ -146,7 +160,7 @@ export const KaraokeAction: React.FC<{
                 setNothingHeardSongId(song.id);
                 return;
             }
-            await saveSongLyrics(song.id, words);
+            await send(`/v1/library/songs/${encodeURIComponent(song.id)}/lyrics`, 'PUT', { lyrics: words, expected_lyrics: lyrics });
             setHeard({ songId: song.id, lyrics: words, fromMix: source === 'mix' });
             onSongChange?.({ ...song, lyrics: words });
             window.dispatchEvent(new CustomEvent('yue:library-changed'));
@@ -162,12 +176,20 @@ export const KaraokeAction: React.FC<{
                         </SecondaryButton>
                     )}
                 {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
+                {lyricsConflict}
                 {note}
             </div>
         );
     }
 
-    if (!hasSungLines(lyrics)) return <Notice tone="info" variant="plain" text={t('karaokeNoSungWords')} />;
+    if (!hasSungLines(lyrics)) {
+        return (
+            <>
+                <Notice tone="info" variant="plain" text={t('karaokeNoSungWords')} />
+                {lyricsConflict}
+            </>
+        );
+    }
 
     const make = () => attempt('make', async () => {
         const body = await send(`/v1/library/songs/${encodeURIComponent(song.id)}/karaoke`, 'POST', {});
@@ -181,6 +203,7 @@ export const KaraokeAction: React.FC<{
             </SecondaryButton>
             {heard?.songId === song.id && heard.fromMix && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
             {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
+            {lyricsConflict}
             {note}
         </div>
     );

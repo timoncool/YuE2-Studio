@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
+import type { ModelComponent } from '../services/modelCatalog';
 import { useStudioConnection } from '../services/studioQueries';
 import type { NativeProfile } from '../services/nativeMusicProfiles';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
@@ -14,9 +15,10 @@ import { nativeModelSetStrings } from '../i18n/nativeModelSet';
  */
 
 type CatalogProfile = { id: string; label: string; labels?: Record<string, string>; vram_gb?: number; advanced?: boolean; components: string[]; total_bytes: number };
-type Catalog = { recommended_profile_id?: string; profiles: CatalogProfile[]; components?: { id: string; partial_bytes?: number }[] };
+type Catalog = { recommended_profile_id?: string; profiles: CatalogProfile[]; components?: Pick<ModelComponent, 'id' | 'filename' | 'partial_bytes'>[] };
 type Status = {
   selected_profile_id?: string | null;
+  selected_component_ids?: string[] | null;
   installed_components?: string[];
   components?: { id: string; bytes: number }[];
   active?: { profile_id: string | null; status: string } | null;
@@ -46,7 +48,7 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   const [error, setError] = useState<'offline' | Failure | null>(null);
   const [removing, setRemoving] = useState<CatalogProfile | null>(null);
   const { offline } = useStudioConnection();
-  const { language } = useI18n();
+  const { language, t } = useI18n();
   const text = nativeModelSetStrings[language];
 
   const load = useCallback(async () => {
@@ -77,7 +79,15 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
       installing: status?.active?.status === 'downloading' && status.active.profile_id === profile.id,
     };
   });
-  const selectedId = chosen ?? status?.selected_profile_id ?? recommended;
+  const customIds = status?.selected_profile_id ? undefined : status?.selected_component_ids;
+  const customMissing = customIds?.filter(id => !installed.has(id));
+  const customSet = customIds?.length ? {
+    label: t('customSet'),
+    missingMessage: customMissing?.length ? t('adoptMissing').replace('{files}', customMissing.map(id =>
+      catalog?.components?.find(component => component.id === id)?.filename ?? id).join(', ')) : null,
+    onSelect: () => setChosen(null),
+  } : undefined;
+  const selectedId = chosen ?? (customSet ? undefined : status?.selected_profile_id ?? recommended);
   const selected = profiles.find(profile => profile.id === selectedId);
 
   // a set the setup does not hold yet stays chosen in the window until its download finishes
@@ -94,8 +104,8 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
       if (!(reason instanceof TypeError)) setError(failureOf('modelSet', reason));
       return;
     }
-    setChosen(null);
     await load();
+    setChosen(current => current === id ? null : current);
     onChanged();
   };
 
@@ -124,7 +134,7 @@ export function YueModelSetPicker({ onChanged, manage = false, connectionShownBy
   if (!catalog) return failure ? <FailureNote compact failure={failure} /> : null;
   return (
     <fieldset disabled={offline} className="min-w-0">
-      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} engineInstalled connectionShownByParent={connectionShownByParent}
+      <NativeModelSetPicker engine="yue2-cpp" name="YuE2" profiles={profiles} selected={selected} customSet={customSet} engineInstalled connectionShownByParent={connectionShownByParent}
         onSelect={id => { setChosen(id); if (profiles.find(entry => entry.id === id)?.ready) void settle(id); }}
         onChanged={() => { void load(); onChanged(); }}
         onReady={() => { if (selectedId) void settle(selectedId); }}

@@ -55,19 +55,25 @@ export function MicIndicator() {
 
   const stop = async (event: React.MouseEvent) => {
     if (!mic?.recording || !byPerson(event)) return;
+    if (!mic.recording_id) {
+      setFailure({ message: micProblemText(language, { code: 'recording_id_required' }, '', 0) });
+      return;
+    }
     try {
-      const request = stopMic({ title: micRecordingTitle(language) });
+      const request = stopMic({ recording_id: mic.recording_id, title: micRecordingTitle(language) });
       if (!request) return;
       setStopping(true);
       setFailure(null);
       const { response, body } = await request;
       if (!response.ok) {
-        if (body.code === 'not_recording') {
+        const problem = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
+        if (body.code === 'recording_mismatch' || body.code === 'not_recording') {
           setMic(null);
-          window.dispatchEvent(new CustomEvent('yue:library-changed'));
+          if (body.code === 'not_recording') window.dispatchEvent(new CustomEvent('yue:library-changed'));
+          setFailure({ message: micProblemText(language, problem, '', 0), detail: problem.detail });
+          setMic(await readMicStatus());
           return;
         }
-        const problem = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
         const least = body.min_seconds;
         const message = micProblemText(language, problem, mic.devices[0]?.name ?? '', seconds, least ? { min: least, good: least, max: least } : undefined);
         const action = { label: errorNoteStrings[language].details, onClick: () => setFailure({ message, detail: problem.detail, showDetails: true }) };

@@ -30,6 +30,17 @@ impl std::fmt::Display for ReactionConflict {
 impl std::error::Error for ReactionConflict {}
 
 #[derive(Debug)]
+pub(super) struct SongLyricsConflict;
+
+impl std::fmt::Display for SongLyricsConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Song lyrics changed")
+    }
+}
+
+impl std::error::Error for SongLyricsConflict {}
+
+#[derive(Debug)]
 pub(super) struct InvalidReactionTimestamp;
 
 impl std::fmt::Display for InvalidReactionTimestamp {
@@ -665,12 +676,18 @@ impl Library {
     })
  }
  /// Replaces the words of a song and nothing else, in one transaction, so an edit of another field made at the same time is not lost.
- pub fn set_song_lyrics(&self, id: &str, lyrics: &str) -> Result<Option<Song>> {
-    self.edit_song(id, |song| {
+ pub fn set_song_lyrics(&self, id: &str, lyrics: &str, expected: Option<&str>) -> Result<Option<(Song, bool)>> {
+    let mut changed = false;
+    let updated = self.edit_song(id, |song| {
+        if expected.is_some_and(|expected| expected != song.lyrics) {
+            return Err(SongLyricsConflict.into());
+        }
+        changed = song.lyrics != lyrics;
         song.lyrics = lyrics.to_owned();
         song.updated_at = now();
         Ok(())
-    })
+    })?;
+    Ok(updated.map(|song| (song, changed)))
  }
  /// The liked songs, the latest like first.
  pub fn liked_songs(&self)->Result<Vec<Song>>{
@@ -1286,13 +1303,13 @@ mod edit_tests {
         commit_edit_on_library_write(&db, &path, |connection| {
             connection.execute("UPDATE songs SET title='Renamed' WHERE id=?", params![song.id]).unwrap();
         });
-        let edited = db.set_song_lyrics(&song.id, "new words").unwrap().unwrap();
+        let (edited, _) = db.set_song_lyrics(&song.id, "new words", None).unwrap().unwrap();
         assert_eq!(edited.lyrics, "new words");
         let stored = db.get_song(&song.id).unwrap().unwrap();
         assert_eq!((stored.title.as_str(), stored.caption.as_str(), stored.lyrics.as_str()), ("Renamed", "style", "new words"));
         assert_eq!(stored.metadata["note"], "mine");
-        assert!(db.set_song_lyrics("missing", "words").unwrap().is_none());
-        assert_eq!(db.set_song_lyrics(&song.id, "").unwrap().unwrap().lyrics, "");
+        assert!(db.set_song_lyrics("missing", "words", None).unwrap().is_none());
+        assert_eq!(db.set_song_lyrics(&song.id, "", None).unwrap().unwrap().0.lyrics, "");
     }
 
     #[test]
@@ -1304,15 +1321,37 @@ mod edit_tests {
             "title": "Harbour", "engine_id": "test", "caption": "style", "lyrics": "old", "metadata": { "note": "mine" },
         })).unwrap()).unwrap();
 
-        let (stored, changed) = crate::store_song_lyrics(&db, &song.id, "new words").unwrap();
+        let (stored, changed) = crate::store_song_lyrics(&db, &song.id, "new words", None).unwrap();
         assert!(changed);
         assert_eq!((stored.title.as_str(), stored.caption.as_str(), stored.lyrics.as_str()), ("Harbour", "style", "new words"));
         assert_eq!(stored.metadata["note"], "mine");
-        assert!(!crate::store_song_lyrics(&db, &song.id, "new words").unwrap().1, "the same words are not a change");
+        assert!(!crate::store_song_lyrics(&db, &song.id, "new words", None).unwrap().1, "the same words are not a change");
 
-        let (status, Json(error)) = crate::store_song_lyrics(&db, "missing", "words").unwrap_err();
+        let (status, Json(error)) = crate::store_song_lyrics(&db, "missing", "words", None).unwrap_err();
         assert_eq!(status, axum::http::StatusCode::NOT_FOUND);
         assert_eq!(error.code, Some("song_not_found"));
+    }
+
+    #[test]
+    fn the_words_route_checks_expected_lyrics_after_taking_the_write_lock() {
+        use axum::{Json, http::StatusCode};
+        let root = tempfile::tempdir().unwrap();
+        let path = root.path().join("library.sqlite");
+        let db = Library::open_at(path.clone(), root.path().join("media")).unwrap();
+        let song = db.create_song(serde_json::from_value(serde_json::json!({
+            "title": "Harbour", "engine_id": "test", "lyrics": "  "
+        })).unwrap()).unwrap();
+
+        commit_edit_on_library_write(&db, &path, |connection| {
+            connection.execute("UPDATE songs SET lyrics=? WHERE id=?", params!["Handwritten", song.id]).unwrap();
+        });
+        let (status, Json(error)) = crate::store_song_lyrics(&db, &song.id, "Recognised", Some(&song.lyrics)).unwrap_err();
+        assert_eq!((status, error.code), (StatusCode::CONFLICT, Some("song_lyrics_changed")));
+        assert_eq!(db.get_song(&song.id).unwrap().unwrap().lyrics, "Handwritten");
+
+        let (stored, changed) = crate::store_song_lyrics(&db, &song.id, "Edited", Some("Handwritten")).unwrap();
+        assert!(changed);
+        assert_eq!(stored.lyrics, "Edited");
     }
 
     #[test]
