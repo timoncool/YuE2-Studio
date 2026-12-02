@@ -48,8 +48,12 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const [duration, setDuration] = useState('');
   const catalogue = useCatalogue(catalogueUrl, {});
   const catalogueState = useSyncExternalStore(subscribeToCatalogue, readCatalogue);
+  const [deviceChangeUpdate, setDeviceChangeUpdate] = useState<number>();
   const status = catalogueState?.data?.models[0];
   const installing = status?.installing;
+  const catalogueFailed = catalogueState?.status === 'error';
+  const deviceValidated = catalogueState?.status === 'success' &&
+    (deviceChangeUpdate === undefined || catalogueState.dataUpdateCount > deviceChangeUpdate);
 
   const page = toolsPageStrings[language];
   const limit = status?.duration_seconds;
@@ -58,22 +62,22 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const seconds = Number(duration);
   const inRange = Boolean(limit && duration.trim() && seconds >= limit.min && seconds <= limit.max);
   const reason = !description.trim() ? page.describeSound : limit && !inRange ? `${page.duration}: ${page.range(new Intl.NumberFormat(language).format(limit.min), new Intl.NumberFormat(language).format(limit.max))}` : busy ? page.otherGeneration : null;
-  const canCreate = Boolean(status?.ready && inRange && !reason);
+  const canCreate = Boolean(deviceValidated && status?.ready && inRange && !reason);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
+  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
   const installed = installing ? undefined : status?.ready ? true : download ? false : undefined;
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
-    state={status && !installing && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
+    state={status && !installing && (status.ready ? deviceValidated && <ToolState tone="ready">{page.ready}</ToolState>
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
-    action={catalogueState?.status === 'error' ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
-      </div>
-      : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
-      : download || installing ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
+    action={<>
+      {status && (download || installing || installFailed) ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
           target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
           language={language} onInstalled={() => void catalogue.refetch()} />
+      : catalogueFailed ? null
+      : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
       : !status.ready ? <p role="status" className="text-xs">{model.unavailable}</p>
       : <>
         <PrimaryButton disabled={!canCreate}
@@ -82,10 +86,17 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
             onGenerate({ music_source: { kind: 'audio_cpp', model: status.id }, style: description.trim(),
               lyrics: '', duration_seconds: seconds, output_format: 'wav32' });
           }}>{text.create}</PrimaryButton>
-        <ActionReason>{reason ?? page.inLibrary}</ActionReason>
+        <ActionReason>{deviceValidated ? reason ?? page.inLibrary : text.checking}</ActionReason>
       </>}
+      {catalogueFailed && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
+      </div>}
+    </>}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
-    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => void catalogue.refetch()}
+    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => {
+      setDeviceChangeUpdate(readCatalogue()?.dataUpdateCount);
+      void catalogue.refetch({ cancelRefetch: true });
+    }}
       models={[{ id: status.id, name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <label className="grid text-xs">
       <FieldLabel>{page.sfxPrompt}</FieldLabel>

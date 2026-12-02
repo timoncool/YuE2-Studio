@@ -68,6 +68,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const reason = noFfmpeg ? text.ffmpeg : !source ? page.chooseVideo : limits && !inRange ? `${page.foleySeconds}: ${page.range(new Intl.NumberFormat(language).format(limits.min), new Intl.NumberFormat(language).format(limits.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason && !uploading);
   const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
+  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
   const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download ? false : undefined;
   const [queued, setQueued] = useState(false);
 
@@ -106,21 +107,24 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
-    action={catalogue.isError ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
-      </div>
-      : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
-      : download || installing ? <>
+    action={<>
+      {status && (download || installing || installFailed) ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
             target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
             language={language} onInstalled={() => void catalogue.refetch()} />
           {noFfmpeg && <ActionReason>{text.ffmpeg}</ActionReason>}
         </>
+      : catalogue.isError ? null
+      : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
       : !status.ready && !noFfmpeg ? <p role="status" className="text-xs">{modelText.unavailable}</p>
       : <>
         <PrimaryButton disabled={!canCreate} onClick={() => void generate().then(ok => setQueued(ok))}>{text.create}</PrimaryButton>
         <ActionReason>{reason ?? (queued ? page.inLibrary : '')}</ActionReason>
       </>}
+      {catalogue.isError && <div className="flex flex-wrap items-center gap-2 text-xs">
+        <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
+      </div>}
+    </>}
     error={error && <ErrorNote text={error.generating ? serviceErrorStrings[language].foleyGenerateFailed : text.error}
       detail={error.detail} onClose={() => setError(null)} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>

@@ -9,45 +9,108 @@ vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
 let host: HTMLElement;
+const catalogueUrl = '/v1/tools/controlfoley/model';
+const installUrl = '/v1/music/audio-cpp/models/install';
+const model = {
+  id: 'controlfoley', name: 'ControlFoley', ready: true, missing: [], missing_bytes: 0, installable: true,
+  license_url: 'https://huggingface.co/YJX-Xiaomi/ControlFoley',
+  duration_seconds: { min: 0.2, max: 8, default: 8 },
+};
+const devices = { foley: { device: 'auto', build: 'CUDA 13', error: null, card: 'CUDA 13' } };
+const button = (name: string) => Array.from(host.querySelectorAll('button')).find(element => element.textContent === name)!;
+
+async function renderTool() {
+  const generate = vi.fn();
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+  await act(async () => root.render(<ControlFoleyTool control="" busy={false} onGenerate={generate} />));
+  return generate;
+}
 
 afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
-  queryClient.removeQueries({ queryKey: ['controlfoley-model'] });
+  queryClient.removeQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
+  vi.useRealTimers();
   vi.unstubAllGlobals();
 });
 
 it('uploads the original clip and sends the stored name to ControlFoley', async () => {
   const source = new File(['original video bytes'], 'scene.mp4', { type: 'video/mp4' });
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
-    if (url === '/v1/tools/devices') return Response.json({ tools: { foley: { device: 'auto', build: 'CUDA 13', error: null, card: 'CUDA 13' } } });
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
     if (url.includes('/v1/videos?name=')) {
       expect(options?.body).toBe(source);
       return Response.json({ name: 'stored-clip.mp4' });
     }
-    return Response.json({ name: 'ControlFoley', ready: true, missing: [], missing_bytes: 0,
-      license_url: 'https://huggingface.co/YJX-Xiaomi/ControlFoley',
-      duration_seconds: { min: 0.2, max: 8, default: 8 },
-    });
+    return Response.json(model);
   });
   vi.stubGlobal('fetch', fetcher);
-  const generate = vi.fn();
-  host = document.createElement('div');
-  document.body.append(host);
-  root = createRoot(host);
-  await act(async () => root.render(<ControlFoleyTool control="" busy={false} onGenerate={generate} />));
+  const generate = await renderTool();
   await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-  const generateButton = () => Array.from(host.querySelectorAll('button')).find(element => element.textContent === 'Generate sound')!;
-  expect(generateButton().disabled).toBe(true);
+  expect(button('Generate sound').disabled).toBe(true);
   const input = host.querySelector('input[type=file]')!;
   Object.defineProperty(input, 'files', { value: [source] });
   await act(async () => {
     input.dispatchEvent(new Event('change', { bubbles: true }));
   });
-  await act(async () => generateButton().click());
+  await act(async () => button('Generate sound').click());
   expect(fetcher).toHaveBeenCalledWith(expect.stringContaining('/v1/videos?name=foley-'), { method: 'POST', body: source });
   expect(generate).toHaveBeenCalledWith({
     music_source: { kind: 'audio_cpp', model: 'controlfoley' }, controlfoley_video: 'stored-clip.mp4',
     style: '', lyrics: '', duration_seconds: 8, output_format: 'wav32',
   });
+});
+
+it('retains ControlFoley progress and cancel through a catalogue failure, then polls to a terminal install error', async () => {
+  vi.useFakeTimers();
+  const missingModel = { ...model, ready: false, missing: ['model.gguf'], missing_bytes: 2_000_000_000 };
+  let accepted = false;
+  let refreshes = 0;
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url === installUrl && options?.method === 'POST') {
+      accepted = true;
+      return Response.json({ installing: true });
+    }
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    if (!accepted) return Response.json(missingModel);
+    refreshes += 1;
+    if (refreshes === 1) return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
+    if (refreshes === 2) return Response.json({ ...missingModel, installing: true,
+      download: { done: false, downloaded_bytes: 40, total_bytes: 100 },
+    });
+    return Response.json({ ...model, ready: false, missing: ['audio.cpp runtime'], installing: false,
+      download: { done: true, downloaded_bytes: 40, total_bytes: 100, error: 'Runtime installation failed' },
+    });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await renderTool();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  const download = Array.from(host.querySelectorAll('button')).find(element => element.textContent?.startsWith('Download ControlFoley'))!;
+  await act(async () => {
+    download.click();
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(host.textContent).toContain('Could not check model availability.');
+  expect(button('Refresh models')).toBeDefined();
+  const progress = host.querySelector('[role="progressbar"]');
+  const cancel = button('cancelDownload');
+  expect(progress).not.toBeNull();
+  expect(cancel.disabled).toBe(false);
+  expect(host.contains(download)).toBe(false);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(button('Refresh models')).toBeUndefined();
+  expect(host.querySelector('[role="progressbar"]')).toBe(progress);
+  expect(progress?.getAttribute('aria-valuenow')).toBe('40');
+  expect(button('cancelDownload')).toBe(cancel);
+
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(button('cancelDownload')).toBeUndefined();
+  expect(host.textContent).toContain('Could not download the model');
+  expect(button('Generate sound')).toBeUndefined();
+  expect(fetcher.mock.calls.filter(([url, options]) => url === installUrl && options?.method === 'POST')).toHaveLength(1);
 });
