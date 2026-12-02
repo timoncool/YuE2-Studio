@@ -2031,6 +2031,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     let at = placedLyricsCaret.current === box ? box.selectionStart : lyrics.length;
     // a tag never splits a word: inside one it goes before the word
     while (at > 0 && WORD_CHARACTER.test(lyrics[at - 1]) && WORD_CHARACTER.test(lyrics[at] ?? '')) at -= 1;
+    // nor goes inside a tag that is already there: it goes before that tag
+    const open = at > 0 ? lyrics.lastIndexOf('[', at - 1) : -1;
+    if (open >= 0 && !/[\]\n]/.test(lyrics.slice(open, at))) {
+      const close = lyrics.indexOf(']', at);
+      if (close >= 0 && !lyrics.slice(at, close).includes('\n')) at = open;
+    }
     const before = lyrics.slice(0, at);
     const after = lyrics.slice(at);
     const prefix = before && !before.endsWith('\n\n') ? (before.endsWith('\n') ? '\n' : '\n\n') : '';

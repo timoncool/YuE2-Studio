@@ -391,6 +391,22 @@ it('never splits a word with a quick tag: a caret inside a word puts the tag bef
   expect(box.value).toBe('первая строка\n\n[Intro]\nвторая строка');
 });
 
+it('never puts a quick tag inside a tag that is already there', async () => {
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics: '[Verse]\nfirst line' }));
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  act(() => {
+    box.dispatchEvent(new PointerEvent('pointerdown', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+    box.focus();
+    box.setSelectionRange(4, 4);
+    host.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerType: 'mouse', isPrimary: true }));
+  });
+
+  click(buttonNamed('[Intro]')!);
+  expect(box.value).toBe('[Intro]\n[Verse]\nfirst line');
+});
+
 it.each(['pointer', 'keyboard'])('keeps the caret and scroll near quick tags after %s placement', async placement => {
   const lyrics = 'A long song\n'.repeat(80);
   localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));
