@@ -117,8 +117,8 @@ const ja: Strings = {
 const ko: Strings = {
   switchProfileHint: '선택한 모델로 전환 중입니다. 엔진에 이미 보낸 곡을 먼저 완료합니다.',
   storageTitle: '모델 보관 위치',
-  storageHint: '모델 세트, LoRA, 그 밖의 다운로드는 다른 디스크에 둘 수 있습니다. 스튜디오가 그곳으로 옮기고 원래 자리에는 링크를 남기므로 모든 것이 그대로 동작합니다. 곡, 데이터셋, 학습 기록은 그대로 있습니다.',
-  storageHintMore: 'The studio moves the files and leaves a link where they were, so everything keeps working.',
+  storageHint: '모델, LoRA, 다운로드 파일은 다른 디스크에 둘 수 있습니다. 곡, 데이터셋, 학습 기록은 그대로 둡니다.',
+  storageHintMore: '스튜디오가 파일을 옮기고 원래 자리에 링크를 남기므로 모든 것이 그대로 동작합니다.',
   storageSpace: '이 디스크 여유 {free} / {total} · 다운로드가 {used} 사용',
   storageChange: '다른 폴더로 옮기기',
   storageBack: '스튜디오 폴더로 되돌리기',

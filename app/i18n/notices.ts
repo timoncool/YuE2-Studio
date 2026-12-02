@@ -108,7 +108,7 @@ const ko: Strings = {
   hubTelemetryTitle: '익명 통계',
   hubTelemetryCheckbox: '익명 사용 통계 보내기',
   hubTelemetryWhy: '몇 명이 어떤 용도로 쓰는지로 다음에 할 일을 정합니다. 개인 정보는 없습니다: 가사, 프롬프트, 오디오, 파일 이름은 보내지 않고 횟수, 사용한 기능(기능 이름만, 내용 없음), 사용한 모델 구성, 버전, 우리 프로그램들이 함께 쓰는 컴퓨터 번호(되돌릴 수 없는 해시, 시스템 번호 자체가 아님), 그래픽 카드 등급, 실패 이유만 보냅니다. 이유 속 경로, 이름, 따옴표 안 글은 보내기 전에 이 컴퓨터에서 지웁니다.',
-  hubTelemetryShort: 'Counts only: which features and models are used, the version, graphics card class and failure reasons. No lyrics, audio or file names.',
+  hubTelemetryShort: '횟수와 사용한 기능·모델, 버전, 그래픽카드 등급, 실패 이유만 보냅니다. 가사나 프롬프트 같은 텍스트, 오디오, 파일 이름은 보내지 않습니다.',
   hubTelemetryWhat: '보내는 내용',
   hubTelemetryStats: '온라인 통계 보기',
   hubTelemetryEnabled: '통계가 켜져 있습니다',

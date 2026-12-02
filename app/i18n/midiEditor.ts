@@ -206,8 +206,8 @@ const ja: MidiEditorStrings = {
 const ko: MidiEditorStrings = {
   midiEdTitle: 'MIDI 편집기',
   midiEdTitleOf: 'MIDI 편집기 — {title}',
-  midiEdIntro: 'MIDI 키보드로 파트를 연주해 녹음하고, 멀티트랙 피아노 롤에서 음표를 그리고 편집하고, 템포와 악기를 설정한 다음, 곡을 라이브러리에 저장하거나 커버의 바탕으로 사용하세요. 편집기는 오픈 소스 MIDI 시퀀서인 signal입니다.',
-  midiEdIntroMore: 'Set the tempo and instruments in the same multitrack editor. It uses signal, an open-source MIDI sequencer.',
+  midiEdIntro: 'MIDI 키보드로 파트를 녹음하거나 피아노 롤에 음표를 그린 다음, 곡을 저장하거나 커버의 바탕으로 사용하세요.',
+  midiEdIntroMore: '멀티트랙 편집기에서 템포와 악기도 설정할 수 있습니다. 편집기는 오픈 소스 MIDI 시퀀서인 signal입니다.',
   midiEdOpen: 'MIDI 편집기 열기',
   midiEdEdit: 'MIDI 편집',
   midiEdUntitled: '새 MIDI',
