@@ -792,7 +792,7 @@ type Path = 'cuda' | 'vulkan' | 'cpu' | 'none';
  */
 export const WHERE_IT_RUNS: { part: TranslationKey; name: string; nvidia: Path; other: Path; none: Path }[] = [
   { part: 'hubPartSongs', name: 'yue2.cpp', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
-  { part: 'hubPartTraining', name: 'music-train', nvidia: 'cuda', other: 'none', none: 'none' },
+  { part: 'hubPartTraining', name: 'HOT-Step', nvidia: 'cuda', other: 'none', none: 'none' },
   { part: 'hubPartListen', name: 'MOSS-Music', nvidia: 'cuda', other: 'cpu', none: 'cpu' },
   { part: 'hubPartTempo', name: 'Beat This!', nvidia: 'cpu', other: 'cpu', none: 'cpu' },
   { part: 'hubPartStems', name: 'HT-Demucs', nvidia: 'cuda', other: 'vulkan', none: 'cpu' },
@@ -859,7 +859,7 @@ const KARAOKE_ENGINES: EngineChoice[] = [
   { id: 'whisper', label: 'CrisperWhisper' },
   { id: 'open_router', label: 'OpenRouter', device: false },
 ];
-const TRAINING_ENGINES: EngineChoice[] = [{ id: 'music-train', label: 'HOT-Step music-train', devicePicker: false }];
+const TRAINING_ENGINES: EngineChoice[] = [{ id: 'music-train', label: 'HOT-Step', devicePicker: false }];
 const LISTEN_ENGINES: EngineChoice[] = [{ id: 'moss-music', label: 'MOSS-Music', devicePicker: false }];
 const MIDI_ENGINES: EngineChoice[] = [{ id: 'muscriptor', label: 'MuScriptor', devicePicker: false }];
 const RESTORE_ENGINES: EngineChoice[] = [{ id: 'apollo', label: 'Apollo', devicePicker: false }];

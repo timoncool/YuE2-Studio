@@ -1419,7 +1419,6 @@ export const pt = {
     engineOptionsSavedRestarted: 'Guardado. O motor foi reiniciado para aplicar as novas opções.',
     engineOptionsSavedLater: 'Guardado. Aplicam-se no próximo arranque do motor.',
     engineRestarted: 'O motor foi reiniciado.',
-    capabilitiesSection: 'Capacidades',
     chooseCatalogModel: 'Escolher um modelo do catálogo…',
     refreshCatalog: 'Atualizar o catálogo',
     removeKey: 'Remover',

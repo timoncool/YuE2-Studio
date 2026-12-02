@@ -2365,12 +2365,6 @@ it('keeps focus, the song draft and pair settings when switching the MiniMax Mus
     return panel({ musicEngine: engine, onMusicEngineChange: setEngine, activeJobCount: 1 });
   }
   const labeled = (name: string) => [...host.querySelectorAll('label')].find(node => node.textContent?.startsWith(name))!;
-  const model = () => host.querySelector<HTMLSelectElement>('select[aria-label="Local model"]')!;
-  const choose = (select: HTMLSelectElement, value: string) => act(() => {
-    select.focus();
-    select.value = value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
   act(() => root.render(<Editor />));
   await flush();
   pickModel('HeartMuLa');
@@ -2443,12 +2437,6 @@ it('chooses MiniMax Music3 through audio.cpp and reuses the saved seed and forma
   }
   act(() => root.render(<Editor />));
   await flush();
-  const pairControl = (name: string) => [...host.querySelectorAll('label')]
-    .find(label => label.textContent?.startsWith(name))!.querySelector('select')!;
-  const choose = (select: HTMLSelectElement, value: string) => act(() => {
-    select.value = value;
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
   pickModel('MiniMax Music3');
   chooseEngine('audio.cpp');
   await flush();

@@ -1113,7 +1113,7 @@ export const SongItem: React.FC<SongItemProps> = ({
                     <div className={`flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 ${compact ? 'hidden' : 'h-5'}`}>
                         <span className="truncate">{song.ditModel === 'openrouter' ? cloudMusicModelName(song) || 'OpenRouter'
                           : song.ditModel === 'imported-audio' ? t('importedAudio') : nativeMusicEngineName(song.ditModel)}</span>
-                        {song.nativeReplayAvailable && <span title={t('replayAvailable')} className="rounded-sm bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide dark:bg-white/10">replay</span>}
+                        {song.nativeReplayAvailable && <span title={t('replayAvailable')} className="rounded-sm bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide dark:bg-white/10">{t('derivedTool_replay')}</span>}
                         {song.cutShort && (song.cutShort === 'length' && song.nativeReplayAvailable && songActions.replay ? (
                             <button
                                 type="button"

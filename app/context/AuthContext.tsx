@@ -11,6 +11,7 @@ import { LOCAL_USER_ID } from '../services/nativeLibrary';
  */
 export interface StudioProfile {
   id: string;
+  /** The chosen name; empty until the person chooses one. */
   username: string;
 }
 
@@ -21,15 +22,18 @@ interface AuthContextType {
 }
 
 const DISPLAY_NAME_KEY = 'music3.displayName';
-const DEFAULT_DISPLAY_NAME = 'Local Studio';
+/** What earlier versions wrote when no name was chosen; it is not a name the person gave. */
+const LEGACY_DEFAULT_NAME = 'Local Studio';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+/** The name the person chose; empty while they have not, and the window names the profile in its own language. */
 function storedDisplayName(): string {
   try {
-    return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() || DEFAULT_DISPLAY_NAME;
+    const stored = localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
+    return stored === LEGACY_DEFAULT_NAME ? '' : stored;
   } catch {
-    return DEFAULT_DISPLAY_NAME;
+    return '';
   }
 }
 
@@ -37,10 +41,11 @@ export function AuthProvider({ children }: { children: ReactNode }): React.React
   const [username, setUsername] = useState(storedDisplayName);
 
   const setDisplayName = useCallback((next: string) => {
-    const clean = next.trim() || DEFAULT_DISPLAY_NAME;
+    const clean = next.trim();
     setUsername(clean);
     try {
-      localStorage.setItem(DISPLAY_NAME_KEY, clean);
+      if (clean) localStorage.setItem(DISPLAY_NAME_KEY, clean);
+      else localStorage.removeItem(DISPLAY_NAME_KEY);
     } catch {
       // A blocked storage quota must not break the studio shell.
     }

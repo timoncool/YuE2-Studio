@@ -4,6 +4,7 @@ import { useSystemResources } from '../services/studioQueries';
 import { createPortal } from 'react-dom';
 import { Minimize2, Move, PictureInPicture2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 
 /**
  * Live resource readout for local generation.
@@ -152,7 +153,7 @@ export const ResourceMonitor: React.FC<{ isOpen?: boolean }> = ({ isOpen = true 
             <Move size={12} className="text-zinc-400" />
             <Dot percent={lead} />
             <span className="min-w-0 flex-1 truncate text-[11px] font-semibold text-zinc-800 dark:text-zinc-100">
-              {gpu ? gpu.name.replace(/NVIDIA GeForce /i, '') : 'Resources'}
+              {gpu ? gpu.name.replace(/NVIDIA GeForce /i, '') : ruFixSettings[language].systemResources}
             </span>
             {typeof gpu?.temperature_c === 'number' && <span className="text-[10px] tabular-nums text-zinc-500">{gpu.temperature_c}°</span>}
             <button type="button" onClick={() => setFloating(false)} title={t('dockMonitor')} className="text-zinc-400 hover:text-pink-500">
@@ -184,7 +185,7 @@ export const ResourceMonitor: React.FC<{ isOpen?: boolean }> = ({ isOpen = true 
       <div className="mb-2 flex items-center gap-2">
         <Dot percent={lead} />
         <span className="min-w-0 flex-1 truncate text-[10px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">
-          {gpu ? gpu.name.replace(/NVIDIA GeForce /i, '') : 'Resources'}
+          {gpu ? gpu.name.replace(/NVIDIA GeForce /i, '') : ruFixSettings[language].systemResources}
         </span>
         <button type="button" onClick={() => setFloating(true)} title={t('popOutMonitor')} aria-label={t('popOutMonitor')}
           className="-m-1.5 inline-flex size-6 shrink-0 items-center justify-center rounded-md text-zinc-400 hover:bg-zinc-100 hover:text-pink-500 dark:hover:bg-white/5">

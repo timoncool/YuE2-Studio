@@ -1526,7 +1526,6 @@ export const zh = {
     engineOptionsSavedRestarted: '已保存。引擎已重启，新参数生效。',
     engineOptionsSavedLater: '已保存。将在引擎下次启动时生效。',
     engineRestarted: '引擎已重启。',
-    capabilitiesSection: '能力',
     chooseCatalogModel: '选择目录中的模型…',
     refreshCatalog: '刷新目录',
     removeKey: '删除',

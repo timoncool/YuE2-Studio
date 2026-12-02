@@ -6,6 +6,7 @@ import { useOpenRouterSettings, useSetupStatus } from '../services/studioQueries
 import { Cpu, Disc, Layers, Library, Mic, Moon, Newspaper, ScrollText, Search, SlidersHorizontal, Sun } from 'lucide-react';
 import { enginePageStrings } from '../i18n/enginePage';
 import { voicesPageStrings } from '../i18n/voicesPage';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 import { View } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { setupLabel } from '../services/modelCatalog';
@@ -111,6 +112,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
   const updates = useUpdateCount();
   const unseenNews = useUnseenNews(language);
   const portable = useSetupStatus<{ portable?: boolean }>().data?.portable;
+  const shownName = user?.username || ruFixSettings[language].defaultLocalDisplayName;
 
   return (
     <>
@@ -170,9 +172,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
               {isOpen && <span className="truncate text-sm font-medium">{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>}
             </button>
 
-              <button type="button" onClick={onOpenSettings} className={`flex w-full items-center gap-3 rounded-xl text-zinc-500 transition-all duration-200 hover:bg-zinc-100 hover:text-black dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-white ${isOpen ? 'justify-start px-3 py-2.5' : 'aspect-square justify-center'}`} title={`${user.username} - ${t('settings')}`}>
-                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-linear-to-br from-pink-500 to-purple-600 text-xs font-bold text-white">{user.username.charAt(0).toUpperCase()}</span>
-                {isOpen && <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{user.username}</span>}
+              <button type="button" onClick={onOpenSettings} className={`flex w-full items-center gap-3 rounded-xl text-zinc-500 transition-all duration-200 hover:bg-zinc-100 hover:text-black dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-white ${isOpen ? 'justify-start px-3 py-2.5' : 'aspect-square justify-center'}`} title={`${shownName} - ${t('settings')}`}>
+                <span className="flex h-6 w-6 shrink-0 items-center justify-center overflow-hidden rounded-full border border-white/20 bg-linear-to-br from-pink-500 to-purple-600 text-xs font-bold text-white">{shownName.charAt(0).toUpperCase()}</span>
+                {isOpen && <span className="min-w-0 flex-1 truncate text-left text-sm font-medium">{shownName}</span>}
               </button>
           </div>
         </nav>

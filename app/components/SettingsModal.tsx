@@ -27,6 +27,7 @@ import { SupportAuthor } from './SupportAuthor';
 import { useSetupStatus } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
 import { djStrings } from '../i18n/dj';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 import { setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../services/uiScale';
 
 /**
@@ -193,7 +194,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             {section === 'account' && (
               <div className="max-w-lg space-y-2">
                 <label className="text-sm text-zinc-500 dark:text-zinc-400">{t('username')}</label>
-                <input defaultValue={user.username} onBlur={(event) => setDisplayName(event.target.value)} className={INPUT} />
+                <input defaultValue={user.username} placeholder={ruFixSettings[language].defaultLocalDisplayName} onBlur={(event) => setDisplayName(event.target.value)} className={INPUT} />
                 <p className="text-xs text-zinc-400">{t('displayNameHint')}</p>
               </div>
             )}

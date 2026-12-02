@@ -1526,7 +1526,6 @@ export const ko = {
     engineOptionsSavedRestarted: '저장했습니다. 엔진을 재시작해 새 플래그를 적용했습니다.',
     engineOptionsSavedLater: '저장했습니다. 다음 엔진 시작 시 적용됩니다.',
     engineRestarted: '엔진을 재시작했습니다.',
-    capabilitiesSection: '기능',
     chooseCatalogModel: '카탈로그 모델 선택…',
     refreshCatalog: '카탈로그 새로고침',
     removeKey: '삭제',

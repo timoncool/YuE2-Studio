@@ -1520,7 +1520,6 @@ export const en = {
     engineOptionsSavedRestarted: 'Saved. The engine was restarted so the new flags take effect.',
     engineOptionsSavedLater: 'Saved. They apply the next time the engine starts.',
     engineRestarted: 'The engine was restarted.',
-    capabilitiesSection: 'Capabilities',
     chooseCatalogModel: 'Choose a catalog model…',
     refreshCatalog: 'Refresh catalog',
     removeKey: 'Remove',

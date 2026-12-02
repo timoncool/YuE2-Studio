@@ -9,6 +9,7 @@ import { Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react
 import { useI18n } from '../context/I18nContext';
 import { musicSourceStrings } from '../i18n/musicSource';
 import { settingsTails } from '../i18n/settingsTails';
+import { localEngineLabel } from '../i18n/ruFixSettings';
 import { ProxySettings } from './ProxySettings';
 import { Select } from './kit/Select';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
@@ -289,7 +290,7 @@ export const CoverModelChoice: React.FC<{ cloudReady: boolean | undefined }> = (
                   disabled={saving}
                   onChange={id => { if (id !== selection.local_engine) void persist({ local_engine: id }); }}
                   inputClassName={CONTROL}
-                  options={local.map(engine => ({ value: engine.id, label: `${engine.display_name}${engine.installed ? '' : ` — ${t('notInstalledSuffix')}`}` }))}
+                  options={local.map(engine => ({ value: engine.id, label: `${localEngineLabel(language, engine)}${engine.installed ? '' : ` — ${t('notInstalledSuffix')}`}` }))}
                 />
               ) : (
                 <Notice variant="plain" role={null} text={t('noLocalEngineForCapability')} />

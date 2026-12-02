@@ -1524,7 +1524,6 @@ export const ja = {
     engineOptionsSavedRestarted: '保存しました。エンジンを再起動し新しいフラグを適用しました。',
     engineOptionsSavedLater: '保存しました。次回のエンジン起動時に適用されます。',
     engineRestarted: 'エンジンを再起動しました。',
-    capabilitiesSection: '機能',
     chooseCatalogModel: 'カタログのモデルを選択…',
     refreshCatalog: 'カタログを更新',
     removeKey: '削除',
