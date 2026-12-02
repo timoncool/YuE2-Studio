@@ -473,6 +473,12 @@ struct TrainerSource {
     asset: String,
     /// Size of the released archive.
     bytes: u64,
+    linux_asset: String,
+    linux_bytes: u64,
+    linux_sha256: String,
+    linux_cuda12_asset: String,
+    linux_cuda12_bytes: u64,
+    linux_cuda12_sha256: String,
     /// The captioner's archive can have its own immutable filename.
     caption_asset: String,
     /// Size of the captioner's archive in the same release.
@@ -487,9 +493,8 @@ fn trainer_source() -> &'static TrainerSource {
     SOURCE.get_or_init(|| serde_json::from_str(include_str!("../../../engines/music-train-source.json")).expect("engines/music-train-source.json is valid"))
 }
 
-/// Where HOT-Step's tools unpack: the trainer, the captioner and the MIDI
-/// transcriber are one build of one commit and share its ggml, so the training
-/// pack and Audio to MIDI download it once into the same folder.
+/// Where HOT-Step's tools unpack. On Windows the trainer, captioner and MIDI
+/// transcriber share a single build and set of ggml libraries.
 pub fn tools_root(data_root: &Path) -> PathBuf {
     data_root.join("hotstep")
 }
@@ -595,22 +600,44 @@ fn stage_cuda12_trainer(base: &Path, backend: &Path, directory: &Path) -> Result
     Ok(directory.join(name))
 }
 
-/// Everything training needs: the trainer, released beside the studio, and
-/// the engine's weights for it.
+/// Released downloads for the training pack. Before its Linux archive is
+/// published, the trainer is shown separately as unavailable to install.
 pub(crate) fn pack() -> &'static [Asset] {
+    let pack = selected_pack();
+    if cfg!(target_os = "linux") && pack[0].bytes == 0 { &pack[1..] } else { pack }
+}
+
+fn selected_pack() -> &'static [Asset] {
+    pack_for(if cfg!(target_os = "linux") { crate::trainer_cuda_build() } else { None })
+}
+
+fn pack_for(build: Option<crate::hardware::CudaBuild>) -> &'static [Asset] {
     static PACK: OnceLock<Vec<Asset>> = OnceLock::new();
-    PACK.get_or_init(|| {
+    static LINUX_CUDA12: OnceLock<Vec<Asset>> = OnceLock::new();
+    let cuda12 = cfg!(target_os = "linux") && build == Some(crate::hardware::CudaBuild::Cuda12);
+    let pack = if cuda12 { &LINUX_CUDA12 } else { &PACK };
+    pack.get_or_init(|| {
         let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
         let source = trainer_source();
+        let (archive, bytes, folder, marker) = if cfg!(target_os = "linux") {
+            let (archive, bytes, profile) = if cuda12 {
+                (&source.linux_cuda12_asset, source.linux_cuda12_bytes, "cuda12")
+            } else {
+                (&source.linux_asset, source.linux_bytes, "cuda13")
+            };
+            (archive.as_str(), bytes, leak(format!("{}-linux-{profile}", trainer_folder())), "music-train")
+        } else {
+            (source.asset.as_str(), source.bytes, trainer_folder(), source.shipped_as.as_str())
+        };
         let mut assets = vec![Asset {
             id: "music-train",
             label: leak(format!("Trainer (HOT-Step {})", &source.commit[..8])),
             kind: AssetKind::Runtime,
-            url: leak(format!("https://github.com/timoncool/YuE2-Studio/releases/download/{}/{}", source.release_tag, source.asset)),
-            relative_path: leak(source.asset.clone()),
-            bytes: source.bytes,
-            unzip_into: Some(trainer_folder()),
-            marker: leak(source.shipped_as.clone()),
+            url: leak(format!("https://github.com/timoncool/YuE2-Studio/releases/download/{}/{archive}", source.release_tag)),
+            relative_path: archive,
+            bytes,
+            unzip_into: Some(folder),
+            marker,
             pick: &[],
             vram_gb: None,
             note: "",
@@ -618,6 +645,20 @@ pub(crate) fn pack() -> &'static [Asset] {
         assets.extend(yue_train::TRAINING_FILES.iter().map(|file| *crate::components::required(file.id)));
         assets
     })
+}
+
+pub(super) fn linux_trainer_sha256(asset: &Asset) -> Option<&'static str> {
+    use crate::hardware::CudaBuild;
+    if !cfg!(target_os = "linux") || asset.id != "music-train" || asset.kind != AssetKind::Runtime {
+        return None;
+    }
+    if asset.url == pack_for(Some(CudaBuild::Cuda12))[0].url {
+        Some(&trainer_source().linux_cuda12_sha256)
+    } else if asset.url == pack_for(Some(CudaBuild::Cuda13))[0].url {
+        Some(&trainer_source().linux_sha256)
+    } else {
+        None
+    }
 }
 
 /// The captioner, beside the trainer whose ggml it shares. Picked out of its
@@ -849,10 +890,10 @@ impl Training {
 
     /// The trainer: where `YUE_TRAIN_BIN` points in a developer build, else
     /// the one the pack unpacked.
-    pub fn trainer(&self) -> PathBuf {
+    fn trainer(&self, asset: &Asset) -> PathBuf {
         std::env::var_os("YUE_TRAIN_BIN")
             .map(PathBuf::from)
-            .unwrap_or_else(|| self.downloader.runtime_dir(trainer_folder()).join(&trainer_source().shipped_as))
+            .unwrap_or_else(|| self.downloader.picked_into(asset).join(asset.marker))
     }
 
     fn previous_trainer(&self) -> PathBuf {
@@ -898,12 +939,13 @@ impl Training {
     }
 
     fn select_builtin_trainer(&self, saved: Option<&TrainerIdentity>, continuing: bool) -> Result<(PathBuf, TrainerIdentity)> {
-        let program = self.trainer();
-        if self.installed(&pack()[0]) {
+        let asset = &selected_pack()[0];
+        let program = self.trainer(asset);
+        if self.installed(asset) {
             let identity = self.builtin_identity(&program)?;
             return Ok((program, identity));
         }
-        if continuing
+        if cfg!(windows) && continuing
             && std::env::var_os("YUE_TRAIN_BIN").is_none()
             && trainer_source().commit == CURRENT_BUILTIN_VERSION
             && saved.is_none_or(|identity| identity.version == PREVIOUS_BUILTIN_VERSION && identity.generation.is_none())
@@ -912,6 +954,9 @@ impl Training {
             let previous = self.previous_trainer();
             let identity = self.builtin_identity(&previous)?;
             return Ok((previous, identity));
+        }
+        if cfg!(target_os = "linux") {
+            crate::downloads::validate_download(asset)?;
         }
         bail!("the trainer is not installed: {} has no completed installation", program.display());
     }
@@ -986,7 +1031,7 @@ impl Training {
     pub(super) async fn install_base(&self, id: &str) -> Result<()> {
         self.validate_base_install(id)?;
         let asset = Self::training_base_asset(id).ok();
-        let missing: Vec<_> = pack().iter().filter(|file| file.id != yue_train::TRAINING_FILES[0].id)
+        let missing: Vec<_> = selected_pack().iter().filter(|file| file.id != yue_train::TRAINING_FILES[0].id)
             .chain(asset)
             .filter(|file| !self.installed(file))
             .collect();
@@ -1149,14 +1194,14 @@ impl Training {
 
     fn installed(&self, asset: &Asset) -> bool {
         if asset.id == "music-train" && std::env::var_os("YUE_TRAIN_BIN").is_some() {
-            return self.trainer().is_file();
+            return self.trainer(asset).is_file();
         }
         self.downloader.is_installed(asset)
     }
 
     /// The pack's files with whether each is on disk.
     pub fn pack_status(&self) -> Vec<serde_json::Value> {
-        pack()
+        selected_pack()
             .iter()
             .map(|asset| serde_json::json!({ "id": asset.id, "label": asset.label, "bytes": asset.bytes, "installed": self.installed(asset) }))
             .collect()
@@ -1172,7 +1217,7 @@ impl Training {
     }
 
     pub(super) async fn trainer_choices(&self) -> Vec<serde_json::Value> {
-        let bundle = &pack()[0];
+        let bundle = &selected_pack()[0];
         let mut choices = vec![serde_json::json!({
             "id": BUILTIN_TRAINER,
             "label": bundle.label,
@@ -1184,11 +1229,19 @@ impl Training {
     }
 
     pub fn pack_ready(&self) -> bool {
-        pack().iter().all(|asset| self.installed(asset))
+        selected_pack().iter().all(|asset| self.installed(asset))
+    }
+
+    pub(super) fn validate_pack_install(&self) -> Result<()> {
+        let trainer = &selected_pack()[0];
+        if cfg!(target_os = "linux") && !self.installed(trainer) {
+            crate::downloads::validate_download(trainer)?;
+        }
+        Ok(())
     }
 
     pub async fn install_pack(&self) -> Result<()> {
-        let missing: Vec<&'static Asset> = pack().iter().filter(|asset| !self.installed(asset)).collect();
+        let missing: Vec<&'static Asset> = selected_pack().iter().filter(|asset| !self.installed(asset)).collect();
         if !missing.is_empty() {
             self.downloader.install_all(SCOPE, &missing).await?;
         }
@@ -1199,10 +1252,10 @@ impl Training {
     /// Retire older tools once the upgrade is complete, keeping the compatible
     /// predecessor available for continuations that started during the upgrade.
     fn remove_older_trainers(&self) {
-        let Some(runtime) = pack().iter().find(|asset| asset.id == "music-train") else { return };
-        let managed = self.downloader.runtime_dir(trainer_folder()).join(runtime.marker);
+        let runtime = &selected_pack()[0];
+        let managed = self.downloader.picked_into(runtime).join(runtime.marker);
         if managed.is_file() && self.downloader.is_installed(runtime) {
-            let retained = PREVIOUS_TRAINER.unzip_into.filter(|_| trainer_source().commit == CURRENT_BUILTIN_VERSION);
+            let retained = PREVIOUS_TRAINER.unzip_into.filter(|_| cfg!(windows) && trainer_source().commit == CURRENT_BUILTIN_VERSION);
             remove_older_tool_folders(&self.downloader, trainer_folder(), retained, "music-train");
         }
     }
@@ -2116,16 +2169,26 @@ impl Training {
         for stage in stages {
             #[cfg(windows)]
             let stage = joint_checkpoint_paths(stage)?;
-            let signed_trainer = {
+            let (signed_trainer, managed_linux_trainer) = {
                 let _edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let mut run = self.run(run_id)?;
                 run.stage = Some(stage.id.to_string());
                 self.save_run(&run)?;
-                run.trainer.is_some_and(|trainer| trainer.generation.is_some())
+                let identity = run.trainer.as_ref();
+                (
+                    identity.is_some_and(|trainer| trainer.generation.is_some()),
+                    cfg!(target_os = "linux") && identity.is_some_and(|trainer| trainer.id == BUILTIN_TRAINER && trainer.version == trainer_source().commit),
+                )
             };
             log.write_all(format!("==== {}\n", stage.id).as_bytes()).await?;
             let gpu = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
             let card = gpu.require_cuda()?;
+            if managed_linux_trainer {
+                let build = gpu.cuda_build().context("the selected NVIDIA card has no compatible CUDA training package")?;
+                let asset = &pack_for(Some(build))[0];
+                anyhow::ensure!(trainer == self.downloader.picked_into(asset).join(asset.marker),
+                    "the NVIDIA card now selected needs a different CUDA training package; download it before training");
+            }
             let cuda12_runtime = (cfg!(windows) && !signed_trainer
                 && (trainer == self.downloader.runtime_dir(trainer_folder()).join(&trainer_source().shipped_as)
                     || trainer == self.previous_trainer())
@@ -2146,10 +2209,13 @@ impl Training {
                 music_core::process::runtime_beside(trainer);
             }
             let mut command = tokio::process::Command::new(trainer);
-            if let Some(path) = music_core::process::own_libraries_first(trainer) {
+            if !managed_linux_trainer && let Some(path) = music_core::process::own_libraries_first(trainer) {
                 command.env("LD_LIBRARY_PATH", path);
             }
             dub_core::proc::outside_appimage(command.as_std_mut());
+            if managed_linux_trainer {
+                command.env("LD_LIBRARY_PATH", trainer.parent().context("HOT-Step runtime folder")?);
+            }
             command
                 .args(&stage.args)
                 .current_dir(run_dir)
@@ -2256,6 +2322,9 @@ impl Training {
                 if last_error.contains("GGML_BACKEND=CUDA0 not found") {
                     if matches!(stage.id, crate::hotstep_sa3_training::STAGE | crate::hotstep_sa3_training::HEART_STAGE | crate::hotstep_sa3_training::HEART_PREPARE) {
                         bail!("HOT-Step CUDA did not load; check the NVIDIA driver and the pinned CUDA 12 runtime.");
+                    }
+                    if cfg!(target_os = "linux") {
+                        bail!("{} stopped: the trainer's CUDA did not load; check the NVIDIA driver and the training package. Training does not run on the processor.", stage.id);
                     }
                     bail!("{} stopped: the trainer's CUDA did not load on the graphics card, and training does not run on the processor; it needs NVIDIA driver {} or newer", stage.id, crate::hardware::CUDA13_DRIVER);
                 }
@@ -2624,6 +2693,7 @@ mod tests {
         std::fs::remove_dir_all(&root).ok();
     }
 
+    #[cfg(windows)]
     #[tokio::test]
     async fn upgrading_an_already_installed_trainer_preserves_training_inputs() {
         let data = tempfile::tempdir().unwrap();
@@ -2725,7 +2795,7 @@ mod tests {
         std::fs::write(&broken, b"the wrong archive").unwrap();
         let attempt = downloader.install_local_archive(SCOPE, current, &broken).await;
         assert!(format!("{:#}", attempt.unwrap_err()).contains("differs from the pinned"));
-        let program = training.trainer();
+        let program = training.trainer(current);
         std::fs::create_dir_all(program.parent().unwrap()).unwrap();
         crate::install_record::begin(&record).unwrap();
         std::fs::write(&program, b"partially extracted trainer").unwrap();
@@ -3094,5 +3164,51 @@ mod import_tests {
         for key in ["commit", "release_tag", "asset", "bytes"] {
             assert_eq!(train[key], midi[key], "{key}");
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    #[test]
+    fn linux_training_selects_a_native_archive_for_each_cuda_build() {
+        use crate::hardware::CudaBuild;
+
+        let source = trainer_source();
+        let cuda13 = &pack_for(Some(CudaBuild::Cuda13))[0];
+        let cuda12 = &pack_for(Some(CudaBuild::Cuda12))[0];
+        assert_eq!(cuda13.relative_path, source.linux_asset);
+        assert_eq!(cuda12.relative_path, source.linux_cuda12_asset);
+        assert_ne!(cuda13.unzip_into, cuda12.unzip_into);
+        for asset in [cuda13, cuda12] {
+            assert!(asset.relative_path.ends_with(".tar.gz"));
+            assert!(asset.url.ends_with(asset.relative_path));
+            assert_eq!(asset.marker, "music-train");
+            assert!(!asset.is_windows_runtime());
+            if asset.bytes > 0 {
+                crate::downloads::validate_download(asset).unwrap();
+            }
+
+            let unpublished = Asset { bytes: 0, ..*asset };
+            let error = crate::downloads::validate_download(&unpublished).unwrap_err();
+            assert!(error.to_string().contains("training package for Linux has not been published yet"));
+        }
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn windows_training_still_downloads_the_shared_zip() {
+        use crate::hardware::CudaBuild;
+
+        for build in [CudaBuild::Cuda13, CudaBuild::Cuda12] {
+            let asset = &pack_for(Some(build))[0];
+            assert_eq!(asset.relative_path, trainer_source().asset);
+            assert!(asset.relative_path.ends_with(".zip"));
+            assert_eq!(asset.marker, "music-train.exe");
+        }
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_windows_trainer_archive_is_refused_on_unix() {
+        let error = crate::downloads::validate_download(&PREVIOUS_TRAINER).unwrap_err();
+        assert!(error.to_string().contains("is a Windows build and is not available on this platform yet"));
     }
 }

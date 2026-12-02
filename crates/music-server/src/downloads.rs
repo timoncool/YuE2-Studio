@@ -27,7 +27,7 @@ use tokio::sync::{Mutex, MutexGuard, Notify};
 pub enum AssetKind {
     /// Model weights.
     Model,
-    /// Executables and their libraries, delivered as a zip.
+    /// Executables and their libraries, delivered as an archive.
     Runtime,
 }
 
@@ -181,7 +181,11 @@ struct DownloadAsset<'a> {
 
 impl<'a> DownloadAsset<'a> {
     fn select(asset: &'a Asset) -> Self {
-        Self { asset, sha256: crate::pin_sha::sha256(asset.url) }
+        let sha256 = match crate::training::linux_trainer_sha256(asset) {
+            Some(pin) => (pin.len() == 64 && pin.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())).then_some(pin),
+            None => crate::pin_sha::sha256(asset.url),
+        };
+        Self { asset, sha256 }
     }
 }
 
@@ -302,6 +306,9 @@ impl Downloader {
 
     fn is_selected_installed(&self, download: DownloadAsset<'_>) -> bool {
         let DownloadAsset { asset, sha256 } = download;
+        if crate::training::linux_trainer_sha256(asset).is_some() {
+            return asset.bytes > 0 && self.is_selected_verified(download);
+        }
         if is_native_model_file(asset) {
             return model_file_matches(asset.bytes, sha256, &self.path_of(asset));
         }
@@ -887,7 +894,7 @@ impl Downloader {
         &self, request: &QueuedDownload, pending: &[DownloadAsset<'static>], progress: &mut Option<DownloadProgress>,
     ) -> Result<u64> {
         let total = pending.iter().map(|download| download.asset.bytes).sum();
-        let validation = pending.iter().try_for_each(|download| refuse_foreign_runtime(download.asset));
+        let validation = pending.iter().try_for_each(|download| validate_download(download.asset));
         let mut active = request.progress.clone();
         active.total_bytes = total;
         if let Err(error) = &validation {
@@ -1027,7 +1034,7 @@ impl Downloader {
     /// Queues one download in the background. An interrupted file resumes
     /// from what is already on disk.
     pub async fn install(&self, scope: &str, asset: &'static Asset) -> Result<()> {
-        refuse_foreign_runtime(asset)?;
+        validate_download(asset)?;
         self.start_background(scope, vec![DownloadAsset::select(asset)], false).await.map(|_| ())
     }
 
@@ -1954,13 +1961,15 @@ fn link_beside(link: &Path, target: &str) -> Result<()> {
     Ok(())
 }
 
-/// Runtimes are delivered as Windows builds (.exe, .dll, CUDA); anywhere else
-/// they cannot run, so downloading one would only end in "Permission denied".
-fn refuse_foreign_runtime(asset: &Asset) -> Result<()> {
-    if cfg!(windows) || !asset.is_windows_runtime() {
-        return Ok(());
+pub(super) fn validate_download(asset: &Asset) -> Result<()> {
+    if !cfg!(windows) && asset.is_windows_runtime() {
+        bail!("{} is a Windows build and is not available on this platform yet", asset.label);
     }
-    bail!("{} is a Windows build and is not available on this platform yet", asset.label)
+    if crate::training::linux_trainer_sha256(asset).is_some() {
+        anyhow::ensure!(asset.bytes > 0, "the HOT-Step training package for Linux has not been published yet ({})", asset.relative_path);
+        anyhow::ensure!(DownloadAsset::select(asset).sha256.is_some(), "the HOT-Step training package for Linux has no valid SHA-256 ({})", asset.relative_path);
+    }
+    Ok(())
 }
 
 /// The cause of a failed download as one code for the hub's counters (CONTRACT, Counters: one cause, one row):

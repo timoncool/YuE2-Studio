@@ -4534,12 +4534,12 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
 
 
 /// The training pack's files as the training page lists them: the trainer's
-/// own, the cuBLAS its CUDA backend loads, and the vocal separator a recipe's
+/// own, the separate Windows CUDA dependencies, and the vocal separator a recipe's
 /// lyric timing needs. Says whether the separator is ready too.
 async fn training_pack_files(state: &AppState) -> (Vec<Value>, bool) {
     let separator_ready = vocal_separator(state).await.is_some();
     let mut pack = state.training.pack_status();
-    if let Some(build) = trainer_cuda_build() {
+    if let Some(build) = trainer_cuda_build().filter(|_| cfg!(windows)) {
         if build == hardware::CudaBuild::Cuda12 {
             let asset = training::cuda12_backend();
             pack.push(serde_json::json!({
@@ -4689,6 +4689,7 @@ async fn install_training_base(State(state): State<AppState>, Path(id): Path<Str
         return Err(api_error(StatusCode::CONFLICT, refusal));
     }
     state.training.validate_base_install(&id).map_err(training_error)?;
+    state.training.validate_pack_install().map_err(training_error)?;
     let background = state.clone();
     tokio::spawn(async move {
         if let Err(error) = background.training.install_base(&id).await {
@@ -4714,6 +4715,7 @@ async fn install_training_pack(State(state): State<AppState>) -> Result<Json<Val
     if let Some(refusal) = trainer_card_refusal() {
         return Err(api_error(StatusCode::CONFLICT, refusal));
     }
+    state.training.validate_pack_install().map_err(training_error)?;
     let background = state.clone();
     tokio::spawn(async move {
         if let Err(error) = background.training.install_pack().await {
@@ -4726,16 +4728,18 @@ async fn install_training_pack(State(state): State<AppState>) -> Result<Json<Val
 }
 
 async fn finish_training_install(state: &AppState, scope: &str) {
-    let build = trainer_cuda_build();
-    if build == Some(hardware::CudaBuild::Cuda12)
-        && let Err(error) = state.training.downloader().install_all(scope, &[training::cuda12_backend()]).await
-    {
-        eprintln!("[ERROR] HOT-Step CUDA 12 backend: {error:#}");
-        return;
-    }
-    if let Err(error) = state.engine_runtime.install_missing_for(build, scope).await {
-        eprintln!("[ERROR] cuBLAS for the trainer: {error:#}");
-        return;
+    if cfg!(windows) {
+        let build = trainer_cuda_build();
+        if build == Some(hardware::CudaBuild::Cuda12)
+            && let Err(error) = state.training.downloader().install_all(scope, &[training::cuda12_backend()]).await
+        {
+            eprintln!("[ERROR] HOT-Step CUDA 12 backend: {error:#}");
+            return;
+        }
+        if let Err(error) = state.engine_runtime.install_missing_for(build, scope).await {
+            eprintln!("[ERROR] cuBLAS for the trainer: {error:#}");
+            return;
+        }
     }
     install_training_separator(state, scope).await;
 }
@@ -5177,13 +5181,22 @@ fn trainer_build_for(card: Option<hardware::CudaBuild>, compute: Option<(u32, u3
 }
 
 fn trainer_cuda_build() -> Option<hardware::CudaBuild> {
+    if cfg!(target_os = "linux") {
+        return cached_engine_gpu().ok().and_then(|options| options.cuda_build());
+    }
+    if !cfg!(windows) {
+        return None;
+    }
     let detected = hardware::hardware();
-    trainer_build_for(detected.card_cuda, detected.compute_capability, cfg!(windows))
+    trainer_build_for(detected.card_cuda, detected.compute_capability, true)
 }
 
 fn trainer_card_refusal() -> Option<String> {
     if trainer_cuda_build().is_some() {
         return None;
+    }
+    if cfg!(target_os = "linux") && hardware::hardware().nvidia {
+        return Some("training needs an NVIDIA card supported by the CUDA training package; select Auto or a supported NVIDIA card in Engine Settings".into());
     }
     match hardware::hardware().card_cuda {
         Some(hardware::CudaBuild::Cuda12) if cfg!(windows) => Some("the HOT-Step trainer needs Turing (compute 7.5) or newer".into()),
@@ -5199,6 +5212,9 @@ fn trainer_card_needs() -> Option<&'static str> {
     if trainer_cuda_build().is_some() {
         return None;
     }
+    if cfg!(target_os = "linux") {
+        return Some("nvidia");
+    }
     match hardware::hardware().card_cuda {
         Some(hardware::CudaBuild::Cuda12) if cfg!(windows) => Some("architecture"),
         Some(hardware::CudaBuild::Cuda12) => Some("driver"),
@@ -5211,7 +5227,7 @@ fn trainer_cublas_missing(state: &AppState) -> bool {
 }
 
 fn trainer_runtime_missing(state: &AppState) -> bool {
-    trainer_cublas_missing(state) || (trainer_cuda_build() == Some(hardware::CudaBuild::Cuda12)
+    trainer_cublas_missing(state) || (cfg!(windows) && trainer_cuda_build() == Some(hardware::CudaBuild::Cuda12)
         && !state.training.downloader().is_installed(training::cuda12_backend()))
 }
 
@@ -13723,7 +13739,7 @@ fn update_catalogue(part: update_screen::Part) -> Vec<&'static downloads::Asset>
         Part::Separation => std::iter::once(separation::model()).chain(roformer_set(true)).chain(roformer_set(false)).chain(std::iter::once(restore::model())).collect(),
         Part::Midi => midi::SIZES.iter().flat_map(midi::weight_assets).collect(),
         Part::Training => training::pack().iter()
-            .chain((trainer_cuda_build() == Some(hardware::CudaBuild::Cuda12)).then(training::cuda12_backend))
+            .chain((cfg!(windows) && trainer_cuda_build() == Some(hardware::CudaBuild::Cuda12)).then(training::cuda12_backend))
             .collect(),
         Part::Listening => training::listen_pack().iter().collect(),
         Part::Audiocpp => acpp::BUILDS.into_iter().flat_map(acpp::assets).collect(),
