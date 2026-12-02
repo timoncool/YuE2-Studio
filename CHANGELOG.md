@@ -77,6 +77,7 @@ Windows build.
 
 ### Fixed
 
+- **ACE-Step and MiniMax start on a set you already have**: until you choose a quality, Create uses a downloaded set instead of asking to download the recommended one.
 - **The model badge on a song is in the window's language**: Fast, Light, Balanced and the other set names on library rows are translated, and a song made with your own model says so instead of showing `own`.
 - **The selected graphics card stays selected after a restart** ([#597](https://github.com/timoncool/YuE2-Studio/issues/597), [#598](https://github.com/timoncool/YuE2-Studio/issues/598)): Studio identifies the card even if device order changes, applies the saved choice on Vulkan as well as CUDA, and sizes Vulkan work for that card rather than the first device. If the choice cannot be saved, Studio says so. Microphones with the same name are told apart the same way.
 - **Stems stay together during playback** ([#598](https://github.com/timoncool/YuE2-Studio/issues/598)): all stems play from the same clock, so they no longer drop in and out independently. Seek and set a loop before the first play, and loop without a gap or unbounded memory use on long tracks.

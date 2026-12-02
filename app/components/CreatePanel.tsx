@@ -3862,25 +3862,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   options={[{ value: '', label: writingText.auto }, ...[8, 16, 24, 32].map(lines => ({ value: String(lines), label: String(lines) }))]} /></Field>
               </div>
               <div className="mt-3"><Field label={writingText.instructions}><AutoTextarea className={`${CONTROL} resize-none`} minRows={2} value={writerExtra} onChange={event => setWriterExtra(event.target.value)} /></Field></div>
-              <button
-                type="button"
-                onClick={() => void askAssistant('all')}
-                disabled={assisting !== null || !assistInstruction.trim()}
-                className="mt-3 inline-flex w-full items-center justify-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 py-2.5 text-xs font-bold text-white transition hover:brightness-110 disabled:opacity-50"
-              >
-                {assisting === 'all' ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />}
-                {assisting === 'all' ? `${t('assistantWriting')} · ${assistSeconds} ${t('secondsShort')}` : t('writeEverything')}
-              </button>
-              {assisting === 'all' && (
-                <button
-                  type="button"
-                  onClick={stopAssistant}
-                  className="mt-2 inline-flex w-full items-center justify-center gap-2 rounded-lg border border-zinc-300 py-2 text-xs font-semibold text-zinc-600 transition-colors hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-300"
-                >
-                  <Square size={13} />
-                  {t('cancelDownload')}
-                </button>
-              )}
+              <div className="mt-3 flex flex-wrap items-center justify-end gap-2">
+                {assisting === 'all' && <SecondaryButton onClick={stopAssistant}><Square size={13} aria-hidden />{t('cancelDownload')}</SecondaryButton>}
+                <SecondaryButton onClick={() => void askAssistant('all')} disabled={assisting !== null || !assistInstruction.trim()}>
+                  {assisting === 'all' ? <Loader2 size={14} className="animate-spin" aria-hidden /> : <Wand2 size={14} aria-hidden />}
+                  {assisting === 'all' ? `${t('assistantWriting')} · ${assistSeconds} ${t('secondsShort')}` : t('writeEverything')}
+                </SecondaryButton>
+              </div>
             </Card>
           )}
 
