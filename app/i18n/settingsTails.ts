@@ -8,6 +8,14 @@ export const settingsTails: Record<Language, {
   storage: string;
   needsCuda13: string;
 }> = {
+  de: {
+    coverModel: 'Modell für Cover-Bilder',
+    coverNeedsKey: 'Füge unter „Cloud und Netzwerk“ einen Schlüssel hinzu, um Cover über OpenRouter zu erstellen.',
+    coverLoading: 'Modellliste wird geladen …',
+    ownSet: 'Eigener Modellsatz nach Rollen: Quantisierungen, Ruach, eigenes Modell',
+    storage: 'Speicherort',
+    needsCuda13: 'Benötigt einen NVIDIA-Treiber mit CUDA 13.',
+  },
   en: {
     coverModel: 'What draws the covers',
     coverNeedsKey: 'To draw covers through OpenRouter, add a key in Cloud and network.',

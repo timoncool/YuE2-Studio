@@ -22,6 +22,25 @@ const en = {
 
 export const nativeModelSetStrings: Record<Language, typeof en> = {
   en,
+  de: {
+    quality: 'Qualität',
+    fromVram: gb => `ab ${gb} GB Grafikspeicher`,
+    recommended: 'empfohlen',
+    allVariants: 'Alle Varianten anzeigen',
+    download: (name, size) => `${name} herunterladen – ${size} GB`,
+    downloadSize: size => `Herunterladen · ${size} GB`,
+    removeSet: name => `Modellsatz „${name}“ löschen`,
+    partial: 'teilweise heruntergeladen',
+    discardPartial: 'Unvollständigen Download löschen',
+    removeSetConfirm: name => `Modellsatz „${name}“ löschen? Dabei werden alle Dateien des Satzes gelöscht, auch die, die andere Sätze mitverwenden. Diese müssen danach erneut heruntergeladen werden.`,
+    remove: 'Löschen',
+    engineStage: 'Engine wird heruntergeladen',
+    modelStage: 'Modell wird heruntergeladen',
+    of: (done, total) => `${done} von ${total} GB`,
+    ready: 'Bereit zum Erstellen',
+    failed: 'Der Download wurde unterbrochen.',
+    cancel: 'Abbrechen',
+  },
   ru: {
     quality: 'Качество',
     fromVram: gb => `от ${gb} ГБ видеопамяти`,

@@ -198,4 +198,32 @@ const hu: Words = {
   trainSet: 'Felvételkészlet', trainNewSet: 'Új készlet', trainRemove: 'Felvétel eltávolítása', trainRecordings: 'Felvételek', trainPastNone: 'Nincs korábbi tanítás.',
 };
 
-export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt, hu };
+const de: Words = {
+  tabReplace: 'Gesang ersetzen', tabPick: 'Stimme wählen', tabTrain: 'Deine Stimme trainieren',
+  song: 'Song', songHint: 'Ein beliebiger Song mit Gesang.',
+  voiceKind: 'Stimme', kindReady: 'Fertige Stimme', kindSample: 'Aus einer Probe',
+  voice: 'Stimme', chooseVoice: 'Wähle eine Stimme', pickMore: 'Weitere Stimmen wählen', noVoices: 'Noch keine Stimmen.', pickVoice: 'Stimme wählen',
+  sample: 'Probe', sampleHint: '10–25 Sekunden einer einzelnen Stimme ohne Musik – gesprochen oder gesungen.', samplePiece: 'Verwendet wird {from}–{to}', samplePieceChange: 'Ausschnitt ändern',
+  settings: 'Einstellungen', pitch: 'Tonhöhe, Halbtöne', closeness: 'Ähnlichkeit zur Stimme', closenessNone: 'Bei dieser Stimme lässt sich die Ähnlichkeit nicht einstellen.',
+  engine: 'Engine', engineAuto: 'Automatisch', engineFast: 'Schnell', engineFastMetal: 'Schnell (Metal)', engineSpare: 'Ersatz-Engine', engineNvidiaOnly: 'Nur mit NVIDIA-Grafikkarte',
+  model: 'Modell', modelSeed: 'Beliebige Sprache (Seed-VC)', modelSoulx: 'Für Gesang – Englisch, Chinesisch, Kantonesisch (SoulX-Singer)',
+  replace: 'Gesang ersetzen', preview: 'Ausschnitt anhören', previewRun: 'Anhören', previewNote: 'Nur die Stimme, ohne Musik',
+  previewFragment: 'Ausschnitt des Songs', download: 'Herunterladen', downloadSize: 'Herunterladen · {size}', downloading: 'Wird heruntergeladen …', retry: 'Erneut versuchen', restart: 'Erneut ausführen',
+  stageQueued: 'In der Warteschlange', stageSeparating: 'Gesang wird getrennt', stageConverting: 'Gesang wird ersetzt', cancelling: 'Wird abgebrochen …',
+  waitSong: 'Wartet auf den Song', waitScore: 'Wartet auf die Partitur', waitTraining: 'Wartet auf das Training',
+  waitEngine: 'Wartet auf die Engine', waitReplace: 'Wartet auf einen anderen Gesangswechsel', waitSeparation: 'Wartet auf die Gesangstrennung',
+  trainingNow: 'Gerade wird eine Stimme trainiert. Der Gesangswechsel startet danach.',
+  resultSaved: 'Neue Version gespeichert', play: 'Abspielen', compare: 'Mit dem Original vergleichen', compareNote: 'Die Lautstärke kann abweichen',
+  openLibrary: 'In der Bibliothek öffnen', anotherVoice: 'Andere Stimme', existing: 'Diese Version gibt es bereits', open: 'Öffnen',
+  details: 'Details', savedVia: 'Gespeichert mit {engine}', failedGeneric: 'Der Gesang konnte nicht ersetzt werden.', pickSample: 'Wähle eine Probe',
+  jobs: 'Gesangswechsel', jobInSong: '{song} · {label}',
+  trainName: 'Name der Stimme', trainEpochs: 'Epochen', trainEpochsHint: 'Den Rest wählt die Engine selbst.', trainSettings: 'Einstellungen',
+  trainStart: 'Stimme trainieren', trainCloseNote: 'Du kannst diesen Bereich schließen – das Training läuft weiter.',
+  trainReady: 'Die Stimme „{name}“ ist bereit', singWith: 'Mit dieser Stimme singen', retryInstall: 'Installation erneut versuchen',
+  trainPast: 'Frühere Trainings', trainNoNvidia: 'Eigene Stimmen lassen sich nur auf einer NVIDIA-Grafikkarte trainieren.', trainSingBySample: 'Mit einer Stimmprobe singen',
+  trainDownload: 'Trainingskomponenten herunterladen', trainGathered: 'Gesammelt: {time}', trainGatheredGood: 'Gesammelt: {time} · 15–40 Minuten sind besser',
+  trainClean: 'Eine Person singt – ohne Musik, Echo oder Begleitgesang.', trainReadyShort: 'Stimme bereit', trainFailedShort: 'Training gestoppt',
+  trainSet: 'Aufnahmesatz', trainNewSet: 'Neuer Satz', trainRemove: 'Aufnahme entfernen', trainRecordings: 'Aufnahmen', trainPastNone: 'Keine früheren Trainings.',
+};
+
+export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt, hu, de };

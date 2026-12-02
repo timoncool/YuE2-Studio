@@ -156,4 +156,26 @@ const hu: RuFixVideoStrings = {
     `Hallgasd meg ezt a mesterséges intelligenciával készült dalt: „${title}” — A YuE2 Studióban készült. #AIMusic #MusicTech #OpenSource`,
 };
 
-export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt, hu };
+const de: typeof en = {
+  shareEmail: 'E-Mail',
+  shareEmailTooltip: 'Per E-Mail teilen',
+  shareEmailSubject: 'Hör dir diesen KI-Song an',
+  shareEmailBody: (title, creator, genreLine, url) =>
+    `Hey!\n\nIch habe diesen Song mit KI erstellt und dachte, er gefällt dir:\n\n„${title}“ von ${creator}${genreLine}\n\nHier anhören: ${url}\n\nGemacht mit YuE2 Studio.`,
+  shareOriginal: 'Original',
+  shareUnknownArtist: 'Unbekannter Künstler',
+  shareText_default: (title, style) =>
+    `„${title}“${style ? ` (${style})` : ''} – Gemacht mit YuE2 Studio`,
+  shareText_x: (title, styleTag) =>
+    `Gerade mit YuE2 Studio erstellt: „${title}“! ${styleTag}#AIMusic #YuE2`,
+  shareText_reddit: (title, style) =>
+    `[KI-Musik] ${title} – ${style} | Erstellt mit YuE2 Studio`,
+  shareText_whatsapp: (title, creator, genreLine) =>
+    `Hör dir diesen KI-Song an!\n\n„${title}“ von ${creator}${genreLine}\n\nGemacht mit YuE2 Studio.`,
+  shareText_telegram: (title, creator, genreLine) =>
+    `„${title}“ von ${creator}${genreLine}\n\nGemacht mit YuE2 Studio`,
+  shareText_linkedin: title =>
+    `Hör dir diese KI-Musik an: „${title}“ – Erstellt mit YuE2 Studio. #AIMusic #MusicTech #OpenSource`,
+};
+
+export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt, hu, de };

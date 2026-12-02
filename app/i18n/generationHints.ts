@@ -94,12 +94,25 @@ const HU: Hints = {
   fade_out: 'A dal végi kiúszás másodpercben.',
 };
 
-const BY_LANGUAGE: Record<Language, Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU };
+const DE: Hints = {
+  duration_seconds: 'Länge des Songs. Lass das Feld leer, um die übliche Länge des Modells zu verwenden.',
+  steps: 'Mehr Schritte dauern länger und verfeinern den Klang. Weniger Schritte sind schneller, klingen aber rauer.',
+  seed: 'Dieselbe Zahl mit denselben Einstellungen ergibt denselben Song. Ändere sie für eine neue Aufnahme.',
+  guidance_scale: 'Wie eng die Musik der Beschreibung folgt: Höher hält sich näher daran, niedriger lässt das Modell freier improvisieren.',
+  lm_seed: 'Bei derselben Zahl bleiben der Songplan, der Aufbau und die Melodie gleich.',
+  lm_cfg: 'Wie eng der Songplan der Beschreibung folgt: höher = strenger, niedriger = freier.',
+  lm_top_k: 'Wie viele wahrscheinliche Fortsetzungen bei der Planung zur Wahl stehen: Weniger ist berechenbarer, mehr ist abwechslungsreicher.',
+  dit_cfg: 'Wie eng der Klang dem Plan folgt: höher = genauer, niedriger = freier.',
+  fade_in: 'Einblendung am Anfang des Songs, in Sekunden.',
+  fade_out: 'Ausblendung am Ende des Songs, in Sekunden.',
+};
+
+const BY_LANGUAGE: Record<Language, Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
 
 export function generationHint(key: string, language: Language): string | undefined {
   return BY_LANGUAGE[language]?.[key] ?? EN[key];
 }
 
 export const randomSeedPlaceholder: Record<Language, string> = {
-  en: 'Random', ru: 'Случайно', zh: '随机', ja: 'ランダム', ko: '무작위', pt: 'Aleatório', hu: 'Véletlenszerű',
+  en: 'Random', ru: 'Случайно', zh: '随机', ja: 'ランダム', ko: '무작위', pt: 'Aleatório', hu: 'Véletlenszerű', de: 'Zufällig',
 };

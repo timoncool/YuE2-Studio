@@ -19,6 +19,21 @@ const en = {
 /** Words of the settings pages that were drawn from English literals or from the service's English display names. */
 export const ruFixSettings: Record<Language, typeof en> = {
   en,
+  de: {
+    systemResources: 'Ressourcen',
+    defaultLocalDisplayName: 'Lokales Studio',
+    engineLocalGguf: 'Lokales GGUF-Modell',
+    engineParakeetLocal: 'Parakeet TDT 0.6B (lokal)',
+    engineWhisperLocal: 'Whisper.cpp (lokal)',
+    engineAgentCli: '{name} (Agenten-CLI)',
+    rvcUnsupported: 'Gesang lässt sich auf diesem Computer nicht mit RVC ersetzen.',
+    hipUnavailable: 'Die AMD-Laufzeit kann auf diesem Computer nicht verwendet werden.',
+    updateWhyUnknown: 'Das Studio hat diesen Teil in dieser Version geändert.',
+    modelRoleBackbone: 'Hauptmodell',
+    modelRoleDecoder: 'Decoder',
+    modelRoleCompanion: 'Decoder-Ergänzung',
+    modelRoleUnknown: 'Andere Komponente',
+  },
   ru: {
     systemResources: 'Ресурсы',
     defaultLocalDisplayName: 'Локальная студия',

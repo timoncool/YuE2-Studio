@@ -2,6 +2,7 @@ import type { Language } from './translations';
 
 export const playlistReorderStrings: Record<Language, { up: string; down: string; upLabel: string; downLabel: string }> = {
   en: { up: 'Up', down: 'Down', upLabel: 'Move up: {title}', downLabel: 'Move down: {title}' },
+  de: { up: 'Nach oben', down: 'Nach unten', upLabel: 'Nach oben verschieben: {title}', downLabel: 'Nach unten verschieben: {title}' },
   ru: { up: 'Выше', down: 'Ниже', upLabel: 'Выше: «{title}»', downLabel: 'Ниже: «{title}»' },
   zh: { up: '上移', down: '下移', upLabel: '上移：{title}', downLabel: '下移：{title}' },
   ja: { up: '上へ', down: '下へ', upLabel: '上へ移動：{title}', downLabel: '下へ移動：{title}' },

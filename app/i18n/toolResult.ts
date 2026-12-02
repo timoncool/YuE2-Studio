@@ -22,6 +22,25 @@ const en = {
 
 export const toolResultStrings: Record<Language, typeof en> = {
   en,
+  de: {
+    result: 'Ergebnis',
+    openInLibrary: 'In der Bibliothek öffnen',
+    play: 'Abspielen',
+    pause: 'Pausieren',
+    otherSample: 'Andere Probe',
+    songFromNotes: 'Song aus Noten',
+    insertLyrics: 'Als Songtext verwenden',
+    replaceLyricsTitle: 'Songtext ersetzen?',
+    replaceLyricsMessage: 'Im Formular steht schon ein Songtext. Er wird durch den erkannten Text ersetzt.',
+    replace: 'Ersetzen',
+    songGone: 'Dieser Song ist nicht mehr in der Bibliothek.',
+    songOpenFailed: 'Der Song konnte nicht geöffnet werden',
+    noOriginal: 'Das Original fehlt – nur das Ergebnis wird abgespielt.',
+    saveFile: '{ext} speichern',
+    selectLyricsProfile: 'Wähle ein Modellprofil, das Songtexte unterstützt, und übernimm den Text erneut.',
+    needsLyricsModel: 'Das gewählte Modell singt keine Wörter. Wähle ein Modell mit Songtext-Unterstützung und übernimm den Text erneut.',
+    heardFromMix: 'Aus dem vollständigen Mix erkannt: Dieser Song hat keinen Gesangs-Stem.',
+  },
   ru: {
     result: 'Результат',
     openInLibrary: 'Открыть в медиатеке',

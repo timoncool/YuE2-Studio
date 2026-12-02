@@ -259,4 +259,41 @@ const hu: typeof en = {
   songTitleEmpty: 'A cím nem lehet üres.',
 };
 
-export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt, hu };
+const de: typeof en = {
+  failureReason_httpStatus: 'Der Dienst hat mit Status {status} geantwortet.',
+  failureReason_technical: 'Technische Details',
+  studioOfflineElapsed: '{seconds} s',
+  trashReadFailed: 'Der Papierkorb konnte nicht gelesen werden.',
+  trashRestoreFailed: 'Der Song konnte nicht wiederhergestellt werden.',
+  trashDeleteFailed: 'Der Song konnte nicht endgültig gelöscht werden.',
+  trashEmptyFailed: 'Der Papierkorb konnte nicht geleert werden.',
+  toolDeviceSaveFailed: 'Die Geräteauswahl konnte nicht gespeichert werden.',
+  foleyGenerateFailed: 'Die Klangerzeugung für das Video konnte nicht gestartet werden.',
+  coverLookProblemSummary: 'Das neueste Foto konnte nicht geladen werden. Solche Tracks erhalten vorerst ein Muster.',
+  coverNoImageData: 'OpenRouter hat keine Bilddaten geliefert.',
+  recordingSongMissing: 'Die Aufnahme konnte nicht zur Bibliothek hinzugefügt werden.',
+  recordingFailed: 'Das Mikrofon hat nicht aufgenommen.',
+  microphoneStatusFailed: 'Der Mikrofonstatus konnte nicht gelesen werden.',
+  soundUploadFailed: 'Die Audiodatei konnte nicht importiert werden.',
+  trainingActionFailed: 'Das Training konnte nicht gestartet werden.',
+  trainingInstallFailed: 'Das Trainingspaket konnte nicht installiert werden.',
+  rvcVoiceReason_offline: 'Der Download-Server war nicht erreichbar.',
+  nativeRuntimeReason_invalidStart: 'Der Dienst hat den Beginn der Installation nicht bestätigt.',
+  modelDownloadStateInvalid: 'Der Dienst hat ungültige Informationen zum Modell-Download geliefert.',
+  agentCliUnknownFailure: 'Der Test des CLI-Assistenten ist fehlgeschlagen.',
+  problemReportReason_unreachable: 'Das Studio konnte den Hub nicht erreichen. Öffne das Formular auf GitHub.',
+  problemPreviewFailed: 'Die Vorschau des Berichts konnte nicht angezeigt werden.',
+  engineRejectedRequest: 'Die Engine hat diese Anfrage abgelehnt ({status}).',
+  queueChangeFailed: 'Die Warteschlange für die Generierung konnte nicht aktualisiert werden.',
+  generationStageDetail_steps: '{done}/{total}',
+  generationLostDevice: 'Bei diesem Song ist die Grafikkarte ausgefallen und die Engine neu gestartet. Der Song ging verloren. Das Protokoll steht unter Einstellungen → Lokale Engine.',
+  generationEngineUnreachable: 'Die Engine antwortet für diesen Song nicht mehr.',
+  generationImportFailed: 'Die Engine hat den Song fertiggestellt, aber das Studio konnte ihn nicht zur Bibliothek hinzufügen.',
+  generationSeparatorUnavailable: 'Die Stem-Trennung läuft nicht auf diesem Computer.',
+  generationEngineRefused: 'Die Engine hat diesen Song nicht angenommen.',
+  generationNotAudio: 'Die Engine hat den Song gestoppt, statt Stille zu speichern. Versuch, ihn erneut zu erstellen.',
+  generationUnsingable: 'Die Partitur lässt sich nicht singen. Probier einen anderen Seed oder senk die Stärke der Kompositions-LoRAs.',
+  songTitleEmpty: 'Der Titel darf nicht leer sein.',
+};
+
+export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt, hu, de };

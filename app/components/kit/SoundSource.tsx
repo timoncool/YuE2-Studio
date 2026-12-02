@@ -42,6 +42,7 @@ const remote = typeof window !== 'undefined' && !['localhost', '127.0.0.1', '[::
   && window.location.protocol !== 'tauri:';
 const os = typeof navigator === 'undefined' ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : /Mac/i.test(navigator.userAgent) ? 'mac' : 'linux';
 const microphoneChanged: Record<Language, (name: string) => string> = {
+  de: name => `Das gewählte Mikrofon wurde getrennt. Jetzt wird „${name}“ verwendet.`,
   en: name => `The selected microphone disconnected. Now using “${name}”.`,
   ru: name => `Выбранный микрофон отключился. Теперь используется «${name}».`,
   zh: name => `所选麦克风已断开。现在使用“${name}”。`,
@@ -52,6 +53,11 @@ const microphoneChanged: Record<Language, (name: string) => string> = {
 };
 
 const recordingStopErrors: Record<Language, Record<'recording_id_required' | 'recording_mismatch' | 'not_recording', string>> = {
+  de: {
+    recording_id_required: 'Die Mikrofonaufnahme konnte nicht zugeordnet werden.',
+    recording_mismatch: 'Es läuft eine andere Aufnahme. Sie wurde nicht gestoppt.',
+    not_recording: 'Das Mikrofon nimmt nicht mehr auf.',
+  },
   en: {
     recording_id_required: 'The microphone recording could not be identified.',
     recording_mismatch: 'A different take is now recording. It was not stopped.',
@@ -464,13 +470,23 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         }
         return;
       }
-      const { recording_id: recordingId } = await response.json() as { recording_id?: string };
+      let recordingId: string | undefined;
+      let startProblem: Problem = { code: 'recording_id_required' };
+      try {
+        const body = await response.json() as { recording_id?: string } | null;
+        recordingId = body?.recording_id;
+      } catch (failure) {
+        startProblem = { code: 'unavailable', detail: failure instanceof Error ? failure.message : String(failure) };
+      }
       if (typeof recordingId !== 'string' || !recordingId) {
-        if (mounted.current) {
-          setProblem({ code: 'recording_id_required' });
-          await readMic();
+        if (!mounted.current && !cancelled) return;
+        const state = await readMic();
+        if (!state) return;
+        if (!state.recording || typeof state.recording_id !== 'string' || !state.recording_id) {
+          if (mounted.current) setProblem(startProblem);
+          return;
         }
-        return;
+        recordingId = state.recording_id;
       }
       take = { recordingId, token: Symbol() };
       reportedMicFailure = false;

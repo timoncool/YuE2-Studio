@@ -188,7 +188,33 @@ const HU: Texts = {
   unknown_model: 'A stúdió már nem ismeri ezt a modellt. Válassz másikat.',
 };
 
-const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU };
+const DE: Texts = {
+  engine_no_answer: 'Die Engine ist gestartet, hat aber nicht rechtzeitig geantwortet. Starte sie neu. Passiert es wieder, findest du das Protokoll unter Einstellungen → Lokale Engine.',
+  engine_start_stalled: 'Beim Start der Engine ging es zwei Minuten lang nicht weiter. Starte sie neu. Die letzte Zeile des Protokolls steht unter Einstellungen → Lokale Engine.',
+  engine_start_cap: 'Die Engine war nach 15 Minuten noch nicht gestartet. Ein langsames Laufwerk oder das Rechnen auf dem Prozessor kann so lange dauern. Starte die Engine neu. Das Protokoll steht unter Einstellungen → Lokale Engine.',
+  cuda_backend_missing: 'Im Studio-Ordner fehlt eine Datei der CUDA-Version der Engine. Installiere das Studio neu.',
+  runtime_libraries_failed: 'Die Bibliotheken der Engine konnten nicht heruntergeladen werden. Prüf die Verbindung und starte die Engine neu.',
+  device_missing: 'Die Engine hat keine geeignete Grafikkarte gefunden. Aktualisiere den Grafiktreiber oder wähle unter Einstellungen → Lokale Engine den Prozessor.',
+  cuda_unsupported: 'Diese Grafikkarte oder ihr Treiber unterstützt keine der beiden CUDA-Versionen der Engine. Aktualisiere den Treiber oder wähle unter Einstellungen → Lokale Engine Vulkan.',
+  engine_port_busy: 'Ein anderes Programm belegt den Port der Engine. Schließ es oder starte den Computer neu und versuch es noch einmal.',
+  engine_runtime_missing: 'Die Engine fehlt im Studio-Ordner. Installiere das Studio neu.',
+  model_set_not_selected: 'Kein Modellsatz gewählt. Wähle oben die Qualität und lade den Satz herunter.',
+  chosen_card_missing: 'Die gewählte Grafikkarte ist nicht in diesem Computer. Wähle unter Einstellungen → Lokale Engine eine andere.',
+  engine_exited: 'Die Engine hat sich beim Start beendet. Starte sie neu. Wenn es wieder passiert, melde das Problem mit dem Protokoll unter Einstellungen → Lokale Engine.',
+  engine_failed: 'Die Engine ist nicht gestartet. Starte sie neu. Wenn es wieder passiert, melde das Problem.',
+  yue2_model_set_missing: 'Der YuE2-Modellsatz in der gewählten Qualität fehlt. Lade ihn oben herunter.',
+  yue2_hip_missing: 'Die YuE2-Version für AMD-Karten ist nicht installiert. Installiere sie unter Einstellungen → Lokale Engine.',
+  yue2_runtime_missing: 'Die Engine-Bibliotheken für diese Grafikkarte fehlen noch. Starte die Engine unter Einstellungen → Lokale Engine neu, damit das Studio sie herunterlädt.',
+  ace_files_missing: 'ACE-Step oder Dateien für die gewählte Qualität fehlen. Lade sie oben herunter.',
+  minimax_files_missing: 'MiniMax Music3 oder Dateien für die gewählte Qualität fehlen. Lade sie oben herunter.',
+  model_files_missing: 'Dieses Modell ist noch nicht heruntergeladen. Lade es oben herunter.',
+  signed_package_gone: 'Dieses Modell stammt aus einem alten Paket, das das Studio nicht mehr verwendet. Wähle ein anderes Modell.',
+  openrouter_model_missing: 'Kein OpenRouter-Musikmodell gewählt. Wähle oben eins aus.',
+  openrouter_key_missing: 'Der OpenRouter-Schlüssel fehlt. Füge ihn unter Einstellungen → Anbieter hinzu.',
+  unknown_model: 'Das Studio kennt dieses Modell nicht mehr. Wähle ein anderes.',
+};
+
+const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
 
 /** The words for an engine or model code in `language`; null for a code this window does not know. */
 export function engineErrorText(code: string | null | undefined, language: Language): string | null {

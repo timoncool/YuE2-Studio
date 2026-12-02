@@ -12,6 +12,15 @@ const en = {
 
 export const restoreToolStrings: Record<Language, typeof en> = {
   en,
+  de: {
+    description: 'Für Tracks aus MP3-Dateien: Entfernt Kompressionsartefakte. Lücken durch die Stem-Trennung werden nicht gefüllt. Das Ergebnis ist ein neuer Track neben dem Original.',
+    modelHint: 'Für komprimierte MP3-Dateien',
+    stemTitle: name => `Das ist ein Stem: ${name}`,
+    stemTitleNoName: 'Das ist ein Stem',
+    stemText: 'Die Wiederherstellung füllt keine Lücken, die bei der Trennung entstanden sind, und kann den Klang verschlechtern.',
+    stemAdvice: 'War der Song eine MP3-Datei, stell ihn wieder her und trenn ihn danach erneut.',
+    chooseSource: 'Originalsong wählen',
+  },
   ru: {
     description: 'Для треков из MP3: убирает призвуки сжатия. Провалы после разделения на стемы не заполняет. Результат — новый трек рядом с исходным.',
     modelHint: 'Для сжатых MP3',

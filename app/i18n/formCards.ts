@@ -3,6 +3,7 @@ import type { Language } from './translations';
 /** Titles and shared words of the create-form cards that several models use. */
 export const formCardStrings: Record<Language, { voiceMelody: string; scene: string; chooseJson: string; missingSong: string; noBacking: string }> = {
   en: { voiceMelody: 'Voice and melody', scene: 'Sound scene', chooseJson: 'Choose JSON', missingSong: 'No longer in the library', noBacking: 'No backing track' },
+  de: { voiceMelody: 'Stimme und Melodie', scene: 'Klangszene', chooseJson: 'JSON wählen', missingSong: 'Nicht mehr in der Bibliothek', noBacking: 'Keine Begleitspur' },
   ru: { voiceMelody: 'Голос и мелодия', scene: 'Звуковая сцена', chooseJson: 'Выбрать JSON', missingSong: 'Песни больше нет в медиатеке', noBacking: 'Без аккомпанемента' },
   zh: { voiceMelody: '嗓音与旋律', scene: '声音场景', chooseJson: '选择 JSON', missingSong: '资料库中已没有这首歌', noBacking: '不用伴奏' },
   ja: { voiceMelody: '声とメロディー', scene: 'サウンドシーン', chooseJson: 'JSON を選択', missingSong: 'ライブラリにもうありません', noBacking: '伴奏なし' },

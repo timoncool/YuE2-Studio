@@ -228,7 +228,10 @@ it('selects the saved take without an error when it reaches the recording limit'
   expect(host.querySelector('[role="alert"]')).toBeNull();
 });
 
-it('discards an owned recording only after a trusted Cancel click', async () => {
+it.each([
+  { response: 'valid JSON', start: () => Response.json(startedMic) },
+  { response: 'truncated JSON', start: () => new Response('{"recording_id":') },
+])('discards an owned recording only after a trusted Cancel click with $response', async ({ start }) => {
   vi.useFakeTimers();
   const onChange = vi.fn();
   const discard = vi.fn();
@@ -237,7 +240,7 @@ it('discards an owned recording only after a trusted Cancel click', async () => 
     if (url === apiUrl('/v1/mic')) return Response.json(mic);
     if (url === apiUrl('/v1/mic/start')) {
       mic = recordingMic;
-      return Response.json(startedMic);
+      return start();
     }
     if (url === apiUrl('/v1/mic/stop')) {
       discard(JSON.parse(options?.body as string));

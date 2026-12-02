@@ -20,6 +20,23 @@ const en = {
 
 export const voicesPageStrings: Record<Language, typeof en> = {
   en,
+  de: {
+    nav: 'Gesang ersetzen',
+    heading: 'Gesang ersetzen',
+    installed: 'Meine Stimmen',
+    catalog: 'Katalog',
+    training: 'Deine Stimme trainieren',
+    empty: 'Noch keine Stimmen. Wähle eine fertige Stimme oder trainiere deine eigene.',
+    openCatalog: 'Aus dem Katalog wählen',
+    applyVoice: 'Mit dieser Stimme singen',
+    addVoice: 'Stimme hinzufügen',
+    allVoices: 'Alle Stimmen',
+    pitch: 'Tonhöhe, Halbtöne',
+    blend: 'Ähnlichkeit zur Stimme',
+    trainingIntro: 'Trainiere deine eigene Stimme mit Aufnahmen einer Person, die ohne Musik singt. Das Studio trainiert sie auf deiner NVIDIA-Grafikkarte und installiert die fertige Stimme automatisch.',
+    trainingDropTitle: 'Zieh die Sprach- oder Gesangsaufnahmen hierher',
+    trainingDropHint: 'Eine Person singt, ohne Musik und Echo: WAV, MP3, FLAC, OGG, M4A, AIFF. Je mehr saubere Aufnahmen du hinzufügst, desto ähnlicher klingt die Stimme.',
+  },
   ru: {
     nav: 'Замена вокала',
     heading: 'Замена вокала',

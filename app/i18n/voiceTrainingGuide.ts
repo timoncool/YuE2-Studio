@@ -39,6 +39,38 @@ const sections: Record<Language, Pick<Guide, 'title' | 'intro' | 'sections'>> = 
       ] },
     ],
   },
+  de: {
+    title: 'Anleitung zum Stimmtraining',
+    intro: 'Eine Stimme (ein RVC-Modell) lernt die Klangfarbe einer Person aus ihren sauberen Gesangsaufnahmen. Danach kannst du im Bereich „Gesang ersetzen“ jeden Song mit dieser Stimme singen lassen. Melodie und Text bleiben, die Klangfarbe ändert sich.',
+    sections: [
+      { title: 'Was du brauchst', list: [
+        'Mindestens 10 Minuten sauberer Gesang einer einzigen Person. 15–40 Minuten sind besser: Die Stimme wird vielseitiger und klingt natürlicher.',
+        'Nur die Stimme: keine Musik, kein Hall oder Echo, kein Begleitgesang und keine gedoppelten Spuren.',
+        'Unterschiedliche Tonhöhen, Lautstärken und Phrasierungen – das Modell singt nur, was es gehört hat.',
+        'WAV oder FLAC sind am besten. Eine gute MP3-Datei geht auch.',
+      ] },
+      { title: 'Aufnahmen vorbereiten', steps: [
+        'Wenn die Stimme nur in einem Song vorhanden ist, öffne Werkzeuge → In Stems teilen, wähle „Gesang und Begleitung“ und nimm die Gesangsspur.',
+        'Schneide lange Pausen, Husten, Störgeräusche und Stellen heraus, an denen jemand anderes singt.',
+        'Füge keine Kompression oder Effekte hinzu: Das Modell lernt sie sonst zusammen mit der Stimme.',
+        'Zieh die Dateien oder den Ordner auf den Trainingsreiter.',
+      ] },
+      { title: 'So läuft das Training ab', text: [
+        'Das Studio teilt die Aufnahmen in kurze Stücke und trainiert die Stimme auf einer NVIDIA-Grafikkarte. Der Balken zeigt den Fortschritt. Während des Trainings bleibt die beste Version erhalten.',
+        'Bei 10–15 Minuten Aufnahmen reichen meist 200–300 Epochen, bei 30–40 Minuten reichen 100–200. Je größer der Satz, desto länger dauert jede Epoche.',
+      ] },
+      { title: 'Woran du eine übertrainierte Stimme erkennst', list: [
+        'Bei Tönen, die in den Aufnahmen nicht vorkommen, klingt die Stimme metallisch, roboterhaft oder kratzig.',
+        'Vergleiche die gespeicherten Versionen an einem unbekannten Song und behalte die natürlichste – nicht unbedingt die letzte.',
+      ] },
+      { title: 'Vor dem Start', checklist: [
+        'Eine Person singt',
+        'Keine Musik, kein Echo und kein Begleitgesang',
+        'Mindestens 10 Minuten Aufnahmen',
+        'Lange Pausen und Störgeräusche entfernt',
+      ] },
+    ],
+  },
   en: {
     title: 'Voice training guide',
     intro: 'A voice (an RVC model) learns one person’s timbre from their clean singing. Then the Voices section sings any song in that voice: the melody and words stay, the timbre changes.',

@@ -23,6 +23,25 @@ const en = {
 
 export const createFailureStrings: Record<Language, typeof en> = {
   en,
+  de: {
+    planAce: 'Der Song konnte nicht geplant werden',
+    listenAce: 'Die Aufnahme konnte nicht gelesen werden',
+    songMidi: 'Das MIDI des Songs konnte nicht gelesen werden',
+    transcribe: 'Die Aufnahme konnte nicht in eine Partitur transkribiert werden',
+    compose: 'Die Partitur konnte nicht geschrieben werden',
+    hearLyrics: 'Der Songtext konnte nicht erkannt werden',
+    describeByEar: 'Der Stil konnte nicht nach Gehör beschrieben werden',
+    syllables: 'Die Silben konnten nicht verglichen werden',
+    instrumentalLora: 'Das Instrumental konnte nicht vorbereitet werden',
+    instrumental: 'Das Instrumental konnte nicht erstellt werden',
+    midiFile: 'Die MIDI-Datei konnte nicht gelesen werden',
+    sections: 'Die Abschnitte konnten nicht zugeordnet werden',
+    chordBed: 'Die Akkordbegleitung konnte nicht erstellt werden',
+    enginePause: 'Der Zustand der YuE2-Engine konnte nicht geändert werden',
+    voices: 'Die Stimmen konnten nicht geladen werden',
+    catalog: 'Die OpenRouter-Musikmodelle konnten nicht geladen werden',
+    profiles: 'Die Modelle dieser Engine konnten nicht gelesen werden',
+  },
   ru: {
     planAce: 'Не удалось спланировать песню',
     listenAce: 'Не удалось прослушать запись',

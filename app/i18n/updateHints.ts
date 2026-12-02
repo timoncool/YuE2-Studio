@@ -2,6 +2,7 @@ import type { Language } from './translations';
 
 export const updateHintStrings: Record<Language, { resume: string }> = {
   en: { resume: 'Finished parts stay; the file it stopped on may download again. Press Update to carry on.' },
+  de: { resume: 'Fertige Teile bleiben erhalten. Die Datei, bei der der Download abbrach, wird möglicherweise erneut heruntergeladen. Klick auf „Aktualisieren“, um fortzufahren.' },
   ru: { resume: 'Готовые части остаются; файл, на котором остановилось, может скачаться заново. Нажмите «Обновить», чтобы продолжить.' },
   zh: { resume: '已完成的部分会保留；中断时的文件可能需要重新下载。按“更新”继续。' },
   ja: { resume: '完了した部分は残ります。止まったファイルは最初からダウンロードし直すことがあります。「更新」を押すと続きます。' },

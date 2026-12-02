@@ -3,6 +3,7 @@ import type { Language } from './translations';
 /** What an album page says where a playlist page says playlist. */
 export const albumPageStrings: Record<Language, { emptyTitle: string; emptyHint: string; addTitle: string }> = {
   en: { emptyTitle: 'This album is empty', emptyHint: 'Find songs below and add them, or choose “Add to album” on any song.', addTitle: 'Add songs to the album' },
+  de: { emptyTitle: 'Dieses Album ist leer', emptyHint: 'Such unten nach Songs und füge sie hinzu oder wähle bei einem Song „Zum Album hinzufügen“.', addTitle: 'Songs zum Album hinzufügen' },
   ru: { emptyTitle: 'В альбоме пока пусто', emptyHint: 'Найдите песни ниже и добавьте их или выберите «Добавить в альбом» у любой песни.', addTitle: 'Добавить песни в альбом' },
   zh: { emptyTitle: '这个专辑还是空的', emptyHint: '在下方找到歌曲并添加，或在任意歌曲上选择“添加到专辑”。', addTitle: '向专辑添加歌曲' },
   ja: { emptyTitle: 'このアルバムはまだ空です', emptyHint: '下で曲を探して追加するか、曲の「アルバムに追加」を選んでください。', addTitle: 'アルバムに曲を追加' },

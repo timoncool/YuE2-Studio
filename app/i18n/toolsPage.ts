@@ -22,6 +22,31 @@ type ToolsPageStrings = {
 };
 
 export const toolsPageStrings: Record<Language, ToolsPageStrings> = {
+  de: {
+    title: 'Werkzeuge', intro: 'Teil einen fertigen Track in Stems, transkribiere ihn in MIDI, stell ihn wieder her, bearbeite ihn oder erstelle einen ganz neuen Klang.',
+    track: 'Track', trackHint: 'Die Werkzeuge unten verwenden diesen Track', withTrack: 'Mit einem Track aus der Bibliothek', withTrackHint: 'Bearbeite den oben gewählten Track.',
+    createNew: 'Etwas Neues erstellen', createNewHint: 'Kein Track nötig: Das Ergebnis erscheint in der Bibliothek.',
+    hasStems: count => `Stems: ${count}`, hasMidi: 'MIDI vorhanden', restored: 'wiederhergestellt', isStem: 'ist ein Stem',
+    ready: 'Bereit', needsDownload: size => `Download nötig · ${size}`, unavailable: 'Auf diesem Computer nicht verfügbar',
+    needsDownloadShort: 'Download nötig', modelInstalled: 'Heruntergeladen',
+    chooseTrack: 'Wähle oben einen Track', otherGeneration: 'Eine andere Generierung läuft', describeSound: 'Beschreib den Klang', chooseVideo: 'Video wählen', chooseFile: 'Datei wählen',
+    model: 'Modell', license: 'Lizenz', nonCommercial: 'nur für nicht kommerzielle Nutzung', inLibrary: 'In der Warteschlange · erscheint in der Bibliothek',
+    openIn: 'Track öffnen in …', openInHint: 'Eigene Fenster für den gewählten Track', range: (min, max) => `von ${min} bis ${max}`,
+    fromTrack: 'Gewählter Track', fromFile: 'Datei vom Computer', whichStems: 'Welche Spuren sollen erstellt werden?', options: 'Optionen',
+    sfxDescription: 'Erstellt einen kurzen Klang aus einer Beschreibung, etwa Schritte, Regen oder eine zuschlagende Tür.', sfxPrompt: 'Klangbeschreibung', sfxPromptHint: 'Das Modell versteht Englisch und Chinesisch.', duration: 'Dauer, s',
+    foleySeconds: 'Ab Anfang vertonen (Sekunden)', recognise: 'Text erkennen', recogniseIntro: 'Wandelt eine Aufnahme in Text um – praktisch, wenn der Songtext nur als Sprachnotiz vorliegt.',
+    recogniseWay: 'Wo die Erkennung läuft', wayLocal: 'Auf diesem Computer', wayCloud: 'In der Cloud (OpenRouter)',
+    language: 'Sprache', autoLanguage: 'Automatisch erkennen', cloudKey: 'Füge einen OpenRouter-Schlüssel hinzu, um Text in der Cloud zu erkennen.', configure: 'Einrichten', saveText: '.txt speichern',
+    download: (name, size) => `${name} herunterladen – ${size}`, downloading: (name, done, total) => `${name} wird heruntergeladen · ${done} von ${total}`, saveWav: 'WAV speichern',
+    runsOn: where => `läuft auf ${where}`, midiDeleteTitle: 'MIDI dieses Tracks löschen?', midiDeleteMessage: 'Die erkannten und bearbeiteten Noten dieses Tracks werden gelöscht. Der Track selbst bleibt.', midiDelete: 'MIDI löschen',
+    navStems: 'Gesang, Schlagzeug, Bass und mehr trennen', navMidi: 'Noten aller Instrumente', navRestore: 'Eine MP3 klanglich verbessern',
+    navRecognise: 'Songtext aus einer Aufnahme', navProcess: 'Klang säubern und mastern', navEditor: 'Schneiden, ein- und ausblenden, normalisieren',
+    effectsTitle: 'Soundeffekte', navEffects: 'Ein kurzer Klang aus einer Beschreibung', foleyTitle: 'Ton für Videos', navFoley: 'Ton aus dem Bild',
+    navMidiEditor: 'Noten abspielen, einzeichnen und bearbeiten', editorStems: 'Die Stems lassen sich aus dem Stems-Werkzeug im Editor öffnen.',
+    source: 'Was soll erkannt werden?', cloudFileOnly: 'In der Cloud geht nur eine Datei vom Computer: Die Aufnahme wird an OpenRouter gesendet.',
+    separationModel: 'Trennmodell', sepSix: 'Sechs Spuren', sepSixHint: 'Schlagzeug, Bass, Gesang, Gitarre, Klavier und der Rest · HT-Demucs',
+    sepVocal: 'Gesang und Begleitung', sepVocalHint: 'Möglichst sauberer Gesang und der Mix ohne ihn · Mel-Band RoFormer',
+  },
   en: {
     title: 'Tools', intro: 'Split a finished track, turn it into MIDI, restore it, process it — or make a sound from scratch.',
     track: 'Track', trackHint: 'The tools below work on it', withTrack: 'With a track from the library', withTrackHint: 'Work on the track chosen above.',

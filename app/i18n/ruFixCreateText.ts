@@ -156,4 +156,26 @@ const hu: CreateTextStrings = {
   playlistCover_read: 'Nem sikerült beolvasni a borítóképet.',
 };
 
-export const createTextStrings: Record<Language, CreateTextStrings> = { en, ru, zh, ja, ko, pt, hu };
+const de: typeof en = {
+  createTopP: 'Top-P (kumulative Wahrscheinlichkeit)',
+  createTopK: 'Top-K (Anzahl der Kandidaten)',
+  createCfgScale: 'CFG-Skala',
+  audioFormatWavFloat32: 'WAV (32-Bit-Gleitkomma)',
+  samplerPingPong: 'Pingpong',
+  samplerEuler: 'Euler',
+  sliderEngineDefault: 'Standard der Engine',
+  chooseStyleSuggestion: 'Wähle einen Vorschlag',
+  replaySeedInvalid: 'Gib für den Seed eine nichtnegative ganze Zahl ein.',
+  assistantRequestFailed: 'Der Assistent konnte die Anfrage nicht abschließen.',
+  createModelCatalogueInvalid: 'Der Modellkatalog hat ungültige Daten geliefert.',
+  createStressMarkFailed: 'Das Betonungszeichen konnte nicht in den Songtext eingefügt werden.',
+  scoreNoVariants: 'Beim Komponieren sind keine Partiturvarianten entstanden.',
+  scoreInstrumentalFailed: 'Die Partitur konnte nicht in eine Instrumentalfassung umgewandelt werden.',
+  playlistCover_type: 'Verwende ein Bild in einem dieser Formate: {formats}.',
+  playlistCover_size: 'Das Bild darf höchstens {maxMb} MB groß sein.',
+  playlistCover_unavailable: 'Die Bildbearbeitung ist nicht verfügbar.',
+  playlistCover_resizedSize: 'Das Cover-Bild ist nach der Größenanpassung noch zu groß.',
+  playlistCover_read: 'Das Cover-Bild konnte nicht gelesen werden.',
+};
+
+export const createTextStrings: Record<Language, CreateTextStrings> = { en, ru, zh, ja, ko, pt, hu, de };
