@@ -132,7 +132,7 @@ const hu: typeof en = {
   hubTelemetryTitle: 'Névtelen statisztikák',
   hubTelemetryCheckbox: 'Névtelen használati statisztikák küldése',
   hubTelemetryWhy: 'A felhasználók száma és a használati módok segítenek eldönteni, mit fejlesszünk tovább. Nincs személyes adat: sem dalszöveg, sem prompt, hanganyag vagy fájlnév. Csak összesítések, a használt funkciók neve (a bemenetük nélkül), a modellcsomagok, a verzió, a programjaink közös gépazonosítója (egyirányú kivonat, nem a rendszerazonosító), a videokártya kategóriája és a hibák okai. A gép küldés előtt törli az elérési utakat, neveket és az idézőjeles szöveget.',
-  hubTelemetryShort: 'Counts only: which features and models are used, the version, graphics card class and failure reasons. No lyrics, audio or file names.',
+  hubTelemetryShort: 'Csak számlálók: a használt funkciók és modellek, a verzió, a videokártya kategóriája és a hibák okai. Szöveg, hanganyag és fájlnevek nélkül.',
   hubTelemetryWhat: 'Elküldött adatok',
   hubTelemetryStats: 'Statisztikák a weben',
   hubTelemetryEnabled: 'A statisztikák be vannak kapcsolva',

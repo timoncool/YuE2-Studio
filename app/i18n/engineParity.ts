@@ -9,8 +9,8 @@ export const engineParityLabels = {
   pt: { ...ptEngineParityLabels, realaudioHintMore: 'Trained on real recordings with the same author\'s tokenizer. Without it, you get the YuE2 checkpoint sound as the model authors, audio.cpp and ComfyUI render it. Studio LoRAs were trained on top of it, so they need it.' },
   hu: {
     realaudio: 'Realaudio-dekóder',
-    realaudioHint: 'A hangszakasz Mothersuperior realaudio adaptálóját használja, amelyet ugyanő valódi felvételeken tanított be saját tokenizálójával. Automatikus módban kikapcsolva marad a YuE2 eredeti hangzásához, ahogy a szerzők, az audio.cpp és a ComfyUI állítja elő. A stúdióban erre tanított LoRA mellett automatikusan bekapcsol.',
-    realaudioHintMore: 'Trained on real recordings with the same author\'s tokenizer. Without it, you get the YuE2 checkpoint sound as the model authors, audio.cpp and ComfyUI render it. Studio LoRAs were trained on top of it, so they need it.',
+    realaudioHint: 'Mothersuperior hangadaptere. Automatikus módban csak a stúdióban tanított LoRA mellett kapcsol be.',
+    realaudioHintMore: 'Valódi felvételeken tanították, ugyanannak a szerzőnek a tokenizálójával együtt. Nélküle a hangzás a YuE2 ellenőrzőpontjáé, ahogy a modell szerzőinél, az audio.cpp-ben és a ComfyUI-ban. A stúdió LoRA-it erre tanították, ezért mellettük szükség van rá.',
     realaudioAuto: 'Automatikus', realaudioOn: 'Be', realaudioOff: 'Ki',
     lyricTiming: 'A szöveg követi a kottát',
     lyricTimingHint: 'A szakasz szavai akkor kezdődnek, amikor a kotta odaér, így az ének hosszú dalban és feldolgozásban is együtt halad a kísérettel.',

@@ -173,8 +173,8 @@ const pt: Strings = {
 const hu: typeof en = {
   switchProfileHint: 'Váltás a kiválasztott modellre. A motornak már elküldött dalok előbb elkészülnek.',
   storageTitle: 'A modellek tárolási helye',
-  storageHint: 'A modellcsomagok, a LoRA-k és a többi letöltés másik meghajtóra költöztethetők. A stúdió áthelyezi őket, és hivatkozást hagy a régi helyen, így minden tovább működik. A dalok, adathalmazok és tanítási futások a helyükön maradnak.',
-  storageHintMore: 'The studio moves the files and leaves a link where they were, so everything keeps working.',
+  storageHint: 'A modelleket, a LoRA-kat és a letöltéseket másik meghajtón is tárolhatod; a dalok, az adathalmazok és a tanítás a helyükön maradnak.',
+  storageHintMore: 'A stúdió áthelyezi a fájlokat, és hivatkozást hagy a régi helyen, így minden tovább működik.',
   storageSpace: '{free} szabad a(z) {total} kapacitásból · letöltések: {used}',
   storageChange: 'Áthelyezés másik mappába',
   storageBack: 'Vissza a stúdió mappájába',

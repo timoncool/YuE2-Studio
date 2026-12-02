@@ -255,8 +255,8 @@ const ko: MidiEditorStrings = {
 const hu: typeof en = {
   midiEdTitle: 'MIDI-szerkesztő',
   midiEdTitleOf: 'MIDI-szerkesztő — {title}',
-  midiEdIntro: 'Játssz fel és rögzíts szólamot MIDI-billentyűzettel, rajzolj és szerkessz hangjegyeket a többsávos zongoratekercsen, állítsd be a tempót és a hangszereket. A dal a könyvtárba menthető, vagy feldolgozás alapja lehet. A szerkesztő a nyílt forráskódú signal MIDI-szekvenszer.',
-  midiEdIntroMore: 'Set the tempo and instruments in the same multitrack editor. It uses signal, an open-source MIDI sequencer.',
+  midiEdIntro: 'Rögzíts szólamot MIDI-billentyűzettel, vagy rajzolj hangjegyeket a zongoratekercsen. Ezután mentsd a dalt, vagy használd feldolgozás alapjaként.',
+  midiEdIntroMore: 'A többsávos szerkesztőben a tempót és a hangszereket is beállíthatod. A szerkesztő a nyílt forráskódú signal MIDI-szekvenszer.',
   midiEdOpen: 'MIDI-szerkesztő megnyitása',
   midiEdEdit: 'MIDI szerkesztése',
   midiEdUntitled: 'Új MIDI',
