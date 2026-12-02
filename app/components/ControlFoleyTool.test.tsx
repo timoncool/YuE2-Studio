@@ -63,26 +63,35 @@ it('uploads the original clip and sends the stored name to ControlFoley', async 
   });
 });
 
-it('retains ControlFoley progress and cancel through a catalogue failure, then polls to a terminal install error', async () => {
+it('retains ControlFoley progress across a failed refresh and keeps a cancelled runtime retry available', async () => {
   vi.useFakeTimers();
   const missingModel = { ...model, ready: false, missing: ['model.gguf'], missing_bytes: 2_000_000_000 };
-  let accepted = false;
+  const runtimeModel = { ...model, ready: false, missing: ['audio.cpp runtime'] };
+  let installAttempts = 0;
+  let cancelled = false;
   let refreshes = 0;
   let failCatalogue = false;
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/v1/tools/devices') return Response.json({ tools: devices });
     if (url === installUrl && options?.method === 'POST') {
-      accepted = true;
+      installAttempts += 1;
       return Response.json({ installing: true });
     }
+    if (url === installUrl && options?.method === 'DELETE') {
+      cancelled = true;
+      return Response.json({ cancelled: true });
+    }
     if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
-    if (!accepted) return Response.json(missingModel);
+    if (installAttempts === 0) return Response.json(missingModel);
+    if (installAttempts === 2) return Response.json({ ...runtimeModel, installing: !cancelled,
+      download: { done: cancelled, downloaded_bytes: 40, total_bytes: 100, error: cancelled ? 'cancelled' : null },
+    });
     refreshes += 1;
     if (refreshes === 1 || failCatalogue) return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
     if (refreshes === 2) return Response.json({ ...missingModel, installing: true,
       download: { done: false, downloaded_bytes: 40, total_bytes: 100 },
     });
-    return Response.json({ ...model, ready: false, missing: ['audio.cpp runtime'], installing: false,
+    return Response.json({ ...runtimeModel, installing: false,
       download: { done: true, downloaded_bytes: 40, total_bytes: 100, error: 'Runtime installation failed' },
     });
   });
@@ -135,5 +144,20 @@ it('retains ControlFoley progress and cancel through a catalogue failure, then p
   });
   expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
   expect(host.textContent).toContain('Could not download the model');
+  expect(button('Install ControlFoley').disabled).toBe(false);
+
+  await act(async () => {
+    button('Install ControlFoley').click();
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(installAttempts).toBe(2);
+  expect(button('cancelDownload').disabled).toBe(false);
+  await act(async () => {
+    button('cancelDownload').click();
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(fetcher.mock.calls).toContainEqual([installUrl, expect.objectContaining({ method: 'DELETE', body: JSON.stringify({ model: 'controlfoley' }) })]);
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
   expect(button('Install ControlFoley').disabled).toBe(false);
 });

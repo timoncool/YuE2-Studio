@@ -68,8 +68,10 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const noFfmpeg = Boolean(status?.missing.includes('FFmpeg'));
   const reason = noFfmpeg ? text.ffmpeg : !source ? page.chooseVideo : limits && !inRange ? `${page.foleySeconds}: ${page.range(new Intl.NumberFormat(language).format(limits.min), new Intl.NumberFormat(language).format(limits.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(status?.ready && inRange && !reason && !uploading);
-  const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
-  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
+  const canInstall = status && !status.ready && status.installable;
+  const download = canInstall && status.missing_bytes > 0;
+  const runtimeMissing = canInstall && status.missing.includes('audio.cpp runtime');
+  const installFailed = canInstall && status.download?.error && status.download.error !== 'cancelled';
   const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download ? false : undefined;
   const [queued, setQueued] = useState(false);
 
@@ -105,11 +107,11 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
 
   return <ToolCard icon={<Clapperboard size={17} />} title={text.heading}
     state={status && !installing && (status.ready && !noFfmpeg ? <ToolState tone="ready">{page.ready}</ToolState>
-      : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
+      : download || runtimeMissing ? <ToolState tone="missing">{download ? page.needsDownload(formatSize(status.missing_bytes, language)) : page.needsDownloadShort}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
     action={<>
-      {status && (download || installing || installFailed) ? <>
+      {status && (download || runtimeMissing || installing || installFailed) ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
             target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
             windowRow={{ model: status, setPendingInstalls, downloadedLabel: page.modelInstalled }}

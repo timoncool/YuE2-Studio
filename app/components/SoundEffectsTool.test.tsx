@@ -71,8 +71,9 @@ it('keeps Create disabled until the effect model is ready, then sends the descri
   });
 });
 
-it('keeps the accepted effect installation cancellable after a catalogue failure and recovers progress on retry', async () => {
+it('retains effect runtime progress after a catalogue failure and allows reinstalling after cancellation', async () => {
   vi.useFakeTimers();
+  const runtimeModel = { ...model, missing: ['audio.cpp runtime'], missing_bytes: 0 };
   let phase: 'missing' | 'failedRefresh' | 'installing' | 'cancelled' = 'missing';
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/v1/tools/devices') return Response.json({ tools: devices });
@@ -90,13 +91,15 @@ it('keeps the accepted effect installation cancellable after a catalogue failure
       return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
     }
     const installing = phase === 'installing';
-    return Response.json({ ...model, installing, download: installing ? { done: false, downloaded_bytes: 50, total_bytes: 100 } : null });
+    const download = installing ? { done: false, downloaded_bytes: 50, total_bytes: 100 }
+      : phase === 'cancelled' ? { done: true, downloaded_bytes: 50, total_bytes: 100, error: 'cancelled' } : null;
+    return Response.json({ ...runtimeModel, installing, download });
   });
   vi.stubGlobal('fetch', fetcher);
   await renderTool();
   await act(async () => { await vi.advanceTimersByTimeAsync(20); });
   await act(async () => {
-    downloadButton().click();
+    button('Install MOSS-SoundEffect v2').click();
     await vi.advanceTimersByTimeAsync(20);
   });
   expect(host.textContent).toContain('MOSS-SoundEffect is unavailable.');
@@ -105,7 +108,7 @@ it('keeps the accepted effect installation cancellable after a catalogue failure
   const cancel = button('cancelDownload');
   expect(progress).not.toBeNull();
   expect(cancel.disabled).toBe(false);
-  expect(downloadButton()).toBeUndefined();
+  expect(button('Install MOSS-SoundEffect v2')).toBeUndefined();
 
   await act(async () => {
     button('Refresh models').click();
@@ -125,7 +128,9 @@ it('keeps the accepted effect installation cancellable after a catalogue failure
     ['DELETE', JSON.stringify({ model: 'moss_soundeffect' })],
   ]);
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
-  expect(downloadButton()).toBeDefined();
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(button('cancelDownload')).toBeUndefined();
+  expect(button('Install MOSS-SoundEffect v2').disabled).toBe(false);
 });
 
 it('blocks downloads from a stale effect catalogue until Refresh models succeeds', async () => {

@@ -26,6 +26,7 @@ const strings = {
 
 type Status = CatalogueModel & {
   name: string;
+  missing?: string[];
   missing_bytes: number;
   installable?: boolean;
   license_url: string;
@@ -51,9 +52,11 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const [pendingInstalls, setPendingInstalls] = useState(0);
   const status = catalogueState?.data?.models[0];
   const installing = status?.installing;
-  const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
-  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
-  const showInstaller = download || installing || installFailed;
+  const canInstall = status && !status.ready && status.installable;
+  const download = canInstall && status.missing_bytes > 0;
+  const runtimeMissing = canInstall && status.missing?.includes('audio.cpp runtime');
+  const installFailed = canInstall && status.download?.error && status.download.error !== 'cancelled';
+  const showInstaller = download || runtimeMissing || installing || installFailed;
   const catalogue = useCatalogue(catalogueUrl, { idleMs: showInstaller ? 1_000 : undefined });
   const catalogueFailed = catalogueState?.status === 'error';
   const deviceValidated = catalogueState?.status === 'success' &&
@@ -71,7 +74,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
     state={status && !installing && (status.ready ? deviceValidated && <ToolState tone="ready">{page.ready}</ToolState>
-      : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
+      : download || runtimeMissing ? <ToolState tone="missing">{download ? page.needsDownload(formatSize(status.missing_bytes, language)) : page.needsDownloadShort}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
     action={<>
