@@ -223,7 +223,9 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
 };
 
 type SongReaction = Pick<Song, 'liked' | 'likedAt' | 'rating'>;
-type SongReactionResult = { status: 'saved'; previous: SongReaction } | { status: 'failed'; error: unknown };
+type SongReactionResult =
+  | { status: 'saved'; previous: SongReaction }
+  | { status: 'failed'; error: unknown; rollback: SongReaction };
 type SongReactionQueue = {
   latest: symbol;
   committed: SongReaction;
@@ -256,14 +258,16 @@ export function useSongReactions(
 ) {
   const songReactionQueues = useRef(new Map<string, SongReactionQueue>());
   const libraryReadVersion = useRef(0);
-  const refreshAfterLibraryRead = useRef(false);
+  const committedDuringRead = useRef(new Map<string, SongReaction>());
   useEffect(() => queryClient.getQueryCache().subscribe(event => {
     if (event.type !== 'updated' || event.query.queryKey.length !== 2
         || event.query.queryKey[0] !== 'library' || event.query.queryKey[1] !== 'songs') return;
+    let committed: Map<string, SongReaction> | undefined;
     if (event.action.type === 'error' || (event.action.type === 'success' && !event.action.manual)) {
       libraryReadVersion.current++;
-      if (refreshAfterLibraryRead.current) {
-        refreshAfterLibraryRead.current = false;
+      if (committedDuringRead.current.size > 0) {
+        committed = committedDuringRead.current;
+        committedDuringRead.current = new Map();
         queueMicrotask(() => { void queryClient.invalidateQueries(librarySongQuery); });
       }
     }
@@ -273,7 +277,7 @@ export function useSongReactions(
     if (!songs) return;
     let changed = false;
     const next = songs.map(song => {
-      const reaction = songReactionQueues.current.get(song.id)?.pending?.optimistic;
+      const reaction = songReactionQueues.current.get(song.id)?.pending?.optimistic ?? committed?.get(song.id);
       if (!reaction || sameSongReaction(song, reaction)) return song;
       changed = true;
       return { ...song, ...reaction };
@@ -308,13 +312,13 @@ export function useSongReactions(
         await save(stored => { queue.committed = songReaction(stored); });
         return { status: 'saved', previous };
       } catch (error) {
-        return { status: 'failed', error };
+        return { status: 'failed', error, rollback: queue.committed };
       } finally {
         if (isLatest()) {
           queue.pending = undefined;
           // An overlapping read and write have no ordering guarantee at the server.
           const reading = queryClient.isFetching(librarySongQuery) > 0;
-          if (reading) refreshAfterLibraryRead.current = true;
+          if (reading) committedDuringRead.current.set(id, queue.committed);
           patch(queue.committed);
           if (!reading && queue.readVersion !== libraryReadVersion.current) {
             void queryClient.invalidateQueries(librarySongQuery);
@@ -361,7 +365,9 @@ export function useSongReactions(
     });
     void done.then(result => {
       if (result.status === 'failed' && isLatest()) {
-        showRatingFailure(result.error, () => { if (isLatest()) setSongRating(id, rating); });
+        showRatingFailure(result.error, () => {
+          if (isLatest() && sameSongReaction(songReactionNow(id), result.rollback)) setSongRating(id, rating);
+        });
       }
     });
   };
@@ -974,12 +980,14 @@ function AppContent() {
 
   // Song Update Handler
   const handleSongUpdate = (updatedSong: Song) => {
-    updateLibrarySongs(songs => songs.map(s => s.id === updatedSong.id ? updatedSong : s));
-    setCurrentSong(song => song?.id === updatedSong.id ? updatedSong : song);
-    setSelectedSong(song => song?.id === updatedSong.id ? updatedSong : song);
-    const version = updatedSong.activeVersion ?? 'original';
-    setPlayQueue(queue => queue.some(song => song.id === updatedSong.id && (song.activeVersion ?? 'original') !== version)
-      ? queue.map(song => song.id === updatedSong.id ? updatedSong : song)
+    const cached = librarySongsNow()?.find(song => song.id === updatedSong.id);
+    const edited = cached ? { ...updatedSong, ...songReaction(cached) } : updatedSong;
+    updateLibrarySongs(songs => songs.map(song => song.id === edited.id ? edited : song));
+    setCurrentSong(song => song?.id === edited.id ? edited : song);
+    setSelectedSong(song => song?.id === edited.id ? edited : song);
+    const version = edited.activeVersion ?? 'original';
+    setPlayQueue(queue => queue.some(song => song.id === edited.id && (song.activeVersion ?? 'original') !== version)
+      ? queue.map(song => song.id === edited.id ? edited : song)
       : queue);
   };
 

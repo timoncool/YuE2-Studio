@@ -29,7 +29,10 @@ interface NativePlaylist {
 
 function nativeDate(value: string): Date {
   const epochSeconds = Number(value);
-  return value === '0' || (Number.isFinite(epochSeconds) && epochSeconds > 0) ? new Date(epochSeconds * 1000) : new Date(value);
+  if (Number.isFinite(epochSeconds) && (epochSeconds > 0 || /^\+?0+$/.test(value))) {
+    return new Date(epochSeconds * 1000);
+  }
+  return new Date(value);
 }
 
 function numberMetadata(metadata: Record<string, unknown> | null | undefined, key: string): number | undefined {

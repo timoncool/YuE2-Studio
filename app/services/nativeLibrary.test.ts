@@ -93,6 +93,70 @@ describe('song reactions in the library cache', () => {
     });
   });
 
+  it('keeps Undo usable while a stale library read is being reconciled', async () => {
+    const liked = { ...nativeSong, metadata: { liked: true, liked_at: '10' } };
+    const unliked = { ...nativeSong, metadata: {} };
+    const overlapping = pendingResponse();
+    const fresh = pendingResponse();
+    let stored: NativeLibrarySong = liked;
+    const read = vi.fn()
+      .mockReturnValueOnce(overlapping.promise)
+      .mockReturnValueOnce(fresh.promise)
+      .mockImplementation(async () => Response.json([stored]));
+    const write = vi.fn(async (body: string) => {
+      stored = JSON.parse(body).liked ? liked : unliked;
+      return Response.json(stored);
+    });
+    vi.stubGlobal('fetch', (url: string, options?: RequestInit) =>
+      url.endsWith('/liked') ? write(String(options?.body)) : read());
+    const { actions, notify } = await mountReactions([liked]);
+    let firstRead!: Promise<void>;
+    await act(async () => {
+      firstRead = queryClient.refetchQueries(library);
+      actions.unlikeSongs([nativeSong.id]);
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    });
+    await act(async () => {
+      overlapping.resolve(Response.json([liked]));
+      await firstRead;
+    });
+    expect(read).toHaveBeenCalledTimes(2);
+    expect(librarySongsNow()?.[0].liked).toBe(false);
+    await act(async () => {
+      notify.mock.lastCall?.[2]?.onClick();
+      await vi.waitFor(() => expect(write).toHaveBeenLastCalledWith(JSON.stringify({ liked: true, liked_at: '10' })));
+      fresh.resolve(Response.json([unliked]));
+      await vi.waitFor(() => {
+        expect(queryClient.isFetching(library)).toBe(0);
+        expect(librarySongsNow()?.[0].likedAt).toEqual(new Date(10000));
+      });
+    });
+  });
+
+  it.each([true, false])('retries a failed rating only if the reaction is unchanged (agent edit: %s)', async agentEdited => {
+    const original = { ...nativeSong, metadata: { liked: true, liked_at: '10', rating: 1 } };
+    const rated = { ...original, metadata: { ...original.metadata, rating: 2 } };
+    const fromAgent = { ...original, metadata: { ...original.metadata, rating: 5 } };
+    const write = vi.fn()
+      .mockResolvedValueOnce(new Response(null, { status: 500 }))
+      .mockImplementation(async () => Response.json(rated));
+    vi.stubGlobal('fetch', async (url: string) => url.endsWith('/rating') ? write() : Response.json([fromAgent]));
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { actions, notify } = await mountReactions([original]);
+    await act(async () => {
+      actions.setSongRating(nativeSong.id, 2);
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    });
+    expect(librarySongsNow()?.[0].rating).toBe(1);
+    if (agentEdited) {
+      await act(async () => { await queryClient.refetchQueries(library); });
+      expect(librarySongsNow()?.[0].rating).toBe(5);
+    }
+    await act(async () => { notify.mock.lastCall?.[2]?.onClick(); });
+    expect(write).toHaveBeenCalledTimes(agentEdited ? 1 : 2);
+    expect(librarySongsNow()?.[0].rating).toBe(agentEdited ? 5 : 2);
+  });
+
   it('retries every still-current failed Undo without resending the likes that were restored', async () => {
     const ids = ['first', 'second', 'changed', 'like-failed'];
     const records = ids.map(id => ({ ...nativeSong, id, metadata: { liked: true, liked_at: '10', rating: 3 } }));
@@ -159,7 +223,7 @@ describe('song reactions in the library cache', () => {
 });
 
 describe('mapNativeLibrarySong', () => {
-  it.each(['1234', '0'])('preserves a like at %s without inventing a rating', likedAt => {
+  it.each(['1234', '0', '00', '+00'])('preserves a like at %s without inventing a rating', likedAt => {
     const song = mapNativeLibrarySong({ ...nativeSong, metadata: { liked: true, liked_at: likedAt } });
     expect(song.liked).toBe(true);
     expect(song.likedAt).toEqual(new Date(Number(likedAt) * 1000));
