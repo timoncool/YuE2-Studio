@@ -125,7 +125,7 @@ pub fn cors() -> tower_http::cors::CorsLayer {
         }))
         .allow_methods(Any)
         .allow_headers(Any)
-        .expose_headers([header::ETAG])
+        .expose_headers([header::ETAG, crate::song_midi::ORIGIN_HEADER])
 }
 
 /// The setting for the page. The key is shown only to this computer.
@@ -276,7 +276,7 @@ mod tests {
     use super::*;
 
     #[tokio::test]
-    async fn cross_origin_loopback_response_exposes_etag() {
+    async fn cross_origin_loopback_response_exposes_stem_etag_and_midi_origin() {
         use axum::{Router, body::Body, routing::get};
         use tower::ServiceExt;
 
@@ -292,8 +292,10 @@ mod tests {
 
         assert_eq!(response.status(), StatusCode::OK);
         assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
-        assert!(response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap()
-            .split(',').any(|name| name.trim().eq_ignore_ascii_case("etag")));
+        let exposed = response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap();
+        for expected in ["etag", "x-midi-origin"] {
+            assert!(exposed.split(',').any(|name| name.trim().eq_ignore_ascii_case(expected)));
+        }
     }
 
     #[test]

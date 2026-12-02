@@ -37,18 +37,13 @@ afterEach(() => {
 });
 
 const mountListing = async (songTitle: string | null, listing: object, download?: Response) => {
-  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(listing));
-  const expectedRequests: [string, RequestInit?][] = [[apiUrl(partsUrl)]];
-  if (songTitle !== null) {
-    fetcher.mockResolvedValueOnce(Response.json({ title: songTitle }));
-    expectedRequests.push([apiUrl(songUrl), { cache: 'no-store' }]);
-  }
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({ ...listing, title: songTitle }));
   if (download) fetcher.mockResolvedValueOnce(download);
   vi.stubGlobal('fetch', fetcher);
   await act(async () => root.render(
     <I18nProvider><SongMidiFiles songId={songId} /></I18nProvider>,
   ));
-  expect(fetcher.mock.calls).toEqual(expectedRequests);
+  expect(fetcher.mock.calls).toEqual([[apiUrl(partsUrl)]]);
   return fetcher;
 };
 
@@ -138,7 +133,7 @@ it('uses one current library title for multiple desktop saves without fetching s
   await clickDownload('Ведущая линия');
   await clickDownload('Аккорды');
 
-  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(fetcher).toHaveBeenCalledTimes(1);
   expect(vi.mocked(saveFile).mock.calls).toEqual([
     ['Новое название - Ведущая линия (из партитуры).mid', { url: `${partsUrl}/lead` }],
     ['Новое название - Аккорды (из партитуры).mid', { url: `${partsUrl}/chords` }],
@@ -172,7 +167,7 @@ it.each([
 
   await clickDownload('Ведущая линия');
 
-  expect(fetcher.mock.calls).toEqual([[apiUrl(partsUrl)], [apiUrl(songUrl), { cache: 'no-store' }], [apiUrl(`${partsUrl}/lead`)]]);
+  expect(fetcher.mock.calls).toEqual([[apiUrl(partsUrl)], [apiUrl(`${partsUrl}/lead`)]]);
   const expectedName = `${expectedTitle} - Ведущая линия (из партитуры).mid`;
   expect(download).toHaveBeenCalledExactlyOnceWith('blob:midi', expectedName);
   expect(new TextEncoder().encode(expectedName).length).toBeLessThanOrEqual(255);
@@ -181,6 +176,22 @@ it.each([
   expect(new Uint8Array(await blob.arrayBuffer())).toEqual(bytes);
   vi.advanceTimersByTime(60_000);
   expect(revokeObjectURL).toHaveBeenCalledExactlyOnceWith('blob:midi');
+});
+
+it.each([
+  ['transcribed', 'Аудио в MIDI (оценка)', 'edited', 'MIDI, правленный в MIDI-редакторе'],
+  ['edited', 'MIDI, правленный в MIDI-редакторе', 'transcribed', 'Аудио в MIDI (оценка)'],
+  ['edited', 'MIDI, правленный в MIDI-редакторе', null, 'MIDI'],
+] as const)('names browser MIDI bytes with the delivered origin when the listing said %s', async (listed, button, delivered, label) => {
+  vi.stubGlobal('__TAURI__', undefined);
+  const response = new Response('delivered MIDI', { headers: delivered ? { 'X-Midi-Origin': delivered } : {} });
+  await mountListing('Запись', { score: null, own: { origin: listed } }, response);
+
+  await clickDownload(button);
+
+  expect(saveFile).toHaveBeenCalledExactlyOnceWith(`Запись - ${label}.mid`, { blob: expect.anything() });
+  const [, source] = vi.mocked(saveFile).mock.calls[0];
+  expect('blob' in source && await source.blob.text()).toBe('delivered MIDI');
 });
 
 it('shows a localized failure rather than downloading a failed browser response', async () => {

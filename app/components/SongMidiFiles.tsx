@@ -4,10 +4,11 @@ import { Download, Music2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
 import { isDesktop } from '../services/externalLinks';
-import { saveFile } from '../services/saveFile';
+import { saveFile, type SaveSource } from '../services/saveFile';
 
 interface ScoreFile { part: string; notes: number; chords: number }
 interface Listing {
+  title: string;
   score: { bpm: number; meter: string; key: string; files: ScoreFile[] } | { error: string } | null;
   own: { origin: 'transcribed' | 'edited' } | null;
 }
@@ -24,43 +25,47 @@ const UTF8_FILENAME_LIMIT = 255;
 export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   const { t } = useI18n();
   const [listing, setListing] = useState<Listing | null>(null);
-  const [songTitle, setSongTitle] = useState<string | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const songUrl = `/v1/library/songs/${encodeURIComponent(songId)}`;
 
   useEffect(() => {
     let current = true;
     setListing(null);
-    setSongTitle(null);
     setError(null);
     void fetch(apiUrl(`${songUrl}/midi/parts`))
       .then(async response => {
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
         const parts: Listing = await response.json();
-        if (!current) return;
-        setListing(parts);
-        const scoreFiles = parts.score && 'files' in parts.score ? parts.score.files.length : 0;
-        if (!parts.own && scoreFiles === 0) return;
-
-        const songResponse = await fetch(apiUrl(songUrl), { cache: 'no-store' });
-        if (!songResponse.ok) throw new Error(`HTTP ${songResponse.status}`);
-        const song = await songResponse.json();
-        if (typeof song?.title !== 'string') throw new Error('The library did not return a song title.');
-        if (current) setSongTitle(song.title);
+        if (current) setListing(parts);
       })
       .catch(reason => { if (current) setError(failureOf('midiFiles', reason)); });
     return () => { current = false; };
   }, [songUrl]);
 
   const save = async (part: string, label: string, source: 'score' | 'own') => {
-    if (songTitle === null) return;
+    if (!listing) return;
     setError(null);
     try {
-      const title = safeFileComponent(songTitle) || safeFileComponent(t('untitled'));
-      const partName = safeFileComponent(label);
+      const desktop = isDesktop();
+      const url = `${songUrl}/midi/parts/${part}`;
+      let payload: SaveSource = { url };
+      let downloadLabel = label;
+      if (!desktop) {
+        const response = await fetch(apiUrl(url));
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        if (source === 'own') {
+          // The track may have been edited since the dialog fetched its listing.
+          const origin = response.headers.get('X-Midi-Origin');
+          if (origin === 'edited') downloadLabel = t('exportMidiOwnEdited');
+          else if (origin === 'transcribed') downloadLabel = t('exportMidiOwnHeard');
+          else downloadLabel = 'MIDI';
+        }
+        payload = { blob: await response.blob() };
+      }
+      const title = safeFileComponent(listing.title ?? '') || safeFileComponent(t('untitled'));
+      const partName = safeFileComponent(downloadLabel);
       const template = t(source === 'score' ? 'exportMidiScoreFileName' : 'exportMidiFileName');
       const formatName = (fileTitle: string) => template.replace(/\{title\}|\{part\}/g, token => token === '{title}' ? fileTitle : partName);
-      const desktop = isDesktop();
       const fixedName = formatName('');
       let titleLimit = WINDOWS_FILENAME_LIMIT - fixedName.length;
       if (!desktop || !navigator.platform.startsWith('Win')) {
@@ -70,16 +75,7 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
       }
       const shortenedTitle = title.slice(0, titleLimit).replace(/[\uD800-\uDBFF]$/u, '').trimEnd();
       const name = formatName(shortenedTitle);
-      const url = `${songUrl}/midi/parts/${part}`;
-
-      if (desktop) {
-        await saveFile(name, { url });
-        return;
-      }
-      // A direct download would give the server's Content-Disposition filename priority.
-      const response = await fetch(apiUrl(url));
-      if (!response.ok) throw new Error(`HTTP ${response.status}`);
-      await saveFile(name, { blob: await response.blob() });
+      await saveFile(name, payload);
     } catch (reason) {
       setError(failureOf('fileSave', reason));
     }
@@ -91,7 +87,7 @@ export const SongMidiFiles: React.FC<{ songId: string }> = ({ songId }) => {
   const row = (key: string, label: string, detail: string, onSave: () => void) => (
     <li key={key} className="flex items-center gap-2 py-1">
       <span className="min-w-0 flex-1"><span className="font-semibold text-zinc-800 dark:text-zinc-100">{label}</span> <span className="text-zinc-500">{detail}</span></span>
-      <button type="button" onClick={onSave} disabled={songTitle === null} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 font-semibold text-zinc-700 enabled:hover:border-pink-300 disabled:opacity-50 dark:border-white/10 dark:text-zinc-200">
+      <button type="button" onClick={onSave} className="inline-flex shrink-0 items-center gap-1 rounded-md border border-zinc-200 px-2 py-1 font-semibold text-zinc-700 hover:border-pink-300 dark:border-white/10 dark:text-zinc-200">
         <Download size={12} />.mid
       </button>
     </li>

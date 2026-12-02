@@ -23,6 +23,8 @@ use serde_json::{json, Value};
 use crate::score::{abc, edits, export, notation};
 use crate::{api_error, ApiError, AppState};
 
+pub(crate) const ORIGIN_HEADER: header::HeaderName = header::HeaderName::from_static("x-midi-origin");
+
 /// One file a song's score can be written as: which of the score's lines it keeps.
 pub struct Part {
     pub id: &'static str,
@@ -148,32 +150,40 @@ pub async fn list(State(state): State<AppState>, UrlPath(id): UrlPath<String>) -
     } else {
         Value::Null
     };
-    Ok(Json(json!({ "song_id": id, "score": score_view, "own": own_view })))
+    Ok(Json(json!({ "song_id": id, "title": song.title, "score": score_view, "own": own_view })))
 }
 
-/// One of a song's MIDI files and the name it goes by: a part of its score, or `own` for the track's own MIDI.
-async fn part_file(state: &AppState, id: &str, part: &str) -> Result<(Vec<u8>, String), (StatusCode, Json<ApiError>)> {
+struct MidiFile {
+    bytes: Vec<u8>,
+    name: String,
+    origin: &'static str,
+}
+
+/// One of a song's MIDI files: a part of its score, or `own` for the track's own MIDI.
+async fn part_file(state: &AppState, id: &str, part: &str) -> Result<MidiFile, (StatusCode, Json<ApiError>)> {
     let song = song_or_404(state, id)?;
     if part == "own" {
         let own = crate::midi_path(state, id);
         let bytes = tokio::fs::read(&own).await.map_err(|_| api_error(StatusCode::NOT_FOUND, "this track has no MIDI of its own".into()))?;
-        let what = if own_midi_origin(Some(&crate::midi_sidecar(&own))) == "edited" { "MIDI (edited)" } else { "audio to MIDI (estimated)" };
-        return Ok((bytes, file_name(&song.title, what)));
+        let origin = own_midi_origin(Some(&crate::midi_sidecar(&own)));
+        let what = if origin == "edited" { "MIDI (edited)" } else { "audio to MIDI (estimated)" };
+        return Ok(MidiFile { bytes, name: file_name(&song.title, what), origin });
     }
     let score = song_score(&song.generation_settings, song.replay_request.as_ref())
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "this song was generated without a score, so it has no score MIDI".into()))?;
     let label = PARTS.iter().find(|candidate| candidate.id == part).map(|candidate| candidate.label).ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("no part {part}")))?;
     let bytes = part_midi(&score, part).map_err(|reason| api_error(StatusCode::UNPROCESSABLE_ENTITY, reason))?;
-    Ok((bytes, file_name(&song.title, &format!("{label} (from score)"))))
+    Ok(MidiFile { bytes, name: file_name(&song.title, &format!("{label} (from score)")), origin: "score" })
 }
 
 /// One of a song's MIDI files, for the window's Save dialog.
 pub async fn file(State(state): State<AppState>, UrlPath((id, part)): UrlPath<(String, String)>) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
-    let (bytes, name) = part_file(&state, &id, &part).await?;
+    let MidiFile { bytes, name, origin } = part_file(&state, &id, &part).await?;
     let disposition = format!("attachment; filename=\"score.mid\"; filename*=UTF-8''{}", crate::mcp::segment(&name));
     axum::response::Response::builder()
         .header(header::CONTENT_TYPE, "audio/midi")
         .header(header::CONTENT_DISPOSITION, disposition)
+        .header(ORIGIN_HEADER, origin)
         .body(axum::body::Body::from(bytes))
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
@@ -191,7 +201,7 @@ pub async fn write(State(state): State<AppState>, UrlPath((id, part)): UrlPath<(
     if !folder.is_absolute() {
         return Err(api_error(StatusCode::BAD_REQUEST, "folder must be a full path".into()));
     }
-    let (bytes, name) = part_file(&state, &id, &part).await?;
+    let MidiFile { bytes, name, .. } = part_file(&state, &id, &part).await?;
     tokio::fs::create_dir_all(&folder).await.map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("create {}: {error}", folder.display())))?;
     let stem = name.trim_end_matches(".mid");
     let path = std::iter::once(folder.join(&name))
