@@ -606,6 +606,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("rvc_voice_select", "updated", "rvc_voice"),
     ("rvc_quick_start", "started", "processing"),
     ("rvc_quick_cancel", "cancelled", "processing"),
+    ("rvc_preview_cancel", "cancelled", "processing"),
     ("lora_import_folder", "installed", "lora"),
     ("lora_update", "updated", "lora"),
     ("lora_delete", "deleted", "lora"),
@@ -3180,9 +3181,9 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "seed_vc_install",
-                description: "Download the Seed-VC weights, and the audio.cpp runtime when it is missing. Progress is in seed_vc_status.",
-                schema: nothing,
-                call: |_| post("/v1/seed-vc/install".into(), json!({})),
+                description: "Download the Seed-VC weights (or with model soulx_singer_svc the SoulX-Singer weights and libsoxr), and the audio.cpp runtime when it is missing, as one job. Progress is in seed_vc_status; a failure carries a code.",
+                schema: || object(json!({"model": {"type": "string", "enum": ["seed_vc", "soulx_singer_svc"]}}), &[]),
+                call: |args| post("/v1/seed-vc/install".into(), json!({ "model": args.get("model").and_then(Value::as_str).unwrap_or("seed_vc") })),
             },
             Tool {
                 name: "seed_vc_install_cancel",
@@ -3230,19 +3231,37 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "rvc_quick_start",
-                description: "Save a separate RVC take of a library song. Uses the remembered voice, pitch and closeness unless given and separates missing stems. Repeating the same song, voice, backend, pitch and closeness reuses the job or the saved take.",
+                description: "Queue a vocal replacement of a library song: a separate take, or with kind preview a short before/after fragment that is not saved. Give either voice_id (an installed voice; the remembered voice, pitch and closeness are used unless given) or reference (a voice sample by song_id and bounds, model seed_vc or soulx_singer_svc; separate true takes the sample from that song's vocal stem). Missing stems are separated by the job. Repeating the same parameters reuses the running job or answers existing_take_id. The answer carries status (queued, separating, converting, completed, cancelled, failed, interrupted), waiting while queued (song, score, training, engine, replace, separation), label, code and detail on a refusal or failure, and request. Read it with rvc_quick_get, stop it with rvc_quick_cancel.",
                 schema: || object(json!({
                     "song_id": { "type": "string" },
-                    "voice_id": { "type": "string" },
+                    "kind": { "enum": ["take", "preview"], "description": "take (default) saves a new version; preview prepares before_url and after_url of start_seconds..end_seconds (0.5 to 15 seconds) and saves nothing." },
+                    "voice_id": { "type": "string", "description": "Not together with reference." },
+                    "reference": {
+                        "type": "object",
+                        "description": "A voice sample instead of an installed voice; not for kind preview.",
+                        "properties": {
+                            "song_id": { "type": "string", "description": "The library song the sample is cut from." },
+                            "upload_id": { "type": "string", "description": "A reference from processing_set_reference or processing_reference_from_song, instead of song_id." },
+                            "start_seconds": { "type": "number", "minimum": 0 },
+                            "end_seconds": { "type": "number", "description": "At least 1 second after start_seconds." },
+                            "separate": { "type": "boolean", "description": "Take the sample from the song's vocal stem, separating it first when it has none." },
+                            "title": { "type": "string" },
+                            "model": { "enum": ["seed_vc", "soulx_singer_svc"] }
+                        },
+                        "required": ["model"]
+                    },
                     "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
                     "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch in semitones for this take." },
-                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice for this take." }
+                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice for this take." },
+                    "start_seconds": { "type": "number", "minimum": 0, "description": "Only for kind preview." },
+                    "end_seconds": { "type": "number", "description": "Only for kind preview; 0.5 to 15 seconds after start_seconds." },
+                    "reseparate": { "type": "boolean", "description": "Separate the song's vocal again instead of taking its saved stems." }
                 }), &["song_id"]),
                 call: |args| post("/v1/rvc/quick".into(), args.clone()),
             },
             Tool {
                 name: "rvc_quick_list",
-                description: "List quick and automatic RVC take jobs, including their current stage and saved take.",
+                description: "List quick and automatic RVC take jobs (not previews), including their current stage, waiting reason and saved take.",
                 schema: nothing,
                 call: |_| get("/v1/rvc/quick".into()),
             },
@@ -3256,6 +3275,18 @@ fn tools() -> &'static [Tool] {
                 name: "rvc_quick_cancel",
                 description: "Stop a queued or active RVC take before it is saved. A completed take stays in the library.",
                 schema: || id_only("id", "the job ID from rvc_quick_start or rvc_quick_list"),
+                call: |args| send(Method::DELETE, format!("/v1/rvc/quick/{}", segment(&text(args, "id")?)), json!({})),
+            },
+            Tool {
+                name: "rvc_preview_get",
+                description: "Read a preview job started with rvc_quick_start kind preview: its stage and, once completed, preview.before_url and preview.after_url. A preview is not in rvc_quick_list; an expired one answers code preview_expired.",
+                schema: || id_only("id", "the job ID from rvc_quick_start with kind preview"),
+                call: |args| get(format!("/v1/rvc/quick/{}", segment(&text(args, "id")?))),
+            },
+            Tool {
+                name: "rvc_preview_cancel",
+                description: "Stop a queued or active preview job. Nothing was saved.",
+                schema: || id_only("id", "the job ID from rvc_quick_start with kind preview"),
                 call: |args| send(Method::DELETE, format!("/v1/rvc/quick/{}", segment(&text(args, "id")?)), json!({})),
             },
             Tool {
@@ -4921,6 +4952,28 @@ mod tests {
             assert_eq!(call.method, Method::DELETE);
             assert_eq!(call.path, path);
         }
+    }
+
+    #[test]
+    fn the_quick_queue_tools_carry_samples_previews_and_reseparation() {
+        let tool = |name: &str| tools().iter().find(|tool| tool.name == name).expect(name);
+        let start = (tool("rvc_quick_start").schema)();
+        for field in ["kind", "voice_id", "reference", "start_seconds", "end_seconds", "reseparate"] {
+            assert!(start["properties"].get(field).is_some(), "{field}");
+        }
+        assert_eq!(start["properties"]["kind"]["enum"], json!(["take", "preview"]));
+        assert_eq!(start["properties"]["reference"]["properties"]["model"]["enum"], json!(["seed_vc", "soulx_singer_svc"]));
+        let args = json!({"song_id": "song", "reference": {"song_id": "sample", "start_seconds": 1, "end_seconds": 9, "separate": true, "model": "seed_vc"}, "reseparate": true});
+        let call = (tool("rvc_quick_start").call)(&args).unwrap();
+        let Payload::Json(sent) = call.payload else { panic!("a JSON body") };
+        assert_eq!((call.method, call.path.as_str(), sent), (Method::POST, "/v1/rvc/quick", args));
+        for (name, method) in [("rvc_preview_get", Method::GET), ("rvc_preview_cancel", Method::DELETE)] {
+            let call = (tool(name).call)(&json!({"id": "job"})).unwrap();
+            assert_eq!((call.method, call.path.as_str()), (method, "/v1/rvc/quick/job"));
+        }
+        let install = (tool("seed_vc_install").call)(&json!({"model": "soulx_singer_svc"})).unwrap();
+        let Payload::Json(sent) = install.payload else { panic!("a JSON body") };
+        assert_eq!(sent, json!({"model": "soulx_singer_svc"}));
     }
 
     #[tokio::test]

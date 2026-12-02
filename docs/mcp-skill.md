@@ -531,6 +531,29 @@ the source vocal's pauses. The original song is kept.
 
 Use `rvc_preview` with an installed voice, an already separated vocal and a 0.5–15 second interval. It returns temporary before and after WAV URLs with the same frames and rate. The preview gain applies to the comparison audio. Use `rvc_apply` to save a separate take.
 
+## Vocal replacement queue (what the window uses)
+
+`rvc_quick_start` queues the replacement the way the window's Replace vocal page does; it separates the vocal
+itself when the song has none. Give `voice_id` (an installed voice, with `semitone_shift`, `retrieval_blend`,
+`backend`) or `reference` (`{song_id, start_seconds, end_seconds, separate, title, model}` with `model` `seed_vc` or
+`soulx_singer_svc`; `separate: true` takes the sample from that song's vocal stem; `upload_id` instead of `song_id`
+for a file staged with `processing_set_reference`); never both. `reseparate: true` separates the song's vocal again.
+`kind: "preview"` with `start_seconds`/`end_seconds` (0.5–15 s) prepares a before/after fragment instead of a take;
+read it with `rvc_preview_get` (`preview.before_url`, `preview.after_url`), stop it with `rvc_preview_cancel`.
+A preview is not saved and is not in `rvc_quick_list`.
+
+A job reads as `status` (`queued`, `separating`, `converting`, `completed`, `cancelled`, `failed`, `interrupted`),
+`waiting` while queued (`song`, `score`, `training`, `engine`, `replace`, `separation`), `label`, `take`,
+`existing_take_id` (the same parameters were already saved: nothing new is made), and for a refusal or failure
+`code` and `detail`. A job that was running when the studio closed is `interrupted`; send its `request` again.
+Refusals carry a code: `invalid_request`, `no_voice_selected`, `sample_too_short`, `sample_missing`,
+`preview_range`, `preview_near_end`, `preview_expired`, `song_trashed`, `song_not_found`, `song_file_missing`,
+`song_is_stem`, `stem_mismatch`, `separator_missing`, `separation_failed`, `engine_missing`,
+`sample_component_missing`, `voice_missing`, `voice_needs_nvidia`, `burn_components_missing`,
+`engine_needs_apple_silicon`, `engine_needs_x86_64`, `engine_needs_rtx`, `driver_below_580`, `driver_below_575`,
+`fallback_unavailable`, `conversion_failed`, `cancelled`, `interrupted`. `seed_vc_install` with
+`model: "soulx_singer_svc"` installs the runtime, the model and libsoxr as one job.
+
 ## Restore a track after compression
 
 1. `restore_status`; when `ready` is false, `restore_install` (Apollo, 66 MB, and audio.cpp's
