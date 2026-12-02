@@ -147,7 +147,7 @@ import { notePlayed } from './services/playHistory';
 import { moveAlbum } from './services/albumOrder';
 import { collectionToastKey } from './services/collectionToasts';
 import { deleteQuestion } from './services/deleteQuestion';
-import { createNativePlaylist, mapNativeLibrarySong, moveStoredLikes, reorderNativeAlbums, restoreTrashedSong, setNativeSongLiked, setNativeSongRating, trashNativeSongs, updateNativePlaylist } from './services/nativeLibrary';
+import { createNativePlaylist, mapNativeLibrarySong, mapNativeSongReaction, moveStoredLikes, NativeReactionConflict, NativeReactionNotFound, reorderNativeAlbums, restoreNativeSongReaction, restoreTrashedSong, setNativeSongLiked, setNativeSongRating, trashNativeSongs, unlikeNativeSong, updateNativePlaylist, type NativeSongReaction } from './services/nativeLibrary';
 import { libraryFailure } from './services/toolsSong';
 import { foldStems } from './services/songStems';
 import { noteStudioMessage } from './services/journal';
@@ -166,9 +166,9 @@ const NO_SONGS: Song[] = [];
 const NO_PLAYLISTS: Playlist[] = [];
 const librarySongQuery = { queryKey: ['library', 'songs'], exact: true } as const;
 
-type SongReaction = Pick<Song, 'liked' | 'likedAt' | 'rating'>;
-type SongReactionResult =
-  | { status: 'saved'; previous: SongReaction }
+type SongReaction = Pick<Song, 'liked' | 'likedAt' | 'likedAtRaw' | 'rating' | 'reactionRevision'>;
+type SongReactionResult<T = unknown> =
+  | { status: 'saved'; value: T }
   | { status: 'failed'; error: unknown; rollback: SongReaction };
 type SongReactionQueue = {
   latest: symbol;
@@ -179,20 +179,32 @@ type SongReactionQueue = {
 
 type SongReactionRestore = {
   id: string;
-  original: SongReaction;
-  expected: SongReaction;
+  original: NativeSongReaction;
+  expected: NativeSongReaction;
   isLatest: () => boolean;
-  restoreLike: boolean;
 };
 
-const unlikedReaction: SongReaction = { liked: false, likedAt: undefined, rating: undefined };
+const unlikedReaction: SongReaction = {
+  liked: false, likedAt: undefined, likedAtRaw: undefined, rating: undefined, reactionRevision: undefined,
+};
 
 function songReaction(song?: Song): SongReaction {
-  return { liked: song?.liked, likedAt: song?.likedAt, rating: song?.rating };
+  return {
+    liked: song?.liked, likedAt: song?.likedAt, likedAtRaw: song?.likedAtRaw,
+    rating: song?.rating, reactionRevision: song?.reactionRevision,
+  };
+}
+
+function nativeSongReaction(reaction: SongReaction): NativeSongReaction {
+  return {
+    liked: reaction.liked === true, liked_at: reaction.likedAtRaw ?? null,
+    rating: reaction.rating ?? null, revision: reaction.reactionRevision ?? null,
+  };
 }
 
 function sameSongReaction(left: SongReaction, right: SongReaction): boolean {
-  return left.liked === right.liked && left.rating === right.rating
+  return left.liked === right.liked && left.rating === right.rating && left.likedAtRaw === right.likedAtRaw
+    && left.reactionRevision === right.reactionRevision
     && Object.is(left.likedAt?.getTime(), right.likedAt?.getTime());
 }
 
@@ -233,10 +245,10 @@ export function useSongReactions(
     songReactionQueues.current.get(id)?.pending?.optimistic
       ?? songReaction(librarySongsNow()?.find(song => song.id === id));
 
-  const writeSongReaction = (
+  const writeSongReaction = <T extends { song: Song },>(
     id: string,
     optimistic: SongReaction,
-    save: (commit: (stored: Song) => void) => Promise<void>,
+    save: () => Promise<T>,
   ) => {
     const intent = Symbol();
     const queue = songReactionQueues.current.get(id) ?? { latest: intent, committed: {}, readVersion: 0 };
@@ -250,12 +262,13 @@ export function useSongReactions(
     const patch = (reaction: SongReaction) => updateLibrarySongs(songs => songs.map(song => (
       song.id === id ? { ...song, ...reaction } : song
     )));
-    const done = Promise.resolve(queue.pending?.done).then(async (): Promise<SongReactionResult> => {
-      const previous = queue.committed;
+    const done = Promise.resolve(queue.pending?.done).then(async (): Promise<SongReactionResult<T>> => {
       try {
-        await save(stored => { queue.committed = songReaction(stored); });
-        return { status: 'saved', previous };
+        const value = await save();
+        queue.committed = songReaction(value.song);
+        return { status: 'saved', value };
       } catch (error) {
+        if (error instanceof NativeReactionConflict) queue.committed = mapNativeSongReaction(error.current);
         return { status: 'failed', error, rollback: queue.committed };
       } finally {
         if (isLatest()) {
@@ -281,9 +294,9 @@ export function useSongReactions(
     const optimistic = liked
       ? { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date() }
       : unlikedReaction;
-    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
-      commit(await setNativeSongLiked(id, liked));
-    });
+    const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+      song: await setNativeSongLiked(id, liked),
+    }));
     const result = await done;
     if (result.status === 'failed' && isLatest()) throw result.error;
   };
@@ -293,68 +306,75 @@ export function useSongReactions(
       .catch((error: unknown) => showRatingFailure(error, () => toggleLike(songId)));
   };
 
-  const showRatingFailure = (error: unknown, retry: () => void) => {
+  const showRatingFailure = (error: unknown, retry?: () => void) => {
     console.error('Failed to save song rating:', error);
-    showToast(t('ratingSaveFailed'), 'error', { label: t('ratingRetry'), onClick: retry });
+    showToast(t('ratingSaveFailed'), 'error', retry ? { label: t('ratingRetry'), onClick: retry } : undefined);
   };
 
-  const setSongRating = (id: string, rating: number | null): void => {
+  const setSongRating = (id: string, rating: number | null, expected?: NativeSongReaction): void => {
     const before = songReactionNow(id);
     const optimistic = rating === null
       ? { ...before, rating: undefined }
-      : { liked: true, likedAt: before.liked ? before.likedAt : new Date(), rating };
-    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
-      commit(await setNativeSongRating(id, rating));
-    });
+      : { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date(), rating };
+    const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+      song: await setNativeSongRating(id, rating, expected),
+    }));
     void done.then(result => {
-      if (result.status === 'failed' && isLatest()) {
-        showRatingFailure(result.error, () => {
-          if (isLatest() && sameSongReaction(songReactionNow(id), result.rollback)) setSongRating(id, rating);
-        });
+      if (result.status !== 'failed' || !isLatest()) return;
+      if (result.error instanceof NativeReactionConflict) {
+        const { current } = result.error;
+        if (current.rating !== rating || (rating !== null && !current.liked)) showRatingFailure(result.error);
+        return;
       }
+      const retryExpected = expected ?? nativeSongReaction(result.rollback);
+      showRatingFailure(result.error, () => {
+        if (isLatest()) setSongRating(id, rating, retryExpected);
+      });
     });
   };
 
   const restoreSongReactions = async (restores: SongReactionRestore[]): Promise<void> => {
-    const isCurrent = ({ id, isLatest, expected }: SongReactionRestore) =>
-      isLatest() && sameSongReaction(songReactionNow(id), expected);
-    const outcomes = await Promise.all(restores.filter(isCurrent).map(async restore => {
-      const { id, original } = restore;
-      let { expected, restoreLike } = restore;
-      const { done, isLatest } = writeSongReaction(id, original, async commit => {
-        if (restoreLike) {
-          const stored = await setNativeSongLiked(id, true, original.likedAt);
-          commit(stored);
-          expected = songReaction(stored);
-          restoreLike = false;
-        }
-        if (original.rating !== undefined) commit(await setNativeSongRating(id, original.rating));
-      });
+    const outcomes = await Promise.all(restores.filter(restore => restore.isLatest()).map(async restore => {
+      const { id, original, expected } = restore;
+      const optimistic = mapNativeSongReaction({ ...original, revision: expected.revision });
+      const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+        song: await restoreNativeSongReaction(id, original, expected),
+      }));
       const result = await done;
-      return { id, original, expected, isLatest, restoreLike, result };
+      return { ...restore, isLatest, result };
     }));
-    const failed = outcomes.filter(outcome => outcome.result.status === 'failed' && isCurrent(outcome));
-    if (failed.length === 0) return;
-    for (const { id, result } of failed) {
-      if (result.status === 'failed') console.error('Failed to restore song reaction:', id, result.error);
+    const retryable: SongReactionRestore[] = [];
+    let failed = 0;
+    for (const outcome of outcomes) {
+      const { id, original, result, isLatest } = outcome;
+      if (result.status !== 'failed' || !isLatest()) continue;
+      const { error } = result;
+      if (error instanceof NativeReactionConflict) {
+        const { current } = error;
+        if (current.liked === original.liked && current.liked_at === original.liked_at
+            && current.rating === original.rating) continue;
+      } else if (!(error instanceof NativeReactionNotFound)) {
+        retryable.push(outcome);
+      }
+      failed++;
+      console.error('Failed to restore song reaction:', id, error);
     }
-    showToast(t('ratingUndoFailed').replace('{N}', String(failed.length)), 'error', {
+    if (failed === 0) return;
+    showToast(t('ratingUndoFailed').replace('{N}', String(failed)), 'error', retryable.length > 0 ? {
       label: t('ratingRetry'),
-      onClick: () => { void restoreSongReactions(failed); },
-    });
+      onClick: () => { void restoreSongReactions(retryable); },
+    } : undefined);
   };
 
   const unlikeSongs = (ids: string[]) => {
     const unlikes = [...new Set(ids)].filter(id => songReactionNow(id).liked).map(async id => {
-      const { done, isLatest } = writeSongReaction(id, unlikedReaction, async commit => {
-        commit(await setNativeSongLiked(id, false));
-      });
+      const { done, isLatest } = writeSongReaction(id, unlikedReaction, () => unlikeNativeSong(id));
       return { id, isLatest, result: await done };
     });
     void Promise.all(unlikes).then(outcomes => {
       const latest = outcomes.filter(outcome => outcome.isLatest());
-      const removed = latest.flatMap(({ id, isLatest, result }) => result.status === 'saved' && result.previous.liked
-        ? [{ id, isLatest, original: result.previous, expected: unlikedReaction, restoreLike: true }]
+      const removed = latest.flatMap(({ id, isLatest, result }) => result.status === 'saved' && result.value.previous.liked
+        ? [{ id, isLatest, original: result.value.previous, expected: nativeSongReaction(result.value.song) }]
         : []);
       const failed = latest.some(({ result }) => result.status === 'failed');
       if (removed.length === 0) {

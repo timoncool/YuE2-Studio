@@ -9,6 +9,39 @@ use serde_json::{Map, Value};
 pub struct Library { connection: Arc<Mutex<Connection>>, media_dir: PathBuf }
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Song { pub id:String, pub title:String, pub audio_path:Option<String>, pub caption:String, pub lyrics:String, pub metadata:serde_json::Value, pub generation_settings:serde_json::Value, pub engine_id:String, pub profile_id:Option<String>, pub replay_request:Option<serde_json::Value>, pub audio_codes:Option<serde_json::Value>, pub source:String, pub created_at:String, pub updated_at:String }
+
+#[derive(Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub(super) struct SongReaction {
+    pub liked: bool,
+    pub liked_at: Option<String>,
+    pub rating: Option<u8>,
+    pub revision: Option<String>,
+}
+
+#[derive(Debug)]
+pub(super) struct ReactionConflict(pub SongReaction);
+
+impl std::fmt::Display for ReactionConflict {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Song reaction changed")
+    }
+}
+
+impl std::error::Error for ReactionConflict {}
+
+#[derive(Debug)]
+pub(super) struct InvalidReactionTimestamp;
+
+impl std::fmt::Display for InvalidReactionTimestamp {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("liked_at must be Unix epoch seconds, RFC3339, a YYYY-MM-DD date, or the timestamp removed by Unlike")
+    }
+}
+
+impl std::error::Error for InvalidReactionTimestamp {}
+
+const UNDO_LIKED_AT: &str = "reaction_undo_liked_at";
+
 #[derive(Debug, Clone, Deserialize)]
 pub struct SongInput { pub title:String, pub audio_path:Option<String>, #[serde(default)] pub caption:String, #[serde(default)] pub lyrics:String, #[serde(default)] pub metadata:serde_json::Value, #[serde(default)] pub generation_settings:serde_json::Value, pub engine_id:String, pub profile_id:Option<String>, pub replay_request:Option<serde_json::Value>, pub audio_codes:Option<serde_json::Value>, #[serde(default="manual_source")] pub source:String }
 #[derive(Debug, Clone)]
@@ -510,10 +543,16 @@ impl Library {
  }
 
  pub fn set_song_liked_at(&self, id: &str, liked: bool, liked_at: Option<&str>) -> Result<Option<Song>> {
+    Ok(self.set_song_liked_with_previous(id, liked, liked_at, false)?.map(|(song, _)| song))
+ }
+
+ pub(super) fn set_song_liked_with_previous(
+    &self, id: &str, liked: bool, liked_at: Option<&str>, undoable_unlike: bool,
+ ) -> Result<Option<(Song, SongReaction)>> {
     if let Some(liked_at) = liked_at {
         liked_at.parse::<u64>().context("liked_at must be Unix epoch seconds")?;
     }
-    self.edit_song_reaction(id, |metadata| {
+    self.edit_song_reaction(id, None, undoable_unlike, |metadata| {
         if liked {
             mark_song_liked(metadata, liked_at);
         } else {
@@ -521,42 +560,96 @@ impl Library {
             metadata.remove("liked_at");
             metadata.remove("rating");
         }
+        Ok(())
     })
  }
 
  pub fn set_song_rating(&self, id: &str, rating: Option<u8>) -> Result<Option<Song>> {
-    anyhow::ensure!(rating.is_none_or(|level| (1..=5).contains(&level)), "rating must be from 1 to 5");
-    self.edit_song_reaction(id, |metadata| match rating {
-        Some(level) => {
-            mark_song_liked(metadata, None);
-            metadata.insert("rating".into(), Value::from(level));
-        }
-        None => {
-            metadata.remove("rating");
-        }
-    })
+    self.set_song_rating_if_current(id, rating, None)
  }
 
- fn edit_song_reaction(&self, id: &str, edit: impl FnOnce(&mut Map<String, Value>)) -> Result<Option<Song>> {
+ pub(super) fn set_song_rating_if_current(
+    &self, id: &str, rating: Option<u8>, expected: Option<&SongReaction>,
+ ) -> Result<Option<Song>> {
+    anyhow::ensure!(rating.is_none_or(|level| (1..=5).contains(&level)), "rating must be from 1 to 5");
+    let updated = self.edit_song_reaction(id, expected, false, |metadata| {
+        if rating.is_some() {
+            mark_song_liked(metadata, None);
+        }
+        write_song_rating(metadata, rating);
+        Ok(())
+    })?;
+    Ok(updated.map(|(song, _)| song))
+ }
+
+ pub(super) fn restore_song_reaction(
+    &self, id: &str, expected: &SongReaction, liked_at: Option<String>, rating: Option<u8>,
+ ) -> Result<Option<Song>> {
+    anyhow::ensure!(rating.is_none_or(|level| (1..=5).contains(&level)), "rating must be from 1 to 5");
+    let updated = self.edit_song_reaction(id, Some(expected), false, |metadata| {
+        if liked_at.as_deref().is_some_and(|stamp| {
+            !valid_restore_timestamp(stamp)
+                && metadata.get(UNDO_LIKED_AT).and_then(Value::as_str) != Some(stamp)
+        }) {
+            return Err(InvalidReactionTimestamp.into());
+        }
+        metadata.insert("liked".into(), Value::Bool(true));
+        if let Some(liked_at) = liked_at {
+            metadata.insert("liked_at".into(), Value::String(liked_at));
+        } else {
+            metadata.remove("liked_at");
+        }
+        write_song_rating(metadata, rating);
+        Ok(())
+    })?;
+    Ok(updated.map(|(song, _)| song))
+ }
+
+ fn edit_song_reaction(
+    &self, id: &str, expected: Option<&SongReaction>, undoable_unlike: bool,
+    edit: impl FnOnce(&mut Map<String, Value>) -> Result<()>,
+ ) -> Result<Option<(Song, SongReaction)>> {
     let mut connection = self.connection.lock().unwrap();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let Some(mut song) = Self::read_song(&tx, id)? else { return Ok(None) };
+    if (expected.is_some() || undoable_unlike) && is_trashed(&song) {
+        return Ok(None);
+    }
     let empty = Map::new();
     let stored = song.metadata.as_object().unwrap_or(&empty);
-    let mut metadata = stored.clone();
-    edit(&mut metadata);
-    let changed = &metadata != stored;
-    song.metadata = Value::Object(metadata);
-    if changed {
-        // The audio address uses updated_at, so a reaction must not change it.
-        tx.execute("UPDATE songs SET metadata_json=? WHERE id=?", params![song.metadata.to_string(), id])?;
+    let previous = SongReaction {
+        liked: stored.get("liked").and_then(Value::as_bool) == Some(true),
+        liked_at: stored.get("liked_at").and_then(Value::as_str).map(str::to_owned),
+        rating: stored.get("rating").and_then(Value::as_f64)
+            .filter(|level| level.fract() == 0.0 && (1.0..=5.0).contains(level))
+            .map(|level| level as u8),
+        revision: stored.get("reaction_revision").and_then(Value::as_str).map(str::to_owned),
+    };
+    if expected.is_some_and(|expected| expected != &previous) {
+        return Err(ReactionConflict(previous).into());
     }
+    let mut metadata = stored.clone();
+    edit(&mut metadata)?;
+    let changed = &metadata != stored;
+    if changed {
+        // A nonstandard timestamp can only be restored from the unlike that produced this revision.
+        metadata.remove(UNDO_LIKED_AT);
+        if undoable_unlike && previous.liked {
+            if let Some(stamp) = previous.liked_at.as_ref().filter(|stamp| !valid_restore_timestamp(stamp)) {
+                metadata.insert(UNDO_LIKED_AT.into(), Value::String(stamp.clone()));
+            }
+        }
+        metadata.insert("reaction_revision".into(), Value::String(uuid::Uuid::now_v7().to_string()));
+        // The audio address uses updated_at, so a reaction must not change it.
+        tx.execute("UPDATE songs SET metadata_json=? WHERE id=?", params![serde_json::to_string(&metadata)?, id])?;
+    }
+    song.metadata = Value::Object(metadata);
     tx.commit()?;
     drop(connection);
     if changed {
         crate::mcp::announce("library");
     }
-    Ok(Some(song))
+    Ok(Some((song, previous)))
  }
  /// The person's own note on a song, kept with it; an empty one is taken away.
  pub fn set_song_note(&self, id: &str, note: &str) -> Result<Option<Song>> {
@@ -877,12 +970,26 @@ fn mark_song_liked(metadata: &mut Map<String, Value>, liked_at: Option<&str>) {
     }
 }
 
+fn valid_restore_timestamp(stamp: &str) -> bool {
+    stamp.parse::<u64>().is_ok()
+        || chrono::DateTime::parse_from_rfc3339(stamp).is_ok()
+        || chrono::NaiveDate::parse_from_str(stamp, "%Y-%m-%d").is_ok()
+}
+
+fn write_song_rating(metadata: &mut Map<String, Value>, rating: Option<u8>) {
+    if let Some(level) = rating {
+        metadata.insert("rating".into(), Value::from(level));
+    } else {
+        metadata.remove("rating");
+    }
+}
+
 /// An edit's metadata over the stored one: what the studio keeps there itself
 /// (processed versions, the original audio, karaoke, the cover) is not the
 /// client's to drop by leaving it out, an edit with no metadata leaves it as it
 /// is, and fields with their own routes cannot be restored from a stale edit.
 fn merged_metadata(stored:&serde_json::Value,edit:serde_json::Value)->serde_json::Value{
- const OWN_ROUTE:[&str;4]=["liked","liked_at","rating","note"];
+ const OWN_ROUTE:[&str;6]=["liked","liked_at","rating","reaction_revision",UNDO_LIKED_AT,"note"];
  let mut edit=match edit{serde_json::Value::Object(edit)=>edit,_=>serde_json::Map::new()};
  let nothing=serde_json::Map::new();
  let stored=stored.as_object().unwrap_or(&nothing);
@@ -1411,7 +1518,10 @@ mod edit_tests {
         db.set_song_rating(id, Some(1)).unwrap();
         db.set_song_liked(id, false).unwrap();
         let unliked = db.get_song(id).unwrap().unwrap();
-        assert_eq!(unliked.metadata, song.metadata);
+        let mut metadata = unliked.metadata.clone();
+        let revision = metadata.as_object_mut().unwrap().remove("reaction_revision").unwrap();
+        assert!(revision.is_string());
+        assert_eq!(metadata, song.metadata);
         assert_eq!(unliked.updated_at, song.updated_at);
 
         for invalid in ["2026-12-01T00:00:00Z", "-1", "18446744073709551616"] {

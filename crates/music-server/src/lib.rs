@@ -140,7 +140,7 @@ use axum::{
     body::Body,
     http::{header, StatusCode},
     response::{
-        IntoResponse,
+        IntoResponse, Response,
         sse::{Event, KeepAlive, Sse},
     },
     routing::{get, post},
@@ -2421,6 +2421,11 @@ fn kept(value: &Option<Value>) -> bool {
 struct LikeInput {
     liked: bool,
     liked_at: Option<String>,
+    #[serde(default)]
+    include_previous: bool,
+    // Explicit null is an invalid precondition, not an opt-out.
+    #[serde(flatten)]
+    reaction_fields: serde_json::Map<String, Value>,
 }
 
 #[derive(Deserialize)]
@@ -2463,16 +2468,35 @@ fn store_song_lyrics(library: &library::Library, id: &str, lyrics: &str) -> Resu
 }
 
 /// The thumbs-up: set or take back, kept with the song.
-async fn set_library_song_liked(State(library): State<library::Library>, Path(id): Path<String>, Json(input): Json<LikeInput>) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
+async fn set_library_song_liked(
+    State(library): State<library::Library>,
+    Path(id): Path<String>,
+    Json(input): Json<LikeInput>,
+) -> Result<Response, Response> {
+    let not_found = || api_error(StatusCode::NOT_FOUND, "Song not found".into()).into_response();
     let liked_at = input.liked_at.as_deref();
-    if liked_at.is_some_and(|stamp| stamp.parse::<u64>().is_err()) {
-        return Err(typed_coded_error(StatusCode::BAD_REQUEST, "invalid_liked_at", "liked_at must be Unix epoch seconds"));
+    if let Some(expected) = expected_song_reaction(input.reaction_fields.get("expected_reaction"))? {
+        if !input.liked {
+            return Err(typed_coded_error(StatusCode::BAD_REQUEST, "invalid_reaction", "Only liked reactions can be restored").into_response());
+        }
+        let rating = match input.reaction_fields.get("rating") {
+            None | Some(Value::Null) => None,
+            Some(value) => Some(rating_level(value).ok_or_else(invalid_rating)?),
+        };
+        let song = library.restore_song_reaction(&id, &expected, input.liked_at, rating)
+            .map_err(reaction_edit_error)?.ok_or_else(not_found)?;
+        return Ok(Json(song).into_response());
     }
-    library
-        .set_song_liked_at(&id, input.liked, liked_at)
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
-        .map(Json)
-        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))
+    if liked_at.is_some_and(|stamp| stamp.parse::<u64>().is_err()) {
+        return Err(typed_coded_error(StatusCode::BAD_REQUEST, "invalid_liked_at", "liked_at must be Unix epoch seconds").into_response());
+    }
+    let undoable_unlike = !input.liked && input.include_previous;
+    let (song, previous_reaction) = library.set_song_liked_with_previous(&id, input.liked, liked_at, undoable_unlike)
+        .map_err(reaction_edit_error)?.ok_or_else(not_found)?;
+    if undoable_unlike {
+        return Ok(Json(serde_json::json!({ "song": song, "previous_reaction": previous_reaction })).into_response());
+    }
+    Ok(Json(song).into_response())
 }
 
 fn rating_level(value: &Value) -> Option<u8> {
@@ -2480,23 +2504,55 @@ fn rating_level(value: &Value) -> Option<u8> {
     (1..=5).contains(&level).then_some(level as u8)
 }
 
+fn invalid_rating() -> Response {
+    typed_coded_error(StatusCode::BAD_REQUEST, "invalid_rating", "rating must be an integer from 1 to 5 or null").into_response()
+}
+
+fn expected_song_reaction(value: Option<&Value>) -> Result<Option<library::SongReaction>, Response> {
+    let Some(value) = value else { return Ok(None) };
+    let invalid = || typed_coded_error(StatusCode::BAD_REQUEST, "invalid_reaction", "Invalid expected reaction").into_response();
+    let object = value.as_object().ok_or_else(invalid)?;
+    if !["liked_at", "rating", "revision"].iter().all(|key| object.contains_key(*key)) {
+        return Err(invalid());
+    }
+    let reaction = library::SongReaction::deserialize(value).map_err(|_| invalid())?;
+    if reaction.rating.is_some_and(|level| !(1..=5).contains(&level)) {
+        return Err(invalid());
+    }
+    Ok(Some(reaction))
+}
+
+fn reaction_edit_error(error: anyhow::Error) -> Response {
+    if error.is::<library::InvalidReactionTimestamp>() {
+        return typed_coded_error(StatusCode::BAD_REQUEST, "invalid_liked_at", error.to_string()).into_response();
+    }
+    if let Some(library::ReactionConflict(current_reaction)) = error.downcast_ref() {
+        return (StatusCode::CONFLICT, Json(serde_json::json!({
+            "error": error.to_string(),
+            "code": "reaction_conflict",
+            "current_reaction": current_reaction,
+        }))).into_response();
+    }
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()).into_response()
+}
+
 async fn set_library_song_rating(
     State(library): State<library::Library>,
     Path(id): Path<String>,
     input: Result<Json<Value>, axum::extract::rejection::JsonRejection>,
-) -> Result<Json<library::Song>, (StatusCode, Json<ApiError>)> {
-    let invalid_rating = || typed_coded_error(StatusCode::BAD_REQUEST, "invalid_rating", "rating must be an integer from 1 to 5 or null");
+) -> Result<Json<library::Song>, Response> {
     let Json(body) = input.map_err(|_| invalid_rating())?;
     let rating = match body.get("rating") {
         Some(Value::Null) => None,
         Some(value) => Some(rating_level(value).ok_or_else(invalid_rating)?),
         None => return Err(invalid_rating()),
     };
+    let expected = expected_song_reaction(body.get("expected_reaction"))?;
     library
-        .set_song_rating(&id, rating)
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .set_song_rating_if_current(&id, rating, expected.as_ref())
+        .map_err(reaction_edit_error)?
         .map(Json)
-        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found"))
+        .ok_or_else(|| typed_coded_error(StatusCode::NOT_FOUND, "song_not_found", "Song not found").into_response())
 }
 
 /// The liked songs, the latest like first.
@@ -16246,7 +16302,8 @@ mod tests {
         assert_eq!(cleared["metadata"]["liked"], true);
         assert_eq!(cleared["metadata"]["liked_at"], rated.metadata["liked_at"]);
         assert!(cleared["metadata"].get("rating").is_none());
-        assert_eq!(library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await.0, StatusCode::OK);
+        let (status, before_invalid) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await;
+        assert_eq!(status, StatusCode::OK);
 
         let other_liked = format!("/v1/library/songs/{}/liked", other.id);
         let (status, old_like) = library_json_request(&app, Method::PUT, &other_liked, r#"{"liked":true}"#).await;
@@ -16259,27 +16316,305 @@ mod tests {
             assert_eq!(status, StatusCode::BAD_REQUEST);
             assert_eq!(error["code"], "invalid_liked_at");
         }
-        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, song.metadata);
+        let still_unliked = library.get_song(&song.id).unwrap().unwrap();
+        assert_eq!(still_unliked.metadata, before_invalid["metadata"]);
 
         let (status, liked_earlier) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":true,"liked_at":"0"}"#).await;
         assert_eq!(status, StatusCode::OK);
         let stamp = &liked_earlier["metadata"]["liked_at"];
         assert_eq!(stamp, "0");
         assert_eq!(library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await.0, StatusCode::OK);
-        let (status, before) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
+        let (status, mut before) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
         assert_eq!(status, StatusCode::OK);
         assert_eq!(before[0]["id"], other.id);
         assert_eq!(before[1]["id"], song.id);
 
         let (status, unliked) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await;
         assert_eq!(status, StatusCode::OK);
-        assert_eq!(unliked["metadata"], song.metadata);
+        assert!(unliked["metadata"]["reaction_revision"].is_string());
+        assert_eq!(unliked["metadata"], json!({
+            "tags": song.metadata["tags"], "reaction_revision": unliked["metadata"]["reaction_revision"],
+        }));
         let input = json!({"liked":true, "liked_at":stamp}).to_string();
         assert_eq!(library_json_request(&app, Method::PUT, &liked, &input).await.0, StatusCode::OK);
         assert_eq!(library_json_request(&app, Method::PUT, &rating, r#"{"rating":4}"#).await.0, StatusCode::OK);
         let (status, after) = library_json_request(&app, Method::GET, "/v1/library/liked", "").await;
         assert_eq!(status, StatusCode::OK);
+        assert_ne!(before[1]["metadata"]["reaction_revision"], after[1]["metadata"]["reaction_revision"]);
+        before[1]["metadata"]["reaction_revision"] = after[1]["metadata"]["reaction_revision"].clone();
         assert_eq!(after, before);
+    }
+
+    #[tokio::test]
+    async fn library_liked_undo_and_rating_retry_compare_the_stored_reaction() {
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let db_path = directory.path().join("library.sqlite");
+        let media_path = directory.path().join("media");
+        let library = library::Library::open_at(db_path.clone(), media_path.clone()).unwrap();
+        let agent = library::Library::open_at(db_path, media_path).unwrap();
+        let song = library.create_song(serde_json::from_value(json!({
+            "title": "Track", "engine_id": "test", "metadata": { "note": "Keep this" },
+        })).unwrap()).unwrap();
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+            .with_state(library.clone());
+        let liked = format!("/v1/library/songs/{}/liked", song.id);
+        let rating = format!("/v1/library/songs/{}/rating", song.id);
+        let stamp = "8640000000001";
+        library.set_song_liked_at(&song.id, true, Some(stamp)).unwrap().unwrap();
+        let cached = library.set_song_rating(&song.id, Some(3)).unwrap().unwrap();
+        let from_agent = agent.set_song_rating(&song.id, Some(5)).unwrap().unwrap();
+        let remove = r#"{"liked":false,"include_previous":true}"#;
+        let (status, unlike) = library_json_request(&app, Method::PUT, &liked, remove).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(cached.metadata["rating"], 3);
+        assert_eq!(unlike["previous_reaction"], json!({
+            "liked":true, "liked_at":stamp, "rating":5, "revision":from_agent.metadata["reaction_revision"],
+        }));
+        assert_eq!(unlike["song"]["metadata"], json!({
+            "note": "Keep this", "reaction_revision": unlike["song"]["metadata"]["reaction_revision"],
+        }));
+
+        let undo = |unlike: &Value| json!({
+            "liked": true, "liked_at": unlike["previous_reaction"]["liked_at"], "rating": unlike["previous_reaction"]["rating"],
+            "expected_reaction": {
+                "liked": false, "liked_at": null, "rating": null,
+                "revision": unlike["song"]["metadata"]["reaction_revision"],
+            },
+        }).to_string();
+        let restore = undo(&unlike);
+        let mut invalid_target: Value = serde_json::from_str(&restore).unwrap();
+        invalid_target["liked"] = json!(false);
+        let (status, rejected) = library_json_request(&app, Method::PUT, &liked, &invalid_target.to_string()).await;
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(rejected["code"], "invalid_reaction");
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, unlike["song"]["metadata"]);
+
+        invalid_target["liked"] = json!(true);
+        for malformed in [
+            Value::Null,
+            json!(false),
+            json!({"liked":false}),
+            json!({"liked":false,"liked_at":null,"rating":"3","revision":null}),
+            json!({"liked":false,"liked_at":null,"rating":6,"revision":null}),
+            json!({"liked":false,"liked_at":null,"rating":null,"revision":42}),
+        ] {
+            invalid_target["expected_reaction"] = malformed.clone();
+            for (path, payload) in [
+                (&liked, invalid_target.to_string()),
+                (&rating, json!({"rating":2,"expected_reaction":malformed}).to_string()),
+            ] {
+                let (status, rejected) = library_json_request(&app, Method::PUT, path, &payload).await;
+                assert_eq!(status, StatusCode::BAD_REQUEST);
+                assert_eq!(rejected["code"], "invalid_reaction");
+                assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, unlike["song"]["metadata"]);
+            }
+        }
+
+        let mut invalid_stamp: Value = serde_json::from_str(&restore).unwrap();
+        for stamp in ["", "not a timestamp", "-1", "18446744073709551616", "2026-02-30T00:00:00Z", "2026-02-30"] {
+            invalid_stamp["liked_at"] = json!(stamp);
+            let (status, rejected) = library_json_request(&app, Method::PUT, &liked, &invalid_stamp.to_string()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(rejected["code"], "invalid_liked_at");
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, unlike["song"]["metadata"]);
+        }
+
+        let (status, restored) = library_json_request(&app, Method::PUT, &liked, &restore).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(restored["metadata"], json!({
+            "liked": true, "liked_at": stamp, "rating": 5, "note": "Keep this",
+            "reaction_revision": restored["metadata"]["reaction_revision"],
+        }));
+        assert_eq!(restored["updated_at"], song.updated_at);
+
+        library.set_song_rating(&song.id, Some(3)).unwrap().unwrap();
+        let (status, removed) = library_json_request(&app, Method::PUT, &liked, remove).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(removed["previous_reaction"]["rating"], 3);
+        agent.set_song_liked_at(&song.id, true, Some("25")).unwrap().unwrap();
+        let agent_song = agent.set_song_rating(&song.id, Some(5)).unwrap().unwrap();
+        let (status, rejected) = library_json_request(&app, Method::PUT, &liked, &undo(&removed)).await;
+        let agent_revision = &agent_song.metadata["reaction_revision"];
+        let agent_reaction = json!({"liked":true,"liked_at":"25","rating":5,"revision":agent_revision});
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(rejected["code"], "reaction_conflict");
+        assert_eq!(rejected["current_reaction"], agent_reaction);
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, agent_song.metadata);
+
+        let retry = |expected_reaction| json!({"rating": 2, "expected_reaction": expected_reaction}).to_string();
+        for stale in [
+            json!({"liked":true,"liked_at":"25","rating":3,"revision":agent_revision}),
+            json!({"liked":true,"liked_at":stamp,"rating":5,"revision":agent_revision}),
+        ] {
+            let (status, rejected) = library_json_request(&app, Method::PUT, &rating, &retry(stale)).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(rejected["current_reaction"], agent_reaction);
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, agent_song.metadata);
+        }
+        agent.set_song_rating(&song.id, Some(4)).unwrap().unwrap();
+        let cycled = agent.set_song_rating(&song.id, Some(5)).unwrap().unwrap();
+        let (status, rejected) = library_json_request(&app, Method::PUT, &rating, &retry(agent_reaction.clone())).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let new_revision = &cycled.metadata["reaction_revision"];
+        assert_ne!(agent_revision, new_revision);
+        assert_eq!(rejected["current_reaction"], json!({"liked":true,"liked_at":"25","rating":5,"revision":new_revision}));
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, cycled.metadata);
+
+        let (status, rated) = library_json_request(&app, Method::PUT, &rating, &retry(rejected["current_reaction"].clone())).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(rated["metadata"], json!({
+            "liked":true, "liked_at":"25", "rating":2, "note":"Keep this",
+            "reaction_revision": rated["metadata"]["reaction_revision"],
+        }));
+
+        let (status, desktop_unlike) = library_json_request(&app, Method::PUT, &liked, remove).await;
+        assert_eq!(status, StatusCode::OK);
+        agent.set_song_rating(&song.id, Some(5)).unwrap().unwrap();
+        let agent_unliked = agent.set_song_liked(&song.id, false).unwrap().unwrap();
+        let (status, rejected) = library_json_request(&app, Method::PUT, &liked, &undo(&desktop_unlike)).await;
+        assert_eq!(status, StatusCode::CONFLICT);
+        let new_revision = &agent_unliked.metadata["reaction_revision"];
+        assert_ne!(desktop_unlike["song"]["metadata"]["reaction_revision"], *new_revision);
+        assert_eq!(rejected["current_reaction"], json!({"liked":false,"liked_at":null,"rating":null,"revision":new_revision}));
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, agent_unliked.metadata);
+    }
+
+    #[tokio::test]
+    async fn library_liked_undo_and_rating_retry_reject_trashed_songs() {
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let song = library.create_song(serde_json::from_value(json!({
+            "title": "Track", "engine_id": "test",
+        })).unwrap()).unwrap();
+        library.set_song_rating(&song.id, Some(3)).unwrap().unwrap();
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+            .with_state(library.clone());
+        let liked = format!("/v1/library/songs/{}/liked", song.id);
+        let rating = format!("/v1/library/songs/{}/rating", song.id);
+        let (status, removed) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false,"include_previous":true}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        let trashed = library.set_song_trashed(&song.id, true, None).unwrap().unwrap();
+        let expected = json!({
+            "liked":false,"liked_at":null,"rating":null,"revision":removed["song"]["metadata"]["reaction_revision"],
+        });
+        let restore = json!({
+            "liked":true,"liked_at":removed["previous_reaction"]["liked_at"],"rating":3,"expected_reaction":expected,
+        }).to_string();
+        let retry = json!({"rating":5,"expected_reaction":expected}).to_string();
+        for (path, payload) in [(&liked, restore), (&rating, retry)] {
+            let (status, rejected) = library_json_request(&app, Method::PUT, path, &payload).await;
+            assert_eq!(status, StatusCode::NOT_FOUND);
+            assert_eq!(rejected["error"], "Song not found");
+            assert_eq!(rejected["code"], if path == &rating { json!("song_not_found") } else { Value::Null });
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, trashed.metadata);
+        }
+
+        let (status, rated) = library_json_request(&app, Method::PUT, &rating, r#"{"rating":5}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(rated["metadata"]["rating"], 5);
+        assert!(rated["metadata"]["liked_at"].is_string());
+        let (status, rejected) = library_json_request(
+            &app, Method::PUT, &liked, r#"{"liked":false,"include_previous":true}"#,
+        ).await;
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(rejected["error"], "Song not found");
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, rated["metadata"]);
+
+        let (status, unliked) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert!(unliked["metadata"].get("liked").is_none());
+        assert_eq!(unliked["metadata"]["deleted_at"], trashed.metadata["deleted_at"]);
+    }
+
+    #[tokio::test]
+    async fn library_liked_undo_and_rating_retry_support_legacy_metadata() {
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(directory.path().join("library.sqlite"), directory.path().join("media")).unwrap();
+        let create_song = |stamp: &str| library.create_song(serde_json::from_value(json!({
+            "title": "Legacy", "engine_id": "test", "metadata": { "liked": true, "liked_at": stamp, "rating": 3.0 },
+        })).unwrap()).unwrap();
+        let app = Router::new()
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(set_library_song_liked))
+            .with_state(library.clone());
+
+        for stamp in [
+            "2026-12-01T00:00:00.125Z",
+            "2026-12-01",
+            "2026-12-01T12:00:00",
+            "Tue, 01 Dec 2026 12:00:00 GMT",
+        ] {
+            let song = create_song(stamp);
+            let liked = format!("/v1/library/songs/{}/liked", song.id);
+            let (status, removed) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false,"include_previous":true}"#).await;
+            assert_eq!(status, StatusCode::OK);
+            let original = &removed["previous_reaction"];
+            assert_eq!(*original, json!({"liked":true,"liked_at":stamp,"rating":3,"revision":null}));
+
+            let (status, rejected) = library_json_request(
+                &app, Method::PUT, &liked, &json!({"liked":true,"liked_at":stamp}).to_string(),
+            ).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(rejected["code"], "invalid_liked_at");
+
+            let undo = json!({
+                "liked": original["liked"], "liked_at": original["liked_at"], "rating": original["rating"],
+                "expected_reaction": {"liked":false,"liked_at":null,"rating":null,"revision":removed["song"]["metadata"]["reaction_revision"]},
+            });
+            let mut edited_undo = undo.clone();
+            edited_undo["liked_at"] = json!("unknown timestamp");
+            let (status, rejected) = library_json_request(&app, Method::PUT, &liked, &edited_undo.to_string()).await;
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(rejected["code"], "invalid_liked_at");
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, removed["song"]["metadata"]);
+
+            let undo = undo.to_string();
+            let (status, restored) = library_json_request(&app, Method::PUT, &liked, &undo).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(restored["metadata"]["liked_at"], stamp);
+            assert_eq!(restored["metadata"]["rating"], 3);
+            assert!(restored["metadata"].get("reaction_undo_liked_at").is_none());
+
+            let (status, replay) = library_json_request(&app, Method::PUT, &liked, &undo).await;
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(replay["current_reaction"]["liked_at"], stamp);
+            assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, restored["metadata"]);
+
+            let for_rating = create_song(stamp);
+            let rating = format!("/v1/library/songs/{}/rating", for_rating.id);
+            let retry = json!({"rating":4,"expected_reaction":original}).to_string();
+            let (status, rated) = library_json_request(&app, Method::PUT, &rating, &retry).await;
+            assert_eq!(status, StatusCode::OK);
+            assert_eq!(rated["metadata"]["liked_at"], stamp);
+            assert_eq!(rated["metadata"]["rating"], 4);
+        }
+
+        let without_stamp = library.create_song(serde_json::from_value(json!({
+            "title": "Legacy without timestamp", "engine_id": "test", "metadata": { "liked": true },
+        })).unwrap()).unwrap();
+        let liked = format!("/v1/library/songs/{}/liked", without_stamp.id);
+        let (status, removed) = library_json_request(&app, Method::PUT, &liked, r#"{"liked":false,"include_previous":true}"#).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(removed["previous_reaction"], json!({"liked":true,"liked_at":null,"rating":null,"revision":null}));
+        let restore = json!({
+            "liked": true,
+            "expected_reaction": {"liked":false,"liked_at":null,"rating":null,"revision":removed["song"]["metadata"]["reaction_revision"]},
+        }).to_string();
+        let (status, restored) = library_json_request(&app, Method::PUT, &liked, &restore).await;
+        assert_eq!(status, StatusCode::OK);
+        assert_eq!(restored["metadata"]["liked"], true);
+        assert!(restored["metadata"].get("liked_at").is_none());
+        assert!(restored["metadata"].get("rating").is_none());
     }
 
     #[tokio::test]

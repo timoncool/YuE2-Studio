@@ -47,6 +47,8 @@ export interface Song {
   note?: string;
   /** When it was liked: the liked list is read from the latest. */
   likedAt?: Date;
+  likedAtRaw?: string;
+  reactionRevision?: string;
   isPublic?: boolean;
   likeCount?: number;
   viewCount?: number;
