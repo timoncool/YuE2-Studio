@@ -1,0 +1,610 @@
+<!doctype html>
+<html lang="hu">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>YuE2 Studio — zenekészítés YuE2, ACE-Step és MiniMax modellekkel</title>
+<meta name="description" content="Készíts dalokat YuE2, ACE-Step és MiniMax modellekkel egy stúdióban. Hozd egy könyvtárba a sávokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj másik hangot az RVC-vel." />
+<link rel="canonical" href="https://timoncool.github.io/YuE2-Studio/hu.html" />
+<link rel="alternate" hreflang="en" href="https://timoncool.github.io/YuE2-Studio/" />
+<link rel="alternate" hreflang="ru" href="https://timoncool.github.io/YuE2-Studio/ru.html" />
+<link rel="alternate" hreflang="zh" href="https://timoncool.github.io/YuE2-Studio/zh.html" />
+<link rel="alternate" hreflang="ja" href="https://timoncool.github.io/YuE2-Studio/ja.html" />
+<link rel="alternate" hreflang="ko" href="https://timoncool.github.io/YuE2-Studio/ko.html" />
+<link rel="alternate" hreflang="pt" href="https://timoncool.github.io/YuE2-Studio/pt.html" />
+<link rel="alternate" hreflang="hu" href="https://timoncool.github.io/YuE2-Studio/hu.html" />
+<link rel="alternate" hreflang="x-default" href="https://timoncool.github.io/YuE2-Studio/" />
+<link rel="icon" type="image/png" href="logo.png" />
+<meta property="og:type" content="website" />
+<meta property="og:site_name" content="YuE2 Studio" />
+<meta property="og:title" content="YuE2 Studio — zenekészítés YuE2, ACE-Step és MiniMax modellekkel" />
+<meta property="og:description" content="Készíts dalokat YuE2, ACE-Step és MiniMax modellekkel egy stúdióban. Hozd egy könyvtárba a sávokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj másik hangot az RVC-vel." />
+<meta property="og:url" content="https://timoncool.github.io/YuE2-Studio/hu.html" />
+<meta property="og:locale" content="hu" />
+<meta property="og:image" content="https://timoncool.github.io/YuE2-Studio/og-en.jpg" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta property="og:image:alt" content="YuE2, ACE-Step és MiniMax egyetlen zenei stúdióban" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:image" content="https://timoncool.github.io/YuE2-Studio/og-en.jpg" />
+<link rel="preload" as="image" href="screenshots/en-01-create.webp" fetchpriority="high" />
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://timoncool.github.io/YuE2-Studio/#app","name":"YuE2 Studio","url":"https://timoncool.github.io/YuE2-Studio/hu.html","inLanguage":"hu","description":"Készíts dalokat YuE2, ACE-Step és MiniMax modellekkel egy stúdióban. Hozd egy könyvtárba a sávokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj másik hangot az RVC-vel.","applicationCategory":"MultimediaApplication","applicationSubCategory":"AI music generation","operatingSystem":["Windows 10","Windows 11","Linux","macOS"],"softwareVersion":"5.5.0","downloadUrl":"https://github.com/timoncool/YuE2-Studio/releases/latest","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://timoncool.github.io/YuE2-Studio/og-en.jpg","screenshot":"https://timoncool.github.io/YuE2-Studio/screenshots/en-01-create.webp","codeRepository":"https://github.com/timoncool/YuE2-Studio","sameAs":["https://github.com/timoncool/YuE2-Studio"],"author":{"@id":"https://github.com/timoncool#person"},"dateModified":"2026-11-21"},{"@type":"Person","@id":"https://github.com/timoncool#person","name":"Nerual Dreming","url":"https://github.com/timoncool","sameAs":["https://github.com/timoncool","https://t.me/nerual_dreming","https://x.com/nerualdreming","https://artgeneration.me"]},{"@type":"FAQPage","inLanguage":"hu","mainEntity":[{"@type":"Question","name":"Milyen videokártyára van szükségem?","acceptedAnswer":{"@type":"Answer","text":"Windows 10/11 x64. A helyi modellek a stúdióból tölthetők le. A GPU-támogatás és a memóriaigény a modelltől és a motortól függ; lásd az alábbi méréseket. Az alapcsomaghoz a YuE2-3B alapmodell és a VAE kell. A SheetSage2 választható, csak feldolgozáshoz szükséges. A méretek a SheetSage2-t is tartalmazzák. A stúdió a futtatható csomagot jelöli ki, de a letöltésről te döntesz. Minden fájlt SHA-256-tal ellenőriz a Hugging Face rögzített verziója alapján. A megszakadt letöltés folytatható."}},{"@type":"Question","name":"Ingyenes?","acceptedAnswer":{"@type":"Answer","text":"Igen. A stúdió ingyenes és nyílt forráskódú, a modellek ingyen letölthetők a stúdióból."}},{"@type":"Question","name":"Működik internet nélkül? Elküldi valahová a zenémet?","acceptedAnswer":{"@type":"Answer","text":"A zenéd a tiéd, és a saját lemezeden marad. Nincs fiók: Nem kell regisztrálni. A zenéd nem kerül jelentésbe: A stúdió nem küldi el, mit készítesz. Felhő csak saját döntésre: A felhős funkció csak akkor küld adatot, ha kulcsot adsz hozzá, és csak az adott művelethez."}},{"@type":"Question","name":"Felhasználhatom az elkészült dalokat?","acceptedAnswer":{"@type":"Answer","text":"A stúdió és a yue2.cpp MIT-licencű. A YuE2-3B és a YuE2 VAE súlyai CC BY-NC 4.0 licencűek, egyéni alkotói engedéllyel. Az önálló alkotók és zenészek eladhatják és pénzzé tehetik dalaikat; vállalatoknak a szerző engedélye szükséges. A feldolgozásokhoz használt SheetSage2 CC BY-NC 4.0 licencű."}},{"@type":"Question","name":"Betaníthatom a saját stílusomra?","acceptedAnswer":{"@type":"Answer","text":"Egy előadó vagy stílus dalaiból LoRA készül a kártyádon, a HOT-Step tanítómoduljával és receptjével. Minden beállítás módosítható. Az adathalmaz átvihető a MiniMax Music3 Studióba és vissza."}},{"@type":"Question","name":"Használhatja MI-ügynök?","acceptedAnswer":{"@type":"Answer","text":"Csatlakoztasd a Claude Code, Claude Desktop vagy Cursor alkalmazást. Az ügynök megírja és elkészíti a dalokat, előkészít és tanít, borítót rajzol, klipeket vág, lejátszik, és az ablakot is látja és kezeli. Ismeri a modell írási szabályait, így írósegédként a helyi modell helyett is használható."}},{"@type":"Question","name":"Mit tartalmaz a letöltés?","acceptedAnswer":{"@type":"Answer","text":"Alapértelmezetten helyben. Felhőkulcsot te adhatsz meg, a választott funkcióhoz."}},{"@type":"Question","name":"Hogyan épül fel a stúdió?","acceptedAnswer":{"@type":"Answer","text":"A szolgáltatás az asztali futtatható fájlba épül, és a C++ motort felügyeli. A kész dalokat maga importálja, így az eredmény megmarad az ablak újratöltése vagy bezárása után is."}}]}]}</script>
+<style>
+:root {
+  --bg: #0b0b0e;
+  --panel: #141419;
+  --panel-2: #1b1b22;
+  --line: rgba(255,255,255,.08);
+  --text: #ececef;
+  --muted: #a3a3ad;
+  --pink: #ec4899;
+  --orange: #f97316;
+}
+* { box-sizing: border-box; }
+html { scroll-behavior: smooth; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font: 16px/1.65 -apple-system, "Segoe UI", Roboto, "Helvetica Neue", Arial, "Noto Sans", sans-serif;
+  -webkit-font-smoothing: antialiased;
+}
+a { color: inherit; }
+img { max-width: 100%; }
+.wrap { max-width: 1120px; margin: 0 auto; padding: 0 20px; }
+
+header {
+  position: sticky; top: 0; z-index: 10;
+  background: rgba(11,11,14,.85); backdrop-filter: blur(10px);
+  border-bottom: 1px solid var(--line);
+}
+.utility { border-bottom: 1px solid var(--line); }
+.utility-bar { display: flex; align-items: flex-end; justify-content: space-between; gap: 16px; }
+.family { display: flex; gap: 4px; padding-top: 8px; overflow-x: auto; }
+.family a {
+  padding: 6px 14px; border: 1px solid transparent; border-bottom: none; border-radius: 9px 9px 0 0;
+  color: var(--muted); font-size: 13px; font-weight: 600; text-decoration: none; white-space: nowrap;
+}
+.family a:hover { color: var(--text); background: rgba(255,255,255,.04); }
+.family a[aria-current="page"] { color: var(--text); border-color: var(--line); background: rgba(236,72,153,.14); box-shadow: inset 0 2px 0 var(--pink); }
+.langs { display: flex; gap: 14px; padding: 0 0 8px; white-space: nowrap; }
+.langs a { font-size: 12px; color: var(--muted); text-decoration: none; }
+.langs a:hover { color: var(--text); }
+.langs a[aria-current="page"] { color: var(--text); font-weight: 700; }
+.bar { display: flex; align-items: center; gap: 12px; padding-block: 10px; }
+.mark { width: 30px; height: 30px; border-radius: 9px; flex: none; }
+.name { font-weight: 800; letter-spacing: -.01em; white-space: nowrap; }
+.head-github, .head-download {
+  box-sizing: border-box; height: 40px; display: inline-flex; align-items: center; gap: 8px;
+  padding: 0 16px; border-radius: 10px; border: 1px solid transparent;
+  font-size: 14px; font-weight: 700; line-height: 1; white-space: nowrap; text-decoration: none;
+  transition: border-color .15s, background .15s, filter .15s;
+}
+.head-github { margin-left: auto; padding-right: 10px; color: var(--text); background: #2a2a34; }
+.head-github:hover { background: #34343f; }
+/* its word is mostly lowercase without ascenders: lifted 2px so the letters, not the line box, sit in the middle */
+.head-download { margin-left: 10px; padding-bottom: 4px; color: #fff; background: linear-gradient(90deg, var(--orange), var(--pink)); }
+.head-download:hover { filter: brightness(1.08); }
+
+.hero { padding-top: 56px; text-align: center; }
+h1 { font-size: clamp(34px, 6.4vw, 64px); line-height: 1.05; letter-spacing: -.025em; margin: 0 auto; max-width: 15em; }
+.lead { color: var(--muted); font-size: clamp(17px, 2.2vw, 20px); margin: 18px auto 0; max-width: 38em; }
+.cta { display: flex; flex-wrap: wrap; justify-content: center; gap: 10px; margin: 30px 0 10px; }
+.btn {
+  display: inline-flex; align-items: center; gap: 10px; text-decoration: none;
+  border-radius: 12px; padding: 13px 20px; font-weight: 700; font-size: 16px;
+  border: 1px solid var(--line); color: var(--text); background: var(--panel);
+}
+.btn:hover { border-color: rgba(255,255,255,.2); }
+.btn small { font-weight: 600; font-size: 12px; opacity: .8; }
+.btn img { display: block; }
+.btn.primary { background: linear-gradient(90deg, var(--orange), var(--pink)); border-color: transparent; color: #fff; }
+.note { color: var(--muted); font-size: 13px; margin: 6px auto 0; max-width: 60em; }
+.hero-shot { margin: 36px 0 0; }
+.hero-shot img {
+  width: 100%; height: auto; display: block; border-radius: 16px; border: 1px solid var(--line); cursor: zoom-in;
+  box-shadow: 0 30px 80px rgba(236,72,153,.12), 0 10px 40px rgba(0,0,0,.5);
+}
+
+section { padding: 72px 0 0; }
+h2 { font-size: clamp(26px, 3.6vw, 36px); letter-spacing: -.02em; margin: 0 0 8px; }
+.sub { color: var(--muted); margin: 0 0 24px; max-width: 46em; }
+
+.samples { display: grid; grid-template-columns: repeat(auto-fill, minmax(320px, 1fr)); gap: 12px; }
+.sample { margin: 0; padding: 14px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); }
+.sample figcaption { display: grid; gap: 2px; margin-bottom: 10px; }
+.sample b { font-size: 15px; }
+.sample span { color: var(--muted); font-size: 13px; }
+.sample audio { width: 100%; height: 36px; }
+details.more summary { cursor: pointer; color: var(--muted); font-weight: 600; margin: 16px 0 12px; }
+
+/* each tile is title, picture, text; the three rows line up across tiles side by side */
+.bento { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 14px; row-gap: 0; margin-top: 24px; }
+.tile {
+  display: grid; grid-row: span 3; grid-template-rows: subgrid; row-gap: 14px; margin-bottom: 14px; padding: 22px;
+  border: 1px solid var(--line); border-radius: 20px; background: linear-gradient(180deg, var(--panel-2), var(--panel));
+}
+.tile h3 { margin: 0; font-size: 19px; letter-spacing: -.01em; align-self: start; }
+.tile p { margin: 0; color: var(--muted); font-size: 14.5px; line-height: 1.5; }
+.shot { margin: 0; align-self: start; }
+.shot img {
+  display: block; width: 100%; height: auto;
+  border-radius: 10px; border: 1px solid rgba(255,255,255,.1); cursor: zoom-in;
+  box-shadow: 0 12px 30px rgba(0,0,0,.45);
+}
+
+.gallery-group + .gallery-group { margin-top: 28px; }
+.gallery-group > h3 { margin: 0 0 12px; }
+.gallery { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 14px; }
+.gallery figure { margin: 0; }
+.gallery img {
+  display: block; width: 100%; height: auto; aspect-ratio: 16 / 10; object-fit: cover; object-position: top left;
+  border-radius: 10px; border: 1px solid var(--line); cursor: zoom-in;
+}
+.gallery figcaption {
+  margin-top: 8px; color: var(--muted); font-size: 13px; line-height: 1.45;
+}
+.gallery-language { display: block; font-size: 12px; }
+.stars { display: block; }
+
+.steps { list-style: none; margin: 20px 0 0; padding: 0; display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 12px; }
+.steps li { padding: 18px; border: 1px solid var(--line); border-radius: 14px; background: var(--panel); display: grid; gap: 6px; align-content: start; }
+.steps b { font-size: 16px; display: flex; align-items: baseline; gap: 10px; }
+.steps .num { color: var(--pink); font-weight: 800; }
+.steps span { color: var(--muted); font-size: 14px; line-height: 1.5; }
+#start .cta { justify-content: flex-start; margin-top: 24px; }
+
+#faq details { border-bottom: 1px solid var(--line); }
+#faq details:first-of-type { border-top: 1px solid var(--line); }
+#faq summary {
+  list-style: none; cursor: pointer; padding: 18px 36px 18px 0; font-weight: 700; font-size: 17px; position: relative;
+}
+#faq summary::-webkit-details-marker { display: none; }
+#faq summary::after { content: '+'; position: absolute; right: 4px; top: 14px; font-size: 24px; color: var(--muted); font-weight: 400; }
+#faq details[open] summary::after { content: '−'; }
+.answer { padding: 0 0 20px; color: var(--muted); max-width: 48em; }
+.answer p { margin: 0 0 10px; }
+.answer b { color: var(--text); }
+.answer ul { margin: 0; padding-left: 18px; display: grid; gap: 6px; }
+
+.scroll { overflow-x: auto; margin: 10px 0; }
+.benchmark-scroll:focus-visible { outline: 2px solid var(--pink); outline-offset: 3px; }
+table { border-collapse: collapse; width: 100%; font-size: 14px; }
+th, td { text-align: left; padding: 10px 12px; border-bottom: 1px solid var(--line); }
+th { color: var(--muted); font-weight: 600; font-size: 12px; text-transform: uppercase; letter-spacing: .04em; }
+td { color: var(--text); }
+pre { background: var(--panel); border: 1px solid var(--line); border-radius: 12px; padding: 14px; overflow-x: auto; font-size: 13px; color: var(--text); }
+
+.pills { display: flex; flex-wrap: wrap; gap: 8px; }
+.pill { text-decoration: none; padding: 8px 14px; border-radius: 999px; border: 1px solid var(--line); background: var(--panel); font-size: 14px; }
+.pill:hover { border-color: var(--pink); }
+footer { margin: 72px 0 40px; padding-top: 24px; border-top: 1px solid var(--line); color: var(--muted); font-size: 13px; }
+footer p { margin: 0 0 8px; }
+
+.players { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 20px; }
+.player { margin: 0; }
+.player .lite, .player .frame { position: relative; display: block; width: 100%; aspect-ratio: 16 / 9; padding: 0; border: 1px solid var(--line); border-radius: 14px; overflow: hidden; background: #000; }
+.player .lite { cursor: pointer; }
+.player .lite img { width: 100%; height: 100%; object-fit: cover; display: block; transition: transform .45s cubic-bezier(.33,1,.68,1), filter .45s; }
+.player .lite:hover img, .player .lite:focus-visible img { transform: scale(1.05); filter: brightness(1.07); }
+.player .lite .tag { position: absolute; bottom: 8px; right: 8px; font-size: 11px; font-weight: 700; letter-spacing: .06em; color: #fff; background: rgba(0,0,0,.6); border-radius: 6px; padding: 2px 7px; }
+.player .lite .play { position: absolute; left: 50%; top: 50%; transform: translate(-50%, -50%); width: 58px; height: 40px; border-radius: 11px; background: rgba(15,15,20,.6); display: grid; place-items: center; transition: background .22s ease, transform .22s ease; }
+.player .lite .play::after { content: ''; border-style: solid; border-width: 8px 0 8px 13px; border-color: transparent transparent transparent #fff; margin-left: 3px; }
+.player .lite:hover .play, .player .lite:focus-visible .play { background: var(--pink); transform: translate(-50%, -50%) scale(1.08); }
+.player iframe { position: absolute; inset: 0; width: 100%; height: 100%; border: 0; }
+.player figcaption { margin-top: 11px; font-size: 15px; font-weight: 650; letter-spacing: -.01em; }
+.reviews-more { margin-top: 24px; text-align: center; }
+.reviews-more > summary { list-style: none; display: inline-flex; align-items: center; gap: 8px; cursor: pointer; padding: 10px 22px; border: 1px solid var(--line); border-radius: 999px; background: var(--panel); color: var(--text); font-size: 14px; font-weight: 600; transition: border-color .2s, background .2s; }
+.reviews-more > summary::-webkit-details-marker { display: none; }
+.reviews-more > summary::after { content: '↓'; color: var(--muted); font-weight: 700; }
+.reviews-more[open] > summary::after { content: '↑'; }
+.reviews-more > summary:hover { border-color: var(--pink); background: var(--panel-2); }
+.reviews-more > .players { margin-top: 22px; text-align: left; }
+.reviews-cta { margin: 28px 0 0; display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 12px 20px; padding: 18px 22px; border: 1px solid rgba(236,72,153,.3); border-radius: 16px; background: rgba(236,72,153,.07); color: var(--text); font-size: 15px; line-height: 1.55; }
+.reviews-cta span { flex: 1 1 340px; }
+.reviews-cta a { flex: none; color: #fff; background: linear-gradient(90deg, var(--orange), var(--pink)); text-decoration: none; padding: 10px 20px; border-radius: 999px; font-weight: 600; white-space: nowrap; transition: transform .2s ease, filter .2s ease; }
+.reviews-cta a:hover { transform: translateY(-1px); filter: brightness(1.05); }
+
+.viewer { position: fixed; inset: 0; background: rgba(0,0,0,.9); display: none; align-items: center; justify-content: center; z-index: 50; padding: 24px; }
+.viewer.open { display: flex; }
+.viewer img { max-width: 100%; max-height: 100%; border-radius: 10px; }
+.viewer button { position: absolute; top: 14px; right: 18px; background: none; border: 0; color: #fff; font-size: 34px; cursor: pointer; }
+
+@media (max-width: 860px) {
+  .bento { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .gallery { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .players { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 560px) {
+  .hero { padding-top: 36px; }
+  .players { grid-template-columns: 1fr; }
+  .name { display: none; }
+  .utility-bar { flex-direction: column; align-items: stretch; gap: 0; }
+  .langs { order: -1; justify-content: flex-end; padding: 8px 0 0; }
+  .btn { width: 100%; justify-content: center; }
+}
+</style>
+</head>
+<body>
+<header>
+  <div class="utility"><div class="wrap utility-bar">
+    <nav class="family" aria-label="Studios">
+    <a href="https://timoncool.github.io/YuE2-Studio/hu.html" aria-current="page">YuE2 Studio</a>
+    <a href="https://timoncool.github.io/MiniMax-Music3-Studio/">MiniMax Music3 Studio</a>
+    <a href="https://timoncool.github.io/ACE-Step-Studio/">ACE-Step Studio</a>
+    </nav>
+    <nav class="langs" aria-label="Language">
+      <a href="index.html" hreflang="en">English</a>
+      <a href="ru.html" hreflang="ru">Русский</a>
+      <a href="zh.html" hreflang="zh">中文</a>
+      <a href="ja.html" hreflang="ja">日本語</a>
+      <a href="ko.html" hreflang="ko">한국어</a>
+      <a href="pt.html" hreflang="pt">Português</a>
+      <a href="hu.html" hreflang="hu" aria-current="page">Magyar</a>
+    </nav>
+  </div></div>
+  <div class="wrap bar">
+    <img class="mark" src="logo.png" alt="" width="30" height="30" />
+    <div class="name">YuE2 Studio</div>
+    <a class="head-github" href="https://github.com/timoncool/YuE2-Studio">GitHub<img class="stars" src="https://img.shields.io/github/stars/timoncool/YuE2-Studio?style=flat&amp;label=%E2%98%85&amp;color=3f3f46" alt="GitHub-csillagok" height="20" /></a>
+    <a class="head-download" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Letöltés</a>
+  </div>
+</header>
+
+<main class="wrap">
+  <section class="hero">
+    <h1>YuE2, ACE-Step és MiniMax egyetlen zenei stúdióban</h1>
+    <p class="lead">Dalkészítéskor válassz modellt és motort.</p>
+    <div class="cta">
+      <a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Letöltés Windowsra<small data-release>v5.5.0</small></a>
+      <a class="btn" href="https://github.com/timoncool/YuE2-Studio">Csillag adása a GitHubon<img class="stars" src="https://img.shields.io/github/stars/timoncool/YuE2-Studio?style=flat&amp;label=%E2%98%85&amp;color=3f3f46" alt="GitHub-csillagok" height="20" /></a>
+    </div>
+    <p class="note">Windows 10/11 x64. A helyi modellek a stúdióból tölthetők le. A GPU-támogatás és a memóriaigény a modelltől és a motortól függ; lásd az alábbi méréseket.</p>
+    <figure class="hero-shot"><img src="screenshots/en-01-create.webp" alt="Dalírás: stílus, dalszöveg és a 110 példa egyike. (Angol nyelvű felület)" width="1440" height="960" fetchpriority="high" /></figure>
+  </section>
+
+  <section id="listen">
+    <h2>A stúdióval készült dalok</h2>
+    <p class="sub">Tiszta telepítésben, az ajánlott csomaggal, a stúdió által mentett formában. Angol, spanyol, mandarin, japán és orosz nyelven.</p>
+    <div class="samples">
+      <figure class="sample"><figcaption><b>Houseplant Party</b><span>Angol nyelvű funkdiszkó.</span></figcaption><audio controls preload="none" src="samples/houseplant-party.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>My Truck Talks Back</b><span>Country pedálos steel gitárral és hegedűvel.</span></figcaption><audio controls preload="none" src="samples/my-truck-talks-back.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>La Siesta</b><span>Spanyol nyelvű latin pop.</span></figcaption><audio controls preload="none" src="samples/la-siesta.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>外卖小哥</b><span>Mandarin nyelvű city pop.</span></figcaption><audio controls preload="none" src="samples/delivery-rider.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>月曜日のサムライ</b><span>Japán rock anime-főcím stílusában.</span></figcaption><audio controls preload="none" src="samples/monday-samurai.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Дача, лето, комары</b><span>Teljes dal stílusból és dalszövegből.</span></figcaption><audio controls preload="none" src="samples/dacha-leto-komary.mp3"></audio></figure>
+    </div>
+    <details class="more"><summary>További példák (6)</summary><div class="samples">
+      <figure class="sample"><figcaption><b>Дача, лето, комары — джаз</b><span>Feldolgozás: a SheetSage2 lejegyezte az előző dal dallamát, a YuE2 dzsesszben énekelte el.</span></figcaption><audio controls preload="none" src="samples/dacha-jazz-cover.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Понедельник</b><span>Bluesrock, rekedtes ének.</span></figcaption><audio controls preload="none" src="samples/ponedelnik.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Бабушка на дискотеке</b><span>Mentett hangkódokból újra előállítva, 64 megoldási lépéssel.</span></figcaption><audio controls preload="none" src="samples/babushka-na-diskoteke.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Борщ на орбите</b><span>Ska punk 150 BPM-mel.</span></figcaption><audio controls preload="none" src="samples/borshch-na-orbite.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Кот-программист</b><span>Synthwave pop, második felvétel.</span></figcaption><audio controls preload="none" src="samples/kot-programmist.mp3"></audio></figure>
+      <figure class="sample"><figcaption><b>Ночной вор Барсик</b><span>A stílust és a szöveget a beépített segéd írta egy egysoros ötletből.</span></figcaption><audio controls preload="none" src="samples/barsik.mp3"></audio></figure>
+    </div></details>
+  </section>
+  <section id="features">
+    <h2>Mit tud a stúdió?</h2>
+    <div class="bento">
+      <article class="tile">
+        <h3>Szerkeszthető kotta</h3>
+        <figure class="shot"><img src="screenshots/en-02-score.webp" alt="A kotta hangjegyekkel és ABC szöveggel: dallam és akkordok, csak dallam vagy kotta nélkül. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /></figure>
+        <p>A kompozíció ABC-kódként és olvasható kottaként is megjelenik.</p>
+      </article>
+      <article class="tile">
+        <h3>Feldolgozások</h3>
+        <figure class="shot"><img src="screenshots/en-04-cover.webp" alt="Feldolgozás: válassz felvételt, a SheetSage2 lejegyzi a dallamát. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /></figure>
+        <p>A SheetSage2 lejegyzi a felvétel dallamát, a YuE2 pedig a te stílusodban énekli.</p>
+      </article>
+      <article class="tile">
+        <h3>Bármely sávból MIDI</h3>
+        <figure class="shot"><img src="screenshots/en-09-midi.webp" alt="Bármely sávból MIDI: minden hangszer a zongoratekercsen, az eredetivel együtt lejátszva, némítással és szólóval. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /></figure>
+        <p>A MuScriptor a GPU-n egy dalból, külön sávból vagy feldolgozott felvételből többhangszeres MIDI-t készít: 34 hangszercsoport és dob.</p>
+      </article>
+      <article class="tile">
+        <h3>Saját LoRA</h3>
+        <figure class="shot"><img src="screenshots/en-08-training.webp" alt="LoRA-alapmodell, adathalmaz, hívószó és tanítási recept áttekintése. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /></figure>
+        <p>Egy előadó vagy stílus dalaiból LoRA készül a kártyádon, a HOT-Step tanítómoduljával és receptjével.</p>
+      </article>
+      <article class="tile">
+        <h3>Minden sávhoz borító</h3>
+        <figure class="shot"><img src="screenshots/en-15-covers.webp" alt="Minden sávhoz borító: stílushoz illő Commons-fotó, minta, generált kép vagy saját fájl. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /></figure>
+        <p>Saját borító nélkül ingyenes, a stílushoz illő CC0-fotó a Wikimedia Commonsból, minta 21 stílusban vagy OpenRouterrel készült kép.</p>
+      </article>
+      <article class="tile">
+        <h3>Ügynökvezérlés (MCP)</h3>
+        <figure class="shot"><img src="screenshots/en-11-agent.webp" alt="Ügynök csatlakoztatása MCP-n át: cím és a Claude Code-ba vagy más kliensbe másolható beállítások. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /></figure>
+        <p>Csatlakoztasd a Claude Code, Claude Desktop vagy Cursor alkalmazást.</p>
+      </article>
+    </div>
+  </section>
+
+  <section id="reviews">
+    <h2>Közösségi bemutatók</h2>
+    <p class="sub">A közösség videós ismertetői és útmutatói.</p>
+    <div class="players">
+      <figure class="player">
+        <button type="button" class="lite" data-id="6OnV_80f6ko" aria-label="AI Controversy">
+          <img src="https://i.ytimg.com/vi/6OnV_80f6ko/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">EN</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>AI Controversy</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="JrNTvpoh318" aria-label="ArtSonica">
+          <img src="https://i.ytimg.com/vi/JrNTvpoh318/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">ID</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>ArtSonica</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="XxkGZU89FII" aria-label="AI VINCI">
+          <img src="https://i.ytimg.com/vi/XxkGZU89FII/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">EN</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>AI VINCI</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="kpaV_1jyO3E" aria-label="Mamedov Info">
+          <img src="https://i.ytimg.com/vi/kpaV_1jyO3E/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">RU</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Mamedov Info</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="JPUU9zB7yio" aria-label="ЮЛАВИ Studio">
+          <img src="https://i.ytimg.com/vi/JPUU9zB7yio/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">RU</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>ЮЛАВИ Studio</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="-TjHGgxKwBU" aria-label="Wizzdome-Music">
+          <img src="https://i.ytimg.com/vi/-TjHGgxKwBU/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">EN</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Wizzdome-Music</figcaption>
+      </figure>
+    </div>
+    <details class="more reviews-more"><summary>Továbbiak (8)</summary>
+      <div class="players">
+      <figure class="player">
+        <button type="button" class="lite" data-id="GmrstqfzC9k" aria-label="Dream Travel">
+          <img src="https://i.ytimg.com/vi/GmrstqfzC9k/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">RU</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Dream Travel</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="c5kwPNpkAO8" aria-label="Luki AI Lab">
+          <img src="https://i.ytimg.com/vi/c5kwPNpkAO8/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">EN</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Luki AI Lab</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="8AIaqTRrdPc" aria-label="Skillo Labs">
+          <img src="https://i.ytimg.com/vi/8AIaqTRrdPc/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">PT</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Skillo Labs</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="08yKZTgMK_k" aria-label="아빠너구리 TV">
+          <img src="https://i.ytimg.com/vi/08yKZTgMK_k/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">KO</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>아빠너구리 TV</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="dBetNSxbo-A" aria-label="Frihandhika">
+          <img src="https://i.ytimg.com/vi/dBetNSxbo-A/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">ID</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Frihandhika</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="BtlPRhbLNoM" aria-label="Run It Local">
+          <img src="https://i.ytimg.com/vi/BtlPRhbLNoM/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">EN</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Run It Local</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="Br6ABTJflPg" aria-label="Franck D Digital AI">
+          <img src="https://i.ytimg.com/vi/Br6ABTJflPg/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">FR</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>Franck D Digital AI</figcaption>
+      </figure>
+      <figure class="player">
+        <button type="button" class="lite" data-id="EFv_zOXyn5E" aria-label="EZTV">
+          <img src="https://i.ytimg.com/vi/EFv_zOXyn5E/hqdefault.jpg" alt="" loading="lazy" width="480" height="360" />
+          <span class="tag">ZH</span>
+          <span class="play" aria-hidden="true"></span>
+        </button>
+        <figcaption>EZTV</figcaption>
+      </figure>
+      </div>
+    </details>
+    <p class="reviews-cta"><span>Ismertetőt vagy útmutatót készítettél? Tedd a projekt linkjét a leírásba. A legjobbakat itt bemutatjuk. A videódat itt küldheted el:</span> <a href="https://github.com/timoncool/YuE2-Studio/issues">Issues →</a></p>
+  </section>
+  <section id="screenshots">
+    <h2>Képernyőképek</h2>
+    <p class="sub">A stúdió felülete működés közben.</p>
+    <div class="gallery-group" role="group" aria-labelledby="screenshots-new">
+      <h3 id="screenshots-new">Újdonságok az 5.0-ban</h3>
+      <div class="gallery">
+      <figure><img src="screenshots/en-18-music-engines.webp" alt="Dalkészítés YuE2, MiniMax Music3, ACE-Step, HOT-Step és audio.cpp motorokkal. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>Dalkészítés YuE2, MiniMax Music3, ACE-Step, HOT-Step és audio.cpp motorokkal.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-19-engines-updates.webp" alt="Telepített motorok, összetevők verziói és elérhető frissítések. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>Telepített motorok, összetevők verziói és elérhető frissítések.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-20-songbook.webp" alt="Daloskönyv dalszöveggel, akkordokkal és fogásábrákkal. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>Daloskönyv dalszöveggel, akkordokkal és fogásábrákkal.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-21-take-comparison.webp" alt="Felvételek összehasonlítása A/B lejátszással és az elsődleges megjelölésével. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>Felvételek összehasonlítása A/B lejátszással és az elsődleges megjelölésével.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-22-rvc-voices.webp" alt="RVC-hangok tallózása és telepítése a gyűjteményből. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>RVC-hangok tallózása és telepítése a gyűjteményből.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-23-dj-mode.webp" alt="DJ mód két lejátszóval, átkeverővel és rögzítéssel. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>DJ mód két lejátszóval, átkeverővel és rögzítéssel.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-24-library-import.webp" alt="Válaszd ki, mit hozol át a korábbi stúdió könyvtárából. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>Válaszd ki, mit hozol át a korábbi stúdió könyvtárából.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-25-rvc-training.webp" alt="Saját RVC-hang tanítása az ének átalakításához. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>Saját RVC-hang tanítása az ének átalakításához.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-26-lora-training.webp" alt="LoRA tanítása és a mentett modellállapotok meghallgatása. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>LoRA tanítása és a mentett modellállapotok meghallgatása.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      </div>
+    </div>
+    <div class="gallery-group" role="group" aria-labelledby="screenshots-earlier">
+      <h3 id="screenshots-earlier">A stúdió korábbi eszközei</h3>
+      <div class="gallery">
+      <figure><img src="screenshots/en-03-track.webp" alt="Kész sáv a dalszöveggel és az ének kottájával, újra használható. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /><figcaption>Kész sáv a dalszöveggel és az ének kottájával, újra használható.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-05-models.webp" alt="Modellcsomagok: szerepkörönkénti kvantálás, lemezen lévő fájlok, váltás egy kattintással. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /><figcaption>Modellcsomagok: szerepkörönkénti kvantálás, lemezen lévő fájlok, váltás egy kattintással.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-06-lora.webp" alt="LoRA-gyűjtemény: stílusok, előadók és hangzások, szerzőkkel és letöltési méretekkel. (Angol nyelvű felület)" loading="lazy" width="1028" height="749" /><figcaption>LoRA-gyűjtemény: stílusok, előadók és hangzások, szerzőkkel és letöltési méretekkel.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-07-dataset.webp" alt="Tanítási adathalmaz három bemutatódallal, a következő lépésre készen. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>Tanítási adathalmaz három bemutatódallal, a következő lépésre készen.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-10-processing.webp" alt="Hangfeldolgozás: zajcsökkentés, Spectral Lifter, természetesebb ének, VST3 és referenciaalapú maszterelés. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /><figcaption>Hangfeldolgozás: zajcsökkentés, Spectral Lifter, természetesebb ének, VST3 és referenciaalapú maszterelés.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-12-derived.webp" alt="Az eszközökkel készült sávok a könyvtárban maradnak, az eredetihez kapcsolva. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /><figcaption>Az eszközökkel készült sávok a könyvtárban maradnak, az eredetihez kapcsolva.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-13-listen.webp" alt="A hangszínszabályzó görbéje és a MilkDrop a lejátszás fölött. (Angol nyelvű felület)" loading="lazy" width="1440" height="960" /><figcaption>A hangszínszabályzó görbéje és a MilkDrop a lejátszás fölött.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-14-winamp.webp" alt="Winamp mód: klasszikus lejátszó, hangszínszabályzó és lejátszási lista az eredeti felülettel. (Angol nyelvű felület)" loading="lazy" width="1024" height="720" /><figcaption>Winamp mód: klasszikus lejátszó, hangszínszabályzó és lejátszási lista az eredeti felülettel.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-16-midi-editor.webp" alt="Kétsávos MIDI-szerkesztő: ének és zongora a zongoratekercsen. (Angol nyelvű felület)" loading="lazy" width="1440" height="900" /><figcaption>Kétsávos MIDI-szerkesztő: ének és zongora a zongoratekercsen.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      <figure><img src="screenshots/en-17-chord-bed.webp" alt="Akkordkíséret a választott tempóban, hangnemben és ütemmutatóval: dalszövegcímkénként egy szakasz, a választott akkordmenettel. (Angol nyelvű felület)" loading="lazy" width="1600" height="1000" /><figcaption>Akkordkíséret a választott tempóban, hangnemben és ütemmutatóval: dalszövegcímkénként egy szakasz, a választott akkordmenettel.<small class="gallery-language">Angol nyelvű felület</small></figcaption></figure>
+      </div>
+    </div>
+  </section>
+
+  <section id="speed">
+    <h2>Milyen gyors?</h2>
+    <p class="sub">Egy háromperces dal elkészítési ideje videokártyánként. A YuE2 Studio 3.8 telepítéseinek 30 napos átlaga, a modellek betöltésével együtt. Más modellcsomaggal a sebesség eltérhet.</p>
+    <div class="scroll"><table>
+          <thead><tr><th>Videokártya</th><th>Háromperces dal</th><th>Sebesség</th></tr></thead>
+          <tbody>
+          <tr><td>NVIDIA, legalább 24 GB</td><td>kb. 1 perc</td><td>2,7× a valós időhöz képest</td></tr>
+          <tr><td>NVIDIA, 16 GB</td><td>kb. 2 perc</td><td>1,6×</td></tr>
+          <tr><td>NVIDIA, 12 GB</td><td>kb. 2 perc</td><td>1,4×</td></tr>
+          <tr><td>NVIDIA, legfeljebb 8 GB</td><td>kb. 5 perc</td><td>0,6×</td></tr>
+          <tr><td>AMD, legalább 16 GB (Vulkan)</td><td>3–4 perc</td><td>0,9×</td></tr>
+          <tr><td>Intel Arc, 12 GB (Vulkan)</td><td>kb. 7 perc</td><td>0,4×</td></tr>
+          <tr><td>Apple silicon, legalább 24 GB</td><td>kb. 8 perc</td><td>0,4×</td></tr>
+          <tr><td>Apple silicon, 16 GB</td><td>kb. 15 perc</td><td>0,2×</td></tr>
+          <tr><td>AMD, legfeljebb 8 GB (Vulkan)</td><td>kb. 1 óra</td><td>0,05×</td></tr>
+          <tr><td>Videokártya nélkül (processzor)</td><td>kb. 2,5 óra</td><td>0,02×</td></tr>
+          </tbody>
+        </table></div>
+    <p class="note">Saját gépünkön (RTX 4090, Ryzen 9 9950X3D, Windows 11, Q8_0): egy egyperces dal 20 mp, egy négyperces 54 mp, egy tízperces kb. 3 perc alatt készült. A kártya munka közben 5–8 GB memóriát használ.</p>
+  </section>
+
+  <section id="start">
+    <h2>Első lépések</h2>
+    <ol class="steps">
+      <li><b><span class="num">1</span>Telepítés</b><span>Futtasd a telepítőt, vagy csomagold ki bárhová a hordozható változatot.</span></li>
+      <li><b><span class="num">2</span>Csomag kiválasztása</b><span>Az első képernyő előre kijelöli a géphez illő csomagot; csak a hiányzó fájlokat tölti le.</span></li>
+      <li><b><span class="num">3</span>Írás</b><span>Írj stílust és dalszöveget, vagy tölts be példát. A hangszeres mód egy kapcsoló.</span></li>
+      <li><b><span class="num">4</span>Létrehozás</b><span>A motor magától indul, a dal a kottájával együtt a könyvtárba kerül.</span></li>
+    </ol>
+    <div class="cta"><a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Letöltés Windowsra<small data-release>v5.5.0</small></a></div>
+  </section>
+
+  <section id="faq">
+    <h2>Gyakori kérdések</h2>
+    <details><summary>Milyen videokártyára van szükségem?</summary><div class="answer"><p>Windows 10/11 x64. A helyi modellek a stúdióból tölthetők le. A GPU-támogatás és a memóriaigény a modelltől és a motortól függ; lásd az alábbi méréseket.</p><p>Az alapcsomaghoz a YuE2-3B alapmodell és a VAE kell. A SheetSage2 választható, csak feldolgozáshoz szükséges.</p><div class="scroll"><table>
+          <thead><tr><th>Videokártya</th><th>Csomag</th><th>Letöltés</th></tr></thead>
+          <tbody>
+            <tr><td>12 GB+</td><td>Teljes natív — BF16, eredeti súlyok</td><td>9.7 GB</td></tr>
+            <tr><td>8 GB+</td><td>Minőségi — Q8_0, közel veszteségmentes</td><td>4.9 GB</td></tr>
+            <tr><td>7 GB+</td><td>Kiegyensúlyozott — Q6_K</td><td>4.0 GB</td></tr>
+            <tr><td>5.5 GB+</td><td>Könnyű — Q5_K_M</td><td>3.6 GB</td></tr>
+          </tbody>
+        </table></div><p class="note">A méretek a SheetSage2-t is tartalmazzák. A stúdió a futtatható csomagot jelöli ki, de a letöltésről te döntesz. Minden fájlt SHA-256-tal ellenőriz a Hugging Face rögzített verziója alapján. A megszakadt letöltés folytatható.</p></div></details>
+    <details><summary>Ingyenes?</summary><div class="answer"><p>Igen. A stúdió ingyenes és nyílt forráskódú, a modellek ingyen letölthetők a stúdióból.</p></div></details>
+    <details><summary>Működik internet nélkül? Elküldi valahová a zenémet?</summary><div class="answer"><p>A zenéd a tiéd, és a saját lemezeden marad.</p><ul><li><b>Nincs fiók</b> — Nem kell regisztrálni.</li><li><b>A zenéd nem kerül jelentésbe</b> — A stúdió nem küldi el, mit készítesz.</li><li><b>Felhő csak saját döntésre</b> — A felhős funkció csak akkor küld adatot, ha kulcsot adsz hozzá, és csak az adott művelethez.</li></ul></div></details>
+    <details><summary>Felhasználhatom az elkészült dalokat?</summary><div class="answer"><p>A stúdió és a yue2.cpp MIT-licencű. A YuE2-3B és a YuE2 VAE súlyai CC BY-NC 4.0 licencűek, egyéni alkotói engedéllyel. Az önálló alkotók és zenészek eladhatják és pénzzé tehetik dalaikat; vállalatoknak a szerző engedélye szükséges. A feldolgozásokhoz használt SheetSage2 CC BY-NC 4.0 licencű.</p></div></details>
+    <details><summary>Betaníthatom a saját stílusomra?</summary><div class="answer"><p>Egy előadó vagy stílus dalaiból LoRA készül a kártyádon, a HOT-Step tanítómoduljával és receptjével. Minden beállítás módosítható. Az adathalmaz átvihető a MiniMax Music3 Studióba és vissza.</p></div></details>
+    <details><summary>Használhatja MI-ügynök?</summary><div class="answer"><p>Csatlakoztasd a Claude Code, Claude Desktop vagy Cursor alkalmazást. Az ügynök megírja és elkészíti a dalokat, előkészít és tanít, borítót rajzol, klipeket vág, lejátszik, és az ablakot is látja és kezeli. Ismeri a modell írási szabályait, így írósegédként a helyi modell helyett is használható.</p></div></details>
+    <details><summary>Mit tartalmaz a letöltés?</summary><div class="answer"><p>Alapértelmezetten helyben. Felhőkulcsot te adhatsz meg, a választott funkcióhoz.</p><div class="scroll"><table>
+          <thead><tr><th>Összetevő</th><th>Futtatás</th><th>Méret</th></tr></thead>
+          <tbody>
+            <tr><td>YuE2 motor (yue2.cpp)</td><td>Videokártyán CUDA-val vagy Vulkannal, illetve processzoron</td><td>mellékelve</td></tr>
+            <tr><td>YuE2-modellcsomag</td><td>Videokártyán</td><td>3,6–9,7 GB</td></tr>
+            <tr><td>NVIDIA cuBLAS</td><td>Csak NVIDIA kártyán</td><td>391 MB, egyszer</td></tr>
+            <tr><td>Karaoke-időzítés — Parakeet vagy Whisper</td><td>A gépeden</td><td>választható</td></tr>
+            <tr><td>Sávszétválasztás — HT-Demucs</td><td>A videokártyádon vagy processzorodon</td><td>választható</td></tr>
+            <tr><td>Írósegéd</td><td>Helyi Gemma vagy OpenRouter</td><td>választható</td></tr>
+            <tr><td>LoRA tanítása — HOT-Step ace-train</td><td>NVIDIA RTX 30 vagy újabb, 11 GB videomemória</td><td>8 GB, választható</td></tr>
+            <tr><td>Stílusleírás hallás alapján — MOSS-Music-8B</td><td>Kb. 12 GB videomemória</td><td>10 GB, választható</td></tr>
+            <tr><td>VST3 gazdaprogram — HOT-Step</td><td>A gépeden, külön folyamatban</td><td>mellékelve</td></tr>
+            <tr><td>Hangból MIDI — MuScriptor (HOT-Step ace-midi)</td><td>NVIDIA GTX 16 / RTX 20 vagy újabb</td><td>0,5–5,6 GB, választható</td></tr>
+          </tbody>
+        </table></div></div></details>
+    <details><summary>Hogyan épül fel a stúdió?</summary><div class="answer"><p>A szolgáltatás az asztali futtatható fájlba épül, és a C++ motort felügyeli. A kész dalokat maga importálja, így az eredmény megmarad az ablak újratöltése vagy bezárása után is.</p><pre>React UI ─┐
+          ├─ YuE2-Studio.exe   (Tauri window + Rust/Axum service)
+Rust axum ┘        │
+                   └─ yue2.cpp `yue-server`   (C++/CUDA, GGUF)</pre></div></details>
+  </section>
+
+  <section id="author">
+    <h2>A stúdió alkotója</h2>
+    <p class="sub">Nerual Dreming művész, az ArtGeneration.me és a Neuro-Cartel közösség alapítója, valamint a stúdió alapjául szolgáló ACE-Step Studio és MiniMax Music3 Studio szerzője.</p>
+    <div class="pills">
+      <a class="pill" href="https://github.com/timoncool">GitHub · @timoncool</a>
+      <a class="pill" href="https://t.me/nerual_dreming">Telegram · @nerual_dreming</a>
+      <a class="pill" href="https://x.com/nerualdreming">X · @nerualdreming</a>
+      <a class="pill" href="https://t.me/neuroport">Telegram · @neuroport</a>
+      <a class="pill" href="https://artgeneration.me">ArtGeneration.me</a>
+      <a class="pill" href="stats.html?lang=hu">Statisztikák</a>
+      <a class="pill" href="donate.html?lang=hu">A projekt támogatása</a>
+    </div>
+  </section>
+
+  <footer>
+    <p>A stúdió és a yue2.cpp MIT-licencű. A YuE2-3B és a YuE2 VAE súlyai CC BY-NC 4.0 licencűek, egyéni alkotói engedéllyel. Az önálló alkotók és zenészek eladhatják és pénzzé tehetik dalaikat; vállalatoknak a szerző engedélye szükséges. A feldolgozásokhoz használt SheetSage2 CC BY-NC 4.0 licencű.</p>
+    <p><a href="https://github.com/timoncool/YuE2-Studio/blob/main/CHANGELOG.md">Változások</a> · <a href="https://github.com/timoncool/YuE2-Studio/issues">Hiba jelentése</a> · Frissítve <time datetime="2026-11-21">2026-11-21</time></p>
+  </footer>
+</main>
+
+<div class="viewer" id="viewer" aria-hidden="true">
+  <button type="button" aria-label="Close">×</button>
+  <img id="viewer-image" alt="" />
+</div>
+<script>
+const viewer = document.getElementById('viewer');
+const viewerImage = document.getElementById('viewer-image');
+const closeViewer = () => { viewer.classList.remove('open'); viewer.setAttribute('aria-hidden', 'true'); };
+document.addEventListener('click', (event) => {
+  const image = event.target.closest('.hero-shot img, .tile img, .gallery img');
+  if (image) {
+    viewerImage.src = image.src;
+    viewerImage.alt = image.alt;
+    viewer.classList.add('open');
+    viewer.setAttribute('aria-hidden', 'false');
+    return;
+  }
+  if (event.target.closest('#viewer')) closeViewer();
+});
+document.addEventListener('keydown', (event) => { if (event.key === 'Escape') closeViewer(); });
+// a review thumbnail swaps to the real player only when clicked: a fast page and clean cards until then
+document.addEventListener('click', (event) => {
+  const lite = event.target.closest('#reviews .lite');
+  if (!lite) return;
+  const frame = document.createElement('div');
+  frame.className = 'frame';
+  frame.innerHTML = '<iframe width="560" height="315" src="https://www.youtube.com/embed/' + lite.dataset.id + '?autoplay=1" title="YouTube video player" frameborder="0" allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share" referrerpolicy="strict-origin-when-cross-origin" allowfullscreen></iframe>';
+  lite.replaceWith(frame);
+});
+// the download buttons name the latest release as GitHub has it, so a new release needs no new page
+fetch('https://api.github.com/repos/timoncool/YuE2-Studio/releases/latest')
+  .then((response) => (response.ok ? response.json() : Promise.reject(new Error('GitHub answered ' + response.status))))
+  .then((release) => {
+    const installer = release.assets.find((asset) => asset.name.endsWith('-setup.exe'));
+    if (!installer) throw new Error('the latest release has no installer');
+    const size = new Intl.NumberFormat(document.documentElement.lang, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 }).format(installer.size / 1000000);
+    const label = release.tag_name + ' · ' + size;
+    document.querySelectorAll('[data-release]').forEach((element) => { element.textContent = label; });
+  })
+  .catch((error) => console.warn('Latest release not read; the page shows the one it was built with:', error));
+</script>
+</body>
+</html>

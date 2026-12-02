@@ -6,9 +6,7 @@ True
 """
 
 import os
-from pathlib import Path
 import subprocess
-import sys
 
 
 GENERATED_PAGES = {f"docs/{lang}.html".encode() for lang in ("index", "ru", "ja", "ko", "pt", "zh", "hu")} | {
@@ -38,21 +36,11 @@ if __name__ == "__main__":
     if base and subprocess.run(["git", "cat-file", "-e", base + "^{commit}"], capture_output=True).returncode:
         base = None
     paths = set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split(b"\0")[:-1]) if base else set()
-    matrix_file = b"docs/music-gpu-benchmarks.json"
-    matrix_check = Path("scripts/check-music-gpu-benchmarks.py")
-    matrix_files = GENERATED_PAGES | {
-        matrix_file, b"README.md", b"guides/en/benchmarks.md", b"scripts/build-pages.mjs", b"docs/site/music-benchmarks.mjs",
-        b"docs/site/strings.mjs", matrix_check.as_posix().encode()
-    }
-    matrix_only = False
-    if paths & matrix_files and Path(os.fsdecode(matrix_file)).is_file() and matrix_check.is_file():
-        subprocess.run([sys.executable, str(matrix_check)], check=True)
-        # Only standalone website/documentation edits can dispense with compiling the app.
-        matrix_only = paths <= matrix_files
-        if matrix_only:
-            subprocess.run(["node", "scripts/build-pages.mjs"], check=True)
-            subprocess.run([sys.executable, str(matrix_check)], check=True)
-            subprocess.run(["git", "diff", "--exit-code", "--", *sorted(map(os.fsdecode, GENERATED_PAGES))], check=True)
+    site_files = GENERATED_PAGES | {b"README.md", b"scripts/build-pages.mjs", b"docs/site/strings.mjs"}
+    site_only = bool(paths) and paths <= site_files
+    if site_only:
+        subprocess.run(["node", "scripts/build-pages.mjs"], check=True)
+        subprocess.run(["git", "diff", "--exit-code", "--", *sorted(map(os.fsdecode, GENERATED_PAGES))], check=True)
     macos_rvc_inputs = [
         "crates/music-server/src/rvc_fast*",
         "crates/music-server/src/rvc_apply.rs",
@@ -64,5 +52,5 @@ if __name__ == "__main__":
         ["git", "diff", "--quiet", base, "HEAD", "--", *macos_rvc_inputs]
     ).returncode != 0
     with open(os.environ["GITHUB_OUTPUT"], "a", encoding="utf-8") as output:
-        print(f"skip_build={str(matrix_only).lower()}", file=output)
+        print(f"skip_build={str(site_only).lower()}", file=output)
         print(f"macos_rvc_changed={str(macos_rvc_changed).lower()}", file=output)

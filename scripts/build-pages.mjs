@@ -8,13 +8,11 @@ import { fileURLToPath } from 'node:url';
 import { HU_SITE, ORDER, SAMPLES, SETS, STRINGS } from '../docs/site/strings.mjs';
 import { STUDIO } from '../docs/site/studio.mjs';
 import { GALLERY as GALLERY_BY_LANGUAGE, GALLERY_NAMES } from '../docs/site/gallery.mjs';
-import { MATRIX_TEXT, NATIVE_RADEON_NOTE, NATIVE_YUE2, RADEON_TEXT, RVC, WSL_TEXT } from '../docs/site/music-benchmarks.mjs';
 // the studio's version, from the one place it is written
 const VERSION = JSON.parse(readFileSync(new URL('../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
 
 const docs = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs');
 const css = readFileSync(join(docs, 'site', 'page.css'), 'utf8');
-const musicBenchmarks = JSON.parse(readFileSync(join(docs, 'music-gpu-benchmarks.json'), 'utf8'));
 const { name: NAME, repo: REPO, site: SITE } = STUDIO;
 const GALLERY = { ...GALLERY_BY_LANGUAGE, hu: HU_SITE.gallery };
 // The donation page is the same on every studio site; this site only frames it.
@@ -33,7 +31,6 @@ const FAMILY = [
 const WORDS = {
   hu: {
     starCta: 'Csillag adása a GitHubon', download: 'Letöltés', moreSamples: 'További példák',
-    allMeasurements: 'Minden mérés: motorok, futtatókörnyezetek, memória, Linux és Radeon',
     faqTitle: 'Gyakori kérdések', qGpu: 'Milyen videokártyára van szükségem?', qFree: 'Ingyenes?',
     aFree: 'Igen. A stúdió ingyenes és nyílt forráskódú, a modellek ingyen letölthetők a stúdióból.',
     qOffline: 'Működik internet nélkül? Elküldi valahová a zenémet?', qLicense: 'Felhasználhatom az elkészült dalokat?',
@@ -43,12 +40,12 @@ const WORDS = {
     reviewsCta: 'Ismertetőt vagy útmutatót készítettél? Tedd a projekt linkjét a leírásba. A legjobbakat itt bemutatjuk. A videódat itt küldheted el:',
     reviewsMore: 'Továbbiak',
   },
-  en: { starCta: 'Star on GitHub', download: 'Download', moreSamples: 'More examples', allMeasurements: 'Every measurement: engines, backends, memory, Linux and Radeon', faqTitle: 'Questions', qGpu: 'What graphics card do I need?', qFree: 'Is it free?', aFree: 'Yes. The studio is free and open source, and the models download for free from inside it.', qOffline: 'Does it work offline? Is my music sent anywhere?', qLicense: 'Can I use the songs I make?', qLora: 'Can I train it on my own style?', qAgent: 'Can an AI agent use it?', qInside: 'What is inside the download?', qBuilt: 'How is it built?', updated: 'Updated', stars: 'GitHub stars', reviewsTitle: 'Community reviews', reviewsSub: 'Video reviews and tutorials made by the community.', reviewsCta: 'Made a review or tutorial? Put a link to the project in the description — we feature the best here. Send yours through', reviewsMore: 'More' },
-  ru: { starCta: 'Поставить звезду', download: 'Скачать', moreSamples: 'Ещё примеры', allMeasurements: 'Все замеры: движки, бэкенды, память, Linux и Radeon', faqTitle: 'Вопросы', qGpu: 'Какая нужна видеокарта?', qFree: 'Это бесплатно?', aFree: 'Да. Студия бесплатная и с открытым кодом, модели скачиваются бесплатно прямо из неё.', qOffline: 'Работает ли без интернета? Уходит ли куда-то моя музыка?', qLicense: 'Можно ли использовать сделанные песни?', qLora: 'Можно ли обучить её своему стилю?', qAgent: 'Может ли ею управлять ИИ-агент?', qInside: 'Что внутри установщика?', qBuilt: 'Как она устроена?', updated: 'Обновлено', stars: 'Звёзды на GitHub', reviewsTitle: 'Обзоры от сообщества', reviewsSub: 'Видеообзоры и туториалы, снятые сообществом.', reviewsCta: 'Сняли обзор или туториал? Добавьте ссылку на проект в описание — лучшие попадут сюда. Пришлите свой через', reviewsMore: 'Ещё' },
-  zh: { starCta: '在 GitHub 上加星', download: '下载', moreSamples: '更多示例', allMeasurements: '全部实测：引擎、后端、显存、Linux 与 Radeon', faqTitle: '常见问题', qGpu: '需要什么显卡？', qFree: '免费吗？', aFree: '是的。工作室免费且开源，模型也可以在其中免费下载。', qOffline: '没有网络能用吗？我的音乐会被上传吗？', qLicense: '生成的歌曲可以使用吗？', qLora: '能用我自己的风格训练吗？', qAgent: 'AI 智能体能操作它吗？', qInside: '安装包里有什么？', qBuilt: '它是如何构建的？', updated: '更新于', stars: 'GitHub 星标', reviewsTitle: '社区评测', reviewsSub: '来自社区的视频评测和教程。', reviewsCta: '做了评测或教程？在简介中加上项目链接——优秀的作品会出现在这里。欢迎投稿：', reviewsMore: '更多' },
-  ja: { starCta: 'GitHub でスター', download: 'ダウンロード', moreSamples: 'その他のサンプル', allMeasurements: 'すべての計測：エンジン、バックエンド、メモリ、Linux と Radeon', faqTitle: 'よくある質問', qGpu: 'どんなグラフィックカードが必要ですか？', qFree: '無料ですか？', aFree: 'はい。スタジオは無料のオープンソースで、モデルもスタジオ内から無料でダウンロードできます。', qOffline: 'オフラインで使えますか？ 音楽はどこかに送られますか？', qLicense: '作った曲は使えますか？', qLora: '自分のスタイルで学習させられますか？', qAgent: 'AI エージェントから操作できますか？', qInside: 'ダウンロードの中身は？', qBuilt: 'どのように作られていますか？', updated: '更新日', stars: 'GitHub スター', reviewsTitle: 'コミュニティのレビュー', reviewsSub: 'コミュニティによる動画レビューとチュートリアル。', reviewsCta: 'レビューやチュートリアルを作りましたか？説明欄にプロジェクトのリンクを追加してください。良い作品はここで紹介します。投稿は次から：', reviewsMore: 'もっと見る' },
-  ko: { starCta: 'GitHub에서 스타 주기', download: '다운로드', moreSamples: '더 많은 예시', allMeasurements: '모든 측정: 엔진, 백엔드, 메모리, Linux와 Radeon', faqTitle: '자주 묻는 질문', qGpu: '어떤 그래픽 카드가 필요한가요?', qFree: '무료인가요?', aFree: '네. 스튜디오는 무료 오픈 소스이며, 모델도 스튜디오 안에서 무료로 내려받습니다.', qOffline: '인터넷 없이 되나요? 내 음악이 어딘가로 전송되나요?', qLicense: '만든 곡을 사용할 수 있나요?', qLora: '내 스타일로 학습시킬 수 있나요?', qAgent: 'AI 에이전트가 사용할 수 있나요?', qInside: '다운로드에는 무엇이 들어 있나요?', qBuilt: '어떻게 만들어졌나요?', updated: '업데이트', stars: 'GitHub 스타', reviewsTitle: '커뮤니티 리뷰', reviewsSub: '커뮤니티가 만든 영상 리뷰와 튜토리얼.', reviewsCta: '리뷰나 튜토리얼을 만드셨나요? 설명란에 프로젝트 링크를 넣어 주세요. 좋은 작품은 여기에 소개됩니다. 제보는 다음에서:', reviewsMore: '더 보기' },
-  pt: { starCta: 'Dar uma estrela no GitHub', download: 'Descarregar', moreSamples: 'Mais exemplos', allMeasurements: 'Todas as medições: motores, backends, memória, Linux e Radeon', faqTitle: 'Perguntas', qGpu: 'De que placa gráfica preciso?', qFree: 'É gratuito?', aFree: 'Sim. O estúdio é gratuito e de código aberto, e os modelos descarregam-se gratuitamente de dentro dele.', qOffline: 'Funciona offline? A minha música é enviada para algum lado?', qLicense: 'Posso usar as músicas que faço?', qLora: 'Posso treiná-lo no meu próprio estilo?', qAgent: 'Um agente de IA pode usá-lo?', qInside: 'O que vem na transferência?', qBuilt: 'Como é feito?', updated: 'Atualizado', stars: 'Estrelas no GitHub', reviewsTitle: 'Análises da comunidade', reviewsSub: 'Análises em vídeo e tutoriais feitos pela comunidade.', reviewsCta: 'Fez uma análise ou um tutorial? Ponha uma ligação para o projeto na descrição — as melhores aparecem aqui. Envie a sua através de', reviewsMore: 'Mais' },
+  en: { starCta: 'Star on GitHub', download: 'Download', moreSamples: 'More examples', faqTitle: 'Questions', qGpu: 'What graphics card do I need?', qFree: 'Is it free?', aFree: 'Yes. The studio is free and open source, and the models download for free from inside it.', qOffline: 'Does it work offline? Is my music sent anywhere?', qLicense: 'Can I use the songs I make?', qLora: 'Can I train it on my own style?', qAgent: 'Can an AI agent use it?', qInside: 'What is inside the download?', qBuilt: 'How is it built?', updated: 'Updated', stars: 'GitHub stars', reviewsTitle: 'Community reviews', reviewsSub: 'Video reviews and tutorials made by the community.', reviewsCta: 'Made a review or tutorial? Put a link to the project in the description — we feature the best here. Send yours through', reviewsMore: 'More' },
+  ru: { starCta: 'Поставить звезду', download: 'Скачать', moreSamples: 'Ещё примеры', faqTitle: 'Вопросы', qGpu: 'Какая нужна видеокарта?', qFree: 'Это бесплатно?', aFree: 'Да. Студия бесплатная и с открытым кодом, модели скачиваются бесплатно прямо из неё.', qOffline: 'Работает ли без интернета? Уходит ли куда-то моя музыка?', qLicense: 'Можно ли использовать сделанные песни?', qLora: 'Можно ли обучить её своему стилю?', qAgent: 'Может ли ею управлять ИИ-агент?', qInside: 'Что внутри установщика?', qBuilt: 'Как она устроена?', updated: 'Обновлено', stars: 'Звёзды на GitHub', reviewsTitle: 'Обзоры от сообщества', reviewsSub: 'Видеообзоры и туториалы, снятые сообществом.', reviewsCta: 'Сняли обзор или туториал? Добавьте ссылку на проект в описание — лучшие попадут сюда. Пришлите свой через', reviewsMore: 'Ещё' },
+  zh: { starCta: '在 GitHub 上加星', download: '下载', moreSamples: '更多示例', faqTitle: '常见问题', qGpu: '需要什么显卡？', qFree: '免费吗？', aFree: '是的。工作室免费且开源，模型也可以在其中免费下载。', qOffline: '没有网络能用吗？我的音乐会被上传吗？', qLicense: '生成的歌曲可以使用吗？', qLora: '能用我自己的风格训练吗？', qAgent: 'AI 智能体能操作它吗？', qInside: '安装包里有什么？', qBuilt: '它是如何构建的？', updated: '更新于', stars: 'GitHub 星标', reviewsTitle: '社区评测', reviewsSub: '来自社区的视频评测和教程。', reviewsCta: '做了评测或教程？在简介中加上项目链接——优秀的作品会出现在这里。欢迎投稿：', reviewsMore: '更多' },
+  ja: { starCta: 'GitHub でスター', download: 'ダウンロード', moreSamples: 'その他のサンプル', faqTitle: 'よくある質問', qGpu: 'どんなグラフィックカードが必要ですか？', qFree: '無料ですか？', aFree: 'はい。スタジオは無料のオープンソースで、モデルもスタジオ内から無料でダウンロードできます。', qOffline: 'オフラインで使えますか？ 音楽はどこかに送られますか？', qLicense: '作った曲は使えますか？', qLora: '自分のスタイルで学習させられますか？', qAgent: 'AI エージェントから操作できますか？', qInside: 'ダウンロードの中身は？', qBuilt: 'どのように作られていますか？', updated: '更新日', stars: 'GitHub スター', reviewsTitle: 'コミュニティのレビュー', reviewsSub: 'コミュニティによる動画レビューとチュートリアル。', reviewsCta: 'レビューやチュートリアルを作りましたか？説明欄にプロジェクトのリンクを追加してください。良い作品はここで紹介します。投稿は次から：', reviewsMore: 'もっと見る' },
+  ko: { starCta: 'GitHub에서 스타 주기', download: '다운로드', moreSamples: '더 많은 예시', faqTitle: '자주 묻는 질문', qGpu: '어떤 그래픽 카드가 필요한가요?', qFree: '무료인가요?', aFree: '네. 스튜디오는 무료 오픈 소스이며, 모델도 스튜디오 안에서 무료로 내려받습니다.', qOffline: '인터넷 없이 되나요? 내 음악이 어딘가로 전송되나요?', qLicense: '만든 곡을 사용할 수 있나요?', qLora: '내 스타일로 학습시킬 수 있나요?', qAgent: 'AI 에이전트가 사용할 수 있나요?', qInside: '다운로드에는 무엇이 들어 있나요?', qBuilt: '어떻게 만들어졌나요?', updated: '업데이트', stars: 'GitHub 스타', reviewsTitle: '커뮤니티 리뷰', reviewsSub: '커뮤니티가 만든 영상 리뷰와 튜토리얼.', reviewsCta: '리뷰나 튜토리얼을 만드셨나요? 설명란에 프로젝트 링크를 넣어 주세요. 좋은 작품은 여기에 소개됩니다. 제보는 다음에서:', reviewsMore: '더 보기' },
+  pt: { starCta: 'Dar uma estrela no GitHub', download: 'Descarregar', moreSamples: 'Mais exemplos', faqTitle: 'Perguntas', qGpu: 'De que placa gráfica preciso?', qFree: 'É gratuito?', aFree: 'Sim. O estúdio é gratuito e de código aberto, e os modelos descarregam-se gratuitamente de dentro dele.', qOffline: 'Funciona offline? A minha música é enviada para algum lado?', qLicense: 'Posso usar as músicas que faço?', qLora: 'Posso treiná-lo no meu próprio estilo?', qAgent: 'Um agente de IA pode usá-lo?', qInside: 'O que vem na transferência?', qBuilt: 'Como é feito?', updated: 'Atualizado', stars: 'Estrelas no GitHub', reviewsTitle: 'Análises da comunidade', reviewsSub: 'Análises em vídeo e tutoriais feitos pela comunidade.', reviewsCta: 'Fez uma análise ou um tutorial? Ponha uma ligação para o projeto na descrição — as melhores aparecem aqui. Envie a sua através de', reviewsMore: 'Mais' },
 };
 
 const escape = (text) => String(text)
@@ -95,103 +92,6 @@ function firstSentence(text) {
   const latin = text.match(/^(.+?[.!?])(\s|$)/);
   const cut = [cjk?.[1], latin?.[1]].filter(Boolean).sort((a, b) => a.length - b.length)[0];
   return cut ?? text;
-}
-
-function musicGpuMatrix(lang) {
-  const { title, note, columns, detail } = lang === 'hu' ? HU_SITE.matrix : MATRIX_TEXT[lang];
-  const gib = 2 ** 30;
-  const number = (value, places) => {
-    const printed = value.toFixed(places);
-    return lang === 'ru' || lang === 'pt' || lang === 'hu' ? printed.replace('.', ',') : printed;
-  };
-  const residency = [
-    ...Object.values(musicBenchmarks.published_residency),
-    ...Object.values(musicBenchmarks.candidate_residency ?? {}),
-  ];
-  const residentCell = (entry) => entry
-    ? `${number(entry.dedicated_gpu_bytes / gib, 2)} / ${number(entry.rss_bytes / gib, 2)}`
-    : '—';
-  const renderRow = (cells) => `      <tr>${cells.map((cell) => `<td>${escape(cell)}</td>`).join('')}</tr>`;
-  const rows = musicBenchmarks.rows.map((row) => {
-    const resident = residency.find((entry) => entry.timing_summary_id === row.summary_id);
-    const label = resident?.label ?? [row.family, `${row.engine} ${row.revision}`, row.weight_profile, row.workload].join(' · ');
-    const peak = number(row.cold_vram_peak_bytes / gib, 2);
-    const delta = row.cold_vram_increase_bytes / gib;
-    const cells = [
-      label, row.backend, number(row.runs[0].audio_seconds, 3),
-      number(row.cold_seconds, 3), number(row.warm_median_seconds, 3),
-      `${number(row.warm_audio_seconds_per_second, 2)}×`,
-      `${peak} / ${delta >= 0 ? '+' : ''}${number(delta, 2)}`,
-      number(row.warm_pre_request_vram_bytes / gib, 2),
-      number(row.cold_rss_peak_bytes / gib, 2),
-      residentCell(resident),
-    ];
-    return renderRow(cells);
-  });
-  for (const entry of residency.filter((item) => !item.timing_summary_id)) {
-    rows.push(renderRow([entry.label, entry.backend, number(entry.audio_seconds, 3),
-      '—', '—', '—', '—', '—', '—', residentCell(entry)]));
-  }
-  const wslColumns = [0, 1, 2, 3, 4, 6, 8].map((index) => columns[index]);
-  const [wslTitle, wslNote] = lang === 'hu' ? HU_SITE.wsl : WSL_TEXT[lang];
-  const wslRows = musicBenchmarks.wsl2_linux.rows.map((row) => renderRow([
-    row.label, row.backend, number(row.runs[0].audio_seconds, 3),
-    number(row.runs[0].wall_seconds, 3), number(row.warm_median_seconds, 3),
-    `${number(row.runs[0].vram_peak_bytes / gib, 2)} / +${number(row.cold_vram_increase_bytes / gib, 2)}`,
-    number(row.runs[0].rss_peak_bytes / gib, 2),
-  ]));
-  const [radeonTitle, radeonNote, radeonColumns] = lang === 'hu' ? HU_SITE.radeon : RADEON_TEXT[lang];
-  const radeon = musicBenchmarks.radeon_pair;
-  const radeonRows = radeon.results.map((row) => renderRow([
-    row.backend, number(row.cold_seconds, 3), number(row.warm_median_seconds, 3),
-    number(row.wddm_peak_sampled_bytes.dedicated / gib, 2),
-    number(row.wddm_peak_sampled_bytes.shared / gib, 2),
-  ]));
-  const nativeRows = musicBenchmarks.native_radeon_pair.results.map((row) => renderRow([
-    `${row.backend} ${row.revision.slice(0, 8)}`, number(row.process_start_to_first_wav_s, 3),
-    number(row.warm_median_s, 3), number(row.wddm.dedicated_bytes / gib, 2), number(row.wddm.shared_bytes / gib, 2),
-  ]));
-  return `<!-- music-gpu-matrix:start -->
-    <h3 id="music-gpu-matrix-title">${escape(title)}</h3>
-    <p class="note">${escape(note)}</p>
-    <div class="scroll benchmark-scroll" role="region" aria-labelledby="music-gpu-matrix-title" tabindex="0"><table>
-      <thead><tr>${columns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${rows.join('\n')}
-      </tbody>
-    </table></div>
-    <p><a href="music-gpu-benchmarks.json">${escape(detail)}</a></p>
-<!-- music-gpu-matrix:end -->
-<!-- music-gpu-wsl:start -->
-    <h3 id="music-gpu-wsl-title">${escape(wslTitle)}</h3>
-    <p class="note">${escape(wslNote)}</p>
-    <div class="scroll benchmark-scroll" role="region" aria-labelledby="music-gpu-wsl-title" tabindex="0"><table>
-      <thead><tr>${wslColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${wslRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- music-gpu-wsl:end -->
-<!-- radeon-gpu-pair:start -->
-    <h3 id="radeon-gpu-pair-title">${escape(radeonTitle)}</h3>
-    <p class="note">${escape(radeonNote)} <code>audio.cpp ${escape(radeon.source_sha.slice(0, 8))}</code></p>
-    <div class="scroll benchmark-scroll" role="group" aria-labelledby="radeon-gpu-pair-title" tabindex="0"><table>
-      <thead><tr>${radeonColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${radeonRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- radeon-gpu-pair:end -->
-<!-- native-radeon-pair:start -->
-    <h3 id="native-radeon-pair-title">YuE2-3B Q8_0 · Radeon gfx1036</h3>
-    <p class="note">${escape(lang === 'hu' ? HU_SITE.nativeRadeonNote : NATIVE_RADEON_NOTE[lang])}</p>
-    <div class="scroll benchmark-scroll" role="group" aria-labelledby="native-radeon-pair-title" tabindex="0"><table>
-      <thead><tr>${radeonColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${nativeRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- native-radeon-pair:end -->`;
 }
 
 function page(lang) {
@@ -267,7 +167,6 @@ ${sp.rows.map((row) => `          <tr>${row.map((cell) => `<td>${escape(cell)}</
           </tbody>
         </table></div>
     <p class="note">${escape(sp.note)}</p>
-    <p class="note"><a href="https://github.com/timoncool/YuE2-Studio/blob/main/guides/en/benchmarks.md">${escape(w.allMeasurements)} ↗</a></p>
   </section>
 
 ` : '';

@@ -18,6 +18,6 @@ Windows x64 提供安装程序和便携 ZIP，Linux x86-64 提供 DEB 和 AppIma
 
 [开始使用](https://timoncool.github.io/YuE2-Studio/zh.html#start) · [功能](https://timoncool.github.io/YuE2-Studio/zh.html#features) · [性能实测](https://timoncool.github.io/YuE2-Studio/zh.html#speed) · [截图](https://timoncool.github.io/YuE2-Studio/zh.html#screenshots) · [示例](https://timoncool.github.io/YuE2-Studio/zh.html#listen)
 
-[安装与迁移 (英文)](guides/en/getting-started.md) · [创作音乐 (英文)](guides/en/creating-music.md) · [模型与运行时 (英文)](guides/en/models-and-runtimes.md) · [性能实测 (英文)](guides/en/benchmarks.md) · [MCP 与开发 (英文)](guides/en/automation-and-development.md) · [截图与试听 (英文)](guides/en/showcase.md) · [社区 (英文)](guides/en/community.md)
+[安装与迁移 (英文)](guides/en/getting-started.md) · [创作音乐 (英文)](guides/en/creating-music.md) · [模型与运行时 (英文)](guides/en/models-and-runtimes.md) · [MCP 与开发 (英文)](guides/en/automation-and-development.md) · [截图与试听 (英文)](guides/en/showcase.md) · [社区 (英文)](guides/en/community.md)
 
 [![YuE2、MiniMax Music3、ACE-Step、HOT-Step 和 audio.cpp 引擎（英文界面）](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/zh.html#screenshots)

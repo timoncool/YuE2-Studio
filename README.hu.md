@@ -22,7 +22,7 @@ A hordozható stúdió minden saját adatát a `YuE2-Studio.exe` melletti mappá
 
 [Első lépések](https://timoncool.github.io/YuE2-Studio/hu.html#start) · [Funkciók](https://timoncool.github.io/YuE2-Studio/hu.html#features) · [Teljesítménytesztek](https://timoncool.github.io/YuE2-Studio/hu.html#speed) · [Képernyőképek](https://timoncool.github.io/YuE2-Studio/hu.html#screenshots) · [Minták](https://timoncool.github.io/YuE2-Studio/hu.html#listen)
 
-[Telepítés és migrálás (angol)](guides/en/getting-started.md) · [Zenekészítés (angol)](guides/en/creating-music.md) · [Modellek és futtatókörnyezetek (angol)](guides/en/models-and-runtimes.md) · [Teljesítménytesztek (angol)](guides/en/benchmarks.md) · [MCP és fejlesztés (angol)](guides/en/automation-and-development.md) · [Bemutató és hangminták (angol)](guides/en/showcase.md) · [Közösség (angol)](guides/en/community.md)
+[Telepítés és migrálás (angol)](guides/en/getting-started.md) · [Zenekészítés (angol)](guides/en/creating-music.md) · [Modellek és futtatókörnyezetek (angol)](guides/en/models-and-runtimes.md) · [MCP és fejlesztés (angol)](guides/en/automation-and-development.md) · [Bemutató és hangminták (angol)](guides/en/showcase.md) · [Közösség (angol)](guides/en/community.md)
 
 [![YuE2, MiniMax Music3, ACE-Step, HOT-Step és audio.cpp motorok (angol nyelvű felület)](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/hu.html#screenshots)
 
@@ -150,8 +150,6 @@ Egy háromperces dal átlagos elkészítési ideje a telepítések 30 nap alatt 
 | Videokártya nélkül (processzor) | kb. 2,5 óra | 0,02× |
 
 RTX 4090 kártyán, a modellek betöltése után a **YuE2** Q8_0 csomaggal 30 másodpercnyi zenét körülbelül öt másodperc, egy 3:38-as dalt 46 másodperc alatt készít el. Az **ACE-Step 1.5 Turbo** 30 másodpercnyi zenét fél másodpercen belül állít elő; a **MiniMax Music 3** Minimal csomagja nagyjából háromszor gyorsabb a valós időnél. Az **RVC** 30 másodpercnyi éneket 0,3 másodpercnél rövidebb idő alatt alakít át.
-
-[Összes mérés](guides/en/benchmarks.md): hideg és bemelegített futás, memóriafogyasztás, CUDA 12 és 13, Vulkan, Linux és Radeon.
 
 ## Modellek
 

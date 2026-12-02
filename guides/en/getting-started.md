@@ -13,8 +13,7 @@
     (GTX 900/1000, Titan X/Xp/V, Tesla M40, P40, P100, V100). CUDA 12 also serves
     supported newer cards with a compatible driver below 580. Both packages include
     native images for 7.5, 8.0, 8.6, 8.9, 9.0 and `sm_120a` for GeForce RTX 50.
-    CUDA 12 adds 5.2, 6.0, 6.1 and 7.0. The [speed and memory figures](benchmarks.md)
-    are from the RTX 4090. [NVIDIA compute capabilities](https://developer.nvidia.com/cuda/gpus)
+    CUDA 12 adds 5.2, 6.0, 6.1 and 7.0. [NVIDIA compute capabilities](https://developer.nvidia.com/cuda/gpus)
   - **AMD or Intel — experimental on Vulkan.** The engine can use the card's own Vulkan
     driver. On Windows x64, compatible AMD cards can also install the optional HIP (ROCm)
     component from **Settings → Local engine**; choose **Install HIP component**, then

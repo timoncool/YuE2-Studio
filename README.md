@@ -28,7 +28,7 @@ Choose the model and engine in **Create**. With **YuE2**, describe a style and w
 
 Songs from the older studios can join the same library with their playlists. Listen to the original recording, compare takes or try a different singing voice with RVC. Local engines run on your computer after their components and weights have been downloaded. On Windows, choose the installer with automatic updates or the portable package. [Import your existing library](guides/en/getting-started.md#bring-your-ace-step-or-minimax-library-into-yue2) · [GPU measurements](#how-fast-is-it)
 
-**Guides:** [Get started](guides/en/getting-started.md) · [Create and edit music](guides/en/creating-music.md) · [Models and runtimes](guides/en/models-and-runtimes.md) · [Benchmarks](guides/en/benchmarks.md) · [MCP and development](guides/en/automation-and-development.md) · [Screenshots and samples](guides/en/showcase.md) · [Community](guides/en/community.md)
+**Guides:** [Get started](guides/en/getting-started.md) · [Create and edit music](guides/en/creating-music.md) · [Models and runtimes](guides/en/models-and-runtimes.md) · [MCP and development](guides/en/automation-and-development.md) · [Screenshots and samples](guides/en/showcase.md) · [Community](guides/en/community.md)
 
 ## For AI agents
 
@@ -239,9 +239,6 @@ On our RTX 4090 with the models loaded:
 - **ACE-Step 1.5 Turbo** — 30 seconds of music in under half a second.
 - **MiniMax Music 3**, Minimal set — about three times faster than real time.
 - **RVC** — a new voice for a 30-second vocal in under 0.3 seconds.
-
-Every run, cold and warm, with memory, CUDA 12 and 13, Vulkan, Linux and Radeon:
-[Benchmarks](guides/en/benchmarks.md).
 
 ## Models
 
