@@ -1,0 +1,247 @@
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, beforeEach, expect, it, vi } from 'vitest';
+import type { Song, YueRequest } from '../types';
+import { DraftConflict, DraftStoreError, setDraftStoreForTests, type ScoreDraft } from '../services/scoreEditorDraft';
+import { nativeModelSetStrings } from '../i18n/nativeModelSet';
+import { apiUrl } from '../services/apiBase';
+import { CreatePanel } from './CreatePanel';
+
+const { source } = vi.hoisted(() => ({ source: { id: 'origin', title: 'Source track', audioUrl: '/origin.wav' } as Song }));
+vi.mock('../context/I18nContext', async original => ({
+  ...await original<typeof import('../context/I18nContext')>(),
+  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => String(count) }),
+}));
+vi.mock('../services/studioQueries', async original => ({
+  ...await original<typeof import('../services/studioQueries')>(),
+  useActivity: () => ({ data: [] }),
+  useAssistantStatus: () => ({ data: { available: false } }),
+  useLibrarySongs: () => ({ data: [source] }),
+  useOpenRouterSettings: () => ({ data: { configured: false } }),
+  useSetupStatus: () => ({ data: { ready: true, engine_ready: true } }),
+}));
+vi.mock('./ScoreView', () => ({ ScoreView: () => null }));
+
+globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+const startupDit = 'acestep-v15-xl-turbo-Q4_K_M.gguf';
+const baseDit = 'acestep-v15-xl-base-Q8_0.gguf';
+const draftKey = 'studio.createDraft';
+let record: (ScoreDraft & { abcUpdatedAt?: number }) | null;
+let refuseWrite: boolean;
+let ditDownloaded: boolean;
+let ditDownloading: boolean;
+let root: Root;
+let host: HTMLDivElement;
+let client: QueryClient;
+let sent: YueRequest[];
+
+const installDit = vi.fn();
+const cancelDit = vi.fn();
+const planAce = vi.fn();
+
+beforeEach(() => {
+  record = null;
+  refuseWrite = false;
+  ditDownloaded = false;
+  ditDownloading = false;
+  installDit.mockReset().mockImplementation(() => {
+    ditDownloading = true;
+    return Response.json({ installing: true });
+  });
+  cancelDit.mockReset();
+  planAce.mockReset();
+  localStorage.clear();
+  localStorage.setItem('studio.createFolded', JSON.stringify(['!ace-source']));
+  setDraftStoreForTests({
+    async read() { return record; },
+    async replace(expected, next) {
+      if (refuseWrite) throw new DraftStoreError('write the score draft: QuotaExceededError');
+      if (expected !== (record?.revision ?? null)) throw new DraftConflict();
+      record = { ...next, revision: crypto.randomUUID() };
+      return record;
+    },
+  });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === apiUrl('/v1/ace/plan')) return planAce();
+    if (url === apiUrl('/v1/ace/dits/install')) return options?.method === 'DELETE' ? cancelDit() : installDit();
+    if (url === apiUrl('/v1/ace/dits')) return Response.json({ dits: [
+      { file: startupDit, bytes: 100, installed: true },
+      { file: baseDit, bytes: 100, installed: ditDownloaded, download: ditDownloading ? {
+        downloaded_bytes: ditDownloaded ? 100 : 25, total_bytes: 100, done: ditDownloaded,
+      } : null },
+    ] });
+    if (url === apiUrl('/v1/music/native/acestep-cpp/profiles')) return Response.json({
+      engine: 'acestep-cpp', engine_installed: true,
+      profiles: [{ id: 'original', label: 'Original', ready: true, missing: [], recommended: true, roles: { dit: startupDit } }],
+    });
+    return Response.json({});
+  }));
+  sent = [];
+  client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  host = document.createElement('div');
+  document.body.append(host);
+  root = createRoot(host);
+});
+
+afterEach(() => {
+  act(() => root.unmount());
+  client.clear();
+  host.remove();
+  vi.useRealTimers();
+  vi.unstubAllGlobals();
+  setDraftStoreForTests(null);
+});
+
+const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+const render = async (musicEngine: 'local' | 'acestep-cpp') => {
+  act(() => root.render(<QueryClientProvider client={client}>
+    <CreatePanel musicEngine={musicEngine} onGenerate={request => sent.push(request)} isGenerating={false} queuedScoreComposition={{ current: null }}
+      playlists={[]} playlistId="" onCreatePlaylist={async () => null} onChoosePlaylist={() => undefined} />
+  </QueryClientProvider>));
+  await flush();
+};
+const button = (label: string, within: ParentNode = host) => [...within.querySelectorAll('button')]
+  .find(element => element.textContent?.trim() === label)!;
+const textBox = (label: string) => host.querySelector<HTMLTextAreaElement>(`textarea[aria-label="${label}"]`)!;
+const enter = (label: string, value: string) => act(() => {
+  const element = textBox(label);
+  Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(element, value);
+  element.dispatchEvent(new Event('input', { bubbles: true }));
+});
+const click = (element: HTMLElement) => act(() => element.click());
+const modelSettings = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+const openDits = async () => {
+  click(modelSettings());
+  await flush();
+  const dialog = document.getElementById(modelSettings().getAttribute('aria-controls')!)!;
+  click([...dialog.querySelectorAll('button')].find(element => element.textContent?.startsWith('DiT'))!);
+  return dialog;
+};
+const pickBase = (dialog: HTMLElement) => click([...dialog.querySelectorAll('button')]
+  .find(element => element.textContent?.startsWith('Q8'))!);
+
+it.each(['styleCardTitle', 'lyrics', 'both'] as const)('keeps edits to %s while planning and when undoing the plan', async edited => {
+  let finish!: (response: Response) => void;
+  planAce.mockReturnValue(new Promise<Response>(resolve => { finish = resolve; }));
+  await render('acestep-cpp');
+  enter('aceSongIdea', 'An early train');
+  enter('styleCardTitle', 'Original style');
+  enter('lyrics', 'Original lyrics');
+  click(button('aceInspire'));
+  expect(planAce).toHaveBeenCalledOnce();
+
+  const styleEdited = edited !== 'lyrics';
+  const lyricsEdited = edited !== 'styleCardTitle';
+  if (styleEdited) enter('styleCardTitle', 'New style');
+  if (lyricsEdited) enter('lyrics', 'New lyrics');
+  finish(Response.json({ plan: { caption: 'Planned style', lyrics: 'Planned lyrics', duration: 42 } }));
+  await flush();
+  expect(textBox('styleCardTitle').value).toBe(styleEdited ? 'New style' : 'Planned style');
+  expect(textBox('lyrics').value).toBe(lyricsEdited ? 'New lyrics' : 'Planned lyrics');
+  click(button('aceUndo'));
+  expect(textBox('styleCardTitle').value).toBe(styleEdited ? 'New style' : 'Original style');
+  expect(textBox('lyrics').value).toBe(lyricsEdited ? 'New lyrics' : 'Original lyrics');
+});
+
+it('reopens on the newer local score after IndexedDB refuses an edit, without attaching older MIDI', async () => {
+  const older = 'X:1\nK:C\nCDEF|';
+  const newer = 'X:1\nK:D\nDEFG|';
+  record = { draftId: 'original', revision: 'r1', abc: older, midi: new Uint8Array([77, 84, 104, 100]).buffer };
+  localStorage.setItem(draftKey, JSON.stringify({ abc: older, style: 'folk' }));
+  await render('local');
+  refuseWrite = true;
+  enter('scoreCardTitle', newer);
+  await flush();
+  expect(record.abc).toBe(older);
+  click(button('Details', host.querySelector('[role="alert"]')!));
+  expect(host.textContent).toContain('QuotaExceededError');
+  expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ abc: newer, abcUpdatedAt: expect.any(Number) });
+
+  act(() => root.render(null));
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(newer);
+  click(button('Details', host.querySelector('[role="alert"]')!));
+  expect(host.textContent).toContain('QuotaExceededError');
+
+  act(() => root.render(null));
+  refuseWrite = false;
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(newer);
+  expect(JSON.parse(localStorage.getItem(draftKey)!).abc).toBe(newer);
+  expect(record).toMatchObject({ abc: newer, midi: null });
+});
+
+it('adopts the newer IndexedDB score when the local ABC is out of date', async () => {
+  record = { draftId: 'original', revision: 'r2', abc: 'X:1\nK:D\nDEFG|', abcUpdatedAt: 20, midi: null };
+  localStorage.setItem(draftKey, JSON.stringify({ abc: 'X:1\nK:C\nCDEF|', abcUpdatedAt: 10, style: 'folk' }));
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(record.abc);
+  expect(record.revision).toBe('r2');
+  expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ abc: record.abc, abcUpdatedAt: 20 });
+});
+
+it('uses the requested DiT when it downloads with Model Settings closed', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  let acknowledge!: (response: Response) => void;
+  installDit.mockReturnValue(new Promise<Response>(resolve => { acknowledge = resolve; }));
+  await render('acestep-cpp');
+  enter('styleCardTitle', 'Folk');
+  const dialog = await openDits();
+  pickBase(dialog);
+  click(modelSettings());
+  expect(dialog.isConnected).toBe(false);
+
+  ditDownloading = true;
+  acknowledge(Response.json({ installing: true }));
+  await flush();
+  ditDownloaded = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  click(button('create'));
+  expect(sent).toMatchObject([{ ace: { synth_model: baseDit } }]);
+});
+
+it.each(['lego', 'extract', 'complete'])('requires Base or XL Base for %s before creating', async task => {
+  ditDownloaded = true;
+  await render('acestep-cpp');
+  enter('styleCardTitle', 'Folk');
+  click(host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="aceSource"]')!);
+  click([...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes(source.title))!);
+  click(button(`aceTask_${task}`));
+  click(button('aceTrack_guitar'));
+
+  click(button('create'));
+  expect(sent).toEqual([]);
+  expect(host.querySelector('[data-create-field="ace"]')?.textContent).toContain('aceBaseOnlyPick aceVariant_base / aceVariant_xl-base');
+
+  pickBase(await openDits());
+  click(modelSettings());
+  click(button('create'));
+  expect(sent).toHaveLength(1);
+  expect(sent[0].ace).toMatchObject({ task_type: task, source_song_id: source.id, synth_model: baseDit });
+});
+
+it.each([503, 200])('keeps the pending DiT and shows the reason when cancel is refused (HTTP %d)', async status => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  cancelDit.mockReturnValue(Response.json({ cancelled: false, error: 'Cancel was refused' }, { status }));
+  await render('acestep-cpp');
+  enter('styleCardTitle', 'Folk');
+  const dialog = await openDits();
+  pickBase(dialog);
+  await flush();
+
+  click(dialog.querySelector<HTMLButtonElement>(`button[aria-label="${nativeModelSetStrings.en.cancel}"]`)!);
+  await flush();
+  expect(cancelDit).toHaveBeenCalledOnce();
+  expect(dialog.textContent).toContain('Could not cancel the download');
+  click(button('Details', dialog));
+  expect(dialog.textContent).toContain('Cancel was refused');
+  expect(dialog.querySelector('[role="progressbar"]')).not.toBeNull();
+
+  ditDownloaded = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  click(modelSettings());
+  click(button('create'));
+  expect(sent).toMatchObject([{ ace: { synth_model: baseDit } }]);
+});

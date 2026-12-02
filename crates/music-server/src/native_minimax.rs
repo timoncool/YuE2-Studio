@@ -419,29 +419,32 @@ mod tests {
         fs::write(folder.path().join("cuda12").join(library), b"backend").unwrap();
 
         let mut command = Command::new("minimax");
-        apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), Some(CudaBuild::Cuda12))).unwrap();
+        Device::from_plan(&cuda((8, 9), Some(CudaBuild::Cuda12))).unwrap()
+            .apply(&mut command, folder.path()).unwrap();
         assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
         assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
         assert_eq!(env(&command, "MM3_CUDA_BACKEND"), Some(folder.path().join("cuda12").join(library).as_os_str()));
         assert_eq!(args(&command), ["--device", "CUDA0"]);
 
         let mut command = Command::new("minimax");
-        apply_gpu_plan(&mut command, folder.path(), &cuda((7, 5), Some(CudaBuild::Cuda12))).unwrap();
+        Device::from_plan(&cuda((7, 5), Some(CudaBuild::Cuda12))).unwrap()
+            .apply(&mut command, folder.path()).unwrap();
         assert_eq!(args(&command), ["--device", "CUDA0", "--clamp-fp16"]);
 
         let mut command = Command::new("minimax");
-        let error = apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), Some(CudaBuild::Cuda13))).unwrap_err();
+        let error = Device::from_plan(&cuda((8, 9), Some(CudaBuild::Cuda13))).unwrap()
+            .apply(&mut command, folder.path()).unwrap_err();
         assert!(error.to_string().contains("cuda13 backend is missing"), "{error}");
-        let error = apply_gpu_plan(&mut command, folder.path(), &cuda((8, 9), None)).unwrap_err();
+        let error = Device::from_plan(&cuda((8, 9), None)).unwrap_err();
         assert!(error.to_string().contains("no CUDA build"), "{error}");
 
         let mut command = Command::new("minimax");
-        apply_gpu_plan(&mut command, folder.path(), &vulkan()).unwrap();
+        Device::from_plan(&vulkan()).unwrap().apply(&mut command, folder.path()).unwrap();
         assert_eq!(args(&command), ["--device", "Vulkan1"]);
         assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
 
         let mut command = Command::new("minimax");
-        apply_gpu_plan(&mut command, folder.path(), &crate::EngineOptions::default()).unwrap();
+        Device::Default.apply(&mut command, folder.path()).unwrap();
         assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
     }
 
@@ -632,7 +635,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn minimax_starts_and_stops_an_owned_http_process() {
+    async fn minimax_reuses_an_owned_http_process_only_on_the_same_device() {
+        use crate::{gpu_plan_fixtures::cuda, hardware::CudaBuild};
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut command = Command::new(env::current_exe().unwrap());
@@ -648,10 +653,30 @@ mod tests {
         drop(listener);
         let mut child = Running::spawn(command, port).unwrap();
         child.wait_ready(Duration::from_secs(10)).await.unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            executable: folder.path().join("mm-server"),
+            models_root: folder.path().to_owned(),
+            runtime_dirs: Vec::new(),
+            adapters_root: None,
+        };
+        let plan = cuda((8, 9), Some(CudaBuild::Cuda12));
+        let mut other_plan = plan.clone();
+        other_plan.resolved_cuda_gpu.as_mut().unwrap().uuid =
+            "GPU-00000000-0000-0000-0000-000000000003".into();
+        child.launch = Some((launch.clone(), Device::from_plan(&plan).unwrap()));
         let runtime = Runtime::default();
         *runtime.running.lock().await = Some(child);
+
+        runtime.start_with_device(launch.clone(), folder.path(), || Device::from_plan(&plan))
+            .await.unwrap();
         assert!(runtime.healthy().await);
-        runtime.stop().await;
+
+        let error = runtime.start_with_device(launch, folder.path(), || Device::from_plan(&other_plan))
+            .await.err().unwrap();
+        assert!(error.to_string().contains("cuda12 backend is missing"), "{error}");
+        assert!(runtime.running.lock().await.is_none());
         assert!(!runtime.healthy().await);
         assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     }
@@ -801,10 +826,25 @@ impl Runtime {
     ) -> Result<Client> {
         let launch = tokio::task::spawn_blocking(move || install.for_profile(profile, replay_files.as_ref()))
             .await.context("the MiniMax model check stopped")??;
+        self.start_with_device(launch, data_root, || {
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            Device::from_plan(&plan)
+        }).await
+    }
 
+    async fn start_with_device(
+        &self,
+        launch: Launch,
+        data_root: &Path,
+        select_device: impl FnOnce() -> Result<Device>,
+    ) -> Result<Client> {
         let mut running = self.running.lock().await;
+        let device = select_device()?;
         if let Some(current) = running.as_mut() {
-            if current.launch.as_ref() == Some(&launch) && current.child.try_wait()?.is_none() {
+            let same_launch = current.launch.as_ref().is_some_and(|(old_launch, old_device)| {
+                old_launch == &launch && old_device == &device
+            });
+            if same_launch && current.child.try_wait()?.is_none() {
                 // A long decode may briefly delay HTTP. Let the caller surface
                 // the health failure; never spawn over an owned live process.
                 if current.client.0.health().await {
@@ -812,6 +852,7 @@ impl Runtime {
                 }
                 bail!("The MiniMax process is running but its health endpoint did not respond");
             }
+            current.stop()?;
             running.take();
         }
 
@@ -820,7 +861,7 @@ impl Runtime {
         let port = listener.local_addr()?.port();
         let log = data_root.join("minimax-engine.log");
         let log_start = fs::metadata(&log).map_or(0, |meta| meta.len());
-        let command = launch.command(port, data_root)?;
+        let command = launch.command(port, data_root, &device)?;
         drop(listener);
         let mut current = Running::spawn(command, port)?;
         if let Err(error) = current.wait_ready(Duration::from_secs(30)).await {
@@ -828,7 +869,7 @@ impl Runtime {
             let context = startup_failure_context(&log, log_start);
             return Err(error).context(context);
         }
-        current.launch = Some(launch);
+        current.launch = Some((launch, device));
         let client = current.client.clone();
         *running = Some(current);
         Ok(client)
@@ -1128,41 +1169,76 @@ fn override_path(primary: &str, legacy: &str) -> Option<PathBuf> {
         .map(PathBuf::from)
 }
 
-/// The engine runs on the card the plan chose: the CUDA card with the build folder's backend, else the Vulkan device,
-/// else the processor.
-fn apply_gpu_plan(command: &mut Command, folder: &Path, plan: &crate::EngineOptions) -> Result<()> {
-    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
-    if let Some(card) = &plan.resolved_cuda_gpu {
-        let build = card.build.context("MiniMax has no CUDA build for the selected card")?;
-        let library = if cfg!(windows) {
-            "ggml-cuda.dll"
-        } else {
-            "libggml-cuda.so"
-        };
-        let backend = folder.join(build.folder()).join(library);
-        if backend.is_file() {
-            command.env("MM3_CUDA_BACKEND", backend);
-        } else if !folder.join(library).is_file() {
-            bail!(
-                "MiniMax {} backend is missing from {}",
-                build.folder(),
-                folder.display()
-            );
-        }
-        apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
-        command.args(["--device", "CUDA0"]);
-        if card.compute < (8, 0) {
-            command.arg("--clamp-fp16");
-        }
-    } else if let Some(card) = &plan.resolved_vulkan_gpu {
-        apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
-    } else if !cfg!(target_os = "macos") {
-        command.args(["--device", "CPU"]);
-    }
-    Ok(())
+#[derive(Debug, PartialEq, Eq)]
+enum Device {
+    Cuda {
+        uuid: String,
+        build: crate::hardware::CudaBuild,
+        clamp_fp16: bool,
+    },
+    Vulkan {
+        index: u32,
+        identity: String,
+    },
+    Default,
 }
 
-#[derive(Debug, PartialEq, Eq)]
+impl Device {
+    fn from_plan(plan: &crate::EngineOptions) -> Result<Self> {
+        if let Some(card) = &plan.resolved_cuda_gpu {
+            Ok(Self::Cuda {
+                uuid: card.uuid.clone(),
+                build: card.build.context("MiniMax has no CUDA build for the selected card")?,
+                clamp_fp16: card.compute < (8, 0),
+            })
+        } else if let Some(card) = &plan.resolved_vulkan_gpu {
+            Ok(Self::Vulkan {
+                index: card.index,
+                identity: card.identity.clone(),
+            })
+        } else {
+            Ok(Self::Default)
+        }
+    }
+
+    fn apply(&self, command: &mut Command, folder: &Path) -> Result<()> {
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        match self {
+            Self::Cuda { uuid, build, clamp_fp16 } => {
+                let library = if cfg!(windows) {
+                    "ggml-cuda.dll"
+                } else {
+                    "libggml-cuda.so"
+                };
+                let backend = folder.join(build.folder()).join(library);
+                if backend.is_file() {
+                    command.env("MM3_CUDA_BACKEND", backend);
+                } else if !folder.join(library).is_file() {
+                    bail!(
+                        "MiniMax {} backend is missing from {}",
+                        build.folder(),
+                        folder.display()
+                    );
+                }
+                apply_child_gpu(command, ChildGpu::Cuda(uuid));
+                command.args(["--device", "CUDA0"]);
+                if *clamp_fp16 {
+                    command.arg("--clamp-fp16");
+                }
+            }
+            Self::Vulkan { index, .. } => {
+                apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{index}")));
+            }
+            Self::Default if !cfg!(target_os = "macos") => {
+                command.args(["--device", "CPU"]);
+            }
+            Self::Default => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Launch {
     executable: PathBuf,
     models_root: PathBuf,
@@ -1171,7 +1247,7 @@ struct Launch {
 }
 
 impl Launch {
-    fn command(&self, port: u16, data_root: &Path) -> Result<Command> {
+    fn command(&self, port: u16, data_root: &Path, device: &Device) -> Result<Command> {
         let folder = self
             .executable
             .parent()
@@ -1194,8 +1270,7 @@ impl Launch {
         if let Some(root) = &self.adapters_root {
             command.arg("--adapters").arg(root);
         }
-        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
-        apply_gpu_plan(&mut command, folder, &plan)?;
+        device.apply(&mut command, folder)?;
 
         // Use the engine bundle and its installed runtime before inherited
         // search paths, without borrowing the YuE2 AppImage libraries.
@@ -1234,7 +1309,7 @@ impl Launch {
 struct Running {
     child: Child,
     client: Client,
-    launch: Option<Launch>,
+    launch: Option<(Launch, Device)>,
 }
 
 impl Running {
@@ -1269,13 +1344,18 @@ impl Running {
         .await
         .context("waiting for the MiniMax loopback listener timed out")?
     }
+
+    fn stop(&mut self) -> Result<()> {
+        if self.child.try_wait().context("check the MiniMax process")?.is_none() {
+            self.child.kill().context("stop MiniMax")?;
+            self.child.wait().context("wait for MiniMax to stop")?;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        let _ = self.stop();
     }
 }

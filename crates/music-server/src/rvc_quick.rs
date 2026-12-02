@@ -1028,18 +1028,27 @@ async fn prepare_stems(
         anyhow::ensure!(wanted.iter().all(|name| written.contains(name)), "Missing separated stems.");
         if let Some(staged_id) = staged_id {
             anyhow::ensure!(!run.cancelled(), "Separation cancelled.");
-            let stems: Vec<_> = written.iter()
-                .map(|name| (stem_path(&state, &staged_id, name), stem_path(&state, &id, name)))
-                .collect();
-            let stale = (engine == separation::Engine::Htdemucs)
-                .then(|| stem_path(&state, &id, "instrumental"));
-            publish_stems(&state.stem_revisions, &stems, stale.as_deref())?;
+            publish_reseparated_stems(&state.library, &state.stem_revisions, &id, &staged_id, engine, &written)?;
         }
         Ok(())
     })
     .await
     .map_err(internal)?;
     outcome.map_err(|error| coded_error(StatusCode::BAD_GATEWAY, "separation_failed", format!("{error:#}")))
+}
+
+fn publish_reseparated_stems(
+    library: &crate::library::Library, revisions: &StemRevisions, id: &str, staged_id: &str,
+    engine: separation::Engine, written: &[String],
+) -> anyhow::Result<()> {
+    let stems: Vec<_> = written.iter().map(|name| {
+        (crate::library_stem_path(library, staged_id, name), crate::library_stem_path(library, id, name))
+    }).collect();
+    let replaces_backing = engine == separation::Engine::Htdemucs && separation::STEMS.iter()
+        .filter(|name| **name != "vocals")
+        .all(|name| written.iter().any(|written| written.as_str() == *name));
+    let stale = replaces_backing.then(|| crate::library_stem_path(library, id, "instrumental"));
+    publish_stems(revisions, &stems, stale.as_deref())
 }
 
 fn set_aside_path(path: &FsPath) -> PathBuf {
@@ -1451,17 +1460,34 @@ mod tests {
     }
 
     #[test]
-    fn new_stems_replace_the_old_ones_together_and_the_stale_mix_goes() {
+    fn forced_htdemucs_preview_keeps_the_roformer_instrumental_until_backing_is_replaced() {
         let scratch = tempfile::tempdir().unwrap();
-        let stems = stem_files(scratch.path(), &[("song-vocals.wav", "new vocals"), ("song-drums.wav", "new drums")]);
-        std::fs::write(&stems[0].1, "old vocals").unwrap();
-        let stale = scratch.path().join("song-instrumental.wav");
-        std::fs::write(&stale, "old mix").unwrap();
-        publish_stems(&StemRevisions::default(), &stems, Some(&stale)).unwrap();
-        assert_eq!(std::fs::read_to_string(&stems[0].1).unwrap(), "new vocals");
-        assert_eq!(std::fs::read_to_string(&stems[1].1).unwrap(), "new drums");
-        assert!(!stale.exists());
-        assert!(!set_aside_path(&stems[0].1).exists());
+        let library = library(scratch.path());
+        std::fs::create_dir_all(library.media_dir()).unwrap();
+        let revisions = StemRevisions::default();
+        let vocals = crate::library_stem_path(&library, "song", "vocals");
+        let instrumental = crate::library_stem_path(&library, "song", "instrumental");
+        let staged_vocals = crate::library_stem_path(&library, "staged", "vocals");
+        std::fs::write(&vocals, "RoFormer vocals").unwrap();
+        std::fs::write(&instrumental, "RoFormer instrumental").unwrap();
+        std::fs::write(&staged_vocals, "HT-Demucs vocals").unwrap();
+
+        publish_reseparated_stems(&library, &revisions, "song", "staged", separation::Engine::Htdemucs,
+            &["vocals".into()]).unwrap();
+        assert_eq!(std::fs::read_to_string(&vocals).unwrap(), "HT-Demucs vocals");
+        assert_eq!(std::fs::read_to_string(&instrumental).unwrap(), "RoFormer instrumental");
+
+        let written: Vec<_> = separation::STEMS.iter().map(|&name| name.to_owned()).collect();
+        for name in &written {
+            std::fs::write(crate::library_stem_path(&library, "staged", name), name).unwrap();
+        }
+        publish_reseparated_stems(&library, &revisions, "song", "staged", separation::Engine::Htdemucs, &written).unwrap();
+        for name in &written {
+            let path = crate::library_stem_path(&library, "song", name);
+            assert_eq!(std::fs::read_to_string(&path).unwrap(), name.as_str());
+            assert!(!set_aside_path(&path).exists());
+        }
+        assert!(!instrumental.exists());
     }
 
     #[test]

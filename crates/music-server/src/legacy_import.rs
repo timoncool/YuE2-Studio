@@ -321,12 +321,10 @@ fn merge_takes(target: &mut Song, patch: &Song, whole_category: bool) -> Result<
     let fill_selection = whole_category && absent(target, Category::Takes);
     let metadata = target.metadata.as_object_mut().context("Invalid destination song metadata")?;
     let mut changed = false;
-    for (key, allowed) in [("original_audio_path", true), ("active_version", fill_selection)] {
-        if allowed && metadata.get(key).is_none_or(Value::is_null) {
-            if let Some(value) = patch.metadata.get(key).filter(|value| !value.is_null()) {
-                metadata.insert(key.to_owned(), value.clone());
-                changed = true;
-            }
+    if metadata.get("original_audio_path").is_none_or(Value::is_null) {
+        if let Some(original) = patch.metadata.get("original_audio_path").filter(|value| !value.is_null()) {
+            metadata.insert("original_audio_path".to_owned(), original.clone());
+            changed = true;
         }
     }
     if let Some(incoming) = patch.metadata["audio_versions"].as_array().filter(|versions| !versions.is_empty()) {
@@ -347,6 +345,20 @@ fn merge_takes(target: &mut Song, patch: &Song, whole_category: bool) -> Result<
                 changed = true;
             }
         }
+    }
+    if let Some(active) = patch.metadata.get("active_version").filter(|value| fill_selection && !value.is_null()) {
+        let version = active.as_str().context("Invalid active take ID in source song")?;
+        let file = if version == "original" {
+            metadata.get("original_audio_path").and_then(Value::as_str)
+        } else {
+            metadata.get("audio_versions").and_then(Value::as_array).into_iter().flatten()
+                .find(|take| take["id"].as_str() == Some(version))
+                .and_then(|take| take["file"].as_str())
+        }
+        .with_context(|| format!("No imported audio file for active take {version} of {}", target.title))?;
+        target.audio_path = Some(file.to_owned());
+        metadata.insert("active_version".to_owned(), active.clone());
+        changed = true;
     }
     Ok(changed)
 }
@@ -736,7 +748,8 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
             let mut selected_item = item.clone();
             if selected_takes {
                 skip.remove(&Category::Takes);
-                // Retrying a take must not implicitly copy or change the main audio.
+                // The whole category can select a file copied as a take; the main
+                // audio is only copied separately when it was also selected.
                 let skip_audio = skip.remove(&Category::Audio);
                 if skip_audio {
                     song.audio_path = None;
@@ -997,6 +1010,50 @@ mod tests {
         assert_eq!(fs::read(new.media_dir().join(versions[1]["file"].as_str().unwrap()))?, b"recovered");
         assert!(pending()?.categories.is_empty());
         assert!(pending()?.takes.is_empty());
+        assert_eq!(transfer(&new, &source)?["updated"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn take_backfill_updates_the_playing_file_before_the_old_take_is_deleted() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        for (file, audio) in [("original.wav", "original"), ("a.wav", "take A"), ("b.wav", "take B")] {
+            fs::write(old.media_dir().join(file), audio)?;
+        }
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song','a.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
+                [json!({"original_audio_path": "original.wav", "active_version": "a", "audio_versions": [
+                    {"id": "a", "file": "a.wav"}, {"id": "b", "file": "b.wav"}
+                ]}).to_string()])?;
+            Ok(())
+        })?;
+
+        let first = transfer_selected(&new, &source, &HashSet::from([Category::Takes]))?;
+        assert_eq!(first["added"], 1);
+        assert_eq!(first["errors"], json!([]));
+        let song = new.list_songs()?.remove(0);
+        assert!(song.metadata.get("active_version").is_none());
+        let take_a = new.media_file(song.audio_path.as_deref().context("Missing initial audio path")?)
+            .context("Missing initially imported take A")?;
+        assert_eq!(fs::read(&take_a)?, b"take A");
+        old.select_song_version("old", "b")?.context("Missing source song")?;
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([]));
+        let song = new.get_song(&song.id)?.context("Missing destination song after backfill")?;
+        assert_eq!(song.metadata["active_version"], "b");
+        let take_b = new.media_path_for_version(&song, "b").context("Missing imported take B")?;
+        let (song, deleted) = new.remove_song_version(&song.id, "a")?.context("Missing destination song")?;
+        assert_eq!(deleted.as_deref(), Some(take_a.as_path()));
+        fs::remove_file(take_a)?;
+        assert_eq!(new.media_path_for_song(&song), Some(take_b.clone()));
+        assert_eq!(fs::read(take_b)?, b"take B");
         assert_eq!(transfer(&new, &source)?["updated"], 0);
         Ok(())
     }

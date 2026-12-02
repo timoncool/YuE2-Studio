@@ -1,5 +1,7 @@
 use super::*;
+use crate::rvc_fast_install::RuntimeBackend;
 use crate::rvc_quick::{Failure, internal, invalid};
+use crate::tool_device::Device;
 use axum::extract::rejection::JsonRejection;
 use serde_json::json;
 use std::path::Path as FsPath;
@@ -76,7 +78,7 @@ pub(super) async fn setup(State(state): State<AppState>) -> Result<Json<Value>, 
 }
 
 pub(super) async fn install(State(state): State<AppState>) -> Result<Json<Value>, Failure> {
-    let build = selected_build(&state).await?;
+    let build = selected_build(tool_device_of(&state, "voice").await)?;
     let mut installer = state.rvc_quick.installer.state.lock().await;
     if installer.attempt.is_some() {
         return Ok(Json(json!({"started": false, "installing": true})));
@@ -140,10 +142,18 @@ pub(super) async fn cancel_install(State(state): State<AppState>) -> Json<Value>
 }
 
 async fn setup_status(state: &AppState) -> Value {
-    let native = fast_status(update_data_root(state), false).await;
-    let metal = fast_status(update_data_root(state), true).await;
+    let device = tool_device_of(state, "voice").await;
+    let native_runtime = rvc_fast_install::selected_backend(false);
+    let native = match backend_device_refusal(device, Backend::VocalFastRs, native_runtime) {
+        Some(reason) => Err(reason.to_owned()),
+        None => fast_status(update_data_root(state), false).await,
+    };
+    let metal = match backend_device_refusal(device, Backend::VocalFastMetal, None) {
+        Some(reason) => Err(reason.to_owned()),
+        None => fast_status(update_data_root(state), true).await,
+    };
     let native_ready = native.as_ref().is_ok_and(|ready| *ready);
-    let build = selected_build(state).await;
+    let build = selected_build(device);
     let model_installed = model_ready(state);
     let audio_ready = build.as_ref().is_ok_and(|build| model_installed && state.acpp.installed(*build));
     let missing_bytes = build.as_ref().ok().map(|build| {
@@ -160,20 +170,23 @@ async fn setup_status(state: &AppState) -> Value {
     let download = install_progress(installing, installer.error_code, missing_bytes, model_progress, runtime_progress);
     let fallback_error = build.err().map(|(_, Json(error))| error);
     let effective = effective_backend(Backend::Auto, native_ready, audio_ready);
-    let burn = crate::rvc_burn::Runtime::discover(state).ready(false);
+    let burn = match backend_device_refusal(device, Backend::BurnCuda, None) {
+        Some(reason) => Err(reason.to_owned()),
+        None => crate::rvc_burn::Runtime::discover(state).ready(false).map_err(|error| error.to_string()),
+    };
     json!({
         "effective_backend": effective,
         "installing": installing,
         "download": download,
         "backends": {
-            "vocal-fast-rs": { "ready": native_ready, "can_start": native.is_ok(), "reason": native.err(), "runtime": crate::rvc_fast_install::selected_backend(false) },
+            "vocal-fast-rs": { "ready": native_ready, "can_start": native.is_ok(), "reason": native.err(), "runtime": native_runtime },
             "vocal-fast-metal": { "supported": crate::rvc_fast_install::selected_backend(true).is_some(), "ready": metal.as_ref().is_ok_and(|ready| *ready), "can_start": metal.is_ok(), "reason": metal.err() },
             "audio.cpp": {
                 "ready": audio_ready, "missing_bytes": missing_bytes,
                 "reason": fallback_error.as_ref().and_then(|error| error["error"].as_str()),
                 "code": fallback_error.as_ref().and_then(|error| error["code"].as_str()),
             },
-            "burn-cuda": { "ready": burn.is_ok(), "reason": burn.err().map(|error| error.to_string()) },
+            "burn-cuda": { "ready": burn.is_ok(), "reason": burn.err() },
         },
     })
 }
@@ -197,6 +210,20 @@ fn install_progress(
         progress["code"] = json!(code);
     }
     progress
+}
+
+fn backend_device_refusal(device: Device, backend: Backend, runtime: Option<RuntimeBackend>) -> Option<&'static str> {
+    if device != Device::Cpu {
+        return None;
+    }
+    match backend {
+        Backend::VocalFastRs if runtime != Some(RuntimeBackend::CpuGraph) => {
+            Some("vocal-fast-rs has no CPU runtime on this machine.")
+        }
+        Backend::VocalFastMetal => Some("vocal-fast-metal requires the GPU."),
+        Backend::BurnCuda => Some("RVC Burn requires an NVIDIA CUDA GPU and cannot run on the processor."),
+        _ => None,
+    }
 }
 
 fn effective_backend(requested: Backend, native_ready: bool, audio_ready: bool) -> Option<Backend> {
@@ -229,11 +256,8 @@ async fn fast_availability(
     .map_err(|error| format!("The vocal-fast-rs readiness check stopped: {error}"))?
 }
 
-async fn selected_build(
-    state: &AppState,
-) -> Result<acpp_server::asset::Build, Failure> {
-    tool_build(state, "voice")
-        .await
+fn selected_build(device: Device) -> Result<acpp_server::asset::Build, Failure> {
+    tool_device::build("voice", device)
         .map_err(|error| coded_error(StatusCode::CONFLICT, "fallback_unavailable", format!("{error:#}")))
 }
 
@@ -319,14 +343,31 @@ async fn process_conversion(
     }
     let voice_root = update_data_root(&state).join("rvc/voices");
     let voice = rvc_quick::installed_voice(&state, &request.voice_id)?;
-    let burn = (voice.format == rvc_voices::VoiceFormat::BurnSafetensors)
-        .then(|| crate::rvc_burn::Runtime::discover(&state));
-    if burn.is_some() && !matches!(request.backend, Backend::Auto | Backend::BurnCuda) {
+    let trained = voice.format == rvc_voices::VoiceFormat::BurnSafetensors;
+    if trained && !matches!(request.backend, Backend::Auto | Backend::BurnCuda) {
         return Err(invalid("A trained Safetensors voice needs the RVC Burn backend."));
     }
-    if burn.is_none() && request.backend == Backend::BurnCuda {
+    if !trained && request.backend == Backend::BurnCuda {
         return Err(invalid("RVC Burn needs a trained Safetensors voice."));
     }
+    let device = tool_device_of(&state, "voice").await;
+    let preferred = match request.backend {
+        Backend::Auto if trained => Backend::BurnCuda,
+        Backend::Auto => Backend::VocalFastRs,
+        explicit => explicit,
+    };
+    let native_runtime = if device == Device::Cpu && preferred == Backend::VocalFastRs {
+        rvc_fast_install::selected_backend(false)
+    } else {
+        None
+    };
+    let device_refusal = backend_device_refusal(device, preferred, native_runtime);
+    if let Some(reason) = device_refusal
+        && (trained || request.backend != Backend::Auto)
+    {
+        return Err(coded_error(StatusCode::CONFLICT, "backend_device_mismatch", reason));
+    }
+    let burn = trained.then(|| crate::rvc_burn::Runtime::discover(&state));
     let burn_lease = if let Some(runtime) = &burn {
         runtime.ready(false).map_err(|error| coded_error(
             StatusCode::CONFLICT,
@@ -355,7 +396,9 @@ async fn process_conversion(
     if let Some(run) = &quick {
         run.converting()?;
     }
-    let native = if burn.is_some() || request.backend == Backend::AudioCpp {
+    let native = if let Some(reason) = device_refusal {
+        Err(reason.to_owned())
+    } else if burn.is_some() || request.backend == Backend::AudioCpp {
         Err("audio.cpp was explicitly requested.".into())
     } else {
         fast_availability(
@@ -367,7 +410,7 @@ async fn process_conversion(
     if quick.as_ref().is_some_and(|run| run.cancelled()) {
         return Err(bad_gateway("RVC conversion cancelled."));
     }
-    let build = selected_build(&state).await;
+    let build = selected_build(device);
     let audio_build = build.as_ref().ok().copied()
         .filter(|build| model_ready(&state) && state.acpp.installed(*build));
     let effective = if burn.is_some() {
@@ -380,7 +423,12 @@ async fn process_conversion(
         return Err(coded_error(StatusCode::CONFLICT, code, reason));
     } else {
         build?;
-        return Err(coded_error(StatusCode::CONFLICT, "engine_missing", "Install the RVC conversion components first."));
+        let reason = if device == Device::Cpu {
+            "Install the audio.cpp CPU runtime and RVC model to convert on the processor."
+        } else {
+            "Install the RVC conversion components first."
+        };
+        return Err(coded_error(StatusCode::CONFLICT, "engine_missing", reason));
     };
     let model = state.separator.downloader().path_of(model());
     let result = tokio::task::spawn_blocking(move || {
@@ -821,6 +869,24 @@ mod tests {
             Some(Backend::VocalFastMetal)
         );
         assert!(effective_backend(Backend::VocalFastMetal, false, true).is_none());
+    }
+
+    #[test]
+    fn voice_cpu_excludes_rtx_even_if_ready_and_uses_the_audio_cpp_cpu_build() {
+        let rtx = Some(RuntimeBackend::TensorRtRtx);
+        let refusal = backend_device_refusal(Device::Cpu, Backend::VocalFastRs, rtx);
+        assert!(refusal.unwrap().contains("no CPU runtime"));
+        assert_eq!(backend_device_refusal(Device::Auto, Backend::VocalFastRs, rtx), None);
+        let native_ready = true;
+        let eligible_native = native_ready && refusal.is_none();
+        assert_eq!(effective_backend(Backend::Auto, eligible_native, true), Some(Backend::AudioCpp));
+        assert_eq!(effective_backend(Backend::Auto, eligible_native, false), None);
+        assert_eq!(selected_build(Device::Cpu).unwrap(), acpp_server::asset::Build::Cpu);
+
+        let cpu_graph = Some(RuntimeBackend::CpuGraph);
+        assert_eq!(backend_device_refusal(Device::Cpu, Backend::VocalFastRs, cpu_graph), None);
+        assert!(backend_device_refusal(Device::Cpu, Backend::VocalFastMetal, None).is_some());
+        assert!(backend_device_refusal(Device::Cpu, Backend::BurnCuda, None).is_some());
     }
 
     #[test]

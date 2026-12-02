@@ -206,6 +206,7 @@ struct AppState {
     rvc_quick: Arc<rvc_quick::Queue>,
     rvc_auditions: Arc<rvc_audition::Cache>,
     settings_path: PathBuf,
+    settings_problem: Option<Arc<StudioSettingsProblem>>,
     openrouter_catalog: Arc<RwLock<OpenRouterCatalogState>>,
     library: library::Library,
     /// Owned local engine process, when this service started one.
@@ -1671,10 +1672,16 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         anyhow::bail!("this process already hosts the studio on port {}", listen_port());
     }
     let settings_path = studio_settings_path();
-    let (persisted, gpu_reselect) = tokio::task::spawn_blocking({
+    let StudioSettingsLoad { persisted, gpu_reselect, problem: settings_problem } = tokio::task::spawn_blocking({
         let path = settings_path.clone();
         move || load_studio_settings(&path, hardware::nvidia_cards)
     }).await??;
+    if let Some(problem) = &settings_problem {
+        eprintln!("{}", problem.error);
+        if let Some(backup_error) = &problem.backup_error {
+            eprintln!("{backup_error}");
+        }
+    }
     let saved_engine_options = persisted.as_ref().map(|settings| settings.engine_options.clone().migrated()).unwrap_or_default();
     let gpu_plan = build_engine_gpu_cache(&saved_engine_options).await.map_err(anyhow::Error::msg)?;
     *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(gpu_plan);
@@ -1838,6 +1845,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
             settings_path.parent().expect("settings file has a data directory"),
         )),
         settings_path,
+        settings_problem: settings_problem.map(Arc::new),
         openrouter_catalog: Arc::new(RwLock::new(OpenRouterCatalogState::default())),
         library: library::Library::open_default()?,
         engine: Arc::new(tokio::sync::Mutex::new(None)),
@@ -5720,11 +5728,13 @@ async fn restore_download(state: &AppState) -> Option<downloads::DownloadProgres
 async fn mic_state() -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     tokio::task::spawn_blocking(|| {
         let devices = mic::input_devices();
+        let take = MicTake::lock()?;
         let status = mic::status().map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, error.code, error.detail))?;
         let recording = status.elapsed.is_some();
         let mut response = serde_json::json!({
             "devices": devices,
             "recording": recording,
+            "recording_id": take.as_ref().filter(|_| recording).map(|take| take.id),
             "seconds": status.elapsed.map(|since| since.as_secs_f64()),
             "level": if recording { mic::level() } else { 0.0 },
             "full": status.full,
@@ -5745,6 +5755,19 @@ fn mic_refusal(status: StatusCode, code: &str, detail: impl Into<String>) -> (St
 /// The longest take the microphone records when the window names none, and the most it may name.
 const MIC_LIMIT_SECONDS: f64 = 600.0;
 
+struct MicTake {
+    id: uuid::Uuid,
+    min_seconds: Option<f64>,
+}
+
+impl MicTake {
+    fn lock() -> Result<std::sync::MutexGuard<'static, Option<Self>>, (StatusCode, Json<Value>)> {
+        // Hold this guard across recorder operations so the ID cannot drift to another WAV.
+        static TAKE: std::sync::Mutex<Option<MicTake>> = std::sync::Mutex::new(None);
+        TAKE.lock().map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))
+    }
+}
+
 #[derive(Deserialize, Default)]
 struct MicStart {
     device: Option<String>,
@@ -5754,25 +5777,20 @@ struct MicStart {
 }
 
 impl MicStart {
-    fn lock_take_minimum() -> Result<std::sync::MutexGuard<'static, Option<f64>>, (StatusCode, Json<Value>)> {
-        // Keep the minimum and the shared WAV paired with the recorder across start and stop.
-        static TAKE_MINIMUM: std::sync::Mutex<Option<f64>> = std::sync::Mutex::new(None);
-        TAKE_MINIMUM.lock().map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))
-    }
-
-    fn record(self, path: &std::path::Path) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
+    fn record(self, library: &library::Library) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
         let device = self.device.filter(|device| !device.trim().is_empty());
         let limit = Some(self.limit_seconds.unwrap_or(MIC_LIMIT_SECONDS).clamp(1.0, MIC_LIMIT_SECONDS));
-        let mut take_minimum = Self::lock_take_minimum()?;
-        mic::start(path, device, limit)
+        let id = uuid::Uuid::now_v7();
+        let mut take = MicTake::lock()?;
+        mic::start(&mic_take_path(library, id), device, limit)
             .map_err(|refusal| mic_refusal(StatusCode::CONFLICT, refusal.code, refusal.detail))?;
-        *take_minimum = self.min_seconds;
-        Ok(Json(serde_json::json!({ "recording": true, "limit_seconds": limit })))
+        *take = Some(MicTake { id, min_seconds: self.min_seconds });
+        Ok(Json(serde_json::json!({ "recording": true, "recording_id": id, "limit_seconds": limit })))
     }
 }
 
-fn mic_take_path(library: &library::Library) -> PathBuf {
-    library.media_dir().join(format!("recording-{}.wav", uuid::Uuid::now_v7()))
+fn mic_take_path(library: &library::Library, id: uuid::Uuid) -> PathBuf {
+    library.media_dir().join(format!("recording-{id}.wav"))
 }
 
 async fn require_host_mic_start(
@@ -5795,14 +5813,14 @@ async fn require_host_mic_start(
 /// Starts recording from the microphone on the host computer.
 async fn mic_start(State(state): State<AppState>, body: Option<Json<MicStart>>) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
     let body = body.map(|Json(body)| body).unwrap_or_default();
-    let path = mic_take_path(&state.library);
-    tokio::task::spawn_blocking(move || body.record(&path))
+    tokio::task::spawn_blocking(move || body.record(&state.library))
         .await
         .map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error.to_string()))?
 }
 
 #[derive(Deserialize, Default)]
 struct MicStop {
+    recording_id: Option<uuid::Uuid>,
     /// The library song's name, in the person's language, given by the place that records.
     title: Option<String>,
     /// Drops the take: a cancelled countdown, or a take to record again.
@@ -5825,14 +5843,29 @@ async fn mic_stop(State(state): State<AppState>, headers: axum::http::HeaderMap,
 
 impl MicStop {
     fn finish(self, library: &library::Library) -> Result<Json<Value>, (StatusCode, Json<Value>)> {
-        let mut take_minimum = MicStart::lock_take_minimum()?;
+        let id = self.recording_id.ok_or_else(|| mic_refusal(
+            StatusCode::BAD_REQUEST, "recording_id_required", "Name the microphone recording to stop.",
+        ))?;
+        let mut take = MicTake::lock()?;
+        let current = take.as_ref().ok_or_else(|| mic_refusal(
+            StatusCode::CONFLICT, "not_recording", "The microphone is not recording.",
+        ))?;
+        if current.id != id {
+            return Err(mic_refusal(
+                StatusCode::CONFLICT, "recording_mismatch", "This request names a different microphone recording.",
+            ));
+        }
+        let started_minimum = current.min_seconds;
         let path = mic::stop().map_err(|error| {
             let status = if error.code == "not_recording" { StatusCode::CONFLICT } else { StatusCode::INTERNAL_SERVER_ERROR };
             mic_refusal(status, error.code, error.detail)
         })?;
-        let started_minimum = take_minimum.take();
+        *take = None;
+        drop(take);
         if self.discard {
-            let _ = std::fs::remove_file(&path);
+            fs::remove_file(&path).map_err(|error| mic_refusal(
+                StatusCode::INTERNAL_SERVER_ERROR, "recording_discard_failed", format!("{}: {error}", path.display()),
+            ))?;
             return Ok(Json(serde_json::json!({ "discarded": true })));
         }
         let (peak, seconds) = mic::measure(&path).map_err(|error| mic_refusal(StatusCode::INTERNAL_SERVER_ERROR, "unavailable", error))?;
@@ -7508,6 +7541,7 @@ async fn health(State(state): State<AppState>) -> Json<Value> {
         "runtime": "native",
         "service_executable": executable,
         "engine_bundle_present": engine_available,
+        "settings_error": state.settings_problem.as_deref(),
         "music_engine": {
             "id": PRIMARY_MUSIC_ENGINE_ID,
             "base_url": state.music_server.base_url,
@@ -7750,7 +7784,7 @@ async fn update_engine_options(
             *identity = VulkanIdentity::parse(identity).expect("Vulkan identity was validated").canonical();
         }
     }
-    let changed = write_studio_settings(&state, None, Some(&mut request), None).await
+    let (changed, _) = write_studio_settings(&state, None, Some(&mut request), None, None).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the settings could not be saved: {error}")))?;
 
     let restarted = changed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
@@ -8412,22 +8446,23 @@ impl EngineGpuCache {
         vulkan_inventory: Result<impl Into<VulkanInventory>, String>,
         query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
     ) -> Self {
-        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Vulkan};
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Hip, Vulkan};
 
         let tool_backend = match (backend, &gpu) {
             (Cpu, Some(hardware::GpuChoice::Uuid(identity))) if identity.starts_with("vulkan:") => Vulkan,
-            (Cpu, _) => Auto,
+            (Cpu | Hip, _) => Auto,
             _ => backend,
         };
         let (vulkan_inventory, uma_indices) = match vulkan_inventory.map(Into::into) {
             Ok(inventory) => (Ok(inventory.cards), inventory.uma_indices),
             Err(error) => (Err(error), std::collections::BTreeSet::new()),
         };
-        let mut tools = resolve_engine_device(tool_backend, gpu.clone(), &cuda_inventory, &vulkan_inventory, query);
+        let tool_gpu = if backend == Hip { None } else { gpu.clone() };
+        let mut tools = resolve_engine_device(tool_backend, tool_gpu, &cuda_inventory, &vulkan_inventory, query);
         if let Ok(plan) = &mut tools {
             plan.resolved_vulkan_uma = plan.resolved_vulkan_gpu.as_ref().is_some_and(|card| uma_indices.contains(&card.index));
         }
-        let resolved = if backend == Cpu {
+        let resolved = if matches!(backend, Cpu | Hip) {
             let music = EngineOptions { backend, gpu, ..Default::default() };
             music.validate_gpu().map(|()| music)
         } else {
@@ -9068,18 +9103,8 @@ async fn openrouter_defaults(State(state): State<AppState>) -> Result<Json<Value
             "error": "Refresh the OpenRouter catalog before filling model defaults",
         })))
     })?;
-    let changed = {
-        // Configuration writes acquire this guard before updating their live provider settings.
-        let mut configuration = state.configuration.write().await;
-        let mut karaoke = state.lyrics_sync_config.write().await;
-        let mut assistant = state.assistant.write().await;
-        fill_openrouter_defaults(&catalog, &mut configuration, &mut karaoke, &mut assistant)
-    };
-    if !changed.is_empty() {
-        persist_studio_settings(&state).await.map_err(|error| {
-            (StatusCode::INTERNAL_SERVER_ERROR, Json(serde_json::json!({ "error": error.to_string() })))
-        })?;
-    }
+    let (_, changed) = write_studio_settings(&state, None, None, None, Some(&catalog)).await
+        .map_err(|error| coded_error(StatusCode::INTERNAL_SERVER_ERROR, "settings_save_failed", error.to_string()))?;
     Ok(Json(serde_json::json!({ "changed": changed })))
 }
 
@@ -10115,21 +10140,57 @@ pub fn saved_proxy() -> net::ProxySettings {
         .and_then(|settings| settings.proxy).unwrap_or_default()
 }
 
+#[derive(Default)]
+struct StudioSettingsLoad {
+    persisted: Option<PersistedStudioSettings>,
+    gpu_reselect: bool,
+    problem: Option<StudioSettingsProblem>,
+}
+
+#[derive(Serialize)]
+struct StudioSettingsProblem {
+    code: &'static str,
+    error: String,
+    backup_path: Option<PathBuf>,
+    backup_error: Option<String>,
+}
+
 fn load_studio_settings(
     path: &std::path::Path,
     inventory: impl FnOnce() -> Option<hardware::Cards>,
-) -> anyhow::Result<(Option<PersistedStudioSettings>, bool)> {
+) -> anyhow::Result<StudioSettingsLoad> {
     use music_engine::yue_server::ComputeBackend::{Auto, Cuda};
     let _lock = lock_studio_settings_file(path)?;
     let body = match fs::read(path) {
         Ok(body) => body,
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok((None, false)),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(StudioSettingsLoad::default()),
         Err(error) => return Err(error.into()),
     };
-    let mut settings: PersistedStudioSettings = serde_json::from_slice(&body)?;
+    let mut settings: PersistedStudioSettings = match serde_json::from_slice(&body) {
+        Ok(settings) => settings,
+        Err(error) => {
+            use std::io::Write;
+
+            let timestamp = chrono::Utc::now().format("%Y%m%dT%H%M%S%.9fZ");
+            let backup = path.with_extension(format!("corrupt-{timestamp}.json"));
+            let copy = fs::OpenOptions::new().write(true).create_new(true).open(&backup)
+                .and_then(|mut file| file.write_all(&body));
+            let (backup_path, backup_error) = match copy {
+                Ok(()) => (Some(backup), None),
+                Err(error) => (None, Some(format!("Could not copy the damaged settings to {}: {error}", backup.display()))),
+            };
+            let problem = StudioSettingsProblem {
+                code: "settings_corrupt",
+                error: format!("Could not read settings at {}: {error}. Built-in settings are in use; repair the file and restart to save changes.", path.display()),
+                backup_path,
+                backup_error,
+            };
+            return Ok(StudioSettingsLoad { problem: Some(problem), ..Default::default() });
+        }
+    };
     let Some(hardware::GpuChoice::LegacyIndex(index)) = settings.engine_options.gpu else {
         let reselect = settings.gpu_reselect;
-        return Ok((Some(settings), reselect));
+        return Ok(StudioSettingsLoad { persisted: Some(settings), gpu_reselect: reselect, problem: None });
     };
     let identity = if matches!(settings.engine_options.backend, Auto | Cuda) {
         nvidia_identity_at_index(inventory().as_deref(), index).ok().map(str::to_owned)
@@ -10143,7 +10204,7 @@ fn load_studio_settings(
     replace_studio_settings_file(path, &document)?;
     settings.engine_options.gpu = identity.map(hardware::GpuChoice::Uuid);
     settings.gpu_reselect = reselect;
-    Ok((Some(settings), reselect))
+    Ok(StudioSettingsLoad { persisted: Some(settings), gpu_reselect: reselect, problem: None })
 }
 
 fn lock_studio_settings_file(path: &std::path::Path) -> anyhow::Result<fs::File> {
@@ -10163,13 +10224,13 @@ fn replace_studio_settings_file(path: &std::path::Path, settings: &impl Serializ
 }
 
 async fn persist_studio_settings(state: &AppState) -> anyhow::Result<()> {
-    write_studio_settings(state, None, None, None).await?;
+    write_studio_settings(state, None, None, None, None).await?;
     Ok(())
 }
 
 async fn remember_vulkan_song_loss(state: &AppState, identity: &str) -> Result<(), String> {
     if !state.engine_options.read().await.cautious_vulkan_gpus.contains(identity) {
-        write_studio_settings(state, None, None, Some(identity)).await
+        write_studio_settings(state, None, None, Some(identity), None).await
             .map_err(|error| format!("The cautious Vulkan mode for this card could not be saved: {error:#}"))?;
     }
     Ok(())
@@ -10185,7 +10246,8 @@ async fn write_studio_settings(
     selection: Option<SetupSelectRequest>,
     engine_options: Option<&mut EngineOptions>,
     cautious_vulkan_gpu: Option<&str>,
-) -> anyhow::Result<bool> {
+    openrouter_catalog: Option<&providers::openrouter::CapabilityCatalog>,
+) -> anyhow::Result<(bool, Vec<Capability>)> {
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _writing = WRITING.lock().await;
     // The card probe runs before the settings lock is taken: readers never wait for nvidia-smi.
@@ -10204,11 +10266,25 @@ async fn write_studio_settings(
     } else {
         None
     };
+    let provider_updates = if let Some(catalog) = openrouter_catalog {
+        // Configuration writers acquire this guard before updating the provider settings.
+        Some((catalog, state.configuration.write().await, state.lyrics_sync_config.write().await, state.assistant.write().await))
+    } else {
+        None
+    };
+    let (configuration, lyrics_sync, assistant) = match &provider_updates {
+        Some((_, configuration, lyrics_sync, assistant)) => ((**configuration).clone(), (**lyrics_sync).clone(), (**assistant).clone()),
+        None => (
+            snapshot_setting(&state.configuration).await,
+            snapshot_setting(&state.lyrics_sync_config).await,
+            snapshot_setting(&state.assistant).await,
+        ),
+    };
     let mut current_options;
     let mut settings = PersistedStudioSettings {
-        assistant: snapshot_setting(&state.assistant).await,
-        lyrics_sync: snapshot_setting(&state.lyrics_sync_config).await,
-        configuration: snapshot_setting(&state.configuration).await,
+        assistant,
+        lyrics_sync,
+        configuration,
         selected_profile_id: snapshot_setting(&state.selected_profile_id).await,
         selected_component_ids: snapshot_setting(&state.selected_component_ids).await,
         own_backbone: snapshot_setting(&state.own_backbone).await,
@@ -10240,10 +10316,22 @@ async fn write_studio_settings(
         settings.selected_profile_id.clone_from(&choice.profile_id);
         settings.selected_component_ids.clone_from(&choice.component_ids);
     }
-    {
-        let _lock = lock_studio_settings_file(&state.settings_path)?;
-        replace_studio_settings_file(&state.settings_path, &settings)?;
-    }
+    let save = |settings: &PersistedStudioSettings| {
+        save_studio_settings_file(&state.settings_path, state.settings_problem.as_deref(), settings)
+    };
+    let changed_providers = match provider_updates {
+        Some((catalog, mut configuration, mut karaoke, mut assistant)) => {
+            let changed = save_openrouter_defaults(catalog, &mut settings, &mut configuration, &mut karaoke, &mut assistant, save)?;
+            if changed.is_empty() {
+                return Ok((false, changed));
+            }
+            changed
+        }
+        None => {
+            save(&settings)?;
+            Vec::new()
+        }
+    };
     if let Some(plan) = gpu_plan {
         *ENGINE_GPU_CACHE.write().expect("GPU cache lock poisoned") = Some(plan);
         state.failed_devices.write().await.clear();
@@ -10263,7 +10351,37 @@ async fn write_studio_settings(
         *components = choice.component_ids;
     }
     mcp::announce("settings");
-    Ok(options_changed)
+    Ok((options_changed, changed_providers))
+}
+
+fn save_studio_settings_file(
+    path: &std::path::Path,
+    problem: Option<&StudioSettingsProblem>,
+    settings: &PersistedStudioSettings,
+) -> anyhow::Result<()> {
+    if let Some(problem) = problem {
+        anyhow::bail!("{}", problem.error);
+    }
+    let _lock = lock_studio_settings_file(path)?;
+    replace_studio_settings_file(path, settings)
+}
+
+fn save_openrouter_defaults(
+    catalog: &providers::openrouter::CapabilityCatalog,
+    settings: &mut PersistedStudioSettings,
+    configuration: &mut StudioConfiguration,
+    karaoke: &mut lyrics_sync::LyricsSyncConfig,
+    assistant: &mut AssistantConfig,
+    save: impl FnOnce(&PersistedStudioSettings) -> anyhow::Result<()>,
+) -> anyhow::Result<Vec<Capability>> {
+    let changed = fill_openrouter_defaults(catalog, &mut settings.configuration, &mut settings.lyrics_sync, &mut settings.assistant);
+    if !changed.is_empty() {
+        save(settings)?;
+        configuration.clone_from(&settings.configuration);
+        karaoke.clone_from(&settings.lyrics_sync);
+        assistant.clone_from(&settings.assistant);
+    }
+    Ok(changed)
 }
 
 /// The set Studio will actually load. `None` means nothing has been selected
@@ -13550,7 +13668,7 @@ async fn setup_select(
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
         SetupSelectRequest { profile_id: None, component_ids: Some(ids) }
     };
-    write_studio_settings(&state, Some(selection), None, None).await
+    write_studio_settings(&state, Some(selection), None, None, None).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")))?;
     // the songs already sent are finished on the set they were sent to first
     {
@@ -18021,6 +18139,52 @@ mod tests {
     }
 
     #[test]
+    fn openrouter_defaults_are_retried_after_a_failed_settings_write() {
+        let catalog = serde_json::from_value(serde_json::json!({ "models": [
+            { "id": "catalog/asr", "name": "ASR", "capabilities": ["speech_to_text"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+            { "id": "catalog/assistant", "name": "Assistant", "capabilities": ["prompt_enhancement"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+            { "id": "catalog/cover", "name": "Cover", "capabilities": ["cover_art"],
+              "input_modalities": [], "output_modalities": [], "supported_parameters": [] },
+        ] })).unwrap();
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let blocked = path.with_extension("json.part");
+        fs::create_dir(&blocked).unwrap();
+        let mut configuration = StudioConfiguration::default();
+        let mut karaoke = lyrics_sync::LyricsSyncConfig {
+            provider: lyrics_sync::AsrProvider::OpenRouter, ..Default::default()
+        };
+        let mut assistant = AssistantConfig { provider: AssistantProvider::OpenRouter, ..Default::default() };
+        let attempt = |configuration: &mut StudioConfiguration, karaoke: &mut lyrics_sync::LyricsSyncConfig, assistant: &mut AssistantConfig| {
+            let mut settings = serde_json::from_value(serde_json::json!({
+                "configuration": configuration,
+                "lyrics_sync": karaoke,
+                "assistant": assistant,
+            })).unwrap();
+            save_openrouter_defaults(&catalog, &mut settings, configuration, karaoke, assistant, |settings| {
+                save_studio_settings_file(&path, None, settings)
+            })
+        };
+        assert!(attempt(&mut configuration, &mut karaoke, &mut assistant).is_err());
+        assert!(!path.exists());
+        assert!(karaoke.openrouter_model.is_none());
+        assert!(assistant.openrouter_model.is_none());
+        assert!(configuration.selections.iter().all(|selection| selection.cloud_model.is_none()));
+
+        fs::remove_dir(blocked).unwrap();
+        let changed = attempt(&mut configuration, &mut karaoke, &mut assistant).unwrap();
+        assert_eq!(changed, [Capability::SpeechToText, Capability::PromptEnhancement, Capability::CoverArt]);
+        let settings = load_studio_settings(&path, || panic!("No explicit GPU was saved")).unwrap().persisted.unwrap();
+        assert_eq!(settings.lyrics_sync.openrouter_model.as_deref(), Some("catalog/asr"));
+        assert_eq!(settings.assistant.openrouter_model.as_deref(), Some("catalog/assistant"));
+        let cover = settings.configuration.selections.iter().find(|selection| selection.capability == Capability::CoverArt).unwrap();
+        assert_eq!(cover.cloud_model.as_deref(), Some("catalog/cover"));
+        assert!(attempt(&mut configuration, &mut karaoke, &mut assistant).unwrap().is_empty());
+    }
+
+    #[test]
     fn cover_lyrics_use_the_library_vocal_stem_when_it_exists() {
         let directory = tempfile::tempdir().unwrap();
         let media = directory.path().join("media");
@@ -18242,13 +18406,14 @@ mod tests {
         if let Some(directory) = env::var_os(CHILD_DIR) {
             let directory = PathBuf::from(directory);
             let library = library::Library::open_at(directory.join("library.sqlite"), directory.join("media")).unwrap();
-            let take = library.media_dir().join("recording.wav");
-            let _ = MicStart { limit_seconds: Some(1.0), min_seconds: Some(5.0), ..MicStart::default() }.record(&take).unwrap();
+            let Json(started) = MicStart { limit_seconds: Some(1.0), min_seconds: Some(5.0), ..MicStart::default() }.record(&library).unwrap();
+            let id = serde_json::from_value(started["recording_id"].clone()).unwrap();
+            let take = mic_take_path(&library, id);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             while mic::level() < mic::SILENT_PEAK && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            let (status, Json(problem)) = MicStop::default().finish(&library).unwrap_err();
+            let (status, Json(problem)) = MicStop { recording_id: Some(id), ..MicStop::default() }.finish(&library).unwrap_err();
             assert_eq!(status, StatusCode::BAD_REQUEST);
             assert_eq!(problem["code"], "too_short");
             assert!(!take.exists());
@@ -18268,31 +18433,65 @@ mod tests {
             rusqlite::Connection::open(database).unwrap().execute_batch(
                 "CREATE TRIGGER reject_song BEFORE INSERT ON songs BEGIN SELECT RAISE(ABORT, 'fixture write failure'); END;"
             ).unwrap();
-            let take = mic_take_path(&library);
-            let Json(started) = MicStart::default().record(&take).unwrap();
+            let Json(started) = MicStart::default().record(&library).unwrap();
             assert_eq!(started["recording"], true);
+            let id = serde_json::from_value(started["recording_id"].clone()).unwrap();
+            let take = mic_take_path(&library, id);
             let deadline = std::time::Instant::now() + std::time::Duration::from_secs(2);
             while mic::level() < mic::SILENT_PEAK && std::time::Instant::now() < deadline {
                 std::thread::sleep(std::time::Duration::from_millis(10));
             }
-            let (status, Json(problem)) = MicStop::default().finish(&library).unwrap_err();
+            let (status, Json(problem)) = MicStop { recording_id: Some(id), ..MicStop::default() }.finish(&library).unwrap_err();
             assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
             assert_eq!(problem["code"], "recording_import_failed");
             let error = problem["error"].as_str().unwrap();
             assert!(error.contains("fixture write failure"));
             assert!(error.contains(&take.display().to_string()));
             assert!(mic::measure(&take).unwrap().0 >= mic::SILENT_PEAK);
-            let next_take = mic_take_path(&library);
-            assert_ne!(take, next_take);
-            let Json(started) = MicStart::default().record(&next_take).unwrap();
+            let Json(started) = MicStart::default().record(&library).unwrap();
             assert_eq!(started["recording"], true);
-            let Json(discarded) = MicStop { discard: true, ..MicStop::default() }.finish(&library).unwrap();
+            let next_id = serde_json::from_value(started["recording_id"].clone()).unwrap();
+            assert_ne!(id, next_id);
+            let Json(discarded) = MicStop { recording_id: Some(next_id), discard: true, ..MicStop::default() }.finish(&library).unwrap();
             assert_eq!(discarded["discarded"], true);
             assert!(take.is_file());
             return;
         }
 
         run_mic_fixture("tests::mic_stop_keeps_the_finalized_wav_when_the_library_write_fails", CHILD_DIR);
+    }
+
+    #[tokio::test]
+    async fn mic_discard_cannot_stop_the_next_recording() {
+        const CHILD_DIR: &str = "YUE2_TEST_MIC_STALE_DISCARD_DIR";
+        if let Some(directory) = env::var_os(CHILD_DIR) {
+            let directory = PathBuf::from(directory);
+            let library = library::Library::open_at(directory.join("library.sqlite"), directory.join("media")).unwrap();
+            let Json(first) = MicStart::default().record(&library).unwrap();
+            let first_id = serde_json::from_value(first["recording_id"].clone()).unwrap();
+            let delayed = || MicStop { recording_id: Some(first_id), discard: true, ..MicStop::default() };
+            delayed().finish(&library).unwrap();
+
+            let Json(next) = MicStart::default().record(&library).unwrap();
+            let next_id = serde_json::from_value(next["recording_id"].clone()).unwrap();
+            assert_ne!(first_id, next_id);
+            let (status, Json(problem)) = delayed().finish(&library).unwrap_err();
+            assert_eq!(status, StatusCode::CONFLICT);
+            assert_eq!(problem["code"], "recording_mismatch");
+            let (status, Json(problem)) = MicStop { discard: true, ..MicStop::default() }.finish(&library).unwrap_err();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(problem["code"], "recording_id_required");
+            let Json(current) = mic_state().await.unwrap();
+            assert_eq!(current["recording_id"], next["recording_id"]);
+            let path = mic_take_path(&library, next_id);
+            assert!(path.is_file());
+
+            MicStop { recording_id: Some(next_id), discard: true, ..MicStop::default() }.finish(&library).unwrap();
+            assert!(!path.exists());
+            return;
+        }
+
+        run_mic_fixture("tests::mic_discard_cannot_stop_the_next_recording", CHILD_DIR);
     }
 
     fn run_mic_fixture(test: &str, child_dir: &str) {
@@ -19783,13 +19982,15 @@ mod tests {
                 "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
                 "configuration": initial_configuration(),
             })).unwrap();
-            let (settings, reselect) = load_studio_settings(&path, || inventory).unwrap();
+            let StudioSettingsLoad { persisted: settings, gpu_reselect: reselect, problem } =
+                load_studio_settings(&path, || inventory).unwrap();
+            assert!(problem.is_none());
             assert_eq!(reselect, expected.is_none());
             assert_eq!(settings.unwrap().engine_options.gpu, expected.map(|uuid| hardware::GpuChoice::Uuid(uuid.into())));
             let saved: Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
             assert_eq!(saved["engine_options"]["gpu"], serde_json::json!(expected));
             assert_eq!(saved["engine_options"]["future_flag"], true);
-            let (_, reselect_again) = load_studio_settings(&path, || panic!("legacy inventory was already resolved")).unwrap();
+            let reselect_again = load_studio_settings(&path, || panic!("legacy inventory was already resolved")).unwrap().gpu_reselect;
             assert_eq!(reselect_again, expected.is_none(), "the request to choose again survives a restart");
         }
     }
@@ -19837,12 +20038,58 @@ mod tests {
         })).unwrap();
         settings.engine_options.cautious_vulkan_gpus.insert(card.identity.clone());
         replace_studio_settings_file(&path, &settings).unwrap();
-        let (restored, _) = load_studio_settings(&path, || panic!("A stable Vulkan identity needs no CUDA inventory")).unwrap();
+        let restored = load_studio_settings(&path, || panic!("A stable Vulkan identity needs no CUDA inventory")).unwrap().persisted;
         let mut requested = EngineOptions { backend: Vulkan, resolved_vulkan_gpu: Some(other), ..Default::default() }
             .keeping_runtime_tuning(&restored.unwrap().engine_options);
         assert_eq!(requested.clone().to_engine(None).vulkan_submit_limit, Some(8));
         requested.resolved_vulkan_gpu = Some(VulkanGpu { index: 2, ..card });
         assert_eq!(requested.to_engine(None).vulkan_submit_limit, Some(1));
+    }
+
+    #[test]
+    fn truncated_settings_are_copied_and_exposed_without_replacing_the_original() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("settings.json");
+        let broken = br#"{"engine_options": {"backend":"hip""#;
+        fs::write(&path, broken).unwrap();
+
+        let loaded = load_studio_settings(&path, || panic!("Corrupt settings cannot select a GPU")).unwrap();
+        assert!(loaded.persisted.is_none());
+        assert!(!loaded.gpu_reselect);
+        let problem = loaded.problem.unwrap();
+        let diagnostic = serde_json::to_value(&problem).unwrap();
+        assert_eq!(diagnostic["code"], "settings_corrupt");
+        assert!(diagnostic["error"].as_str().unwrap().contains("EOF"));
+        assert!(diagnostic["backup_error"].is_null());
+        let backup = problem.backup_path.as_ref().unwrap();
+        let filename = backup.file_name().unwrap().to_str().unwrap();
+        let timestamp = filename.strip_prefix("settings.corrupt-").unwrap().strip_suffix(".json").unwrap();
+        chrono::NaiveDateTime::parse_from_str(timestamp, "%Y%m%dT%H%M%S%.9fZ").unwrap();
+        assert_eq!(fs::read(backup).unwrap(), broken);
+
+        let replacement = serde_json::from_value(serde_json::json!({
+            "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
+            "configuration": initial_configuration(),
+        })).unwrap();
+        assert!(save_studio_settings_file(&path, Some(&problem), &replacement).is_err());
+        assert_eq!(fs::read(&path).unwrap(), broken);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn hip_music_keeps_vulkan_tools_available_in_auto_and_card_modes() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Hip};
+        let radeon = test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8);
+        let cache = EngineGpuCache::resolve(Hip, None, Ok(Vec::new()), Ok(vec![radeon]), |_, _| {
+            panic!("The fixture has no CUDA card");
+        });
+        assert_eq!(cache.resolved.unwrap().device_chain(&[]), vec![Hip]);
+        let tool_plan = cache.tools.unwrap();
+        assert_eq!(tool_plan.backend, Auto);
+        for choice in ["auto", "gpu"] {
+            let build = acpp::build_for_with_plan(choice, || Ok(tool_plan.clone())).unwrap();
+            assert_eq!(build, acpp_server::asset::Build::Vulkan);
+        }
     }
 
     #[cfg(not(target_os = "macos"))]

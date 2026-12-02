@@ -36,7 +36,7 @@ import { MidiImportDialog } from './MidiImportDialog';
 import { midiImportOptions } from '../i18n/midiImportOptions';
 import { isMidiFile, MIDI_EXTENSIONS } from '../services/midiFiles';
 import { trackMidiBase64 } from '../services/midiEditor';
-import { draftStore, ScoreDraftSession, type EditorBase, type SessionView } from '../services/scoreEditorDraft';
+import { draftStore, ScoreDraftSession, type EditorBase, type ScoreDraft, type SessionView } from '../services/scoreEditorDraft';
 import { composePlans, composeScore, transcribe, type ScorePlan } from '../services/transcription';
 import { bedLine, checkScore, chordBed, failed, fixScore, instrumentalScore, matchSections, type BedSection, type ScoreProblem, type SectionProposal } from '../services/scoreApi';
 import { BackingTempo } from './BackingTempo';
@@ -64,7 +64,7 @@ import { Notice } from './kit/Notice';
 import { MiDashengFields, miDashengModel, miDashengPromptReady, restoreMiDashengPrompt } from './MiDashengFields';
 import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
-import { AceDitSwitcher } from './AceDitSwitcher';
+import { AceDitPicker, useAceDitDownload } from './AceDitSwitcher';
 import { YueModelSetPicker } from './YueModelSetPicker';
 import { MiniMaxComponents, completeComponents } from './MiniMaxComponents';
 import { scriptLanguage } from '../services/lyricsLanguage';
@@ -305,6 +305,9 @@ type ScoreUndo = {
 
 /** The words of the form (name, style, lyrics), kept across restarts until Reset clears them. */
 const DRAFT_KEY = 'studio.createDraft';
+type ScoreVersion = { abc: string; abcUpdatedAt: number };
+type TimedScoreDraft = ScoreDraft & { abcUpdatedAt?: number };
+
 function keptDraft(): Record<string, unknown> {
   try {
     const kept: unknown = JSON.parse(window.localStorage.getItem(DRAFT_KEY) ?? '{}');
@@ -634,6 +637,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const aceEngine = nativeEngine === 'acestep-cpp';
   const [aceStudio, setAceStudio] = useState(keptAceStudio);
   const aceDit = typeof aceStudio.synth_model === 'string' ? aceStudio.synth_model : '';
+  const setAceDit = useCallback((file: string) => setAceStudio(current => ({ ...current, synth_model: file })), []);
+  const aceDitDownload = useAceDitDownload(setAceDit);
   useEffect(() => keepAceStudio(aceStudio), [aceStudio]);
   const miniMaxEngine = nativeEngine === 'minimaxmusic-cpp';
   const mmText = minimaxCaptionStrings[language];
@@ -843,12 +848,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const nameNow = useRef(name);
   nameNow.current = name;
   const typeName = (value: string) => { setName(value); setNameFilled(false); };
-  const [style, setStyle] = useState(() => keptText(draft, 'style'));
+  const aceTextEdits = useRef({ style: 0, lyrics: 0 });
+  const [style, setStyleState] = useState(() => keptText(draft, 'style'));
+  const setStyle = useCallback((value: React.SetStateAction<string>) => {
+    aceTextEdits.current.style += 1;
+    setStyleState(value);
+  }, []);
   const styleHints = useMemo(() => musicEngine === 'local' ? styleLint(style, styleAdvice[language]) : [],
     [style, musicEngine, language]);
   const styleHintsId = React.useId();
   const magentaReady = magentaReference ? magentaTracks.some(track => track.id === magentaReference) : Boolean(style.trim());
-  const [lyrics, setLyrics] = useState(() => keptText(draft, 'lyrics'));
+  const [lyrics, setLyricsState] = useState(() => keptText(draft, 'lyrics'));
+  const setLyrics = useCallback((value: React.SetStateAction<string>) => {
+    aceTextEdits.current.lyrics += 1;
+    setLyricsState(value);
+  }, []);
   useEffect(() => {
     if (style !== joinCaption(mmPanes.globalMetadata, mmPanes.vocalDetails, mmPanes.arrangement)) setMmPanes(splitCaption(style));
   }, [style]); // eslint-disable-line react-hooks/exhaustive-deps
@@ -860,16 +874,47 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const promptQuery = usePromptCheck(style, lyrics, false, miniMaxEngine);
   const promptCheck = miniMaxEngine ? promptQuery.data : undefined;
   const overBudget = promptCheck?.issues.some(issue => issue.code === 'prompt_too_long') === true;
-  const [abc, setAbcState] = useState(() => keptText(draft, 'abc'));
-  const abcRef = useRef(abc);
+  const [scoreVersion, setScoreVersion] = useState<ScoreVersion>(() => ({
+    abc: keptText(draft, 'abc'),
+    abcUpdatedAt: typeof draft.abcUpdatedAt === 'number' ? draft.abcUpdatedAt : 0,
+  }));
+  const { abc, abcUpdatedAt } = scoreVersion;
+  const scoreVersionRef = useRef(scoreVersion);
+  const storedScoreVersion = useRef<ScoreVersion | null>(null);
   // The ABC is what the engine reads; the complete MIDI of the score editor lives beside it in one record of the draft store.
-  const [scoreSession] = useState(() => new ScoreDraftSession(draftStore(), abc));
+  const [scoreSession] = useState(() => {
+    const store = draftStore();
+    const opening = scoreVersion;
+    let firstRead = true;
+    return new ScoreDraftSession({
+      async read() {
+        let record: TimedScoreDraft | null = await store.read();
+        if (record && firstRead && scoreVersionRef.current === opening && opening.abcUpdatedAt > (record.abcUpdatedAt ?? 0)) {
+          // MIDI in the older record belongs to that revision, not to the recovered ABC.
+          const recovered = await store.replace(record.revision, { draftId: record.draftId, ...opening, midi: null });
+          record = { ...recovered, abcUpdatedAt: opening.abcUpdatedAt };
+        }
+        firstRead = false;
+        storedScoreVersion.current = record && { abc: record.abc, abcUpdatedAt: record.abcUpdatedAt ?? 0 };
+        return record;
+      },
+      async replace(expected, next) {
+        const current = scoreVersionRef.current;
+        const writeTime = next.abc === current.abc ? current.abcUpdatedAt : Math.max(Date.now(), current.abcUpdatedAt + 1);
+        const timed = { ...next, abcUpdatedAt: writeTime };
+        const written = await store.replace(expected, timed);
+        storedScoreVersion.current = { abc: written.abc, abcUpdatedAt: writeTime };
+        return written;
+      },
+    }, abc);
+  });
   const scoreDoc = useSyncExternalStore(scoreSession.subscribe, scoreSession.getView);
   const followScoreRecord = useCallback((view: SessionView) => {
-    if (view.status !== 'ready' || view.abc === abcRef.current) return;
-    abcRef.current = view.abc;
-    setAbcState(view.abc);
-  }, []);
+    const stored = storedScoreVersion.current;
+    if (view.status !== 'ready' || view !== scoreSession.getView() || stored?.abc !== view.abc) return;
+    scoreVersionRef.current = stored;
+    setScoreVersion(stored);
+  }, [scoreSession]);
   useEffect(() => {
     let alive = true;
     void scoreSession.load().then(view => { if (alive) followScoreRecord(view); });
@@ -890,13 +935,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   useEffect(() => {
     try {
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        name, style, lyrics, abc, cot, nameFilled: nameFilled ? '1' : '',
+        name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled: nameFilled ? '1' : '',
         scoreOpening: scoreOpening || undefined,
         scoreCoverTitle: scoreCover && 'title' in scoreCover ? scoreCover.title : undefined,
         scoreCoverSongId: scoreCover && 'songId' in scoreCover ? scoreCover.songId : undefined,
       }));
     } catch { /* kept until a reload */ }
-  }, [name, style, lyrics, abc, cot, nameFilled, scoreOpening, scoreCover]);
+  }, [name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled, scoreOpening, scoreCover]);
 
   // Strings, so an empty field can mean "engine default".
   // The ceiling last set by hand, kept between sessions like the playlist:
@@ -1027,7 +1072,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     };
   }, [musicEngine, native.selectedId, aceTask.task, cancelAcePlan]);
   // what the planner replaced, for the undo link under the card it was asked from
-  const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style: string; lyrics: string; draft: AceStudioDraft; duration: string } | null>(null);
+  const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style?: string; lyrics?: string; draft: AceStudioDraft; duration: string } | null>(null);
   // Submit on the render that holds the written style and lyrics, if this is still their selection.
   const [createAfterPlan, setCreateAfterPlan] = useState<number | null>(null);
   const planAce = async (mode: 'inspire' | 'format', idea = '', create = false) => {
@@ -1036,7 +1081,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
     const active = { id, controller: new AbortController(), stopping: false };
     activeAcePlan.current = active;
-    const undo = { mode, style, lyrics, draft: aceStudio, duration: native.settings.duration_seconds };
+    const edits = { ...aceTextEdits.current };
     setAcePlanning(mode);
     setError(null);
     const chosen = typeof aceStudio.vocal_language === 'string' ? aceStudio.vocal_language : '';
@@ -1056,9 +1101,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (selection !== acePlanSelection.current) return;
       if (!response.ok || !body?.plan) throw new Error(body?.error || String(response.status));
       const plan = body.plan;
-      setAceUndo(undo);
-      if (typeof plan.caption === 'string' && plan.caption.trim()) setStyle(plan.caption.trim());
-      if (typeof plan.lyrics === 'string' && plan.lyrics.trim()) setLyrics(plan.lyrics.trim());
+      const caption = typeof plan.caption === 'string' && edits.style === aceTextEdits.current.style ? plan.caption.trim() : '';
+      const words = typeof plan.lyrics === 'string' && edits.lyrics === aceTextEdits.current.lyrics ? plan.lyrics.trim() : '';
+      setAceUndo({ mode, style: caption ? style : undefined, lyrics: words ? lyrics : undefined, draft: aceStudio, duration: native.settings.duration_seconds });
+      if (caption) setStyle(caption);
+      if (words) setLyrics(words);
       if (typeof plan.duration === 'number' && plan.duration > 0) native.set('duration_seconds', String(Math.round(plan.duration)));
       setAceStudio(current => ({ ...current, ...restoreAceStudio({ bpm: typeof plan.bpm === 'number' && plan.bpm > 0 ? plan.bpm : undefined, keyscale: plan.keyscale, timesignature: plan.timesignature, vocal_language: plan.vocal_language }) }));
       if (create) setCreateAfterPlan(selection);
@@ -1072,7 +1119,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [aceIdea, setAceIdea] = useState('');
   const undoAcePlan = () => {
     if (!aceUndo) return;
-    setStyle(aceUndo.style); setLyrics(aceUndo.lyrics); setAceStudio(aceUndo.draft); native.set('duration_seconds', aceUndo.duration); setAceUndo(null);
+    if (aceUndo.style !== undefined) setStyle(aceUndo.style);
+    if (aceUndo.lyrics !== undefined) setLyrics(aceUndo.lyrics);
+    setAceStudio(aceUndo.draft); native.set('duration_seconds', aceUndo.duration); setAceUndo(null);
   };
   const [aceListening, setAceListening] = useState<'describe' | 'codes' | null>(null);
   const activeAceAnalysis = useRef<AbortController | null>(null);
@@ -1166,8 +1215,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   // hands back the attachment that goes with the new text.
   const setAbc = useCallback((value: string, attachment?: { draftId: string; midi: ArrayBuffer | null }) => {
     invalidateMelodyPick();
-    abcRef.current = value;
-    setAbcState(value);
+    const current = scoreVersionRef.current;
+    if (value !== current.abc || attachment) {
+      const stored = storedScoreVersion.current;
+      const version = !attachment && stored?.abc === value && scoreSession.getView().abc === value
+        ? stored : { abc: value, abcUpdatedAt: Math.max(Date.now(), current.abcUpdatedAt + 1) };
+      scoreVersionRef.current = version;
+      setScoreVersion(version);
+    }
     if (attachment) scoreSession.mutate({ ...attachment, abc: value });
     else scoreSession.replaceAbc(value);
   }, [invalidateMelodyPick, scoreSession]);
@@ -1459,8 +1514,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       profiles={native.profiles} selected={native.profile} engineInstalled={native.installed}
       onSelect={id => { native.select(id); pair.select(); }} onChanged={refreshNativeChoice} onReady={pair.select} />}
     {yue && !serviceDown && <YueModelSetPicker onChanged={() => { void setupQuery.refetch(); pair.select(); }} />}
-    {aceEngine && native.profile?.ready && <AceDitSwitcher value={aceDit}
-      setDit={native.profile.roles?.dit} onChange={file => setAceStudio(current => ({ ...current, synth_model: file }))} />}
+    {aceEngine && native.profile?.ready && <AceDitPicker value={aceDit}
+      setDit={native.profile.roles?.dit} download={aceDitDownload} />}
     {linkedFamily && linkedFamily.pairs.length > 1 && <div className="space-y-1.5">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{musicStrings.engine}</p>
       <CatalogSegments<string> fill label={musicStrings.engine} value={musicEngine} options={linkedFamily.pairs.map(entry => ({ value: entry.engine, label: entry.label }))}
@@ -2721,6 +2776,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (createAfterPlan === acePlanSelection.current) submit();
   });
   const createText = createButtonStrings[language];
+  const effectiveAceDit = aceDit || native.profile?.roles?.dit;
+  const aceBaseTask = aceEngine && ['lego', 'extract', 'complete'].includes(aceTask.task);
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
@@ -2751,6 +2808,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
       if (acePlanning) wait.push({ kind: 'wait', text: createText.planning });
       if (packedAceInvalid.length) field.push({ kind: 'field', text: createText.checkFields(packedAceInvalid.join(', ')), field: 'ace' });
+      if (aceBaseTask && !effectiveAceDit?.includes('-base-')) {
+        field.push({ kind: 'field', text: `${tt('aceBaseOnlyPick')} ${tt('aceVariant_base')} / ${tt('aceVariant_xl-base')}`, field: 'ace' });
+      }
       if (aceEngine && !aceOptions) field.push({ kind: 'field', text: createText.pickAceTask, field: 'ace' });
       if (miDasheng && !miDashengPromptReady(scene)) field.push({ kind: 'field', text: createText.describeScene, field: 'scene' });
       if (magenta && !magentaReady) field.push({ kind: 'field', text: createText.magentaNeeds, field: 'magenta' });
@@ -2864,7 +2924,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         ...settings,
         ...(miniMaxAdapterOptions.length || mmChosenComponents ? { minimax: { ...settings.minimax, ...(miniMaxAdapterOptions.length ? { adapters: miniMaxAdapterOptions } : {}), ...(mmChosenComponents ? { components: mmChosenComponents } : {}) } } : {}),
         ...(aceEngine && aceOptions ? {
-          ace: { ...aceStudioFields(aceStudio, ditKind(aceDit || native.profile?.roles?.dit), aceTask.task),
+          ace: { ...aceStudioFields(aceStudio, ditKind(effectiveAceDit), aceTask.task),
+            ...(aceBaseTask ? { synth_model: effectiveAceDit } : {}),
             ...(!aceStudio.vocal_language && scriptLanguage(lyrics) ? { vocal_language: scriptLanguage(lyrics) } : {}), ...settings.ace, ...aceOptions, ...(aceAdapterOptions.length ? { adapters: aceAdapterOptions } : {}) },
         } : {}),
       });
@@ -3649,10 +3710,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 ))}
               </Card>}
               {packedYue && scoreCard}
-              {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={aceDit || native.profile?.roles?.dit}
-                onPickDit={file => setAceStudio(current => ({ ...current, synth_model: file }))} listening={aceListening} onListen={what => void listenAce(what)}
+              {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={effectiveAceDit}
+                onPickDit={aceDitDownload.select} listening={aceListening} onListen={what => void listenAce(what)}
                 card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />{issueAt('ace')}</div>}
-              {aceEngine && <AceStudioFields value={aceStudio} onChange={setAceStudio} kind={ditKind(aceDit || native.profile?.roles?.dit)} task={aceTask.task}
+              {aceEngine && <AceStudioFields value={aceStudio} onChange={setAceStudio} kind={ditKind(effectiveAceDit)} task={aceTask.task}
                 planning={acePlanning} ready={native.ready} canFormat={Boolean(style.trim() || lyrics.trim())} onPlan={(mode, idea) => void planAce(mode, idea)}
                 onCancel={cancelAcePlan}
                 undo={acePlanning ? null : aceUndo?.mode ?? null}

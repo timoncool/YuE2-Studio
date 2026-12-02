@@ -37,23 +37,12 @@ export const splitDit = (file: string): { variant: string; quant: string } => {
 };
 
 
-export function AceDitSwitcher({ value, setDit, onChange }: {
-  /** The DiT picked for the song; empty for the set's own. */
-  value: string;
-  /** The DiT of the chosen set. */
-  setDit?: string;
-  onChange: (file: string) => void;
-}) {
-  const { t, language } = useI18n();
-  const bytes = (value: number) => formatSize(value, language);
-  const tt = t as unknown as (key: string) => string;
-  const cancelLabel = nativeModelSetStrings[language].cancel;
+export function useAceDitDownload(onChange: (file: string) => void) {
   const [dits, setDits] = useState<Dit[] | null>(null);
-  const [open, setOpen] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const [wanted, setWanted] = useState<string | null>(null);
-  const selectionVersion = useRef(0);
-  const box = useRef<HTMLDivElement | null>(null);
+  const [cancelling, setCancelling] = useState(false);
+  const pendingSelection = useRef<{ file: string } | null>(null);
 
   const load = useCallback(async () => {
     try {
@@ -72,26 +61,110 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
       setError(failureOf('modelList', reason));
     }
   }, []);
-  useEffect(() => { void load(); }, [load]);
-
   const downloading = dits?.find(dit => dit.download && !dit.download.done) ?? null;
+  const polling = Boolean(downloading || wanted);
   useEffect(() => {
-    if (!downloading && !wanted) return undefined;
+    if (!polling) return undefined;
     const timer = window.setInterval(() => void load(), 1500);
     return () => window.clearInterval(timer);
-  }, [downloading, wanted, load]);
+  }, [polling, load]);
 
   useEffect(() => {
-    if (!wanted || !dits) return;
+    if (!wanted || !dits || cancelling) return;
     const dit = dits.find(entry => entry.file === wanted);
-    if (dit?.installed) {
+    if (dit && !dit.installed && !dit.download?.done) return;
+    pendingSelection.current = null;
+    setWanted(null);
+    if (!dit) {
+      setError(failureOf('modelDownload', wanted, { code: 'modelDownloadStateInvalid' }));
+    } else if (dit.installed) {
       onChange(wanted);
-      setWanted(null);
-    } else if (dit?.download?.done && dit.download.error) {
-      setError(failureOf('modelDownload', dit.download.error));
-      setWanted(null);
+    } else {
+      setError(failureOf('modelDownload', dit.download?.error, { code: 'modelDownloadStateInvalid' }));
     }
-  }, [dits, wanted, onChange]);
+  }, [dits, wanted, cancelling, onChange]);
+
+  const select = (file: string) => {
+    pendingSelection.current = null;
+    setWanted(null);
+    setError(null);
+    onChange(file);
+  };
+
+  const install = async (file: string) => {
+    const selection = { file };
+    pendingSelection.current = selection;
+    setWanted(null);
+    setError(null);
+    try {
+      const response = await fetch(apiUrl('/v1/ace/dits/install'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file }) });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null) as { error?: string } | null;
+        if (pendingSelection.current === selection) {
+          pendingSelection.current = null;
+          setError(failureOf('modelDownload', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        }
+        return;
+      }
+      await load();
+      if (pendingSelection.current === selection) setWanted(file);
+    } catch (reason) {
+      if (pendingSelection.current === selection) {
+        pendingSelection.current = null;
+        setError(failureOf('modelDownload', reason));
+      }
+    }
+  };
+
+  const cancel = async () => {
+    if (!downloading || cancelling) return;
+    const { file } = downloading;
+    const selection = pendingSelection.current;
+    setError(null);
+    setCancelling(true);
+    try {
+      const response = await fetch(apiUrl('/v1/ace/dits/install'), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file }) });
+      const body = await response.json().catch(() => null) as { cancelled?: boolean; error?: string } | null;
+      if (!response.ok) {
+        setError(failureOf('componentCancel', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
+      if (body?.cancelled !== true) {
+        setError(failureOf('componentCancel', body?.error || JSON.stringify(body),
+          body?.cancelled === false ? undefined : { code: 'modelDownloadStateInvalid' }));
+        return;
+      }
+      if (selection?.file === file && pendingSelection.current === selection) {
+        pendingSelection.current = null;
+        setWanted(null);
+      }
+      await load();
+    } catch (reason) {
+      setError(failureOf('componentCancel', reason));
+    } finally {
+      setCancelling(false);
+    }
+  };
+
+  return { dits, downloading, wanted, error, cancelling, load, select, install, cancel, clearError: () => setError(null) };
+}
+
+type DitChoice = { value: string; setDit?: string };
+
+export function AceDitSwitcher({ onChange, ...choice }: DitChoice & { onChange: (file: string) => void }) {
+  const download = useAceDitDownload(onChange);
+  return <AceDitPicker {...choice} download={download} />;
+}
+
+export function AceDitPicker({ value, setDit, download }: DitChoice & { download: ReturnType<typeof useAceDitDownload> }) {
+  const { t, language } = useI18n();
+  const bytes = (value: number) => formatSize(value, language);
+  const tt = t as unknown as (key: string) => string;
+  const cancelLabel = nativeModelSetStrings[language].cancel;
+  const { dits, downloading, wanted, error, cancelling, load, select, install, cancel, clearError } = download;
+  const [open, setOpen] = useState(false);
+  const box = useRef<HTMLDivElement | null>(null);
+  useEffect(() => { void load(); }, [load]);
 
   useEffect(() => {
     if (!open) return undefined;
@@ -104,37 +177,6 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
 
   const current = value || setDit || '';
   const name = (variant: string) => tt(`aceVariant_${variant}`);
-
-  const pick = async (dit: Dit) => {
-    const version = ++selectionVersion.current;
-    setWanted(null);
-    setError(null);
-    setOpen(false);
-    if (dit.installed) {
-      onChange(dit.file === setDit ? '' : dit.file);
-      return;
-    }
-    try {
-      const response = await fetch(apiUrl('/v1/ace/dits/install'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: dit.file }) });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null) as { error?: string } | null;
-        setError(failureOf('modelDownload', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
-        return;
-      }
-      if (version === selectionVersion.current) setWanted(dit.file);
-      await load();
-    } catch (reason) {
-      setError(failureOf('modelDownload', reason));
-    }
-  };
-
-  const cancel = async () => {
-    if (!downloading) return;
-    await fetch(apiUrl('/v1/ace/dits/install'), { method: 'DELETE', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ file: downloading.file }) });
-    setWanted(null);
-    await load();
-  };
-
   const shown = current ? splitDit(current) : null;
   return (
     <div ref={box} className="relative">
@@ -175,7 +217,11 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
                             key={dit.file}
                             type="button"
                             disabled={downloading !== null && !dit.installed}
-                            onClick={() => void pick(dit)}
+                            onClick={() => {
+                              setOpen(false);
+                              if (dit.installed) select(dit.file === setDit ? '' : dit.file);
+                              else void install(dit.file);
+                            }}
                             title={`${bytes(dit.bytes)}${quant === 'mxfp4' ? ` · ${tt('aceMxfp4Hint')}` : ''}${dit.installed ? '' : ` · ${tt('aceDownloadAndUse')}`}`}
                             className={`inline-flex items-center gap-1 rounded-md border px-1.5 py-0.5 text-[10px] font-semibold tabular-nums transition-colors disabled:opacity-40 ${
                               on
@@ -207,10 +253,10 @@ export function AceDitSwitcher({ value, setDit, onChange }: {
               percent={downloading.download.total_bytes ? Math.min(100, Math.round((downloading.download.downloaded_bytes / downloading.download.total_bytes) * 100)) : null}
             />
           </div>
-          <button type="button" onClick={() => void cancel()} className="mb-0.5 text-zinc-400 hover:text-rose-500" title={cancelLabel} aria-label={cancelLabel}><Square size={12} /></button>
+          <button type="button" disabled={cancelling} onClick={() => void cancel()} className="mb-0.5 text-zinc-400 hover:text-rose-500 disabled:opacity-50" title={cancelLabel} aria-label={cancelLabel}><Square size={12} /></button>
         </div>
       )}
-      {error && <div className="mt-2 px-1"><FailureNote failure={error} onClose={() => setError(null)} /></div>}
+      {error && <div className="mt-2 px-1"><FailureNote failure={error} onClose={clearError} /></div>}
     </div>
   );
 }

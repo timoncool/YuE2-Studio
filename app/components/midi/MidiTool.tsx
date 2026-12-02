@@ -78,12 +78,12 @@ interface SongMidi {
 export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: boolean }> = ({ songId, songTitle, recorded }) => {
   const { t, language } = useI18n();
   const page = toolsPageStrings[language];
-  const [confirmDelete, setConfirmDelete] = useState(false);
+  const [deleteSongId, setDeleteSongId] = useState<string | null>(null);
   const tt = t as unknown as (key: string) => string;
   const [status, setStatus] = useState<MidiStatus | null>(null);
   const statusRevision = useRef(0);
   const [size, setSize] = useState<MidiSize['id'] | null>(null);
-  const [songMidi, setSongMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
+  const [loadedMidi, setLoadedMidi] = useState<(SongMidi & { songId: string; revision: number }) | null>(null);
   const [midiReadError, setMidiReadError] = useState<Failure | null>(null);
   const [statusError, setStatusError] = useState<Failure | null>(null);
   const [removeError, setRemoveError] = useState<Failure | null>(null);
@@ -96,13 +96,14 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
   const [readingCover, setReadingCover] = useState(false);
   const coverRequest = useRef<AbortController | null>(null);
   const [busy, setBusy] = useState(false);
-  const [editing, setEditing] = useState(false);
+  const [editingSongId, setEditingSongId] = useState<string | null>(null);
   const cardRef = useRef<HTMLDivElement | null>(null);
 
   const run = status?.run?.song_id === songId ? status.run : null;
   const running = Boolean(run && !run.done);
   const batch = status?.run?.batch ?? null;
   const batchActive = Boolean(batch && (batch.queued.length > 0 || !status?.run?.done));
+  const songMidi = loadedMidi?.songId === songId ? loadedMidi : null;
   // the track's MIDI was made with one of the models: that one stays chosen until the person picks another
   const made = status?.sizes.find(entry => entry.id === songMidi?.size)?.id;
   const chosen = size ?? made ?? status?.default_size ?? 'medium';
@@ -110,18 +111,18 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
 
   const loadSongMidi = useCallback(async () => {
     songMidiRequest.current?.abort();
-    if (!songId) return setSongMidi(null);
+    if (!songId) return setLoadedMidi(null);
     const request = new AbortController();
     songMidiRequest.current = request;
     try {
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { signal: request.signal });
       const midi = response.status === 404 ? null : await readOk<SongMidi>(response);
       if (request.signal.aborted) return;
-      setSongMidi(midi && { ...midi, songId, revision: ++songMidiRevision.current });
+      setLoadedMidi(midi && { ...midi, songId, revision: ++songMidiRevision.current });
       setMidiReadError(null);
     } catch (reason) {
       if (request.signal.aborted) return;
-      setSongMidi(previous => previous?.songId === songId ? previous : null);
+      setLoadedMidi(previous => previous?.songId === songId ? previous : null);
       setMidiReadError(statusFailure('midiFiles', reason));
     } finally {
       if (songMidiRequest.current === request) songMidiRequest.current = null;
@@ -130,6 +131,9 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
 
   useEffect(() => {
     activeSongId.current = songId;
+    setLoadedMidi(null);
+    setDeleteSongId(null);
+    setEditingSongId(null);
     setMidiReadError(null);
     setRemoveError(null);
     void loadSongMidi();
@@ -205,25 +209,25 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
     void post('/v1/midi/transcribe', { song_id: songId, size: chosen });
   };
 
-  const remove = async () => {
+  const remove = async (targetSongId: string) => {
     setRemoveError(null);
     try {
-      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/midi`, { method: 'DELETE' });
+      const response = await fetch(`/v1/library/songs/${encodeURIComponent(targetSongId)}/midi`, { method: 'DELETE' });
       if (!response.ok) await readOk(response);
     } catch (problem) {
-      if (activeSongId.current === songId) setRemoveError(statusFailure('midiRemove', problem));
+      if (activeSongId.current === targetSongId) setRemoveError(statusFailure('midiRemove', problem));
       return;
     }
     if (activeSongId.current === null) return;
-    setSongMidi(previous => previous?.songId === songId ? null : previous);
-    if (activeSongId.current === songId) {
+    setLoadedMidi(previous => previous?.songId === targetSongId ? null : previous);
+    if (activeSongId.current === targetSongId) {
       setMidiReadError(null);
       void loadSongMidi();
     }
   };
 
   const makeSongFromNotes = async () => {
-    if (!songMidi || songMidi.songId !== songId || coverRequest.current) return;
+    if (!songMidi || coverRequest.current) return;
     const request = new AbortController();
     coverRequest.current = request;
     setReadingCover(true);
@@ -334,14 +338,14 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
               </p>
               <MidiPlayer key={`done-${songId}-${songMidi.revision}`} notes={songMidi.notes} sourceAudioUrl={audioUrl} live={false} />
               <div className="flex flex-wrap gap-2">
-                <SecondaryButton disabled={readingCover || songMidi.songId !== songId} onClick={() => void makeSongFromNotes()}>
+                <SecondaryButton disabled={readingCover} onClick={() => void makeSongFromNotes()}>
                   <Music size={13} aria-hidden /> {toolResultStrings[language].songFromNotes}
                 </SecondaryButton>
-                <SecondaryButton onClick={() => setEditing(true)}><PencilLine size={13} /> {tt('midiEdEdit')}</SecondaryButton>
-                <SecondaryButton onClick={() => void saveFile(`${songTitle || 'track'}.mid`, { url: apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/midi/file`) })}>
+                <SecondaryButton onClick={() => setEditingSongId(songMidi.songId)}><PencilLine size={13} /> {tt('midiEdEdit')}</SecondaryButton>
+                <SecondaryButton onClick={() => void saveFile(`${songTitle || 'track'}.mid`, { url: apiUrl(`/v1/library/songs/${encodeURIComponent(songMidi.songId)}/midi/file`) })}>
                   <Download size={13} /> {t('midiSave')}
                 </SecondaryButton>
-                <SecondaryButton onClick={() => setConfirmDelete(true)}><Trash2 size={13} /> {page.midiDelete}</SecondaryButton>
+                <SecondaryButton onClick={() => setDeleteSongId(songMidi.songId)}><Trash2 size={13} /> {page.midiDelete}</SecondaryButton>
               </div>
               {coverError && <FailureNote compact failure={coverError} />}
             </div>
@@ -377,9 +381,11 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           </p>
         )} />
       </ToolCard>
-      <ConfirmDialog isOpen={confirmDelete} title={page.midiDeleteTitle} message={page.midiDeleteMessage} confirmLabel={page.midiDelete}
-        onConfirm={() => { setConfirmDelete(false); void remove(); }} onCancel={() => setConfirmDelete(false)} />
-      {editing && <MidiEditor source={{ kind: 'track', songId, title: songTitle }} onClose={() => setEditing(false)} />}
+      {deleteSongId !== null && deleteSongId === songMidi?.songId && (
+        <ConfirmDialog isOpen title={page.midiDeleteTitle} message={page.midiDeleteMessage} confirmLabel={page.midiDelete}
+          onConfirm={() => { setDeleteSongId(null); void remove(deleteSongId); }} onCancel={() => setDeleteSongId(null)} />
+      )}
+      {editingSongId === songId && <MidiEditor source={{ kind: 'track', songId: editingSongId, title: songTitle }} onClose={() => setEditingSongId(null)} />}
     </div>
   );
 };

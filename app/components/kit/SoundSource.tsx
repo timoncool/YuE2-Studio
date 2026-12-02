@@ -41,6 +41,15 @@ export const recordingTime = (seconds: number) => `${Math.floor(seconds / 60)}:$
 const remote = typeof window !== 'undefined' && !['localhost', '127.0.0.1', '[::1]', 'tauri.localhost'].includes(window.location.hostname)
   && window.location.protocol !== 'tauri:';
 const os = typeof navigator === 'undefined' ? 'linux' : /Windows/i.test(navigator.userAgent) ? 'windows' : /Mac/i.test(navigator.userAgent) ? 'mac' : 'linux';
+const microphoneChanged: Record<Language, (name: string) => string> = {
+  en: name => `The selected microphone disconnected. Now using “${name}”.`,
+  ru: name => `Выбранный микрофон отключился. Теперь используется «${name}».`,
+  zh: name => `所选麦克风已断开。现在使用“${name}”。`,
+  ja: name => `選択したマイクが切断されました。現在は「${name}」を使用しています。`,
+  ko: name => `선택한 마이크의 연결이 끊겼습니다. 이제 “${name}”을(를) 사용합니다.`,
+  pt: name => `O microfone selecionado foi desligado. Agora está a ser usado “${name}”.`,
+  hu: name => `A kiválasztott mikrofon levált. Most a(z) „${name}” van használatban.`,
+};
 
 function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSourceKind): SoundSourceKind {
   try {
@@ -173,7 +182,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   };
   const { songs, loaded, error, retry } = useFinishedSongs();
   const [mic, setMic] = useState<MicState | null>(null);
-  const [device, setDevice] = useState('');
+  const [{ id: device, changed: deviceChanged }, setDevice] = useState({ id: '', changed: false });
+  const recordingDevice = useRef(device);
   const [phase, setPhase] = useState<'idle' | 'countdown' | 'recording' | 'saving'>('idle');
   const [count, setCount] = useState(3);
   const [quietSince, setQuietSince] = useState<number | null>(null);
@@ -198,7 +208,11 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       if (signal?.aborted) return null;
       setMic(state);
       setProblem(current => (current?.code === 'mic_status' ? null : current));
-      setDevice(current => current || state.devices[0]?.id || '');
+      setDevice(current => {
+        if (state.devices.some(input => input.id === current.id)) return current;
+        const first = state.devices[0];
+        return first ? { id: first.id, changed: current.id !== '' } : { id: '', changed: false };
+      });
       return state;
     } catch (failure) {
       if (!signal?.aborted) {
@@ -208,6 +222,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     }
   }, []);
 
+  useLayoutEffect(() => { recordingDevice.current = device; }, [device]);
   useEffect(() => { if (source === 'mic' && !mic) void readMic(); }, [source, mic, readMic]);
   useEffect(() => {
     if (source !== 'mic' || !elsewhere) return;
@@ -359,8 +374,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       setPhase('idle');
       return;
     }
-    if (!device) {
-      setProblem({ code: 'mic_status', detail: 'Invalid microphone state' });
+    const deviceId = recordingDevice.current;
+    if (!deviceId) {
+      setProblem({ code: 'no_device' });
       setPhase('idle');
       return;
     }
@@ -372,11 +388,20 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     try {
       const response = await fetch(apiUrl('/v1/mic/start'), {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ device, limit_seconds: need?.max, min_seconds: need?.min }),
+        body: JSON.stringify({ device: deviceId, limit_seconds: need?.max, min_seconds: need?.min }),
       });
       if (!response.ok) {
         const body = await response.json() as { code?: string; error?: string };
-        if (mounted.current) setProblem({ code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) });
+        if (mounted.current) {
+          const refusal = { code: body.code ?? 'unavailable', detail: body.error ?? String(response.status) };
+          setProblem(refusal);
+          if (refusal.code === 'device_gone' || refusal.code === 'no_device') {
+            const state = await readMic();
+            if (state && !state.devices.some(input => input.id === deviceId)) {
+              setProblem(current => current === refusal ? null : current);
+            }
+          }
+        }
         return;
       }
       const takeId = Symbol();
@@ -402,6 +427,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const record = (event: React.MouseEvent) => {
     if (!byPerson(event)) return;
     setProblem(null);
+    setDevice(current => current.changed ? { ...current, changed: false } : current);
     ownedTake.current = null;
     setCount(3);
     setPhase('countdown');
@@ -529,9 +555,10 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
           {mic === null ? (
             <p role="status" className="flex items-center gap-2 text-[13px] text-zinc-600 dark:text-zinc-400"><Loader2 size={13} className="animate-spin" />{text.searching}</p>
           ) : mic.devices.length > 1 && (
-            <Select<string> label={text.microphone} value={device} disabled={disabled || busy} onChange={setDevice}
+            <Select<string> label={text.microphone} value={device} disabled={disabled || busy} onChange={id => setDevice({ id, changed: false })}
               options={mic.devices.map(({ id, name }) => ({ value: id, label: name }))} />
           )}
+          {deviceChanged && <Notice variant="plain" text={microphoneChanged[language](deviceName)} />}
           <p className="text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{checklist ?? text.checklist}</p>
           {remote && <Notice variant="plain" role={null} text={text.remote} />}
           <div className="flex items-center gap-3">
@@ -565,7 +592,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
               : phase === 'recording' ? (loud ? text.tooLoud : quiet ? text.tooQuiet : lengthText)
                 : elsewhere ? text.busyElsewhere(elapsed) : ''}
           </p>
-          {mic && mic.devices.length === 0 && !problem && (
+          {mic && mic.devices.length === 0 && problem?.code !== 'no_device' && (
             <div className="flex flex-wrap items-center gap-2">
               <FieldError>{text.noDevice}</FieldError>
               <SecondaryButton onClick={() => void readMic()}>{text.checkAgain}</SecondaryButton>
