@@ -1113,6 +1113,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [error]);
   const [examplesOpen, setExamplesOpen] = useState(false);
   const [transcribing, setTranscribing] = useState<string | null>(null);
+  const [coverRetry, setCoverRetry] = useState<{ source: { file?: File; songId?: string }; melodyOnly: boolean; name: string } | null>(null);
   const [composing, setComposing] = useState(false);
   const [waitingToCompose, setWaitingToCompose] = useState<'compose' | 'extend' | null>(null);
   const cancelQueuedComposition = useCallback(() => {
@@ -1154,7 +1155,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setCotState(value);
   }, [cancelQueuedComposition, invalidateMelodyPick]);
   const [melodyReading, setMelodyReading] = useState(false);
-  const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean } | null>(null);
+  const [melodyProblem, setMelodyProblem] = useState<{ text: string; detail?: string; stopped?: boolean; retryMelodyOnly?: boolean } | null>(null);
   const [modelCatalogueRead, setModelCatalogueRead] = useState<ModelCatalogueRead | null>(null);
   const [recogniserDownload, setRecogniserDownload] = useState<ModelDownload | 'starting' | null>(null);
   const [cancellingRecogniser, setCancellingRecogniser] = useState(false);
@@ -1506,6 +1507,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     coverRead.current?.abort();
     coverRead.current = null;
     setTranscribing(null);
+    setCoverRetry(null);
     setMidiCover(null);
     setMidiScore(null);
     setMelodyReading(false);
@@ -2003,7 +2005,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (source === 'midi') midiScoreFile.current?.click();
   };
 
-  const readMelody = async (pick: SoundPick) => {
+  const readMelody = async (pick: SoundPick, melodyOnly = effectiveCot === 'melody') => {
     if (!transcriberReady || scoreEditsDisabled || scoreDisabled) return;
     const signal = beginCoverRead();
     setMelodyProblem(null);
@@ -2014,7 +2016,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         setMelodyProblem({ text: tt('scoreBadAudio').replace('{minutes}', String(SCORE_AUDIO_MINUTES)) });
         return;
       }
-      const score = await transcribe({ songId: pick.songId }, effectiveCot === 'melody', signal);
+      const score = await transcribe({ songId: pick.songId }, melodyOnly, signal);
       if (signal.aborted) return;
       replaceScore(score.trimEnd());
       setScoreOrigin({ words: pick.origin === 'library' ? pick.song?.lyrics?.trim() || undefined : undefined });
@@ -2022,7 +2024,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     } catch (reason) {
       if (signal.aborted) return;
       const detail = reason instanceof Error ? reason.message : String(reason);
-      setMelodyProblem({ text: failText.transcribe, detail });
+      setMelodyProblem(detail === 'score.interrupted'
+        ? { text: tt('scoreRecognitionStopped'), retryMelodyOnly: melodyOnly }
+        : { text: failText.transcribe, detail });
     } finally {
       if (!signal.aborted) setMelodyReading(false);
     }
@@ -2116,7 +2120,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       // The model card: covers take a melody-only score in melody mode.
       setCot(melodyOnly ? 'melody' : 'full');
     } catch (reason) {
-      if (!signal.aborted) setError(failText.transcribe, reason);
+      if (signal.aborted) return;
+      if (reason instanceof Error && reason.message === 'score.interrupted') setCoverRetry({ source, melodyOnly, name });
+      else setError(failText.transcribe, reason);
     } finally {
       if (!signal.aborted) setTranscribing(null);
     }
@@ -3307,7 +3313,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 cancelCoverRead();
                 setMelodyProblem({ text: tt('scoreRecognitionStopped'), stopped: true });
               } }} />}
-              {melodyProblem && (melodyProblem.stopped ? <Notice tone="info" text={melodyProblem.text} /> :
+              {melodyProblem?.retryMelodyOnly !== undefined && melodyPick && <Notice text={melodyProblem.text}
+                action={{ label: createText.retry, run: () => void readMelody(melodyPick, melodyProblem.retryMelodyOnly),
+                  disabled: !transcriberReady || scoreEditsDisabled }} />}
+              {melodyProblem && melodyProblem.retryMelodyOnly === undefined && (melodyProblem.stopped ? <Notice tone="info" text={melodyProblem.text} /> :
                 <ErrorNote compact text={melodyProblem.text} detail={melodyProblem.detail}
                   action={melodySource === 'track' && melodyPick ? { label: tt('scoreChooseAnother'), run: () => {
                     setMelodyPick(null);
@@ -3800,6 +3809,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <p className="mt-1 text-[11px] leading-4 text-zinc-500">{tt('coverFromLibraryHint')}</p>
               </div>
               {transcribing !== null && <p role="status" className="mt-2 flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300"><Loader2 size={13} className="animate-spin" />{`${tt('transcribing')} · ${transcribing}`}</p>}
+              {coverRetry && <div className="mt-2">
+                <Notice text={tt('scoreRecognitionStopped')} action={{ label: createText.retry,
+                  run: () => void runTranscription(coverRetry.source, coverRetry.melodyOnly, coverRetry.name), disabled: !transcriberReady }} />
+              </div>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
                 <SecondaryButton onClick={() => audioFile.current?.click()} disabled={!transcriberReady || transcribing !== null}>
                   <Upload size={13} aria-hidden />{tt('coverPickMidi')}

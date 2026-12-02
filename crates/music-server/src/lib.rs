@@ -15760,11 +15760,13 @@ struct ScoreJob {
     lm_seed: Option<i64>,
     #[serde(skip_serializing_if = "Option::is_none")]
     error: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    code: Option<String>,
 }
 
 impl ScoreJob {
     fn running(id: String) -> Self {
-        Self { id, status: "running".into(), finished_at: None, abc: None, plans: vec![], lm_seed: None, error: None }
+        Self { id, status: "running".into(), finished_at: None, abc: None, plans: vec![], lm_seed: None, error: None, code: None }
     }
 }
 
@@ -15980,10 +15982,6 @@ async fn watch_score_job(state: AppState, id: String, using: tokio::sync::OwnedR
                     errors = 0;
                     last_answer = std::time::Instant::now();
                 }
-                Ok(Err((StatusCode::NOT_FOUND, error))) => {
-                    let reason = engine_failure_reason(&id).map_or(error, |reason| reason.to_string());
-                    break failed_score(&id, reason);
-                }
                 Ok(Err((StatusCode::BAD_GATEWAY, error))) => break failed_score(&id, error),
                 result => {
                     errors += 1;
@@ -16051,22 +16049,29 @@ fn failed_score(id: &str, error: String) -> ScoreJob {
     ScoreJob { status: "failed".into(), error: Some(error), ..ScoreJob::running(id.into()) }
 }
 
+const SCORE_INTERRUPTED: &str = "score.interrupted";
+
+fn interrupted_score(id: &str) -> ScoreJob {
+    ScoreJob { code: Some(SCORE_INTERRUPTED.into()), ..failed_score(id, SCORE_INTERRUPTED.into()) }
+}
+
 async fn read_engine_score(engine: &EngineClient, id: &str) -> Result<ScoreJob, (StatusCode, String)> {
-    let remote = engine.score_status(id).await.map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?
-        .ok_or_else(|| (StatusCode::NOT_FOUND, "The engine lost this score job.".into()))?;
+    let Some(remote) = engine.score_status(id).await.map_err(|error| (StatusCode::SERVICE_UNAVAILABLE, error.to_string()))? else {
+        return Ok(interrupted_score(id));
+    };
     let mut job = ScoreJob { status: remote.status, ..ScoreJob::running(id.into()) };
     match job.status.as_str() {
         "done" => {
             // The worker may finish before a transient transport error interrupts delivery of its result.
             // A later read can still fetch the score from the native job table.
-            let result = engine.result(id).await.map_err(|error| {
-                let status = match engine_http_status(&error) {
-                    Some(StatusCode::NOT_FOUND) => StatusCode::NOT_FOUND,
-                    Some(status) if status.is_client_error() => StatusCode::BAD_GATEWAY,
-                    _ => StatusCode::SERVICE_UNAVAILABLE,
-                };
-                (status, error.to_string())
-            })?;
+            let result = match engine.result(id).await {
+                Ok(result) => result,
+                Err(error) => match engine_http_status(&error) {
+                    Some(StatusCode::NOT_FOUND) => return Ok(interrupted_score(id)),
+                    Some(status) if status.is_client_error() => return Err((StatusCode::BAD_GATEWAY, error.to_string())),
+                    _ => return Err((StatusCode::SERVICE_UNAVAILABLE, error.to_string())),
+                },
+            };
             let (abc, lm_seed) = score_from_result(&result.content_type, &result.body).map_err(|error| (StatusCode::BAD_GATEWAY, error))?;
             job.abc = Some(abc);
             job.lm_seed = lm_seed;
@@ -18662,26 +18667,42 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn score_result_can_be_read_again_after_a_transient_engine_error() {
-        use std::sync::atomic::{AtomicBool, Ordering};
+    async fn interrupted_score_can_be_resubmitted_and_a_known_score_survives_a_transient_error() {
+        use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
         let first = Arc::new(AtomicBool::new(true));
-        let app = Router::new().route("/job", get(move |uri: axum::http::Uri| {
-            let first = first.clone();
-            async move {
-                let query = uri.query().unwrap_or_default();
-                if query.contains("id=missing") {
-                    return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "job not found" })));
+        let submissions = Arc::new(AtomicUsize::new(0));
+        let app = Router::new()
+            .route("/transcribe", post(move |mut multipart: Multipart| {
+                let submissions = submissions.clone();
+                async move {
+                    let audio = multipart.next_field().await.unwrap().unwrap();
+                    assert_eq!(audio.name(), Some("audio"));
+                    assert_eq!(audio.file_name(), Some("original.wav"));
+                    assert_eq!(audio.bytes().await.unwrap().as_ref(), b"fixture audio");
+                    let variant = multipart.next_field().await.unwrap().unwrap();
+                    assert_eq!(variant.name(), Some("melody_only"));
+                    assert_eq!(variant.text().await.unwrap(), "1");
+                    let id = if submissions.fetch_add(1, Ordering::SeqCst) == 0 { "missing" } else { "score" };
+                    Json(serde_json::json!({ "id": id }))
                 }
-                if !query.contains("result=1") {
-                    return (StatusCode::OK, Json(serde_json::json!({ "status": "done" })));
+            }))
+            .route("/job", get(move |uri: axum::http::Uri| {
+                let first = first.clone();
+                async move {
+                    let query = uri.query().unwrap_or_default();
+                    if matches!(query, "id=missing" | "id=missing-result&result=1") {
+                        return (StatusCode::NOT_FOUND, Json(serde_json::json!({ "error": "job not found" })));
+                    }
+                    if !query.contains("result=1") {
+                        return (StatusCode::OK, Json(serde_json::json!({ "status": "done" })));
+                    }
+                    if first.swap(false, Ordering::SeqCst) {
+                        return (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": "temporarily unavailable" })));
+                    }
+                    (StatusCode::OK, Json(serde_json::json!({ "abc": "X:1\nK:C\nCDEF|" })))
                 }
-                if first.swap(false, Ordering::SeqCst) {
-                    return (StatusCode::SERVICE_UNAVAILABLE, Json(serde_json::json!({ "error": "temporarily unavailable" })));
-                }
-                (StatusCode::OK, Json(serde_json::json!({ "abc": "X:1\nK:C\nCDEF|" })))
-            }
-        }));
+            }));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let engine = EngineClient {
             base_url: format!("http://{}", listener.local_addr().unwrap()),
@@ -18689,10 +18710,22 @@ mod tests {
             health_cache: Default::default(),
         };
         let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
-        let failure = read_engine_score(&engine, "score").await.unwrap_err();
+        let submit = || engine.transcribe(b"fixture audio".to_vec(), "original.wav".into(), true);
+        let lost = submit().await.unwrap();
+        for id in [lost.id.as_str(), "missing-result"] {
+            let interrupted = read_engine_score(&engine, id).await.unwrap();
+            assert_eq!(serde_json::to_value(interrupted).unwrap(), serde_json::json!({
+                "id": id, "status": "failed", "code": "score.interrupted", "error": "score.interrupted"
+            }));
+        }
+        let retried = submit().await.unwrap();
+        assert_ne!(lost.id, retried.id);
+        let failure = read_engine_score(&engine, &retried.id).await.unwrap_err();
         assert_eq!(failure.0, StatusCode::SERVICE_UNAVAILABLE);
         assert!(failure.1.contains("temporarily unavailable"));
-        assert_eq!(read_engine_score(&engine, "score").await.unwrap().abc.as_deref(), Some("X:1\nK:C\nCDEF|"));
+        let finished = read_engine_score(&engine, &retried.id).await.unwrap();
+        assert_eq!(finished.abc.as_deref(), Some("X:1\nK:C\nCDEF|"));
+        assert!(finished.code.is_none());
         let missing = engine.job("missing").await.unwrap_err();
         assert_eq!(engine_http_status(&missing), Some(StatusCode::NOT_FOUND));
         assert!(missing.to_string().contains("job not found"));
