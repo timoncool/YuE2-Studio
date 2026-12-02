@@ -93,14 +93,14 @@ pub fn cuda_build(compute: (u32, u32), driver_major: u32) -> Option<CudaBuild> {
     }
 }
 
-/// Why neither CUDA build runs on this NVIDIA card, in the words of the
-/// thresholds `cuda_build` applies.
-pub fn cuda_unavailable_reason(hardware: &Hardware) -> String {
-    match (hardware.compute_capability, hardware.driver_major) {
-        (Some(compute), _) if compute < CUDA12_OLDEST => format!("compute capability {}.{} is older than the 5.2 the CUDA 12 build starts at", compute.0, compute.1),
-        (Some(_), Some(driver)) if driver < CUDA12_DRIVER => format!("driver {driver} is older than the {CUDA12_DRIVER} CUDA 12 needs"),
-        (Some(compute), _) if !engine_has_cuda_image(compute) => format!("the packaged engine has no CUDA image for compute capability {}.{}", compute.0, compute.1),
-        _ => "nvidia-smi did not report the card's compute capability and driver".into(),
+/// Why neither packaged CUDA build runs on the selected card.
+pub(crate) fn cuda_unavailable_reason((major, minor): (u32, u32), driver: u32) -> String {
+    if (major, minor) < CUDA12_OLDEST {
+        format!("compute {major}.{minor} below minimum")
+    } else if driver < CUDA12_DRIVER {
+        format!("driver {driver} below minimum")
+    } else {
+        format!("compute {major}.{minor} not packaged")
     }
 }
 

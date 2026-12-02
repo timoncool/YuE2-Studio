@@ -7686,17 +7686,132 @@ fn failure_is_new(complained: &mut bool, started: bool) -> bool {
     !std::mem::replace(complained, true)
 }
 
-/// What an engine that did not start died of, for the hub: the exit code and Windows' record of the fault when there
-/// is one, else the kind of failure - never a path, so one cause is one row.
+/// What an engine that did not start died of, for the hub, without local paths.
 fn engine_failure_code(error: &str) -> String {
     let error = engine_error_summary(error);
-    if let Some(at) = error.find("exited during startup with status") {
-        let rest = &error[at + "exited during startup with status".len()..];
-        let exit = rest.split(';').next().unwrap_or_default().trim().trim_start_matches("exit code:").trim();
-        let fault = rest.split_once("; ").map(|(_, fault)| format!("; {fault}")).unwrap_or_default();
-        return format!("exited during startup {exit}{fault}");
+    if let Some((library, _)) = error.strip_prefix("Missing bundled library ")
+        .and_then(|detail| detail.split_once(": "))
+        .filter(|(library, _)| engine_library_name(library) == Some(*library))
+    {
+        return format!("engine runtime not found: {library}");
     }
-    ENGINE_FAILURES.iter().find(|(marker, ..)| error.contains(marker)).map(|(_, kind, _)| kind.to_string()).unwrap_or_else(|| "other".into())
+    if let Some(detail) = error.strip_prefix("CUDA is unavailable: ") {
+        const KIND: &str = "CUDA not supported by the card or driver";
+        static KNOWN_CAUSE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+            regex::Regex::new(r"^(driver [0-9]+ below minimum|compute [0-9]+\.[0-9]+ (below minimum|not packaged))\. Update the NVIDIA driver")
+                .expect("CUDA failure pattern")
+        });
+        if let Some((_, cause)) = detail.rsplit_once(" runs neither CUDA build: ")
+            && let Some(capture) = KNOWN_CAUSE.captures(cause)
+        {
+            return format!("{KIND}: {}", &capture[1]);
+        }
+        if [
+            "could not run nvidia-smi:",
+            "nvidia-smi failed (",
+            "nvidia-smi did not report a complete NVIDIA GPU inventory",
+            "nvidia-smi did not report a driver version",
+        ].iter().any(|prefix| detail.starts_with(prefix))
+        {
+            return format!("{KIND}: driver undetected");
+        }
+        if detail.starts_with("nvidia-smi: compute_cap is not supported") {
+            return format!("{KIND}: compute undetected");
+        }
+        if detail.starts_with("no visible NVIDIA GPU.") {
+            return format!("{KIND}: no visible NVIDIA GPU");
+        }
+    }
+    let startup = error.strip_prefix("the local engine did not start: ").unwrap_or(error);
+    if let Some(rest) = startup.strip_prefix("yue-server exited during startup with status ") {
+        let (status, detail) = rest.split_once("; ").map_or((rest, ""), |(status, detail)| (status, detail));
+        let status = status.trim_start_matches("exit code:").trim();
+        let reason = format!("exited during startup {status}");
+        if detail.is_empty() {
+            return reason;
+        }
+        if detail.starts_with("faulting module ") && !detail.contains(['/', '\\', '\n', '\r']) {
+            return format!("{reason}; {detail}");
+        }
+        if detail.starts_with("could not read startup log: ") {
+            return format!("{reason}; startup log unavailable");
+        }
+        if detail == music_core::process::APP_CONTROL_BLOCKED {
+            return format!("{reason}; Windows blocked the engine");
+        }
+        return studio_hub_client::scrub::reason(&format!("{reason}; {}", engine_startup_log_reason(detail)));
+    }
+    if let Some((_, cause)) = error.split_once("runtime libraries could not be installed (")
+        && let Some((cause @ ("network" | "checksum" | "disk space" | "write denied" | "other"), _)) = cause.split_once("): ")
+    {
+        return format!("runtime libraries not installed: {cause}");
+    }
+    if let Some(detail) = error.strip_prefix("the local engine runtime was not found: ") {
+        if let Some(path) = detail.strip_prefix("yue-server bundle root is not a directory: ") {
+            return match engine_build_folder(path) {
+                Some(folder) => format!("engine runtime not found: {folder} folder"),
+                None => "engine runtime not found: bundle folder".into(),
+            };
+        }
+        if detail.starts_with("yue-server.exe was not found below ")
+            || detail.starts_with("yue-server was not found below ")
+            || detail.starts_with("configured yue-server executable is not a file: ")
+        {
+            return "engine runtime not found: engine executable".into();
+        }
+    }
+    if let Some((_, missing)) = error.split_once("the engine's CUDA backend ")
+        && let Some(path) = missing.strip_suffix(" is missing; reinstall the studio")
+    {
+        if let Some(folder) = path.strip_prefix("build folder ").and_then(engine_build_folder) {
+            return format!("CUDA backend missing: {folder} folder");
+        }
+        if let Some(file) = engine_library_name(path) {
+            return format!("CUDA backend missing: {file}");
+        }
+    }
+    ENGINE_FAILURES.iter().find(|(marker, ..)| error.contains(marker)).map_or("other", |(_, kind, _)| kind).into()
+}
+
+fn engine_build_folder(path: &str) -> Option<&str> {
+    let folder = path.trim_end_matches(['/', '\\']).rsplit(['/', '\\']).next()?;
+    match folder {
+        "cuda12" | "cuda13" | "vulkan" | "cpu" => Some(folder),
+        _ => None,
+    }
+}
+
+fn engine_library_name(path: &str) -> Option<&str> {
+    let name = path.rsplit(['/', '\\']).next()?;
+    (name.len() <= 48 && name.bytes().all(|byte| byte.is_ascii_alphanumeric() || b"._-".contains(&byte))
+        && (name.ends_with(".dll") || name.ends_with(".so") || name.contains(".so.") || name.ends_with(".dylib")))
+        .then_some(name)
+}
+
+fn engine_startup_log_reason(detail: &str) -> String {
+    static QUOTED_PATH: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r#""[^"]*[/\\][^"]*"|'[^']*[/\\][^']*'"#).expect("quoted path pattern")
+    });
+    static MODEL_FILE: std::sync::LazyLock<regex::Regex> = std::sync::LazyLock::new(|| {
+        regex::Regex::new(r"(?i)\.(gguf|safetensors|onnx)\b").expect("model filename pattern")
+    });
+    let line = detail.split(['\r', '\n']).next().unwrap_or_default();
+    let line = QUOTED_PATH.replace_all(line, "<path>");
+    if MODEL_FILE.is_match(&line) && !line.contains(['/', '\\']) {
+        // A bare model filename can have spaces and need not be quoted.
+        return "startup error: <path>".into();
+    }
+    let Some(separator) = line.find(['/', '\\']) else { return line.into_owned() };
+    let prefix = &line[..separator];
+    let token = prefix.rsplit(|character: char| character.is_whitespace() || "=([".contains(character)).next().unwrap_or_default();
+    let drive = matches!(token.as_bytes(), [letter, b':'] if letter.is_ascii_alphabetic());
+    if drive || matches!(token, "" | "~" | "." | "..") {
+        let message = prefix[..prefix.len() - token.len()].trim_end();
+        format!("{message} <path>")
+    } else {
+        // An unquoted relative path may start with several words.
+        "startup error: <path>".into()
+    }
 }
 
 /// The marker in an engine's startup error, the hub's name for that kind of failure and the code the window
@@ -7810,11 +7925,30 @@ async fn ensure_engine_start_runtime(state: &AppState, options: &EngineOptions, 
     if options.backend == music_engine::yue_server::ComputeBackend::Hip || state.engine_runtime.is_ready(cuda) {
         return Ok(());
     }
+    if !state.engine_runtime.vc_runtime_missing().is_empty() {
+        engine_location(options.clone(), None).executable()
+            .map_err(|error| format!("the local engine runtime was not found: {error}"))?;
+    }
     if !may_install {
         return Err("Install the missing libraries for this YuE2 device first.".into());
     }
     state.engine_runtime.install_missing(cuda).await
-        .map_err(|error| format!("the engine's runtime libraries could not be installed: {error}"))
+        .map_err(|error| format!("the engine's runtime libraries could not be installed ({}): {error}", engine_install_failure(&error)))
+}
+
+fn engine_install_failure(error: &anyhow::Error) -> &'static str {
+    if error.chain().filter_map(|cause| cause.downcast_ref::<std::io::Error>()).any(|error| {
+        matches!(error.kind(), std::io::ErrorKind::PermissionDenied | std::io::ErrorKind::ReadOnlyFilesystem)
+    }) {
+        return "write denied";
+    }
+    match downloads::failure_code(error) {
+        "hash_mismatch" => "checksum",
+        "disk_space" => "disk space",
+        "network" | "proxy" | "rate_limited" | "http_status" => "network",
+        _ if error.chain().any(|cause| cause.is::<reqwest::Error>()) => "network",
+        _ => "other",
+    }
 }
 
 async fn start_engine_again_with_runtime(
@@ -7913,6 +8047,7 @@ async fn start_engine_again_with_runtime(
         if let Some(binary) = &hip_executable {
             location.configured_executable = Some(binary.clone());
         }
+        let bundled = location.configured_executable.is_none();
         let config = location.resolve(models)
             .map_err(|error| format!("the local engine runtime was not found: {error}"))?;
         let mut engine = music_engine::yue_server::YueServerSupervisor::new(config).map_err(|error| error.to_string())?;
@@ -7947,16 +8082,27 @@ async fn start_engine_again_with_runtime(
                 return Ok(());
             }
             Err(error) => {
-                let run = last_run_log();
+                let error = error.to_string();
+                // A missing CUDA file is reported before the log marker for this attempt is written.
+                let run = if error.starts_with("the engine's CUDA backend ") { String::new() } else { last_run_log() };
                 // why a CUDA backend that loaded has no device: an old driver, mostly
                 let cuda = run.lines().find_map(|line| line.split_once("failed to initialize CUDA: ").map(|(_, why)| format!(" CUDA said: {}.", why.trim())));
-                last_error = match absent_device(&run) {
+                let absent = absent_device(&run);
+                let missing = if bundled {
+                    missing_engine_bundle_library(&engine.config().executable, absent.as_ref().map(|(name, _)| name.as_str()), &error)
+                } else {
+                    None
+                };
+                last_error = match absent {
                     Some((name, available)) => format!(
                         "The engine has no device {name} on this computer; it sees {available}.{} Choose Auto in Settings, Engine, or one of those devices.",
                         cuda.unwrap_or_default()
                     ),
                     None => format!("the local engine did not start: {error}"),
                 };
+                if let Some(library) = missing {
+                    last_error = format!("Missing bundled library {library}: {last_error}");
+                }
                 // Only Auto moves on, and never past a card that ran out of
                 // memory: Vulkan has no more of it, and the reason is shown.
                 let next = chain.get(index + 1).copied();
@@ -7979,6 +8125,27 @@ async fn start_engine_again_with_runtime(
         }
     }
     Err(last_error)
+}
+
+fn missing_engine_bundle_library(executable: &std::path::Path, device: Option<&str>, error: &str) -> Option<&'static str> {
+    if !error.starts_with("yue-server exited during startup with status ") {
+        return None;
+    }
+    if cfg!(windows) && error.starts_with("yue-server exited during startup with status exit code: 0xc0000135") {
+        return ["ggml.dll", "ggml-base.dll"].into_iter().find(|library| !executable.with_file_name(library).is_file());
+    }
+    // Standalone builds can compile the backends into the executable.
+    if !executable.with_file_name("runtime.json").is_file() {
+        return None;
+    }
+    let library = match (device?, std::env::consts::OS) {
+        (device, "windows") if device.starts_with("Vulkan") => "ggml-vulkan.dll",
+        (device, "linux") if device.starts_with("Vulkan") => "libggml-vulkan.so",
+        ("CPU", "windows") => "ggml-cpu-x64.dll",
+        ("CPU", "linux") => "libggml-cpu-x64.so",
+        _ => return None,
+    };
+    (!executable.with_file_name(library).is_file()).then_some(library)
 }
 
 struct EngineGpuCache {
@@ -8144,7 +8311,10 @@ fn resolve_engine_device(
         };
         if let Some(card) = card {
             let result = CudaLaunchGpu::resolve(card, query)
-                .and_then(|gpu| gpu.build.map(|_| gpu).ok_or_else(|| format!("{} runs neither packaged CUDA build", card.name)));
+                .and_then(|gpu| match gpu.build {
+                    Some(_) => Ok(gpu),
+                    None => Err(format!("{} runs neither CUDA build: {}", card.name, hardware::cuda_unavailable_reason(gpu.compute, gpu.driver))),
+                });
             match result {
                 Ok(gpu) => plan.resolved_cuda_gpu = Some(gpu),
                 Err(error) if backend == Cuda => return Err(format!("CUDA is unavailable: {error}. Update the NVIDIA driver or choose Vulkan in Settings.")),
@@ -9181,7 +9351,8 @@ impl CudaLaunchGpu {
         }
         let (major, minor) = compute.split_once('.').ok_or_else(invalid)?;
         let compute = (major.parse().map_err(|_| invalid())?, minor.parse().map_err(|_| invalid())?);
-        let driver = fields.next().and_then(|value| value.split('.').next()).and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
+        let driver = fields.next().and_then(|value| value.split('.').next()).and_then(|value| value.parse().ok())
+            .ok_or_else(|| format!("nvidia-smi did not report a driver version for {identity}"))?;
         let memory_mib = fields.next().and_then(|value| value.parse().ok()).ok_or_else(invalid)?;
         let free_mib = fields.next().and_then(|value| value.parse().ok());
         let build = hardware::engine_cuda(Some((compute, driver)));
@@ -18608,10 +18779,84 @@ mod tests {
         assert_eq!(engine_failure_code(crashed), "exited during startup 0xc000001d; faulting module ggml-cpu-haswell.dll, exception 0xc000001d, offset 0x0000000000012345");
         let unrecorded = "the local engine did not start: yue-server exited during startup with status exit code: 0xc0000005";
         assert_eq!(engine_failure_code(unrecorded), "exited during startup 0xc0000005");
-        let missing = "the local engine runtime was not found: the engine's CUDA backend C:\\Users\\someone\\YuE2\\cuda13\\ggml-cuda.dll is missing; reinstall the studio";
-        let code = engine_failure_code(missing);
-        assert!(!code.contains("someone"), "no path reaches the hub: {code}");
+        for (error, reason, window) in [
+            (r"the local engine runtime was not found: yue-server.exe was not found below C:\Users\Private Name\Studio",
+                "engine runtime not found: engine executable", "engine_runtime_missing"),
+            (r"the local engine runtime was not found: configured yue-server executable is not a file: C:\Users\Private Name\my-build.exe",
+                "engine runtime not found: engine executable", "engine_runtime_missing"),
+            (r"the local engine did not start: the engine's CUDA backend C:\Users\Private Name\Studio\cuda13\ggml-cuda.dll is missing; reinstall the studio",
+                "CUDA backend missing: ggml-cuda.dll", "cuda_backend_missing"),
+            (r"the local engine did not start: the engine's CUDA backend build folder C:\Users\Private Name\Studio\cuda12 is missing; reinstall the studio",
+                "CUDA backend missing: cuda12 folder", "cuda_backend_missing"),
+            (r"the local engine runtime was not found: the engine's CUDA backend build folder C:\Users\Private Name\Studio\cuda13 is missing; reinstall the studio",
+                "CUDA backend missing: cuda13 folder", "cuda_backend_missing"),
+            (r"the local engine runtime was not found: yue-server bundle root is not a directory: /home/Private Name/vulkan",
+                "engine runtime not found: vulkan folder", "engine_runtime_missing"),
+            (r"the local engine runtime was not found: yue-server bundle root is not a directory: /home/Private Name/cpu",
+                "engine runtime not found: cpu folder", "engine_runtime_missing"),
+            ("Missing bundled library ggml-vulkan.dll: The engine has no device Vulkan0",
+                "engine runtime not found: ggml-vulkan.dll", "device_missing"),
+            ("Missing bundled library ggml-base.dll: the local engine did not start: yue-server exited during startup with status exit code: 0xc0000135",
+                "engine runtime not found: ggml-base.dll", "engine_exited"),
+            (r#"the local engine did not start: yue-server exited during startup with status exit code: 1; [Load] FATAL: bad header in "C:\Users\Private Name\Studio\model.gguf""#,
+                "exited during startup 1; [Load] FATAL: bad header in <path>", "engine_exited"),
+            ("yue-server exited during startup with status exit code: 1; CUDA error: loading /home/Private Name/project/something\nmore output",
+                "exited during startup 1; CUDA error: loading <path>", "engine_exited"),
+            (r"yue-server exited during startup with status exit code: 1; error: cannot open Private Name/project/model.gguf",
+                "exited during startup 1; startup error: <path>", "engine_exited"),
+            ("yue-server exited during startup with status exit code: 1; error: cannot open Private Name.gguf",
+                "exited during startup 1; startup error: <path>", "engine_exited"),
+        ] {
+            let code = engine_failure_code(error);
+            assert_eq!(code, reason);
+            assert_eq!(engine_error_code(error), window);
+            assert!(!code.contains("Private") && !code.contains("Studio") && !code.contains(['/', '\\', '\n', '\r']), "{code}");
+        }
+        let long = format!("yue-server exited during startup with status exit code: 1; CUDA error: {}", "é".repeat(300));
+        assert_eq!(engine_failure_code(&long).encode_utf16().count(), studio_hub_client::scrub::MAX_REASON);
+
+        for (error, cause) in [
+            (anyhow::anyhow!("could not connect to https://example.invalid/Private"), "network"),
+            (anyhow::anyhow!("C:\\Users\\Private\\asset: its SHA-256 ab differs from the pinned cd"), "checksum"),
+            (anyhow::Error::new(std::io::Error::from_raw_os_error(112)).context("write C:\\Users\\Private"), "disk space"),
+            (anyhow::Error::new(std::io::Error::new(std::io::ErrorKind::PermissionDenied, "C:\\Users\\Private")), "write denied"),
+            (anyhow::anyhow!("extract C:\\Users\\Private"), "other"),
+        ] {
+            let error = format!("the engine's runtime libraries could not be installed ({}): {error}", engine_install_failure(&error));
+            assert_eq!(engine_failure_code(&error), format!("runtime libraries not installed: {cause}"));
+            assert_eq!(engine_error_code(&error), "runtime_libraries_failed");
+        }
         assert_eq!(engine_failure_code("something new"), "other");
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn engine_failure_uses_the_selected_cuda_cards_compute_and_driver() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Cuda, Vulkan};
+        let card = test_startup_gpu_card(0, 1);
+        let cards = Ok(vec![card.clone()]);
+        let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
+        for (compute, driver, cause) in [
+            ("7.5", "511.90", "driver 511 below minimum"),
+            ("5.0", "581.29", "compute 5.0 below minimum"),
+            ("12.1", "581.29", "compute 12.1 not packaged"),
+            ("7.5", "[N/A]", "driver undetected"),
+            ("[N/A]", "581.29", "compute undetected"),
+        ] {
+            let query = |_: Option<&str>, _: &str| Ok(format!("{}, {compute}, {driver}, 8192, 6144", card.uuid));
+            let error = resolve_engine_device(Cuda, None, &cards, &vulkan, query).unwrap_err();
+            assert_eq!(engine_failure_code(&error), format!("CUDA not supported by the card or driver: {cause}"));
+            let auto = resolve_engine_device(Auto, None, &cards, &vulkan, query).unwrap();
+            assert!(auto.uses_vulkan() && auto.cuda_build().is_none());
+        }
+        let turing = resolve_engine_device(Cuda, None, &cards, &vulkan, |_, _| Ok(format!("{}, 7.5, 581.29, 8192, 6144", card.uuid))).unwrap();
+        assert_eq!(turing.cuda_build(), Some(hardware::CudaBuild::Cuda13));
+        for backend in [Vulkan, Cpu] {
+            let query = |_: Option<&str>, _: &str| Err("could not run nvidia-smi: probe failed".into());
+            let music = EngineGpuCache::resolve(backend, None, cards.clone(), vulkan.clone(), query).resolved.unwrap();
+            assert_eq!(music.device_chain(&[]), vec![backend]);
+            assert!(music.cuda_build().is_none());
+        }
     }
 
     #[test]

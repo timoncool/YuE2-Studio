@@ -518,6 +518,9 @@ impl YueServerLaunchConfig {
         if directory.join(name).is_file() {
             return Ok(None);
         }
+        if !directory.join(folder).is_dir() {
+            bail!("the engine's CUDA backend build folder {} is missing; reinstall the studio", directory.join(folder).display());
+        }
         bail!("the engine's CUDA backend {} is missing; reinstall the studio", backend.display())
     }
 
@@ -744,9 +747,10 @@ impl YueServerSupervisor {
                         note_in_log(&format!("the engine crashed during startup: {fault}"));
                         bail!("yue-server exited during startup with status {status}; {fault}");
                     }
-                    None => match fatal_of_this_start(log, *output_start) {
-                        Some(fatal) => bail!("yue-server exited during startup with status {status}; {fatal}"),
-                        None => bail!("yue-server exited during startup with status {status}"),
+                    None => match startup_error_of_this_start(log, *output_start) {
+                        Ok(Some(line)) => bail!("yue-server exited during startup with status {status}; {line}"),
+                        Ok(None) => bail!("yue-server exited during startup with status {status}"),
+                        Err(error) => bail!("yue-server exited during startup with status {status}; could not read startup log: {error:#}"),
                     },
                 }
             }
@@ -971,18 +975,23 @@ fn request_graceful_shutdown(child: &Child) -> Result<()> {
     Ok(())
 }
 
-/// The engine's own last word of the start under way: the last FATAL line its log holds after the line this start
-/// wrote, its paths left out so that one cause reads the same on every computer.
-fn fatal_of_this_start(log: &mut fs::File, output_start: u64) -> Option<String> {
-    let end = log.metadata().ok()?.len();
+/// The last error from this attempt, not a warning or an older attempt in the same log.
+fn startup_error_of_this_start(log: &mut fs::File, output_start: u64) -> Result<Option<String>> {
+    let end = log.metadata().context("inspect yue-server startup log for errors")?.len();
     let start = output_start.max(end.saturating_sub(64 * 1024));
-    log.seek(SeekFrom::Start(start)).ok()?;
+    log.seek(SeekFrom::Start(start)).context("seek to yue-server startup errors")?;
     let mut bytes = Vec::new();
-    log.take(end.saturating_sub(start)).read_to_end(&mut bytes).ok()?;
+    log.take(end.saturating_sub(start)).read_to_end(&mut bytes).context("read yue-server startup errors")?;
     let tail = String::from_utf8_lossy(&bytes);
-    let line = tail.lines().rev().find(|line| line.contains("FATAL"))?;
-    let words: Vec<&str> = line.split_whitespace().map(|word| if word.contains('\\') || word.contains('/') { "<path>" } else { word }).collect();
-    Some(words.join(" "))
+    let tail = if start > output_start {
+        tail.split_once('\n').map_or("", |(_, complete_lines)| complete_lines)
+    } else {
+        &tail
+    };
+    Ok(tail.lines().rev().find(|line| {
+        line.split(|character: char| !character.is_ascii_alphanumeric() && character != '_')
+            .any(|word| word.eq_ignore_ascii_case("fatal") || word.eq_ignore_ascii_case("error"))
+    }).map(|line| line.trim().to_owned()))
 }
 
 fn last_startup_line(log: &mut fs::File, output_start: u64) -> Result<String> {
@@ -1195,8 +1204,12 @@ mod tests {
                     eprint!(".");
                 }
             }
-            "exit" => {
-                eprintln!("FATAL test engine failure");
+            "exit" | "error-exit" => {
+                eprintln!("[Load] FATAL: test engine failure");
+                if mode == "error-exit" {
+                    eprintln!("CUDA error: out of memory");
+                    eprintln!("stopping the server");
+                }
                 std::process::exit(7);
             }
             _ => panic!("unknown startup test child mode: {mode}"),
@@ -1268,11 +1281,16 @@ mod tests {
     }
 
     #[test]
-    fn engine_exit_during_startup_keeps_the_exit_error_and_fatal_line() {
+    fn engine_exit_during_startup_keeps_the_exit_status_and_last_error() {
         let wait = StartupWait { stall: Duration::from_secs(3), cap: Duration::from_secs(30) };
-        let error = run_startup_test_child("exit", wait).unwrap_err().to_string();
-        assert!(error.starts_with("yue-server exited during startup with status "), "{error}");
-        assert!(error.ends_with("7; FATAL test engine failure"), "{error}");
+        for (mode, last_error) in [
+            ("exit", "[Load] FATAL: test engine failure"),
+            ("error-exit", "CUDA error: out of memory"),
+        ] {
+            let error = run_startup_test_child(mode, wait).unwrap_err().to_string();
+            assert!(error.starts_with("yue-server exited during startup with status "), "{error}");
+            assert!(error.ends_with(&format!("7; {last_error}")), "{error}");
+        }
     }
 
     #[test]
