@@ -1,10 +1,19 @@
 """Decide which CI jobs a change needs: a website-only edit skips the app builds after the pages are rebuilt and
-checked; macOS RVC runs only when its inputs change."""
+checked; macOS RVC runs only when its inputs change.
+
+>>> b"docs/hu.html" in GENERATED_PAGES
+True
+"""
 
 import os
 from pathlib import Path
 import subprocess
 import sys
+
+
+GENERATED_PAGES = {f"docs/{lang}.html".encode() for lang in ("index", "ru", "ja", "ko", "pt", "zh", "hu")} | {
+    b"docs/donate.html", b"docs/sitemap.xml"
+}
 
 
 def git(*args):
@@ -31,9 +40,7 @@ if __name__ == "__main__":
     paths = set(git("diff", "--no-renames", "--name-only", "-z", base, "HEAD").split(b"\0")[:-1]) if base else set()
     matrix_file = b"docs/music-gpu-benchmarks.json"
     matrix_check = Path("scripts/check-music-gpu-benchmarks.py")
-    site_pages = {f"docs/{lang}.html".encode() for lang in ("index", "ru", "ja", "ko", "pt", "zh")}
-    generated_pages = site_pages | {b"docs/donate.html", b"docs/sitemap.xml"}
-    matrix_files = generated_pages | {
+    matrix_files = GENERATED_PAGES | {
         matrix_file, b"README.md", b"guides/en/benchmarks.md", b"scripts/build-pages.mjs", b"docs/site/music-benchmarks.mjs",
         b"docs/site/strings.mjs", matrix_check.as_posix().encode()
     }
@@ -45,7 +52,7 @@ if __name__ == "__main__":
         if matrix_only:
             subprocess.run(["node", "scripts/build-pages.mjs"], check=True)
             subprocess.run([sys.executable, str(matrix_check)], check=True)
-            subprocess.run(["git", "diff", "--exit-code", "--", *sorted(map(os.fsdecode, generated_pages))], check=True)
+            subprocess.run(["git", "diff", "--exit-code", "--", *sorted(map(os.fsdecode, GENERATED_PAGES))], check=True)
     macos_rvc_inputs = [
         "crates/music-server/src/rvc_fast*",
         "crates/music-server/src/rvc_apply.rs",
