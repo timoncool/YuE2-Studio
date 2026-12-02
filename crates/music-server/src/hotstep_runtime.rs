@@ -79,11 +79,12 @@ fn apply_gpu_plan(command: &mut std::process::Command, plan: &crate::EngineOptio
     use music_engine::yue_server::{ChildGpu, apply_child_gpu};
     if let Some(card) = &plan.resolved_cuda_gpu {
         apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
-        command.args(["--device", "CUDA0"]);
+        // The UUID mask exposes the selected card as CUDA0 inside ace-server.
+        command.env("GGML_BACKEND", "CUDA0");
     } else if let Some(card) = &plan.resolved_vulkan_gpu {
-        apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{}", card.index)));
-    } else if plan.backend == music_engine::yue_server::ComputeBackend::Cpu && !cfg!(target_os = "macos") {
-        command.args(["--device", "CPU"]);
+        command.env("GGML_BACKEND", format!("Vulkan{}", card.index));
+    } else if let Some(device) = plan.backend.ggml_device() {
+        command.env("GGML_BACKEND", device);
     }
 }
 
@@ -103,16 +104,12 @@ mod tests {
     use crate::{CudaLaunchGpu, EngineOptions, VulkanGpu};
     use std::ffi::OsStr;
 
-    fn args(command: &std::process::Command) -> Vec<String> {
-        command.get_args().map(|arg| arg.to_string_lossy().into_owned()).collect()
-    }
-
     fn env<'a>(command: &'a std::process::Command, key: &str) -> Option<&'a OsStr> {
         command.get_envs().find(|(name, _)| *name == OsStr::new(key)).and_then(|(_, value)| value)
     }
 
     #[test]
-    fn hotstep_gets_the_planned_cuda_card_without_any_dev_override() {
+    fn hotstep_gets_the_planned_cuda_card_by_uuid() {
         let uuid = "GPU-00000000-0000-0000-0000-000000000002";
         let plan = EngineOptions {
             resolved_cuda_gpu: Some(CudaLaunchGpu {
@@ -130,7 +127,8 @@ mod tests {
         apply_gpu_plan(&mut command, &plan);
         assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(uuid)));
         assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
-        assert_eq!(args(&command), ["--device", "CUDA0"]);
+        assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("CUDA0")));
+        assert_eq!(command.get_args().len(), 0);
     }
 
     #[test]
@@ -138,9 +136,10 @@ mod tests {
         use music_engine::yue_server::ComputeBackend;
         let mut command = std::process::Command::new("hotstep");
         apply_gpu_plan(&mut command, &EngineOptions { backend: ComputeBackend::Auto, ..Default::default() });
-        assert!(args(&command).is_empty());
+        assert_eq!(env(&command, "GGML_BACKEND"), None);
         apply_gpu_plan(&mut command, &EngineOptions { backend: ComputeBackend::Cpu, ..Default::default() });
-        assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
+        assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("CPU")));
+        assert_eq!(command.get_args().len(), 0);
     }
 
     #[test]
@@ -158,7 +157,8 @@ mod tests {
         };
         let mut command = std::process::Command::new("hotstep");
         apply_gpu_plan(&mut command, &plan);
-        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "GGML_BACKEND"), Some(OsStr::new("Vulkan1")));
+        assert_eq!(command.get_args().len(), 0);
         assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
     }
 }
