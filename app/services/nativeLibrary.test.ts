@@ -1,7 +1,12 @@
-import { describe, expect, it, vi } from 'vitest';
+import { act, createElement } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { QueryClientProvider } from '@tanstack/react-query';
+import { afterEach, describe, expect, it, vi } from 'vitest';
+import { useSongReactions } from '../App';
 import { API_BASE } from './apiBase';
 import type { NativeLibrarySong } from '../types';
 import { mapNativeLibrarySong, setNativeSongLiked, setNativeSongRating, trashNativeSongs } from './nativeLibrary';
+import { librarySongsNow, queryClient, useLibrarySongs } from './studioQueries';
 
 const nativeSong: NativeLibrarySong = {
   id: 'song/id',
@@ -11,6 +16,147 @@ const nativeSong: NativeLibrarySong = {
   engine_id: 'native-engine',
   created_at: '1',
 };
+
+describe('song reactions in the library cache', () => {
+  const library = { queryKey: ['library', 'songs'], exact: true };
+  let root: Root | undefined;
+
+  async function mountReactions(records: NativeLibrarySong[]) {
+    queryClient.setQueryData(library.queryKey, records.map(mapNativeLibrarySong));
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    const notify = vi.fn<Parameters<typeof useSongReactions>[1]>();
+    let actions!: ReturnType<typeof useSongReactions>;
+    function Reactions() {
+      useLibrarySongs();
+      actions = useSongReactions('en', notify);
+      return null;
+    }
+    root = createRoot(document.createElement('div'));
+    await act(() => root!.render(createElement(QueryClientProvider, { client: queryClient }, createElement(Reactions))));
+    return { actions, notify };
+  }
+
+  function pendingResponse() {
+    let resolve!: (response: Response) => void;
+    const promise = new Promise<Response>(finish => { resolve = finish; });
+    return { promise, resolve };
+  }
+
+  afterEach(() => {
+    act(() => root?.unmount());
+    root = undefined;
+    queryClient.clear();
+    vi.unstubAllGlobals();
+    vi.restoreAllMocks();
+  });
+
+  it.each(['before', 'after'])('refetches when the overlapping read resolves %s the write response', async order => {
+    const unliked = { ...nativeSong, metadata: { liked: false } };
+    const liked = { ...nativeSong, metadata: { liked: true, liked_at: '10' } };
+    const overlapping = pendingResponse();
+    const put = pendingResponse();
+    const read = vi.fn()
+      .mockReturnValueOnce(overlapping.promise)
+      .mockImplementation(async () => Response.json([unliked]));
+    vi.stubGlobal('fetch', vi.fn((url: string) => url.endsWith('/liked') ? put.promise : read()));
+    const { actions } = await mountReactions([unliked]);
+    let save!: Promise<void>;
+    let firstRead!: Promise<void>;
+    await act(async () => {
+      firstRead = queryClient.refetchQueries(library);
+      save = actions.setSongLiked(nativeSong.id, true);
+    });
+    expect(librarySongsNow()?.[0].liked).toBe(true);
+
+    const finishRead = () => act(async () => {
+      overlapping.resolve(Response.json([unliked]));
+      await firstRead;
+    });
+    const finishWrite = () => act(async () => {
+      put.resolve(Response.json(liked));
+      await save;
+    });
+    if (order === 'before') {
+      await finishRead();
+      expect(librarySongsNow()?.[0].liked).toBe(true);
+      await finishWrite();
+    } else {
+      await finishWrite();
+      await finishRead();
+    }
+
+    await act(async () => {
+      await vi.waitFor(() => {
+        expect(read).toHaveBeenCalledTimes(2);
+        expect(librarySongsNow()?.[0].liked).toBe(false);
+      });
+    });
+  });
+
+  it('retries every still-current failed Undo without resending the likes that were restored', async () => {
+    const ids = ['first', 'second', 'changed', 'like-failed'];
+    const records = ids.map(id => ({ ...nativeSong, id, metadata: { liked: true, liked_at: '10', rating: 3 } }));
+    const stored = new Map<string, NativeLibrarySong>(records.map(song => [song.id, song]));
+    const failedOnce = new Set<string>();
+    const request = vi.fn(async (url: string, options: RequestInit) => {
+      const [, , , , id, field] = url.split('/');
+      const song = stored.get(id)!;
+      const body = JSON.parse(String(options.body));
+      const restoringLike = field === 'liked' && body.liked;
+      const failFirstAttempt = id === 'like-failed' ? restoringLike : field === 'rating';
+      if (failFirstAttempt && !failedOnce.has(url)) {
+        failedOnce.add(url);
+        return new Response(null, { status: 500 });
+      }
+      const metadata = field === 'rating' ? { ...song.metadata, rating: body.rating }
+        : body.liked ? { liked: true, liked_at: body.liked_at } : { liked: false };
+      const next = { ...song, metadata };
+      stored.set(id, next);
+      return Response.json(next);
+    });
+    vi.stubGlobal('fetch', request);
+    vi.spyOn(console, 'error').mockImplementation(() => {});
+    const { actions, notify } = await mountReactions(records);
+    await act(async () => {
+      actions.unlikeSongs(ids);
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
+    });
+    expect(notify.mock.lastCall?.[0]).toBe('Removed from liked songs: 4');
+    await act(async () => {
+      notify.mock.lastCall?.[2]?.onClick();
+      await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(2));
+    });
+    expect(notify.mock.lastCall?.[0]).toBe('Could not fully restore to liked songs: 4.');
+    const retry = notify.mock.lastCall?.[2];
+    expect(retry?.label).toBe('Retry');
+
+    await act(async () => {
+      actions.setSongRating('changed', 5);
+      await vi.waitFor(() => expect(stored.get('changed')?.metadata?.rating).toBe(5));
+    });
+    request.mockClear();
+    await act(async () => {
+      retry?.onClick();
+      await vi.waitFor(() => {
+        for (const id of ['first', 'second', 'like-failed']) {
+          expect(stored.get(id)?.metadata).toEqual({ liked: true, liked_at: '10', rating: 3 });
+          expect(librarySongsNow()?.find(song => song.id === id)).toMatchObject({
+            liked: true, likedAt: new Date(10000), rating: 3,
+          });
+        }
+      });
+    });
+    const calls = request.mock.calls.map(([url, options]) => [url, JSON.parse(String(options.body))]);
+    expect(calls).toEqual([
+      ['/v1/library/songs/first/rating', { rating: 3 }],
+      ['/v1/library/songs/second/rating', { rating: 3 }],
+      ['/v1/library/songs/like-failed/liked', { liked: true, liked_at: '10' }],
+      ['/v1/library/songs/like-failed/rating', { rating: 3 }],
+    ]);
+    expect(notify).toHaveBeenCalledTimes(2);
+    expect(stored.get('changed')?.metadata?.rating).toBe(5);
+  });
+});
 
 describe('mapNativeLibrarySong', () => {
   it.each(['1234', '0'])('preserves a like at %s without inventing a rating', likedAt => {

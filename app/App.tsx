@@ -170,6 +170,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
   unliked: string;
   unlikeFailed: string;
   undo: string;
+  undoFailed: string;
 }> = {
   ru: {
     saveFailed: 'Не получилось сохранить оценку.',
@@ -177,6 +178,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: 'Убрано из понравившихся: {N}',
     unlikeFailed: 'Не получилось убрать некоторые песни из понравившихся.',
     undo: 'Отменить',
+    undoFailed: 'Не удалось полностью восстановить песни в понравившихся: {N}.',
   },
   en: {
     saveFailed: 'Could not save the rating.',
@@ -184,6 +186,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: 'Removed from liked songs: {N}',
     unlikeFailed: 'Could not remove some songs from liked songs.',
     undo: 'Undo',
+    undoFailed: 'Could not fully restore to liked songs: {N}.',
   },
   zh: {
     saveFailed: '无法保存评分。',
@@ -191,6 +194,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: '已从喜欢的歌曲中移除：{N} 首',
     unlikeFailed: '无法移除部分喜欢的歌曲。',
     undo: '撤销',
+    undoFailed: '未能完整恢复到喜欢的歌曲：{N} 首。',
   },
   ja: {
     saveFailed: '評価を保存できませんでした。',
@@ -198,6 +202,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: 'お気に入りから削除：{N} 曲',
     unlikeFailed: '一部の曲をお気に入りから削除できませんでした。',
     undo: '元に戻す',
+    undoFailed: 'お気に入りへの復元が完了しなかった曲：{N} 曲。',
   },
   ko: {
     saveFailed: '평점을 저장하지 못했습니다.',
@@ -205,6 +210,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: '좋아요에서 삭제한 곡: {N}곡',
     unlikeFailed: '일부 곡의 좋아요를 취소하지 못했습니다.',
     undo: '실행 취소',
+    undoFailed: '좋아요에 완전히 복원하지 못한 곡: {N}곡.',
   },
   pt: {
     saveFailed: 'Não foi possível salvar a avaliação.',
@@ -212,6 +218,7 @@ const ratingToastText: Record<ReturnType<typeof useI18n>['language'], {
     unliked: 'Removidas das músicas curtidas: {N}',
     unlikeFailed: 'Não foi possível remover algumas músicas das curtidas.',
     undo: 'Desfazer',
+    undoFailed: 'Não foi possível restaurar por completo às músicas curtidas: {N}.',
   },
 };
 
@@ -220,11 +227,202 @@ type SongReactionResult = { status: 'saved'; previous: SongReaction } | { status
 type SongReactionQueue = {
   latest: symbol;
   committed: SongReaction;
+  readVersion: number;
   pending?: { optimistic: SongReaction; done: Promise<SongReactionResult> };
 };
 
+type SongReactionRestore = {
+  id: string;
+  original: SongReaction;
+  expected: SongReaction;
+  isLatest: () => boolean;
+  restoreLike: boolean;
+};
+
+const unlikedReaction: SongReaction = { liked: false, likedAt: undefined, rating: undefined };
+
 function songReaction(song?: Song): SongReaction {
   return { liked: song?.liked, likedAt: song?.likedAt, rating: song?.rating };
+}
+
+function sameSongReaction(left: SongReaction, right: SongReaction): boolean {
+  return left.liked === right.liked && left.rating === right.rating
+    && Object.is(left.likedAt?.getTime(), right.likedAt?.getTime());
+}
+
+export function useSongReactions(
+  language: ReturnType<typeof useI18n>['language'],
+  showToast: (message: string, type?: ToastType, action?: { label: string; onClick: () => void }) => void,
+) {
+  const songReactionQueues = useRef(new Map<string, SongReactionQueue>());
+  const libraryReadVersion = useRef(0);
+  const refreshAfterLibraryRead = useRef(false);
+  useEffect(() => queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'updated' || event.query.queryKey.length !== 2
+        || event.query.queryKey[0] !== 'library' || event.query.queryKey[1] !== 'songs') return;
+    if (event.action.type === 'error' || (event.action.type === 'success' && !event.action.manual)) {
+      libraryReadVersion.current++;
+      if (refreshAfterLibraryRead.current) {
+        refreshAfterLibraryRead.current = false;
+        queueMicrotask(() => { void queryClient.invalidateQueries(librarySongQuery); });
+      }
+    }
+    if (event.action.type !== 'success') return;
+
+    const songs = librarySongsNow();
+    if (!songs) return;
+    let changed = false;
+    const next = songs.map(song => {
+      const reaction = songReactionQueues.current.get(song.id)?.pending?.optimistic;
+      if (!reaction || sameSongReaction(song, reaction)) return song;
+      changed = true;
+      return { ...song, ...reaction };
+    });
+    if (changed) updateLibrarySongs(() => next);
+  }), []);
+
+  const songReactionNow = (id: string): SongReaction =>
+    songReactionQueues.current.get(id)?.pending?.optimistic
+      ?? songReaction(librarySongsNow()?.find(song => song.id === id));
+
+  const writeSongReaction = (
+    id: string,
+    optimistic: SongReaction,
+    save: (commit: (stored: Song) => void) => Promise<void>,
+  ) => {
+    const intent = Symbol();
+    const queue = songReactionQueues.current.get(id) ?? { latest: intent, committed: {}, readVersion: 0 };
+    if (!queue.pending) {
+      queue.committed = songReactionNow(id);
+      queue.readVersion = libraryReadVersion.current;
+    }
+    queue.latest = intent;
+    songReactionQueues.current.set(id, queue);
+    const isLatest = () => queue.latest === intent;
+    const patch = (reaction: SongReaction) => updateLibrarySongs(songs => songs.map(song => (
+      song.id === id ? { ...song, ...reaction } : song
+    )));
+    const done = Promise.resolve(queue.pending?.done).then(async (): Promise<SongReactionResult> => {
+      const previous = queue.committed;
+      try {
+        await save(stored => { queue.committed = songReaction(stored); });
+        return { status: 'saved', previous };
+      } catch (error) {
+        return { status: 'failed', error };
+      } finally {
+        if (isLatest()) {
+          queue.pending = undefined;
+          // An overlapping read and write have no ordering guarantee at the server.
+          const reading = queryClient.isFetching(librarySongQuery) > 0;
+          if (reading) refreshAfterLibraryRead.current = true;
+          patch(queue.committed);
+          if (!reading && queue.readVersion !== libraryReadVersion.current) {
+            void queryClient.invalidateQueries(librarySongQuery);
+          }
+        }
+      }
+    });
+    queue.pending = { optimistic, done };
+    patch(optimistic);
+    return { done, isLatest };
+  };
+
+  const setSongLiked = async (id: string, liked: boolean) => {
+    const before = songReactionNow(id);
+    if (Boolean(before.liked) === liked && !songReactionQueues.current.get(id)?.pending) return;
+    const optimistic = liked
+      ? { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date() }
+      : unlikedReaction;
+    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
+      commit(await setNativeSongLiked(id, liked));
+    });
+    const result = await done;
+    if (result.status === 'failed' && isLatest()) throw result.error;
+  };
+
+  const toggleLike = (songId: string) => {
+    void setSongLiked(songId, !songReactionNow(songId).liked)
+      .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
+  };
+
+  const showRatingFailure = (error: unknown, retry: () => void) => {
+    const text = ratingToastText[language];
+    console.error('Failed to save song rating:', error);
+    showToast(text.saveFailed, 'error', { label: text.retry, onClick: retry });
+  };
+
+  const setSongRating = (id: string, rating: number | null): void => {
+    const before = songReactionNow(id);
+    const optimistic = rating === null
+      ? { ...before, rating: undefined }
+      : { liked: true, likedAt: before.liked ? before.likedAt : new Date(), rating };
+    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
+      commit(await setNativeSongRating(id, rating));
+    });
+    void done.then(result => {
+      if (result.status === 'failed' && isLatest()) {
+        showRatingFailure(result.error, () => { if (isLatest()) setSongRating(id, rating); });
+      }
+    });
+  };
+
+  const restoreSongReactions = async (restores: SongReactionRestore[]): Promise<void> => {
+    const isCurrent = ({ id, isLatest, expected }: SongReactionRestore) =>
+      isLatest() && sameSongReaction(songReactionNow(id), expected);
+    const outcomes = await Promise.all(restores.filter(isCurrent).map(async restore => {
+      const { id, original } = restore;
+      let { expected, restoreLike } = restore;
+      const { done, isLatest } = writeSongReaction(id, original, async commit => {
+        if (restoreLike) {
+          const stored = await setNativeSongLiked(id, true, original.likedAt);
+          commit(stored);
+          expected = songReaction(stored);
+          restoreLike = false;
+        }
+        if (original.rating !== undefined) commit(await setNativeSongRating(id, original.rating));
+      });
+      const result = await done;
+      return { id, original, expected, isLatest, restoreLike, result };
+    }));
+    const failed = outcomes.filter(outcome => outcome.result.status === 'failed' && isCurrent(outcome));
+    if (failed.length === 0) return;
+    for (const { id, result } of failed) {
+      if (result.status === 'failed') console.error('Failed to restore song reaction:', id, result.error);
+    }
+    const text = ratingToastText[language];
+    showToast(text.undoFailed.replace('{N}', String(failed.length)), 'error', {
+      label: text.retry,
+      onClick: () => { void restoreSongReactions(failed); },
+    });
+  };
+
+  const unlikeSongs = (ids: string[]) => {
+    const unlikes = [...new Set(ids)].filter(id => songReactionNow(id).liked).map(async id => {
+      const { done, isLatest } = writeSongReaction(id, unlikedReaction, async commit => {
+        commit(await setNativeSongLiked(id, false));
+      });
+      return { id, isLatest, result: await done };
+    });
+    void Promise.all(unlikes).then(outcomes => {
+      const latest = outcomes.filter(outcome => outcome.isLatest());
+      const removed = latest.flatMap(({ id, isLatest, result }) => result.status === 'saved' && result.previous.liked
+        ? [{ id, isLatest, original: result.previous, expected: unlikedReaction, restoreLike: true }]
+        : []);
+      const failed = latest.some(({ result }) => result.status === 'failed');
+      const text = ratingToastText[language];
+      if (removed.length === 0) {
+        if (failed) showToast(text.unlikeFailed, 'error');
+        return;
+      }
+      const count = text.unliked.replace('{N}', String(removed.length));
+      showToast(failed ? `${count}. ${text.unlikeFailed}` : count, failed ? 'error' : 'success', {
+        label: text.undo,
+        onClick: () => { void restoreSongReactions(removed); },
+      });
+    });
+  };
+
+  return { setSongLiked, toggleLike, setSongRating, unlikeSongs };
 }
 
 function storedLikes(): string[] {
@@ -434,30 +632,6 @@ function AppContent() {
   };
   const libraryRead = useLibrarySongs();
   const librarySongs = libraryRead.data ?? NO_SONGS;
-  const songReactionQueues = useRef(new Map<string, SongReactionQueue>());
-  const reactionsCommittedDuringRead = useRef(new Map<string, SongReaction>());
-  useEffect(() => queryClient.getQueryCache().subscribe(event => {
-    if (event.type !== 'updated' || event.query.queryKey.length !== 2
-        || event.query.queryKey[0] !== 'library' || event.query.queryKey[1] !== 'songs') return;
-    if (event.action.type === 'fetch' || event.action.type === 'error') {
-      reactionsCommittedDuringRead.current.clear();
-    }
-    if (event.action.type !== 'success') return;
-
-    // A library read started before a write settled can still contain the old tuple.
-    const committed = event.action.manual ? undefined : reactionsCommittedDuringRead.current;
-    if (committed) reactionsCommittedDuringRead.current = new Map();
-    const songs = librarySongsNow();
-    if (!songs) return;
-    let changed = false;
-    const next = songs.map(song => {
-      const reaction = songReactionQueues.current.get(song.id)?.pending?.optimistic ?? committed?.get(song.id);
-      if (!reaction || (song.liked === reaction.liked && song.likedAt === reaction.likedAt && song.rating === reaction.rating)) return song;
-      changed = true;
-      return { ...song, ...reaction };
-    });
-    if (changed) updateLibrarySongs(() => next);
-  }), []);
   const playlists = useLibraryPlaylists().data ?? NO_PLAYLISTS;
   // the like is kept with the song, so every window and the agent see one mark
   const likedSongIds = useMemo(() => new Set(librarySongs.filter(song => song.liked).map(song => song.id)), [librarySongs]);
@@ -1430,131 +1604,7 @@ function AppContent() {
     setCurrentTime(time);
   };
 
-  const songReactionNow = (id: string): SongReaction =>
-    songReactionQueues.current.get(id)?.pending?.optimistic
-      ?? songReaction(librarySongsNow()?.find(song => song.id === id));
-
-  const writeSongReaction = (
-    id: string,
-    optimistic: SongReaction,
-    save: (commit: (stored: Song) => void) => Promise<void>,
-  ) => {
-    const intent = Symbol();
-    const queue = songReactionQueues.current.get(id) ?? { latest: intent, committed: {} };
-    if (!queue.pending) queue.committed = songReactionNow(id);
-    queue.latest = intent;
-    songReactionQueues.current.set(id, queue);
-    const isLatest = () => queue.latest === intent;
-    const patch = (reaction: SongReaction) => updateLibrarySongs(songs => songs.map(song => (
-      song.id === id ? { ...song, ...reaction } : song
-    )));
-    const done = Promise.resolve(queue.pending?.done).then(async (): Promise<SongReactionResult> => {
-      const previous = queue.committed;
-      try {
-        await save(stored => { queue.committed = songReaction(stored); });
-        return { status: 'saved', previous };
-      } catch (error) {
-        return { status: 'failed', error };
-      } finally {
-        if (isLatest()) {
-          queue.pending = undefined;
-          if (queryClient.isFetching(librarySongQuery)) reactionsCommittedDuringRead.current.set(id, queue.committed);
-          patch(queue.committed);
-        }
-      }
-    });
-    queue.pending = { optimistic, done };
-    patch(optimistic);
-    return { done, isLatest };
-  };
-
-  const setSongLiked = async (id: string, liked: boolean) => {
-    const before = songReactionNow(id);
-    if (Boolean(before.liked) === liked && !songReactionQueues.current.get(id)?.pending) return;
-    const optimistic = liked
-      ? { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date() }
-      : { liked: false, likedAt: undefined, rating: undefined };
-    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
-      commit(await setNativeSongLiked(id, liked));
-    });
-    const result = await done;
-    if (result.status === 'failed' && isLatest()) throw result.error;
-  };
-
-  const toggleLike = (songId: string) => {
-    void setSongLiked(songId, !songReactionNow(songId).liked)
-      .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
-  };
-
-  const showRatingFailure = (error: unknown, retry: () => void) => {
-    const text = ratingToastText[language];
-    console.error('Failed to save song rating:', error);
-    showToast(text.saveFailed, 'error', { label: text.retry, onClick: retry });
-  };
-
-  const setSongRating = (id: string, rating: number | null): void => {
-    const before = songReactionNow(id);
-    const optimistic = rating === null
-      ? { ...before, rating: undefined }
-      : { liked: true, likedAt: before.liked ? before.likedAt : new Date(), rating };
-    const { done, isLatest } = writeSongReaction(id, optimistic, async commit => {
-      commit(await setNativeSongRating(id, rating));
-    });
-    void done.then(result => {
-      if (result.status === 'failed' && isLatest()) {
-        showRatingFailure(result.error, () => { if (isLatest()) setSongRating(id, rating); });
-      }
-    });
-  };
-
-  const unlikeSongs = (ids: string[]) => {
-    const unlikes = [...new Set(ids)].filter(id => songReactionNow(id).liked).map(async id => {
-      const { done, isLatest } = writeSongReaction(id, { liked: false, likedAt: undefined, rating: undefined }, async commit => {
-        commit(await setNativeSongLiked(id, false));
-      });
-      return { id, isLatest, result: await done };
-    });
-    void Promise.all(unlikes).then(outcomes => {
-      const latest = outcomes.filter(outcome => outcome.isLatest());
-      const removed = latest.flatMap(({ id, isLatest, result }) => result.status === 'saved' && result.previous.liked
-        ? [{ id, isLatest, original: result.previous }]
-        : []);
-      const failed = latest.some(({ result }) => result.status === 'failed');
-      const text = ratingToastText[language];
-      if (removed.length === 0) {
-        if (failed) showToast(text.unlikeFailed, 'error');
-        return;
-      }
-      const count = text.unliked.replace('{N}', String(removed.length));
-      showToast(failed ? `${count}. ${text.unlikeFailed}` : count, failed ? 'error' : 'success', {
-        label: text.undo,
-        onClick: () => {
-          const restores = removed.filter(({ id, isLatest }) => isLatest() && songReactionNow(id).liked === false)
-            .map(async ({ id, original }) => {
-              let likeRestored = false;
-              const { done, isLatest } = writeSongReaction(id, original, async commit => {
-                commit(await setNativeSongLiked(id, true, original.likedAt));
-                likeRestored = true;
-                if (original.rating !== undefined) commit(await setNativeSongRating(id, original.rating));
-              });
-              const result = await done;
-              return { id, isLatest, result, ratingToRetry: likeRestored ? original.rating : undefined };
-            });
-          void Promise.all(restores).then(results => {
-            const failures = results.filter(({ isLatest, result }) => isLatest() && result.status === 'failed');
-            const failure = failures.find(({ ratingToRetry }) => ratingToRetry !== undefined) ?? failures[0];
-            if (!failure || failure.result.status !== 'failed') return;
-            const { id, isLatest, result: { error }, ratingToRetry } = failure;
-            if (ratingToRetry !== undefined) {
-              showRatingFailure(error, () => { if (isLatest()) setSongRating(id, ratingToRetry); });
-            } else {
-              showToast(error instanceof Error ? error.message : String(error), 'error');
-            }
-          });
-        },
-      });
-    });
-  };
+  const { setSongLiked, toggleLike, setSongRating, unlikeSongs } = useSongReactions(language, showToast);
 
   const handleDeleteSong = (song: Song) => {
     handleDeleteSongs([song]);
