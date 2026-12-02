@@ -145,8 +145,8 @@ const ko: Strings = {
 const pt: Strings = {
   switchProfileHint: 'A mudar para o modelo selecionado. O motor termina primeiro as músicas já enviadas.',
   storageTitle: 'Onde ficam os modelos',
-  storageHint: 'Os conjuntos de modelos, as LoRAs e as outras transferências podem ficar noutro disco. O estúdio move-os para lá e deixa uma ligação onde estavam, por isso tudo continua a funcionar; as suas músicas, conjuntos de dados e treinos ficam onde estão.',
-  storageHintMore: 'The studio moves the files and leaves a link where they were, so everything keeps working.',
+  storageHint: 'Modelos, LoRAs e downloads podem ficar em outro disco. Músicas, conjuntos de dados e treinamento ficam onde estão.',
+  storageHintMore: 'O estúdio move os arquivos e deixa um link no local original, para que tudo continue funcionando.',
   storageSpace: '{free} livres de {total} neste disco · as transferências ocupam {used}',
   storageChange: 'Mover para outra pasta',
   storageBack: 'Voltar para a pasta do estúdio',
