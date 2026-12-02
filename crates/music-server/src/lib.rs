@@ -10090,10 +10090,11 @@ async fn karaoke_words(
 
 /// A recogniser that heard nothing to time, locally or in the cloud.
 fn nothing_heard_code(error: &anyhow::Error) -> Option<&'static str> {
-    let text = format!("{error:#}");
-    [lyrics_sync::NO_WORDS, lyrics_sync::NO_TIMINGS]
-        .into_iter()
-        .find(|code| text.contains(*code))
+    error.chain().find_map(|cause| match cause.to_string().as_str() {
+        lyrics_sync::NO_WORDS => Some(lyrics_sync::NO_WORDS),
+        lyrics_sync::NO_TIMINGS => Some(lyrics_sync::NO_TIMINGS),
+        _ => None,
+    })
 }
 
 fn recogniser_failure(error: anyhow::Error) -> (StatusCode, Json<ApiError>) {
@@ -17792,9 +17793,9 @@ mod tests {
             let error = anyhow::anyhow!(sentinel);
             assert_eq!(nothing_heard_code(&error), Some(legacy));
             assert_karaoke_failure(recogniser_failure(error), StatusCode::BAD_GATEWAY, legacy, legacy);
+            let wrapped = anyhow::anyhow!(sentinel).context("recognition failed");
+            assert_karaoke_failure(recogniser_failure(wrapped), StatusCode::BAD_GATEWAY, legacy, "recognition failed");
         }
-        let wrapped = anyhow::anyhow!(lyrics_sync::NO_WORDS).context("recognition failed");
-        assert_karaoke_failure(recogniser_failure(wrapped), StatusCode::BAD_GATEWAY, "karaoke.no-words", "recognition failed");
         let detail = "the recogniser stopped: song_not_found";
         let error = anyhow::anyhow!(detail);
         assert_eq!(nothing_heard_code(&error), None);
@@ -17802,6 +17803,21 @@ mod tests {
         assert_eq!(status, StatusCode::BAD_GATEWAY);
         assert_eq!(serde_json::to_value(error).unwrap(), serde_json::json!({ "error": detail }));
         assert!(!lyrics_sync::NO_TIMINGS.contains(lyrics_sync::NO_WORDS), "dataset preparation tells them apart by NO_WORDS");
+    }
+
+    #[test]
+    fn karaoke_recogniser_failure_ignores_codes_mentioned_in_other_errors() {
+        let decode_detail = "decode karaoke.no-words.wav for recognition";
+        let provider_detail = "provider refused request for model karaoke.no-timings";
+        for (error, detail) in [
+            (anyhow::anyhow!("invalid audio").context(decode_detail), decode_detail),
+            (anyhow::anyhow!(provider_detail), provider_detail),
+        ] {
+            assert_eq!(nothing_heard_code(&error), None);
+            let (status, Json(error)) = recogniser_failure(error);
+            assert_eq!(status, StatusCode::BAD_GATEWAY);
+            assert_eq!(serde_json::to_value(error).unwrap(), serde_json::json!({ "error": detail }));
+        }
     }
 
     #[test]
