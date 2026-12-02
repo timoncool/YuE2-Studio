@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { karaokeStatusChanged, useKaraokeStatus } from '../services/studioQueries';
 import { Check, Loader2 } from 'lucide-react';
@@ -28,7 +29,8 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const [openRouterModelDraft, setOpenRouterModelDraft] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok'; text: string } | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const catalogRequest = useRef(0);
   const catalogRefresh = useRef<number | null>(null);
 
@@ -44,7 +46,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
         }
       } catch (reason) {
         if (request === catalogRequest.current) {
-          setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+          setFailure(failureOf('openRouterCatalog', reason));
         }
       }
     };
@@ -90,17 +92,19 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
     enabledSeeded.current = true;
     setEnabled(next);
     setMessage(null);
-    await write({ enabled: next }).catch((reason: Error) => setMessage({ tone: 'error', text: reason.message }));
+    setFailure(null);
+    await write({ enabled: next }).catch((reason: unknown) => setFailure(failureOf('settingsSave', reason)));
   };
 
   const save = async () => {
     setBusy('save');
     setMessage(null);
+    setFailure(null);
     try {
       await write({ openrouter_model: openRouterModel.trim() || null });
       setMessage({ tone: 'ok', text: t('assistantSaved') });
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('settingsSave', reason));
     } finally {
       setBusy(null);
     }
@@ -111,6 +115,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
     catalogRefresh.current = request;
     setBusy('catalog');
     setMessage(null);
+    setFailure(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
       if (request === catalogRequest.current) {
@@ -118,7 +123,7 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
       }
     } catch (reason) {
       if (request === catalogRequest.current) {
-        setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+        setFailure(failureOf('openRouterCatalog', reason));
       }
     } finally {
       catalogRefresh.current = null;
@@ -167,10 +172,11 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
       )}
 
       {message && (
-        <span className={`text-xs ${message.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
+        <span className="text-xs text-emerald-600 dark:text-emerald-300">
           {message.text}
         </span>
       )}
+      {failure && <FailureNote compact failure={failure} />}
     </div>
   );
 };

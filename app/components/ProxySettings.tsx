@@ -4,6 +4,7 @@ import { Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { Select } from './kit/Select';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ReasonDetails } from './kit/ReasonDetails';
 
 /**
  * The proxy for everything the studio fetches from the internet.
@@ -119,7 +120,7 @@ export const ProxySettings: React.FC = () => {
       <span className="min-w-0">
         <span className="font-semibold text-zinc-800 dark:text-zinc-100">{name}</span>{' '}
         <span className={ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}>{ok ? t('proxyReachable') : t('proxyUnreachable')}</span>
-        {!ok && detail && <span className="block wrap-break-word text-[11px] text-zinc-500">{detail}</span>}
+        {!ok && detail && <ReasonDetails text={detail} />}
       </span>
     </div>
   );

@@ -118,11 +118,12 @@ import { I18nProvider, useI18n } from './context/I18nContext';
 import type { TranslationKey } from './i18n/translations';
 import { List, Menu } from 'lucide-react';
 import { PlaylistDetail } from './components/PlaylistDetail';
-import { Toast, ToastType } from './components/Toast';
+import { Toast, ToastType, type ToastAction } from './components/Toast';
 import { MicIndicator } from './components/kit/MicIndicator';
 import { engineUpdateTarget } from './i18n/enginePage';
 import { toolResultStrings } from './i18n/toolResult';
 import { failureStrings } from './i18n/failures';
+import { serviceErrorStrings } from './i18n/ruFixServiceErrors';
 import { FilesPanel } from './components/FilesPanel';
 import { SearchPage } from './components/SearchPage';
 import { NewsPage } from './components/NewsPage';
@@ -289,7 +290,7 @@ export function useSongReactions(
 
   const toggleLike = (songId: string) => {
     void setSongLiked(songId, !songReactionNow(songId).liked)
-      .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
+      .catch((error: unknown) => showRatingFailure(error, () => toggleLike(songId)));
   };
 
   const showRatingFailure = (error: unknown, retry: () => void) => {
@@ -713,7 +714,7 @@ function AppContent() {
   const [showMobileDetails, setShowMobileDetails] = useState(false);
 
   // Toast State
-  const [toast, setToast] = useState<{ message: string; type: ToastType; isVisible: boolean; action?: { label: string; onClick: () => void } }>({
+  const [toast, setToast] = useState<{ message: string; type: ToastType; isVisible: boolean; action?: ToastAction }>({
     message: '',
     type: 'success',
     isVisible: false,
@@ -728,10 +729,19 @@ function AppContent() {
 
 
   // a message shown for a moment stays readable in the journal
-  const showToast = useCallback((message: string, type: ToastType = 'success', action?: { label: string; onClick: () => void }) => {
+  const showToast = useCallback((message: string, type: ToastType = 'success', action?: ToastAction) => {
     setToast({ message, type, isVisible: true, action });
     noteStudioMessage(message, type);
   }, []);
+
+  // what did not work in the window's words, the service's own words behind "Technical details"
+  const failureToast = useCallback((headline: string, error: unknown) => {
+    console.error(`[ERROR] ${headline}:`, error);
+    showToast(headline, 'error', {
+      label: serviceErrorStrings[language].failureReason_technical,
+      detail: error instanceof Error ? error.message : String(error),
+    });
+  }, [language, showToast]);
 
 
   const [journalOpen, setJournalOpen] = useState(false);
@@ -879,7 +889,7 @@ function AppContent() {
       }
       showToast(t('midiBatchStarted').replace('{count}', String(chosen.length)));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), 'error');
+      failureToast(failureStrings[language].midiNotes, error);
     }
   };
 
@@ -1371,7 +1381,7 @@ function AppContent() {
           await queryClient.invalidateQueries({ queryKey: ['library', 'songs'], exact: true }, { throwOnError: true });
         } catch (reason) {
           if (lookup !== libraryLookup.current) return 'superseded';
-          showToast(`${failureStrings[language].songs}: ${reason instanceof Error ? reason.message : String(reason)}`, 'error');
+          failureToast(failureStrings[language].songs, reason);
         }
         if (lookup !== libraryLookup.current) return 'superseded';
       }
@@ -1390,7 +1400,7 @@ function AppContent() {
     try {
       if (await openLibrarySong(songId) === 'missing') showToast(strings.songGone, 'info');
     } catch (reason) {
-      showToast(`${strings.songOpenFailed}: ${reason instanceof Error ? reason.message : String(reason)}`, 'error');
+      failureToast(strings.songOpenFailed, reason);
     }
   });
   useEffect(() => {
@@ -1586,7 +1596,7 @@ function AppContent() {
       onClick: () => {
         void Promise.all(restore.map(id => restoreTrashedSong(id)))
           .then(() => { libraryChanged(); showToast(t('songsRestored')); })
-          .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
+          .catch((error: unknown) => failureToast(failureStrings[language].songRestore, error));
       },
     } : undefined;
     if (failed.length > 0) {
@@ -1670,7 +1680,7 @@ function AppContent() {
         return current.map(item => item.kind === 'album' ? ordered[index++] : item);
       });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), 'error');
+      failureToast(failureStrings[language].albumReorder, error);
       libraryChanged();
     } finally {
       albumOrderBusy.current = false;
@@ -1737,7 +1747,7 @@ function AppContent() {
   // Background work reports its outcome here once, and the toast goes away.
   useEffect(() => {
     const onToast = (event: Event) => {
-      const { message, type, action } = (event as CustomEvent<{ message: string; type?: ToastType; action?: { label: string; onClick: () => void } }>).detail;
+      const { message, type, action } = (event as CustomEvent<{ message: string; type?: ToastType; action?: ToastAction }>).detail;
       showToast(message, type ?? 'info', action);
     };
     window.addEventListener('yue:toast', onToast);

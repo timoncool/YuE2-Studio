@@ -6,6 +6,7 @@ import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { ReasonDetails } from './kit/ReasonDetails';
 import type { FailureKey } from '../i18n/failures';
 
 interface FolderUse { name: string; bytes: number; elsewhere: boolean }
@@ -165,7 +166,7 @@ export const ModelStorageCard: React.FC = () => {
 
       {!running && went.length > 0 && <p className="mt-2 text-emerald-700 dark:text-emerald-300">{t('storageDone').replace('{folders}', went.map(folder => folderName(folder.name)).join(', '))}</p>}
       {!running && stayed.map(folder => (
-        <div key={folder.name} className="mt-1 break-words"><Notice variant="plain" role={null} text={t('storageStayed').replace('{folder}', folderName(folder.name)).replace('{error}', folder.error ?? '')} /></div>
+        <div key={folder.name} className="mt-1 break-words"><Notice variant="plain" role={null} text={t('storageStayed').replace('{folder}', folderName(folder.name))}>{folder.error && <ReasonDetails text={folder.error} />}</Notice></div>
       ))}
       {!running && move?.error && <div className="mt-1"><FailureNote failure={{ key: 'storageMove', detail: move.error }} /></div>}
       {!running && move?.engine_error && <div className="mt-1"><FailureNote failure={{ key: 'storageRestart', detail: move.engine_error }} /></div>}

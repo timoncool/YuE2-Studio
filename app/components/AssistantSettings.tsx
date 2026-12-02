@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { FailureNote, failureOf } from './kit/ErrorNote';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { assistantStatusChanged, useAssistantRuntime, useAssistantStatus } from '../services/studioQueries';
 import { Check, Loader2, Square } from 'lucide-react';
@@ -58,7 +58,8 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const { data: runtime, refetch: loadRuntime } = useAssistantRuntime<RuntimeStatus>(engine === 'managed');
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok'; text: string } | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
   const catalogRequest = useRef(0);
   const catalogRefresh = useRef<{ request: number; readSkipped: boolean } | null>(null);
 
@@ -71,7 +72,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       }
     } catch (reason) {
       if (request === catalogRequest.current) {
-        setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+        setFailure(failureOf('openRouterCatalog', reason));
       }
     }
   }, []);
@@ -160,7 +161,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       // a newer address took over; anything else is said where the models are listed
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
       setLocalModels([]);
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('assistantLocalModels', reason));
     } finally {
       setLocalBusy(false);
     }
@@ -192,10 +193,11 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
       setLocalKeySet(Boolean(body?.local_api_key_set));
       setLocalKey('');
+      setFailure(null);
       setMessage({ tone: 'ok', text: body?.local_api_key_set ? t('assistantKeySaved') : t('assistantKeyCleared') });
       void fetchLocalModels(localBaseUrl);
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('apiKey', reason));
     }
   };
 
@@ -209,6 +211,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
     catalogRefresh.current = refresh;
     setBusy('catalog');
     setMessage(null);
+    setFailure(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
       if (refresh.request === catalogRequest.current) {
@@ -216,7 +219,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       }
     } catch (reason) {
       if (refresh.request === catalogRequest.current) {
-        setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+        setFailure(failureOf('openRouterCatalog', reason));
         if (refresh.readSkipped) void readCatalog();
       }
     } finally {
@@ -230,6 +233,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const save = async () => {
     setBusy('save');
     setMessage(null);
+    setFailure(null);
     try {
       const response = await fetch('/v1/assistant/status', {
         method: 'PUT',
@@ -268,7 +272,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       }
       setMessage({ tone: 'ok', text: t('assistantSaved') });
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('settingsSave', reason));
     } finally {
       setBusy(null);
     }
@@ -399,11 +403,12 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
           </button>
         )}
         {message && (
-          <span className={`text-xs ${message.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
+          <span className="text-xs text-emerald-600 dark:text-emerald-300">
             {message.text}
           </span>
         )}
       </div>
+      {failure && <div className="mt-2"><FailureNote compact failure={failure} /></div>}
       {runtime?.active_download?.error && (
         <div className="mt-2"><FailureNote compact failure={failureOf('component', runtime.active_download.error)} /></div>
       )}

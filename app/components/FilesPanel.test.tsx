@@ -63,7 +63,8 @@ it.each([
     expect(await saveFile(name, source)).toBe('failed');
   });
   const alert = document.querySelector('.z-100 > [role="alert"]');
-  expect(alert?.textContent).toContain(`${name}: ${detail}`);
+  expect(alert?.textContent).toContain(`${name}: Could not save the file`);
+  expect(alert?.textContent).toContain(detail);
   expect(alert?.parentElement?.parentElement).toBe(document.body);
   expect(alert?.parentElement?.classList.contains('z-100')).toBe(true);
   expect(host.textContent).toContain('Could not save the file');

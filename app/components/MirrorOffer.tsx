@@ -4,6 +4,7 @@ import { useI18n } from '../context/I18nContext';
 import { SELF_READ } from '../services/studioQueries';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { ReasonDetails } from './kit/ReasonDetails';
 
 type ProxyForm = { mode: string; kind: string; address: string | null; huggingface_mirror: boolean };
 type Probe = {
@@ -104,15 +105,16 @@ export const MirrorOffer: React.FC<{ recheck: string; onSwitched: () => void }> 
     const proxy = probe.huggingface_proxy;
     return (
       <div className="mt-5"><Notice title={t('proxyDownTitle').replace('{address}', proxy.address)} text={t(proxy.system ? 'proxyDownSystem' : 'proxyDownOwn')}>
-        {probe.huggingface_error && <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{probe.huggingface_error}</p>}
+        {probe.huggingface_error && <ReasonDetails text={probe.huggingface_error} />}
       </Notice></div>
     );
   }
+  const reasons = [probe.huggingface_error, probe.mirror ? null : probe.mirror_error].filter(Boolean).join('\n');
   return (
     <div className="mt-5"><Notice title={t('mirrorOfferTitle')}
-      text={probe.mirror ? t('mirrorOfferBody') : t('mirrorOfferNone').replace('{error}', probe.mirror_error ?? '')}
+      text={probe.mirror ? t('mirrorOfferBody') : t('mirrorOfferNone')}
       action={probe.mirror ? { label: t('mirrorOfferButton'), run: () => void takeMirror(), primary: true } : undefined}>
-      {probe.huggingface_error && <p className="mono select-text break-words text-[12px] text-[var(--color-muted)]">{probe.huggingface_error}</p>}
+      {reasons && <ReasonDetails text={reasons} />}
     </Notice></div>
   );
 };

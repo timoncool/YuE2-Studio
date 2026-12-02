@@ -20,6 +20,14 @@ describe('the journal in every language', () => {
     }
   });
 
+  it('has its own words for an event it has none for, in every language', () => {
+    expect(translations.en.journalEventUnknown).toBeTruthy();
+    for (const [language, words] of Object.entries(translations)) {
+      expect((words as Record<string, string | undefined>).journalEventUnknown, language).toBeTruthy();
+    }
+    expect(translations.ru.journalEventUnknown).not.toBe(translations.en.journalEventUnknown);
+  });
+
   it('writes the level of a rating into its line in every language', () => {
     for (const [language, words] of Object.entries(translations)) {
       const text = words as Record<string, string | undefined>;

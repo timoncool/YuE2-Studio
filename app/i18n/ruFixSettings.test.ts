@@ -1,4 +1,5 @@
 import { describe, expect, it } from 'vitest';
+import { componentKindLabel } from '../services/modelCatalog';
 import { localEngineLabel, ruFixSettings } from './ruFixSettings';
 
 describe('names of the local engines in the window language', () => {
@@ -10,6 +11,15 @@ describe('names of the local engines in the window language', () => {
 
   it('leaves an engine of an unknown id as the service names it', () => {
     expect(localEngineLabel('ru', { id: 'cover-engine', display_name: 'Test cover engine' })).toBe('Test cover engine');
+  });
+
+  it('names what a component is for in the window language and leaves the names of the models', () => {
+    expect(componentKindLabel('companion', 'ru')).toBe('Дополнение декодера');
+    expect(componentKindLabel('backbone', 'ru')).toBe('Основная модель');
+    expect(componentKindLabel('vae', 'ru')).toBe('VAE');
+    expect(componentKindLabel('transcriber-base', 'ru')).toBe('MERT-v2');
+    expect(componentKindLabel('a-kind-from-a-newer-service', 'ru')).toBe('Другой компонент');
+    expect(componentKindLabel('companion', 'en')).toBe('Decoder companion');
   });
 
   it('has every word in every language', () => {

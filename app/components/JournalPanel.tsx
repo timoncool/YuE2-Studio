@@ -31,11 +31,15 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
 
   // an agent's change in the window's words, never in a tool's name; the words
   // go in as they are, a $ in a title included
+  const known = (key: string) => t(key as TranslationKey) !== key;
+  const unknown = (line: JournalLine) => (line.target ? `${t('journalEventUnknown')}: ${line.target}` : t('journalEventUnknown'));
   const sentence = (line: JournalLine) => {
     if (line.source === 'service') {
+      if (!known(`journalService_${line.verb}`)) return unknown(line);
       return t(`journalService_${line.verb}` as TranslationKey).replace('{name}', () => line.target).replace('{n}', () => line.text);
     }
     if (line.source !== 'agent') return line.text;
+    if (!known(`journalVerb_${line.verb}`) || !known(`journalKind_${line.kind}`)) return unknown(line);
     let verb: string;
     if (line.verb === 'rated') {
       const level = line.text;

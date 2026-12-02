@@ -2,9 +2,11 @@ import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
+import { errorNoteStrings } from '../i18n/errorNote';
+import { failureStrings } from '../i18n/failures';
 import { AssistantExtras } from './AssistantSettings';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
@@ -82,6 +84,10 @@ it('replays settings changes after a failed manual catalog refresh', async () =>
   expect(readCatalog).toHaveBeenCalledOnce();
   await act(async () => finishRefresh(Response.json({ error: 'Refresh failed' }, { status: 503 })));
   expect(readCatalog).toHaveBeenCalledTimes(2);
+  expect(host.textContent).toContain(failureStrings.en.openRouterCatalog);
+  expect(host.textContent).not.toContain('Refresh failed');
+  const details = [...host.querySelectorAll('button')].find(button => button.textContent === errorNoteStrings.en.details)!;
+  await act(async () => details.click());
   expect(host.textContent).toContain('Refresh failed');
   await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="assistantModel"]')!.click());
   const options = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent);

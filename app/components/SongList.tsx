@@ -5,6 +5,8 @@ import { Play, MoreHorizontal, Heart, ListPlus, Pause, Search, Filter, Check, Lo
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
+import { failureStrings } from '../i18n/failures';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { SongDropdownMenu } from './SongDropdownMenu';
 import { SongCover } from './AlbumCover';
 import { cloudMusicModel, cloudMusicModelName, nativeMusicEngineName, renameNativeSong } from '../services/nativeLibrary';
@@ -426,8 +428,12 @@ export const SongList: React.FC<SongListProps> = ({
                 }
             }
         } catch (error) {
-            console.error('Download failed:', error);
-            window.alert(error instanceof Error ? error.message : String(error));
+            console.error('[ERROR] Download failed:', error);
+            window.dispatchEvent(new CustomEvent('yue:toast', { detail: {
+                message: failureStrings[language].songDownload,
+                type: 'error',
+                action: { label: serviceErrorStrings[language].failureReason_technical, detail: error instanceof Error ? error.message : String(error) },
+            } }));
         } finally {
             setDownloading(false);
         }

@@ -398,7 +398,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
                           {file.format && <span className="shrink-0 text-[10px] uppercase text-zinc-400">{file.format}</span>}
                         </span>
                         {file.problem ? (
-                          <span className="mt-0.5 block"><ErrorNote compact text={t('adaptersHubProblem').replace('{problem}', file.problem)} /></span>
+                          <span className="mt-0.5 block"><ErrorNote compact text={t('adaptersHubProblem')} detail={file.problem} /></span>
                         ) : file.model === 'lm' ? (
                           <span className="mt-0.5 block text-[11px] text-zinc-500">{t('adaptersHubPlanner')}</span>
                         ) : !file.model ? (

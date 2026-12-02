@@ -1,5 +1,6 @@
 import React, { useEffect, useRef, useState } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
 import { formatSize } from '../services/fileSize';
 import { createPortal } from 'react-dom';
 import { Check, FolderDown, FolderOpen, Loader2, Minimize2, Move, X } from 'lucide-react';
@@ -18,14 +19,14 @@ export const FilesPanel: React.FC = () => {
   const { t, language } = useI18n();
   const size = (bytes?: number | null) => (bytes && bytes > 0 ? formatSize(bytes, language) : '');
   const [files, setFiles] = useState<SavingFile[]>([]);
-  const [error, setError] = useState<string>();
+  const [error, setError] = useState<{ name?: string; detail: string }>();
   const [, redraw] = useState(0);
   const panel = useFloatable('files', { x: window.innerWidth - 360, y: 64 });
   const shown = useRef(0);
 
   useEffect(() => onSaving((change) => {
     if (change.state === 'error' && change.error) {
-      setError(change.name ? `${change.name}: ${change.error}` : change.error);
+      setError({ name: change.name, detail: change.error });
     }
     setFiles((current) => {
       const known = current.find((file) => file.id === change.id);
@@ -46,7 +47,7 @@ export const FilesPanel: React.FC = () => {
 
   if (!files.length) return null;
   const notice = error && createPortal(
-    <Toast message={error} type="error" isVisible onClose={() => setError(undefined)} />,
+    <Toast message={error.name ? `${error.name}: ${failureStrings[language].fileSave}` : failureStrings[language].fileSave} detail={error.detail} type="error" isVisible onClose={() => setError(undefined)} />,
     document.body,
   );
   const busy = files.filter((file) => file.state === 'saving').length;

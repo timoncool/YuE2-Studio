@@ -34,6 +34,7 @@ const en = {
   generationEngineRefused: 'The engine did not accept this song.',
   generationNotAudio: 'The engine stopped the song rather than saving silence. Try generating it again.',
   generationUnsingable: 'The score cannot be sung. Try a different seed or lower the strength of the composition LoRAs.',
+  songTitleEmpty: 'The title cannot be empty.',
 };
 
 const ru: typeof en = {
@@ -70,6 +71,7 @@ const ru: typeof en = {
   generationEngineRefused: 'Движок не принял эту песню.',
   generationNotAudio: 'Движок остановил создание песни, чтобы не записать тишину. Попробуйте создать её ещё раз.',
   generationUnsingable: 'Партитуру нельзя спеть. Попробуйте другое зерно или уменьшите силу LoRA на этапе композиции.',
+  songTitleEmpty: 'Название не может быть пустым.',
 };
 
 const zh: typeof en = {
@@ -106,6 +108,7 @@ const zh: typeof en = {
   generationEngineRefused: '引擎未接受这首歌。',
   generationNotAudio: '引擎停止生成歌曲，以免录下静音。请重试。',
   generationUnsingable: '乐谱无法演唱。请更换种子或降低作曲 LoRA 的强度。',
+  songTitleEmpty: '标题不能为空。',
 };
 
 const ja: typeof en = {
@@ -142,6 +145,7 @@ const ja: typeof en = {
   generationEngineRefused: 'エンジンがこの曲を受け付けませんでした。',
   generationNotAudio: '無音の保存を避けるため、エンジンは曲の生成を停止しました。もう一度生成してください。',
   generationUnsingable: '楽譜を歌うことができません。別のシードを試すか、作曲用 LoRA の強度を下げてください。',
+  songTitleEmpty: 'タイトルは空にできません。',
 };
 
 const ko: typeof en = {
@@ -178,6 +182,7 @@ const ko: typeof en = {
   generationEngineRefused: '엔진이 이 곡을 받아들이지 않았습니다.',
   generationNotAudio: '엔진이 무음을 저장하지 않도록 곡 생성을 중단했습니다. 다시 생성해 보세요.',
   generationUnsingable: '악보를 부를 수 없습니다. 다른 시드를 써 보거나 작곡 LoRA의 강도를 낮추세요.',
+  songTitleEmpty: '제목은 비워 둘 수 없습니다.',
 };
 
 const pt: typeof en = {
@@ -214,6 +219,7 @@ const pt: typeof en = {
   generationEngineRefused: 'O motor não aceitou esta música.',
   generationNotAudio: 'O motor parou a música para não guardar silêncio. Tente gerá-la de novo.',
   generationUnsingable: 'A partitura não pode ser cantada. Experimente outra semente ou reduza a força das LoRAs de composição.',
+  songTitleEmpty: 'O título não pode ficar vazio.',
 };
 
 export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt };

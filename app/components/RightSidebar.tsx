@@ -26,6 +26,10 @@ import { named } from '../services/accessibleName';
 import { exactMoment } from '../services/dates';
 import { lrcToSrt } from '../services/lrc-parser';
 import { isFolded, keepFolded, keptFolded, marksAfter, SONG_PANEL_FOLDED_KEY } from '../services/createFold';
+import { failureStrings } from '../i18n/failures';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ReasonDetails } from './kit/ReasonDetails';
 
 interface RightSidebarProps {
     song: Song | null;
@@ -48,7 +52,7 @@ interface RightSidebarProps {
 /// untouched studio shows nothing about it at all.
 /** The original and the processed versions of a track; the chosen one plays everywhere. */
 const SongVersions: React.FC<{ song: Song; onChanged: (song: Song) => void }> = ({ song, onChanged }) => {
-    const { t } = useI18n();
+    const { t, language } = useI18n();
     const [busy, setBusy] = useState<string | null>(null);
     const versions = song.audioVersions ?? [];
     if (versions.length === 0) return null;
@@ -63,7 +67,12 @@ const SongVersions: React.FC<{ song: Song; onChanged: (song: Song) => void }> = 
             onChanged(mapNativeLibrarySong(body));
             window.dispatchEvent(new CustomEvent('yue:library-changed'));
         } catch (problem) {
-            window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message: problem instanceof Error ? problem.message : String(problem), type: 'error' } }));
+            console.error('[ERROR] the version of the song was not changed:', problem);
+            window.dispatchEvent(new CustomEvent('yue:toast', { detail: {
+                message: failureStrings[language].songVersion,
+                type: 'error',
+                action: { label: serviceErrorStrings[language].failureReason_technical, detail: problem instanceof Error ? problem.message : String(problem) },
+            } }));
         } finally {
             setBusy(null);
         }
@@ -120,10 +129,10 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
     const [copiedLyrics, setCopiedLyrics] = useState(false);
     const [isEditingTitle, setIsEditingTitle] = useState(false);
     const [titleDraft, setTitleDraft] = useState('');
-    const [titleError, setTitleError] = useState<string | null>(null);
+    const [titleError, setTitleError] = useState<{ text: string; detail?: string } | null>(null);
     const [isSavingTitle, setIsSavingTitle] = useState(false);
     const [noteDraft, setNoteDraft] = useState('');
-    const [noteError, setNoteError] = useState<string | null>(null);
+    const [noteError, setNoteError] = useState<Failure | null>(null);
     const [paramsJsonOpen, setParamsJsonOpen] = useState(false);
 
     useEffect(() => {
@@ -171,7 +180,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
             setNoteError(null);
             onSongUpdate?.({ ...song, note: updated.note });
         } catch (error) {
-            setNoteError(error instanceof Error ? error.message : String(error));
+            setNoteError(failureOf('songNote', error));
         }
     };
 
@@ -193,7 +202,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
         if (!song) return;
         const trimmed = titleDraft.trim();
         if (!trimmed) {
-            setTitleError('Title cannot be empty.');
+            setTitleError({ text: serviceErrorStrings[language].songTitleEmpty });
             return;
         }
         if (trimmed === song.title) {
@@ -207,8 +216,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
             onSongUpdate?.(updated);
             setIsEditingTitle(false);
         } catch (err) {
-            const message = err instanceof Error ? err.message : 'Rename failed';
-            setTitleError(message);
+            setTitleError({ text: failureStrings[language].songRename, detail: err instanceof Error ? err.message : String(err) });
         } finally {
             setIsSavingTitle(false);
         }
@@ -342,7 +350,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                                                 {t('cancel')}
                                             </button>
                                             {titleError && (
-                                                <span className="text-xs text-red-500">{titleError}</span>
+                                                <span className="text-xs text-red-500">{titleError.text}{titleError.detail && <ReasonDetails text={titleError.detail} />}</span>
                                             )}
                                         </div>
                                     </div>
@@ -627,7 +635,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                             rows={2}
                             className="w-full resize-y rounded-xl border border-zinc-200 bg-white px-3 py-2 text-xs text-zinc-800 placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-pink-500/40 dark:border-white/10 dark:bg-white/5 dark:text-zinc-200"
                         />
-                        {noteError && <p role="alert" className="mt-1 text-[11px] text-rose-500">{noteError}</p>}
+                        {noteError && <div className="mt-1"><FailureNote compact failure={noteError} /></div>}
                     </PanelBlock>
 
                     {/* Generation parameters, as the engine recorded them. */}

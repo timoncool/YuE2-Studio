@@ -23,6 +23,7 @@ import { Disclosure } from './kit/Disclosure';
 import { Select } from './kit/Select';
 import { ErrorNote, failureOf } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
+import { ReasonDetails } from './kit/ReasonDetails';
 import { failureStrings, type FailureKey } from '../i18n/failures';
 import { setTelemetry } from '../services/studioHub';
 import { programName } from '../services/programs';
@@ -1094,9 +1095,9 @@ export const SetupGate: React.FC<{
         return (
           <div key={group.kind} className="grid grid-cols-[minmax(0,1fr)_auto] items-end gap-2">
             <label className="min-w-0">
-              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind)}</span>
+              <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{componentKindLabel(group.kind, language)}</span>
               <Select<string>
-                label={componentKindLabel(group.kind)}
+                label={componentKindLabel(group.kind, language)}
                 value={selectedId}
                 onChange={(id) => {
                   if (id === selectedId) return;
@@ -1371,8 +1372,8 @@ export const SetupGate: React.FC<{
                             .replace('{needs}', (refusal.needs ?? 0).toLocaleString())
                             .replace('{source}', (refusal.source ?? '').replace(/^https:\/\//, ''))
                         : refusal.kind === 'copy'
-                          ? t('adoptRefusedCopy').replace('{error}', refusal.error ?? '')
-                          : t('adoptRefusedUnknown')}</>} /></div>
+                          ? t('adoptRefusedCopy')
+                          : t('adoptRefusedUnknown')}</>}>{refusal.kind === 'copy' && refusal.error && <ReasonDetails text={refusal.error} />}</Notice></div>
                   ))}
                 </div>
               )}

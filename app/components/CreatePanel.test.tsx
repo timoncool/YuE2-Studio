@@ -3247,7 +3247,9 @@ describe('tool result navigation', () => {
       showSong(result.id);
       await flush();
       expect([...host.querySelectorAll('h2')].some(heading => heading.textContent === result.title)).toBe(true);
-      expect(host.textContent).toContain('Could not load the songs: Native library request failed (503)');
+      expect(host.textContent).toContain('Could not load the songs');
+      expect(host.textContent).toContain('Native library request failed (503)');
+      expect(host.textContent).not.toContain('Could not load the songs: Native library');
       expect(librarySongsNow()).toEqual([]);
       expect(reveal).not.toHaveBeenCalled();
     } finally {
