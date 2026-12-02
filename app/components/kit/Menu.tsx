@@ -30,17 +30,18 @@ function enabledItems(menu: HTMLElement) {
   );
 }
 
-function focusItem(menu: HTMLElement, item: HTMLElement) {
+function focusItem(menu: HTMLElement, item: HTMLElement, scaleY: number) {
   item.focus({ preventScroll: true });
   const panel = menu.getBoundingClientRect();
   const row = item.getBoundingClientRect();
-  if (row.top < panel.top) menu.scrollTop += (row.top - panel.top) / pageZoom();
-  else if (row.bottom > panel.bottom) menu.scrollTop += (row.bottom - panel.bottom) / pageZoom();
+  if (row.top < panel.top) menu.scrollTop += (row.top - panel.top) / scaleY;
+  else if (row.bottom > panel.bottom) menu.scrollTop += (row.bottom - panel.bottom) / scaleY;
 }
 
 export function Menu({ anchor, position, label, onClose, portal, children }: MenuProps) {
   const menuRef = useRef<HTMLDivElement>(null);
   const originRef = useRef<HTMLDivElement>(null);
+  const scaleYRef = useRef(1);
   const openerRef = useRef<HTMLElement | null>(null);
   const closing = useRef(false);
   const x = position?.x;
@@ -57,12 +58,16 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       anchorBox = around;
       originBox = origin;
       const zoom = pageZoom();
+      const scaleX = origin ? origin.width : zoom;
+      const scaleY = origin ? origin.height : zoom;
+      if (scaleX === 0 || scaleY === 0) return;
+      scaleYRef.current = scaleY;
       const gap = MENU_GAP * zoom;
       const rightEdge = window.innerWidth - gap;
       const bottomEdge = window.innerHeight - gap;
       const scrollTop = menu.scrollTop;
-      menu.style.maxWidth = `${Math.max(0, rightEdge - gap) / zoom}px`;
-      menu.style.maxHeight = `${Math.max(0, bottomEdge - gap) / zoom}px`;
+      menu.style.maxWidth = `${Math.max(0, rightEdge - gap) / scaleX}px`;
+      menu.style.maxHeight = `${Math.max(0, bottomEdge - gap) / scaleY}px`;
       const { width, height } = menu.getBoundingClientRect();
       const left = Math.max(gap, Math.min(x ?? (around ? around.right - width : gap), rightEdge - width));
       let top = Math.max(gap, Math.min(y ?? gap, bottomEdge - height));
@@ -74,12 +79,17 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
         const aboveSpace = Math.max(0, above - gap);
         opensAbove = height > belowSpace && aboveSpace > belowSpace;
         const space = opensAbove ? aboveSpace : belowSpace;
-        menu.style.maxHeight = `${space / zoom}px`;
-        top = opensAbove ? above - Math.min(height, space) : Math.min(below, Math.max(gap, bottomEdge));
+        const first = space < height && enabledItems(menu)[0];
+        if (space >= height || (space > 0 && first && first.getBoundingClientRect().height <= space)) {
+          menu.style.maxHeight = `${space / scaleY}px`;
+          top = opensAbove ? above - Math.min(height, space) : below;
+        } else {
+          top = Math.max(gap, Math.min(opensAbove ? above - height : below, bottomEdge - height));
+        }
       }
 
-      menu.style.left = `${(left - (origin?.left ?? 0)) / zoom}px`;
-      menu.style.top = `${(top - (origin?.top ?? 0)) / zoom}px`;
+      menu.style.left = `${(left - (origin?.left ?? 0)) / scaleX}px`;
+      menu.style.top = `${(top - (origin?.top ?? 0)) / scaleY}px`;
       menu.dataset.side = opensAbove ? 'above' : 'below';
       // Measuring at the viewport cap can clamp the scroll offset before the final cap is set.
       if (scrollTop && menu.scrollTop !== scrollTop) menu.scrollTop = scrollTop;
@@ -99,7 +109,8 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
         const around = trackedAnchor?.getBoundingClientRect();
         const origin = originRef.current?.getBoundingClientRect();
         if (around?.right !== anchorBox?.right || around?.top !== anchorBox?.top || around?.bottom !== anchorBox?.bottom ||
-          origin?.left !== originBox?.left || origin?.top !== originBox?.top) {
+          origin?.left !== originBox?.left || origin?.top !== originBox?.top ||
+          origin?.width !== originBox?.width || origin?.height !== originBox?.height) {
           align(around, origin);
         }
         frame = window.requestAnimationFrame(trackPosition);
@@ -125,7 +136,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       : previous instanceof HTMLElement ? previous : null;
     closing.current = false;
     const first = enabledItems(menu)[0];
-    if (first) focusItem(menu, first);
+    if (first) focusItem(menu, first, scaleYRef.current);
     else menu.focus({ preventScroll: true });
 
     return () => {
@@ -149,6 +160,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     const menu = menuRef.current;
     if (!menu) return;
 
+    const opener = openerRef.current;
     const onPointerDown = (event: PointerEvent) => {
       const path = event.composedPath();
       if (!path.includes(menu) && !(anchor && path.includes(anchor))) close(false);
@@ -165,9 +177,7 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     };
     const onEscape = (event: globalThis.KeyboardEvent) => {
       if (event.key !== 'Escape') return;
-      const opener = openerRef.current;
-      const path = event.composedPath();
-      if (!path.includes(menu) && path[0] !== opener) return;
+      if (event.currentTarget === opener && event.composedPath()[0] !== opener) return;
       event.preventDefault();
       event.stopPropagation();
       if (event.repeat || closing.current) return;
@@ -194,12 +204,15 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('scroll', onScroll, true);
-    window.addEventListener('keydown', onEscape, true);
+    // Bubbling reaches an inline submenu (or its opener) before the containing menu.
+    menu.addEventListener('keydown', onEscape);
+    opener?.addEventListener('keydown', onEscape);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('scroll', onScroll, true);
-      window.removeEventListener('keydown', onEscape, true);
+      menu.removeEventListener('keydown', onEscape);
+      opener?.removeEventListener('keydown', onEscape);
     };
   }, [anchor, close, portal]);
 
@@ -217,19 +230,19 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     switch (event.key) {
       case 'ArrowDown':
         event.preventDefault();
-        focusItem(menu, items[active + 1] ?? items[0] ?? menu);
+        focusItem(menu, items[active + 1] ?? items[0] ?? menu, scaleYRef.current);
         break;
       case 'ArrowUp':
         event.preventDefault();
-        focusItem(menu, items[active - 1] ?? items[items.length - 1] ?? menu);
+        focusItem(menu, items[active - 1] ?? items[items.length - 1] ?? menu, scaleYRef.current);
         break;
       case 'Home':
         event.preventDefault();
-        focusItem(menu, items[0] ?? menu);
+        focusItem(menu, items[0] ?? menu, scaleYRef.current);
         break;
       case 'End':
         event.preventDefault();
-        focusItem(menu, items[items.length - 1] ?? menu);
+        focusItem(menu, items[items.length - 1] ?? menu, scaleYRef.current);
         break;
       case 'Enter':
       case ' ':
@@ -260,8 +273,8 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
   const panel = portal === false || (portal && portal !== document.body) ? (
     <>
       {menu}
-      {/* A fixed sibling shares the menu's CSS origin without its slide animation. */}
-      <div ref={originRef} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 size-0" />
+      {/* A fixed 1px square measures the menu's origin and scale without its slide animation. */}
+      <div ref={originRef} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 size-px" />
     </>
   ) : menu;
   return portal === false ? panel : createPortal(panel, portal ?? document.body);

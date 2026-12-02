@@ -159,9 +159,46 @@ describe('Menu', () => {
     expect(dialogClose).toHaveBeenCalledTimes(1);
   });
 
+  it.each(['item', 'opener'])('dismisses only the inline submenu on Escape from its %s', target => {
+    const outerClose = vi.fn();
+    function Example() {
+      const [opener, setOpener] = useState<HTMLButtonElement | null>(null);
+      return (
+        <Menu anchor={anchor} label="Actions" onClose={outerClose}>
+          <MenuItem onClick={event => setOpener(event.currentTarget)}>More actions</MenuItem>
+          {opener && (
+            <Menu anchor={opener} label="More actions" portal={false} onClose={() => setOpener(null)}>
+              <MenuItem>Submenu action</MenuItem>
+            </Menu>
+          )}
+        </Menu>
+      );
+    }
+    act(() => root.render(<Example />));
+    const outer = document.querySelector('[aria-label="Actions"]')!;
+    const opener = outer.querySelector('button')!;
+    act(() => opener.click());
+    const inner = outer.querySelector('[role="menu"]')!;
+    const item = inner.querySelector('button')!;
+    expect(document.activeElement).toBe(item);
+    if (target === 'opener') act(() => opener.focus());
+
+    expect(press(target === 'opener' ? opener : item, 'Escape').defaultPrevented).toBe(true);
+    expect(outer.querySelector('[role="menu"]')).toBeNull();
+    expect(document.activeElement).toBe(opener);
+    expect(press(opener, 'Escape', true).defaultPrevented).toBe(true);
+    expect(outerClose).not.toHaveBeenCalled();
+
+    opener.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+    expect(press(opener, 'Escape').defaultPrevented).toBe(true);
+    expect(outerClose).toHaveBeenCalledTimes(1);
+    anchor.dispatchEvent(new KeyboardEvent('keyup', { key: 'Escape', bubbles: true }));
+  });
+
   it('right-aligns, flips above the anchor and clamps a context point to the viewport', () => {
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this === anchor) return new DOMRect(280, window.innerHeight - 42, 40, 30);
+      if (this.parentElement === host && this.getAttribute('aria-hidden') === 'true') return new DOMRect(0, 0, 1, 1);
       return new DOMRect(0, 0, 200, 180);
     });
     act(() => root.render(
@@ -228,6 +265,7 @@ describe('Menu', () => {
     let anchorBox = new DOMRect(280, 140, 40, 40);
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this === anchor) return anchorBox;
+      if (this.getAttribute('role') === 'menuitem') return new DOMRect(0, 12, 200, 36);
       if (this.getAttribute('role') !== 'menu') return new DOMRect();
       const top = Number.parseFloat(this.style.top || '0') * 1.5;
       const height = Math.min(240, Number.parseFloat(this.style.maxHeight) * 1.5);
@@ -260,13 +298,30 @@ describe('Menu', () => {
     }
   });
 
+  it.each([0, 20])('keeps the menu visible when each side has %i pixels and cannot fit an item', space => {
+    vi.stubGlobal('innerHeight', 300);
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return new DOMRect(280, 16 + space, 40, 268 - 2 * space);
+      if (this.getAttribute('role') === 'menuitem') return new DOMRect(0, 212, 200, 32);
+      const top = Number.parseFloat(this.style.top || '0');
+      return new DOMRect(0, top, 200, Math.min(80, Number.parseFloat(this.style.maxHeight)));
+    });
+    act(() => root.render(
+      <Menu anchor={anchor} label="Actions" onClose={vi.fn()}><MenuItem>Action</MenuItem></Menu>,
+    ));
+    const menu = document.querySelector<HTMLElement>('[role="menu"]')!;
+    expect(menu.getBoundingClientRect().height).toBe(80);
+    expect(menu.getBoundingClientRect().bottom).toBe(292);
+    expect(document.activeElement).toBe(menu.querySelector('button'));
+  });
+
   it.each(['inline', 'custom portal'])('converts viewport placement for a translated %s at 150%% zoom', mode => {
     host.style.transform = 'translate(60px, 40px)';
     const portal = mode === 'inline' ? false : host;
     vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
       if (this === anchor) return new DOMRect(380, 100, 40, 30);
       if (this.matches('[role="menu"]')) return new DOMRect(90, 60, 300, 180);
-      if (host.contains(this)) return new DOMRect(90, 60, 0, 0);
+      if (this.parentElement === host) return new DOMRect(90, 60, 1.5, 1.5);
       return new DOMRect();
     });
     const rootStyle = document.documentElement.style;
@@ -290,6 +345,29 @@ describe('Menu', () => {
     } finally {
       rootStyle.zoom = previousZoom;
     }
+  });
+
+  it('does not clip a menu that fits below the anchor inside a scaled custom portal', () => {
+    vi.stubGlobal('innerHeight', 300);
+    host.style.transform = 'translate(40px, 30px) scale(.5)';
+    vi.spyOn(HTMLElement.prototype, 'getBoundingClientRect').mockImplementation(function (this: HTMLElement) {
+      if (this === anchor) return new DOMRect(280, 70, 40, 34);
+      if (this.getAttribute('role') === 'menu') {
+        const left = 40 + Number.parseFloat(this.style.left || '0') * 0.5;
+        const top = 30 + Number.parseFloat(this.style.top || '0') * 0.5;
+        return new DOMRect(left, top, 104, Math.min(160, Number.parseFloat(this.style.maxHeight) * 0.5));
+      }
+      if (this.parentElement === host) return new DOMRect(40, 30, 0.5, 0.5);
+      return new DOMRect(0, 112, 104, 20);
+    });
+    act(() => root.render(
+      <Menu anchor={anchor} label="Actions" portal={host} onClose={vi.fn()}><MenuItem>Action</MenuItem></Menu>,
+    ));
+    const menu = host.querySelector('[role="menu"]')!;
+    const box = menu.getBoundingClientRect();
+    expect(box.right).toBe(320);
+    expect(box.top).toBe(112);
+    expect(box.height).toBe(160);
   });
 
   it('follows an anchor that moves without changing size or scrolling', () => {
