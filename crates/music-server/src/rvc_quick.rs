@@ -299,6 +299,8 @@ pub(super) struct Progress {
     status: Stage,
     #[serde(skip_serializing_if = "Option::is_none")]
     waiting: Option<Waiting>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    conversion_progress: Option<f64>,
     take: Option<Value>,
     existing_take_id: Option<String>,
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -341,6 +343,9 @@ impl Progress {
     fn set_stage(&mut self, stage: Stage) {
         self.status = stage;
         self.waiting = None;
+        if stage != Stage::Converting {
+            self.conversion_progress = None;
+        }
     }
 
     fn complete(&mut self, take: Value) {
@@ -394,6 +399,25 @@ impl Run {
 
     pub(super) fn converting(&self) -> Result<(), Failure> {
         self.transition(Stage::Converting, None)
+    }
+
+    pub(super) fn set_conversion_progress(&self, fraction: Option<f64>) -> anyhow::Result<()> {
+        let mut commit = self.commit()?;
+        if commit.progress.kind != Kind::Take {
+            return Ok(());
+        }
+        anyhow::ensure!(commit.progress.status == Stage::Converting, "The take is not converting.");
+        let previous = commit.progress.conversion_progress;
+        if let Some(fraction) = fraction {
+            anyhow::ensure!((0.0..=1.0).contains(&fraction), "Invalid RVC conversion progress.");
+            if previous.is_some_and(|previous| fraction <= previous) {
+                return Ok(());
+            }
+        } else if previous.is_none() {
+            return Ok(());
+        }
+        commit.progress.conversion_progress = fraction;
+        commit.history.update(commit.progress)
     }
 
     pub(super) async fn wait_for<T>(
@@ -581,6 +605,7 @@ impl Request {
             voice_id, reference, label, backend, semitone_shift, retrieval_blend,
             status: Stage::Queued,
             waiting: None,
+            conversion_progress: None,
             take: None,
             existing_take_id: None,
             preview: None,
@@ -1102,6 +1127,7 @@ mod tests {
             retrieval_blend: 0.0,
             status: Stage::Queued,
             waiting: None,
+            conversion_progress: None,
             take: None,
             existing_take_id: None,
             preview: None,
@@ -1122,16 +1148,49 @@ mod tests {
         let library = library(scratch.path());
         let (_, stopped) = queue.register(scratch.path(), &library, progress()).unwrap();
         let stopped = stopped.unwrap();
-        assert_eq!(stopped.cancel().unwrap().code.as_deref(), Some("cancelled"));
+        stopped.converting().unwrap();
+        stopped.set_conversion_progress(Some(0.25)).unwrap();
+        let cancelled = stopped.cancel().unwrap();
+        assert_eq!(cancelled.code.as_deref(), Some("cancelled"));
+        assert!(cancelled.conversion_progress.is_none());
+        assert!(stopped.set_conversion_progress(Some(0.5)).is_err());
+        assert_eq!(stopped.progress().status, Stage::Cancelled);
         assert!(stopped.commit().is_err());
 
         let next = Progress { id: "next".into(), ..progress() };
         let (_, saved) = queue.register(scratch.path(), &library, next).unwrap();
         let saved = saved.unwrap();
+        saved.converting().unwrap();
+        saved.set_conversion_progress(Some(1.0)).unwrap();
+        assert_eq!(saved.progress().status, Stage::Converting);
         saved.commit().unwrap().complete(json!({"song_id":"take"})).unwrap();
         let saved = saved.cancel().unwrap();
         assert_eq!(saved.status, Stage::Completed);
+        assert!(saved.conversion_progress.is_none());
         assert_eq!(saved.take.as_ref().unwrap()["song_id"], "take");
+    }
+
+    #[test]
+    fn take_progress_is_monotonic_and_clears_on_fallback_or_failure() {
+        let scratch = tempfile::tempdir().unwrap();
+        let queue = Queue::default();
+        let library = library(scratch.path());
+        let (_, run) = queue.register(scratch.path(), &library, progress()).unwrap();
+        let run = run.unwrap();
+        run.converting().unwrap();
+        run.set_conversion_progress(Some(0.5)).unwrap();
+        run.set_conversion_progress(Some(0.25)).unwrap();
+        let rows = serde_json::to_value(queue.list(scratch.path()).unwrap()).unwrap();
+        assert_eq!(rows[0]["conversion_progress"], 0.5);
+        run.set_conversion_progress(None).unwrap();
+        assert_eq!(run.progress().status, Stage::Converting);
+        assert!(run.progress().conversion_progress.is_none());
+
+        run.set_conversion_progress(Some(0.75)).unwrap();
+        run.transition(Stage::Failed, None).unwrap();
+        assert!(run.set_conversion_progress(Some(1.0)).is_err());
+        assert_eq!(run.progress().status, Stage::Failed);
+        assert!(run.progress().conversion_progress.is_none());
     }
 
     #[tokio::test]
@@ -1157,7 +1216,10 @@ mod tests {
         run.transition(Stage::Separating, None).unwrap();
         assert_eq!(status(state(), id()).await.unwrap().0.status, Stage::Separating);
         run.converting().unwrap();
-        assert_eq!(status(state(), id()).await.unwrap().0.status, Stage::Converting);
+        run.set_conversion_progress(Some(0.5)).unwrap();
+        let converting = status(state(), id()).await.unwrap().0;
+        assert_eq!(converting.status, Stage::Converting);
+        assert!(converting.conversion_progress.is_none());
         assert!(list(state()).await.unwrap().0.is_empty());
 
         let stopped = cancel(state(), id()).await.unwrap().0;
@@ -1202,13 +1264,22 @@ mod tests {
             item.id = format!("take-{num:02}");
             item.song_id = item.id.clone();
             item.request.song_id = item.song_id.clone();
-            queue.register(scratch.path(), &library, item).unwrap();
+            let (_, run) = queue.register(scratch.path(), &library, item).unwrap();
+            if num == 50 {
+                let run = run.unwrap();
+                run.converting().unwrap();
+                run.set_conversion_progress(Some(0.5)).unwrap();
+            }
         }
         let mut preview = Progress { id: "preview".into(), kind: Kind::Preview, ..progress() };
         preview.request.kind = Kind::Preview;
         let (_, preview) = queue.register(scratch.path(), &library, preview).unwrap();
         assert_eq!(preview.unwrap().progress().kind, Kind::Preview);
         assert_eq!(queue.list(scratch.path()).unwrap().len(), 51);
+        let path = scratch.path().join("rvc/quick.json");
+        let saved: Vec<Value> = serde_json::from_reader(std::fs::File::open(&path).unwrap()).unwrap();
+        assert_eq!(saved[0]["conversion_progress"], 0.5);
+        assert!(saved[1].get("conversion_progress").is_none());
         let restarted = Queue::default();
         restarted.restore(scratch.path()).unwrap();
         let restored = restarted.list(scratch.path()).unwrap();
@@ -1217,8 +1288,9 @@ mod tests {
         assert!(restored.iter().all(|job| job.status == Stage::Interrupted
             && job.code.as_deref() == Some("interrupted")
             && job.request.song_id == job.song_id
+            && job.conversion_progress.is_none()
             && job.waiting.is_none()));
-        let disk = std::fs::read_to_string(scratch.path().join("rvc/quick.json")).unwrap();
+        let disk = std::fs::read_to_string(path).unwrap();
         assert!(!disk.contains("\"kind\":\"preview\""));
         assert!(disk.contains("\"status\":\"interrupted\""));
     }

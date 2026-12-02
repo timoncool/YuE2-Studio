@@ -41,6 +41,44 @@ it('starts with the voice chosen in the library menu and cancels the same queued
   }
 });
 
+it('updates native conversion progress through the mounted poll without showing it as saved', async () => {
+  const job = { ...base, id: 'job-one', status: 'converting' };
+  let row: typeof job & { conversion_progress?: unknown } = job;
+  vi.useFakeTimers();
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json([row])));
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const container = document.createElement('div');
+  const root = createRoot(container);
+  const status = () => container.querySelector('[role="status"]')?.textContent;
+  try {
+    await act(async () => root.render(<RvcQuickJobs songs={[{ id: 'original', title: 'Original song' }]} />));
+    expect(status()).toMatch(/Replacing the vocal$/);
+
+    row = { ...job, conversion_progress: '0.5' };
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(status()).toMatch(/Replacing the vocal$/);
+
+    row = { ...job, conversion_progress: 0.25 };
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(status()).toContain('Replacing the vocal (25%)');
+
+    row = { ...job, conversion_progress: 1 };
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(status()).toContain('Replacing the vocal (100%)');
+    expect(container.textContent).toContain('cancel');
+    expect(status()).not.toContain('New version saved');
+
+    row = { ...job, status: 'completed', conversion_progress: 1 };
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(status()).toMatch(/New version saved$/);
+    expect(status()).not.toContain('%');
+  } finally {
+    act(() => root.unmount());
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('says why a job waits, opens a version that already exists and runs an interrupted job again', async () => {
   const rows = [
     { ...base, id: 'waits', status: 'queued', waiting: 'engine' },

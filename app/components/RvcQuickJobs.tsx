@@ -11,6 +11,8 @@ import {
 import { responseJson } from '../services/rvcVoices';
 
 const URL = '/v1/rvc/quick';
+type ListedJob = QuickJob & { conversion_progress?: unknown };
+
 const waitingKey = (waiting: QuickWaiting) => ({
   song: 'waitSong', score: 'waitScore', training: 'waitTraining', engine: 'waitEngine', replace: 'waitReplace', separation: 'waitSeparation',
 } as const)[waiting];
@@ -18,7 +20,7 @@ const waitingKey = (waiting: QuickWaiting) => ({
 export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[] }) {
   const { language, t } = useI18n();
   const text = voiceReplaceStrings[language];
-  const [jobs, setJobs] = useState<QuickJob[]>([]);
+  const [jobs, setJobs] = useState<ListedJob[]>([]);
   const [dismissed, setDismissed] = useState<string[]>([]);
   const [error, setError] = useState<Failure>();
 
@@ -28,7 +30,7 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
     const knownTakes = new Set<string>();
     const stop = poll(async () => {
       try {
-        const fetched = await responseJson<QuickJob[]>(await fetch(URL, { signal: controller.signal }));
+        const fetched = await responseJson<ListedJob[]>(await fetch(URL, { signal: controller.signal }));
         if (!Array.isArray(fetched) || controller.signal.aborted) return;
         const added = fetched.flatMap(row => row.take && !knownTakes.has(row.take.song_id) ? [row.take.song_id] : []);
         added.forEach(id => knownTakes.add(id));
@@ -75,12 +77,19 @@ export function RvcQuickJobs({ songs }: { songs: { id: string; title: string }[]
       setError(failureOf('rvcJobs', failure));
     }
   };
-  const statusText = (job: QuickJob) => {
+  const statusText = (job: ListedJob) => {
     if (job.existing_take_id) return text.existing;
     switch (job.status) {
       case 'queued': return job.waiting ? text[waitingKey(job.waiting)] : text.stageQueued;
       case 'separating': return text.stageSeparating;
-      case 'converting': return text.stageConverting;
+      case 'converting': {
+        const fraction = job.conversion_progress;
+        if (typeof fraction === 'number' && fraction >= 0 && fraction <= 1) {
+          const percent = new Intl.NumberFormat(language, { style: 'percent' }).format(fraction);
+          return `${text.stageConverting} (${percent})`;
+        }
+        return text.stageConverting;
+      }
       case 'completed': return text.resultSaved;
       case 'cancelled': return rvcCodeText(language, 'cancelled') ?? '';
       case 'interrupted': return rvcCodeText(language, 'interrupted') ?? '';

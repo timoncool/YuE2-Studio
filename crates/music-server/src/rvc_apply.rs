@@ -427,19 +427,30 @@ async fn process_conversion(
             None
         };
         let indexed_asset = index_snapshot.as_ref().map(|(path, sha256)| (*path, sha256.as_str()));
+        let report_progress = |fraction| {
+            if let Some(run) = &quick {
+                run.set_conversion_progress(fraction)?;
+            }
+            Ok(())
+        };
         let native_convert = || {
-            convert_native(full_native_vocal, backend_input, stage.path(), &cancelled, |vocal| {
-                rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
-                    vocal, voice: (&weights, &voice_sha256), index: indexed_asset,
-                    semitone_shift: request.semitone_shift, retrieval_blend: blend,
-                }, &cancelled)
-            })
+            convert_native(
+                full_native_vocal, backend_input, stage.path(), &cancelled,
+                |fraction| report_progress(Some(fraction)),
+                |vocal| {
+                    rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
+                        vocal, voice: (&weights, &voice_sha256), index: indexed_asset,
+                        semitone_shift: request.semitone_shift, retrieval_blend: blend,
+                    }, &cancelled)
+                },
+            )
         };
         let (conversion, effective, fallback_reason) = match effective {
             Backend::VocalFastRs | Backend::VocalFastMetal => match native_convert() {
                 Ok(output) => (output, effective, None),
                 Err(error) if !cancelled() && request.backend == Backend::Auto && audio_build.is_some()
                     && error.is::<rvc_fast::BackendFailure>() => {
+                    report_progress(None)?;
                     (audio_cpp()?, Backend::AudioCpp, Some(format!("{error:#}")))
                 }
                 Err(error) => return Err(error),
@@ -509,6 +520,7 @@ fn convert_native(
     backend_input: &FsPath,
     stage: &FsPath,
     cancelled: &impl Fn() -> bool,
+    mut report_progress: impl FnMut(f64) -> anyhow::Result<()>,
     mut convert_file: impl FnMut(&FsPath) -> anyhow::Result<audio_post::Stereo>,
 ) -> anyhow::Result<audio_post::Stereo> {
     let Some(input) = full_vocal else {
@@ -594,6 +606,7 @@ fn convert_native(
             destination[overlap_end..copy_end]
                 .copy_from_slice(&source[overlap_end - request_start..copy_end - request_start]);
         }
+        report_progress(core_end as f64 / frames as f64)?;
         core_start = core_end;
     }
     anyhow::ensure!(!cancelled(), "Native RVC conversion cancelled.");
@@ -833,7 +846,7 @@ mod tests {
         }).collect();
         let source = audio_post::Stereo::new(left, right, rate);
         let mut requests = Vec::new();
-        let output = convert_native(Some(source.clone()), &original, stage.path(), &|| false, |path| {
+        let output = convert_native(Some(source.clone()), &original, stage.path(), &|| false, |_| Ok(()), |path| {
             assert_ne!(path, original);
             assert_eq!(path.parent(), Some(stage.path()));
             assert_eq!(fs::read_dir(stage.path())?.count(), 1);
@@ -870,14 +883,23 @@ mod tests {
         let source = audio_post::Stereo::new(vec![0.3; 96_137], vec![-0.4; 96_137], 1_000);
         let levels = [(0.25, -0.5), (0.75, -0.25), (0.5, -0.75)];
         let mut requests = Vec::new();
-        let output = convert_native(Some(source), FsPath::new("source.wav"), stage.path(), &|| false, |path| {
-            let frames = hound::WavReader::open(path)?.duration() as usize;
-            let (left, right) = levels[requests.len()];
-            requests.push(frames);
-            Ok(audio_post::Stereo::new(vec![left; frames], vec![right; frames], 1_000))
-        }).unwrap();
+        let mut fractions = Vec::new();
+        let output = convert_native(
+            Some(source), FsPath::new("source.wav"), stage.path(), &|| false,
+            |fraction| {
+                fractions.push(fraction);
+                Ok(())
+            },
+            |path| {
+                let frames = hound::WavReader::open(path)?.duration() as usize;
+                let (left, right) = levels[requests.len()];
+                requests.push(frames);
+                Ok(audio_post::Stereo::new(vec![left; frames], vec![right; frames], 1_000))
+            },
+        ).unwrap();
 
         assert_eq!(requests, [32_375, 32_750, 32_512]);
+        assert_eq!(fractions, [32_000.0 / 96_137.0, 64_000.0 / 96_137.0, 1.0]);
         assert_eq!(output.frames(), 96_137);
         for (frame, (&left, &right)) in output.left.iter().zip(&output.right).enumerate() {
             let expected = match frame {
@@ -905,11 +927,15 @@ mod tests {
         for frames in [29_107, 35_000] {
             let source = audio_post::Stereo::new(vec![0.2; frames], vec![0.3; frames], 1_000);
             let mut calls = 0;
-            let output = convert_native(Some(source), &original, stage.path(), &|| false, |path| {
-                calls += 1;
-                assert_eq!(path, original);
-                Ok(audio_post::Stereo::new(vec![0.25, 0.5], vec![-0.5, -0.75], 800))
-            }).unwrap();
+            let output = convert_native(
+                Some(source), &original, stage.path(), &|| false,
+                |_| panic!("a short request must not report chunk progress"),
+                |path| {
+                    calls += 1;
+                    assert_eq!(path, original);
+                    Ok(audio_post::Stereo::new(vec![0.25, 0.5], vec![-0.5, -0.75], 800))
+                },
+            ).unwrap();
             assert_eq!(calls, 1);
             assert_eq!(output.rate, 800);
             assert_eq!(output.left, [0.25, 0.5]);
@@ -924,7 +950,7 @@ mod tests {
         let frames = 160_137;
         let source = audio_post::Stereo::new(vec![0.25; frames], vec![-0.5; frames], 2_000);
         let mut calls = 0;
-        let output = convert_native(Some(source), FsPath::new("source.wav"), stage.path(), &|| false, |path| {
+        let output = convert_native(Some(source), FsPath::new("source.wav"), stage.path(), &|| false, |_| Ok(()), |path| {
             let frames = hound::WavReader::open(path)?.duration() as usize / 2;
             let rounded = match calls {
                 0 => frames + 13,
@@ -959,14 +985,18 @@ mod tests {
             (1_000, 32_375, 32_375, f32::NAN, "invalid stereo audio"),
         ] {
             let mut calls = 0;
-            let result = convert_native(Some(source.clone()), FsPath::new("source.wav"), stage.path(), &|| false, |_| {
-                calls += 1;
-                Ok(audio_post::Stereo {
-                    left: vec![sample; left_frames],
-                    right: vec![-0.1; right_frames],
-                    rate,
-                })
-            });
+            let result = convert_native(
+                Some(source.clone()), FsPath::new("source.wav"), stage.path(), &|| false,
+                |_| panic!("an invalid reply must not report chunk progress"),
+                |_| {
+                    calls += 1;
+                    Ok(audio_post::Stereo {
+                        left: vec![sample; left_frames],
+                        right: vec![-0.1; right_frames],
+                        rate,
+                    })
+                },
+            );
             let error = result.unwrap_err();
             assert!(format!("{error:#}").contains(message), "{error:#}");
             assert!(!error.is::<rvc_fast::BackendFailure>());
@@ -980,17 +1010,23 @@ mod tests {
         let source = audio_post::Stereo::new(vec![0.2; 47_137], vec![-0.3; 47_137], 1_000);
         let cancelled = std::cell::Cell::new(false);
         let mut calls = 0;
+        let mut fractions = Vec::new();
         let result = convert_native(
             Some(source), FsPath::new("source.wav"), stage.path(), &|| cancelled.get(),
+            |fraction| {
+                fractions.push(fraction);
+                Ok(())
+            },
             |path| {
                 calls += 1;
                 let reply = audio_pcm::decode_stereo(path)?;
-                cancelled.set(true);
+                cancelled.set(calls == 2);
                 Ok(reply)
             },
         );
         assert!(result.unwrap_err().to_string().contains("cancelled"));
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
+        assert_eq!(fractions, [32_000.0 / 47_137.0]);
         assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
     }
 
@@ -999,16 +1035,25 @@ mod tests {
         let stage = tempfile::tempdir().unwrap();
         let source = audio_post::Stereo::new(vec![0.2; 47_137], vec![-0.3; 47_137], 1_000);
         let mut calls = 0;
+        let mut fractions = Vec::new();
         let error = convert_native(
             Some(source), FsPath::new("source.wav"), stage.path(), &|| false,
+            |fraction| {
+                fractions.push(fraction);
+                Ok(())
+            },
             |path| {
                 calls += 1;
                 assert!(path.is_file());
-                anyhow::bail!("Worker could not read its input.");
+                if calls == 2 {
+                    anyhow::bail!("Worker could not read its input.");
+                }
+                audio_pcm::decode_stereo(path)
             },
         ).unwrap_err();
         assert!(format!("{error:#}").contains("Worker could not read its input."));
-        assert_eq!(calls, 1);
+        assert_eq!(calls, 2);
+        assert_eq!(fractions, [32_000.0 / 47_137.0]);
         assert_eq!(fs::read_dir(stage.path()).unwrap().count(), 0);
     }
 
