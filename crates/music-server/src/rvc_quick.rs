@@ -439,6 +439,11 @@ pub(super) async fn start(
     enqueue(state, request).map(|job| (StatusCode::ACCEPTED, Json(job)))
 }
 
+/// A stem track is already a part of another song and has no stems of its own to take.
+fn is_stem_track(song: &crate::library::Song) -> bool {
+    song.metadata["derived"]["tool"] == "stems"
+}
+
 pub(super) fn source_song(state: &AppState, song_id: &str) -> Result<crate::library::Song, Failure> {
     let song = state
         .library
@@ -448,7 +453,7 @@ pub(super) fn source_song(state: &AppState, song_id: &str) -> Result<crate::libr
     if crate::library::is_trashed(&song) {
         return Err(coded_error(StatusCode::CONFLICT, "song_trashed", "Песня в корзине."));
     }
-    if song.metadata["derived"]["tool"] == "stems" {
+    if is_stem_track(&song) {
         return Err(coded_error(
             StatusCode::BAD_REQUEST, "song_is_stem", "Это дорожка песни. Выберите саму песню.",
         ));
@@ -554,11 +559,7 @@ impl Request {
                 } else {
                     None
                 };
-                let voice_id = self.voice_id.clone()
-                    .or_else(|| stored.as_ref().map(|options| options.voice_id.clone()))
-                    .ok_or_else(|| coded_error(
-                        StatusCode::BAD_REQUEST, "no_voice_selected", "Выберите голос.",
-                    ))?;
+                let voice_id = chosen_voice(self.voice_id.as_deref(), stored.as_ref())?;
                 let backend = self.backend.unwrap_or_else(|| {
                     stored.as_ref().map_or(Backend::Auto, |options| options.backend)
                 });
@@ -588,6 +589,13 @@ impl Request {
             request: self,
         })
     }
+}
+
+/// The voice a replacement sings with: the one asked for, else the saved choice.
+fn chosen_voice(asked: Option<&str>, stored: Option<&Options>) -> Result<String, Failure> {
+    asked.map(str::to_owned)
+        .or_else(|| stored.map(|options| options.voice_id.clone()))
+        .ok_or_else(|| coded_error(StatusCode::BAD_REQUEST, "no_voice_selected", "Выберите голос."))
 }
 
 impl Progress {
@@ -874,7 +882,7 @@ async fn prepare_reference(
     let bounds = reference.bounds()?;
     let source = if let Some(id) = &reference.song_id {
         let (song, media) = reference.song(state, id)?;
-        if reference.separate {
+        if reference.separate && !is_stem_track(&song) {
             if id != target_id {
                 prepare_stems(state, run.clone(), &song.id, media, false, false).await?;
             }
@@ -980,21 +988,67 @@ async fn prepare_stems(
         anyhow::ensure!(wanted.iter().all(|name| written.contains(name)), "Missing separated stems.");
         if let Some(staged_id) = staged_id {
             anyhow::ensure!(!run.cancelled(), "Separation cancelled.");
-            for name in &written {
-                std::fs::rename(stem_path(&state, &staged_id, name), stem_path(&state, &id, name))?;
-            }
-            if engine == separation::Engine::Htdemucs {
-                let stale = stem_path(&state, &id, "instrumental");
-                if stale.try_exists()? {
-                    std::fs::remove_file(stale)?;
-                }
-            }
+            let stems: Vec<_> = written.iter()
+                .map(|name| (stem_path(&state, &staged_id, name), stem_path(&state, &id, name)))
+                .collect();
+            let stale = (engine == separation::Engine::Htdemucs)
+                .then(|| stem_path(&state, &id, "instrumental"));
+            publish_stems(&stems, stale.as_deref())?;
         }
         Ok(())
     })
     .await
     .map_err(internal)?;
     outcome.map_err(|error| coded_error(StatusCode::BAD_GATEWAY, "separation_failed", format!("{error:#}")))
+}
+
+fn set_aside_path(path: &FsPath) -> PathBuf {
+    PathBuf::from(format!("{}.earlier", path.display()))
+}
+
+/// Puts new stems in place all together: the old file of each waits beside it and every one comes back when a
+/// later move fails, so a song never keeps a mix of old and new stems.
+fn publish_stems(stems: &[(PathBuf, PathBuf)], stale: Option<&FsPath>) -> anyhow::Result<()> {
+    let mut placed: Vec<(&FsPath, bool)> = Vec::new();
+    let moved = (|| -> anyhow::Result<()> {
+        for (staged, target) in stems {
+            let had_earlier = target.try_exists()?;
+            if had_earlier {
+                std::fs::rename(target, set_aside_path(target))
+                    .with_context(|| format!("set {} aside", target.display()))?;
+            }
+            placed.push((target, had_earlier));
+            std::fs::rename(staged, target).with_context(|| format!("publish {}", target.display()))?;
+        }
+        Ok(())
+    })();
+    if let Err(error) = moved {
+        let mut left = Vec::new();
+        for (target, had_earlier) in placed.iter().rev() {
+            if let Err(problem) = std::fs::remove_file(target)
+                && problem.kind() != std::io::ErrorKind::NotFound
+            {
+                left.push(format!("{}: {problem}", target.display()));
+                continue;
+            }
+            if *had_earlier && let Err(problem) = std::fs::rename(set_aside_path(target), target) {
+                left.push(format!("{}: {problem}", target.display()));
+            }
+        }
+        return Err(if left.is_empty() { error } else {
+            error.context(format!("the earlier stems were not all put back: {}", left.join("; ")))
+        });
+    }
+    for (target, had_earlier) in &placed {
+        if *had_earlier {
+            std::fs::remove_file(set_aside_path(target))
+                .with_context(|| format!("remove the earlier {}", target.display()))?;
+        }
+    }
+    if let Some(stale) = stale && stale.try_exists()? {
+        std::fs::remove_file(stale)?;
+    }
+    Ok(())
 }
 
 pub(super) fn after_generation(state: AppState, id: String, options: Options) {
@@ -1212,6 +1266,76 @@ mod tests {
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
         request.kind = Kind::Take;
         assert_eq!(request.validate().unwrap_err().1.0["code"], "invalid_request");
+    }
+
+    #[test]
+    fn no_voice_is_refused_until_one_is_asked_for_or_saved() {
+        let saved = Options {
+            voice_id: "saved".into(), backend: Backend::Auto, semitone_shift: 0, retrieval_blend: 0.0,
+        };
+        let (status, Json(error)) = chosen_voice(None, None).unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["code"], "no_voice_selected");
+        assert_eq!(chosen_voice(None, Some(&saved)).unwrap(), "saved");
+        assert_eq!(chosen_voice(Some("asked"), Some(&saved)).unwrap(), "asked");
+        assert_eq!(chosen_voice(Some("asked"), None).unwrap(), "asked");
+    }
+
+    #[test]
+    fn a_stem_track_is_not_a_song_with_stems_of_its_own() {
+        let scratch = tempfile::tempdir().unwrap();
+        let library = library(scratch.path());
+        let wav = crate::audio_pcm::wav_f32_bytes(&audio_post::Stereo::new(
+            vec![0.25; 100], vec![0.5; 100], 44_100,
+        )).unwrap();
+        let import = |metadata| library.import_audio_song(AudioImportInput {
+            title: "Fixture".into(), caption: String::new(), lyrics: String::new(), metadata,
+            generation_settings: Value::Null, engine_id: "stems".into(), profile_id: None,
+            source: "stems".into(), audio_extension: "wav".into(), audio: wav.clone(),
+        }).unwrap().song;
+        assert!(!is_stem_track(&import(Value::Null)));
+        assert!(is_stem_track(&import(json!({"derived": {"from": "song", "tool": "stems"}}))));
+    }
+
+    fn stem_files(folder: &FsPath, names: &[(&str, &str)]) -> Vec<(PathBuf, PathBuf)> {
+        std::fs::create_dir_all(folder.join("staged")).unwrap();
+        names.iter().map(|(name, content)| {
+            let staged = folder.join("staged").join(name);
+            std::fs::write(&staged, content).unwrap();
+            (staged, folder.join(name))
+        }).collect()
+    }
+
+    #[test]
+    fn new_stems_replace_the_old_ones_together_and_the_stale_mix_goes() {
+        let scratch = tempfile::tempdir().unwrap();
+        let stems = stem_files(scratch.path(), &[("song-vocals.wav", "new vocals"), ("song-drums.wav", "new drums")]);
+        std::fs::write(&stems[0].1, "old vocals").unwrap();
+        let stale = scratch.path().join("song-instrumental.wav");
+        std::fs::write(&stale, "old mix").unwrap();
+        publish_stems(&stems, Some(&stale)).unwrap();
+        assert_eq!(std::fs::read_to_string(&stems[0].1).unwrap(), "new vocals");
+        assert_eq!(std::fs::read_to_string(&stems[1].1).unwrap(), "new drums");
+        assert!(!stale.exists());
+        assert!(!set_aside_path(&stems[0].1).exists());
+    }
+
+    #[test]
+    fn a_failed_move_puts_every_earlier_stem_back() {
+        let scratch = tempfile::tempdir().unwrap();
+        let stems = stem_files(scratch.path(), &[("song-vocals.wav", "new vocals"), ("song-drums.wav", "new drums")]);
+        std::fs::write(&stems[0].1, "old vocals").unwrap();
+        std::fs::write(&stems[1].1, "old drums").unwrap();
+        std::fs::remove_file(&stems[1].0).unwrap();
+        let stale = scratch.path().join("song-instrumental.wav");
+        std::fs::write(&stale, "old mix").unwrap();
+        let error = publish_stems(&stems, Some(&stale)).unwrap_err();
+        assert!(format!("{error:#}").contains("song-drums.wav"), "{error:#}");
+        assert_eq!(std::fs::read_to_string(scratch.path().join("song-vocals.wav")).unwrap(), "old vocals");
+        assert_eq!(std::fs::read_to_string(scratch.path().join("song-drums.wav")).unwrap(), "old drums");
+        assert_eq!(std::fs::read_to_string(&stale).unwrap(), "old mix");
+        assert!(!set_aside_path(&scratch.path().join("song-vocals.wav")).exists());
+        assert!(!set_aside_path(&scratch.path().join("song-drums.wav")).exists());
     }
 
     #[test]
