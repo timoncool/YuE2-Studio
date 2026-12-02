@@ -137,4 +137,31 @@ const ko: Strings = {
   shellSongsReadyMany: '{count}곡이 완성되었습니다(“{title}” 포함).',
 };
 
-export const shellStrings = { en, ru, zh, ja, ko };
+const hu: typeof en = {
+  shellRestartStudio: 'YuE2 Studio újraindítása',
+  shellQuitTitle: 'Kilépsz a stúdióból?',
+  shellQuitMessage: 'Épp készül egy dal. Kilépéskor leáll.',
+  shellQuitConfirm: 'Kilépés',
+  shellUpdateTitle: 'Frissítés érhető el',
+  shellUpdateMessage: 'Elkészült a(z) {version} verzió. Telepíted most? A stúdió az új verzióval indul újra.',
+  shellUpdatePortable: 'Elkészült a(z) {version} verzió. A hordozható változat kézzel frissíthető. Megnyitod a letöltési oldalt?',
+  shellUpdateInstall: 'Telepítés',
+  shellUpdateOpen: 'Oldal megnyitása',
+  shellUpdateLater: 'Később',
+  shellUpdateInstalling: 'Letöltés és telepítés…',
+  shellCloseToTray: 'Futás a tálcán az ablak bezárása után',
+  shellCloseToTrayHint: 'Az ablak bezárásakor elrejtőzik, de a dalok tovább készülnek. Visszanyitáshoz kattints a tálcaikonra; kilépéshez használd az ikon menüjét.',
+  shellNotificationsSection: 'Értesítések',
+  shellNotificationsSectionHint: 'Értesítés, ha elkészült egy dal',
+  shellNotificationsEnabled: 'Windows-értesítés a dal elkészültekor',
+  shellNotificationsWhy: 'A Windows asztali értesítést küld, ha egy dal vagy az újraelőállítás elkészül. A stúdiónak futnia kell, akár a tálcán elrejtve. A Windows beállításai és a Ne zavarjanak mód elnyomhatják az értesítést. Az alkalmazáson belüli üzenetek nem változnak.',
+  shellNotificationsTest: 'Próbaértesítés küldése',
+  shellNotificationsTestBody: 'A YuE2 Studio értesítései működnek.',
+  shellNotificationsTestRequested: 'Az értesítést megkapta a Windows. A megjelenéséről az értesítési beállítások döntenek.',
+  shellNotificationsUnavailable: 'A Windows asztali értesítése nem érhető el. Ehhez a YuE2 Studio Windows-alkalmazása szükséges.',
+  shellNotificationsPreferenceError: 'Nem sikerült beolvasni vagy menteni az értesítési beállítást.',
+  shellSongReadyOne: '„{title}” elkészült és meghallgatható.',
+  shellSongsReadyMany: '{count} sáv elkészült, köztük: „{title}”.',
+};
+
+export const shellStrings = { en, ru, zh, ja, ko, hu };

@@ -134,4 +134,26 @@ const pt: RuFixVideoStrings = {
     `Ouve esta música feita com IA: «${title}» — Criada com o YuE2 Studio. #AIMusic #MusicTech #OpenSource`,
 };
 
-export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt };
+const hu: RuFixVideoStrings = {
+  shareEmail: 'E-mail',
+  shareEmailTooltip: 'Megosztás e-mailben',
+  shareEmailSubject: 'Hallgasd meg ezt a mesterséges intelligenciával készült dalt',
+  shareEmailBody: (title, creator, genreLine, url) =>
+    `Szia!\n\nEzt a dalt mesterséges intelligenciával készítettem. Szerintem tetszene neked:\n\n„${title}” — ${creator}${genreLine}\n\nMeghallgatás: ${url}\n\nA YuE2 Studióban készült.`,
+  shareOriginal: 'Eredeti',
+  shareUnknownArtist: 'Ismeretlen előadó',
+  shareText_default: (title, style) =>
+    `„${title}”${style ? ` (${style})` : ''} — A YuE2 Studióban készült`,
+  shareText_x: (title, styleTag) =>
+    `Most készítettem a YuE2 Studióban: „${title}”! ${styleTag}#AIMusic #YuE2`,
+  shareText_reddit: (title, style) =>
+    `[MI-zene] ${title} — ${style} | A YuE2 Studióban készült`,
+  shareText_whatsapp: (title, creator, genreLine) =>
+    `Hallgasd meg ezt a mesterséges intelligenciával készült dalt!\n\n„${title}” — ${creator}${genreLine}\n\nA YuE2 Studióban készült.`,
+  shareText_telegram: (title, creator, genreLine) =>
+    `„${title}” — ${creator}${genreLine}\n\nA YuE2 Studióban készült`,
+  shareText_linkedin: title =>
+    `Hallgasd meg ezt a mesterséges intelligenciával készült dalt: „${title}” — A YuE2 Studióban készült. #AIMusic #MusicTech #OpenSource`,
+};
+
+export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt, hu };

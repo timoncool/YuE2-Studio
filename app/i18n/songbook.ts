@@ -45,4 +45,11 @@ export const songbookStrings: Record<Language, typeof en> = {
     lyricLanguage: 'Idioma da letra', approximate: 'Alinhamento estimado entre letra e notas',
     unaligned: 'Letra sem alinhamento com as notas', noShape: 'Sem posição compatível para',
   },
+  hu: {
+    title: 'Daloskönyv', transpose: 'Transzponálás (félhang)', capo: 'Capo bundja', instrument: 'Akkordfogások',
+    guitar: 'Gitár', ukulele: 'Ukulele', numbered: 'Számkotta (jianpu)', print: 'Nyomtatás A4-ben',
+    close: 'Daloskönyv bezárása', key: 'Hangnem', unavailable: 'Nem sikerült megnyitni a kottát.',
+    lyricLanguage: 'Dalszöveg nyelve', approximate: 'Dalszöveg közelítő illesztése',
+    unaligned: 'Kottához nem illesztett dalszöveg', noShape: 'Nincs megfelelő fogás ehhez:',
+  },
 };

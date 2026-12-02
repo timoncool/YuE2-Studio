@@ -1163,7 +1163,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
           <p className={LABEL}>{t('trainingCheckpoints')}</p>
           {run.engine === 'yue2-cpp' && <button className={OUTLINE} type="button" disabled={preparingTakes} onClick={() => void compareCheckpoints()}>
             {preparingTakes ? <Loader2 size={14} className="animate-spin" /> : <Headphones size={14} />}
-            {{ en: 'Compare all checkpoints · 35 s per take', ru: 'Сравнить все чекпойнты · 35 с на дубль', pt: 'Comparar checkpoints · 35 s por tomada', ja: '全チェックポイントを比較 · 各35秒', ko: '전체 체크포인트 비교 · 테이크당 35초', zh: '比较所有检查点 · 每个版本 35 秒' }[language]}
+            {{ en: 'Compare all checkpoints · 35 s per take', ru: 'Сравнить все чекпойнты · 35 с на дубль', pt: 'Comparar checkpoints · 35 s por tomada', ja: '全チェックポイントを比較 · 各35秒', ko: '전체 체크포인트 비교 · 테이크당 35초', zh: '比较所有检查点 · 每个版本 35 秒', hu: 'Mentett modellállapotok összehasonlítása · 35 mp felvételenként' }[language]}
           </button>}
           <div className="mt-1.5 flex flex-wrap gap-2">
             {[...run.checkpoints].sort((a, b) => a - b).map(step => {

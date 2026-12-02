@@ -37,4 +37,9 @@ export const ruFixEditorStrings: Record<Language, EditorStrings> = {
     midiEdSaveFailed: 'Não foi possível salvar o projeto a partir do editor MIDI.',
     midiEdCoverTrackOpenFailed: 'O MIDI foi salvo, mas não foi possível carregar a faixa para criar um cover.',
   },
+  hu: {
+    midiEdOpenFailed: 'Nem sikerült megnyitni a projektet a MIDI-szerkesztőben.',
+    midiEdSaveFailed: 'Nem sikerült menteni a projektet a MIDI-szerkesztőből.',
+    midiEdCoverTrackOpenFailed: 'A MIDI mentve, de nem sikerült betölteni a sávot a feldolgozáshoz.',
+  },
 };

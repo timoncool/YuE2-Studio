@@ -9,6 +9,7 @@ export const showUnsupportedEngines: Record<Language, string> = {
   ja: '非対応のエンジンを表示',
   ko: '지원되지 않는 엔진 표시',
   pt: 'Mostrar motores incompatíveis',
+  hu: 'Nem támogatott motorok megjelenítése',
 };
 
 
@@ -55,6 +56,12 @@ export const componentCatalogueStrings: Record<Language, {
     checked: when => `verificada ${when}`,
     failed: reason => `Não foi possível verificar se há uma lista mais recente: ${reason}. A lista guardada está em uso.`,
   },
+  hu: {
+    list: (sequence, date) => `${sequence}. letöltési lista, ${date}`,
+    builtIn: 'a verzióba beépített lista',
+    checked: when => `ellenőrizve: ${when}`,
+    failed: reason => `Nem sikerült frissebb listát keresni: ${reason}. A mentett lista van használatban.`,
+  },
 };
 
 /** The engine cards: their details, the models line, and a catalogue check that could not reach the site. */
@@ -65,6 +72,7 @@ export const engineCardStrings: Record<Language, { retry: string; offline: strin
   ja: { retry: '再試行', offline: '新しいダウンロード一覧を確認できませんでした：サイトが応答しませんでした。保存済みの一覧を使用しています。', unsupported: '利用不可' },
   ko: { retry: '다시 시도', offline: '더 새로운 다운로드 목록을 확인하지 못했습니다: 사이트가 응답하지 않았습니다. 저장된 목록을 사용합니다.', unsupported: '사용 불가' },
   pt: { retry: 'Tentar de novo', offline: 'Não foi possível verificar se há uma lista de downloads mais recente: o site não respondeu. A lista guardada está em uso.', unsupported: 'Indisponível' },
+  hu: { retry: 'Újra', offline: 'Nem sikerült frissebb letöltési listát keresni: a webhely nem válaszolt. A mentett lista van használatban.', unsupported: 'Nem érhető el' },
 };
 
 export const enginePageStrings: Record<Language, readonly [string, string, string]> = {
@@ -74,4 +82,5 @@ export const enginePageStrings: Record<Language, readonly [string, string, strin
   ja: ['モデルとエンジン', '確認中…', '状態を確認できません'],
   ko: ['모델과 엔진', '확인 중…', '상태를 확인할 수 없음'],
   pt: ['Modelos e motores', 'A verificar…', 'Estado indisponível'],
+  hu: ['Modellek és motorok', 'Ellenőrzés…', 'Az állapot nem érhető el'],
 };

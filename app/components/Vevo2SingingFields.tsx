@@ -17,6 +17,7 @@ export const vevo2SingingStrings = {
   ja: { voice: '声の参照音源', melody: 'メロディーの参照音源（任意）', choose: 'ライブラリから選択', none: 'メロディーの参照なし', empty: '声の録音をライブラリにインポートしてください。', required: '歌うテキストを入力して声の参照音源を選択してください。' },
   ko: { voice: '음성 참조', melody: '멜로디 참조(선택)', choose: '라이브러리에서 선택', none: '멜로디 참조 없음', empty: '음성 녹음을 라이브러리로 가져오세요.', required: '노래할 텍스트를 입력하고 음성 참조를 선택하세요.' },
   pt: { voice: 'Referência de voz', melody: 'Referência de melodia (opcional)', choose: 'Escolha na biblioteca', none: 'Sem referência de melodia', empty: 'Importe uma gravação de voz para a biblioteca.', required: 'Digite o texto para cantar e selecione uma referência de voz.' },
+  hu: { voice: 'Hangreferencia', melody: 'Dallamreferencia (választható)', choose: 'Válassz a könyvtárból', none: 'Nincs dallamreferencia', empty: 'Importálj egy hangfelvételt a könyvtárba.', required: 'Írd be az eléneklendő szöveget, és válassz hangreferenciát.' },
 };
 
 const modelStrings = {
@@ -26,6 +27,7 @@ const modelStrings = {
   ja: { folder: '重みのフォルダー', set: 'フォルダーを選ぶ', reset: 'Studio のフォルダーを使う', terms: '元のモデルの利用条件', have: '重みをお持ちですか？', failure: 'Vevo2 フォルダーを保存できませんでした。' },
   ko: { folder: '가중치 폴더', set: '폴더 선택', reset: 'Studio 폴더 사용', terms: '원본 모델 이용 조건', have: '가중치가 이미 있나요?', failure: 'Vevo2 폴더를 저장하지 못했습니다.' },
   pt: { folder: 'Pasta dos pesos', set: 'Escolher pasta', reset: 'Usar a pasta do Studio', terms: 'Termos do modelo original', have: 'Já tem os pesos?', failure: 'Não foi possível salvar a pasta do Vevo2.' },
+  hu: { folder: 'Súlyok mappája', set: 'Mappa kiválasztása', reset: 'A stúdió mappájának használata', terms: 'Az eredeti modell feltételei', have: 'Már megvannak a súlyok?', failure: 'Nem sikerült menteni a Vevo2 mappáját.' },
 };
 
 export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {

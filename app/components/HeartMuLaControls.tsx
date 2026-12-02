@@ -41,6 +41,7 @@ const labels: Record<string, readonly string[]> = {
   ja: ['温度', createTextStrings.ja.createTopK, 'コーデックの区間長（秒）', 'コーデックのガイダンス'],
   ko: ['온도', createTextStrings.ko.createTopK, '코덱 구간 길이(초)', '코덱 가이던스'],
   pt: ['Temperatura', createTextStrings.pt.createTopK, 'Duração do trecho do codec (s)', 'Orientação do codec'],
+  hu: ['Hőmérséklet', createTextStrings.hu.createTopK, 'Kodekrész hossza (mp)', 'Kodekirányítás'],
 };
 
 export function heartMuLaOptions(draft: HeartMuLaDraft): HeartMuLaOptions | undefined {
@@ -92,6 +93,7 @@ const installLabels: Record<string, readonly [string, string]> = {
   ja: ['HeartMuLa をインストール', 'HeartMuLa をインストール中…'],
   ko: ['HeartMuLa 설치', 'HeartMuLa 설치 중…'],
   pt: ['Instalar HeartMuLa', 'Instalando HeartMuLa…'],
+  hu: ['HeartMuLa telepítése', 'HeartMuLa telepítése…'],
 };
 
 type LegacyManagedModel = 'heartmula' | 'stable_audio' | 'stable-audio-3-medium' | 'heartmula-3b-q8_0'

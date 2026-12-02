@@ -29,6 +29,15 @@ export const styleAdvice: Record<Language, Record<StyleRule | 'title', string>> 
     instruments: 'Destaque de quatro a seis instrumentos.', voice: 'Descreva o registro, o timbre ou a interpretação vocal.',
     lyrics: 'Mova os versos e as marcações de seção para a letra.',
   },
+  hu: {
+    title: 'Stílusjavaslatok', language: 'Kezdd az ének nyelvével, vagy jelezd, hogy hangszeres zenét szeretnél.',
+    tempo: 'A kívánt tempót a végén add meg, például „120 BPM”.', length: 'A teljes stílusleíráshoz próbálkozz 12–50 szóval.',
+    numbers: 'A mértékek és számok helyett zenei kifejezésekkel írd le a hangzást.', negative: 'A kívánt hangzást nevezd meg, például „szólózongora”.',
+    instruction: 'Az utasításokból alkoss rövid zenei jelzőket.', artist: 'Jellemezd az előadó hangzását vagy előadásmódját.',
+    genres: 'Válassz fő műfajt, hogy a hangszerelésnek világos iránya legyen.', quality: 'Nevezd meg, melyik hangszer vagy textúra adja ezt a hangzást.',
+    instruments: 'Válassz négy-hat kiemelendő hangszert.', voice: 'Írd le az ének hangfekvését, hangszínét vagy előadásmódját.',
+    lyrics: 'Helyezd a dalszöveg sorait és a szakaszjelöléseket a Dalszöveg mezőbe.',
+  },
   ja: {
     title: 'スタイルのヒント', language: '冒頭に歌唱言語、または「instrumental」を指定します。',
     tempo: 'テンポを指定するには末尾に「120 BPM」などと入力します。', length: 'スタイルは 12～50 語を目安に記述します。',

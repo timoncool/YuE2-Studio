@@ -56,4 +56,12 @@ export const settingsTails: Record<Language, {
     storage: 'Armazenamento',
     needsCuda13: 'Requer um driver NVIDIA com CUDA 13.',
   },
+  hu: {
+    coverModel: 'Borítóképmodell',
+    coverNeedsKey: 'OpenRouteren keresztüli borítókészítéshez adj meg kulcsot a Felhő és hálózat részen.',
+    coverLoading: 'Modelllista betöltése…',
+    ownSet: 'Saját csomag szerepkörök szerint: kvantált változatok, Ruach, saját modell',
+    storage: 'Tárhely',
+    needsCuda13: 'CUDA 13-at támogató NVIDIA illesztőprogram szükséges.',
+  },
 };

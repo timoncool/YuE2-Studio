@@ -8,4 +8,5 @@ export const songMenuStrings: Record<Language, { sound: string; notes: string; a
   ja: { sound: '音を変える', notes: '楽譜', again: 'もう一度', score: '楽譜' },
   ko: { sound: '소리 바꾸기', notes: '악보', again: '다시 만들기', score: '악보' },
   pt: { sound: 'Mudar o som', notes: 'Partitura', again: 'Fazer de novo', score: 'Partitura' },
+  hu: { sound: 'Hangzás módosítása', notes: 'Hangjegyek', again: 'Újra elkészítés', score: 'Kotta' },
 };

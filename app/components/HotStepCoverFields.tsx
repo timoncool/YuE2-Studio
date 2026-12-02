@@ -16,6 +16,7 @@ const labels = {
   ja: { original: '原曲', choose: 'ライブラリから選択', transcribe: 'メロディーとコードを採譜', listening: '採譜中…', score: 'カバー譜 (ABC)', install: 'HOT-Step とカバー用重みをインストール', installing: 'HOT-Step をインストール中…', error: 'HOT-Step のインストールが完了していません。', license: 'モデルと出力の非商用利用条件' },
   ko: { original: '원곡', choose: '라이브러리에서 선택', transcribe: '멜로디와 코드 채보', listening: '채보 중…', score: '커버 악보 (ABC)', install: 'HOT-Step과 커버 가중치 설치', installing: 'HOT-Step 설치 중…', error: 'HOT-Step 설치가 완료되지 않았습니다.', license: '모델과 출력의 비상업적 사용 조건' },
   pt: { original: 'Canção original', choose: 'Escolha na biblioteca', transcribe: 'Transcrever melodia e acordes', listening: 'Transcrevendo…', score: 'Partitura do cover (ABC)', install: 'Instalar HOT-Step e os pesos de cover', installing: 'Instalando o HOT-Step…', error: 'A instalação do HOT-Step está incompleta.', license: 'Termos de uso não comercial do modelo e das saídas' },
+  hu: { original: 'Eredeti dal', choose: 'Válassz a könyvtárból', transcribe: 'Dallam és akkordok lejegyzése', listening: 'Lejegyzés…', score: 'Feldolgozás kottája (ABC)', install: 'HOT-Step és a feldolgozási súlyok telepítése', installing: 'HOT-Step telepítése…', error: 'A HOT-Step telepítése hiányos.', license: 'A modell és a kimenetek nem kereskedelmi felhasználási feltételei' },
 };
 
 export function HotStepCoverFields({ draft, onChange, ready, refresh, controlClassName }: {

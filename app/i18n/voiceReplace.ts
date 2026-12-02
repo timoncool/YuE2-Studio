@@ -170,4 +170,32 @@ const pt: Words = {
   trainSet: 'Conjunto de gravações', trainNewSet: 'Novo conjunto', trainRemove: 'Remover a gravação', trainRecordings: 'Gravações', trainPastNone: 'Não há treinos anteriores.',
 };
 
-export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt };
+const hu: Words = {
+  tabReplace: 'Énekhang cseréje', tabPick: 'Hang kiválasztása', tabTrain: 'Saját hang tanítása',
+  song: 'Dal', songHint: 'Bármelyik énekes dal.',
+  voiceKind: 'Hang', kindReady: 'Kész hang', kindSample: 'Mintából',
+  voice: 'Hang', chooseVoice: 'Válassz hangot', pickMore: 'További hangok', noVoices: 'Még nincs hang.', pickVoice: 'Hang választása',
+  sample: 'Minta', sampleHint: '10–25 másodperc egyetlen hangból, zene nélkül: beszéd vagy ének.', samplePiece: 'Ennyit használunk: {from}–{to}', samplePieceChange: 'Részlet módosítása',
+  settings: 'Beállítások', pitch: 'Hangmagasság (félhang)', closeness: 'Hasonlóság a hanghoz', closenessNone: 'Ennél a hangnál a hasonlóság nem állítható.',
+  engine: 'Motor', engineAuto: 'Automatikus', engineFast: 'Gyors', engineFastMetal: 'Gyors (Metal)', engineSpare: 'Tartalék', engineNvidiaOnly: 'Csak NVIDIA videokártyán',
+  model: 'Modell', modelSeed: 'Bármely nyelv (Seed-VC)', modelSoulx: 'Énekhez – angol, kínai, kantoni (SoulX-Singer)',
+  replace: 'Énekhang cseréje', preview: 'Részlet meghallgatása', previewRun: 'Meghallgatás', previewNote: 'Csak a hang, zene nélkül',
+  previewFragment: 'A dal részlete', download: 'Letöltés', downloadSize: 'Letöltés · {size}', downloading: 'Letöltés…', retry: 'Újra', restart: 'Újbóli futtatás',
+  stageQueued: 'Sorban áll', stageSeparating: 'Ének leválasztása', stageConverting: 'Énekhang cseréje', cancelling: 'Megszakítás…',
+  waitSong: 'Sorban áll: a dalra vár', waitScore: 'Sorban áll: a kottára vár', waitTraining: 'Sorban áll: a tanításra vár',
+  waitEngine: 'Sorban áll: a motorra vár', waitReplace: 'Sorban áll: másik hangcserére vár', waitSeparation: 'Sorban áll: az ének leválasztására vár',
+  trainingNow: 'Éppen hang tanítása folyik. A hangcsere utána indul.',
+  resultSaved: 'Új változat mentve', play: 'Lejátszás', compare: 'Összehasonlítás az eredetivel', compareNote: 'A hangerő eltérhet',
+  openLibrary: 'Megnyitás a könyvtárban', anotherVoice: 'Másik hang', existing: 'Ez a változat már létezik', open: 'Megnyitás',
+  details: 'Részletek', savedVia: 'Mentve ezzel: {engine}', failedGeneric: 'Nem sikerült lecserélni az énekhangot.', pickSample: 'Minta választása',
+  jobs: 'Énekhangcserék', jobInSong: '{song} · {label}',
+  trainName: 'Hang neve', trainEpochs: 'Tanítási ciklusok', trainEpochsHint: 'A többi értéket a motor állítja be.', trainSettings: 'Beállítások',
+  trainStart: 'Hang tanítása', trainCloseNote: 'Bezárhatod ezt a részt; a tanítás folytatódik.',
+  trainReady: 'A(z) „{name}” hang elkészült', singWith: 'Éneklés ezzel a hanggal', retryInstall: 'Telepítés újra',
+  trainPast: 'Korábbi tanítások', trainNoNvidia: 'Saját hang csak NVIDIA videokártyán tanítható.', trainSingBySample: 'Éneklés minta alapján',
+  trainDownload: 'A tanítási összetevők letöltése', trainGathered: 'Összegyűjtve: {time}', trainGatheredGood: 'Összegyűjtve: {time} · 15–40 perc ajánlott',
+  trainClean: 'Egy ember énekel zene, visszhang és háttérének nélkül.', trainReadyShort: 'Hang kész', trainFailedShort: 'A tanítás leállt',
+  trainSet: 'Felvételkészlet', trainNewSet: 'Új készlet', trainRemove: 'Felvétel eltávolítása', trainRecordings: 'Felvételek', trainPastNone: 'Nincs korábbi tanítás.',
+};
+
+export const voiceReplaceStrings: Record<Language, Words> = { ru, en, ja, ko, zh, pt, hu };

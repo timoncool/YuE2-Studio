@@ -208,7 +208,40 @@ const PT: ErrorTexts = {
   not_audio: 'A placa gráfica calculou nesta música algo que não é som ({line}), por isso o motor parou-a em vez de gravar silêncio. Fazer a música de novo: uma nova tentativa costuma sair bem.',
 };
 
-const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT };
+const HU: ErrorTexts = {
+  prompt_too_long: 'A leírás és a dalszöveg {tokens} token, a modell korlátja pedig {limit}. Rövidítsd a leírást vagy a dalszöveget {over} token értékben.',
+  training_on_card: 'LoRA tanítása fut a videokártyán. Dalt akkor készíthetsz, ha befejeződik vagy leállítod.',
+  lost_vram: 'Elfogyott a videomemória a dal alatt, és a motor újraindult. A dal elveszett. Válassz kisebb modellcsomagot a Beállítások → Modellek alatt vagy rövidebb dalt, és zárd be a videokártyát használó többi programot. A legkisebb csomaghoz sem elegendő kártya nem tud dalt készíteni.',
+  lost_vram_retried: 'Elfogyott a videomemória a dal alatt, majd a(z) {n} méretű KV-gyorsítótárral végzett újrapróbáláskor is. Válassz kisebb modellcsomagot vagy rövidebb dalt, és zárd be a videokártyát használó többi programot.',
+  lost_ram: 'Elfogyott a gép memóriája (RAM) a dal alatt. A motor újraindult, így a dal elveszett. Zárd be a többi memóriaigényes programot, vagy válassz kisebb csomagot a Beállítások → Modellek alatt vagy rövidebb dalt.',
+  lost_device: 'A videokártya hibázott a dal készítése közben ({detail}), és a motor újraindult, ezért a dal elveszett. A napló a Beállítások → Helyi motor alatt található.',
+  lost_device_silent: 'A videokártya hibázott (CUDA- vagy illesztőprogram-hiba), és a motor újraindult, ezért a dal elveszett. A napló a Beállítások → Helyi motor alatt található.',
+  lost_at_line: 'A motor leállt és újraindult, a dal elveszett. Az utolsó naplósor: {line}. A teljes napló a Beállítások → Helyi motor alatt található.',
+  lost: 'A motor a dal készítése közben leállt és újraindult, így a dal elveszett. A napló a Beállítások → Helyi motor alatt található.',
+  lost_restarted: 'A motort a stúdióból újraindították a dal készítése közben, így a dal megszakadt. Készítsd el újra.',
+  lost_exited: 'A motor összeomlott ({meaning}kilépési kód: {exit}) és újraindult, ezért a dal elveszett. A napló a Beállítások → Helyi motor alatt található.',
+  lost_exited_at_line: 'A motor összeomlott ({meaning}kilépési kód: {exit}) és újraindult, ezért a dal elveszett. Utolsó naplósor: {line}. A teljes napló a Beállítások → Helyi motor alatt található.',
+  lost_port_set: 'A motor nem tudta használni a YUE_ENGINE_PORT által megadott {port} portot: egy másik program foglalja, így a dal elveszett. Zárd be a programot, vagy adj meg másik portot.',
+  lost_port_taken: 'A motor nem tudta használni a(z) {port} portot: a kiválasztása után egy másik program lefoglalta, így a dal elveszett. Indítsd újra a stúdiót. Az indításkor szabad portot választ.',
+  lost_illegal_instruction: 'A motor a processzor által nem támogatott utasításnál leállt (kilépési kód: {exit}) és újraindult, így a dal elveszett. Jelentsd a hibát a Beállítások → Helyi motor naplójával együtt.',
+  load_vram: 'A modellek betöltésekor elfogyott a videomemória. Válassz kisebb kvantálást a Beállítások → Modellek alatt, vagy zárd be a kártyát használó többi programot. Az írósegéd maga is több gigabájtot foglal.',
+  load_ram: 'A modellek betöltésekor elfogyott a gép memóriája (RAM). Zárd be a memóriaigényes programokat, vagy válassz kisebb kvantálást a Beállítások → Modellek alatt.',
+  engine_fatal: 'A motor leállította ezt a dalt: {line}',
+  engine_failed: 'A motor leállította ezt a dalt. Az ok a Beállítások → Helyi motor naplójában látható.',
+  engine_unreachable: 'A motor nem válaszol többet erről a dalról: {detail}',
+  import_failed: 'A dal elkészült, de a stúdió nem tudta hozzáadni a könyvtárhoz: {detail}',
+  adapter_missing: 'A(z) {name} LoRA nincs telepítve. Add hozzá újra a LoRA oldalon.',
+  vocals_only_no_separator: 'A csak ének módhoz sávszétválasztó kell. Telepítsd az Eszközök alatt.',
+  separator_unavailable: 'A sávszétválasztó nem fut ezen a gépen: {detail}',
+  engine_refused: 'A motor nem fogadta el ezt a dalt: {detail}',
+  context_short: 'A stílus, a dalszöveg és a kotta {tokens} tokent használ a modell {context} tokenjéből. A dal legfeljebb {can_last} mp lehet, de {asked} mp-et kértél. Rövidítsd a dalt vagy a dalszöveget.',
+  score_unsingable: 'A(z) {song}. dal kottája nem énekelhető ({problem}). Válassz másik magértéket.',
+  score_unsingable_adapters: 'A(z) {song}. dal kottája nem énekelhető ({problem}). Ezt a túl erős kompozíciós LoRA-k okozhatják. Csökkentsd az erősségüket, vagy válassz másik magértéket.',
+  score_unsingable_strength: 'Nem sikerült kottát írni: a kompozíciós LoRA erőssége {strength}. Próbáld 1,0-val.',
+  not_audio: 'A videokártya nem érvényes hangot számolt ({line}), ezért a motor leállt ahelyett, hogy csendet mentett volna. Készítsd el újra a dalt; egy új futás rendszerint sikerül.',
+};
+
+const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU };
 
 const SUMMARY_KEYS = {
   lost_device: 'generationLostDevice',
@@ -272,6 +305,16 @@ const EXIT_MEANINGS: Record<Language, Record<string, string>> = {
     none: '',
   },
   pt: ptExitMeanings,
+  hu: {
+    access_violation: 'memória-hozzáférési hiba, ',
+    illegal_instruction: 'a processzor által nem támogatott utasítás, ',
+    aborted: 'a motor rendellenesen leállt, ',
+    stack_overflow: 'veremtúlcsordulás, ',
+    corrupted_memory: 'sérült memória, ',
+    library: 'a motor egyik könyvtára nem töltődött be, ',
+    out_of_memory: 'a gép memóriája elfogyott, ',
+    none: '',
+  },
 };
 
 /** A failed song as the service sent it: its English text and, when the reason has a kind, a code with fields. */

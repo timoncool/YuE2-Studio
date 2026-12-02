@@ -7,5 +7,16 @@ export const engineParityLabels = {
   ja: { realaudio: 'realaudio デコーダー', realaudioHint: 'Mothersuperior の realaudio アダプター。音声段階に作用し、同じ作者のトークナイザーと共に実録音で学習。「自動」では通常オフ（モデル作者、audio.cpp、ComfyUI と同じ YuE2 チェックポイントの音）で、スタジオで学習した LoRA を使うときはオンになります（その LoRA はこれを前提に学習されています）。', realaudioAuto: '自動', realaudioOn: 'オン', realaudioOff: 'オフ', lyricTiming: '歌詞を楽譜に合わせる', lyricTimingHint: '各セクションの歌詞は楽譜がそこに達するまで待つので、長い曲やカバーでも声が伴奏からずれません。', transpose: '楽譜の移調', transposeHint: '歌唱前に移動する半音数。先に楽譜を作成または読み込んでください。既存の演奏は移調できません。', vocals: 'ボーカルのみ', vocalsHint: '生成後、インストール済みの分離モデルで声を抽出します。声は下の形式（ロスレス FLAC または MP3）で保存されます。' },
   ko: { realaudio: 'realaudio 디코더', realaudioHint: 'Mothersuperior의 realaudio 어댑터로 사운드 단계에 작용하며, 같은 제작자의 토크나이저와 함께 실제 녹음으로 학습되었습니다. \'자동\'은 기본적으로 꺼 두어 모델 제작자, audio.cpp, ComfyUI와 같은 YuE2 체크포인트 소리를 내고, 스튜디오에서 학습한 LoRA를 쓸 때는 켭니다(그 LoRA는 이 어댑터 위에서 학습되었습니다).', realaudioAuto: '자동', realaudioOn: '켜기', realaudioOff: '끄기', lyricTiming: '가사를 악보에 맞추기', lyricTimingHint: '각 섹션의 가사는 악보가 그 섹션에 이를 때까지 기다리므로, 긴 곡이나 커버에서도 목소리가 반주에서 벗어나지 않습니다.', transpose: '악보 조옮김', transposeHint: '노래하기 전에 이동할 반음 수. 먼저 악보를 만들거나 불러오세요. 기존 연주는 조옮김할 수 없습니다.', vocals: '보컬만', vocalsHint: '생성 후 설치된 분리 모델로 목소리를 추출합니다. 목소리는 아래 형식(무손실 FLAC 또는 MP3)으로 저장됩니다.' },
   pt: ptEngineParityLabels,
+  hu: {
+    realaudio: 'Realaudio-dekóder',
+    realaudioHint: 'A hangszakasz Mothersuperior realaudio adaptálóját használja, amelyet ugyanő valódi felvételeken tanított be saját tokenizálójával. Automatikus módban kikapcsolva marad a YuE2 eredeti hangzásához, ahogy a szerzők, az audio.cpp és a ComfyUI állítja elő. A stúdióban erre tanított LoRA mellett automatikusan bekapcsol.',
+    realaudioAuto: 'Automatikus', realaudioOn: 'Be', realaudioOff: 'Ki',
+    lyricTiming: 'A szöveg követi a kottát',
+    lyricTimingHint: 'A szakasz szavai akkor kezdődnek, amikor a kotta odaér, így az ének hosszú dalban és feldolgozásban is együtt halad a kísérettel.',
+    transpose: 'Kotta transzponálása',
+    transposeHint: 'Félhangok éneklés előtt. Előbb komponálj vagy tölts be kottát; kész előadás nem transzponálható.',
+    vocals: 'Csak ének',
+    vocalsHint: 'Létrehozás után a telepített sávszétválasztó kiemeli az éneket. A hang az alább választott formátumban marad meg: veszteségmentes FLAC vagy MP3.',
+  },
 };
-export const planLabels = { en: 'Score plans', ru: 'Варианты партитуры', zh: '乐谱方案', ja: '楽譜の候補', ko: '악보 후보', pt: ptPlanLabel };
+export const planLabels = { en: 'Score plans', ru: 'Варианты партитуры', zh: '乐谱方案', ja: '楽譜の候補', ko: '악보 후보', pt: ptPlanLabel, hu: 'Kottatervek' };

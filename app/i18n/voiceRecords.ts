@@ -11,6 +11,7 @@ const forms: Record<Language, (count: number) => string> = {
   ru: russian,
   en: count => (count === 1 ? 'recording' : 'recordings'),
   pt: count => (count === 1 ? 'gravação' : 'gravações'),
+  hu: () => 'felvétel',
   ja: () => '録音',
   ko: () => '녹음',
   zh: () => '条录音',

@@ -92,6 +92,7 @@ const local = {
   ja: { invalid: '元の曲と有効なタスク設定を指定してください。', installBase: 'このタスクには base DiT が必要です。上の DiT 一覧でダウンロードし（Base または Base XL）、ここで選んでください。' },
   ko: { invalid: '원본 곡을 선택하고 유효한 작업 값을 입력하세요.', installBase: '이 작업에는 base DiT가 필요합니다. 위 DiT 목록에서 내려받은 뒤(Base 또는 Base XL) 여기서 고르세요.' },
   pt: { invalid: 'Selecione uma origem e use valores válidos para a tarefa.', installBase: 'Esta tarefa precisa de um DiT base. Baixe um na lista de DiT acima (Base ou Base XL) e escolha-o aqui.' },
+  hu: { invalid: 'Válassz forrást, és adj meg érvényes értékeket a feladathoz.', installBase: 'Ehhez a feladathoz Base DiT kell. Tölts le egyet a fenti DiT-listából (Base vagy Base XL), majd válaszd ki itt.' },
 };
 
 const ACTION = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300';

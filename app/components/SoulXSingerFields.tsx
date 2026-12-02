@@ -24,6 +24,7 @@ const strings = {
   ja: ['声の参照音源', '元のボーカル', 'ライブラリから選択', '参照音源のメタデータ JSON', '対象のメタデータ JSON', 'メロディー制御', '音符', 'ピッチ輪郭', '256 KiB 以下の歌唱アラインメント JSON を指定してください。', 'JSON を添付済み', '参照音源を選択し、このモードに必要な入力を指定してください。', '両方の JSON に位置合わせ済みの音素と音符が必要です。ピッチ輪郭モードには 50 Hz の F0 サンプルも必要です。'],
   ko: ['음성 참조', '원본 보컬', '라이브러리에서 선택', '참조 메타데이터 JSON', '대상 메타데이터 JSON', '멜로디 제어', '음표', '음높이 윤곽', '256 KiB 이하의 정렬된 보컬 JSON 파일을 선택하세요.', 'JSON 첨부됨', '음성 참조를 선택하고 이 모드에 필요한 입력을 제공하세요.', '두 JSON 파일 모두 정렬된 음소와 음표가 필요합니다. 음높이 윤곽 모드에는 50Hz F0 샘플도 필요합니다.'],
   pt: ['Referência de voz', 'Voz original', 'Escolha na biblioteca', 'JSON de referência', 'JSON de destino', 'Controle de melodia', 'Notas', 'Contorno de altura', 'Use um JSON de vocais alinhados de até 256 KiB.', 'JSON anexado', 'Escolha a referência e forneça as entradas para este modo.', 'Use fonemas e notas alinhados nos dois arquivos JSON. O modo de contorno também precisa de amostras de F0 a 50 Hz.'],
+  hu: ['Hangreferencia', 'Eredeti hang', 'Válassz a könyvtárból', 'Referencia-JSON', 'Cél-JSON', 'Dallam vezérlése', 'Hangjegyek', 'Hangmagasság-görbe', 'Legfeljebb 256 KiB-os, illesztett éneket tartalmazó JSON-t használj.', 'JSON csatolva', 'Válaszd ki a referenciát, és add meg az ehhez a módhoz szükséges bemenetet.', 'Mindkét JSON-ban használj illesztett fonémákat és hangjegyeket. A hangmagasság-görbéhez 50 Hz-es F0-minták is kellenek.'],
 } as const;
 
 export function soulxRequired(language: keyof typeof strings) {

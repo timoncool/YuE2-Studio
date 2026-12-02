@@ -57,4 +57,13 @@ export const restoreToolStrings: Record<Language, typeof en> = {
     stemAdvice: 'Se a música era um MP3, restaure-a e separe-a de novo.',
     chooseSource: 'Escolher a música original',
   },
+  hu: {
+    description: 'MP3-ból származó sávokhoz: eltávolítja a tömörítési hibákat. A szétválasztás után maradt hiányokat nem pótolja. Az eredmény új sávként kerül az eredeti mellé.',
+    modelHint: 'Tömörített MP3-hoz',
+    stemTitle: name => `Ez külön sáv: ${name}`,
+    stemTitleNoName: 'Ez külön sáv',
+    stemText: 'A helyreállítás nem pótolja a szétválasztás után maradt hiányokat, és ronthat is a hangzáson.',
+    stemAdvice: 'Ha a dal MP3 volt, állítsd helyre, majd válaszd szét újra.',
+    chooseSource: 'Válaszd ki az eredeti dalt',
+  },
 };

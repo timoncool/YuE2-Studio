@@ -8,4 +8,5 @@ export const formCardStrings: Record<Language, { voiceMelody: string; scene: str
   ja: { voiceMelody: '声とメロディー', scene: 'サウンドシーン', chooseJson: 'JSON を選択', missingSong: 'ライブラリにもうありません', noBacking: '伴奏なし' },
   ko: { voiceMelody: '목소리와 멜로디', scene: '사운드 장면', chooseJson: 'JSON 선택', missingSong: '라이브러리에 더 이상 없음', noBacking: '반주 없음' },
   pt: { voiceMelody: 'Voz e melodia', scene: 'Cena sonora', chooseJson: 'Escolher JSON', missingSong: 'Não está mais na biblioteca', noBacking: 'Sem acompanhamento' },
+  hu: { voiceMelody: 'Hang és dallam', scene: 'Hangjelenet', chooseJson: 'JSON kiválasztása', missingSong: 'Már nincs a könyvtárban', noBacking: 'Nincs kísérősáv' },
 };

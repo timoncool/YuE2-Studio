@@ -27,6 +27,7 @@ const strings = {
   ja: { heading: 'RTX 4090 の参考速度 · Windows 11', median: 'ウォーム実行 3 回の中央値', unit: '音声秒/秒' },
   ko: { heading: 'RTX 4090 기준 속도 · Windows 11', median: '웜 실행 3회의 중앙값', unit: '오디오 초/초' },
   pt: { heading: 'Velocidade de referência na RTX 4090 · Windows 11', median: 'Mediana de três execuções aquecidas', unit: 's de áudio/s' },
+  hu: { heading: 'Mért sebesség RTX 4090-en · Windows 11', median: 'Három bemelegített futás mediánja', unit: 'mp hang/mp' },
 };
 
 export type CreateSpeedProfile = keyof typeof referenceIds;

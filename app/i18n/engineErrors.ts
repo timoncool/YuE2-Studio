@@ -162,7 +162,33 @@ const PT: Texts = {
   unknown_model: 'O estúdio já não reconhece este modelo. Escolha outro.',
 };
 
-const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT };
+const HU: Texts = {
+  engine_no_answer: 'A motor elindult, de nem válaszolt időben. Indítsd újra. Ha megismétlődik, a naplót a Beállítások → Helyi motor alatt találod.',
+  engine_start_stalled: 'A motor indításakor két percig nem történt előrelépés. Indítsd újra; az utolsó naplósort a Beállítások → Helyi motor alatt találod.',
+  engine_start_cap: 'A motor 15 perc után is indult. Lassú lemez vagy processzoros futás miatt ez sokáig tarthat. Indítsd újra; a napló a Beállítások → Helyi motor alatt található.',
+  cuda_backend_missing: 'A motor CUDA-kiadásának egyik fájlja hiányzik a stúdió mappájából. Telepítsd újra a stúdiót.',
+  runtime_libraries_failed: 'Nem sikerült letölteni a motor könyvtárait. Ellenőrizd a kapcsolatot, majd indítsd újra a motort.',
+  device_missing: 'A motor nem talált megfelelő videokártyát. Frissítsd az illesztőprogramot, vagy válaszd a processzort a Beállítások → Helyi motor alatt.',
+  cuda_unsupported: 'Ezen a kártyán vagy illesztőprogrammal egyik CUDA-kiadás sem fut. Frissítsd az illesztőprogramot, vagy válaszd a Vulkant a Beállítások → Helyi motor alatt.',
+  engine_port_busy: 'Másik program használja a motor portját. Zárd be, vagy indítsd újra a gépet, aztán próbáld újra.',
+  engine_runtime_missing: 'A motor hiányzik a stúdió mappájából. Telepítsd újra a stúdiót.',
+  model_set_not_selected: 'Nincs kiválasztva modellcsomag. Válassz minőséget fent, és töltsd le.',
+  chosen_card_missing: 'A Beállításokban kiválasztott videokártya nincs ebben a gépben. Válassz másikat a Beállítások → Helyi motor alatt.',
+  engine_exited: 'A motor indítás közben bezárult. Indítsd újra; ha megismétlődik, jelentsd a hibát a Beállítások → Helyi motor naplójával együtt.',
+  engine_failed: 'A motor nem indult el. Indítsd újra; ha megismétlődik, jelentsd a hibát.',
+  yue2_model_set_missing: 'A kiválasztott YuE2-minőség nincs letöltve. Töltsd le fent.',
+  yue2_hip_missing: 'A YuE2 AMD-kártyákhoz készült kiadása nincs telepítve. Telepítsd a Beállítások → Helyi motor alatt.',
+  yue2_runtime_missing: 'A kártyához szükséges futtatókönyvtárak még nincsenek letöltve. Indítsd újra a motort a Beállítások → Helyi motor alatt, és a stúdió letölti őket.',
+  ace_files_missing: 'Az ACE-Step vagy a választott minőség fájljai hiányoznak. Töltsd le őket fent.',
+  minimax_files_missing: 'A MiniMax Music3 vagy a választott minőség fájljai hiányoznak. Töltsd le őket fent.',
+  model_files_missing: 'Ez a modell nincs letöltve. Töltsd le fent.',
+  signed_package_gone: 'Ez a modell olyan régi csomagból jött, amelyet a stúdió már nem használ. Válassz másik modellt.',
+  openrouter_model_missing: 'Nincs kiválasztva OpenRouter zenei modell. Válassz fent egyet.',
+  openrouter_key_missing: 'Nincs megadva OpenRouter-kulcs. Add meg a Beállítások → Szolgáltatók alatt.',
+  unknown_model: 'A stúdió már nem ismeri ezt a modellt. Válassz másikat.',
+};
+
+const BY_LANGUAGE: Record<Language, Texts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU };
 
 /** The words for an engine or model code in `language`; null for a code this window does not know. */
 export function engineErrorText(code: string | null | undefined, language: Language): string | null {

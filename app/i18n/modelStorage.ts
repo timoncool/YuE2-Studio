@@ -164,4 +164,31 @@ const pt: Strings = {
   storageFolder_training_runtime: 'Treinador',
 };
 
-export const modelStorageStrings = { en, ru, zh, ja, ko, pt };
+const hu: typeof en = {
+  switchProfileHint: 'Váltás a kiválasztott modellre. A motornak már elküldött dalok előbb elkészülnek.',
+  storageTitle: 'A modellek tárolási helye',
+  storageHint: 'A modellcsomagok, a LoRA-k és a többi letöltés másik meghajtóra költöztethetők. A stúdió áthelyezi őket, és hivatkozást hagy a régi helyen, így minden tovább működik. A dalok, adathalmazok és tanítási futások a helyükön maradnak.',
+  storageSpace: '{free} szabad a(z) {total} kapacitásból · letöltések: {used}',
+  storageChange: 'Áthelyezés másik mappába',
+  storageBack: 'Vissza a stúdió mappájába',
+  storagePicked: 'A modellek ide kerülnek: {folder}. Másolandó: {copy}; szabad hely: {free}.',
+  storagePickedSame: 'A modellek ide kerülnek: {folder}. Ugyanazon a meghajtón vannak, így nincs másolás.',
+  storageTight: 'Nincs elég szabad hely.',
+  storageMove: 'Áthelyezés',
+  storageMoving: 'Áthelyezés – {folder}: {done} / {total}',
+  storageMovingNote: 'A motor az áthelyezés idejére leáll, utána újraindul.',
+  storageDone: 'Áthelyezve: {folders}.',
+  storageStayed: 'A(z) {folder} a helyén maradt',
+  storageFolder_models: 'Modellcsomagok',
+  storageFolder_adapters: 'LoRA',
+  storageFolder_separation: 'Sávszétválasztó',
+  storageFolder_karaoke: 'Karaoké',
+  storageFolder_audiocpp: 'audio.cpp futtatókörnyezet',
+  storageFolder_assistant: 'Írósegéd',
+  storageFolder_hotstep: 'HOT-Step eszközök',
+  storageFolder_midi: 'Hangból MIDI',
+  storageFolder_training_models: 'Tanítómodellek',
+  storageFolder_training_runtime: 'Tanítómodul',
+};
+
+export const modelStorageStrings = { en, ru, zh, ja, ko, pt, hu };

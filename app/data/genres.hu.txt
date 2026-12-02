@@ -1,0 +1,105 @@
+16-bit	16-bit (chiptune)
+2-step	2-step (UK garage)
+acid house	Acid house
+acid techno	Acid techno
+acid trance	Acid trance
+acoustic chicago blues	Akusztikus chicagói blues
+acoustic rock	Akusztikus rock
+acoustic texas blues	Akusztikus texasi blues
+african folk	Afrikai népzene
+afrikaner folk	Afrikaner népzene
+afro house	Afro house
+afro trap	Afro trap
+afro-cuban jazz	Afro-kubai jazz
+afro-funk	Afro-funk
+afro-jazz	Afro-jazz
+afro-rock	Afro-rock
+afrobeat	Afrobeat
+afropiano	Afropiano (amapiano)
+afroswing	Afroswing
+algorave	Algorave
+alternative r &b	Alternatív R&B
+alternative rock	Alternatív rock
+ambient techno	Ambient techno
+anti-folk	Anti-folk
+avant-garde jazz	Avantgárd jazz
+bachata	Bachata
+bedroom pop	Bedroom pop
+bluegrass	Bluegrass
+blues rock	Blues-rock
+boogie	Boogie
+bossa nova	Bossa nova
+bubblegum bass	Bubblegum bass
+bubblegum dance	Bubblegum dance
+cabaret	Kabaré
+cajun	Cajun
+cape verdean	Zöld-foki zene
+caribbean	Karibi zene
+carnatic	Karnatikus (dél-indiai klasszikus)
+celtic	Kelta zene
+chanson	Sanzon
+chillstep	Chillstep
+chillsynth	Chillsynth
+classical	Klasszikus zene
+cloud rap	Cloud rap
+coptic	Kopt zene
+cumbia	Cumbia
+dance	Dance
+dancehall	Dancehall
+dancepop	Dance-pop
+dembow	Dembow
+dirty south	Dirty south (déli rap)
+dream pop	Dream pop
+drill	Drill
+dubstep	Dubstep
+edm	EDM (elektronikus tánczene)
+egyptian	Egyiptomi zene
+garage	Garage
+gnawa	Gnawa
+goa trance	Goa trance
+grime	Grime
+griot	Griot (nyugat-afrikai énekmondó)
+grunge	Grunge
+hip hop	Hip-hop
+house	House
+hyphy	Hyphy (Bay Area rap)
+illbient	Illbient
+indie	Indie
+jazz	Jazz
+jungle	Jungle
+k-pop	K-pop
+kawaii future bass	Kawaii future bass
+klezmer	Klezmer
+liquid drum and bass	Liquid drum and bass
+mariachi	Mariachi
+math rock	Math rock
+merengue	Merengue
+motown	Motown
+new jack swing	New jack swing
+new wave	New wave
+p-funk	P-funk
+pacific reggae	Csendes-óceáni reggae
+polka	Polka
+pop	Pop
+raga	Rága (indiai dallamvilág)
+rap	Rap
+reggae	Reggae
+rock	Rock
+rockabilly	Rockabilly
+rumba	Rumba
+salsa	Salsa
+samba	Samba
+ska	Ska
+soul	Soul
+southern rock	Southern rock (déli rock)
+surf	Surf zene
+surf rock	Surf rock
+swamp blues	Swamp blues
+swing	Swing
+symphonic metal	Szimfonikus metal
+synthpop	Szintipop
+synthwave	Synthwave
+tango	Tangó
+trance	Trance
+trap	Trap
+tuareg	Tuareg zene

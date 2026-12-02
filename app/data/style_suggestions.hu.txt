@@ -1,0 +1,398 @@
+808	808 dobgép
+accelerating	gyorsuló
+acoustic guitar	akusztikus gitár
+acoustic piano	akusztikus zongora
+active electric bass	aktív basszusgitár
+aggressive	agresszív
+airy reverb and delay	levegős zengető és visszhang
+alto recorder	altfurulya
+ambient	ambient
+andalusian accent	andalúz akcentus
+angsty	szorongó, feszült
+anime	anime
+anime opening	anime főcímdal
+anthemic	himnikus
+anthemic crowd vocals	himnikus tömegének
+anticipation	várakozásteli
+AOR classic rock	AOR klasszikus rock
+appalachian revival feel	appalache-i revival hangulat
+arena rock	arénarock
+atmosphere	atmoszféra
+atmospheric	atmoszferikus
+autotune	autotune
+autotune accents	autotune díszítések
+background vocals	háttérvokál
+ballad	ballada
+ballad pop	popballada
+banjo	bendzsó
+baritone	bariton
+bass	basszus
+bass clarinet	basszusklarinét
+bass pattern	basszusmenet
+belted vocals	erőteljes mellhangú ének
+bicycle horn	bicikliduda
+blues	blues
+bold	merész
+boogie piano	boogie zongora
+boogie-woogie piano	boogie-woogie zongora
+bouncing	pattogó
+brass punches	ütős fúvós akcentusok
+bright	fényes, világos
+bright close chords	fényes, szűk fekvésű akkordok
+bright steelpan	csengő steelpan
+bright tone	világos hangszín
+brushed drums	seprűs dob
+call and response vocals	felelgetős ének
+carefree summer energy	gondtalan nyári energia
+catchy	fülbemászó
+catchy chant hook	fülbemászó kántáló refrén
+cathedral choir swells	katedrális kórus hullámai
+celebratory	ünnepélyes
+cello	cselló
+chinese epic rock	kínai epikus rock
+chinese pop	kínai pop
+chinese traditional folk	hagyományos kínai népzene
+chopped vocal hooks	szabdalt vokálmotívumok
+cinematic	filmszerű
+cinematic rock	filmszerű rock
+cinematic strings	filmszerű vonósok
+city pop	city pop
+clarinet	klarinét
+classic	klasszikus
+classic country	klasszikus country
+classic rock	klasszikus rock
+clean guitar chord stabs	tiszta, szaggatott gitárakkordok
+clean pop drum groove	tiszta pop dobgroove
+close-mic	közeli mikrofonozás
+club anthem	klubhimnusz
+comedic	komikus
+comedy rock	vígjáték-rock
+comfortable	kellemes, kényelmes
+congas	konga
+contemporary christian	kortárs keresztény zene
+contemporary country	kortárs country
+country	country
+crisp hi-hats	ropogós lábcin
+crowd-shout hooks	közönségkiáltásos refrének
+cute	aranyos
+cyberpunk atmosphere	cyberpunk atmoszféra
+cymbals	cintányérok
+dance music	tánczene
+dance pop	dance-pop
+dance-floor fire	táncparkett-tűz
+danceable	táncolható
+dark cabaret	sötét kabaré
+decelerating	lassuló
+deep sub-bass	mély szubbasszus
+disco	diszkó
+distorted guitars	torzított gitárok
+DJ	DJ
+double-kick drums	duplázós lábdob
+dramatic	drámai
+dramatic crescendos	drámai fokozások
+dreamy	álmodozó
+driving bass	húzós basszus
+driving palm-muted electric guitars	húzós, tenyérrel tompított elektromos gitárok
+driving rhythm	húzós ritmus
+driving rhythm section	húzós ritmusszekció
+drum kit	dobfelszerelés
+drums	dobok
+duet	duett
+dynamic	dinamikus
+electric guitar	elektromos gitár
+electric guitar chords	elektromos gitárakkordok
+electric piano	elektromos zongora
+electro swing	electro swing
+electronic	elektronikus
+electronic drums	elektronikus dobok
+electronic textures	elektronikus textúrák
+emotion	érzelem
+emotional	érzelmes
+emotional and expressive	érzelmes és kifejező
+emotional and intimate atmosphere	érzelmes és intim atmoszféra
+emotional storytelling	érzelmes történetmesélés
+energetic	energikus
+energetic and joyful	energikus és vidám
+english	angol nyelvű
+epic	epikus
+escalating tension	fokozódó feszültség
+ethereal	éterien légies
+eurobeat	eurobeat
+excited	izgatott, emelkedett
+explosive chorus	robbanékony refrén
+expressive and melodic	kifejező és dallamos
+expressive female voice	kifejező női hang
+expressive tone	kifejező hangszín
+fading into silence	csendbe halkuló
+fast pace	gyors tempójú menetelés
+fast tempo	gyors tempó
+fast violin	gyors hegedű
+female	női
+female vocals	női ének
+festive rhythm	ünnepi ritmus
+fiddle	népi hegedű
+final chorus	záró refrén
+finger snaps	csettintés
+fingerstyle jazz guitar	ujjal pengetett jazzgitár
+flamenco gipsy female vocals	cigány flamenco női ének
+flamenco guitar	flamenco gitár
+folk	folk
+funk	funk
+funk soul	funk soul
+funky bass	funky basszus
+funky house	funky house
+fusion	fúziós
+futuristic	futurisztikus
+gentle filter movement	lágy szűrőmozgás
+gentle rhythm	lágy ritmus
+good time country	jókedvű country
+gorgeous	pompás, ragyogó
+grand piano	koncertzongora
+gritty english lead vocal	érdes angol szólóének
+groovy	groovy, lüktető
+groovy bass	lüktető basszus
+groovy soulful jazz-funk	lüktető, soulos jazz-funk
+growling	hörgő
+guitar	gitár
+guitar solo	gitárszóló
+halftime bridge switch	felezett tempójú átvezetés
+hammond organ	Hammond-orgona
+happy	vidám
+happy mood	vidám hangulat
+harmonica	szájharmonika
+harmonized vocals	többszólamú ének
+harmony	harmónia
+harsh screamed vocals	nyers, sikoltott ének
+heartbreak	szívfájdalom
+heartfelt	szívből jövő
+heavy drums	súlyos dobok
+heavy metal	heavy metal
+heavy metal rock	heavy metal rock
+high tenor	magas tenor
+honking sax section	harsogó szaxofonszekció
+honky tonk	honky-tonk
+honky-tonk piano	honky-tonk zongora
+humorous	humoros
+husky voice	rekedtes hang
+infectious finish	magával ragadó lezárás
+inspiring	inspiráló
+instrumental	instrumentális
+intellectual satire mood	intellektuális szatirikus hangulat
+intense	intenzív
+intimate mandarin male vocal	intim mandarin férfi ének
+intimate piano ballad	intim zongoraballada
+ironic	ironikus
+j-eurobeat	J-eurobeat
+j-heavymetal	J-heavy metal
+j-pop	J-pop
+japanese	japán nyelvű
+jazz ballad	jazzballada
+jazz fusion	jazz-fúzió
+jazz manouche	jazz manouche (gipsy jazz)
+joyful	örömteli
+joyful energy	örömteli energia
+joyful male harmonies	vidám férfi vokálharmóniák
+keyboard	billentyűsök
+latin pop	latin pop
+layered but spacious	rétegzett, mégis szellős
+layered harmonies	rétegzett harmóniák
+layered vocal harmonies	rétegzett vokálharmóniák
+less drum	visszafogott dob
+light pop	könnyed pop
+live vocal style	élő hatású énekstílus
+lively fiddle	élénk népi hegedű
+lush orchestral strings	gazdag nagyzenekari vonósok
+lush riffs	telt riffek
+lyrical memorable melody	lírai, emlékezetes dallam
+male lead vocal	férfi szólóének
+male singer	férfi énekes
+male vocals	férfi ének
+male voice	férfi hang
+mandarin	mandarin nyelvű
+mandarin child-and-adult unison vocals	mandarin gyermek-felnőtt uniszónó ének
+mandolin	mandolin
+mediterranean vibe	mediterrán hangulat
+medium beat	közepes ütem
+medium tempo	közepes tempó
+medium tempo southern gospel	közepes tempójú déli gospel
+melodic	dallamos
+melodic bassline	dallamos basszusmenet
+melodic rap	dallamos rap
+metal	metal
+metallic vocal fx	fémes vokáleffekt
+mezzo-soprano female	mezzoszoprán női hang
+middle tempo	közepes tempó
+minimal and clean arrangement	minimál és letisztult hangszerelés
+minimal hi-hat pattern	minimál lábcin-minta
+minor-key chamber folk	moll hangnemű kamarafolk
+moderate groove	mérsékelt groove
+modern flamenco rap fusion	modern flamenco-rap fúzió
+modern rock	modern rock
+muffled female vocals	tompított női ének
+muted trumpet	szordinós trombita
+nature	természet
+neon city night	neonfényes városi éjszaka
+neon light	neonfény
+neon pads	neonos szintiszőnyegek
+neon-lit night drive	neonfényes éjszakai autózás
+new age	new age
+new orleans brass-funk	New Orleans-i rézfúvós funk
+nostalgic	nosztalgikus
+obsessive	megszállott, hipnotikus
+orchestra jazz	nagyzenekari jazz
+overdriven guitar	túlvezérelt gitár
+overdriven organ	túlvezérelt orgona
+pad	szintiszőnyeg (pad)
+palm-muted guitar riff	tenyérrel tompított gitárriff
+palm-muted riffs	tenyérrel tompított riffek
+palmas	palmas (flamenco taps)
+peaceful	békés
+percussion	ütőhangszerek
+piano	zongora
+piano stabs	szaggatott zongoraakkordok
+pipa	pipa (kínai lant)
+pizzicato strings	pizzicato vonósok
+playful	játékos
+playful mandarin duet	játékos mandarin duett
+playful piano	játékos zongora
+polished and warm	csiszolt és meleg hangzású
+pop ballad	popballada
+pop music	popzene
+pop vocal	popos ének
+pop-rock hit	pop-rock sláger
+power metal	power metal
+powerful	erőteljes
+powerful belting	erőteljes mellhangú éneklés
+powerful english vocal	erőteljes angol ének
+powerful rhythm	erőteljes ritmus
+pulsing melodic guitar	lüktető, dallamos gitár
+punchy bassline	ütős basszusmenet
+punchy rock drums	ütős rockdobok
+punk	punk
+R&B	R&B
+R&B hook	R&B refrénmotívum
+rap vocals	rap ének
+rapid hi-hats	gyors lábcin-futamok
+reflective bridge	elmélkedő átvezetés
+reflective vocal phrase	elmélkedő énekfrázis
+reggaeton	reggaeton
+retro	retró
+retro-futuristic euphoria	retró-futurisztikus eufória
+rhythm guitar	ritmusgitár
+rhythmic	ritmikus
+rhythmic sense	erős ritmusérzék
+risers	fokozó hangeffektek (risers)
+romantic	romantikus
+romantic danceable	romantikus, táncolható
+room reverb	teremzengető
+rubbery bass	ruganyos basszus
+satirical mood	szatirikus hangulat
+saxophone	szaxofon
+second-line drums	second-line (New Orleans-i) dobok
+seductive	csábító
+serene	derűs, nyugodt
+shaanxi opera	sanhszi opera (csincsiang)
+sharp lyrics	csípős, éles szöveg
+shimmering guitars	csillogó gitárok
+shiny archtop chops	fényes archtop gitár-akkordozások
+simple and memorable	egyszerű és emlékezetes
+simple drums	egyszerű dobok
+sleigh bells	száncsengő
+slow	lassú
+slow tempo	lassú tempó
+sly and theatrical	ravasz és teátrális
+smiling	mosolygós
+smooth	selymes, lágy
+smooth male vocals	selymes férfi ének
+smooth R&B bounce	lágy R&B lüktetés
+soaring retro synth leads	szárnyaló retró szintiszólók
+soft	lágy
+soft and bright	lágy és fényes
+soft and slightly fragile	lágy és kissé törékeny
+soft low-pass	lágy aluláteresztő szűrő
+solo	szóló
+soul music	soul zene
+soul-blues	soul-blues
+soulful	soulos, lélekkel teli
+soulful and lively	soulos és életteli
+sousaphone	szuzafon
+southern soul	déli soul
+spirited	lelkes, tüzes
+spiritual	spirituális
+sprung rhythm	ruganyos ritmus
+stacked harmonies	halmozott harmóniák
+static noise	statikus zaj
+steel guitar	steel gitár
+storytelling	történetmesélő
+strange	különös
+street spirit	utcai életérzés
+strong harmony choruses	erős harmóniájú refrének
+strong rhythm	erős ritmus
+studio quality	stúdióminőség
+sub-bass	szubbasszus
+subtle chorus width	finom kórus-szélesség
+sung-rap verses in punjabi	pandzsábi dallamos rap verzék
+super eurobeat	super eurobeat
+surprise	meglepetés
+sweet vibe	édes hangulat
+swing jazz	swing jazz
+swirling arps	örvénylő arpeggiók
+symphony	szimfónia
+syncopated acoustic guitar	szinkópás akusztikus gitár
+syncopated claps	szinkópás taps
+synth	szinti
+synth bass	szintibasszus
+synth stabs	szaggatott szintiakkordok
+synth-pop	szintipop
+synth-pop production	szintipop hangzás
+synthesizer	szintetizátor
+teen pop	tinipop
+tenor	tenor
+tenor saxophone	tenorszaxofon
+theatrical hard rock	teátrális hard rock
+tight live rhythm section	feszes, élő ritmusszekció
+tight punchy kick	feszes, ütős lábdob
+toy piano	játékzongora
+trio vocals	trió ének
+triumph	diadalmas
+trombone and baritone sax	harsona és baritonszaxofon
+trumpet stabs	szaggatott trombitaakcentusok
+UK garage bounce	UK garage lüktetés
+UK pop rap	brit pop-rap
+unhurried phrasing	ráérős frazeálás
+upbeat	vidám, lendületes
+upbeat but sad melody	lendületes, mégis szomorú dallam
+upbeat christian country song	vidám keresztény country dal
+upbeat disco funk	vidám diszkó-funk
+upbeat gospel bluegrass style	vidám gospel-bluegrass stílus
+upbeat production	lendületes hangszerelés
+upbeat saxophone riff	vidám szaxofonriff
+uplifting	felemelő
+uplifting and emotional	felemelő és érzelmes
+upright bass	nagybőgő
+upright bass driving rhythm	nagybőgő vezette húzós ritmus
+urban strings	urbánus vonósok
+vibrant and organic production	élénk és organikus hangszerelés
+vibrato	vibrátó
+vintage	vintage
+vintage motown soul duet	vintage Motown soul duett
+vintage nightclub vibe	régi éjszakai klub hangulat
+violin	hegedű
+viral	virális
+virtuoso	virtuóz
+wah-wah electric guitar riff	wah-wah elektromos gitárriff
+walking upright slap	sétáló, csattogtatott nagybőgő
+warm	meleg hangzású
+warm analog production	meleg analóg hangszerelés
+warm analog texture	meleg analóg textúra
+warm electric bass	meleg basszusgitár
+warm english vocal	meleg angol ének
+warm piano	meleg zongorahang
+warm piano pop	meleg hangzású zongorapop
+warm tone	meleg hangszín
+water FX	víz hangeffekt
+wavesynth layers	hullámzó szintirétegek
+well-defined rhythm	jól definiált ritmus
+wide stereo image	széles sztereókép
+xylophone	xilofon
+youthful street energy	fiatalos utcai energia

@@ -222,4 +222,41 @@ const pt: typeof en = {
   songTitleEmpty: 'O título não pode ficar vazio.',
 };
 
-export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt };
+const hu: typeof en = {
+  failureReason_httpStatus: 'A szolgáltatás válaszkódja: {status}.',
+  failureReason_technical: 'Műszaki részletek',
+  studioOfflineElapsed: '{seconds} mp',
+  trashReadFailed: 'Nem sikerült beolvasni a lomtárat.',
+  trashRestoreFailed: 'Nem sikerült visszaállítani a dalt.',
+  trashDeleteFailed: 'Nem sikerült végleg törölni a dalt.',
+  trashEmptyFailed: 'Nem sikerült kiüríteni a lomtárat.',
+  toolDeviceSaveFailed: 'Nem sikerült menteni az eszközválasztást.',
+  foleyGenerateFailed: 'Nem sikerült elindítani a videó hangjának létrehozását.',
+  coverLookProblemSummary: 'Nem sikerült lekérni a legfrissebb fotót. Az ilyen sávok egyelőre mintát kapnak.',
+  coverNoImageData: 'Az OpenRouter nem küldött képadatot.',
+  recordingSongMissing: 'A felvételt nem sikerült a könyvtárhoz adni.',
+  recordingFailed: 'A mikrofon nem rögzített.',
+  microphoneStatusFailed: 'Nem sikerült lekérni a mikrofon állapotát.',
+  soundUploadFailed: 'Nem sikerült importálni a hangfájlt.',
+  trainingActionFailed: 'Nem sikerült elindítani a tanítást.',
+  trainingInstallFailed: 'Nem sikerült telepíteni a tanítási csomagot.',
+  rvcVoiceReason_offline: 'A letöltési kiszolgáló nem érhető el.',
+  nativeRuntimeReason_invalidStart: 'A szolgáltatás nem igazolta, hogy elkezdődött a telepítés.',
+  modelDownloadStateInvalid: 'A szolgáltatás érvénytelen modellletöltési adatokat küldött.',
+  agentCliUnknownFailure: 'A parancssori asszisztens próbája sikertelen.',
+  problemReportReason_unreachable: 'A stúdió nem éri el a Studio Hubot. Nyisd meg az űrlapot a GitHubon.',
+  problemPreviewFailed: 'Nem sikerült előnézni a jelentést.',
+  engineRejectedRequest: 'A motor elutasította a kérést ({status}).',
+  queueChangeFailed: 'Nem sikerült frissíteni a létrehozási sort.',
+  generationStageDetail_steps: '{done}/{total}',
+  generationLostDevice: 'A videokártya hibázott a dal készítése közben, és a motor újraindult, ezért a dal elveszett. A motornapló a Beállítások → Helyi motor alatt található.',
+  generationEngineUnreachable: 'A motor nem válaszol többet erről a dalról.',
+  generationImportFailed: 'A dal elkészült, de a stúdió nem tudta a könyvtárba tenni.',
+  generationSeparatorUnavailable: 'A sávszétválasztó ezen a gépen nem fut.',
+  generationEngineRefused: 'A motor nem fogadta el ezt a dalt.',
+  generationNotAudio: 'A motor leállította a dalt ahelyett, hogy csendet mentett volna. Próbáld újra.',
+  generationUnsingable: 'A kotta nem énekelhető. Próbálj másik magértéket vagy csökkentsd a kompozíciós LoRA-k erősségét.',
+  songTitleEmpty: 'A cím nem lehet üres.',
+};
+
+export const serviceErrorStrings: Record<Language, typeof en> = { en, ru, zh, ja, ko, pt, hu };

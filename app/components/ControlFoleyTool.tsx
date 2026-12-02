@@ -31,6 +31,7 @@ const strings = {
   ja: { description: '映像そのものと、必要なら短い説明から、足音・衝撃音・環境音などの音を作ります。', chooseVideo: '動画を選ぶ', heading: '動画の効果音', source: '元の動画', prompt: '音の説明（任意）', limit: '動画の先頭からの秒数', create: '音声を生成', error: '動画をインポートできませんでした。', ffmpeg: 'Studio が動くコンピューターで FFmpeg をインストールし、PATH に追加してください。' },
   ko: { description: '영상 자체와 원하면 짧은 설명으로 발소리, 타격음, 배경음 같은 소리를 만듭니다.', chooseVideo: '동영상 선택', heading: '동영상 효과음', source: '원본 동영상', prompt: '소리 설명(선택)', limit: '동영상 시작부터의 초', create: '소리 생성', error: '동영상을 가져오지 못했습니다.', ffmpeg: 'Studio 컴퓨터에 FFmpeg를 설치하고 PATH에 추가하세요.' },
   pt: { description: 'Cria o som de um vídeo — passos, impactos, ambiente — a partir da própria imagem e, se quiser, de uma breve descrição.', chooseVideo: 'Escolher vídeo', heading: 'Som para vídeo', source: 'Vídeo original', prompt: 'Descrição do som (opcional)', limit: 'Segundos desde o início do vídeo', create: 'Gerar som', error: 'Não foi possível importar o vídeo.', ffmpeg: 'Instale o FFmpeg e adicione-o ao PATH do computador do Studio.' },
+  hu: { description: 'A képből és választható rövid leírásból elkészíti a videó hangját, például lépéseket, ütközést vagy környezeti hangot.', chooseVideo: 'Videó kiválasztása', heading: 'Hang videóhoz', source: 'Eredeti videó', prompt: 'Hang leírása (választható)', limit: 'Másodpercek a videó elejétől', create: 'Hang létrehozása', error: 'Nem sikerült importálni a videót.', ffmpeg: 'Telepítsd az FFmpeg-et, és vedd fel a stúdiót futtató gép PATH változójába.' },
 };
 
 type Model = CatalogueModel & {

@@ -179,6 +179,33 @@ const sections: Record<Language, Pick<Guide, 'title' | 'intro' | 'sections'>> = 
       { title: 'Antes de começar', checklist: ['Canta uma pessoa', 'Sem música, eco nem backing vocals', 'Pelo menos 10 minutos de gravações', 'Pausas longas e ruídos removidos'] },
     ],
   },
+  hu: {
+    title: 'Útmutató az énekhang tanításához',
+    intro: 'Egy RVC-modell egy ember tiszta énekéből tanulja meg a hangszínét. A Hangok lapon aztán bármelyik dalt ezzel a hanggal énekeltetheted: a dallam és a szavak maradnak, a hangszín változik.',
+    sections: [
+      { title: 'Mire van szükség?', list: [
+        'Legalább 10 perc tiszta énekfelvétel egy embertől. A 15–40 perc jobb: a hang rugalmasabb és természetesebb lesz.',
+        'Csak a hang, zene, zengetés, visszhang, háttérének vagy megkettőzött szólam nélkül.',
+        'Különböző hangjegyek, hangerő és frazeálás; a modell csak azt tudja énekelni, amit hallott.',
+        'A WAV vagy FLAC a legjobb, de jó minőségű MP3 is használható.',
+      ] },
+      { title: 'A felvételek előkészítése', steps: [
+        'Ha a hang csak egy dalban található meg, nyisd meg az Eszközök → Szétválasztás sávokra lehetőséget, válaszd az Ének és kíséret módot, majd használd az Ének sávot.',
+        'Vágd ki a hosszú szüneteket, köhögést, zajt és azokat a részeket, ahol más énekel.',
+        'Ne használj kompressziót vagy effektet: a modell azokat is megtanulja.',
+        'Húzd a fájlokat vagy a mappát a Tanítás lapra.',
+      ] },
+      { title: 'A tanítás menete', text: [
+        'A stúdió rövid részletekre vágja a felvételeket, és NVIDIA kártyán tanítja a hangot. A folyamatjelző mutatja a haladást, a legjobb változat menet közben megmarad.',
+        '10–15 percnyi felvételhez általában 200–300 tanítási ciklus elég, 30–40 perchez 100–200. Nagyobb készletnél minden ciklus tovább tart.',
+      ] },
+      { title: 'A túltanulás jelei', list: [
+        'A felvételen nem szereplő hangjegyeken fémes, gépies vagy recsegő lesz a hang.',
+        'Hasonlítsd össze a mentett változatokat egy ismeretlen dallal, és tartsd meg a legtermészetesebbet, nem feltétlenül a legutolsót.',
+      ] },
+      { title: 'Indítás előtt', checklist: ['Egy ember énekel', 'Nincs zene, visszhang vagy háttérének', 'Legalább 10 perc felvétel', 'A hosszú szünetek és a zaj eltávolítva'] },
+    ],
+  },
 };
 
 export const voiceTrainingGuide: Record<Language, Guide> = Object.fromEntries(

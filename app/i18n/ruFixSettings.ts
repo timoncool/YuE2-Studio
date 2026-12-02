@@ -94,6 +94,21 @@ export const ruFixSettings: Record<Language, typeof en> = {
     modelRoleCompanion: 'Complemento do decodificador',
     modelRoleUnknown: 'Outro componente',
   },
+  hu: {
+    systemResources: 'Erőforrások',
+    defaultLocalDisplayName: 'Helyi stúdió',
+    engineLocalGguf: 'Helyi GGUF-modell',
+    engineParakeetLocal: 'Parakeet TDT 0.6B (helyi)',
+    engineWhisperLocal: 'Whisper.cpp (helyi)',
+    engineAgentCli: '{name} (parancssori ügynök)',
+    rvcUnsupported: 'Az RVC-hangcsere ezen a gépen nem fut.',
+    hipUnavailable: 'Az AMD futtatókörnyezet nem használható ezen a gépen.',
+    updateWhyUnknown: 'A stúdió ezen része ebben a verzióban megváltozott.',
+    modelRoleBackbone: 'Alapmodell',
+    modelRoleDecoder: 'Dekóder',
+    modelRoleCompanion: 'Dekóderkiegészítő',
+    modelRoleUnknown: 'Más összetevő',
+  },
 };
 
 const AGENT_CLI_SUFFIX = ' (agent CLI)';

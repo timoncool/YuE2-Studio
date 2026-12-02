@@ -8,4 +8,5 @@ export const sidebarBadgeStrings: Record<Language, { updates: (count: number) =>
   ja: { updates: count => `更新 ${count} 件`, news: count => `新着 ${count} 件` },
   ko: { updates: count => `업데이트 ${count}개`, news: count => `새 소식 ${count}개` },
   pt: { updates: count => `${count} para atualizar`, news: count => `${count} novas` },
+  hu: { updates: count => `${count} frissíthető`, news: count => `${count} új` },
 };

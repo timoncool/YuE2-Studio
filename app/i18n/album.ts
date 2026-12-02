@@ -8,4 +8,5 @@ export const albumPageStrings: Record<Language, { emptyTitle: string; emptyHint:
   ja: { emptyTitle: 'このアルバムはまだ空です', emptyHint: '下で曲を探して追加するか、曲の「アルバムに追加」を選んでください。', addTitle: 'アルバムに曲を追加' },
   ko: { emptyTitle: '이 앨범은 아직 비어 있습니다', emptyHint: '아래에서 곡을 찾아 추가하거나 곡의 「앨범에 추가」를 선택하세요.', addTitle: '앨범에 곡 추가' },
   pt: { emptyTitle: 'Este álbum está vazio', emptyHint: 'Encontre músicas abaixo e adicione-as, ou escolha “Adicionar ao álbum” em qualquer música.', addTitle: 'Adicionar músicas ao álbum' },
+  hu: { emptyTitle: 'Ez az album üres', emptyHint: 'Keress dalokat alább és add hozzá őket, vagy válaszd bármelyik dalnál a „Hozzáadás albumhoz” lehetőséget.', addTitle: 'Dalok hozzáadása az albumhoz' },
 };

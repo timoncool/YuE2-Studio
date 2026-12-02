@@ -132,6 +132,7 @@ const LONG_TRACK_NOTICE: Record<Language, string> = {
   ja: '曲が長すぎて正確にミックスできないため、各ステムを個別に再生します。',
   ko: '곡이 너무 길어 정확하게 믹싱할 수 없어 각 스템을 개별 재생합니다.',
   pt: 'A faixa é longa demais para uma mistura precisa; as pistas são reproduzidas separadamente.',
+  hu: 'A felvétel túl hosszú a pontos keveréshez; a külön sávok önállóan szólnak.',
 };
 
 const wavMetadata = (data: ArrayBuffer) => {

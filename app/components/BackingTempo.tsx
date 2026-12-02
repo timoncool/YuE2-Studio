@@ -7,6 +7,7 @@ const labels = {
   en: ['Measure backing tempo', 'Use {bpm} BPM', 'Check the estimate against the recording. Use a matching score for harmony and sections.'],
   ru: ['Измерить темп аккомпанемента', 'Использовать {bpm} BPM', 'Сверьте оценку с записью. Гармонию и секции задаёт подходящая партитура.'],
   pt: ['Medir o tempo do acompanhamento', 'Usar {bpm} BPM', 'Confirme a estimativa com a gravação. Use uma partitura correspondente para a harmonia e as secções.'],
+  hu: ['Kíséret tempójának mérése', '{bpm} BPM használata', 'Ellenőrizd a becslést a felvétellel. A harmóniához és a szakaszokhoz használj hozzá illő kottát.'],
   zh: ['测量伴奏速度', '使用 {bpm} BPM', '请对照录音确认速度。用相匹配的乐谱指定和声及段落。'],
   ja: ['伴奏のテンポを測定', '{bpm} BPM を使う', '録音で推定値を確認してください。和声と構成には対応する楽譜を使います。'],
   ko: ['반주 템포 측정', '{bpm} BPM 사용', '녹음과 추정치를 비교하세요. 화성과 구간은 일치하는 악보로 지정합니다.'],

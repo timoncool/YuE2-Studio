@@ -700,4 +700,139 @@ const ko: Guide = {
   ],
 };
 
-export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide };
+const hu: Guide = {
+  title: 'Útmutató a LoRA tanításához',
+  intro: 'A LoRA kisméretű modellkiegészítés, amely megtanulja a dalaid hangzását: az előadásmódot, az éneket, a hangszerelést és a produkciót. Az ablakot a címsoránál mozgathatod, a jobb alsó sarkánál átméretezheted.',
+  expandAll: 'Összes kibontása',
+  collapseAll: 'Összes összecsukása',
+  close: 'Bezárás',
+  resize: 'Húzd az átméretezéshez',
+  sections: [
+    {
+      title: 'A munka menete',
+      steps: [
+        'Húzd egy előadó vagy stílus dalainak mappáját a Tanítás oldalra, vagy válassz mappát vagy fájlokat a gombokkal. Az adathalmaz a mappa nevét kapja. A WAV, MP3, FLAC, OGG és M4A használható. A stúdió az egy fájlban lévő albumot .cue alapján felosztja; a dal melletti .txt vagy .lrc szövegét változatlanul átveszi.',
+        '1. lépés · Dalok: az előkészítés magától indul. A stúdió adatbázisokból keresi ki a szöveget; csak az ismeretlen dalok énekét választja le és ismeri fel. Minden dalt meghallgat, és leírja a stílust a mért tempóval. Az egyes dalok mellett saját állapotuk, felül a teljes folyamat látható.',
+        'Minden dal megőrzi, hol tartott. Bezárás vagy összeomlás után a munka onnan folytatódik, az elkészült részek megismétlése nélkül. Hibánál az Újra, félbehagyott dalnál a Dal előkészítésének befejezése csak azon az egy dalon dolgozik.',
+        'Ellenőrizd az eredményt: kattints a dalra a lejátszó, stílus és szöveg megnyitásához. Javítsd, ami szükséges; az Újbóli leírás és az Újbóli keresés csak az adott dalt dolgozza fel.',
+        '2. lépés · Tanítás: LoRA-név, hívószó, készenléti ellenőrzés és Tanítás. A stúdió ritka hívószót készít az adathalmaz nevéből (például a „Нейромонах Феофан” névből nrmnkhffn); átírhatod vagy törölheted. A tanítási fájlok (kb. 8,6 GB, egyszer) itt tölthetők le. Legalább NVIDIA RTX 30-as kártya és kb. 11 GB videomemória kell.',
+        'Nem kell kivárnod: az előkészítés közben jelöld be az „Automatikus tanítás, amint minden dal kész” lehetőséget.',
+        '3. lépés · Eredmény: hallgasd meg a mentett modellállapotokat, és a legjobb alatt válaszd a LoRA-hoz adást. Az eredmény a LoRA oldalon lesz. Tanítás közben a dalkészítés, az asszisztens, a karaoke és a sávszétválasztás nem használható.',
+      ],
+    },
+    {
+      title: 'Dalok automatikus leírása',
+      text: [
+        'Választható, egyszer letöltendő csomag (kb. 10,5 GB) a Dalok lépés automatikus leírás kártyáján. Nélküle a stúdió a dalszöveget továbbra is felismeri, de a stílust neked kell megírnod.',
+        'Egy modellt az egész adathalmazhoz csak egyszer tölt be, és a szakasz végén felszabadítja. A sorrend: dalszöveg-adatbázisok, a hiányzó dalok éneke és felismerése, meghallgatás, majd az asszisztens. Egyszerre egy modell foglalja a kártyát, így ötven dal nem tart ötvenszer tovább egynél.',
+      ],
+      list: [
+        'A MOSS-Music-8B meghallgatja a dalt, és leírja a műfajt, az éneket, a hangszereket, a hangulatot és a produkciót. A HOT-Step tanítómodul szerzője is így dolgozik: a hallás alapján írt leírás sokkal pontosabb, mint a címből készült.',
+        'A Beat This! hálózat a felvétel ütéseit találja meg, amelyekből a stúdió kiszámolja a tempót. Monetochka dalainál 1 BPM-en belül egyezett a Tunebat és a SongBPM értékeivel.',
+        'Az asszisztens ebből egysoros YuE2-stílust készít a mért tempóval a végén. A MOSS saját becslését mindig a mért érték váltja fel. A YuE2 stílusba nem kerül hangnem: a modell kottázáskor választja ki.',
+        'A MOSS legfeljebb 7 percet hall, 11 GB videomemóriától egy percért 18 GB-ig hét percért. Kisebb kártyán a dal közepéből annyit hall, amennyi elfér; 12 GB alatt a kisebb Q4_K_M kiadást használja. 8 GB alatt vagy CUDA 13 nélkül a processzoron fut, dalonként pár percig. RTX 4090-en 6–7 másodperc egy dal. Minden helyben történik, nincs küldés.',
+        'Mindig ellenőrizd az eredményt: előfordulhat, hogy a modell tévesen ad meg műfajt vagy hangszert. A leírást kézzel javíthatod.',
+      ],
+    },
+    {
+      title: 'Milyen dalokat használj?',
+      list: [
+        'Egy előadó vagy egy szűk stílus. Túl változatos válogatásból nem tanul meg semmi konkrétat.',
+        'Általában 5–20 dal. A tanítómodul szerzője nem talált megbízható különbséget 10 és 20 sáv között; a szövegsűrű vagy vegyes stílusú albumok nehezebbek.',
+        'Egységes minőségű stúdiófelvételek, koncertzaj, rádiós szignál és levágott részletek nélkül.',
+        'Teljes dalok: a tanítómodul maga bontja 10 másodperces részletekre.',
+        'Ne add hozzá ugyanazt a dalt kétszer eredetiként és újramaszterelve, mert felé tolja a LoRA-t.',
+      ],
+    },
+    {
+      title: 'Mit írj a stílushoz?',
+      text: [
+        'Egy angol mondat kb. 35–70 szóban, ilyen sorrendben: nyelv → műfaj és korszak → ének → hangszerek → hangulat → produkció → tempó „N BPM” alakban.',
+        'Ne adj meg előadót, címet, hangnemet vagy ütemmutatót, és ne idézd a dalszöveget. Hangszeres dalhoz a nyelv helyére az „instrumental” kerüljön.',
+        'A BPM-et elemzőből vagy daladatbázisból vedd, ne találgasd. A hibás tempó hibás mintát tanít.',
+        'A hívószót ne írd a stílusba: a stúdió hozzáadja.',
+      ],
+      examples: [
+        {
+          label: 'Példa angol bemenetre',
+          body: 'Russian-language 2010s indie pop with bright synth pop touches, young female lead vocal with a playful ironic delivery and light doubled harmonies, analog synths, drum machine and clean electric guitar, carefree yet slightly melancholic mood, crisp modern bedroom-pop production with a warm low end, 120 BPM',
+        },
+      ],
+    },
+    {
+      title: 'Dalszöveg',
+      list: [
+        'Pontosan az énekelt szavak kerüljenek ide, akkord, hivatkozás és megjegyzés nélkül. A webes szöveget mindig ellenőrizd a felvétellel.',
+        'Jelöld a részeket: [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. Mindegyik külön sorban legyen.',
+        'A stúdió hozzáadáskor átveszi a hangfájllal azonos nevű .txt vagy .lrc fájlt, a .lrc időbélyegeit eltávolítja.',
+        'Ha nincs szöveg, a stúdió nyílt dalszöveg-adatbázisokban keres (LRCLIB, QQ Music, Kugou) előadó, cím és hossz alapján. A cím és az előadó a fájl címkéiből, nevéből vagy mappáiból jön. Csak akkor választja le az éneket, és ismeri fel a jóval pontatlanabb Whisperrel, ha egyik adatbázis sem ismeri. A forrás a szöveg fölött látható. Mindig ellenőrizd.',
+        'Ha a felismerő nem hall szavakat, a dal hangszeresként lesz megjelölve. Ha téves, vedd ki a Hangszeres jelölést, és válaszd az Újbóli keresést.',
+      ],
+    },
+    {
+      title: 'Amit a stúdió elvégez',
+      list: [
+        'Mindent 48 kHz-es WAV-vá alakít, és 10 másodperces részletekre vág.',
+        'Minden dalhoz kottát készít a SheetSage2-vel.',
+        'A hívószót hozzáadja a tanításhoz, majd a stílushoz, ha ezt a LoRA-t választod.',
+        'Tíz lépésenként és a tanítás végén menti a modellállapotot.',
+        'A Korábbi receptnél leválasztja a szöveges dalok énekét, ahhoz időzíti a szavakat, így a modell megtanulja, mi mikor hangzik el. A KL-mutató alapján elég hasonló LoRA-nál magától leáll.',
+      ],
+    },
+    {
+      title: 'Amit neked kell elvégezned',
+      list: [
+        'Válaszd ki a dalokat, és ellenőrizd a minőségüket.',
+        'Ellenőrizd a stílust és a dalszöveget. A modell és a felismerő tévedhet. Az automatikus leírócsomag nélkül a stílust kézzel írd meg.',
+        'A leírócsomag nélkül keresd ki a tempót (BPM); egyébként a stúdió méri.',
+        'Hallás alapján válassz mentett modellállapotot.',
+      ],
+    },
+    {
+      title: 'A futás beállításai',
+      text: [
+        'Az alapmodellhez igazított recept az alapérték, a HOT-Step tanítómodul szerzőjének fő módszere 2026. szeptember 27. óta. A LoRA a modell műszaki leírása szerinti eredeti tanítási módszert követi. Csak indokolt esetben változtass a beállításokon.',
+      ],
+      list: [
+        'A recept határozza meg a méretet: Gyors – 100 lépés, 4 dal/lépés; Kiegyensúlyozott (alapérték) – 200 lépés, 4 dal/lépés; Alapos – 300 lépés, 8 dal/lépés, körülbelül háromszoros idővel.',
+        'A receptben az AdamW tanulási rátája 1e-4, rövid bemelegítéssel és a végére az érték 10%-ára csökkenve. A kompozíció 0,25 súllyal csak a modell saját kimenetéből tanul. A lépések 10%-a kihagyja a stílust, 10%-a a szöveget, 10%-a mindkettőt. A hanggal foglalkozó modellfél az egész dalt látja. Dalszöveg-időzítés nem kell, így az ének leválasztása és illesztése kimarad, és a hangerő megmarad.',
+        'LoKr 64 / 4-es tényező / 256-os alfa: könnyű adaptáló (kb. 106 MB). Helyette LoRA is választható.',
+        'A Korábbi, KL-alapú recept Prodigyt használ, KL = 1,4-nél áll le (1,25 körül kezd hasonlítani, 1,9 körül romlik), legfeljebb 750 lépést fut, és 50 lépésenként ment. A szöveg időzítéséhez kell az énekleválasztó. A leállítás tanítási ciklusokhoz is köthető.',
+        'A stúdió egy korábbi verziójában indított futás az eredeti recepttel folytatódik.',
+      ],
+    },
+    {
+      title: 'Modellállapot kiválasztása és dalkészítés',
+      list: [
+        'A veszteséggörbe helyett a hangra figyelj: ugyanazt a dalt készítsd el több mentett modellállapottal.',
+        'A kívánt lépésnél válaszd a LoRA-hoz adást. A LoRA oldalon „futás · lépés” néven jelenik meg.',
+        'A Létrehozás oldalon választott LoRA hívószava magától bekerül.',
+        'A LoRA két erőssége a kompozíció (AR) és a hangzás (NAR), alapból mindkettő 1. A szerző hallás alapján nagyjából 2-es NAR értéket talált a legjobbnak.',
+      ],
+    },
+    {
+      title: 'Ha valami nem jó',
+      list: [
+        'Ha a dalok ismétlődnek, nincs befejezésük vagy szétesik az ének, a LoRA túltanult. Válassz korábbi állapotot, vagy csökkentsd az erősséget.',
+        'Ha a LoRA alig változtat valamin, válassz későbbi modellállapotot vagy az Alapos receptet, ellenőrizd a stílust és a szöveget, és adj hozzá dalokat.',
+        'Ha a Korábbi receptnél a szöveg elcsúszik a zenétől, ellenőrizd a dalszöveget. A felvételen nem szereplő sorok és ismétlések elrontják az időzítést.',
+        'Ha a Korábbi recept a szétválasztó hiánya miatt nem indul, telepítsd azt, vagy kapcsold ki a dalszöveg időzítését.',
+      ],
+    },
+    {
+      title: 'Ellenőrzőlista indítás előtt',
+      checklist: [
+        'Egy előadó vagy stílus 5–20 jó minőségű dala.',
+        'Nincs ismétlődő dal vagy dalrészlet.',
+        'Minden dalhoz egymondatos angol stílusleírás tartozik BPM-mel, előadó és cím nélkül.',
+        'A dalszöveg egyezik a felvétellel, és [Verse] / [Chorus] címkéket kapott.',
+        'Csak a hangszeres dalok vannak hangszeresként megjelölve.',
+        'Nincsenek sárga háromszögek.',
+        'Meg van adva ritka hívószó.',
+        'Kb. 11 GB szabad videomemória, és nem fut dalkészítés.',
+      ],
+    },
+  ],
+};
+
+export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide, hu };

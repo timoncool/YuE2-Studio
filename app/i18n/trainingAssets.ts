@@ -88,6 +88,18 @@ const labels: Record<Language, Record<AssetTitle, string>> = {
     tempo: 'Deteção de tempo com Beat This!',
     separator: 'Separação de 6 pistas HT-Demucs',
   },
+  hu: {
+    trainer: 'Tanítómodul',
+    captioner: 'Leíráskészítő',
+    base: 'YuE2-alapmodell a tanításhoz',
+    vae: 'YuE2 VAE a kódolójával',
+    tokenizer: 'Szemantikus tokenizáló',
+    score: 'SheetSage2 kottalejegyző',
+    aligner: 'MMS kényszerillesztő (dalszöveg-időzítés)',
+    moss: 'MOSS-Music hangfeldolgozó modul',
+    tempo: 'Beat This! (tempó)',
+    separator: 'HT-Demucs – hatsávos szétválasztás',
+  },
 };
 
 /** The name a person reads for a training component; the service's label for one the window does not know. */

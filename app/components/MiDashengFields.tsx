@@ -47,6 +47,11 @@ const labels = {
     effects: 'Efeitos sonoros', environment: 'Som ambiente', speechOmitted: 'Deixe o texto em branco para omitir a fala.',
     examples: { caption: 'Ex.: rua à noite com chuva', music: 'Ex.: blues lento de violão', speech_text: 'Ex.: obrigado por pararem', speech_style: 'Ex.: voz masculina quente e cansada', effects: 'Ex.: moedas no estojo', environment: 'Ex.: chuva, trânsito ao longe' },
   },
+  hu: {
+    caption: 'Jelenet leírása', music: 'Zene', speech_text: 'Elmondott szöveg', speech_style: 'Hang és előadásmód',
+    effects: 'Hangeffektek', environment: 'Környezeti hang', speechOmitted: 'Hagyd üresen a szöveget, ha nem kell beszéd.',
+    examples: { caption: 'Pl. esős utca éjszaka', music: 'Pl. lassú gitáros blues', speech_text: 'Pl. köszönöm, hogy megálltatok', speech_style: 'Pl. meleg, fáradt férfihang', effects: 'Pl. érmék a tokban', environment: 'Pl. eső, távoli forgalom' },
+  },
 };
 
 export function MiDashengFields({ value, onChange, controlClassName }: { value: MiDashengPrompt; onChange: (value: MiDashengPrompt) => void; controlClassName: string }) {
