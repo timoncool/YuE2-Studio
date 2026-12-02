@@ -371,7 +371,9 @@
           "zh": "HOT-Step MuLaCover",
           "ja": "HOT-Step MuLaCover",
           "ko": "HOT-Step MuLaCover",
-          "pt": "HOT-Step MuLaCover"
+          "pt": "HOT-Step MuLaCover",
+          "hu": "HOT-Step MuLaCover",
+          "de": "HOT-Step MuLaCover"
         },
         "roles": {
           "models/heartmula-mulacover-global-BF16.gguf": "hotstep/heartmula-mulacover-global-BF16.gguf",
@@ -391,7 +393,9 @@
           "zh": "Stable Audio 3 Medium",
           "ja": "Stable Audio 3 Medium",
           "ko": "Stable Audio 3 Medium",
-          "pt": "Stable Audio 3 Medium"
+          "pt": "Stable Audio 3 Medium",
+          "hu": "Stable Audio 3 Medium",
+          "de": "Stable Audio 3 Medium"
         },
         "roles": {
           "models/sa3-dit-BF16.gguf": "hotstep/sa3-dit-BF16.gguf",
@@ -411,7 +415,9 @@
           "zh": "Stable Audio 3 Medium training base",
           "ja": "Stable Audio 3 Medium training base",
           "ko": "Stable Audio 3 Medium training base",
-          "pt": "Stable Audio 3 Medium training base"
+          "pt": "Stable Audio 3 Medium training base",
+          "hu": "Stable Audio 3 Medium tanítási alap",
+          "de": "Stable Audio 3 Medium – Trainingsbasis"
         },
         "roles": {
           "models/sa3-dit-base-BF16.gguf": "hotstep/sa3-dit-base-BF16.gguf"
@@ -425,7 +431,9 @@
           "zh": "HOT-Step trainer CUDA 12 libraries",
           "ja": "HOT-Step trainer CUDA 12 libraries",
           "ko": "HOT-Step trainer CUDA 12 libraries",
-          "pt": "HOT-Step trainer CUDA 12 libraries"
+          "pt": "HOT-Step trainer CUDA 12 libraries",
+          "hu": "CUDA 12-es könyvtárak a HOT-Step tanítómodulhoz",
+          "de": "CUDA-12-Bibliotheken für das HOT-Step-Training"
         },
         "roles": {
           "runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll",
@@ -441,7 +449,9 @@
           "zh": "HeartMuLa 3B",
           "ja": "HeartMuLa 3B",
           "ko": "HeartMuLa 3B",
-          "pt": "HeartMuLa 3B"
+          "pt": "HeartMuLa 3B",
+          "hu": "HeartMuLa 3B",
+          "de": "HeartMuLa 3B"
         },
         "roles": {
           "models/heartmula-3b-global-Q8_0.gguf": "hotstep/heartmula-3b-global-Q8_0.gguf",
@@ -460,7 +470,9 @@
           "zh": "HeartMuLa encoder for training",
           "ja": "HeartMuLa encoder for training",
           "ko": "HeartMuLa encoder for training",
-          "pt": "HeartMuLa encoder for training"
+          "pt": "HeartMuLa encoder for training",
+          "hu": "HeartMuLa-kódoló a tanításhoz",
+          "de": "HeartMuLa-Encoder für das Training"
         },
         "roles": {
           "models/heartcodec-muencoder-F16.gguf": "hotstep/heartcodec-muencoder-F16.gguf",
@@ -477,7 +489,9 @@
           "zh": "MiniMax Music3",
           "ja": "MiniMax Music3",
           "ko": "MiniMax Music3",
-          "pt": "MiniMax Music3"
+          "pt": "MiniMax Music3",
+          "hu": "MiniMax Music3",
+          "de": "MiniMax Music3"
         },
         "roles": {
           "models/minimax-music3/mm3-lm-Q3_K_M.gguf": "hotstep/minimax-music3/mm3-lm-Q3_K_M.gguf",
@@ -495,7 +509,9 @@
           "zh": "ACE-Step 1.5",
           "ja": "ACE-Step 1.5",
           "ko": "ACE-Step 1.5",
-          "pt": "ACE-Step 1.5"
+          "pt": "ACE-Step 1.5",
+          "hu": "ACE-Step 1.5",
+          "de": "ACE-Step 1.5"
         },
         "roles": {
           "models/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf": "hotstep/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf",
@@ -513,7 +529,9 @@
           "zh": "YuE2",
           "ja": "YuE2",
           "ko": "YuE2",
-          "pt": "YuE2"
+          "pt": "YuE2",
+          "hu": "YuE2",
+          "de": "YuE2"
         },
         "roles": {
           "models/yue2/yue2-lm-Q4_K_M-imat.gguf": "hotstep/yue2/yue2-lm-Q4_K_M-imat.gguf",

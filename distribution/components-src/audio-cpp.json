@@ -363,7 +363,9 @@
           "zh": "MiniMax Music3",
           "ja": "MiniMax Music3",
           "ko": "MiniMax Music3",
-          "pt": "MiniMax Music3"
+          "pt": "MiniMax Music3",
+          "hu": "MiniMax Music3",
+          "de": "MiniMax Music3"
         },
         "roles": {
           "language_model_q8_0.gguf": "acpp/minimax_music3/language_model_q8_0.gguf",
@@ -389,7 +391,9 @@
           "zh": "MiniMax-H3",
           "ja": "MiniMax-H3",
           "ko": "MiniMax-H3",
-          "pt": "MiniMax-H3"
+          "pt": "MiniMax-H3",
+          "hu": "MiniMax-H3",
+          "de": "MiniMax-H3"
         },
         "roles": {
           "dit.gguf": "acpp/minimax_h3/dit.gguf",
@@ -414,7 +418,9 @@
           "zh": "HeartMuLa",
           "ja": "HeartMuLa",
           "ko": "HeartMuLa",
-          "pt": "HeartMuLa"
+          "pt": "HeartMuLa",
+          "hu": "HeartMuLa",
+          "de": "HeartMuLa"
         },
         "roles": {
           "heartmula-q8_0.gguf": "acpp/heartmula/heartmula-q8_0.gguf"
@@ -428,7 +434,9 @@
           "zh": "ControlFoley",
           "ja": "ControlFoley",
           "ko": "ControlFoley",
-          "pt": "ControlFoley"
+          "pt": "ControlFoley",
+          "hu": "ControlFoley",
+          "de": "ControlFoley"
         },
         "roles": {
           "controlfoley-large-44k-q8_0.gguf": "acpp/controlfoley/controlfoley-large-44k-q8_0.gguf"
@@ -442,7 +450,9 @@
           "zh": "MOSS-SoundEffect v2",
           "ja": "MOSS-SoundEffect v2",
           "ko": "MOSS-SoundEffect v2",
-          "pt": "MOSS-SoundEffect v2"
+          "pt": "MOSS-SoundEffect v2",
+          "hu": "MOSS-SoundEffect v2",
+          "de": "MOSS-SoundEffect v2"
         },
         "roles": {
           "moss-soundeffect-v2-q8_0.gguf": "acpp/moss_soundeffect/moss-soundeffect-v2-q8_0.gguf"
@@ -456,7 +466,9 @@
           "zh": "Stable Audio 3",
           "ja": "Stable Audio 3",
           "ko": "Stable Audio 3",
-          "pt": "Stable Audio 3"
+          "pt": "Stable Audio 3",
+          "hu": "Stable Audio 3",
+          "de": "Stable Audio 3"
         },
         "roles": {
           "stable-audio-3-small-music-q8_0.gguf": "acpp/stable_audio/stable-audio-3-small-music-q8_0.gguf"
@@ -470,7 +482,9 @@
           "zh": "MiDashengLM-Gen",
           "ja": "MiDashengLM-Gen",
           "ko": "MiDashengLM-Gen",
-          "pt": "MiDashengLM-Gen"
+          "pt": "MiDashengLM-Gen",
+          "hu": "MiDashengLM-Gen",
+          "de": "MiDashengLM-Gen"
         },
         "roles": {
           "midashenglm-gen-q8_0.gguf": "acpp/midashenglm_gen/midashenglm-gen-q8_0.gguf"
@@ -484,7 +498,9 @@
           "zh": "Magenta RealTime 2",
           "ja": "Magenta RealTime 2",
           "ko": "Magenta RealTime 2",
-          "pt": "Magenta RealTime 2"
+          "pt": "Magenta RealTime 2",
+          "hu": "Magenta RealTime 2",
+          "de": "Magenta RealTime 2"
         },
         "roles": {
           "magenta-rt2-small-f16.gguf": "acpp/magenta_realtime_2/magenta-rt2-small-f16.gguf"
@@ -498,7 +514,9 @@
           "zh": "MuLaCover",
           "ja": "MuLaCover",
           "ko": "MuLaCover",
-          "pt": "MuLaCover"
+          "pt": "MuLaCover",
+          "hu": "MuLaCover",
+          "de": "MuLaCover"
         },
         "roles": {
           "mulacover-q8_0.gguf": "acpp/mulacover/mulacover-q8_0.gguf"
@@ -512,7 +530,9 @@
           "zh": "Vevo2",
           "ja": "Vevo2",
           "ko": "Vevo2",
-          "pt": "Vevo2"
+          "pt": "Vevo2",
+          "hu": "Vevo2",
+          "de": "Vevo2"
         },
         "roles": {
           "vevo2-q8_0.gguf": "acpp/vevo2/vevo2-q8_0.gguf"
@@ -526,7 +546,9 @@
           "zh": "SoulX-Singer SVS",
           "ja": "SoulX-Singer SVS",
           "ko": "SoulX-Singer SVS",
-          "pt": "SoulX-Singer SVS"
+          "pt": "SoulX-Singer SVS",
+          "hu": "SoulX-Singer SVS",
+          "de": "SoulX-Singer SVS"
         },
         "roles": {
           "soulx-singer-q8_0.gguf": "acpp/soulx_singer/soulx-singer-q8_0.gguf"
@@ -540,7 +562,9 @@
           "zh": "SoulX-Singer SVC",
           "ja": "SoulX-Singer SVC",
           "ko": "SoulX-Singer SVC",
-          "pt": "SoulX-Singer SVC"
+          "pt": "SoulX-Singer SVC",
+          "hu": "SoulX-Singer SVC",
+          "de": "SoulX-Singer SVC"
         },
         "roles": {
           "soulx-singer-svc-q8_0.gguf": "acpp/soulx_singer_svc/soulx-singer-svc-q8_0.gguf"
@@ -554,7 +578,9 @@
           "zh": "YuE2",
           "ja": "YuE2",
           "ko": "YuE2",
-          "pt": "YuE2"
+          "pt": "YuE2",
+          "hu": "YuE2",
+          "de": "YuE2"
         },
         "roles": {
           "yue2-3b-q8_0.gguf": "acpp/yue2/yue2-3b-q8_0.gguf",
@@ -574,7 +600,9 @@
           "zh": "ACE-Step 1.5",
           "ja": "ACE-Step 1.5",
           "ko": "ACE-Step 1.5",
-          "pt": "ACE-Step 1.5"
+          "pt": "ACE-Step 1.5",
+          "hu": "ACE-Step 1.5",
+          "de": "ACE-Step 1.5"
         },
         "roles": {
           "turbo/ace-step-1.5-turbo-q8_0.gguf": "acpp/ace_step/turbo/ace-step-1.5-turbo-q8_0.gguf"
@@ -588,7 +616,9 @@
           "zh": "Seed-VC",
           "ja": "Seed-VC",
           "ko": "Seed-VC",
-          "pt": "Seed-VC"
+          "pt": "Seed-VC",
+          "hu": "Seed-VC",
+          "de": "Seed-VC"
         },
         "roles": {
           "seed-vc-mlx-q8_0.gguf": "acpp/seed_vc/seed-vc-mlx-q8_0.gguf"

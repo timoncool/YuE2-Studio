@@ -880,6 +880,42 @@ mod tests {
     use super::*;
 
     #[test]
+    fn source_model_set_labels_cover_all_window_languages() -> Result<()> {
+        #[derive(Deserialize)]
+        struct SourceCatalogue {
+            #[serde(default)]
+            sets: BTreeMap<String, Vec<serde_json::Value>>,
+        }
+
+        let source_dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../distribution/components-src");
+        for entry in std::fs::read_dir(source_dir)? {
+            let path = entry?.path();
+            if !path.extension().is_some_and(|ext| ext == "json") {
+                continue;
+            }
+            let catalogue: SourceCatalogue = serde_json::from_reader(std::fs::File::open(&path)?)
+                .with_context(|| format!("read component source {}", path.display()))?;
+            for (engine, sets) in catalogue.sets {
+                for set in sets {
+                    let Some(label) = set.get("label") else {
+                        continue;
+                    };
+                    for language in ["en", "ru", "zh", "ja", "ko", "pt", "hu", "de"] {
+                        assert!(
+                            label[language].as_str().is_some_and(|text| !text.trim().is_empty()),
+                            "{}: {engine}/{} has no nonempty label for {language}",
+                            path.display(),
+                            set["id"],
+                        );
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    #[test]
     fn hotstep_recovers_only_the_set_skipped_by_a_refresh() -> Result<()> {
         let store = CatalogueStore::new();
         let cover = store.hotstep_set_files("mulacover")?;

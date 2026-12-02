@@ -4,7 +4,8 @@ import { Playlist, Song } from '../types';
 import { Play, MoreHorizontal, Heart, ListPlus, Pause, Search, Filter, Check, Loader2, Share2, Video, Info, Clock, Timer, ImagePlus, Pencil, Clapperboard, ListMusic, Trash2, Piano, Download, ListStart, ListEnd, Rows3, Rows4, Sparkles, FileAudio, GitBranch, Mic2, Layers } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
-import type { TranslationKey } from '../i18n/translations';
+import type { Language, TranslationKey } from '../i18n/translations';
+import { songListBadges } from '../i18n/songListBadges';
 import { failureStrings } from '../i18n/failures';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { SongDropdownMenu } from './SongDropdownMenu';
@@ -96,23 +97,24 @@ function readDensity(): Density {
 
 /// The badge names the complete component set the track was rendered with —
 /// that is what actually determines its fidelity.
-const PROFILE_BADGE: Record<string, string> = {
-    native: 'Full',
-    'quality-q8': 'Q8',
-    balanced: 'Bal',
-    light: 'Light',
-    minimal: 'Fast',
-    'recommended-light': 'Light',
-    'balanced-mxfp4': 'MXFP4',
-    'quality-mxfp4': 'MXFP4',
-    'quality-lm-nvfp4': 'NVFP4',
-    'quality-nvfp4': 'NVFP4',
-};
-
-const getProfileBadge = (song: Song): string => {
+const getProfileBadge = (song: Song, language: Language): string => {
+    const labels = songListBadges[language];
     if (song.ditModel === 'openrouter') return 'OpenRouter';
-    if (song.ditModel === 'imported-audio') return 'Import';
-    return song.lmModel ? PROFILE_BADGE[song.lmModel] ?? song.lmModel : nativeMusicEngineName(song.ditModel);
+    if (song.ditModel === 'imported-audio') return labels.import;
+    switch (song.lmModel) {
+        case 'native': return labels.full;
+        case 'balanced': return labels.balanced;
+        case 'light':
+        case 'recommended-light': return labels.light;
+        case 'minimal': return labels.fast;
+        case 'own': return labels.own;
+        case 'quality-q8': return 'Q8';
+        case 'balanced-mxfp4':
+        case 'quality-mxfp4': return 'MXFP4';
+        case 'quality-lm-nvfp4':
+        case 'quality-nvfp4': return 'NVFP4';
+        default: return song.lmModel || nativeMusicEngineName(song.ditModel);
+    }
 };
 
 const createDragPreview = (element: HTMLElement) => {
@@ -1107,7 +1109,7 @@ export const SongItem: React.FC<SongItemProps> = ({
                             song.openrouterModel ? `Text: openrouter (${song.openrouterModel})` : null,
                           ].filter(Boolean).join(' | ')}
                         >
-                            {getProfileBadge(song)}
+                            {getProfileBadge(song, language)}
                         </span>
                         {!compact && song.generationTime != null && song.generationTime > 0 && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] text-zinc-400 dark:text-zinc-500" title={t('generationTime') || 'Generation time'}>
