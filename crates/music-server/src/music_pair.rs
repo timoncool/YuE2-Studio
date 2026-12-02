@@ -355,7 +355,7 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
         MusicSource::Native { engine, model } if engine == ace::ENGINE_ID => {
             let install = ace::resolve_installation(root);
             let profile = install
-                .profiles()
+                .profiles()?
                 .into_iter()
                 .find(|profile| profile.id == model)
                 .context("Unknown ACE-Step profile")?;
@@ -374,7 +374,7 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
         MusicSource::Native { engine, model } if engine == native_minimax::ENGINE_ID => {
             let install = native_minimax::Runtime::resolve_installation(root);
             let profile = install
-                .profiles()
+                .profiles()?
                 .into_iter()
                 .find(|profile| profile.profile.id == model)
                 .context("Unknown MiniMax profile")?;

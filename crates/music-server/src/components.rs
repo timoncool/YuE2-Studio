@@ -164,6 +164,29 @@ struct Loaded {
     contents: Mutex<HashMap<String, &'static [(&'static str, &'static str)]>>,
 }
 
+pub(crate) struct ModelSets {
+    loaded: Arc<Loaded>,
+    engine: &'static str,
+}
+
+impl ModelSets {
+    pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.loaded, &other.loaded)
+    }
+
+    pub(crate) fn sets(&self) -> Result<&[ModelSet]> {
+        self.loaded.catalogue.sets.get(self.engine).map(Vec::as_slice)
+            .with_context(|| format!("the component catalogue has no model sets for {}", self.engine))
+    }
+
+    pub(crate) fn role_file(&self, set: &ModelSet, role: &str) -> Result<&FileEntry> {
+        let id = set.roles.get(role)
+            .with_context(|| format!("model set {}/{} has no role {role}", self.engine, set.id))?;
+        entry(&self.loaded.catalogue, id)
+            .with_context(|| format!("model set {}/{} has no file {id} for {role}", self.engine, set.id))
+    }
+}
+
 impl Loaded {
     fn new(catalogue: Catalogue, source: &'static str) -> Arc<Self> {
         Arc::new(Self { catalogue, source, assets: Default::default(), shas: Default::default(), contents: Default::default() })
@@ -312,6 +335,13 @@ impl CatalogueStore {
 
     fn current(&self) -> Arc<Loaded> {
         self.current.read().expect("component catalogue lock").clone().unwrap_or_else(built_in)
+    }
+
+    fn model_sets(&self, engine: &'static str) -> Result<ModelSets> {
+        let loaded = [self.current(), built_in()].into_iter()
+            .find(|loaded| loaded.catalogue.sets.get(engine).is_some_and(|sets| !sets.is_empty()))
+            .with_context(|| format!("the component catalogue has no model sets for {engine}"))?;
+        Ok(ModelSets { loaded, engine })
     }
 
     fn install(&self, catalogue: Catalogue) {
@@ -511,6 +541,9 @@ pub(crate) fn sets(engine: &str) -> Vec<ModelSet> {
         .unwrap_or_default()
 }
 
+pub(crate) fn model_sets(engine: &'static str) -> Result<ModelSets> {
+    CATALOGUES.model_sets(engine)
+}
 
 /// Every file of a set with its pinned SHA-256; none when the catalogue has no such set.
 pub(crate) fn set_files(engine: &str, set: &str) -> Option<Vec<(&'static Asset, &'static str)>> {
@@ -545,10 +578,6 @@ pub(crate) fn built_in_voices() -> String {
 /// The native engine builds of the catalogue in use, as JSON, with its sequence.
 pub(crate) fn engines() -> Option<(u64, String)> {
     both().into_iter().find_map(|loaded| loaded.catalogue.engines.as_ref().map(|engines| (loaded.catalogue.sequence, engines.to_string())))
-}
-
-pub(crate) fn file(id: &str) -> Option<FileEntry> {
-    both().into_iter().find_map(|loaded| entry(&loaded.catalogue, id).cloned())
 }
 
 pub(crate) fn sequence() -> u64 {
@@ -736,6 +765,34 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn native_profile_role_files_stay_with_their_sets_during_refresh() -> Result<()> {
+        for (engine, role) in [(crate::ace::ENGINE_ID, "dit"), (crate::native_minimax::ENGINE_ID, "lm")] {
+            let store = CatalogueStore::new();
+            let mut replacement = built_in().catalogue.clone();
+            let mut original = replacement.clone();
+            let set = &mut original.sets.get_mut(engine).unwrap()[0];
+            let new_id = set.roles.insert(role.into(), "retired-model".into()).unwrap();
+            let mut retired_file = original.files[&new_id].clone();
+            retired_file.path = "models/retired.gguf".into();
+            original.files.insert("retired-model".into(), retired_file);
+            store.install(original);
+
+            let snapshot = store.model_sets(engine)?;
+            let set = &snapshot.sets()?[0];
+            replacement.sequence += 1;
+            store.install(replacement);
+
+            assert!(!store.current().catalogue.files.contains_key("retired-model"));
+            assert_eq!(snapshot.role_file(set, role)?.path, "models/retired.gguf");
+            let refreshed = store.model_sets(engine)?;
+            assert!(!snapshot.same_snapshot(&refreshed));
+            assert!(refreshed.role_file(set, role).unwrap_err().to_string().contains("retired-model"));
+            assert_ne!(refreshed.role_file(&refreshed.sets()?[0], role)?.path, "models/retired.gguf");
+        }
+        Ok(())
+    }
 
     #[tokio::test]
     async fn concurrent_refreshes_publish_the_highest_revision_in_either_order() -> Result<()> {

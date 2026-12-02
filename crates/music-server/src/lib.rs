@@ -9924,13 +9924,13 @@ async fn ace_music_profiles() -> Result<Json<Value>, (StatusCode, Json<ApiError>
     let root = native_profile_root()?;
     let installed = ace::resolve_installation(&root);
     native_profile_catalog(move || {
-        serde_json::json!({
+        Ok(serde_json::json!({
             "engine": ace::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
             "adapter_runtime_update": installed.adapter_runtime_update(),
             "selected_executable": native_executable_profile(&root, ace::ENGINE_ID, installed.executable()),
-            "profiles": installed.profiles(),
-        })
+            "profiles": installed.profiles()?,
+        }))
     }).await
 }
 
@@ -9938,13 +9938,13 @@ async fn minimax_music_profiles() -> Result<Json<Value>, (StatusCode, Json<ApiEr
     let root = native_profile_root()?;
     let installed = native_minimax::Runtime::resolve_installation(&root);
     native_profile_catalog(move || {
-        serde_json::json!({
+        Ok(serde_json::json!({
             "engine": native_minimax::ENGINE_ID,
             "engine_installed": installed.engine_installed(),
             "adapter_runtime_update": installed.adapter_runtime_update(&root),
             "selected_executable": native_executable_profile(&root, native_minimax::ENGINE_ID, installed.executable()),
-            "profiles": installed.profiles(),
-        })
+            "profiles": installed.profiles()?,
+        }))
     }).await
 }
 
@@ -9962,15 +9962,20 @@ fn native_executable_profile(root: &std::path::Path, engine: &str, executable: O
 }
 
 async fn native_profile_catalog(
-    read: impl FnOnce() -> Value + Send + 'static,
+    read: impl FnOnce() -> anyhow::Result<Value> + Send + 'static,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let mut catalog = tokio::task::spawn_blocking(read)
         .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+        .map_err(|error| native_profile_error(error.into()))?
+        .map_err(native_profile_error)?;
     if let Some(engine) = catalog["engine"].as_str().map(str::to_owned) {
         native_music_models::describe(&engine, &mut catalog["profiles"]).await;
     }
     Ok(Json(catalog))
+}
+
+fn native_profile_error(error: anyhow::Error) -> (StatusCode, Json<ApiError>) {
+    typed_coded_error(StatusCode::INTERNAL_SERVER_ERROR, "engine_failed", format!("{error:#}"))
 }
 
 /// Recent native engine output: `/job` reports a phase, everything finer lives

@@ -14,30 +14,32 @@ const TE_QWEN3_0_6B_BF16: Weight = Weight {
 pub(crate) const ROLES: [&str; 4] = ["dit", "lm", "text_encoder", "vae"];
 
 /// The model sets of the component catalogue in use, built once per catalogue.
-fn profiles() -> &'static [Profile] {
-    static CACHE: std::sync::Mutex<Option<(u64, &'static [Profile])>> = std::sync::Mutex::new(None);
-    let sequence = crate::components::sequence();
-    let mut cache = CACHE.lock().expect("ACE-Step set cache");
-    if let Some((seen, list)) = *cache {
-        if seen == sequence {
-            return list;
+fn profiles() -> Result<&'static [Profile]> {
+    use crate::components::{self, ModelSets};
+    static CACHE: std::sync::Mutex<Option<(ModelSets, &'static [Profile])>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().map_err(|_| anyhow::anyhow!("ACE-Step set cache is poisoned"))?;
+    let snapshot = components::model_sets(ENGINE_ID)?;
+    if let Some((seen, list)) = cache.as_ref() {
+        if seen.same_snapshot(&snapshot) {
+            return Ok(*list);
         }
     }
     let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
-    let list: Vec<Profile> = crate::components::sets(ENGINE_ID)
-        .into_iter()
+    let list = snapshot.sets()?
+        .iter()
         .map(|set| {
-            let weights = ROLES.map(|role| {
-                let file = crate::components::file(&set.roles[role]).expect("checked by the catalogue");
+            let label = set.label.get("en").with_context(|| format!("ACE-Step set {} has no English name", set.id))?;
+            let [dit, lm, encoder, vae] = ROLES.map(|role| snapshot.role_file(set, role));
+            let weights = [dit?, lm?, encoder?, vae?].map(|file| {
                 let name = file.path.rsplit('/').next().unwrap_or(&file.path);
                 Weight { name: leak(name), bytes: file.bytes, sha256: Some(leak(&file.sha256)) }
             });
-            Profile { id: leak(&set.id), label: leak(&set.label["en"]), vram_gb: set.vram_gb, weights }
+            Ok(Profile { id: leak(&set.id), label: leak(label), vram_gb: set.vram_gb, weights })
         })
-        .collect();
+        .collect::<Result<Vec<_>>>()?;
     let list: &'static [Profile] = Box::leak(list.into_boxed_slice());
-    *cache = Some((sequence, list));
-    list
+    *cache = Some((snapshot, list));
+    Ok(list)
 }
 
 use super::Launch;
@@ -94,15 +96,15 @@ fn installation(data_root: &Path) -> Installation {
 }
 
 /// The files of a model set and their exact sizes, `None` for an unknown set.
-pub(crate) fn profile_weights(id: &str) -> Option<Vec<(&'static str, u64)>> {
-    profiles()
+pub(crate) fn profile_weights(id: &str) -> Result<Option<Vec<(&'static str, u64)>>> {
+    Ok(profiles()?
         .iter()
         .find(|profile| profile.id == id)
-        .map(|profile| profile.weights.iter().map(|weight| (weight.name, weight.bytes)).collect())
+        .map(|profile| profile.weights.iter().map(|weight| (weight.name, weight.bytes)).collect()))
 }
 
-pub(crate) fn profile_ids() -> impl Iterator<Item = &'static str> {
-    profiles().iter().map(|profile| profile.id)
+pub(crate) fn profile_ids() -> Result<impl Iterator<Item = &'static str>> {
+    Ok(profiles()?.iter().map(|profile| profile.id))
 }
 
 pub(crate) fn resolve_installation(data_root: &Path) -> Installation {
@@ -222,8 +224,8 @@ impl Installation {
         })
     }
 
-    pub fn profiles(&self) -> Vec<InstalledProfile> {
-        profiles()
+    pub fn profiles(&self) -> Result<Vec<InstalledProfile>> {
+        Ok(profiles()?
             .iter()
             .map(|profile| {
                 let (root, mut status) = self.profile_root(profile);
@@ -232,7 +234,7 @@ impl Installation {
                 }
                 status
             })
-            .collect()
+            .collect())
     }
 
     fn profile_adapters(&self, profile: &Profile, root: &Path) -> Vec<crate::adapters::Installed> {
@@ -270,7 +272,7 @@ impl Installation {
     }
 
     pub fn launch(&self, profile_id: &str) -> Result<Launch> {
-        let profile = profiles()
+        let profile = profiles()?
             .iter()
             .find(|profile| profile.id == profile_id)
             .with_context(|| format!("unknown ACE-Step profile {profile_id}"))?;
@@ -278,7 +280,8 @@ impl Installation {
     }
 
     pub fn launch_replay(&self, profile_id: &str, replay: &serde_json::Value) -> Result<Launch> {
-        let declared = profiles().iter().find(|profile| profile.id == profile_id);
+        let profiles = profiles()?;
+        let declared = profiles.iter().find(|profile| profile.id == profile_id);
         let slots = [
             ("synth_model", "dit", 0),
             ("lm_model", "lm", 1),
@@ -297,7 +300,7 @@ impl Installation {
 
         let resolve = |(key, kind, index): (&str, &str, usize)| -> Result<Weight> {
             match replay.get(key).and_then(serde_json::Value::as_str) {
-                Some(name) => released_replay_weight(kind, name)
+                Some(name) => released_replay_weight(profiles, kind, name)
                     .with_context(|| format!("ACE-Step replay model {name} is not in the released {kind} catalogue")),
                 None => declared.map(|profile| profile.weights[index])
                     .with_context(|| format!("ACE-Step replay needs the original {key} filename or a recorded profile")),
@@ -522,14 +525,15 @@ mod tests {
 
     #[test]
     fn catalogue_uses_the_release_profile_ids_and_exact_totals() {
-        assert_eq!(profiles().len(), 7);
+        let profiles = profiles().unwrap();
+        assert_eq!(profiles.len(), 7);
         let root = Path::new("this-path-does-not-need-to-exist");
-        let minimal = profiles()[0].status(root);
+        let minimal = profiles[0].status(root);
         assert_eq!(minimal.id, "minimal");
         assert_eq!(minimal.total_bytes, 3_277_122_816);
         assert_eq!(minimal.missing.len(), 4);
         assert!(!minimal.ready);
-        let native = profiles()[6].status(root);
+        let native = profiles[6].status(root);
         assert_eq!(native.id, "native");
         assert_eq!(native.total_bytes, 19_897_296_928);
     }
@@ -727,14 +731,14 @@ mod discovery_tests {
 
 // Additional variants from the released ACE-Step Studio 318cc0ad catalogue.
 // Legacy custom sets store their concrete model filenames in the replay.
-fn released_replay_weight(kind: &str, name: &str) -> Option<Weight> {
+fn released_replay_weight(profiles: &[Profile], kind: &str, name: &str) -> Option<Weight> {
     let index = match kind {
         "dit" => 0,
         "lm" => 1,
         "vae" => 3,
         _ => return None,
     };
-    if let Some(weight) = profiles()
+    if let Some(weight) = profiles
         .iter()
         .map(|profile| profile.weights[index])
         .find(|weight| weight.name == name)
