@@ -21,7 +21,7 @@ import { libraryChanged, librarySongsNow, queryClient, updateLibraryPlaylists, u
 import { preferredTakeStrings } from './i18n/preferredTake';
 import { useGenerations } from './services/generations';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
-import { Song, View, Playlist, type MusicEngine } from './types';
+import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
 import { isMusicEngine, isProfileMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
 import { sendCompletedSongsNotification } from './services/songNotifications';
 // Resizable panel hook
@@ -288,9 +288,9 @@ export function useSongReactions(
     return { done, isLatest };
   };
 
-  const setSongLiked = async (id: string, liked: boolean) => {
+  const setSongLiked = async (id: string, liked: boolean, retry = false) => {
     const before = songReactionNow(id);
-    if (Boolean(before.liked) === liked && !songReactionQueues.current.get(id)?.pending) return;
+    if (!retry && Boolean(before.liked) === liked && !songReactionQueues.current.get(id)?.pending) return;
     const optimistic = liked
       ? { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date() }
       : unlikedReaction;
@@ -302,8 +302,12 @@ export function useSongReactions(
   };
 
   const toggleLike = (songId: string) => {
-    void setSongLiked(songId, !songReactionNow(songId).liked)
-      .catch((error: unknown) => showRatingFailure(error, () => toggleLike(songId)));
+    const liked = !songReactionNow(songId).liked;
+    const save = (retry = false) => {
+      void setSongLiked(songId, liked, retry)
+        .catch((error: unknown) => showRatingFailure(error, () => save(true)));
+    };
+    save();
   };
 
   const showRatingFailure = (error: unknown, retry?: () => void) => {
@@ -469,7 +473,7 @@ function AppContent() {
     let timer: number | undefined;
     const ask = () => {
       readUpdatePlan().then(
-        (update) => { if (!stopped) setUpdateShown(update.plan.show); },
+        (update) => { if (!stopped && update.plan.show) setUpdateShown(true); },
         (problem: unknown) => {
           console.error('the update plan was not read', problem);
           if (!stopped) timer = window.setTimeout(ask, 2000);
@@ -483,6 +487,7 @@ function AppContent() {
   const [rvcSongId, setRvcSongId] = useState<string | null>(null);
   const [stemsSongId, setStemsSongId] = useState<string | null>(null);
   const [toolsTool, setToolsTool] = useState<ToolId | null>(null);
+  const [toolsVisit, setToolsVisit] = useState(0);
   const [recogniseReturn, setRecogniseReturn] = useState<{ songId: string; used: boolean } | null>(null);
   // Which of the three situations the studio is in. It starts unknown, and
   // unknown must not look like "nothing is installed": showing the download
@@ -723,7 +728,11 @@ function AppContent() {
     return () => window.removeEventListener('yue:compare', openCompare);
   }, [pausePlayer]);
   const selectedSongRef = useRef<Song | null>(null);
-  const loadedTrackRef = useRef<Pick<Song, 'id' | 'activeVersion'> | null>(null);
+  const loadedTrackRef = useRef<(Pick<Song, 'id' | 'activeVersion'> & {
+    controller: AbortController;
+    recovery: 'available' | 'checking' | 'spent';
+    retryVersion?: string;
+  }) | null>(null);
   const changePlaybackRate = useCallback((rate: number) => {
     if (audioRef.current) setLibraryPlaybackRate(audioRef.current, rate);
     setPlaybackRate(rate);
@@ -935,7 +944,8 @@ function AppContent() {
   };
 
   const handleOpenLibraryTake = (song: Song) => {
-    handleBackFromPlaylist();
+    setUpdateShown(false);
+    navigateToLibrary();
     handleShowDetails(song);
   };
 
@@ -950,7 +960,7 @@ function AppContent() {
   };
 
   // Song Update Handler
-  const handleSongUpdate = (updatedSong: Song) => {
+  const handleSongUpdate = useCallback((updatedSong: Song) => {
     const cached = librarySongsNow()?.find(song => song.id === updatedSong.id);
     const edited = cached ? { ...updatedSong, ...songReaction(cached) } : updatedSong;
     updateLibrarySongs(songs => songs.map(song => song.id === edited.id ? edited : song));
@@ -960,7 +970,7 @@ function AppContent() {
     setPlayQueue(queue => queue.some(song => song.id === edited.id && (song.activeVersion ?? 'original') !== version)
       ? queue.map(song => song.id === edited.id ? edited : song)
       : queue);
-  };
+  }, []);
 
   // The interface scale kept from the last session, and Ctrl with plus, minus, nought or the wheel to change it.
   // The Winamp mode zooms the page for its skin and leaves the shortcuts alone while it is open.
@@ -1042,6 +1052,7 @@ function AppContent() {
           : null);
         setStemsSongId(typeof state?.toolsSongId === 'string' ? state.toolsSongId : null);
         setToolsTool(tool ?? null);
+        if (path === '/tools') setToolsVisit(visit => visit + 1);
         setCurrentView('tools');
       } else if (path === '/adapters' || path === '/voices') {
         setCurrentView(path.slice(1) as View);
@@ -1060,19 +1071,63 @@ function AppContent() {
   const libraryQueue = useMemo(() => foldStems(librarySongs, librarySongs).songs, [librarySongs]);
   const getActiveQueue = () => (playQueue.length > 0 ? playQueue : libraryQueue);
 
-  const unavailableAudioMessage = t('songNotAvailable');
+  const handlePlaybackError = useCallback(async (audio: HTMLAudioElement, error: unknown, mayBeMissing: boolean) => {
+    const loaded = loadedTrackRef.current;
+    if (loaded?.recovery === 'checking') return;
+    const unavailable = t('songNotAvailable');
+    if (mayBeMissing && loaded?.recovery === 'available' && loaded.activeVersion && loaded.activeVersion !== 'original') {
+      const source = new URL(audio.src, audio.ownerDocument.baseURI);
+      const songPath = encodeURIComponent(loaded.id);
+      if (source.pathname === `/v1/library/media/${songPath}` && source.searchParams.get('audioVersion') === loaded.activeVersion) {
+        loaded.recovery = 'checking';
+        const { signal } = loaded.controller;
+        // MediaError does not expose the HTTP status. HEAD checks it without downloading the audio again.
+        try {
+          const media = await fetch(source.href, { method: 'HEAD', cache: 'no-store', signal });
+          if (signal.aborted) return;
+          if (media.status === 404) {
+            const response = await fetch(apiUrl(`/v1/library/songs/${songPath}`), { cache: 'no-store', signal });
+            if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
+            const record: NativeLibrarySong = await response.json();
+            if (signal.aborted) return;
+            const refreshed = mapNativeLibrarySong(record);
+            const version = refreshed.activeVersion ?? 'original';
+            if (refreshed.id === loaded.id && refreshed.audioUrl && version !== loaded.activeVersion
+                && !(record.metadata && Object.hasOwn(record.metadata, 'deleted_at'))) {
+              loaded.retryVersion = version;
+              handleSongUpdate(refreshed);
+              return;
+            }
+          }
+        } catch (reason) {
+          if (signal.aborted) return;
+          loaded.recovery = 'spent';
+          setIsPlaying(false);
+          failureToast(unavailable, reason);
+          return;
+        }
+        loaded.recovery = 'spent';
+      }
+    }
+    console.error('Playback failed:', error);
+    showToast(mayBeMissing ? unavailable : t('unableToPlay'), 'error');
+    setIsPlaying(false);
+  }, [failureToast, handleSongUpdate, showToast, t]);
+  const onMediaFailure = useEffectEvent((audio: HTMLAudioElement) => {
+    const error = audio.error;
+    if (error && error.code !== MediaError.MEDIA_ERR_ABORTED) {
+      void handlePlaybackError(audio, error, error.code === MediaError.MEDIA_ERR_NETWORK || error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
+    }
+  });
   const playAudio = useCallback(async (audio: HTMLAudioElement) => {
+    const loaded = loadedTrackRef.current;
     try {
       await audio.play();
     } catch (err) {
-      if (err instanceof Error && err.name === 'AbortError') return;
-      console.error('Playback failed:', err);
-      if (err instanceof Error && err.name === 'NotSupportedError') {
-        showToast(unavailableAudioMessage, 'error');
-      }
-      setIsPlaying(false);
+      if (loaded !== loadedTrackRef.current || loaded?.controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      await handlePlaybackError(audio, err, err instanceof Error && err.name === 'NotSupportedError');
     }
-  }, [showToast, unavailableAudioMessage]);
+  }, [handlePlaybackError]);
   const playAudioFromEffect = useEffectEvent(playAudio);
 
   const playNext = useCallback(() => {
@@ -1226,17 +1281,7 @@ function AppContent() {
       playNextRef.current();
     };
 
-    const onError = (e: Event) => {
-      if (audio.error && audio.error.code !== 1) {
-        console.error("Audio playback error:", audio.error);
-        if (audio.error.code === 4) {
-          showToast(t('songNotAvailable'), 'error');
-        } else {
-          showToast(t('unableToPlay'), 'error');
-        }
-      }
-      setIsPlaying(false);
-    };
+    const onError = () => onMediaFailure(audio);
 
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
@@ -1246,6 +1291,8 @@ function AppContent() {
     audio.addEventListener('error', onError);
 
     return () => {
+      loadedTrackRef.current?.controller.abort();
+      loadedTrackRef.current = null;
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -1266,7 +1313,12 @@ function AppContent() {
       id: currentSong.id, audioUrl: currentSong.audioUrl, activeVersion: currentSong.activeVersion,
     }, loadedTrack?.activeVersion);
     if (loaded) {
-      loadedTrackRef.current = currentSong;
+      loadedTrack?.controller.abort();
+      const isRetry = loadedTrack?.id === currentSong.id && loadedTrack.retryVersion === (currentSong.activeVersion ?? 'original');
+      loadedTrackRef.current = {
+        id: currentSong.id, activeVersion: currentSong.activeVersion, controller: new AbortController(),
+        recovery: isRetry ? 'spent' : 'available',
+      };
       setPlaybackRate(1);
     }
     if (isPlaying) void playAudioFromEffect(audio);
@@ -1388,30 +1440,36 @@ function AppContent() {
   };
 
   const libraryLookup = useRef(0);
-  const openLibrarySong = async (songId: string) => {
+  const openLibrarySong = async (songId: string): Promise<
+    { status: 'opened' | 'missing' | 'superseded' } | { status: 'binned'; title: string }
+  > => {
     const lookup = ++libraryLookup.current;
     try {
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}`);
-      if (lookup !== libraryLookup.current) return 'superseded';
-      if (response.status === 404) return 'missing';
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
+      if (response.status === 404) return { status: 'missing' };
       if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-      const song = mapNativeLibrarySong(await response.json());
-      if (lookup !== libraryLookup.current) return 'superseded';
+      const record: NativeLibrarySong = await response.json();
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
+      if (record.metadata && Object.hasOwn(record.metadata, 'deleted_at')) {
+        return { status: 'binned', title: record.title };
+      }
+      const song = mapNativeLibrarySong(record);
       if (!librarySongsNow()?.some(entry => entry.id === song.id)) {
         try {
-          await queryClient.invalidateQueries({ queryKey: ['library', 'songs'], exact: true }, { throwOnError: true });
+          await queryClient.invalidateQueries(librarySongQuery, { throwOnError: true });
+          if (lookup !== libraryLookup.current) return { status: 'superseded' };
+          if (!librarySongsNow()?.some(entry => entry.id === song.id)) return { status: 'missing' };
         } catch (reason) {
-          if (lookup !== libraryLookup.current) return 'superseded';
+          if (lookup !== libraryLookup.current) return { status: 'superseded' };
           failureToast(failureStrings[language].songs, reason);
         }
-        if (lookup !== libraryLookup.current) return 'superseded';
       }
-      handleShowDetails(song);
-      setCurrentView('library');
+      handleOpenLibraryTake(song);
       if (librarySongsNow()?.some(entry => entry.id === song.id)) setLibraryReveal({ songId });
-      return 'opened';
+      return { status: 'opened' };
     } catch (reason) {
-      if (lookup !== libraryLookup.current) return 'superseded';
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
       throw reason;
     }
   };
@@ -1419,7 +1477,19 @@ function AppContent() {
   const showLibrarySong = useEffectEvent(async (songId: string) => {
     const strings = toolResultStrings[language];
     try {
-      if (await openLibrarySong(songId) === 'missing') showToast(strings.songGone, 'info');
+      const result = await openLibrarySong(songId);
+      if (result.status === 'missing') showToast(strings.songGone, 'info');
+      if (result.status === 'binned') {
+        showToast(t('songDeleted'), 'error', {
+          label: t('trashRestore'),
+          onClick: () => {
+            void restoreTrashedSong(songId).then(() => {
+              libraryChanged();
+              showToast(t('trashRestored').replace('{title}', result.title));
+            }).catch((reason: unknown) => failureToast(failureStrings[language].songRestore, reason));
+          },
+        });
+      }
     } catch (reason) {
       failureToast(strings.songOpenFailed, reason);
     }
@@ -1449,8 +1519,9 @@ function AppContent() {
       if (view !== 'library') throw new Error('song_id is for the library view');
       if (typeof song_id !== 'string') throw new Error('song_id must be a string');
       const result = await openLibrarySong(song_id);
-      if (result === 'missing') throw new Error(`song not found: ${song_id}`);
-      if (result === 'superseded') return { text: `Opening song ${song_id} was superseded by another lookup.` };
+      if (result.status === 'missing') throw new Error(`song not found: ${song_id}`);
+      if (result.status === 'binned') throw new Error(`"${result.title}" is in the library's bin; restore it in Library - Bin to work with it`);
+      if (result.status === 'superseded') return { text: `Opening song ${song_id} was superseded by another lookup.` };
       return { text: `On library, song ${song_id} open.` };
     }
     if (!VIEWS.includes(view as View)) throw new Error(`Pages: ${VIEWS.join(', ')}.`);
@@ -1604,6 +1675,7 @@ function AppContent() {
         pausePlayer();
         if (audioRef.current) {
           audioRef.current.src = '';
+          loadedTrackRef.current?.controller.abort();
           loadedTrackRef.current = null;
         }
       }
@@ -1745,7 +1817,7 @@ function AppContent() {
 
 
 
-  const handleBackFromPlaylist = () => {
+  const navigateToLibrary = () => {
     setViewingPlaylistId(null);
     setCurrentView('library');
     if (window.location.pathname !== '/library') window.history.pushState({}, '', '/library');
@@ -1868,7 +1940,7 @@ function AppContent() {
   const renderContent = (view: typeof currentView = currentView) => {
     switch (view) {
       case 'tools':
-        return <StudioToolsPanel initialSongId={recogniseReturn?.songId ?? stemsSongId} initialTool={recogniseReturn ? 'recognise' : toolsTool}
+        return <StudioToolsPanel key={toolsVisit} initialSongId={recogniseReturn?.songId ?? stemsSongId} initialTool={recogniseReturn ? 'recognise' : toolsTool}
           onRecogniseSongChange={songId => {
             const path = window.location.pathname;
             if (path !== '/tools' && path !== '/tools/recognise') return;
@@ -1934,7 +2006,7 @@ function AppContent() {
             <div className="min-w-0 flex-1 overflow-hidden">
               <PlaylistDetail
                 playlistId={viewingPlaylistId}
-                onBack={handleBackFromPlaylist}
+                onBack={navigateToLibrary}
                 onPlaySong={playFromPlaylist(viewingPlaylistId)}
                 onCreateHere={() => {
                   chooseCreatePlaylist(viewingPlaylistId);
@@ -1981,7 +2053,6 @@ function AppContent() {
         // through. They used to be the same page, which made a running studio
         // look like it owed 26 GB.
         if (nativeModels === 'offline') return <StudioOffline />;
-        if (updateShown) return <UpdateScreen onLeave={() => setUpdateShown(false)} />;
         if (!nativeSetupReady && !enteredOtherEditor && setupQuery.data?.engine_paused !== true) {
           // Until the studio has answered, and while the engine is coming up,
           // this is a wait - not a decision. The download page appears only
@@ -2124,8 +2195,8 @@ function AppContent() {
           className="inline-flex size-11 shrink-0 items-center justify-center text-zinc-600 hover:text-black dark:text-zinc-300 dark:hover:text-white">
           <Menu size={20} />
         </button>
-        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-zinc-900 dark:text-white">{pageTitle}</span>
-        {showingCreate && <button type="button" onClick={() => setMobileShowList(!mobileShowList)}
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-zinc-900 dark:text-white">{updateShown ? t('updateTitle') : pageTitle}</span>
+        {showingCreate && !updateShown && <button type="button" onClick={() => setMobileShowList(!mobileShowList)}
           className="relative inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-zinc-300 px-3 text-xs font-semibold text-zinc-800 before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] dark:border-white/15 dark:text-zinc-100">
           {mobileShowList ? t('createSong') : t('viewList')}
           <List size={15} aria-hidden />
@@ -2149,18 +2220,22 @@ function AppContent() {
         <Sidebar
           currentView={currentView}
           onNavigate={(v) => {
-            setCurrentView(v);
+            setUpdateShown(false);
+            if (v === 'library') navigateToLibrary();
+            else setCurrentView(v);
             if (v === 'create') {
               setMobileShowList(false);
               window.history.pushState({}, '', '/');
-            } else if (v === 'library') {
-              window.history.pushState({}, '', '/library');
             } else if (v === 'search') {
               window.history.pushState({}, '', '/search');
             } else if (v === 'news') {
               window.history.pushState({}, '', '/news');
             } else if (v === 'tools') {
-              window.history.pushState({ toolsSongId: stemsSongId }, '', '/tools');
+              setToolsTool(null);
+              setStemsSongId(null);
+              setRecogniseReturn(returning => returning?.used ? null : returning);
+              setToolsVisit(visit => visit + 1);
+              window.history.pushState({}, '', '/tools');
             } else if (v === 'adapters' || v === 'voices') {
               window.history.pushState({}, '', `/${v}`);
             }
@@ -2185,10 +2260,17 @@ function AppContent() {
           onToggleJournal={() => setJournalOpen(open => !open)}
         />
 
-        <main aria-label={pageTitle} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
-          {createKept && <Activity mode={showingCreate ? 'visible' : 'hidden'}>{renderContent('create')}</Activity>}
-          {!(createKept && showingCreate) && renderContent()}
-        </main>
+        {updateShown && (
+          <main aria-label={t('updateTitle')} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <UpdateScreen onLeave={() => setUpdateShown(false)} />
+          </main>
+        )}
+        <Activity mode={updateShown ? 'hidden' : 'visible'}>
+          <main aria-label={pageTitle} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            {createKept && <Activity mode={showingCreate ? 'visible' : 'hidden'}>{renderContent('create')}</Activity>}
+            {!(createKept && showingCreate) && renderContent()}
+          </main>
+        </Activity>
       </div>
 
       {(currentSong || selectedSong) && <Player
@@ -2350,7 +2432,7 @@ function AppContent() {
       />
 
       {/* Mobile Details Modal */}
-      {showMobileDetails && selectedShown && (
+      {!updateShown && showMobileDetails && selectedShown && (
         <div className={`fixed inset-0 z-60 flex justify-end ${currentView === 'create' || currentView === 'library' || currentView === 'playlist' ? 'xl:hidden' : ''}`}>
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in"
