@@ -3,6 +3,7 @@ import { SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
 import { CatalogSearch } from './kit/Catalog';
 import { Disclosure } from './kit/Disclosure';
 import { FIELD_CONTROL, FieldHint } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { Skeleton } from './kit/Skeleton';
@@ -91,7 +92,7 @@ const HINT = 'mt-1 text-[11px] leading-4 text-zinc-500';
 
 /** A number typed freely: the text is kept as typed, a value inside the bounds
  * is taken at once, and leaving the field brings it inside them. */
-const NumberField: React.FC<{ label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; integer?: boolean; disabled?: boolean; hint?: string }> = ({ label, value, onChange, min, max, step, integer, disabled, hint }) => {
+const NumberField: React.FC<{ label: string; value: number; onChange: (value: number) => void; min?: number; max?: number; step?: number; integer?: boolean; disabled?: boolean; hint?: string; hintMore?: string }> = ({ label, value, onChange, min, max, step, integer, disabled, hint, hintMore }) => {
   const [text, setText] = useState(String(value));
   useEffect(() => {
     setText(current => (Number(current) === value && current.trim() !== '' ? current : String(value)));
@@ -109,7 +110,7 @@ const NumberField: React.FC<{ label: string; value: number; onChange: (value: nu
   };
   return (
     <label className="block">
-      <span className={LABEL}>{label}</span>
+      <span className={LABEL}>{label}{hintMore && <>{' '}<Hint text={hintMore} /></>}</span>
       <input
         type="number"
         value={text}
@@ -130,16 +131,16 @@ const NumberField: React.FC<{ label: string; value: number; onChange: (value: nu
   );
 };
 
-const Choice = <T extends string>({ label, value, options, onChange }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void }) => (
+const Choice = <T extends string>({ label, value, options, onChange, hintMore }: { label: string; value: T; options: { value: T; label: string }[]; onChange: (value: T) => void; hintMore?: string }) => (
   <label className="block">
-    <span className={LABEL}>{label}</span>
+    <span className={LABEL}>{label}{hintMore && <>{' '}<Hint text={hintMore} /></>}</span>
     <Select<T> label={label} value={value} onChange={onChange} className="mt-1" inputClassName={CONTROL} options={options} />
   </label>
 );
 
 /** Every setting of a run, as the engine lists them, starting from its recipe. */
 const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeField[]; onChange: (recipe: Recipe) => void; only?: string[]; except?: string[] }> = ({ recipe, defaults, fields, onChange, only, except }) => {
-  const { tt } = useStrings();
+  const { t, tt } = useStrings();
   const holds = (condition?: FieldCondition) => condition !== undefined && condition.values.includes(String(recipe[condition.field]));
   const groups: string[] = [];
   for (const field of fields) {
@@ -165,6 +166,7 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
         <React.Fragment key={field.key}>
           <Choice
             label={label}
+            hintMore={field.key === 'preset' ? t('trainingHint_presetMore') : undefined}
             value={String(value)}
             options={(field.choices ?? []).map(choice => ({ value: choice, label: tt(`trainingChoice_${choice}`) }))}
             onChange={next => onChange({ ...recipe, [field.key]: next })}
@@ -183,6 +185,7 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
         integer={field.kind === 'integer'}
         disabled={off}
         hint={hint}
+        hintMore={field.key === 'target_kl' ? t('trainingHint_target_klMore') : undefined}
         onChange={next => onChange({ ...recipe, [field.key]: next })}
       />
     );
@@ -1161,7 +1164,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
       {run.output_adapter && <p className="mt-3 text-xs">{t('trainingLoraName')}: <code>{run.output_adapter}</code></p>}
       {run.checkpoints.length > 0 && (
         <div className="mt-3">
-          <p className={LABEL}>{t('trainingCheckpoints')}</p>
+          <p className={LABEL}>{t('trainingCheckpoints')}{' '}<Hint text={t('trainingCheckpointFilesMore')} /></p>
           {run.engine === 'yue2-cpp' && <button className={OUTLINE} type="button" disabled={preparingTakes} onClick={() => void compareCheckpoints()}>
             {preparingTakes ? <Loader2 size={14} className="animate-spin" /> : <Headphones size={14} />}
             {{ en: 'Compare all checkpoints · 35 s per take', ru: 'Сравнить все чекпойнты · 35 с на дубль', pt: 'Comparar checkpoints · 35 s por tomada', ja: '全チェックポイントを比較 · 各35秒', ko: '전체 체크포인트 비교 · 테이크당 35초', zh: '比较所有检查点 · 每个版本 35 秒', hu: 'Mentett modellállapotok összehasonlítása · 35 mp felvételenként', de: 'Alle Checkpoints vergleichen · 35 s pro Aufnahme' }[language]}

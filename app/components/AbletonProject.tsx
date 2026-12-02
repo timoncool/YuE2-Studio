@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, SlidersHorizontal } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -64,7 +65,7 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
   return (
     <section className="mt-5 border-t border-zinc-200 pt-4 text-xs dark:border-white/10" data-testid="ableton-project">
       <h3 className="flex items-center gap-1.5 text-sm font-bold text-zinc-900 dark:text-white"><SlidersHorizontal size={14} />{t('exportLiveTitle')}</h3>
-      <p className="mt-1.5 leading-5 text-zinc-500">{t('exportLiveHint')}</p>
+      <p className="mt-1.5 leading-5 text-zinc-500">{t('exportLiveHint')}{' '}<Hint text={t('exportLiveHintMore')} /></p>
       {error && <div className="mt-2"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>}
       {made && (
         <div className="mt-2 space-y-1 leading-5 text-zinc-600 dark:text-zinc-300">

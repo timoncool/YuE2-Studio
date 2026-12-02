@@ -1,4 +1,5 @@
 import React, { useId, type ReactNode } from 'react';
+import { Hint } from './Hint';
 
 const TONES = {
   ready: 'bg-emerald-500/10 text-emerald-700 dark:text-emerald-300',
@@ -27,11 +28,12 @@ export function ActionRow({ children }: { children: ReactNode }) {
  * one column, one action slot under a divider (download first, then the action, then its progress), the result and
  * the error of this tool.
  */
-export function ToolCard({ icon, title, state, description, children, action, result, error }: {
+export function ToolCard({ icon, title, state, description, descriptionMore, children, action, result, error }: {
   icon: ReactNode;
   title: string;
   state?: ReactNode;
   description?: ReactNode;
+  descriptionMore?: string;
   children?: ReactNode;
   action?: ReactNode;
   result?: ReactNode;
@@ -42,7 +44,7 @@ export function ToolCard({ icon, title, state, description, children, action, re
     <section aria-labelledby={heading} className="rounded-2xl border border-zinc-200 bg-zinc-50 p-5 dark:border-white/10 dark:bg-white/3">
       <header className="flex items-center gap-2.5">
         <span className="shrink-0 text-pink-500" aria-hidden>{icon}</span>
-        <h2 id={heading} className="min-w-0 flex-1 text-xl leading-7 font-semibold text-zinc-950 dark:text-white">{title}</h2>
+        <h2 id={heading} className="min-w-0 flex-1 text-xl leading-7 font-semibold text-zinc-950 dark:text-white">{title}{descriptionMore && <>{' '}<Hint text={descriptionMore} /></>}</h2>
         {state}
       </header>
       {description && <p className="mt-1 text-sm leading-[22px] text-zinc-700 dark:text-zinc-300">{description}</p>}

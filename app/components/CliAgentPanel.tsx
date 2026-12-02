@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { FIELD_CONTROL } from './kit/FieldLabel';
@@ -157,7 +158,7 @@ export const CliAgentPanel: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('cliIntro')}</p>
+      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('cliIntro')}{' '}<Hint text={t('cliIntroMore')} /></p>
       {failed && <FailureNote compact failure={failed} />}
 
       {agents !== null && agents.every((agent) => !agent.installed) && (

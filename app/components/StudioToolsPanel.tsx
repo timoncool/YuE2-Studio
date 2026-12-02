@@ -632,7 +632,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       case 'effects': return onGenerateEffect ? <SoundEffectsTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
       case 'foley': return onGenerateEffect ? <ControlFoleyTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
       case 'midi-editor': return (
-        <ToolCard icon={<KeyboardMusic size={17} />} title={t('midiEdTitle')} description={t('midiEdIntro')}
+        <ToolCard icon={<KeyboardMusic size={17} />} title={t('midiEdTitle')} description={t('midiEdIntro')} descriptionMore={t('midiEdIntroMore')}
           action={<ActionRow><PrimaryButton onClick={() => setMidiEditorOpen(true)}><KeyboardMusic size={14} /> {t('midiEdOpen')}</PrimaryButton></ActionRow>} />
       );
     }

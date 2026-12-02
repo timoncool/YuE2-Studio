@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 
@@ -37,7 +38,7 @@ export const FileTagSettings: React.FC = () => {
   return (
     <section className="space-y-3 text-sm">
       <h3 className="font-semibold">{t('fileTagsTitle')}</h3>
-      <p className="text-zinc-500 dark:text-zinc-400">{t('fileTagsWhy')}</p>
+      <p className="text-zinc-500 dark:text-zinc-400">{t('fileTagsWhy')}{' '}<Hint text={t('fileTagsWhyMore')} /></p>
       <label className="flex cursor-pointer items-center gap-3">
         <input type="checkbox" className="h-4 w-4 accent-pink-500" checked={Boolean(settings)} disabled={settings === null || busy}
                onChange={(event) => { void change(event.target.checked); }} />

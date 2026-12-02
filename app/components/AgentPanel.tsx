@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -90,7 +91,7 @@ export const AgentPanel: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('agentIntro')}</p>
+      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('agentIntro')}{' '}<Hint text={t('agentIntroMore')} /></p>
 
       <div className="space-y-1.5 rounded-xl border border-zinc-200 p-3 text-xs dark:border-white/10">
         <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-200">

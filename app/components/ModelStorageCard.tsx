@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { formatSize } from '../services/fileSize';
 import { FolderCog, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -118,7 +119,7 @@ export const ModelStorageCard: React.FC = () => {
       <p className="mt-0.5 text-zinc-500">
         {t('storageSpace').replace('{free}', size(storage.free_bytes)).replace('{total}', size(storage.total_bytes)).replace('{used}', size(storage.used_bytes))}
       </p>
-      <p className="mt-1.5 leading-5 text-zinc-500">{t('storageHint')}</p>
+      <p className="mt-1.5 leading-5 text-zinc-500">{t('storageHint')}{' '}<Hint text={t('storageHintMore')} /></p>
 
       {running && move && (
         <div className="mt-2">

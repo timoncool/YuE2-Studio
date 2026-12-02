@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { formatSize } from '../services/fileSize';
 import { ExternalLink, FolderOpen, Loader2, Play, RotateCw, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -137,7 +138,7 @@ export const OwnModelPanel: React.FC = () => {
   return (
     <div className="mt-4 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
       <p className="text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{tt('ownModelTitle')}</p>
-      <p className="mt-1 text-[11px] leading-5 text-zinc-500 dark:text-zinc-400">{tt('ownModelHint')}</p>
+      <p className="mt-1 text-[11px] leading-5 text-zinc-500 dark:text-zinc-400">{tt('ownModelHint')}{' '}<Hint text={tt('ownModelHintMore')} /></p>
       <Select<string>
         value={choiceOf(status)}
         onChange={(next) => { if (next !== choiceOf(status)) void choose(next); }}

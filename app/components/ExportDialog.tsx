@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { createPortal } from 'react-dom';
@@ -239,7 +240,7 @@ export const ExportDialog: React.FC = () => {
                 <label className="block"><span className={LABEL}>{t('exportCeiling')}</span><input className={CONTROL} inputMode="decimal" value={customCeiling} disabled={busy} aria-invalid={!Number.isFinite(decimal(customCeiling))} onChange={event => setCustomCeiling(event.target.value)} /></label>
               </>
             )}
-            <p className="col-span-2 text-[11px] leading-4 text-zinc-500">{t('exportHint')}</p>
+            <p className="col-span-2 text-[11px] leading-4 text-zinc-500">{t('exportHint')}{' '}<Hint text={t('exportHintMore')} /></p>
           </div>
         )}
 

@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Dialog } from './kit/Dialog';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { ErrorNote } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { failureStrings } from '../i18n/failures';
@@ -57,10 +58,10 @@ interface VstSlot {
 const CARD = 'rounded-xl border border-zinc-200 p-3 dark:border-white/10';
 const CONTROL = FIELD_CONTROL;
 
-const Toggle: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint: string }> = ({ checked, onChange, label, hint }) => (
+const Toggle: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint: string; hintMore?: string }> = ({ checked, onChange, label, hint, hintMore }) => (
   <div className="flex items-start justify-between gap-3">
     <div className="min-w-0">
-      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{label}</p>
+      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{label}{hintMore && <>{' '}<Hint text={hintMore} /></>}</p>
       <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{hint}</p>
     </div>
     <button
@@ -392,7 +393,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 )}
               </section>
               <section className={CARD}>
-                <Toggle checked={normalizeOn} onChange={setNormalizeOn} label={t('processNormalize')} hint={t('processNormalizeHint')} />
+                <Toggle checked={normalizeOn} onChange={setNormalizeOn} label={t('processNormalize')} hint={t('processNormalizeHint')} hintMore={t('processNormalizeHintMore')} />
                 {normalizeOn && <Slider label={t('peakClipLabel')} value={peakClip} min={0} max={30} step={1} onChange={setPeakClip} />}
               </section>
             </fieldset>

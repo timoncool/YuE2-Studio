@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
 import { formatSize } from '../services/fileSize';
 import { SELF_READ, useSetupStatus } from '../services/studioQueries';
 import { Check, FolderOpen, Loader2, RotateCw, Terminal } from 'lucide-react';
@@ -360,9 +361,9 @@ export const EngineSettings: React.FC = () => {
   const selectedCard = cards?.cards?.find(card => card.uuid === chosenCard);
   const cardMissing = chosenCard !== null && !selectedCard;
 
-  const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number) => (
+  const numberField = (key: NumberKey, label: string, placeholder: string, hint: string, min: number, max: number, step: number, hintMore?: string) => (
     <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-      <span className="mb-1.5 block">{label}</span>
+      <span className="mb-1.5 block">{label}{hintMore && <>{' '}<Hint text={hintMore} /></>}</span>
       <input
         type="number"
         min={min}
@@ -490,7 +491,7 @@ export const EngineSettings: React.FC = () => {
             {t('engineBinBundled')}
           </button>
         </div>
-        <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('engineBinHint')}</span>
+        <span className="mt-2 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('engineBinHint')}{' '}<Hint text={t('engineBinHintMore')} /></span>
         {runtime && (
           <span className="mt-1 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">
             {runtime.running_executable ? `${t('engineBinRunning')}: ${runtime.running_executable}` : runtime.engine_starting ? t('engineBinStarting') : t('engineBinNotRunning')}
@@ -522,7 +523,7 @@ export const EngineSettings: React.FC = () => {
       <div className="grid gap-3 sm:grid-cols-2">
         {numberField('max_batch', t('maxBatchLabel'), '1', t('maxBatchHint'), 1, 8, 1)}
         {numberField('max_seq', t('maxSeqLabel'), tt('maxSeqAuto'), t('maxSeqHintYue'), 8192, 24576, 1024)}
-        {numberField('chunk_overlap_seconds', t('chunkOverlapLabel'), '30', t('chunkOverlapHint'), 0, 45, 1)}
+        {numberField('chunk_overlap_seconds', t('chunkOverlapLabel'), '30', t('chunkOverlapHint'), 0, 45, 1, t('chunkOverlapHintMore'))}
       </div>
       {inEffect && (
         <div className="-mt-1 space-y-0.5 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
@@ -556,7 +557,7 @@ export const EngineSettings: React.FC = () => {
         <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{cardText.fineTuningHint}</p>
         <div className="mt-2 divide-y divide-zinc-100 dark:divide-white/5">
           <label className="block py-2">
-            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('flashAttentionLabel')}</span>
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('flashAttentionLabel')}{' '}<Hint text={tt('flashAttentionHintMore')} /></span>
             <Select<string>
               label={tt('flashAttentionLabel')}
               value={options.flash_attention}
@@ -569,7 +570,7 @@ export const EngineSettings: React.FC = () => {
           </label>
 
           <label className="block py-2">
-            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('kvCacheLabel')}</span>
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{tt('kvCacheLabel')}{' '}<Hint text={tt('kvCacheHintMore')} /></span>
             <Select<string>
               label={tt('kvCacheLabel')}
               value={options.kv_cache}
@@ -599,7 +600,7 @@ export const EngineSettings: React.FC = () => {
           />
 
           <div className="py-2">
-            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('extraArgsLabel')}</span>
+            <span className="block text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('extraArgsLabel')}{' '}<Hint text={t('extraArgsHintMore')} /></span>
             <div className="mt-2 space-y-2">
               <textarea
                 value={options.extra_args}

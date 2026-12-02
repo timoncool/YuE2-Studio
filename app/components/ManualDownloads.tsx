@@ -1,4 +1,5 @@
 import React, { useState } from 'react';
+import { Hint } from './kit/Hint';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 
@@ -69,7 +70,7 @@ export const ManualDownloads: React.FC<{ files: ManualFile[]; folder?: string | 
       <summary className="cursor-pointer font-semibold text-zinc-700 dark:text-zinc-200">
         {t('manualTitle').replace('{count}', String(files.length))}
       </summary>
-      <p className="mt-2 text-zinc-500 dark:text-zinc-400">{t('manualHint')}</p>
+      <p className="mt-2 text-zinc-500 dark:text-zinc-400">{t('manualHint')}{' '}<Hint text={t('manualHintMore')} /></p>
       <div className="mt-2 space-y-3">
         {files.map((file) => (
           <div key={file.id} className="space-y-1">

@@ -417,9 +417,9 @@ const harmonyText = (value: unknown): HarmonyText => {
   return text;
 };
 
-const Field: React.FC<{ label: string; hint?: string; children: React.ReactNode }> = ({ label, hint, children }) => (
+const Field: React.FC<{ label: string; hint?: string; hintMore?: string; children: React.ReactNode }> = ({ label, hint, hintMore, children }) => (
   <label className="block">
-    <span className={LABEL}>{label}</span>
+    <FieldLabel hint={hintMore}>{label}</FieldLabel>
     {children}
     {hint && <span className={`mt-1 block ${FIELD_HINT_TEXT}`}>{hint}</span>}
   </label>
@@ -4420,7 +4420,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 <div className="border-t border-zinc-100 pt-4 dark:border-white/5">
                   <Stage title={t('stageOutput')} hint={t('stageOutputHint')}>
                     <div className="mb-3">
-                      <Field label={engineParityLabels[language].realaudio} hint={engineParityLabels[language].realaudioHint}>
+                      <Field label={engineParityLabels[language].realaudio} hint={engineParityLabels[language].realaudioHint} hintMore={engineParityLabels[language].realaudioHintMore}>
                         <Select label={engineParityLabels[language].realaudio} value={realaudio} onChange={value => setRealaudio(value as 'auto' | 'on' | 'off')} inputClassName={CONTROL}
                           options={[
                             { value: 'auto', label: engineParityLabels[language].realaudioAuto },

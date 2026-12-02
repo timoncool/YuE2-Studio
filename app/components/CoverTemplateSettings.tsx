@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import { Hint } from './kit/Hint';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Check, Image as ImageIcon, Loader2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -317,7 +318,7 @@ export const CoverTemplateSettings: React.FC = () => {
               <Sparkles size={13} />{t('coverLookAi')}
             </button>
           </div>
-          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hints[mode]}</p>
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hints[mode]}{mode === 'ai' && <>{' '}<Hint text={t('coverLookAiHintMore')} /></>}</p>
 
           {mode === 'photo' && <PhotoExamples />}
           {mode === 'pattern' && (

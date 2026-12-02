@@ -49,7 +49,7 @@ export const HubSettings: React.FC = () => {
       </section>
       <section className="space-y-3">
         <h3 className="font-semibold">{t('hubTelemetryTitle')}</h3>
-        <p className="text-zinc-500 dark:text-zinc-400">{t('hubTelemetryWhy')}</p>
+        <p className="text-zinc-500 dark:text-zinc-400">{t('hubTelemetryShort')}</p>
         {telemetry?.disabledByEnv ? (
           <Notice variant="plain" role={null} text={t('hubTelemetryByEnv')} />
         ) : (
