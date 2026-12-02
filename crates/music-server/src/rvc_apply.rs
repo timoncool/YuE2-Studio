@@ -440,8 +440,9 @@ async fn process_conversion(
             None
         };
         let indexed_asset = index_snapshot.as_ref().map(|(path, sha256)| (*path, sha256.as_str()));
+        let queued_take = quick.as_ref().filter(|_| clip.is_none());
         let report_progress = |fraction| {
-            if let Some(run) = &quick {
+            if let Some(run) = queued_take {
                 run.set_conversion_progress(fraction)?;
             }
             Ok(())

@@ -190,15 +190,20 @@ impl History {
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
             Err(error) => return Err(error).context("Opening the vocal replacement queue"),
         }
-        let mut interrupted = false;
-        for entry in jobs.values_mut().filter(|entry| entry.progress.status.active()) {
-            entry.progress.set_stage(Stage::Interrupted);
-            entry.progress.code = Some("interrupted".into());
-            entry.progress.detail = Some("Задание прервано перезапуском студии.".into());
-            interrupted = true;
+        let mut changed = false;
+        for entry in jobs.values_mut() {
+            let progress = &mut entry.progress;
+            if progress.status.active() {
+                progress.set_stage(Stage::Interrupted);
+                progress.code = Some("interrupted".into());
+                progress.detail = Some("Задание прервано перезапуском студии.".into());
+                changed = true;
+            } else {
+                changed |= progress.conversion_progress.take().is_some();
+            }
         }
         let history = Self { path, jobs };
-        if interrupted {
+        if changed {
             history.save()?;
         }
         Ok(history)
@@ -1215,6 +1220,28 @@ mod tests {
         assert!(run.set_conversion_progress(Some(1.0)).is_err());
         assert_eq!(run.progress().status, Stage::Failed);
         assert!(run.progress().conversion_progress.is_none());
+    }
+
+    #[test]
+    fn restored_terminal_takes_never_expose_conversion_progress() {
+        let scratch = tempfile::tempdir().unwrap();
+        let path = scratch.path().join("rvc/quick.json");
+        std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+        let mut finished = progress();
+        finished.complete(json!({"song_id": "take"}));
+        let legacy = serde_json::to_value(&finished).unwrap();
+        assert!(legacy.get("conversion_progress").is_none());
+        let mut stale = legacy.clone();
+        stale["id"] = json!("stale");
+        stale["conversion_progress"] = json!(1.0);
+        std::fs::write(&path, serde_json::to_vec(&[legacy, stale]).unwrap()).unwrap();
+
+        let queue = Queue::default();
+        let rows = queue.list(scratch.path()).unwrap();
+        assert_eq!(rows.len(), 2);
+        assert!(rows.iter().all(|job| job.status == Stage::Completed && job.conversion_progress.is_none()));
+        let saved = std::fs::read_to_string(path).unwrap();
+        assert!(!saved.contains("\"conversion_progress\""));
     }
 
     #[tokio::test]
