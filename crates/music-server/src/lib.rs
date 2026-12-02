@@ -273,6 +273,7 @@ struct AppState {
     /// memory steps down from the cache it was made with, not from one another lost song already stepped to.
     running_cache_fit: Arc<RwLock<CacheFit>>,
     running_vulkan_gpu: Arc<RwLock<Option<VulkanGpu>>>,
+    vulkan_song_needs_restart: Arc<std::sync::atomic::AtomicBool>,
     job_cache_fits: Arc<RwLock<HashMap<String, CacheFit>>>,
     /// The KV cache the running engine started with, and the card's memory free before its weights loaded, which each
     /// request's tracks are fitted to (`tracks_for_card`).
@@ -1035,6 +1036,8 @@ struct EngineOptions {
     resolved_cuda_gpu: Option<CudaLaunchGpu>,
     #[serde(skip)]
     resolved_vulkan_gpu: Option<VulkanGpu>,
+    #[serde(skip)]
+    resolved_vulkan_uma: bool,
     /// Every other launch flag, as the line it was typed on. It reaches the
     /// engine last, so it can also override one of the flags above - and it
     /// restarts the engine like they do, because the engine reads it once at
@@ -1048,6 +1051,8 @@ struct EngineOptions {
     /// The KV cache the studio stepped down to after the card ran out of memory on a song, by card and backbone
     /// (`fitted_key`). Used only while `max_seq` is empty; a value set by hand always wins.
     fitted_max_seq: std::collections::BTreeMap<String, u32>,
+    #[serde(skip_serializing_if = "std::collections::BTreeSet::is_empty")]
+    cautious_vulkan_gpus: std::collections::BTreeSet<String>,
 }
 
 #[derive(Clone)]
@@ -1377,10 +1382,10 @@ impl EngineOptions {
         [16384, 12288, MIN_MAX_SEQ].into_iter().find(|step| *step < current)
     }
 
-    /// Options saved from a request: the fitted cache is the studio's own and no request sets it - it is carried
-    /// over from what is saved, and only a cache entered by hand (or the reset) clears it.
-    fn keeping_fitted(mut self, saved: &EngineOptions) -> Self {
+    /// Runtime tuning is not set by settings requests. A manually set cache clears only the fitted cache.
+    fn keeping_runtime_tuning(mut self, saved: &EngineOptions) -> Self {
         self.fitted_max_seq = if self.max_seq.is_some() { Default::default() } else { saved.fitted_max_seq.clone() };
+        self.cautious_vulkan_gpus.clone_from(&saved.cautious_vulkan_gpus);
         self
     }
 
@@ -1463,10 +1468,20 @@ impl EngineOptions {
         let fa_off = self.flash_attention_off_reason().is_some();
         let cuda = self.cuda_build();
         let cuda_gpu = self.resolved_cuda_gpu.as_ref().filter(|_| cuda.is_some());
+        let vulkan_gpu = self.resolved_vulkan_gpu.as_ref().filter(|_| self.uses_vulkan());
         music_engine::yue_server::YueServerOptions {
             backend: self.backend,
-            device: self.resolved_vulkan_gpu.as_ref().filter(|_| self.uses_vulkan()).map(|card| format!("Vulkan{}", card.index)),
+            device: vulkan_gpu.map(|card| format!("Vulkan{}", card.index)),
             cuda_visible_device: cuda_gpu.map(|card| card.uuid.clone()),
+            vulkan_submit_limit: vulkan_gpu.and_then(|card| {
+                if self.cautious_vulkan_gpus.contains(&card.identity) {
+                    Some(1)
+                } else if card.vendor == 0x10de {
+                    None
+                } else {
+                    Some(if self.resolved_vulkan_uma { 1 } else { 8 })
+                }
+            }),
             keep_loaded: self.keeps(),
             max_batch: Some(self.effective_max_batch()),
             max_seq: self.effective_max_seq(backbone),
@@ -1772,6 +1787,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         tracks_kept: Arc::new(RwLock::new(HashMap::new())),
         running_cache_fit: Arc::new(RwLock::new(CacheFit { max_seq: MODEL_CONTEXT, key: None })),
         running_vulkan_gpu: Arc::new(RwLock::new(None)),
+        vulkan_song_needs_restart: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         job_cache_fits: Arc::new(RwLock::new(HashMap::new())),
         kv_cache_running: Arc::new(RwLock::new(None)),
         keep_decision: Arc::new(RwLock::new(None)),
@@ -2295,7 +2311,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                         let active = *state.active_device.read().await;
                         if let Some(device) = active.filter(|device| auto && *device != music_engine::yue_server::ComputeBackend::Cpu) {
                             let log = last_run_log().to_lowercase();
-                            if describes_device_failure(&log) {
+                            if describes_device_failure(&log) && running_vulkan_song_loss(&state).await.is_none() {
                                 music_engine::yue_server::note_in_log(&format!("{} failed on this machine; leaving it for this session", device_name(device)));
                                 state.failed_devices.write().await.push(device);
                             }
@@ -7488,6 +7504,7 @@ async fn engine_options(State(state): State<AppState>) -> Json<Value> {
     if let Ok(plan) = cached_engine_gpu() {
         options.resolved_cuda_gpu = plan.resolved_cuda_gpu;
         options.resolved_vulkan_gpu = plan.resolved_vulkan_gpu;
+        options.resolved_vulkan_uma = plan.resolved_vulkan_uma;
     }
     // Which executable a start takes, said here rather than only in the
     // engine log: the environment when it is pinned, the saved path, the
@@ -7629,7 +7646,7 @@ async fn update_engine_options(
             *identity = VulkanIdentity::parse(identity).expect("Vulkan identity was validated").canonical();
         }
     }
-    let changed = write_studio_settings(&state, None, Some(&mut request)).await
+    let changed = write_studio_settings(&state, None, Some(&mut request), None).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the settings could not be saved: {error}")))?;
 
     let restarted = changed && restart_idle_engine(&state).await.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error))?;
@@ -7661,6 +7678,23 @@ async fn restart_idle_engine(state: &AppState) -> Result<bool, String> {
     if engine_is_paused(state) || engine_at_work(state).await || !state.music_server.health().await { return Ok(false); }
     restart_engine(state).await?;
     Ok(true)
+}
+
+async fn song_engine_lease(state: &AppState) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, String> {
+    use std::sync::atomic::Ordering::Acquire;
+    let lease = state.engine_use.read().await;
+    if !state.vulkan_song_needs_restart.load(Acquire) {
+        return Ok(lease);
+    }
+    drop(lease);
+    let restart = state.engine_use.write().await;
+    if state.vulkan_song_needs_restart.load(Acquire) && !engine_is_paused(state) {
+        if engine_at_work(state).await || state.training.active_run().await.is_some() {
+            return Err("The Vulkan engine must restart after a device loss. Wait for its remaining jobs to finish, then try again.".into());
+        }
+        restart_engine(state).await?;
+    }
+    Ok(tokio::sync::RwLockWriteGuard::downgrade(restart))
 }
 
 const ENGINE_PAUSED_MESSAGE: &str = "The local YuE2 engine is paused. Resume it before starting a new task.";
@@ -7989,6 +8023,7 @@ async fn engine_device_plan(state: &AppState) -> Result<EngineDevicePlan, String
     let plan = cached_engine_gpu()?;
     options.resolved_cuda_gpu = plan.resolved_cuda_gpu;
     options.resolved_vulkan_gpu = plan.resolved_vulkan_gpu;
+    options.resolved_vulkan_uma = plan.resolved_vulkan_uma;
     drop(saved);
     let chain = options.device_chain(&state.failed_devices.read().await);
     Ok(EngineDevicePlan { options, chain })
@@ -8069,19 +8104,24 @@ async fn start_engine_again_with_runtime(
             Ok(())
         }
     };
-    let EngineDevicePlan { options, chain } = plan;
+    let EngineDevicePlan { mut options, chain } = plan;
     let hip_executable = if options.backend == ComputeBackend::Hip {
         Some(state.engine_hip.verified_executable().await?)
     } else {
         None
     };
     let mut supervisor = state.engine.lock().await;
+    if let Some(identity) = running_vulkan_song_loss(state).await {
+        remember_vulkan_song_loss(state, &identity).await?;
+    }
+    options.cautious_vulkan_gpus.clone_from(&state.engine_options.read().await.cautious_vulkan_gpus);
     let owned = supervisor.is_some();
     if let Some(engine) = supervisor.as_mut() {
         report(music_pair::Stage::Unloading)?;
         tokio::task::block_in_place(|| engine.stop(std::time::Duration::from_secs(10)))
             .map_err(|error| format!("stopping the local engine failed: {error}"))?;
     }
+    *state.running_vulkan_gpu.write().await = None;
     // The port has to answer to nothing before a start can mean the new
     // options: a start reuses whatever is already healthy there, so a process
     // that outlived its stop would keep running with the old flags while the
@@ -8168,6 +8208,7 @@ async fn start_engine_again_with_runtime(
                     key: attempt.fitted_key(&backbone),
                 };
                 *state.running_vulkan_gpu.write().await = attempt.resolved_vulkan_gpu;
+                state.vulkan_song_needs_restart.store(false, std::sync::atomic::Ordering::Release);
                 *state.kv_cache_running.write().await = Some(kv);
                 *state.keep_decision.write().await = Some(keep.clone());
                 // a new engine holds nothing until its first song ends
@@ -8264,7 +8305,7 @@ impl EngineGpuCache {
         backend: music_engine::yue_server::ComputeBackend,
         gpu: Option<hardware::GpuChoice>,
         cuda_inventory: Result<hardware::Cards, String>,
-        vulkan_inventory: Result<Vec<VulkanGpu>, String>,
+        vulkan_inventory: Result<impl Into<VulkanInventory>, String>,
         query: impl FnOnce(Option<&str>, &str) -> Result<String, String>,
     ) -> Self {
         use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Vulkan};
@@ -8274,7 +8315,14 @@ impl EngineGpuCache {
             (Cpu, _) => Auto,
             _ => backend,
         };
-        let tools = resolve_engine_device(tool_backend, gpu.clone(), &cuda_inventory, &vulkan_inventory, query);
+        let (vulkan_inventory, uma_indices) = match vulkan_inventory.map(Into::into) {
+            Ok(inventory) => (Ok(inventory.cards), inventory.uma_indices),
+            Err(error) => (Err(error), std::collections::BTreeSet::new()),
+        };
+        let mut tools = resolve_engine_device(tool_backend, gpu.clone(), &cuda_inventory, &vulkan_inventory, query);
+        if let Ok(plan) = &mut tools {
+            plan.resolved_vulkan_uma = plan.resolved_vulkan_gpu.as_ref().is_some_and(|card| uma_indices.contains(&card.index));
+        }
         let resolved = if backend == Cpu {
             let music = EngineOptions { backend, gpu, ..Default::default() };
             music.validate_gpu().map(|()| music)
@@ -8338,8 +8386,7 @@ async fn build_engine_gpu_cache(options: &EngineOptions) -> Result<EngineGpuCach
         static INHERITED_MASK: std::sync::OnceLock<Option<std::ffi::OsString>> = std::sync::OnceLock::new();
         let mask = INHERITED_MASK.get_or_init(|| env::var_os("CUDA_VISIBLE_DEVICES"));
         let cuda_inventory = visible_cuda_cards(hardware::ask_nvidia_smi_for_cards(), mask.as_deref(), cuda_driver_visible_uuids);
-        let vulkan_inventory = vulkan_gpu_inventory();
-        EngineGpuCache::resolve(backend, gpu, cuda_inventory, vulkan_inventory, query_nvidia_gpu)
+        EngineGpuCache::resolve(backend, gpu, cuda_inventory, vulkan_gpu_inventory(), query_nvidia_gpu)
     }).await.map_err(|error| format!("could not compute the GPU plan: {error}"))
 }
 
@@ -9489,6 +9536,19 @@ struct VulkanGpu {
     free_memory_bytes: Option<u64>,
 }
 
+#[derive(Clone, Default)]
+struct VulkanInventory {
+    cards: Vec<VulkanGpu>,
+    uma_indices: std::collections::BTreeSet<u32>,
+}
+
+#[cfg(test)]
+impl From<Vec<VulkanGpu>> for VulkanInventory {
+    fn from(cards: Vec<VulkanGpu>) -> Self {
+        Self { cards, uma_indices: std::collections::BTreeSet::new() }
+    }
+}
+
 impl VulkanGpu {
     fn memory_gib(&self) -> f64 {
         self.memory_bytes as f64 / (1u64 << 30) as f64
@@ -9542,7 +9602,7 @@ fn find_vulkan_gpu<'a>(cards: &'a [VulkanGpu], identity: &str) -> Result<&'a Vul
 }
 
 #[cfg(any(windows, target_os = "linux"))]
-fn vulkan_gpu_inventory() -> Result<Vec<VulkanGpu>, String> {
+fn vulkan_gpu_inventory() -> Result<VulkanInventory, String> {
     vulkan_devices::inventory().map_err(|error| format!("could not enumerate Vulkan GPUs: {error:#}"))
 }
 
@@ -9557,13 +9617,13 @@ fn cuda_driver_visible_uuids() -> anyhow::Result<Vec<String>> {
 }
 
 #[cfg(not(any(windows, target_os = "linux")))]
-fn vulkan_gpu_inventory() -> Result<Vec<VulkanGpu>, String> {
+fn vulkan_gpu_inventory() -> Result<VulkanInventory, String> {
     Err("Vulkan GPU discovery is not supported on this platform".into())
 }
 
 #[cfg(any(windows, target_os = "linux"))]
 mod vulkan_devices {
-    use super::VulkanGpu;
+    use super::{VulkanGpu, VulkanInventory};
     use anyhow::{Context, Result, ensure};
     use std::ffi::{CStr, c_char, c_void};
     use std::ptr::null;
@@ -9724,7 +9784,7 @@ mod vulkan_devices {
         }
     }
 
-    pub(super) fn inventory() -> Result<Vec<VulkanGpu>> {
+    pub(super) fn inventory() -> Result<VulkanInventory> {
         // The loader writes Vulkan's C layouts; the instance is destroyed before unloading the entry points.
         unsafe {
             let library = Library::new(if cfg!(windows) { "vulkan-1.dll" } else { "libvulkan.so.1" })?;
@@ -9750,7 +9810,7 @@ mod vulkan_devices {
             let status = enumerate(instance.0, &mut count, std::ptr::null_mut());
             ensure!(status == 0, "vkEnumeratePhysicalDevices returned {status}");
             if count == 0 {
-                return Ok(Vec::new());
+                return Ok(VulkanInventory::default());
             }
             let mut devices = vec![std::ptr::null_mut(); count as usize];
             let status = enumerate(instance.0, &mut count, devices.as_mut_ptr());
@@ -9764,7 +9824,7 @@ mod vulkan_devices {
                 Err(error) => return Err(error).context("read GGML_VK_VISIBLE_DEVICES"),
             };
             let filter_software = visible.is_none();
-            let mut cards = Vec::new();
+            let mut inventory = VulkanInventory::default();
             for raw_index in visible.unwrap_or_else(|| (0..devices.len()).collect()) {
                 let device = *devices.get(raw_index).context("GGML_VK_VISIBLE_DEVICES index is out of range")?;
                 let mut id: IdProperties = std::mem::zeroed();
@@ -9799,15 +9859,24 @@ mod vulkan_devices {
                 };
                 memory_properties(device, &mut memory);
                 let heaps = memory.memory.memory_heaps.get(..memory.memory.memory_heap_count as usize).context("invalid Vulkan memory heap count")?;
+                let types = memory.memory.memory_types.get(..memory.memory.memory_type_count as usize).context("invalid Vulkan memory type count")?;
+                const DEVICE_LOCAL_HOST_VISIBLE: u32 = 0x3;
+                // A single local, host-visible heap distinguishes UMA from a discrete GPU with a host-visible VRAM BAR.
+                let integrated_or_uma = data.device_type == 1 // VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU
+                    || (heaps.len() == 1 && types.iter().any(|[flags, _]| flags & DEVICE_LOCAL_HOST_VISIBLE == DEVICE_LOCAL_HOST_VISIBLE));
                 let memory_bytes = heaps.iter().filter(|heap| heap.flags & 1 != 0).map(|heap| heap.size).sum(); // VK_MEMORY_HEAP_DEVICE_LOCAL_BIT
                 // Free space on separate heaps is not interchangeable for a single allocation.
                 let free_memory_bytes = heaps.iter().enumerate()
                     .filter(|(index, heap)| heap.flags & 1 != 0 && budget.heap_budget[*index] > 0)
                     .map(|(index, heap)| budget.heap_budget[index].min(heap.size).saturating_sub(budget.heap_usage[index]))
                     .max();
-                cards.push(VulkanGpu { index: cards.len() as u32, identity, vendor, name, memory_bytes, free_memory_bytes });
+                let index = inventory.cards.len() as u32;
+                if integrated_or_uma {
+                    inventory.uma_indices.insert(index);
+                }
+                inventory.cards.push(VulkanGpu { index, identity, vendor, name, memory_bytes, free_memory_bytes });
             }
-            Ok(cards)
+            Ok(inventory)
         }
     }
 }
@@ -9990,7 +10059,15 @@ fn replace_studio_settings_file(path: &std::path::Path, settings: &impl Serializ
 }
 
 async fn persist_studio_settings(state: &AppState) -> anyhow::Result<()> {
-    write_studio_settings(state, None, None).await?;
+    write_studio_settings(state, None, None, None).await?;
+    Ok(())
+}
+
+async fn remember_vulkan_song_loss(state: &AppState, identity: &str) -> Result<(), String> {
+    if !state.engine_options.read().await.cautious_vulkan_gpus.contains(identity) {
+        write_studio_settings(state, None, None, Some(identity)).await
+            .map_err(|error| format!("The cautious Vulkan mode for this card could not be saved: {error:#}"))?;
+    }
     Ok(())
 }
 
@@ -10003,6 +10080,7 @@ async fn write_studio_settings(
     state: &AppState,
     selection: Option<SetupSelectRequest>,
     engine_options: Option<&mut EngineOptions>,
+    cautious_vulkan_gpu: Option<&str>,
 ) -> anyhow::Result<bool> {
     static WRITING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let _writing = WRITING.lock().await;
@@ -10044,13 +10122,16 @@ async fn write_studio_settings(
             current_options = state.engine_options.write().await;
             match engine_options {
                 Some(request) => {
-                    *request = request.clone().keeping_fitted(&current_options);
+                    *request = request.clone().keeping_runtime_tuning(&current_options);
                     request.clone()
                 }
                 None => current_options.clone(),
             }
         },
     };
+    if let Some(identity) = cautious_vulkan_gpu {
+        settings.engine_options.cautious_vulkan_gpus.insert(identity.to_owned());
+    }
     if let Some(choice) = &selection {
         settings.selected_profile_id.clone_from(&choice.profile_id);
         settings.selected_component_ids.clone_from(&choice.component_ids);
@@ -13362,7 +13443,7 @@ async fn setup_select(
             .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
         SetupSelectRequest { profile_id: None, component_ids: Some(ids) }
     };
-    write_studio_settings(&state, Some(selection), None).await
+    write_studio_settings(&state, Some(selection), None, None).await
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("the choice was not saved: {error:#}")))?;
     // the songs already sent are finished on the set they were sent to first
     {
@@ -14098,22 +14179,71 @@ fn score_or_song_failure(log: &[String], job_id: &str) -> Option<SongError> {
 /// How far back in the engine's log a failed job's own start is looked for.
 const JOB_LOG_LINES: usize = 20_000;
 
-/// Diagnostics belong to the job whose request precedes them in the engine log.
-fn engine_job_lines<'a>(log: &'a [String], job_id: &str) -> &'a [String] {
-    fn started_job(line: &str) -> Option<&str> {
-        let message = line.strip_prefix("[Server] ")?;
-        for prefix in ["Job ", "Transcribe job ", "Tokenize job ", "VAE encode job ", "VAE decode job "] {
-            if let Some((id, detail)) = message.strip_prefix(prefix).and_then(|s| s.split_once(": ")) {
-                if id.bytes().all(|c| c.is_ascii_hexdigit()) && (prefix != "Job " || detail.starts_with('{')) {
-                    return Some(id);
-                }
+fn current_engine_run(log: &[String]) -> &[String] {
+    let start = log.iter().rposition(|line| line.starts_with("[studio] ---- starting ")).map_or(0, |start| start + 1);
+    &log[start..]
+}
+
+fn song_device_loss(lines: &[String]) -> Option<&str> {
+    lines.iter().map(|line| line.trim()).find(|line| {
+        let lowered = line.to_ascii_lowercase();
+        !line.starts_with('"') && ["device lost", "devicelost", "vk_error_device_lost"].iter().any(|marker| lowered.contains(marker))
+    })
+}
+
+fn last_song_device_loss(log: &[String]) -> Option<&str> {
+    let run = current_engine_run(log);
+    let (start, id) = run.iter().rev().find_map(|line| engine_log_job_start(line).map(|id| (line, id)))?;
+    start.starts_with("[Server] Job ").then_some(())?;
+    song_device_loss(engine_job_lines(run, id))
+}
+
+async fn running_vulkan_song_loss(state: &AppState) -> Option<String> {
+    let identity = state.running_vulkan_gpu.read().await.as_ref()?.identity.clone();
+    if !state.vulkan_song_needs_restart.load(std::sync::atomic::Ordering::Acquire) {
+        last_song_device_loss(&music_engine::yue_server::startup_log_tail(JOB_LOG_LINES))?;
+    }
+    Some(identity)
+}
+
+async fn cautious_vulkan_song_error(state: &AppState, gpu: &str, job_id: &str, engine_lost: bool) -> Option<SongError> {
+    let _supervisor = state.engine.lock().await;
+    let log = music_engine::yue_server::startup_log_tail(JOB_LOG_LINES);
+    let detail = song_device_loss(engine_job_lines(&log, job_id))?;
+    if song_device_loss(engine_job_lines(current_engine_run(&log), job_id)).is_some()
+        && state.running_vulkan_gpu.read().await.as_ref().is_some_and(|card| card.identity == gpu)
+    {
+        state.vulkan_song_needs_restart.store(true, std::sync::atomic::Ordering::Release);
+    }
+    let note = match remember_vulkan_song_loss(state, gpu).await {
+        Err(error) => error,
+        Ok(()) if env::var_os(music_engine::yue_server::VULKAN_SUBMIT_LIMIT_ENV).is_some() => {
+            "Your GGML_VK_MAX_NODES_PER_SUBMIT setting overrides the cautious Vulkan mode.".into()
+        }
+        Ok(()) => "The next attempt on this card will use cautious Vulkan mode (one graph node per submission).".into(),
+    };
+    let detail: String = detail.chars().take(140).collect();
+    let outcome = if engine_lost { " The song was lost." } else { "" };
+    Some(SongError::Raw(format!("The graphics card failed during this song ({detail}).{outcome} {note}")))
+}
+
+fn engine_log_job_start(line: &str) -> Option<&str> {
+    let message = line.strip_prefix("[Server] ")?;
+    for prefix in ["Job ", "Transcribe job ", "Tokenize job ", "VAE encode job ", "VAE decode job "] {
+        if let Some((id, detail)) = message.strip_prefix(prefix).and_then(|s| s.split_once(": ")) {
+            if id.bytes().all(|c| c.is_ascii_hexdigit()) && (prefix != "Job " || detail.starts_with('{')) {
+                return Some(id);
             }
         }
-        None
     }
-    let Some(start) = log.iter().rposition(|line| started_job(line) == Some(job_id)) else { return &[] };
+    None
+}
+
+/// Diagnostics belong to the job whose request precedes them in the engine log.
+fn engine_job_lines<'a>(log: &'a [String], job_id: &str) -> &'a [String] {
+    let Some(start) = log.iter().rposition(|line| engine_log_job_start(line) == Some(job_id)) else { return &[] };
     let rest = &log[start + 1..];
-    let end = rest.iter().position(|line| started_job(line).is_some() || line.starts_with("[studio] ---- starting ") || line.starts_with("[Server] yue-server ")).unwrap_or(rest.len());
+    let end = rest.iter().position(|line| engine_log_job_start(line).is_some() || line.starts_with("[studio] ---- starting ") || line.starts_with("[Server] yue-server ")).unwrap_or(rest.len());
     &rest[..end]
 }
 
@@ -14464,7 +14594,10 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, reason)));
     }
 
-    let _using = state.engine_use.read().await;
+    let _using = match song_engine_lease(&state).await {
+        Ok(lease) => lease,
+        Err(reason) => return (StatusCode::SERVICE_UNAVAILABLE, Json(failed_request_job(request, engine_id, reason))),
+    };
     if engine_is_paused(&state) {
         return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, ENGINE_PAUSED_MESSAGE.to_owned())));
     }
@@ -14595,7 +14728,8 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
             if let Err(error) = state.library.save_music_job(&stored_job(&job, stored_request, attempt)) {
                 eprintln!("[ERROR] the song's request could not be kept: {error:#}");
             }
-            spawn_job_watcher(state.clone(), job.id.clone());
+            let vulkan_gpu = state.running_vulkan_gpu.read().await.as_ref().map(|card| card.identity.clone());
+            spawn_job_watcher(state.clone(), job.id.clone(), vulkan_gpu);
             (StatusCode::ACCEPTED, Json(job))
         }
         Err(error) => {
@@ -14654,7 +14788,7 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
     if request.song_id.is_none() && selected_local_music_engine(&*state.configuration.read().await).as_deref() != Some(PRIMARY_MUSIC_ENGINE_ID) {
         return Err(api_error(StatusCode::CONFLICT, "A replay request without a library song requires the local YuE2 engine.".into()));
     }
-    let _using = state.engine_use.read().await;
+    let _using = song_engine_lease(&state).await.map_err(|reason| api_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
     if engine_is_paused(&state) {
         return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
     }
@@ -14722,7 +14856,8 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
     if let Err(error) = state.library.save_music_job(&stored_job(&job, stored_request, attempt)) {
         eprintln!("[ERROR] the re-render's request could not be kept: {error:#}");
     }
-    spawn_job_watcher(state.clone(), job.id.clone());
+    let vulkan_gpu = state.running_vulkan_gpu.read().await.as_ref().map(|card| card.identity.clone());
+    spawn_job_watcher(state.clone(), job.id.clone(), vulkan_gpu);
     Ok((StatusCode::ACCEPTED, Json(job)))
 }
 
@@ -15076,7 +15211,7 @@ async fn watch_card_memory(state: AppState, job_id: String) {
 /// The service owns this, not the window: a track finished while the
 /// interface was reloading, closed or on another page still lands in the
 /// library, and only one task ever imports a result.
-fn spawn_job_watcher(state: AppState, job_id: String) {
+fn spawn_job_watcher(state: AppState, job_id: String, vulkan_gpu: Option<String>) {
     tokio::spawn(async move {
         // the parts as they were when the song started: the person may switch sets while it is made
         let parts_at_start = state.selected_component_ids.read().await.clone().unwrap_or_default();
@@ -15087,7 +15222,7 @@ fn spawn_job_watcher(state: AppState, job_id: String) {
         }
         #[cfg(windows)]
         let memory = tokio::spawn(watch_card_memory(state.clone(), job_id.clone()));
-        follow_job(&state, &job_id, &mut started).await;
+        follow_job(&state, &job_id, vulkan_gpu.as_deref(), &mut started).await;
         #[cfg(windows)]
         memory.abort();
         if let Some(hub) = &state.hub {
@@ -15300,7 +15435,7 @@ async fn retry_after_memory(state: &AppState, job_id: &str) {
 
 /// `started` is when the engine took the job, and stays `Some(None)` for a job that started while another was under
 /// way: that one's time includes waiting its turn, so it is not one to measure the card by.
-async fn follow_job(state: &AppState, job_id: &str, started: &mut Option<Option<std::time::Instant>>) {
+async fn follow_job(state: &AppState, job_id: &str, vulkan_gpu: Option<&str>, started: &mut Option<Option<std::time::Instant>>) {
     let (state, job_id) = (state.clone(), job_id.to_string());
     {
         let mut unreachable = 0u32;
@@ -15326,8 +15461,14 @@ async fn follow_job(state: &AppState, job_id: &str, started: &mut Option<Option<
                     let forgotten = engine_http_status(&error) == Some(StatusCode::NOT_FOUND);
                     unreachable += 1;
                     if forgotten || unreachable >= 60 {
-                        if let Some(job) = state.jobs.write().await.get_mut(&job_id) {
-                            let reason = if forgotten { lost_job_reason(&previous_run_log()) } else { SongError::EngineUnreachable(error.to_string()) };
+                        let cautious_failure = match vulkan_gpu {
+                            Some(gpu) => cautious_vulkan_song_error(&state, gpu, &job_id, true).await,
+                            None => None,
+                        };
+                        if let Some(job) = state.jobs.write().await.get_mut(&job_id).filter(|job| !matches!(job.status, MusicJobStatus::Cancelled)) {
+                            let reason = cautious_failure.unwrap_or_else(|| {
+                                if forgotten { lost_job_reason(&previous_run_log()) } else { SongError::EngineUnreachable(error.to_string()) }
+                            });
                             // the person's own restart stopped it: a stopped song, not a failed one
                             let stopped = matches!(reason, SongError::LostRestarted);
                             job.fail(reason);
@@ -15390,7 +15531,13 @@ async fn follow_job(state: &AppState, job_id: &str, started: &mut Option<Option<
                 return;
             }
             // a stop asked for while the engine was being polled stays a stop
-            let failure = (remote.status == "failed").then(|| engine_failure_reason(&job_id)).flatten();
+            let failure = if remote.status != "failed" {
+                None
+            } else if let Some(gpu) = vulkan_gpu {
+                cautious_vulkan_song_error(&state, gpu, &job_id, false).await.or_else(|| engine_failure_reason(&job_id))
+            } else {
+                engine_failure_reason(&job_id)
+            };
             if let Some(job) = state.jobs.write().await.get_mut(&job_id).filter(|job| !matches!(job.status, MusicJobStatus::Cancelled)) {
                 apply_remote_status(job, &remote.status, failure);
             }
@@ -19062,11 +19209,11 @@ mod tests {
         // a request never sets the fitted cache: saving the form keeps it, a cache entered by hand clears it
         let mut saved = EngineOptions::default();
         saved.fitted_max_seq.insert("card".into(), 16384);
-        assert_eq!(EngineOptions::default().keeping_fitted(&saved).fitted_max_seq, saved.fitted_max_seq, "a form opened before the step does not erase it");
+        assert_eq!(EngineOptions::default().keeping_runtime_tuning(&saved).fitted_max_seq, saved.fitted_max_seq, "a form opened before the step does not erase it");
         let mut sent = EngineOptions::default();
         sent.fitted_max_seq.insert("card".into(), 8192);
-        assert_eq!(sent.keeping_fitted(&saved).fitted_max_seq, saved.fitted_max_seq, "a request cannot write its own");
-        assert!(EngineOptions { max_seq: Some(20480), ..EngineOptions::default() }.keeping_fitted(&saved).fitted_max_seq.is_empty(), "a cache set by hand replaces it");
+        assert_eq!(sent.keeping_runtime_tuning(&saved).fitted_max_seq, saved.fitted_max_seq, "a request cannot write its own");
+        assert!(EngineOptions { max_seq: Some(20480), ..EngineOptions::default() }.keeping_runtime_tuning(&saved).fitted_max_seq.is_empty(), "a cache set by hand replaces it");
         // the fitted step belongs to this card and backbone, and a value set by hand wins over it
         let backbone = std::path::Path::new("models/YuE2-3B-Q8_0.gguf");
         let mut options = EngineOptions::default();
@@ -19313,12 +19460,50 @@ mod tests {
         use music_engine::yue_server::ComputeBackend::Vulkan;
         let first = test_vulkan_gpu(0, "vulkan:8086:Intel", 0x8086, "Intel", 4);
         let second = test_vulkan_gpu(1, "vulkan:1002:Radeon", 0x1002, "Radeon", 16);
+        let third = test_vulkan_gpu(2, "vulkan:10de:NVIDIA", 0x10de, "NVIDIA", 16);
         let chosen = hardware::GpuChoice::Uuid(second.identity.clone());
-        let inventory = Ok(vec![second, first]);
-        for (choice, device) in [(None, "Vulkan0"), (Some(chosen), "Vulkan1")] {
-            let plan = resolve_engine_device(Vulkan, choice, &Ok(Vec::new()), &inventory, |_, _| panic!("Vulkan must not probe CUDA")).unwrap();
-            assert_eq!(plan.to_engine(None).device.as_deref(), Some(device));
+        let nvidia = hardware::GpuChoice::Uuid(third.identity.clone());
+        let inventory = VulkanInventory { uma_indices: [first.index].into_iter().collect(), cards: vec![second, first, third] };
+        for (choice, device, limit) in [
+            (None, "Vulkan0", Some(1)),
+            (Some(chosen), "Vulkan1", Some(8)),
+            (Some(nvidia), "Vulkan2", None),
+        ] {
+            let cache = EngineGpuCache::resolve(Vulkan, choice, Ok(Vec::new()), Ok(inventory.clone()), |_, _| panic!("Vulkan must not probe CUDA"));
+            let plan = cache.resolved.unwrap();
+            let launch = plan.to_engine(None);
+            assert_eq!(launch.device.as_deref(), Some(device));
+            assert_eq!(launch.vulkan_submit_limit, limit);
         }
+    }
+
+    #[test]
+    fn a_song_device_loss_enables_cautious_launches_by_saved_vulkan_identity() {
+        use music_engine::yue_server::ComputeBackend::Vulkan;
+        let loss = "ggml_vulkan: device lost on Vulkan0";
+        let mut log = ["[studio] ---- starting yue-server ----", "[Server] Job abc: {", loss].map(String::from).to_vec();
+        assert_eq!(last_song_device_loss(&log), Some(loss));
+        log.push("[studio] ---- starting yue-server ----".into());
+        assert!(last_song_device_loss(&log).is_none());
+        log.extend(["[Server] VAE encode job def: start", "vk::DeviceLostError"].map(String::from));
+        assert!(last_song_device_loss(&log).is_none());
+
+        let card = test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 16);
+        let other = test_vulkan_gpu(0, "vulkan:1002:Another Radeon", 0x1002, "Another Radeon", 16);
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("settings.json");
+        let mut settings: PersistedStudioSettings = serde_json::from_value(serde_json::json!({
+            "lyrics_sync": lyrics_sync::LyricsSyncConfig::default(),
+            "configuration": initial_configuration(),
+        })).unwrap();
+        settings.engine_options.cautious_vulkan_gpus.insert(card.identity.clone());
+        replace_studio_settings_file(&path, &settings).unwrap();
+        let (restored, _) = load_studio_settings(&path, || panic!("A stable Vulkan identity needs no CUDA inventory")).unwrap();
+        let mut requested = EngineOptions { backend: Vulkan, resolved_vulkan_gpu: Some(other), ..Default::default() }
+            .keeping_runtime_tuning(&restored.unwrap().engine_options);
+        assert_eq!(requested.clone().to_engine(None).vulkan_submit_limit, Some(8));
+        requested.resolved_vulkan_gpu = Some(VulkanGpu { index: 2, ..card });
+        assert_eq!(requested.to_engine(None).vulkan_submit_limit, Some(1));
     }
 
     #[cfg(not(target_os = "macos"))]

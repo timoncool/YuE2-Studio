@@ -279,6 +279,8 @@ pub enum ChildGpu<'a> {
     Vulkan(&'a str),
 }
 
+pub const VULKAN_SUBMIT_LIMIT_ENV: &str = "GGML_VK_MAX_NODES_PER_SUBMIT";
+
 pub fn apply_child_gpu(command: &mut Command, gpu: ChildGpu<'_>) {
     match gpu {
         ChildGpu::Cuda(uuid) => {
@@ -301,6 +303,7 @@ pub struct YueServerOptions {
     pub device: Option<String>,
     /// A stable NVIDIA UUID to expose as CUDA0 in this process.
     pub cuda_visible_device: Option<String>,
+    pub vulkan_submit_limit: Option<u32>,
     /// `--keep-loaded`: keep every module resident instead of evicting
     /// between the AR, NAR and VAE stages.
     pub keep_loaded: bool,
@@ -562,8 +565,9 @@ impl YueServerLaunchConfig {
         arguments
     }
 
-    fn apply_launch_device(&self, command: &mut Command) {
-        if let Some(device) = self.selected_device() {
+    fn apply_launch_device(&self, command: &mut Command, inherited_vulkan_limit: Option<&std::ffi::OsStr>) {
+        let selected_device = self.selected_device();
+        if let Some(device) = selected_device {
             if self.options.backend == ComputeBackend::Vulkan {
                 apply_child_gpu(command, ChildGpu::Vulkan(device));
             } else {
@@ -572,6 +576,15 @@ impl YueServerLaunchConfig {
         }
         if let Some(uuid) = &self.options.cuda_visible_device {
             apply_child_gpu(command, ChildGpu::Cuda(uuid));
+        }
+        let uses_vulkan = self.options.backend == ComputeBackend::Vulkan
+            || (self.options.backend == ComputeBackend::Auto
+                && selected_device.is_some_and(|device| device.starts_with("Vulkan")));
+        if uses_vulkan
+            && inherited_vulkan_limit.is_none()
+            && let Some(limit) = self.options.vulkan_submit_limit
+        {
+            command.env(VULKAN_SUBMIT_LIMIT_ENV, limit.to_string());
         }
     }
 }
@@ -613,7 +626,7 @@ impl YueServerSupervisor {
             command.env("LD_LIBRARY_PATH", path);
         }
         command.args(self.config.arguments_without_device());
-        self.config.apply_launch_device(&mut command);
+        self.config.apply_launch_device(&mut command, std::env::var_os(VULKAN_SUBMIT_LIMIT_ENV).as_deref());
         match self.config.cuda_backend()? {
             Some(backend) => {
                 command.env("YUE_CUDA_BACKEND", backend);
@@ -1362,6 +1375,7 @@ mod tests {
             backend: ComputeBackend::Vulkan,
             device: None,
             cuda_visible_device: None,
+            vulkan_submit_limit: None,
             keep_loaded: true,
             max_batch: Some(2),
             max_seq: Some(8192),
@@ -1408,16 +1422,38 @@ mod tests {
         };
         assert!(config.arguments().ends_with(&["--example".into(), "value".into(), "--device".into(), "Vulkan2".into()]));
         let mut command = Command::new(EXECUTABLE);
-        config.apply_launch_device(&mut command);
+        config.apply_launch_device(&mut command, None);
         assert_eq!(command.get_args().collect::<Vec<_>>(), ["--device", "Vulkan2"].map(std::ffi::OsStr::new));
         assert_eq!(command.get_envs().count(), 0);
+
+        for limit in [1, 8] {
+            config.options.vulkan_submit_limit = Some(limit);
+            let value = limit.to_string();
+            let mut command = Command::new(EXECUTABLE);
+            config.apply_launch_device(&mut command, None);
+            assert_eq!(
+                command.get_envs().next(),
+                Some((std::ffi::OsStr::new(VULKAN_SUBMIT_LIMIT_ENV), Some(std::ffi::OsStr::new(&value))))
+            );
+            for inherited in ["42", ""] {
+                let mut command = Command::new(EXECUTABLE);
+                config.apply_launch_device(&mut command, Some(std::ffi::OsStr::new(inherited)));
+                assert_eq!(command.get_envs().count(), 0);
+            }
+        }
+
+        config.options.backend = ComputeBackend::Auto;
+        let mut command = Command::new(EXECUTABLE);
+        config.apply_launch_device(&mut command, None);
+        assert!(command.get_envs().any(|(key, _)| key == VULKAN_SUBMIT_LIMIT_ENV));
 
         config.options.backend = ComputeBackend::Cuda;
         config.options.device = None;
         for uuid in ["GPU-00000000-0000-0000-0000-000000000001", "GPU-00000000-0000-0000-0000-000000000002"] {
             config.options.cuda_visible_device = Some(uuid.into());
             let mut command = Command::new(EXECUTABLE);
-            config.apply_launch_device(&mut command);
+            config.apply_launch_device(&mut command, None);
+            assert_eq!(command.get_envs().count(), 2);
             assert_eq!(command.get_args().collect::<Vec<_>>(), ["--device", "CUDA0"].map(std::ffi::OsStr::new));
             assert!(command.get_envs().any(|(key, value)| key == "CUDA_VISIBLE_DEVICES" && value == Some(std::ffi::OsStr::new(uuid))));
             assert!(command.get_envs().any(|(key, value)| key == "CUDA_DEVICE_ORDER" && value == Some(std::ffi::OsStr::new("PCI_BUS_ID"))));
