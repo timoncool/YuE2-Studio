@@ -736,10 +736,15 @@ pub fn describe(error: &AcppError) -> String {
                 Some(code) => format!("audiocpp_server stopped (exit code {code})"),
                 None => "audiocpp_server stopped (no exit code)".into(),
             };
-            if log.trim().is_empty() {
-                format!("{message}; no stderr or stdout was captured")
+            let access_denied = if cfg!(windows) && *code == Some(5) {
+                "; on Windows code 5 is \"access denied\": the server could not open a file or folder it needs (its DLLs, the models or the data folder), antivirus or a protected folder may be responsible"
             } else {
-                format!("{message}; stderr/stdout tail: {log}")
+                ""
+            };
+            if log.trim().is_empty() {
+                format!("{message}; no stderr or stdout was captured{access_denied}")
+            } else {
+                format!("{message}; stderr/stdout tail: {log}{access_denied}")
             }
         }
         other => other.to_string(),
@@ -1153,7 +1158,11 @@ mod tests {
     #[test]
     fn acpp_exit_diagnostic_includes_the_code_and_last_server_output() {
         let error = AcppError::Exited { code: Some(5), log: "first line | last stderr line".into() };
-        assert_eq!(describe(&error), "audiocpp_server stopped (exit code 5); stderr/stdout tail: first line | last stderr line");
+        let described = describe(&error);
+        assert!(described.starts_with("audiocpp_server stopped (exit code 5); stderr/stdout tail: first line | last stderr line"), "{described}");
+        assert_eq!(described.contains("access denied"), cfg!(windows));
+        let error = AcppError::Exited { code: Some(1), log: "x".into() };
+        assert!(!describe(&error).contains("access denied"));
         let error = AcppError::Exited { code: Some(1), log: String::new() };
         assert_eq!(describe(&error), "audiocpp_server stopped (exit code 1); no stderr or stdout was captured");
     }
