@@ -6244,19 +6244,65 @@ async fn draw_cover(
     retry: &mut cover_retry::CoverRetry,
     automatic_key: Option<String>,
 ) -> anyhow::Result<()> {
+    let stored = draw_and_store_cover(
+        &state.library,
+        song_id,
+        automatic_key.is_some(),
+        |song| request_cover_image(state, song, retry, automatic_key),
+    )
+    .await?;
+    if stored {
+        tag_stored_song(state, song_id).await;
+    }
+    Ok(())
+}
+
+async fn draw_and_store_cover<F>(
+    library: &library::Library,
+    song_id: &str,
+    automatic: bool,
+    request_image: impl FnOnce(library::Song) -> F,
+) -> anyhow::Result<bool>
+where
+    F: std::future::Future<Output = anyhow::Result<OpenRouterResponse>>,
+{
     use anyhow::Context as _;
-    let song = state
-        .library
+    let song = library
         .get_song(song_id)?
         .context("the track is not in the library")?;
     // A manual retry can replace the placeholder pinned after a failed draw.
     // It still leaves any real cover alone.
     if song.metadata.get("cover_filename").is_some()
-        && (automatic_key.is_some()
+        && (automatic
             || song.metadata.get("cover_placeholder").and_then(Value::as_str).is_none())
     {
-        return Ok(());
+        return Ok(false);
     }
+    let answered = request_image(song).await?;
+    let first = answered
+        .body
+        .get("data")
+        .and_then(|data| data.get(0))
+        .context("the model returned no image")?;
+    let image = first
+        .get("b64_json")
+        .and_then(Value::as_str)
+        .context("the model returned no image")?;
+    // The answer states its own format, and it is not always PNG.
+    let media_type = first.get("media_type").and_then(Value::as_str).unwrap_or("image/png").to_string();
+    use base64::{engine::general_purpose::STANDARD, Engine};
+    let bytes = STANDARD.decode(image.trim()).context("the image was not valid base64")?;
+    library.store_song_cover(song_id, &bytes, &media_type)?;
+    Ok(true)
+}
+
+async fn request_cover_image(
+    state: &AppState,
+    song: library::Song,
+    retry: &mut cover_retry::CoverRetry,
+    automatic_key: Option<String>,
+) -> anyhow::Result<OpenRouterResponse> {
+    use anyhow::Context as _;
     let model = {
         let configuration = state.configuration.read().await;
         configuration
@@ -6296,23 +6342,7 @@ async fn draw_cover(
         Some(api_key) => providers::openrouter::AuthenticatedOpenRouterRequest { request, api_key },
         None => providers::openrouter::authenticated_request_for(request)?,
     };
-    let answered = execute_cover_request(retry, authenticated).await?;
-    let first = answered
-        .body
-        .get("data")
-        .and_then(|data| data.get(0))
-        .context("the model returned no image")?;
-    let image = first
-        .get("b64_json")
-        .and_then(Value::as_str)
-        .context("the model returned no image")?;
-    // The answer states its own format, and it is not always PNG.
-    let media_type = first.get("media_type").and_then(Value::as_str).unwrap_or("image/png").to_string();
-    use base64::{engine::general_purpose::STANDARD, Engine};
-    let bytes = STANDARD.decode(image.trim()).context("the image was not valid base64")?;
-    state.library.store_song_cover(song_id, &bytes, &media_type)?;
-    tag_stored_song(state, song_id).await;
-    Ok(())
+    execute_cover_request(retry, authenticated).await
 }
 
 async fn read_cover_templates(State(state): State<AppState>) -> Json<Value> {
@@ -16857,6 +16887,69 @@ pub(crate) fn coded_error(status: StatusCode, code: &str, error: impl Into<Strin
 mod tests {
     use super::*;
     use axum::http::Method;
+
+    #[tokio::test]
+    async fn cover_retry_preserves_real_art_and_replaces_a_pinned_placeholder_only_manually() {
+        use base64::{engine::general_purpose::STANDARD, Engine};
+        use resvg::tiny_skia::Pixmap;
+        use serde_json::json;
+
+        let directory = tempfile::tempdir().unwrap();
+        let library = library::Library::open_at(
+            directory.path().join("library.sqlite"),
+            directory.path().join("media"),
+        )
+        .unwrap();
+        let create_song = |title: &str| {
+            let input = serde_json::from_value(json!({ "title": title, "engine_id": "test" })).unwrap();
+            library.create_song(input).unwrap()
+        };
+        let original = Pixmap::new(1, 1).unwrap().encode_png().unwrap();
+        let replacement = Pixmap::new(2, 2).unwrap().encode_png().unwrap();
+
+        let song = create_song("Existing cover");
+        let with_cover = library.store_song_cover(&song.id, &original, "image/png").unwrap();
+        for automatic in [true, false] {
+            let stored = draw_and_store_cover(&library, &song.id, automatic, |_| async {
+                panic!("must not request an image for a track with a real cover")
+            })
+            .await
+            .unwrap();
+            assert!(!stored);
+        }
+        let preserved = library.get_song(&song.id).unwrap().unwrap();
+        assert_eq!(preserved.metadata, with_cover.metadata);
+        let (path, _) = library.cover_path_for_song(&preserved).unwrap();
+        assert_eq!(std::fs::read(path).unwrap(), original);
+
+        let song = create_song("Pinned placeholder");
+        let pinned = library
+            .store_placeholder_cover(&song.id, &original, "image/png", "test look", None)
+            .unwrap();
+        let stored = draw_and_store_cover(&library, &song.id, true, |_| async {
+            panic!("must not request an image automatically for a pinned placeholder")
+        })
+        .await
+        .unwrap();
+        assert!(!stored);
+        assert_eq!(library.get_song(&song.id).unwrap().unwrap().metadata, pinned.metadata);
+
+        let stored = draw_and_store_cover(&library, &song.id, false, |_| async {
+            Ok(OpenRouterResponse {
+                body: json!({ "data": [{ "b64_json": STANDARD.encode(&replacement), "media_type": "image/png" }] }),
+                generation_id: None,
+            })
+        })
+        .await
+        .unwrap();
+        assert!(stored);
+        let drawn = library.get_song(&song.id).unwrap().unwrap();
+        assert!(drawn.metadata.get("cover_placeholder").is_none());
+        assert_ne!(drawn.metadata["cover_filename"], pinned.metadata["cover_filename"]);
+        let (path, media_type) = library.cover_path_for_song(&drawn).unwrap();
+        assert_eq!(media_type, "image/png");
+        assert_eq!(std::fs::read(path).unwrap(), replacement);
+    }
 
     async fn library_json_request(app: &Router, method: Method, path: &str, body: &str) -> (StatusCode, Value) {
         let request = Request::builder().method(method).uri(path).header(header::CONTENT_TYPE, "application/json")
