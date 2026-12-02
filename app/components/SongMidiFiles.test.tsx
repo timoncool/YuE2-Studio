@@ -36,16 +36,19 @@ afterEach(() => {
   vi.restoreAllMocks();
 });
 
-const mountListing = async (songTitle: string, listing: object, download?: Response) => {
-  const fetcher = vi.fn()
-    .mockResolvedValueOnce(Response.json(listing))
-    .mockResolvedValueOnce(Response.json({ title: songTitle }));
+const mountListing = async (songTitle: string | null, listing: object, download?: Response) => {
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json(listing));
+  const expectedRequests: [string, RequestInit?][] = [[apiUrl(partsUrl)]];
+  if (songTitle !== null) {
+    fetcher.mockResolvedValueOnce(Response.json({ title: songTitle }));
+    expectedRequests.push([apiUrl(songUrl), { cache: 'no-store' }]);
+  }
   if (download) fetcher.mockResolvedValueOnce(download);
   vi.stubGlobal('fetch', fetcher);
   await act(async () => root.render(
     <I18nProvider><SongMidiFiles songId={songId} /></I18nProvider>,
   ));
-  expect(fetcher).toHaveBeenCalledExactlyOnceWith(apiUrl(partsUrl));
+  expect(fetcher.mock.calls).toEqual(expectedRequests);
   return fetcher;
 };
 
@@ -126,15 +129,20 @@ it('fits the full localized suffix within the Linux desktop filename byte limit'
   expect(new TextEncoder().encode(name).length).toBeLessThanOrEqual(255);
 });
 
-it('uses the title from the library at save time instead of the earlier MIDI listing filename', async () => {
+it('uses one current library title for multiple desktop saves without fetching song details again', async () => {
   const listing = scoreListing('lead');
   listing.score.files[0].file_name = 'Старое название - Lead (from score).mid';
+  listing.score.files.push({ part: 'chords', notes: 0, chords: 2, file_name: 'Старое название - Chords (from score).mid' });
   const fetcher = await mountListing('Новое название', listing);
 
   await clickDownload('Ведущая линия');
+  await clickDownload('Аккорды');
 
-  expect(fetcher).toHaveBeenLastCalledWith(apiUrl(songUrl), { cache: 'no-store' });
-  expect(saveFile).toHaveBeenCalledExactlyOnceWith('Новое название - Ведущая линия (из партитуры).mid', { url: `${partsUrl}/lead` });
+  expect(fetcher).toHaveBeenCalledTimes(2);
+  expect(vi.mocked(saveFile).mock.calls).toEqual([
+    ['Новое название - Ведущая линия (из партитуры).mid', { url: `${partsUrl}/lead` }],
+    ['Новое название - Аккорды (из партитуры).mid', { url: `${partsUrl}/chords` }],
+  ]);
 });
 
 it.each([
@@ -188,7 +196,7 @@ it('shows a localized failure rather than downloading a failed browser response'
 
 it('keeps the raw score diagnostic behind the closed Details toggle', async () => {
   const reason = 'Unexpected ABC token on line 4';
-  await mountListing('Песня', { score: { error: reason }, own: null });
+  await mountListing(null, { score: { error: reason }, own: null });
 
   const note = host.querySelector('[role="alert"]');
   expect(note?.querySelector('p')?.textContent).toBe('Партитуру песни не удалось прочитать.');
@@ -199,4 +207,14 @@ it('keeps the raw score diagnostic behind the closed Details toggle', async () =
   act(() => details!.click());
   expect(details?.getAttribute('aria-expanded')).toBe('true');
   expect(note?.textContent).toContain(reason);
+});
+
+it.each([
+  { score: null },
+  { score: { bpm: 92, meter: '4/4', key: 'Dm', files: [] } },
+])('does not fetch the title when there is no MIDI to save (%j)', async ({ score }) => {
+  await mountListing(null, { score, own: null });
+
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+  expect(host.querySelector('button')).toBeNull();
 });
