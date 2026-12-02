@@ -87,18 +87,25 @@ describe('About: the author and support', () => {
 
   // The “Why it matters” and thank-you copy from the studio donation page.
   it.each([
-    [en, 'Without support, the apps won\'t vanish overnight, but they\'ll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it\'s the other way round. Thank you. Every star, every share and every dollar keeps this going.'],
-    [ru, 'Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот. Спасибо. Каждая звезда, каждый репост и каждый доллар помогают этому продолжаться.'],
-    [zh, '没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。谢谢。每一个 star、每一次分享、每一美元，都让这一切得以继续。'],
-    [ja, '支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。ありがとうございます。一つひとつのスター、シェア、そして 1 ドルが、この活動を続ける力になっています。'],
-    [ko, '후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다. 감사합니다. 스타 하나, 공유 한 번, 1달러 하나하나가 이 일을 계속 이어 가게 합니다.'],
-    [pt, 'Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apagando aos poucos: menos atualizações, bugs que demoram a ser corrigidos, modelos novos chegando com atraso. Com apoio, acontece o contrário. Obrigado. Cada estrela, cada compartilhamento e cada dólar mantêm tudo isso vivo.'],
-  ] as const)('renders the donation-page paragraph and both payment method lists', async (strings, expected) => {
+    [en, 'Without support, the apps won\'t vanish overnight, but they\'ll slowly fade: fewer updates, bugs that linger, new models arriving late. With support, it\'s the other way round.', 'Thank you. Every star, every share and every dollar keeps this going.'],
+    [ru, 'Без поддержки программы не исчезнут за один день, но начнут гаснуть: обновления реже, баги висят дольше, новые модели приходят с опозданием. С поддержкой всё наоборот.', 'Спасибо. Каждая звезда, каждый репост и каждый доллар помогают этому продолжаться.'],
+    [zh, '没有支持，这些应用不会一夜之间消失，但会慢慢黯淡下去：更新变少，bug 迟迟修不好，新模型也来得更晚。有了支持，情况就正好相反。', '谢谢。每一个 star、每一次分享、每一美元，都让这一切得以继续。'],
+    [ja, '支援がなくても、アプリが一晩で消えることはありません。でも、少しずつ勢いを失っていきます。アップデートは減り、バグは長く残り、新しいモデルへの対応も遅れます。支援があれば、その逆です。', 'ありがとうございます。一つひとつのスター、シェア、そして 1 ドルが、この活動を続ける力になっています。'],
+    [ko, '후원이 없어도 앱이 하루아침에 사라지지는 않지만, 서서히 힘을 잃어 갈 겁니다. 업데이트는 뜸해지고, 버그는 오래 남고, 새 모델은 늦게 들어옵니다. 후원이 있으면 그 반대입니다.', '감사합니다. 스타 하나, 공유 한 번, 1달러 하나하나가 이 일을 계속 이어 가게 합니다.'],
+    [pt, 'Sem apoio, os aplicativos não vão sumir da noite para o dia, mas vão se apagando aos poucos: menos atualizações, bugs que demoram a ser corrigidos, modelos novos chegando com atraso. Com apoio, acontece o contrário.', 'Obrigado. Cada estrela, cada compartilhamento e cada dólar mantêm tudo isso vivo.'],
+  ] as const)('renders the explanation, payment links and thanks in order', async (strings, why, thanks) => {
     windowLanguage.strings = strings;
     await show(<SupportAuthor donatePage={DONATE_PAGE} />);
-    const paragraphs = [...host.querySelectorAll('p')].map(p => p.textContent);
-    expect(paragraphs).toEqual([expected]);
     const choices = host.querySelectorAll('.grid > a');
+    const [intro, firstCard, secondCard, allMethods, closing] = host.querySelectorAll('p, a');
+    expect(host.querySelectorAll('p, a')).toHaveLength(5);
+    expect(intro.tagName).toBe('P');
+    expect(intro.textContent).toBe(why);
+    expect([firstCard, secondCard]).toEqual([...choices]);
+    expect(allMethods.tagName).toBe('A');
+    expect(allMethods.textContent).toBe(strings.supportPageButton);
+    expect(closing.tagName).toBe('P');
+    expect(closing.textContent).toBe(thanks);
     expect(choices[0].textContent).toContain(strings.supportAnyCountryMethods);
     expect(choices[0].textContent).toContain('RUB · USD · EUR');
     expect(choices[1].textContent).toContain(strings.supportCisMethods);

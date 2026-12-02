@@ -28,9 +28,7 @@ export const SupportAuthor: React.FC<{ donatePage: string }> = ({ donatePage }) 
   page.searchParams.set('lang', language);
   return (
     <div className="@container">
-      <div className="mb-3 space-y-1.5 text-sm leading-5">
-        {t('supportLine').split('\n\n').map(paragraph => <p key={paragraph}>{paragraph}</p>)}
-      </div>
+      <p className="mb-3 text-sm leading-5">{t('supportLine')}</p>
       <div className="grid gap-2.5 @min-[32rem]:grid-cols-2">
         {supportOptions.map(option => (
           <a
@@ -65,6 +63,7 @@ export const SupportAuthor: React.FC<{ donatePage: string }> = ({ donatePage }) 
           <ExternalLink size={13} aria-hidden="true" />
         </a>
       </div>
+      <p className="mt-1 text-sm leading-5 text-zinc-600 dark:text-zinc-400">{t('supportThanks')}</p>
     </div>
   );
 };
