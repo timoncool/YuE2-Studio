@@ -56,10 +56,19 @@ function useTip(text: string) {
  * the control does and how it works. */
 export function Hint({ text }: { text: string }) {
   const { open, setOpen, anchor, id, popup, events } = useTip(text);
+  const wasOpenAtPointerDown = useRef<boolean | null>(null);
   return (
     <>
       <span ref={anchor} tabIndex={0} role="button" aria-label={text} aria-describedby={open ? id : undefined} {...events}
-        onClick={(e) => { e.preventDefault(); e.stopPropagation(); setOpen((v) => !v); }}
+        onPointerDown={() => { wasOpenAtPointerDown.current = open; }}
+        onPointerCancel={() => { wasOpenAtPointerDown.current = null; }}
+        onClick={(e) => {
+          e.preventDefault();
+          e.stopPropagation();
+          const wasOpen = e.detail > 0 ? wasOpenAtPointerDown.current : null;
+          wasOpenAtPointerDown.current = null;
+          setOpen((current) => !(wasOpen ?? current));
+        }}
         onKeyDown={(e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); setOpen((v) => !v); } }}
         className={`relative cursor-help inline-flex align-middle rounded-full transition after:absolute after:-inset-1.5 after:content-[''] hover:opacity-100 hover:text-[var(--color-accent-2)] focus-visible:opacity-100 focus-visible:outline focus-visible:outline-1 focus-visible:outline-[var(--color-accent)] ${open ? 'opacity-100 text-[var(--color-accent-2)]' : 'opacity-40 text-[var(--color-muted)]'}`}>
         <HelpCircle size={12} />
