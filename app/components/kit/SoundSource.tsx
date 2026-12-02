@@ -14,7 +14,7 @@ import { LibrarySongPicker, useFinishedSongs } from '../LibrarySongPicker';
 import type { Song } from '../../types';
 import { SecondaryButton } from './Buttons';
 import { CatalogSegments } from './Catalog';
-import { FailureNote, failureOf } from './ErrorNote';
+import { ErrorNote, FailureNote, failureOf } from './ErrorNote';
 import { FIELD_CONTROL, FieldHint, FieldLabel } from './FieldLabel';
 import { Select } from './Select';
 
@@ -52,7 +52,8 @@ function remembered(place: string, sources: SoundSourceKind[], fallback: SoundSo
 }
 
 export type MicState = { devices: string[]; recording: boolean; seconds: number | null; level: number; full: boolean };
-type Problem = { code: string; detail?: string; filename?: string; minSeconds?: number };
+type MicStatus = MicState & { code?: string; error?: string; song_id?: string; title?: string };
+type Problem = { code: string; detail?: string; filename?: string; minSeconds?: number; interrupted?: boolean };
 
 export function micRecordingTitle(language: Language) {
   const stamp = new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' });
@@ -65,6 +66,8 @@ export function micProblemText(language: Language, problem: Problem, device: str
   switch (problem.code) {
     case 'no_device': return text.noDevice;
     case 'device_gone': return text.deviceGone(device);
+    case 'mic_device_lost': return text.micDeviceLost;
+    case 'recording_save_failed': return text.micSaveFailed;
     case 'in_use': return text.inUse;
     case 'silent': return `${text.silent} ${text.silentWhere[os]}.`;
     case 'too_short': return text.tooShort(recordingTime(need?.min ?? 1), recordingTime(need?.good ?? 10));
@@ -136,7 +139,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
 
   const readMic = useCallback(async (signal?: AbortSignal) => {
     try {
-      const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicState;
+      const state = await fetch(apiUrl('/v1/mic'), signal && { signal }).then(response => response.json()) as MicStatus;
       if (signal?.aborted) return null;
       setMic(state);
       setProblem(current => (current?.code === 'mic_status' ? null : current));
@@ -247,6 +250,13 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         if (!state.recording) {
           active = false;
           cancelTake.current = null;
+          replacedTake.current = null;
+          if (state.code || state.error) {
+            setProblem({ code: state.code || 'unavailable', detail: state.error, interrupted: true });
+          } else if (state.song_id) {
+            onChange({ songId: state.song_id, title: state.title ?? text.recordingTitle, origin: 'mic', seconds: state.seconds ?? undefined });
+            window.dispatchEvent(new CustomEvent('yue:library-changed'));
+          }
           setPhase(current => current === 'recording' ? 'idle' : current);
           setQuietSince(null);
           return;
@@ -263,7 +273,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       active = false;
       window.clearInterval(timer);
     };
-  }, [phase, readMic, stop]);
+  }, [onChange, phase, readMic, stop, text.recordingTitle]);
 
   const begin = async () => {
     let cancelled = false;
@@ -491,7 +501,8 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
         </div>
       )}
 
-      {problemText && (
+      {problemText && problem?.interrupted && <ErrorNote key={problem.detail} compact text={problemText} detail={problem.detail} />}
+      {problemText && !problem?.interrupted && (
         <div className="mt-2 flex flex-wrap items-center gap-2">
           <div role="alert" className="min-w-0 text-[13px] leading-[18px] text-[var(--color-bad)]">
             <p className="font-medium">{problemText}</p>

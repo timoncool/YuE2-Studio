@@ -11,6 +11,7 @@ type SoundSourceStrings = {
   level: string;
   noDevice: string; silent: string; silentWhere: { windows: string; mac: string; linux: string }; openMicSettings: string;
   deviceGone: (name: string) => string; inUse: string; tooShort: (min: string, good: string) => string; failed: (detail: string) => string;
+  micDeviceLost: string; micSaveFailed: string;
   dropHere: string; chooseFile: string; formats: string; dropNow: string; fileToLibrary: string; uploading: (name: string) => string;
   notAudio: (name: string) => string; retry: string;
   fromLibrary: string; fromMic: string; fromFile: string; listen: (name: string) => string; stopListening: string;
@@ -24,6 +25,7 @@ type SoundSourceStrings = {
 
 export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
   en: {
+    micDeviceLost: 'The microphone disconnected during recording.', micSaveFailed: 'Could not save the microphone recording.',
     library: 'Library', mic: 'Microphone', file: 'File',
     findTrack: 'Find a track by name',
     emptyLibrary: ['The library is empty so far. ', 'Record', ' a sound from the microphone or add ', 'a file', '.'],
@@ -63,6 +65,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     trimTooLong: max => `longer than ${max} s`, trimTooShort: 'too short', trimApply: 'Keep this piece', trimListen: 'Listen to the piece', trimStop: 'Stop',
   },
   ru: {
+    micDeviceLost: 'Микрофон отключился во время записи.', micSaveFailed: 'Не удалось сохранить запись с микрофона.',
     library: 'Медиатека', mic: 'Микрофон', file: 'Файл',
     findTrack: 'Найдите трек по названию',
     emptyLibrary: ['В медиатеке пока ничего нет. ', 'Запишите', ' звук с микрофона или добавьте ', 'файл', '.'],
@@ -102,6 +105,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     trimTooLong: max => `длиннее ${max} с`, trimTooShort: 'слишком коротко', trimApply: 'Оставить этот отрезок', trimListen: 'Прослушать отрезок', trimStop: 'Остановить',
   },
   zh: {
+    micDeviceLost: '录音过程中麦克风已断开。', micSaveFailed: '无法保存麦克风录音。',
     library: '媒体库', mic: '麦克风', file: '文件',
     findTrack: '按名称查找音轨',
     emptyLibrary: ['媒体库里还没有内容。', '用麦克风录制', '一段声音，或添加', '文件', '。'],
@@ -141,6 +145,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     trimTooLong: max => `超过 ${max} 秒`, trimTooShort: '太短', trimApply: '保留这一段', trimListen: '试听这一段', trimStop: '停止',
   },
   ja: {
+    micDeviceLost: '録音中にマイクが切断されました。', micSaveFailed: 'マイクの録音を保存できませんでした。',
     library: 'メディアライブラリ', mic: 'マイク', file: 'ファイル',
     findTrack: 'トラック名で検索',
     emptyLibrary: ['メディアライブラリはまだ空です。', 'マイクで録音', 'するか、', 'ファイル', 'を追加してください。'],
@@ -180,6 +185,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     trimTooLong: max => `${max} 秒より長い`, trimTooShort: '短すぎます', trimApply: 'この区間を使う', trimListen: '区間を試聴', trimStop: '停止',
   },
   ko: {
+    micDeviceLost: '녹음 중에 마이크 연결이 끊겼습니다.', micSaveFailed: '마이크 녹음을 저장하지 못했습니다.',
     library: '미디어 보관함', mic: '마이크', file: '파일',
     findTrack: '트랙 이름으로 찾기',
     emptyLibrary: ['미디어 보관함이 아직 비어 있습니다. ', '마이크로 녹음', '하거나 ', '파일', '을 추가하세요.'],
@@ -219,6 +225,7 @@ export const soundSourceStrings: Record<Language, SoundSourceStrings> = {
     trimTooLong: max => `${max}초보다 김`, trimTooShort: '너무 짧음', trimApply: '이 구간 쓰기', trimListen: '구간 듣기', trimStop: '정지',
   },
   pt: {
+    micDeviceLost: 'O microfone foi desligado durante a gravação.', micSaveFailed: 'Não foi possível guardar a gravação do microfone.',
     library: 'Biblioteca', mic: 'Microfone', file: 'Ficheiro',
     findTrack: 'Procure uma faixa pelo nome',
     emptyLibrary: ['A biblioteca ainda está vazia. ', 'Grave', ' um som com o microfone ou adicione ', 'um ficheiro', '.'],

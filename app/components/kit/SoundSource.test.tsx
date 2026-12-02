@@ -130,6 +130,69 @@ it('keeps the original take selected and in the library when the re-record count
   expect(fetchMic).toHaveBeenCalledExactlyOnceWith(apiUrl('/v1/mic'), undefined);
 });
 
+it.each([
+  ['mic_device_lost', 'The microphone disconnected during recording.'],
+  ['recording_save_failed', 'Could not save the microphone recording.'],
+])('shows %s from the recording poll without selecting a take', async (code, message) => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  const detail = 'Raw recorder failure';
+  let mic: typeof idleMic & { code?: string; error?: string } = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async url => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = recordingMic;
+      return Response.json({ recording: true });
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], onChange }));
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+  mic = { ...idleMic, code, error: detail };
+  await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+
+  const alert = host.querySelector('[role="alert"]');
+  expect(alert?.textContent).toContain(message);
+  expect(alert?.textContent).not.toContain(detail);
+  act(() => micButton('Details').click());
+  expect(alert?.textContent).toContain(detail);
+  expect(onChange).not.toHaveBeenCalled();
+});
+
+it.each(['poll', 'stop'])('selects the saved take without an error after successful %s', async completion => {
+  vi.useFakeTimers();
+  const onChange = vi.fn();
+  const saved = { song_id: 'saved', title: 'Saved take', seconds: 2 };
+  let mic: typeof idleMic & Partial<typeof saved> = idleMic;
+  const fetchMic = vi.fn<typeof fetch>(async url => {
+    if (url === apiUrl('/v1/mic')) return Response.json(mic);
+    if (url === apiUrl('/v1/mic/start')) {
+      mic = recordingMic;
+      return Response.json({ recording: true });
+    }
+    if (url === apiUrl('/v1/mic/stop')) {
+      mic = idleMic;
+      return Response.json(saved);
+    }
+    throw new Error(`Unexpected request: ${url}`);
+  });
+  vi.stubGlobal('fetch', fetchMic);
+  await act(async () => mount({ sources: ['mic'], onChange }));
+  vi.spyOn(person, 'byPerson').mockReturnValueOnce(true);
+  act(() => micButton('Record').click());
+  await act(async () => { await vi.advanceTimersByTimeAsync(3000); });
+
+  mic = completion === 'poll' ? { ...idleMic, ...saved } : { ...recordingMic, full: true };
+  await act(async () => { await vi.advanceTimersByTimeAsync(150); });
+
+  expect(onChange).toHaveBeenCalledExactlyOnceWith({ songId: 'saved', title: 'Saved take', origin: 'mic', seconds: 2 });
+  expect(host.querySelector('[role="alert"]')).toBeNull();
+});
+
 it('discards an owned recording when the sound source unmounts', async () => {
   vi.useFakeTimers();
   const onChange = vi.fn();
