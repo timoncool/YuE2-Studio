@@ -555,6 +555,19 @@ describe('saving a model set from Settings', () => {
       .find(option => option.textContent?.startsWith('Q6_K'))!.click());
   }
 
+  it('opens the karaoke group of Models and scrolls to it for the models:karaoke target', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await mountSettings({ initialTarget: 'models:karaoke' });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      expect(scroll).toHaveBeenCalledOnce();
+      expect((scroll.mock.contexts[0] as HTMLElement).textContent).toContain('karaokeSection');
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
   it('opens Models and engines, with the engines and their update plan, for the notification action target', async () => {
     await mountSettings({ initialTarget: 'engines:updates' });
     expect(host.querySelector('h3')?.textContent).toBe('Models and engines');

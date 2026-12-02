@@ -40,8 +40,12 @@ export interface KaraokeStatus {
   enabled?: boolean;
   ready?: boolean;
   openrouter_model?: string | null;
-  /** The recogniser chosen for karaoke: parakeet, whisper, openrouter or none. */
+  /** The recogniser chosen for karaoke: parakeet, whisper, open_router or none. */
   provider?: string;
+  /** The files of the chosen local recogniser: their weight in all, and what is on disk. */
+  set?: { bytes?: number; installed_bytes?: number; ready?: boolean; files?: number };
+  /** The recogniser's download while one runs, or how the last one ended. */
+  active_download?: { asset_id?: string; downloaded_bytes: number; total_bytes: number; done: boolean; error?: string | null } | null;
 }
 
 const karaokeStatusKey = ['karaoke-status'] as const;

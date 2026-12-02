@@ -1,52 +1,185 @@
-import React, { useState } from 'react';
-import { ErrorNote } from './kit/ErrorNote';
-import { failureStrings } from '../i18n/failures';
+import React, { useEffect, useState } from 'react';
 import { Loader2, Mic2 } from 'lucide-react';
-import { useKaraokeStatus } from '../services/studioQueries';
-import { karaokeReason } from '../services/karaoke';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { SecondaryButton } from './kit/Buttons';
+import { WorkProgress } from './WorkProgress';
+import { failureStrings } from '../i18n/failures';
+import { karaokeStatusChanged, useKaraokeStatus } from '../services/studioQueries';
+import { hasSungLines, knownKaraokeReason, recogniseLyrics, refusalReason, saveSongLyrics } from '../services/karaoke';
+import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
 import { Song } from '../types';
 
-export const KaraokeAction: React.FC<{ song: Song; onDone?: (lrc: string) => void; unavailable?: React.ReactNode }> = ({ song, onDone, unavailable = null }) => {
+type Step = 'turn-on' | 'download' | 'words' | 'make';
+
+const send = async (url: string, method: 'POST' | 'PUT', body: object): Promise<Record<string, unknown>> => {
+    const response = await fetch(url, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    const payload = await response.json().catch(() => null) as Record<string, unknown> | null;
+    if (!response.ok) throw new Error(refusalReason(payload) ?? String(response.status));
+    return payload ?? {};
+};
+
+export const KaraokeAction: React.FC<{
+    song: Song;
+    onDone?: (lrc: string) => void;
+    /** The song with the words the recogniser heard in it, once they are stored. */
+    onSongChange?: (song: Song) => void;
+}> = ({ song, onDone, onSongChange }) => {
     const { t, language } = useI18n();
-    const available = useKaraokeStatus().data?.ready === true;
-    const [busy, setBusy] = useState(false);
-    const [error, setError] = useState<string | null>(null);
+    const status = useKaraokeStatus().data;
+    const [step, setStep] = useState<Step | null>(null);
+    const [starting, setStarting] = useState(false);
+    const [failure, setFailure] = useState<{ text: string; detail: string } | null>(null);
+    const [trainingBusy, setTrainingBusy] = useState(false);
+    const [nothingHeard, setNothingHeard] = useState(false);
+    const [heard, setHeard] = useState<{ songId: string; lyrics: string } | null>(null);
 
-    if (!available) return <>{unavailable}</>;
-    if (!song.audioUrl || !song.lyrics?.trim()) return null;
+    const download = status?.active_download ?? null;
+    const downloading = Boolean(download && !download.done && !download.error);
+    const downloadFailure = download?.error && download.error !== 'cancelled' ? download.error : null;
+    useEffect(() => {
+        if (!downloading && !starting) return;
+        const timer = window.setInterval(karaokeStatusChanged, 1000);
+        return () => window.clearInterval(timer);
+    }, [downloading, starting]);
+    useEffect(() => {
+        if (starting && (downloading || download?.error || status?.ready)) setStarting(false);
+    }, [starting, downloading, download?.error, status?.ready]);
 
-    const run = async () => {
-        setBusy(true);
-        setError(null);
+    if (!status) return null;
+
+    const lyrics = heard?.songId === song.id ? heard.lyrics : song.lyrics ?? '';
+
+    const attempt = async (next: Step, work: () => Promise<void>) => {
+        setStep(next);
+        setFailure(null);
+        setTrainingBusy(false);
+        setNothingHeard(false);
         try {
-            const response = await fetch(`/v1/library/songs/${encodeURIComponent(song.id)}/karaoke`, {
-                method: 'POST',
-                headers: { 'Content-Type': 'application/json' },
-                body: JSON.stringify({}),
-            });
-            const body = await response.json().catch(() => null);
-            if (!response.ok) throw new Error(body?.error || String(response.status));
-            onDone?.(body.lrc as string);
+            await work();
         } catch (reason) {
             const message = reason instanceof Error ? reason.message : String(reason);
-            setError(message);
+            if (message === 'card_busy_training') setTrainingBusy(true);
+            else if (next === 'words' && message === 'karaoke.no-words') setNothingHeard(true);
+            else setFailure({ text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
         } finally {
-            setBusy(false);
+            setStep(null);
         }
     };
 
+    const provider = status.provider ?? 'none';
+    const local = provider === 'parakeet' || provider === 'whisper';
+    const note = failure && <ErrorNote compact text={failure.text} detail={failure.detail} onClose={() => setFailure(null)} />;
+
+    if (status.enabled === false) {
+        return (
+            <div className="space-y-1">
+                <SecondaryButton className="w-full" disabled={step !== null}
+                    onClick={() => void attempt('turn-on', async () => { await send('/v1/karaoke/status', 'PUT', { enabled: true }); karaokeStatusChanged(); })}>
+                    {step === 'turn-on' ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
+                    {t('karaokeTurnOn')}
+                </SecondaryButton>
+                {note}
+            </div>
+        );
+    }
+
+    if (provider === 'none' || (provider === 'open_router' && status.ready !== true)) {
+        return (
+            <SecondaryButton className="w-full"
+                onClick={() => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models:karaoke' }))}>
+                {t('karaokeOpenSettings')}
+            </SecondaryButton>
+        );
+    }
+
+    if (local && status.ready !== true) {
+        const install = () => attempt('download', async () => {
+            setStarting(true);
+            try {
+                await send('/v1/karaoke/install', 'POST', { asset_id: provider });
+            } catch (reason) {
+                setStarting(false);
+                throw reason;
+            }
+            karaokeStatusChanged();
+        });
+        if (downloading || starting) {
+            const percent = download && download.total_bytes > 0 ? Math.min(100, Math.round(download.downloaded_bytes / download.total_bytes * 100)) : null;
+            return (
+                <div className="space-y-1">
+                    <WorkProgress label={t('karaokeFetching')} percent={percent} />
+                    <SecondaryButton disabled={!downloading}
+                        onClick={() => void attempt('download', async () => { await send('/v1/karaoke/cancel', 'POST', {}); karaokeStatusChanged(); })}>
+                        {t('cancel')}
+                    </SecondaryButton>
+                    {note}
+                </div>
+            );
+        }
+        const bytes = status.set?.bytes;
+        return (
+            <div className="space-y-1">
+                {downloadFailure && (
+                    <ErrorNote compact text={failureStrings[language].karaoke} detail={downloadFailure}
+                        action={{ label: t('karaokeRetry'), run: () => void install() }} />
+                )}
+                {!downloadFailure && (
+                    <SecondaryButton className="w-full" disabled={step !== null} onClick={() => void install()}>
+                        <Mic2 size={14} />
+                        {bytes ? `${t('karaokeDownload')} · ${formatSize(bytes, language)}` : t('karaokeDownload')}
+                    </SecondaryButton>
+                )}
+                {note}
+            </div>
+        );
+    }
+
+    if (!song.audioUrl) return null;
+
+    if (!lyrics.trim()) {
+        const recognise = () => attempt('words', async () => {
+            const words = await recogniseLyrics({ songId: song.id });
+            if (!words.trim()) {
+                setNothingHeard(true);
+                return;
+            }
+            await saveSongLyrics(song.id, words);
+            setHeard({ songId: song.id, lyrics: words });
+            onSongChange?.({ ...song, lyrics: words });
+            window.dispatchEvent(new CustomEvent('yue:library-changed'));
+        });
+        return (
+            <div className="space-y-1">
+                {nothingHeard
+                    ? <Notice tone="info" variant="plain" text={t('karaokeNoWordsHeard')} />
+                    : (
+                        <SecondaryButton className="w-full" disabled={step !== null} onClick={() => void recognise()}>
+                            {step === 'words' ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
+                            {step === 'words' ? t('karaokeRecognisingWords') : t('karaokeRecogniseWords')}
+                        </SecondaryButton>
+                    )}
+                {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
+                {note}
+            </div>
+        );
+    }
+
+    if (!hasSungLines(lyrics)) return <Notice tone="info" variant="plain" text={t('karaokeNoSungWords')} />;
+
+    const make = () => attempt('make', async () => {
+        const body = await send(`/v1/library/songs/${encodeURIComponent(song.id)}/karaoke`, 'POST', {});
+        onDone?.(body.lrc as string);
+    });
     return (
         <div className="space-y-1">
-            <button
-                onClick={() => void run()}
-                disabled={busy}
-                className="w-full flex items-center justify-center gap-2 px-3 py-2 rounded-xl bg-zinc-100 dark:bg-white/5 hover:bg-zinc-200 dark:hover:bg-white/10 text-zinc-600 dark:text-zinc-400 text-xs font-medium transition-colors disabled:opacity-50"
-            >
-                {busy ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
-                {busy ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
-            </button>
-            {error && <ErrorNote compact text={karaokeReason(t, error) ?? failureStrings[language].karaoke} detail={error} onClose={() => setError(null)} />}
+            <SecondaryButton className="w-full" disabled={step !== null} onClick={() => void make()}>
+                {step === 'make' ? <Loader2 size={14} className="animate-spin" /> : <Mic2 size={14} />}
+                {step === 'make' ? t('karaokeMaking') : song.lrcContent ? t('karaokeReady') : t('karaokeMake')}
+            </SecondaryButton>
+            {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
+            {note}
         </div>
     );
 };

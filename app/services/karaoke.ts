@@ -24,7 +24,40 @@ const REASONS: Record<string, string> = {
     'karaoke.downloading': 'karaokeDownloading',
     'karaoke.model-missing': 'karaokeModelMissing',
     'karaoke.no-lines': 'karaokeNoLines',
+    song_not_found: 'karaokeSongNotFound',
+    song_no_audio: 'karaokeSongNoAudio',
+    lrc_save_failed: 'karaokeSaveFailed',
+    card_busy_training: 'karaokeBusyTraining',
 };
+
+/** A refusal's cause: the stable `code` when the server gave one, else its `error` (the older codes are both). */
+export const refusalReason = (body: { code?: unknown; error?: unknown } | null): string | undefined =>
+    typeof body?.code === 'string' ? body.code : typeof body?.error === 'string' ? body.error : undefined;
+
+/** A server refusal that names a cause the window knows, in words; undefined for anything else. */
+export const knownKaraokeReason = (t: (key: string) => string, reason: string | undefined, title?: string): string | undefined => {
+    if (!reason) return undefined;
+    if (reason.trim() === 'song_trashed') return t('songInTheBin').replace('{title}', title ?? '');
+    const text = karaokeReason(t, reason);
+    return text !== reason ? text : undefined;
+};
+
+/** The lyrics of a library song, written back through the route that stores a song. */
+export async function saveSongLyrics(songId: string, lyrics: string): Promise<void> {
+    const route = `/v1/library/songs/${encodeURIComponent(songId)}`;
+    const read = await fetch(route);
+    const stored = await read.json().catch(() => null) as Record<string, unknown> | null;
+    if (!read.ok || !stored) throw new Error(refusalReason(stored) ?? `the song could not be read (${read.status})`);
+    const written = await fetch(route, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ ...stored, lyrics }),
+    });
+    if (!written.ok) {
+        const body = await written.json().catch(() => null) as { code?: unknown; error?: unknown } | null;
+        throw new Error(refusalReason(body) ?? `the lyrics could not be saved (${written.status})`);
+    }
+}
 
 /** The lyrics a library song or an audio file sings, heard by the recogniser chosen for karaoke. */
 export async function recogniseLyrics(source: { songId: string } | { file: File }, language?: string): Promise<string> {
@@ -36,8 +69,8 @@ export async function recogniseLyrics(source: { songId: string } | { file: File 
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(body),
     });
-    const payload = await response.json().catch(() => null) as { text?: unknown; error?: unknown } | null;
-    if (!response.ok) throw new Error(typeof payload?.error === 'string' ? payload.error : `the lyrics could not be recognised (${response.status})`);
+    const payload = await response.json().catch(() => null) as { text?: unknown; code?: unknown; error?: unknown } | null;
+    if (!response.ok) throw new Error(refusalReason(payload) ?? `the lyrics could not be recognised (${response.status})`);
     if (typeof payload?.text !== 'string') throw new Error('the recogniser returned no lyrics');
     return payload.text;
 }

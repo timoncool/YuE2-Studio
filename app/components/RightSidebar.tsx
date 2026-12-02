@@ -749,7 +749,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     {/* Karaoke: make the timings, then the file can be saved. */}
                     <SongVersions song={song} onChanged={(next) => onSongUpdate?.(next)} />
 
-                    <KaraokeAction song={song} onDone={(lrc) => onSongUpdate?.({ ...song, lrcContent: lrc })} />
+                    <KaraokeAction song={song} onDone={(lrc) => onSongUpdate?.({ ...song, lrcContent: lrc })} onSongChange={(next) => onSongUpdate?.(next)} />
                     <KaraokeFile song={song} onDone={(lrc) => onSongUpdate?.({ ...song, lrcContent: lrc })} />
 
                     {/* Download the timings as LRC, or as SRT for video editors that take only that */}

@@ -1503,6 +1503,7 @@ export const SetupGate: React.FC<{
             />
             <OptionalGroup
               libraryRevision={libraryRevision}
+              focused={focus === 'karaoke'}
               title={t('karaokeSection')}
               purpose={t('karaokeOptionalPurpose')}
               statusUrl="/v1/karaoke/status"
