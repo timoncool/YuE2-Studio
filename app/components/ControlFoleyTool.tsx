@@ -5,7 +5,7 @@ import { useQuery } from '@tanstack/react-query';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
-import { queryClient, readJson, useCatalogue } from '../services/studioQueries';
+import { queryClient, readJson, type CatalogueModel } from '../services/studioQueries';
 import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 import { Clapperboard, FileVideo } from 'lucide-react';
@@ -27,13 +27,11 @@ const strings = {
   pt: { description: 'Cria o som de um vídeo — passos, impactos, ambiente — a partir da própria imagem e, se quiser, de uma breve descrição.', chooseVideo: 'Escolher vídeo', heading: 'Som para vídeo', source: 'Vídeo original', prompt: 'Descrição do som (opcional)', limit: 'Segundos desde o início do vídeo', create: 'Gerar som', error: 'Não foi possível importar o vídeo.', ffmpeg: 'Instale o FFmpeg e adicione-o ao PATH do computador do Studio.' },
 };
 
-type Model = {
+type Model = Omit<CatalogueModel, 'id'> & {
   name: string;
-  ready: boolean;
   missing: string[];
   missing_bytes: number;
   installable?: boolean;
-  installing?: boolean;
   license_url: string;
   duration_seconds: { min: number; max: number; default: number };
 };
@@ -47,9 +45,10 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const text = strings[language];
   const modelText = nativeMusicSourceStrings[language];
   const common = musicSourceStrings[language];
-  const model = useQuery({
-    queryKey: ['controlfoley-model'],
-    queryFn: () => readJson<Model>(catalogueUrl),
+  const catalogue = useQuery({
+    queryKey: ['catalogue', catalogueUrl],
+    queryFn: async () => ({ models: [{ ...await readJson<Model>(catalogueUrl), id: 'controlfoley' }] }),
+    refetchInterval: query => query.state.data?.models[0]?.installing ? 1_000 : false,
   }, queryClient);
   const [source, setSource] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -57,10 +56,8 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const [duration, setDuration] = useState('');
   const [uploading, setUploading] = useState(false);
   const [error, setError] = useState<{ detail: string; generating: boolean } | null>(null);
-  const status = model.data;
-  const catalogue = useCatalogue(catalogueUrl, { enabled: false });
-  const liveModel = catalogue.data?.models.find(row => row.id === 'controlfoley');
-  const installing = liveModel?.installing ?? status?.installing;
+  const status = catalogue.data?.models[0];
+  const installing = status?.installing;
   const page = toolsPageStrings[language];
   const limits = status?.duration_seconds;
   const filled = useRef(false);
@@ -109,14 +106,14 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
-    action={model.isError ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void model.refetch() }} />
+    action={catalogue.isError ? <div className="flex flex-wrap items-center gap-2 text-xs">
+        <ErrorNote compact text={modelText.error} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{modelText.loading}</p>
       : download || installing ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
             target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
-            language={language} onInstalled={() => void model.refetch()} />
+            language={language} onInstalled={() => void catalogue.refetch()} />
           {noFfmpeg && <ActionReason>{text.ffmpeg}</ActionReason>}
         </>
       : !status.ready && !noFfmpeg ? <p role="status" className="text-xs">{modelText.unavailable}</p>
@@ -127,7 +124,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
     error={error && <ErrorNote text={error.generating ? serviceErrorStrings[language].foleyGenerateFailed : text.error}
       detail={error.detail} onClose={() => setError(null)} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
-    {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void model.refetch()}
+    {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void catalogue.refetch()}
       models={[{ id: 'controlfoley', name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <div className="grid text-xs">
       <FieldLabel hidden>{text.source}</FieldLabel>

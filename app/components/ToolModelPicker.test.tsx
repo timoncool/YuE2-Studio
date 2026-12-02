@@ -206,26 +206,18 @@ describe('Model download status from the tool APIs', () => {
     });
     expect(small.lastElementChild?.textContent).toBe('Needs a download · 63 MB');
     expect(medium.lastElementChild?.textContent).toBe('Needs a download · 128 MB');
-    expect(host.querySelector('header')?.textContent).toContain('Downloading…');
+    expect(host.querySelector('header')?.textContent).toContain('Downloading… · 1 MB / 63 MB');
     expect(host.textContent).not.toContain('Downloading MuScriptor');
   });
 
-  it.each([true, false])('does not advertise a separator download on an incompatible GPU (weights installed: %s)', async weightsInstalled => {
+  async function renderSeparators(readStatus: (engine: string) => unknown) {
     let engine = 'roformer';
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       if (url === '/v1/separation/settings' && init?.method === 'PUT') {
         engine = JSON.parse(String(init.body)).engine;
         return Response.json({});
       }
-      if (url === '/v1/separation/status') return Response.json({
-        engine,
-        engines: { roformer: { ready: true }, htdemucs: { ready: false } },
-        model: { installed: engine === 'roformer' || weightsInstalled, label: engine, bytes: 63 * mib },
-        settings: { engine, runtime: 'cuda', stems: [] },
-        ready: engine === 'roformer',
-        card: null,
-        missing_bytes: engine === 'htdemucs' && !weightsInstalled ? 63 * mib : 0,
-      });
+      if (url === '/v1/separation/status') return Response.json(readStatus(engine));
       if (url === '/v1/library/songs') return Response.json([]);
       if (url === '/v1/tools/devices') return Response.json({ tools: {} });
       if (['/v1/midi', '/v1/openrouter/catalog', '/v1/openrouter/settings', '/v1/karaoke/status'].includes(url)) {
@@ -235,7 +227,19 @@ describe('Model download status from the tool APIs', () => {
     }));
     const client = new QueryClient();
     await act(async () => root.render(<QueryClientProvider client={client}><StudioToolsPanel initialTool="stems" /></QueryClientProvider>));
-    const [htdemucs, roformer] = modelCards();
+    return modelCards();
+  }
+
+  it.each([true, false])('does not advertise a separator download on an incompatible GPU (weights installed: %s)', async weightsInstalled => {
+    const [htdemucs, roformer] = await renderSeparators(engine => ({
+        engine,
+        engines: { roformer: { ready: true }, htdemucs: { ready: false } },
+        model: { installed: engine === 'roformer' || weightsInstalled, label: engine, bytes: 63 * mib },
+        settings: { engine, runtime: 'cuda', stems: [] },
+        ready: engine === 'roformer',
+        card: null,
+        missing_bytes: engine === 'htdemucs' && !weightsInstalled ? 63 * mib : 0,
+    }));
     expect(htdemucs.lastElementChild?.textContent).toContain('HT-Demucs');
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
 
@@ -247,10 +251,34 @@ describe('Model download status from the tool APIs', () => {
     expect(roformer.lastElementChild?.textContent).toBe('Downloaded');
   });
 
-  it.each([
+  it.each(['roformer', 'set'])('keeps the selected separator download size when a transfer reports %s', async assetId => {
+    const [htdemucs, roformer] = await renderSeparators(engine => ({
+      engine,
+      engines: { roformer: { ready: false }, htdemucs: { ready: false } },
+      model: { id: engine === 'roformer' ? 'roformer' : 'htdemucs-6s', label: engine, bytes: 63 * mib, installed: false },
+      settings: { engine, runtime: 'cpu', stems: [] },
+      ready: false,
+      card: null,
+      missing_bytes: 63 * mib,
+      download: { asset_id: assetId, downloaded_bytes: mib, total_bytes: 128 * mib, done: false },
+    }));
+    if (assetId === 'roformer') {
+      expect(roformer.lastElementChild?.textContent).toContain('RoFormer');
+      expect(host.querySelector('main header')?.textContent).toContain('Downloading roformer');
+    }
+    await act(async () => htdemucs.click());
+    expect(htdemucs.getAttribute('aria-checked')).toBe('true');
+    expect(htdemucs.lastElementChild?.textContent).toBe('Needs a download · 63 MB');
+    expect(host.querySelector('main header')?.textContent).toContain('Needs a download · 63 MB');
+    expect(host.textContent).not.toContain('Downloading htdemucs');
+  });
+
+  const audioTools = [
     { id: 'moss_soundeffect', url: '/v1/tools/sound-effects/model', Tool: SoundEffectsTool },
     { id: 'controlfoley', url: '/v1/tools/controlfoley/model', Tool: ControlFoleyTool },
-  ])('clears the $id download label when the installer reports an active transfer', async ({ id, url, Tool }) => {
+  ];
+
+  it.each(audioTools)('clears the $id download label when the installer reports an active transfer', async ({ id, url, Tool }) => {
     const model = {
       id,
       name: 'Audio model',
@@ -284,5 +312,35 @@ describe('Model download status from the tool APIs', () => {
       await new Promise(resolve => setTimeout(resolve, 0));
     });
     expect(modelCards()[0].lastElementChild?.textContent).toBe('Needs a download · 63 MB');
+  });
+
+  it.each(audioTools)('makes $id ready after a runtime-only install without reopening the tool', async ({ id, url, Tool }) => {
+    let status = {
+      id,
+      name: 'Audio model',
+      ready: false,
+      missing: ['audio.cpp runtime'],
+      missing_bytes: 0,
+      installable: true,
+      installing: true,
+      duration_seconds: { min: 1, max: 30, default: 10 },
+    };
+    vi.stubGlobal('fetch', vi.fn(async (path: string) => {
+      if (path === url) return Response.json(status);
+      if (path === '/v1/tools/devices') return Response.json({ tools: {} });
+      throw new Error(`Unexpected request: ${path}`);
+    }));
+    await act(async () => root.render(<Tool control="" busy={false} onGenerate={vi.fn()} />));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(modelCards()[0].textContent).toBe('Audio model');
+
+    status = { ...status, ready: true, installing: false, missing: [] };
+    await act(async () => {
+      await queryClient.refetchQueries({ queryKey: ['catalogue', url], exact: true });
+      await new Promise(resolve => setTimeout(resolve, 0));
+    });
+    expect(modelCards()[0].lastElementChild?.textContent).toBe('Downloaded');
+    expect(host.querySelector('header')?.textContent).toContain('Ready');
+    expect(host.textContent).not.toContain('Unavailable on this computer');
   });
 });

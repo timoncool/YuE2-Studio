@@ -35,6 +35,7 @@ import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { toolsPageStrings } from '../i18n/toolsPage';
+import { musicSourceStrings } from '../i18n/musicSource';
 import { toolResultStrings } from '../i18n/toolResult';
 import { formatSize } from '../services/fileSize';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
@@ -54,12 +55,12 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
 
 interface SeparationStatus {
-  model: { label: string; bytes: number; installed: boolean; note: string };
+  model: { id?: string; label: string; bytes: number; installed: boolean; note: string };
   runtime_installed: boolean;
   missing_bytes?: number;
   ready: boolean;
   stems: string[];
-  download: { downloaded_bytes: number; total_bytes: number; done: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
+  download: { asset_id?: string; engine?: 'htdemucs' | 'roformer'; downloaded_bytes: number; total_bytes: number; done: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
   /** The card audio.cpp separates on: CUDA on an NVIDIA card that runs it, Vulkan on another make, Metal on a Mac. */
   card: 'cuda' | 'vulkan' | 'metal' | null;
   card_runtime_installed: boolean;
@@ -318,6 +319,12 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
   const running = Boolean(run && !run.done);
   const percent = run && run.progress > 0 ? Math.round(run.progress * 100) : null;
   const download = status?.download && !status.download.done ? status.download : null;
+  const downloadingSelected = Boolean(download && (download.engine
+    ? download.engine === status?.engine
+    : download.asset_id && download.asset_id === status?.model.id));
+  const downloadLabel = download && (downloadingSelected && status
+    ? page.downloading(status.model.label, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))
+    : `${musicSourceStrings[language].transferStages.downloading} · ${bytesText(download.downloaded_bytes)} / ${bytesText(download.total_bytes)}`);
   const chosen = songs.find(song => song.id === songId);
   const facts = [
     stems.length > 0 && page.hasStems(stems.length),
@@ -380,14 +387,14 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
       case 'stems': return (
           <ToolCard icon={<Scissors size={17} />} title={t('stemsTitle')}
           state={status && (status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
-            : download ? <ToolState tone="busy">{page.downloading(status.model.label, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))}</ToolState>
+            : downloadingSelected ? <ToolState tone="busy">{downloadLabel}</ToolState>
               : serverMissing ? <ToolState tone="blocked">{page.unavailable}</ToolState>
                 : <ToolState tone="missing">{page.needsDownload(bytesText(status.missing_bytes ?? status.model.bytes))}</ToolState>)}
           description={status?.engine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
-          action={status && !status.ready && !serverMissing ? (download ? (
+          action={status && !status.ready && (download || !serverMissing) ? (download && downloadLabel ? (
             <div className="flex items-end gap-2">
               <div className="min-w-0 flex-1">
-                <WorkProgress label={page.downloading(status.model.label, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))}
+                <WorkProgress label={downloadLabel}
                   percent={Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)} />
               </div>
               <SecondaryButton disabled={busy} onClick={() => void changeStemDownload('cancel')}>{t('cancelDownload')}</SecondaryButton>
@@ -441,7 +448,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
                   return { ...model, installed: status?.engines?.[model.id]?.ready ? true : undefined };
                 }
                 if (status.ready) return { ...model, installed: true };
-                if (download || serverMissing) return model;
+                if (downloadingSelected || serverMissing) return model;
                 return { ...model, installed: false, bytes: status.missing_bytes || undefined };
               })}
               cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}

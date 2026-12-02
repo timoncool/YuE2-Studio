@@ -251,7 +251,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
       bytesText(download.downloaded_bytes),
       bytesText(download.total_bytes),
     )
-    : musicSourceStrings[language].transferStages.downloading);
+    : `${musicSourceStrings[language].transferStages.downloading} · ${bytesText(download.downloaded_bytes)} / ${bytesText(download.total_bytes)}`);
 
   const action = needsInstall && !running ? (download && progressLabel ? (
     <div className="flex items-end gap-2">

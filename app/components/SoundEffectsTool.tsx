@@ -1,9 +1,8 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, useSyncExternalStore } from 'react';
 import { ErrorNote } from './kit/ErrorNote';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
-import { SELF_READ, useCatalogue } from '../services/studioQueries';
-import { apiUrl } from '../services/apiBase';
+import { queryClient, useCatalogue, type CatalogueModel } from '../services/studioQueries';
 import { nativeMusicSourceStrings, musicSourceStrings } from '../i18n/musicSource';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 import { AudioWaveform } from 'lucide-react';
@@ -25,17 +24,16 @@ const strings = {
   pt: { heading: 'Efeitos sonoros', description: 'Descrição do som (inglês ou chinês)', create: 'Gerar efeito sonoro', checking: 'Verificando MOSS-SoundEffect…', unavailable: 'MOSS-SoundEffect está indisponível.', saved: 'Os efeitos são salvos na biblioteca.' },
 };
 
-type Status = {
-  id: string;
+type Status = CatalogueModel & {
   name: string;
-  ready: boolean;
-  missing: string[];
   missing_bytes: number;
   installable?: boolean;
-  installing?: boolean;
   license_url: string;
   duration_seconds: { min: number; max: number; default: number };
 };
+
+const subscribeToCatalogue = (notify: () => void) => queryClient.getQueryCache().subscribe(notify);
+const readCatalogue = () => queryClient.getQueryState<{ models: Status[] }>(['catalogue', catalogueUrl]);
 
 export function SoundEffectsTool({ control, busy, onGenerate }: {
   control: string;
@@ -48,26 +46,10 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const common = musicSourceStrings[language];
   const [description, setDescription] = useState('');
   const [duration, setDuration] = useState('');
-  const [status, setStatus] = useState<Status>();
-  const [error, setError] = useState(false);
-  const [revision, refresh] = useState(0);
-  const catalogue = useCatalogue(catalogueUrl, { enabled: false });
-  const liveModel = catalogue.data?.models.find(row => row.id === status?.id);
-  const installing = liveModel?.installing ?? status?.installing;
-
-  useEffect(() => {
-    const abort = new AbortController();
-    setStatus(undefined);
-    setError(false);
-    void fetch(apiUrl(catalogueUrl), { headers: SELF_READ, signal: abort.signal })
-      .then(response => {
-        if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        return response.json() as Promise<Status>;
-      })
-      .then(value => { if (!abort.signal.aborted) setStatus(value); })
-      .catch(() => { if (!abort.signal.aborted) setError(true); });
-    return () => abort.abort();
-  }, [revision]);
+  const catalogue = useCatalogue(catalogueUrl, {});
+  const catalogueState = useSyncExternalStore(subscribeToCatalogue, readCatalogue);
+  const status = catalogueState?.data?.models[0];
+  const installing = status?.installing;
 
   const page = toolsPageStrings[language];
   const limit = status?.duration_seconds;
@@ -85,13 +67,13 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
       : download ? <ToolState tone="missing">{page.needsDownload(formatSize(status.missing_bytes, language))}</ToolState>
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
-    action={error ? <div className="flex flex-wrap items-center gap-2 text-xs">
-        <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => { setError(false); refresh(value => value + 1); } }} />
+    action={catalogueState?.status === 'error' ? <div className="flex flex-wrap items-center gap-2 text-xs">
+        <ErrorNote compact text={text.unavailable} action={{ label: common.refresh, run: () => void catalogue.refetch() }} />
       </div>
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>
       : download || installing ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
           target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
-          language={language} onInstalled={() => refresh(value => value + 1)} />
+          language={language} onInstalled={() => void catalogue.refetch()} />
       : !status.ready ? <p role="status" className="text-xs">{model.unavailable}</p>
       : <>
         <PrimaryButton disabled={!canCreate}
@@ -103,7 +85,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
         <ActionReason>{reason ?? page.inLibrary}</ActionReason>
       </>}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
-    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => refresh(value => value + 1)}
+    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => void catalogue.refetch()}
       models={[{ id: status.id, name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <label className="grid text-xs">
       <FieldLabel>{page.sfxPrompt}</FieldLabel>
