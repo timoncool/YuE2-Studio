@@ -397,11 +397,12 @@ export const DjMode: React.FC<{
   };
 
   const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string, directSong?: Song) => {
+    const inLibrary = library.some(candidate => candidate.id === songId);
     // The player identifies its temporary native stems as sourceId#stem.
     const separator = songId.lastIndexOf('#');
-    const isNativeStem = separator > 0 && separator < songId.length - 1
-      && !library.some(candidate => candidate.id === songId);
-    const song = directSong && !isNativeStem ? directSong : libraryPlayable.find(candidate => candidate.id === songId);
+    const isNativeStem = !inLibrary && separator > 0 && separator < songId.length - 1;
+    const song = libraryPlayable.find(candidate => candidate.id === songId)
+      ?? (!inLibrary && !isNativeStem ? directSong : undefined);
     if (song) {
       loadDeck(target, index, song, libraryPlayable);
       return;
@@ -409,34 +410,34 @@ export const DjMode: React.FC<{
     nativeStemChecks.current[index]?.abort();
     delete nativeStemChecks.current[index];
     const sourceId = songId.slice(0, separator);
-    const source = isNativeStem ? library.find(candidate => candidate.id === sourceId) : undefined;
-    if (!source) {
+    if (!isNativeStem || !library.some(candidate => candidate.id === sourceId)) {
       setUnavailableDecks(decks => ({ ...decks, [index]: true }));
       return;
     }
     const stem = songId.slice(separator + 1);
     const audioUrl = apiUrl(`/v1/library/songs/${encodeURIComponent(sourceId)}/stems/${encodeURIComponent(stem)}`);
-    const nativeStem: Song = {
-      ...source,
-      id: songId,
-      title: `${source.title} · ${stem}`,
-      audioUrl,
-      derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
-    };
     const check = new AbortController();
     const selectionAtRequest = selectionRevision.current;
     nativeStemChecks.current[index] = check;
     void fetch(audioUrl, { method: 'HEAD', cache: 'no-store', signal: check.signal })
       .then(response => response.ok, () => false)
       .then(available => {
-        if (check.signal.aborted) return;
+        if (check.signal.aborted || nativeStemChecks.current[index] !== check) return;
         delete nativeStemChecks.current[index];
         const latest = latestLibrary.current;
-        if (available && latest.library.some(candidate => candidate.id === sourceId)) {
-          loadDeck(target, index, nativeStem, latest.libraryPlayable, selectionRevision.current === selectionAtRequest);
-        } else {
+        const source = latest.library.find(candidate => candidate.id === sourceId);
+        if (!available || !source) {
           setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+          return;
         }
+        const nativeStem: Song = {
+          ...source,
+          id: songId,
+          title: `${source.title} · ${stem}`,
+          audioUrl,
+          derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
+        };
+        loadDeck(target, index, nativeStem, latest.libraryPlayable, selectionRevision.current === selectionAtRequest);
       });
   };
 

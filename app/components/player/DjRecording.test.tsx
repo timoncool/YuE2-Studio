@@ -104,6 +104,26 @@ describe('DJ deck requests', () => {
     expect(probeNativeStem).not.toHaveBeenCalled();
   });
 
+  it('loads a persisted stem instead of the temporary inspector selection with the same ID', async () => {
+    const initialLibrary = [currentSong];
+    queueDjLoad(nativeStem.id, 'B');
+    await act(async () => root.render(view(initialLibrary)));
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ audioUrl: nativeStem.audioUrl }), initialLibrary);
+
+    const persistedStem: Song = {
+      ...nativeStem,
+      audioUrl: '/saved-vocals.wav',
+      derived: { from: currentSong.id, fromTitle: currentSong.title, tool: 'stems', settings: { stem: 'vocals' } },
+    };
+    const library = [currentSong, persistedStem];
+    await act(async () => root.render(view(library)));
+    await loadFromInspector('A');
+
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(persistedStem, library);
+    expect(deckB.load).toHaveBeenCalledTimes(1);
+    expect(probeNativeStem).toHaveBeenCalledTimes(1);
+  });
+
   it.each(['A', 'B'] as const)('loads the temporary native stem into %s on entry', async side => {
     const library = [currentSong];
     const [requestedDeck, otherDeck] = side === 'A' ? [deckA, deckB] : [deckB, deckA];
@@ -263,13 +283,20 @@ describe('DJ deck requests', () => {
     expect(deckB.load).not.toHaveBeenCalled();
 
     await selectInBrowser(requestedSong);
+    const renamedSource = { ...currentSong, title: 'Renamed source' };
+    const latestLibrary = [renamedSource, requestedSong];
+    await act(async () => root.render(view(latestLibrary)));
     await act(async () => finishProbe(new Response(null, { status: 200 })));
 
-    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeStem.id }), library);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      id: nativeStem.id,
+      audioUrl: nativeStem.audioUrl,
+      derived: expect.objectContaining({ fromTitle: renamedSource.title }),
+    }), latestLibrary);
     await loadFromInspector('A');
 
     expect(deckA.load).toHaveBeenCalledTimes(3);
-    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, library);
+    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, latestLibrary);
   });
 
   it('preserves the browser selection even after selecting away and back during a queued probe', async () => {
