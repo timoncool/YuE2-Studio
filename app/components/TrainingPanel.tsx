@@ -7,7 +7,6 @@ import { Notice } from './kit/Notice';
 import { Skeleton } from './kit/Skeleton';
 import { failureStrings } from '../i18n/failures';
 import { trainingPanelStrings } from '../i18n/training';
-import { voicesPageStrings } from '../i18n/voicesPage';
 import { karaokeStatusChanged, playlistsChanged, useSystemResources } from '../services/studioQueries';
 import { AlertTriangle, BookOpen, Check, ChevronDown, Clock, ChevronLeft, ChevronRight, Cpu, Download, FolderInput, FolderOutput, Headphones, Library, Loader2, Mic, Mic2, MoreHorizontal, Play, Plus, RotateCcw, Square, Trash2, Wand2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -23,8 +22,6 @@ import { Select } from './kit/Select';
 import { SoundSource } from './kit/SoundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { soundSourceStrings } from '../i18n/soundSource';
-import { voiceTrainingGuide } from '../i18n/voiceTrainingGuide';
-import { RvcBurnTraining } from './RvcBurnTraining';
 import { RvcCodedNote } from './RvcCodedNote';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import { HotStepSa3Training, sa3TrainingText } from './HotStepSa3Training';
@@ -347,7 +344,7 @@ const enableRecogniser = () =>
     karaokeStatusChanged();
   });
 
-function songState(item: DatasetItem, job: PrepareStatus | null, datasetId: string, t: (key: string) => string, voice = false): SongState {
+function songState(item: DatasetItem, job: PrepareStatus | null, datasetId: string, t: (key: string) => string): SongState {
   const mine = job && job.dataset === datasetId ? job : null;
   const failure = mine?.failures.find(entry => entry.item === item.id);
   const at = mine && !mine.finished ? mine.stages.find(stage => stage.current === item.id) : undefined;
@@ -356,7 +353,6 @@ function songState(item: DatasetItem, job: PrepareStatus | null, datasetId: stri
     return { kind: 'queued', text: t('trainingQueued') };
   }
   if (failure) return { kind: 'failed', text: karaokeReason(t, failure.error) ?? failure.error };
-  if (voice) return { kind: 'ready', text: t('trainingSongReady') };
   const lacks = [
     item.lyrics_state === 'wanted' ? t('trainingLacksLyrics') : '',
     item.lyrics_state === 'found' ? t('trainingLacksSections') : '',
@@ -528,8 +524,7 @@ const SongsStep: React.FC<{
   const mine = job && job.dataset === dataset.id ? job : null;
   const jobBusy = Boolean(job && !job.finished) || Boolean(state.active);
   const listenReady = Boolean(state.listen?.ready);
-  const voices = React.useContext(VoicesTraining);
-  const states = dataset.items.map(item => songState(item, job, dataset.id, tt, voices));
+  const states = dataset.items.map(item => songState(item, job, dataset.id, tt));
   const ready = states.filter(entry => entry.kind === 'ready').length;
   const total = dataset.items.reduce((sum, item) => sum + item.seconds, 0);
   const exclude = dataset.items.map(item => item.source.replace(/^song:/, ''));
@@ -570,7 +565,7 @@ const SongsStep: React.FC<{
 
   return (
     <div className="space-y-3">
-      {!listenReady && !voices && <ListenCard state={state} onError={onError} onChanged={onRefresh} />}
+      {!listenReady && <ListenCard state={state} onError={onError} onChanged={onRefresh} />}
       {mine?.notices.filter(notice => notice !== 'listen_missing').map(notice => (
         <Notice key={notice} text={tt(`trainingNotice_${notice}`)}>
           <div className="flex flex-wrap items-center gap-2">
@@ -613,19 +608,17 @@ const SongsStep: React.FC<{
             <p className="text-[11px] text-zinc-500">{t('trainingSongsTotal').replace('{songs}', songs(dataset.items.length)).replace('{time}', clock(total))}</p>
           </div>
           {working && <button type="button" onClick={() => void cancelPrepare().then(onRefresh)} className={OUTLINE}><X size={13} />{t('trainingStop')}</button>}
-          {!working && !adding && !voices && ready < dataset.items.length && (
+          {!working && !adding && ready < dataset.items.length && (
             <button type="button" onClick={() => onPrepare({ lyrics: 'missing', style: 'missing' })} disabled={jobBusy} className={OUTLINE}><Wand2 size={13} />{t('trainingFillMissing')}</button>
           )}
           <MoreMenu
             items={[
               { label: t('trainingAddLibrary'), icon: <Library size={14} />, onClick: () => setPicking(true), disabled: Boolean(adding) },
               { label: t('trainingRecordMic'), icon: <Mic size={14} />, onClick: () => setRecordingMic(true), disabled: Boolean(adding) },
-              ...(voices ? [] : [
-                { label: t('trainingFillWithoutAsr'), icon: <Wand2 size={14} />, onClick: () => onPrepare({ lyrics: 'missing', style: 'missing', skip_asr: true }), disabled: jobBusy },
-                { label: t('trainingAutofillAll'), icon: <Mic2 size={14} />, onClick: () => onPrepare({ lyrics: 'all', style: 'missing' }), disabled: jobBusy },
-              ]),
-              ...(listenReady && !voices ? [{ label: t('trainingListenAll'), icon: <Headphones size={14} />, onClick: () => onPrepare({ lyrics: 'missing', style: 'all' }), disabled: jobBusy }] : []),
-              ...(state.item_style === 'caption' && !listenReady && !voices ? [{ label: t('trainingDescribeAll'), icon: <Wand2 size={14} />, onClick: () => void describe(dataset.items.map(item => item.id)), disabled: describing.length > 0 }] : []),
+              { label: t('trainingFillWithoutAsr'), icon: <Wand2 size={14} />, onClick: () => onPrepare({ lyrics: 'missing', style: 'missing', skip_asr: true }), disabled: jobBusy },
+              { label: t('trainingAutofillAll'), icon: <Mic2 size={14} />, onClick: () => onPrepare({ lyrics: 'all', style: 'missing' }), disabled: jobBusy },
+              ...(listenReady ? [{ label: t('trainingListenAll'), icon: <Headphones size={14} />, onClick: () => onPrepare({ lyrics: 'missing', style: 'all' }), disabled: jobBusy }] : []),
+              ...(state.item_style === 'caption' && !listenReady ? [{ label: t('trainingDescribeAll'), icon: <Wand2 size={14} />, onClick: () => void describe(dataset.items.map(item => item.id)), disabled: describing.length > 0 }] : []),
             ]}
           />
         </div>
@@ -722,13 +715,13 @@ const SongsStep: React.FC<{
 };
 
 /** Step two: what will be trained, checked, and the button that starts it. */
-const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; voices: boolean }> = ({ state, recipe, setRecipe, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError, voices }) => {
+const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void }> = ({ state, recipe, setRecipe, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError }) => {
   const { t, songs } = useStrings();
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
   const { language } = useI18n();
   const words = trainingPanelStrings[language];
-  const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula' | 'rvc'>(voices ? 'rvc' : 'yue2');
+  const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula'>('yue2');
   const [installingBase, setInstallingBase] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
   const base = state.training_bases?.find(option => option.id === baseId);
@@ -786,17 +779,13 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   );
   return (
     <div className="space-y-3">
-      {!voices && <label className="block max-w-sm">
+      <label className="block max-w-sm">
         <span className={LABEL}>{(sa3TrainingText[language] ?? sa3TrainingText.en)[0]}</span>
         <Select<string> label={(sa3TrainingText[language] ?? sa3TrainingText.en)[0]} className="mt-1" inputClassName={CONTROL} value={trainingEngine}
           onChange={engine => setTrainingEngine(engine === 'heartmula' ? 'heartmula' : engine === 'sa3' ? 'sa3' : 'yue2')}
           options={[{ value: 'yue2', label: 'YuE2' }, { value: 'heartmula', label: 'HeartMuLa 3B · HOT-Step' }, { value: 'sa3', label: 'Stable Audio 3 Medium · HOT-Step' }]} />
-      </label>}
-      {trainingEngine === 'rvc' ? <>
-        <RvcBurnTraining key={dataset.id} dataset={dataset} busy={Boolean(state.active || preparing)}
-          onStarted={onStarted} onError={onError} />
-        <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>
-      </> : trainingEngine !== 'yue2' ? <>
+      </label>
+      {trainingEngine !== 'yue2' ? <>
         <HotStepSa3Training target={trainingEngine} key={dataset.id + trainingEngine} dataset={dataset} busy={Boolean(state.active || preparing)} language={language}
           labels={{ start: t('trainingStart'), steps: t('trainingSteps'), rank: t('loraRank'), alpha: t('loraAlpha'), learning_rate: t('learningRate'), seed: t('seed') }}
           card={CARD} control={CONTROL} primary={PRIMARY} onStarted={onStarted} onError={onError} />
@@ -1191,21 +1180,15 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
 
 type Step = 'songs' | 'train' | 'result';
 
-const VoicesTraining = React.createContext(false);
 const SingWithVoice = React.createContext<((voiceId: string) => void) | undefined>(undefined);
 
-/** The first drop of a dataset: songs for a LoRA, recordings of one voice in the Voices section. */
 function TrainingDropZone({ onPicked, disabled, children }: { onPicked: (files: PickedFile[]) => void; disabled?: boolean; children?: React.ReactNode }) {
   const { t } = useStrings();
-  const { language } = useI18n();
-  const voices = React.useContext(VoicesTraining);
   return <DropZone large onPicked={onPicked} disabled={disabled}
-    title={voices ? voicesPageStrings[language].trainingDropTitle : t('trainingDropTitle')}
-    hint={voices ? voicesPageStrings[language].trainingDropHint : t('trainingDropHint')}>{children}</DropZone>;
+    title={t('trainingDropTitle')} hint={t('trainingDropHint')}>{children}</DropZone>;
 }
 
-/** `voices` is the RVC section's copy: the same datasets, trained into a voice. */
-export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: string) => void }> = ({ voices = false, onSingWith }) => {
+export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }> = ({ onSingWith }) => {
   const { t, tt } = useStrings();
   const { language } = useI18n();
   const [state, setState] = useState<TrainingState | null>(null);
@@ -1262,8 +1245,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
       const next = await addPicked(id, files, (done, total) => setAdding({ done, total }));
       if (next) replace(next);
       setAdding(null);
-      // a voice is learned from the recordings alone: words and style are a song model's, not RVC's
-      if (!voices) await prepareDataset(id, { lyrics: 'missing', style: 'missing' });
+      await prepareDataset(id, { lyrics: 'missing', style: 'missing' });
       await refresh();
     } catch (problem) {
       setAdding(null);
@@ -1356,7 +1338,6 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
   ];
 
   return (
-    <VoicesTraining.Provider value={voices}>
     <SingWithVoice.Provider value={onSingWith}>
     <div className="space-y-4">
       <div className="flex flex-wrap items-center gap-3">
@@ -1392,14 +1373,14 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
         ) : (
           <>
             <p className="min-w-0 flex-1 text-sm text-zinc-600 dark:text-zinc-400">
-              {voices ? voicesPageStrings[language].trainingIntro : t('trainingIntro')}
-              {!voices && ownModel && <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">{(t as unknown as (key: string) => string)('trainingOnSetModel').replace('{file}', ownModel.split(/[\\/]/).pop()!.replace(/\.gguf$/i, ''))}</span>}
+              {t('trainingIntro')}
+              {ownModel && <span className="mt-1 block text-xs text-zinc-500 dark:text-zinc-400">{(t as unknown as (key: string) => string)('trainingOnSetModel').replace('{file}', ownModel.split(/[\\/]/).pop()!.replace(/\.gguf$/i, ''))}</span>}
             </p>
             <button type="button" onClick={() => setGuideOpen(value => !value)} className={OUTLINE} aria-pressed={guideOpen}><BookOpen size={13} />{t('trainingGuideOpen')}</button>
           </>
         )}
       </div>
-      {guideOpen && <TrainingGuide onClose={() => setGuideOpen(false)} {...(voices ? { guide: voiceTrainingGuide[language], id: 'voice' } : {})} />}
+      {guideOpen && <TrainingGuide onClose={() => setGuideOpen(false)} />}
 
       {!dataset && <DatasetList state={state} busy={Boolean(adding)} onOpen={id => { setOpenId(id); setStep(state.runs.some(run => run.dataset_id === id && run.status === 'running') ? 'result' : 'songs'); }} onNew={files => void createFrom(files)} onImport={files => void importFolder(files)} importing={importing} />}
 
@@ -1419,7 +1400,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
           job={job}
           adding={adding}
           onAdd={files => void addAndPrepare(dataset.id, files)}
-          onAddLibrary={ids => void addLibrarySongs(dataset.id, ids).then(next => { replace(next); return voices ? undefined : prepareDataset(dataset.id, { lyrics: 'missing', style: 'missing' }); }).then(refresh).catch(problem => setError(errorText(problem)))}
+          onAddLibrary={ids => void addLibrarySongs(dataset.id, ids).then(next => { replace(next); return prepareDataset(dataset.id, { lyrics: 'missing', style: 'missing' }); }).then(refresh).catch(problem => setError(errorText(problem)))}
           onPrepare={request => void prepare(request)}
           onNext={() => setStep('train')}
           onTrainAfter={on => void trainAfter(on)}
@@ -1429,7 +1410,7 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
           onError={setError}
         />
       )}
-      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults} setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))} baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))} dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }} onChanged={replace} onRefresh={() => void refresh()} onError={setError} voices={voices} />}
+      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults} setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))} baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))} dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }} onChanged={replace} onRefresh={() => void refresh()} onError={setError} />}
       {dataset && step === 'result' && (
         <div className="space-y-3">
           {runs.length === 0 && <p className="text-sm text-zinc-500">{t('trainingNoRuns')}</p>}
@@ -1450,6 +1431,5 @@ export const TrainingPanel: React.FC<{ voices?: boolean; onSingWith?: (voiceId: 
       />
     </div>
     </SingWithVoice.Provider>
-    </VoicesTraining.Provider>
   );
 };

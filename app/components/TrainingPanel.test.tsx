@@ -239,8 +239,8 @@ it.each([undefined, 'ruach-rs-tw-2.0x0.75'])('starts the trainer with training b
     vi.unstubAllGlobals();
   }
 });
-it.each(['sa3', 'heartmula', 'rvc'])('starts %s training with its native defaults', async target => {
-  const endpoint = `/v1/training/${target === 'rvc' ? 'rvc-burn' : `hotstep-${target}`}`;
+it.each(['sa3', 'heartmula'])('starts %s training with its native defaults', async target => {
+  const endpoint = `/v1/training/hotstep-${target}`;
   const state = {
     pack: [], pack_ready: false, card_trains: false, listen: { ready: true }, runs: [],
     recipe_defaults: { preset: 'balanced', seed: 42 }, recipe_fields: [],
@@ -270,23 +270,20 @@ it.each(['sa3', 'heartmula', 'rvc'])('starts %s training with its native default
     await act(async () => button!.click());
   };
   try {
-    await act(async () => root.render(<TrainingPanel voices={target === 'rvc'} />));
+    await act(async () => root.render(<TrainingPanel />));
     await press('Instrumentals');
     await press('2 · trainingStepTrain');
     const engine = field(host, 'Training engine');
-    expect(Boolean(engine), 'the Voices section trains only voices').toBe(target !== 'rvc');
-    if (engine) {
-      await act(async () => engine.click());
-      const offered = [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Training engine"] [role="option"]')].map(node => node.textContent);
-      expect(offered).toEqual(['YuE2', 'HeartMuLa 3B · HOT-Step', 'Stable Audio 3 Medium · HOT-Step']);
-      await act(async () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Training engine"] [role="option"]')]
-        .find(node => node.textContent === (target === 'sa3' ? 'Stable Audio 3 Medium · HOT-Step' : 'HeartMuLa 3B · HOT-Step'))!.click());
-    }
-    await press(target === 'rvc' ? 'Train the voice' : 'trainingStart');
+    expect(engine?.value).toBe('YuE2');
+    await act(async () => engine!.click());
+    const options = [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Training engine"] [role="option"]')];
+    expect(options.map(node => node.textContent)).toEqual(['YuE2', 'HeartMuLa 3B · HOT-Step', 'Stable Audio 3 Medium · HOT-Step']);
+    await act(async () => options
+      .find(node => node.textContent === (target === 'sa3' ? 'Stable Audio 3 Medium · HOT-Step' : 'HeartMuLa 3B · HOT-Step'))!.click());
+    await press('trainingStart');
     expect(start).toHaveBeenCalledWith({
       dataset_id: 'instrumental-set', name: 'Instrumentals',
-      settings: target === 'rvc' ? { epochs: 200, batch_size: 4, learning_rate: 0.0001 }
-        : { steps: 200, rank: 8, alpha: 8, learning_rate: 0.0001, duration_seconds: 30, seed: 42 },
+      settings: { steps: 200, rank: 8, alpha: 8, learning_rate: 0.0001, duration_seconds: 30, seed: 42 },
     });
   } finally {
     await act(async () => root.unmount());
