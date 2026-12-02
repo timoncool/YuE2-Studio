@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -291,12 +292,12 @@ export const ExportDialog: React.FC = () => {
           {report ? (
             <>
               <button type="button" onClick={again} className="rounded-lg border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-700 dark:border-white/10 dark:text-zinc-200">{t('exportAgain')}</button>
-              <button type="button" onClick={save} className="inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white"><Download size={13} />{t('exportSave')}</button>
+              <PrimaryButton type="button" onClick={save}><Download size={13} />{t('exportSave')}</PrimaryButton>
             </>
           ) : (
-            <button type="button" disabled={busy || !customOk} onClick={() => void start()} className="inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+            <PrimaryButton type="button" disabled={busy || !customOk} onClick={() => void start()}>
               {busy && <Loader2 size={13} className="animate-spin" />}{t('exportStart')}
-            </button>
+            </PrimaryButton>
           )}
         </div>
 

@@ -12,6 +12,7 @@ import { songbookStrings } from '../i18n/songbook';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { pageZoom } from '../services/uiScale';
 import { SecondaryButton } from './kit/Buttons';
+import { Hint } from './kit/Hint';
 import { PickerOption, PickerPill } from './kit/PickerPill';
 import { ErrorNote } from './kit/ErrorNote';
 
@@ -303,7 +304,7 @@ export const ScoreView: React.FC<{
           <SecondaryButton onClick={() => void changeScore()} disabled={editsDisabled || failed} title={t('scoreInstrumentalHint')}>
             <Guitar size={12} />{t('scoreInstrumental')}
           </SecondaryButton>
-          <SecondaryButton onClick={() => void changeScore(-1)} disabled={editsDisabled || failed} title={t('scoreVoiceDownHint')}>
+          <SecondaryButton onClick={() => void changeScore(-1)} disabled={editsDisabled || failed}>
             <ArrowDown size={12} />{t('scoreVoiceDown')}
           </SecondaryButton>
           <SecondaryButton onClick={() => void changeScore(1)} disabled={editsDisabled || failed} title={t('scoreVoiceUpHint')}>
@@ -329,6 +330,9 @@ export const ScoreView: React.FC<{
         <span className="font-mono text-[10px] tabular-nums text-zinc-500">{clock(position)} / {clock(length)}</span>
       </div>
       {afterActions}
+      {onChange && <p className="mb-1 text-[11px] leading-4 text-zinc-500">
+        {t('scoreVoiceDownHint')}{' '}<Hint text={t('scoreVoiceDownHintMore')} />
+      </p>}
       {notice && <p className="mb-1 rounded-md bg-zinc-100 px-2 py-1 text-[11px] leading-4 text-zinc-600">{notice}</p>}
       {editFailure && <ErrorNote compact
         text={editFailure.instrumental ? createTextStrings[language].scoreInstrumentalFailed : t('scoreFixFailed')}

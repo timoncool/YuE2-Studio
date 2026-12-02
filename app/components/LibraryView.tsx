@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Song, Playlist } from '../types';
 import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight, Mic } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -478,15 +479,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                      <Upload size={26} className="mx-auto text-zinc-400" />
                      <p className="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-200">{t('importAudioTitle')}</p>
                      <p className="mt-1 text-xs text-zinc-500">{t('importAudioHint')}</p>
-                     <button
+                     <PrimaryButton
                          type="button"
                          onClick={() => importInput.current?.click()}
                          disabled={importing}
-                         className="mt-4 inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                         className="mt-4"
                      >
                          {importing ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
                          {t('chooseFiles')}
-                     </button>
+                     </PrimaryButton>
                      <input
                          ref={importInput}
                          type="file"

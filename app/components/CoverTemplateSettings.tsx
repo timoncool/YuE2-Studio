@@ -136,7 +136,7 @@ const TemplateEditor: React.FC<{
 
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverTemplatesHint')}</p>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverTemplatesHint')}{' '}<Hint text={t('coverTemplatesHintMore')} /></p>
       <div className="flex flex-wrap gap-2">
         {templates.map(entry => (
           <button
@@ -348,7 +348,7 @@ export const CoverTemplateSettings: React.FC = () => {
                 />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverLookUnique')}</span>
-                  <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookUniqueHint')}</span>
+                  <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookUniqueHint')}{' '}<Hint text={t('coverLookUniqueHintMore')} /></span>
                 </span>
               </label>
             </div>
@@ -371,7 +371,7 @@ export const CoverTemplateSettings: React.FC = () => {
             />
             <span className="min-w-0">
               <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverKeep')}</span>
-              <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverKeepHint')}</span>
+              <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverKeepHint')}{' '}<Hint text={t('coverKeepHintMore')} /></span>
             </span>
           </label>
 

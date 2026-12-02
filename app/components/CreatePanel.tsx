@@ -4444,7 +4444,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                           options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: createLocale.audioFormatWavFloat32 }]} />
                       </Field>
                     </div>
-                    <p className="mt-2 text-[11px] leading-4 text-zinc-500">{t('outputRawHint')}</p>
+                    <p className="mt-2 text-[11px] leading-4 text-zinc-500">{t('outputRawHint')}{' '}<Hint text={t('outputRawHintMore')} /></p>
                   </Stage>
                 </div>
               </div>

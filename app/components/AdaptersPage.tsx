@@ -11,6 +11,7 @@ import { ConfirmDialog } from './ConfirmDialog';
 import { TrainingPanel } from './TrainingPanel';
 import { CatalogCard as KitCatalogCard } from './kit/Catalog';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { Hint } from './kit/Hint';
 import { WorkProgress } from './WorkProgress';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -351,7 +352,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
 
   return (
     <>
-      <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('adaptersHubHint')}</p>
+      <p className="text-sm text-zinc-600 dark:text-zinc-400">{t('adaptersHubHint')}{' '}<Hint text={t('adaptersHubHintMore')} /></p>
       <form onSubmit={event => { event.preventDefault(); void search(query); }} className="relative">
         <Search size={15} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
         <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('adaptersHubSearch')} aria-label={t('adaptersHubSearch')} className={`${CONTROL} pl-9 pr-9`} />
@@ -627,7 +628,7 @@ export function AdaptersPage(): React.ReactElement {
                 {importing ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />}
                 {importing ? t('adaptersImporting') : t('adaptersImport')}
               </SecondaryButton>
-              <SecondaryButton onClick={() => void importFolder()} disabled={importing} title={t('adaptersFolderHint')}>
+              <SecondaryButton onClick={() => void importFolder()} disabled={importing}>
                 <FolderOpen size={14} />
                 {t('adaptersFolder')}
               </SecondaryButton>
@@ -640,12 +641,15 @@ export function AdaptersPage(): React.ReactElement {
                 onChange={event => void importFiles(Array.from(event.target.files ?? []))}
               />
             </div>
+            <p className="text-xs text-zinc-500 dark:text-zinc-400">
+              {t('adaptersFolderHint')}{' '}<Hint text={t('adaptersFolderHintMore')} />
+            </p>
             {importOpen && (
               <Dialog title={t('adaptersImport')} closeLabel={t('adaptersCancel')} onClose={() => setImportOpen(false)}>
                 <div className="px-5 py-4">
                   <label className="block">
                     <FieldLabel>{t('adaptersImportName')}</FieldLabel>
-                    <FieldHint>{t('adaptersImportHint')}</FieldHint>
+                    <FieldHint>{t('adaptersImportHint')}{' '}<Hint text={t('adaptersImportHintMore')} /></FieldHint>
                     <input
                       value={importName}
                       onChange={event => setImportName(event.target.value)}

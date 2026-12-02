@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Hint } from './kit/Hint';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
@@ -246,15 +247,14 @@ export const CliAgentPanel: React.FC = () => {
       </div>
 
       <div>
-        <button
+        <PrimaryButton
           type="button"
           onClick={() => void test()}
           disabled={testing}
-          className="inline-flex items-center gap-2 rounded-xl bg-linear-to-r from-orange-500 to-pink-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {testing && <Loader2 size={16} className="animate-spin" />}
           {testing ? t('cliTesting') : t('cliTest')}
-        </button>
+        </PrimaryButton>
         {testResult?.tone === 'ok' && <div className="mt-2 whitespace-pre-wrap rounded-xl border border-emerald-300 p-3 text-sm leading-6 text-zinc-800 dark:border-emerald-700 dark:text-zinc-200">{testResult.text}</div>}
         {testResult?.tone === 'error' && <div className="mt-2"><ErrorNote compact text={testResult.text} detail={testResult.detail} /></div>}
       </div>

@@ -1,4 +1,5 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Dialog } from './kit/Dialog';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Hint } from './kit/Hint';
@@ -426,9 +427,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
               <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
                 {t('processDiscard')}
               </button>
-              <button type="button" onClick={() => void keep()} disabled={keeping} className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              <PrimaryButton type="button" onClick={() => void keep()} disabled={keeping}>
                 {keeping ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t('processKeep')}
-              </button>
+              </PrimaryButton>
             </>
           ) : (
             <>
@@ -436,9 +437,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
               <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
                 {t('cancel')}
               </button>
-              <button type="button" onClick={() => void start()} disabled={!ready || running} className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              <PrimaryButton type="button" onClick={() => void start()} disabled={!ready || running}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />} {t('processStart')}
-              </button>
+              </PrimaryButton>
             </>
           )}
         </div>

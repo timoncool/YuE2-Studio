@@ -116,7 +116,7 @@ export const AgentPanel: React.FC = () => {
       <CopyField label={t('agentAddress')} value={url} />
       <CopyField label="Claude Code" value={`claude mcp add --transport http ${SERVER_NAME} ${url}`} />
       <CopyField label={t('agentConfig')} value={config} multiline />
-      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('agentAssistantHint')}</p>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('agentAssistantHint')}{' '}<Hint text={t('agentAssistantHintMore')} /></p>
     </div>
   );
 };

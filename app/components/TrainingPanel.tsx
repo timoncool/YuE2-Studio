@@ -1,5 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
+import { PRIMARY_BUTTON, PrimaryButton, SECONDARY_BUTTON, SecondaryButton } from './kit/Buttons';
 import { CatalogSearch } from './kit/Catalog';
 import { Disclosure } from './kit/Disclosure';
 import { FIELD_CONTROL, FieldHint } from './kit/FieldLabel';
@@ -84,8 +84,6 @@ const CONTROL =
   FIELD_CONTROL;
 const OUTLINE =
   'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:text-zinc-200';
-const PRIMARY =
-  'inline-flex items-center justify-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50';
 const LABEL = 'text-[11px] font-bold uppercase tracking-wide text-zinc-500';
 
 const HINT = 'mt-1 text-[11px] leading-4 text-zinc-500';
@@ -230,7 +228,7 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
   return (
     <section className={CARD}>
       <p className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white"><Download size={16} className="text-pink-500" />{t('trainingSetupTitle')}</p>
-      <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('trainingSetupNeeds').replace('{size}', downloadSize(total, language)).replace('{vram}', String(state.min_vram_gb))}</p>
+      <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('trainingSetupNeeds').replace('{size}', downloadSize(total, language)).replace('{vram}', String(state.min_vram_gb))}{' '}<Hint text={t('trainingSetupNeedsMore')} /></p>
       {!state.card_trains && (
         <div className="mt-2">
           {state.card_needs === 'driver' ? (
@@ -263,9 +261,9 @@ const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => v
         </div>
       ) : (
         missing > 0 && state.card_trains && (
-          <button type="button" onClick={() => void installTrainingPack().then(onChanged).catch(problem => onError(errorText(problem)))} className={`${PRIMARY} mt-3`}>
+          <PrimaryButton type="button" onClick={() => void installTrainingPack().then(onChanged).catch(problem => onError(errorText(problem)))} className="mt-3">
             <Download size={15} />{t('trainingDownload')} · {downloadSize(missing, language)}
-          </button>
+          </PrimaryButton>
         )
       )}
       {state.download?.done && state.download.error && (
@@ -459,7 +457,10 @@ const SongEditor: React.FC<{
       </div>
       <label className="block">
         <span className="flex items-center justify-between gap-2">
-          <span className={LABEL}>{styleKind === 'caption' ? t('trainingCaption') : t('trainingStyle')}</span>
+          <span className={LABEL}>
+            {styleKind === 'caption' ? t('trainingCaption') : t('trainingStyle')}
+            {styleKind === 'caption' && <>{' '}<Hint text={t('trainingCaptionHintMore')} /></>}
+          </span>
           {listenReady ? (
             <button type="button" onClick={() => onPrepare({ items: [item.id], lyrics: 'none', style: 'all' })} disabled={jobBusy} title={jobBusy ? t('trainingRedoBusy') : undefined} className={redo}><Headphones size={12} />{t('trainingListenAgain')}</button>
           ) : styleKind === 'caption' ? (
@@ -744,7 +745,7 @@ const SongsStep: React.FC<{
             {canTrainAfter ? t('trainingTrainWhenReady') : t('trainingTrainWhenReadyNeedsPack')}
           </label>
         )}
-        <button type="button" onClick={onNext} className={PRIMARY}>{t('trainingNextTrain')}<ChevronRight size={15} /></button>
+        <PrimaryButton type="button" onClick={onNext}>{t('trainingNextTrain')}<ChevronRight size={15} /></PrimaryButton>
       </div>
 
     </div>
@@ -825,7 +826,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
       {trainingEngine !== 'yue2' ? <>
         <HotStepSa3Training target={trainingEngine} key={dataset.id + trainingEngine} dataset={dataset} busy={Boolean(state.active || preparing)} language={language}
           labels={{ start: t('trainingStart'), steps: t('trainingSteps'), rank: t('loraRank'), alpha: t('loraAlpha'), learning_rate: t('learningRate'), seed: t('seed') }}
-          card={CARD} control={CONTROL} primary={PRIMARY} onStarted={onStarted} onError={onError} />
+          card={CARD} control={CONTROL} primary={PRIMARY_BUTTON} onStarted={onStarted} onError={onError} />
         <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>
       </> : <>
       {(state.training_bases?.length ?? 0) > 1 && <div className={CARD}>
@@ -902,9 +903,9 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
         <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>
         <div className="flex items-center gap-3">
           {blocker && <span className="text-xs text-zinc-500">{blocker}</span>}
-          <button type="button" onClick={() => void start()} disabled={Boolean(blocker) || !packReady || starting} className={PRIMARY}>
+          <PrimaryButton type="button" onClick={() => void start()} disabled={Boolean(blocker) || !packReady || starting}>
             {starting ? <Loader2 size={15} className="animate-spin" /> : <Play size={15} />}{t('trainingStart')}
-          </button>
+          </PrimaryButton>
         </div>
       </div>
       </>}

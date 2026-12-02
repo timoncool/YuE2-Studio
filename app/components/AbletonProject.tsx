@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Hint } from './kit/Hint';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Download, Loader2, SlidersHorizontal } from 'lucide-react';
@@ -84,9 +85,9 @@ export const AbletonProject: React.FC<{ songId: string }> = ({ songId }) => {
           {busy && <Loader2 size={13} className="animate-spin" />}{t(busy ? 'exportLiveMaking' : 'exportLiveMake')}
         </button>
         {made && (
-          <button type="button" onClick={() => void saveFile(made.file_name, { url: `/v1/exports/live/${encodeURIComponent(made.id)}/file` })} className="inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white">
+          <PrimaryButton type="button" onClick={() => void saveFile(made.file_name, { url: `/v1/exports/live/${encodeURIComponent(made.id)}/file` })}>
             <Download size={13} />{t('exportSave')}
-          </button>
+          </PrimaryButton>
         )}
       </div>
     </section>

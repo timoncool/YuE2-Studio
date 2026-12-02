@@ -1,5 +1,7 @@
 import React, { useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Hint } from './kit/Hint';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
@@ -111,7 +113,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
 
         <div className="space-y-3 p-5">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
-          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native ? nativeMusicEngineName(song.ditModel) : t('replayHint')}</p>
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native ? nativeMusicEngineName(song.ditModel) : <>{t('replayHint')}{' '}<Hint text={t('replayHintMore')} /></>}</p>
           {(song.lmModel || song.replayModelFiles?.length) && (
             <div className="break-all text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               <p>{[nativeMusicSourceStrings[language].model, song.lmModel].filter(Boolean).join(' · ')}</p>
@@ -162,14 +164,13 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
           <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
             {t('cancel')}
           </button>
-          <button
+          <PrimaryButton
             type="button"
             onClick={() => void submit()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Repeat size={14} />} {t('replayStart')}
-          </button>
+          </PrimaryButton>
         </div>
       </div>
     </div>

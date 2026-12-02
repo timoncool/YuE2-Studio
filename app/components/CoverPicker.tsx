@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Image as ImageIcon, Loader2, Palette, RefreshCw, Search, Sparkles, Upload, Video } from 'lucide-react';
 import type { Song } from '../types';
@@ -592,14 +593,14 @@ const AiDrawing: React.FC<{ song: Song; onChoice: (choice: PickedMedia) => void;
         rows={10}
         className={`${CONTROL} mt-2 min-h-[220px] resize-y font-mono text-[13px] leading-5`}
       />
-      <button
+      <PrimaryButton
         type="button"
         onClick={() => void generate()}
         disabled={!canGenerate || busy || !prompt.trim()}
-        className="mt-2 inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
+        className="mt-2"
       >
         {busy ? <Loader2 size={14} className="animate-spin" /> : <Sparkles size={14} />} {t('generate')}
-      </button>
+      </PrimaryButton>
       {problem && <div className="mt-2"><FailureNote compact failure={problem} onClose={() => setProblem(null)} /></div>}
     </div>
   );
