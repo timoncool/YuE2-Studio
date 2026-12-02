@@ -233,16 +233,6 @@ async fn engine_for(state: &AppState, profile: &str) -> Result<(OwnedRwLockWrite
     Ok((lease, client))
 }
 
-/// Waits for an engine job that nobody cancels.
-async fn finished(client: &ace::AceClient, job: &str) -> Result<(), Refusal> {
-    let (_keep, mut rx) = mpsc::channel(1);
-    match wait_for_job(client, job, &mut rx).await {
-        Ok(true) => Ok(()),
-        Ok(false) => Err(api_error(StatusCode::CONFLICT, "ACE-Step stopped the job.".into())),
-        Err(error) => Err(api_error(StatusCode::BAD_GATEWAY, format!("{error:#}"))),
-    }
-}
-
 #[derive(Debug, Deserialize)]
 pub(super) struct PlanRequest {
     /// inspire: a one-line idea becomes a caption, lyrics and metadata; format: what is written gets its metadata
@@ -262,7 +252,7 @@ struct PlanStop {
 #[derive(Clone, Default)]
 pub(super) struct Plans(Arc<RwLock<HashMap<Uuid, PlanStop>>>);
 
-async fn ask_plan_to_stop(cancel: &CancelSender) -> Result<(), String> {
+async fn ask_job_to_stop(cancel: &CancelSender) -> Result<(), String> {
     let (reply, answer) = oneshot::channel();
     if cancel.send(reply).await.is_err() {
         return Ok(());
@@ -307,7 +297,7 @@ impl Plans {
                 result = &mut work => result,
                 _ = respond.closed() => {
                     // A disconnected caller still needs the worker to stop before the engine lease is released.
-                    let (result, _) = tokio::join!(work, ask_plan_to_stop(&cancel));
+                    let (result, _) = tokio::join!(work, ask_job_to_stop(&cancel));
                     result
                 }
             };
@@ -332,7 +322,7 @@ impl Plans {
             mut finished,
         }) = stop
         {
-            ask_plan_to_stop(&cancel)
+            ask_job_to_stop(&cancel)
                 .await
                 .map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
             // A cancellation acknowledgement can arrive just before the planning task drops its lease.
@@ -418,10 +408,60 @@ pub(super) async fn understand(State(state): State<AppState>, Json(input): Json<
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .map_err(|error| api_error(StatusCode::NOT_FOUND, format!("{error:#}")))?;
     let audio = sources.src_audio.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "The song has no audio.".into()))?;
-    let (_lease, client) = engine_for(&state, &input.profile).await?;
+    run_understand(async move { engine_for(&state, &input.profile).await }, audio).await
+}
+
+async fn run_understand(
+    engine: impl Future<Output = Result<(OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal>>
+    + Send
+    + 'static,
+    audio: Vec<u8>,
+) -> Result<Json<Value>, Refusal> {
+    let (cancel, commands) = mpsc::channel(1);
+    let (mut respond, outcome) = oneshot::channel();
+    tokio::spawn(async move {
+        let work = understand_with_engine(engine, audio, commands);
+        tokio::pin!(work);
+        tokio::select! {
+            biased;
+            _ = respond.closed() => {
+                // Keep the lease through submission and until the runner has stopped.
+                let (cancelled, _) = tokio::join!(ask_job_to_stop(&cancel), work);
+                if let Err(reason) = cancelled {
+                    studio_log!("[ERROR] cancelling disconnected ACE-Step analysis: {reason}");
+                }
+            }
+            result = &mut work => {
+                let _ = respond.send(result);
+            }
+        }
+    });
+    outcome.await.map_err(|_| {
+        api_error(StatusCode::INTERNAL_SERVER_ERROR, "ACE-Step analysis stopped unexpectedly.".into())
+    })?
+}
+
+async fn understand_with_engine(
+    engine: impl Future<Output = Result<(OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal>>,
+    audio: Vec<u8>,
+    mut commands: mpsc::Receiver<CancelReply>,
+) -> Result<Json<Value>, Refusal> {
+    let stopped = || api_error(StatusCode::CONFLICT, "ACE-Step stopped the job.".into());
+    if cancel_between_steps(&mut commands) {
+        return Err(stopped());
+    }
+    let (_lease, client) = engine.await?;
+    if cancel_between_steps(&mut commands) {
+        return Err(stopped());
+    }
     let job = client.submit_understand(audio, None).await
         .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
-    finished(&client, &job).await?;
+    let finished = wait_for_job(&client, &job, &mut commands)
+        .await
+        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    if !finished || cancel_between_steps(&mut commands) {
+        return Err(stopped());
+    }
     let (content_type, body) = client.result(&job).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     let heard = ace::understood(&content_type, &body).map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     Ok(Json(json!({ "request": heard })))
@@ -1010,6 +1050,7 @@ mod tests {
         started: Arc<tokio::sync::Notify>,
         cancellation: Arc<tokio::sync::Notify>,
         can_stop: Arc<AtomicBool>,
+        late_result_requested: Arc<AtomicBool>,
     }
 
     impl Drop for PlanFixture {
@@ -1029,11 +1070,26 @@ mod tests {
             let started = Arc::new(Notify::new());
             let cancellation = Arc::new(Notify::new());
             let can_stop = Arc::new(AtomicBool::new(false));
+            let late_result_requested = Arc::new(AtomicBool::new(false));
             let engine_lock = lease.clone();
             let engine_url = url.clone();
+            let engine = move || {
+                let lock = engine_lock.clone();
+                let url = engine_url.clone();
+                async move {
+                    let lease = lock.try_write_owned().map_err(|_| {
+                        api_error(StatusCode::CONFLICT, "Engine busy".into())
+                    })?;
+                    Ok((lease, ace::AceClient::new(&url)))
+                }
+            };
+            let plan_engine = engine.clone();
             let lm_started = started.clone();
             let lm_cancelled = cancellation.clone();
             let lm_can_stop = can_stop.clone();
+            let analysis_started = started.clone();
+            let requested_result = late_result_requested.clone();
+            let first_analysis = Arc::new(AtomicBool::new(true));
             let app = Router::new()
                 .route(
                     "/fixture/plan/{id}",
@@ -1041,29 +1097,23 @@ mod tests {
                         move |Path(id): Path<Uuid>,
                               Extension(plans): Extension<Plans>,
                               Json(request): Json<Value>| {
-                            let lock = engine_lock.clone();
-                            let url = engine_url.clone();
-                            async move {
-                                plans
-                                    .run(
-                                        Some(id),
-                                        async move {
-                                            let lease = lock.try_write_owned().map_err(|_| {
-                                                api_error(
-                                                    StatusCode::CONFLICT,
-                                                    "Engine busy".into(),
-                                                )
-                                            })?;
-                                            Ok((lease, ace::AceClient::new(&url)))
-                                        },
-                                        request,
-                                    )
-                                    .await
-                            }
+                            let engine = plan_engine();
+                            async move { plans.run(Some(id), engine, request).await }
                         },
                     ),
                 )
                 .route("/v1/ace/plan/{id}/cancel", post(cancel_plan))
+                .route("/fixture/understand", post(move || run_understand(engine(), vec![0])))
+                .route(
+                    "/understand",
+                    post(move || {
+                        let first = first_analysis.swap(false, Ordering::SeqCst);
+                        async move {
+                            let id = if first { "slow-analysis" } else { "ready-analysis" };
+                            Json(json!({"id": id}))
+                        }
+                    }),
+                )
                 .route(
                     "/lm",
                     post(move |Json(input): Json<Value>| {
@@ -1082,25 +1132,46 @@ mod tests {
                     "/job",
                     get(move |Query(query): Query<HashMap<String, String>>| {
                         let can_stop = lm_can_stop.clone();
+                        let started = analysis_started.clone();
+                        let requested_result = requested_result.clone();
                         async move {
-                            if query["id"] == "ready" && query.contains_key("result") {
-                                return Json(json!({"caption": "A subsequent plan"}));
+                            let id = query["id"].as_str();
+                            if query.contains_key("result") && id.ends_with("-analysis") {
+                                if id == "slow-analysis" {
+                                    requested_result.store(true, Ordering::SeqCst);
+                                }
+                                return (
+                                    [(header::CONTENT_TYPE, "multipart/mixed; boundary=analysis")],
+                                    concat!(
+                                        "--analysis\r\nContent-Type: application/json\r\n\r\n",
+                                        "{\"caption\":\"Source analysis\"}\r\n--analysis--\r\n",
+                                    ),
+                                ).into_response();
                             }
-                            let status = if query["id"] == "ready" {
+                            if query["id"] == "ready" && query.contains_key("result") {
+                                return Json(json!({"caption": "A subsequent plan"})).into_response();
+                            }
+                            let stopped = can_stop.load(Ordering::SeqCst);
+                            let status = if matches!(id, "ready" | "ready-analysis")
+                                || (id == "slow-analysis" && stopped)
+                            {
                                 "done"
-                            } else if can_stop.load(Ordering::SeqCst) {
+                            } else if stopped {
                                 "cancelled"
                             } else {
+                                if id == "slow-analysis" {
+                                    started.notify_one();
+                                }
                                 "running"
                             };
-                            Json(json!({"status": status}))
+                            Json(json!({"status": status})).into_response()
                         }
                     })
                     .post(
                         move |Query(query): Query<HashMap<String, String>>| {
                             let cancellation = lm_cancelled.clone();
                             async move {
-                                assert_eq!(query["id"], "slow");
+                                assert!(matches!(query["id"].as_str(), "slow" | "slow-analysis"));
                                 assert_eq!(query["cancel"], "1");
                                 cancellation.notify_one();
                                 Json(json!({"status": "cancelled"}))
@@ -1117,6 +1188,7 @@ mod tests {
                 started,
                 cancellation,
                 can_stop,
+                late_result_requested,
             }
         }
 
@@ -1217,6 +1289,29 @@ mod tests {
                 .status(),
             StatusCode::OK
         );
+    }
+
+    #[tokio::test]
+    async fn disconnecting_during_source_analysis_stops_the_runner_without_a_late_result() {
+        let fixture = PlanFixture::new().await;
+        let analyze = || PlanFixture::client().post(format!("{}/fixture/understand", fixture.url));
+        let first = tokio::spawn(analyze().send());
+        PlanFixture::saw(&fixture.started).await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        PlanFixture::saw(&fixture.cancellation).await;
+        assert!(fixture.lease.try_write().is_err());
+        fixture.can_stop.store(true, Ordering::SeqCst);
+        let lease = tokio::time::timeout(std::time::Duration::from_secs(3), fixture.lease.write())
+            .await
+            .expect("disconnected analysis still holds the engine");
+        drop(lease);
+        assert!(!fixture.late_result_requested.load(Ordering::SeqCst));
+
+        let next = analyze().send().await.unwrap();
+        assert_eq!(next.status(), StatusCode::OK);
+        assert_eq!(next.json::<Value>().await.unwrap()["request"]["caption"], "Source analysis");
     }
 
     #[test]
