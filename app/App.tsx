@@ -116,7 +116,8 @@ import { useAuth } from './context/AuthContext';
 import { useResponsive } from './context/ResponsiveContext';
 import { I18nProvider, useI18n } from './context/I18nContext';
 import type { TranslationKey } from './i18n/translations';
-import { List, Menu } from 'lucide-react';
+import { List, Menu, X } from 'lucide-react';
+import { SecondaryButton } from './components/kit/Buttons';
 import { PlaylistDetail } from './components/PlaylistDetail';
 import { Toast, ToastType, type ToastAction } from './components/Toast';
 import { MicIndicator } from './components/kit/MicIndicator';
@@ -2202,20 +2203,21 @@ function AppContent() {
           <List size={15} aria-hidden />
         </button>}
       </div>
-      {migrationOffer && currentView === 'create' && <aside className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-2 text-sm dark:border-white/15">
-        <span>{t('legacyLibraryFound')} {Array.from(new Set(legacySources.map(source => source.studio))).join(', ')}</span>
-        <button type="button" className="font-semibold underline" onClick={() => {
+      {migrationOffer && currentView === 'create' && <aside className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] px-4 py-2 text-[13px] leading-[18px] text-[var(--color-text)]">
+        <span className="min-w-0 flex-1">{t('legacyLibraryFound')} <span className="font-semibold">{Array.from(new Set(legacySources.map(source => source.studio))).join(', ')}</span></span>
+        <SecondaryButton onClick={() => {
           try { sessionStorage.setItem('studio.library.tab', 'import'); } catch { /* Private window. */ }
           closeMigrationOffer();
           setCurrentView('library');
           window.history.pushState({}, '', '/library');
-        }}>{t('importAudioTab')}</button>
-        <button type="button" className="ml-auto" onClick={closeMigrationOffer}>{t('dismiss')}</button>
+        }}>{t('importAudioTab')}</SecondaryButton>
+        <button type="button" onClick={closeMigrationOffer} aria-label={t('dismiss')} title={t('dismiss')}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-muted)] hover:text-[var(--color-text)]"><X size={16} aria-hidden /></button>
       </aside>}
       <HubBars items={hubItems} elapsed={hubElapsed} view={hubSection} closed={hubClosed} onClosed={closeHubNotice} />
       {hubPopup && <HubPopup item={hubPopup} onClose={() => closeHubNotice(hubPopup.id)} onOpen={openHubTarget} />}
       <ShellPrompts />
-      <RvcQuickJobs songs={librarySongs} />
+      <RvcQuickJobs songs={librarySongs} onPage={currentView === 'voices'} />
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar
           currentView={currentView}

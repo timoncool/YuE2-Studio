@@ -172,7 +172,7 @@ it('queues the selected RVC voice on the track it was opened for and follows the
     expect(button.disabled).toBe(false);
     act(() => button.click());
     await advance(5);
-    const [, request] = fetchStudio.mock.calls.find(([url]) => url === '/v1/rvc/quick')!;
+    const [, request] = fetchStudio.mock.calls.find(([url, init]) => url === '/v1/rvc/quick' && init?.method === 'POST')!;
     expect(JSON.parse(String(request?.body))).toMatchObject({ song_id: track.id, voice_id: voice.id, backend: 'auto', semitone_shift: 0 });
     expect(fetchStudio.mock.calls.some(([url]) => url === '/v1/rvc/apply')).toBe(false);
     expect(host.textContent).toContain('RVC source song · voice.pth');

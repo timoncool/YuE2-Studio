@@ -154,6 +154,21 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
     return () => { controller.abort(); stop(); };
   }, [jobId, onSaved]);
 
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetch('/v1/rvc/quick', { signal: controller.signal }).then(responseJson<QuickJob[]>).then(list => {
+      const running = Array.isArray(list) ? list.find(quickActive) : undefined;
+      if (!controller.signal.aborted && running) setJob(current => current ?? running);
+    }).catch((error: unknown) => { if (!controller.signal.aborted) failed(error); });
+    return () => controller.abort();
+  }, []);
+
+  useEffect(() => {
+    if (!job || pick) return;
+    const song = library.data?.find(entry => entry.id === job.song_id);
+    if (song) setPick({ songId: song.id, title: song.title, origin: 'library', song });
+  }, [job, pick, library.data]);
+
   const previewId = preview && quickActive(preview) ? preview.id : null;
   useEffect(() => {
     if (!previewId) return;

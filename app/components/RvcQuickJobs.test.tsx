@@ -33,7 +33,7 @@ it('starts with the voice chosen in the library menu and cancels the same queued
     expect(container.textContent).toContain('Original song · Voice A · Queued');
     await act(async () => container.querySelector('button')?.click());
     expect(request).toHaveBeenCalledWith('/v1/rvc/quick/job-one', { method: 'DELETE' });
-    expect(container.textContent).toContain('Original song · Voice A · Cancelled. The original is untouched.');
+    expect(container.textContent).not.toContain('Queued');
   } finally {
     act(() => root.unmount());
     localStorage.removeItem('studio.rvc.backend');
@@ -70,8 +70,7 @@ it('updates native conversion progress through the mounted poll without showing 
 
     row = { ...job, status: 'completed', conversion_progress: 1 };
     await act(async () => vi.advanceTimersByTimeAsync(1800));
-    expect(status()).toMatch(/New version saved$/);
-    expect(status()).not.toContain('%');
+    expect(status()).toBeUndefined();
   } finally {
     act(() => root.unmount());
     vi.useRealTimers();
@@ -79,33 +78,53 @@ it('updates native conversion progress through the mounted poll without showing 
   }
 });
 
-it('says why a job waits, opens a version that already exists and runs an interrupted job again', async () => {
-  const rows = [
+it('says why a job waits, reports the jobs that end while the window is open as toasts and hides itself on the replacement page', async () => {
+  let rows: Record<string, unknown>[] = [
     { ...base, id: 'waits', status: 'queued', waiting: 'engine' },
-    { ...base, id: 'same', status: 'completed', existing_take_id: 'old-take', take: { song_id: 'old-take', audio_url: '/v1/library/media/old-take' } },
-    { ...base, id: 'cut', status: 'interrupted', code: 'interrupted' },
+    { ...base, id: 'same', status: 'queued' },
+    { ...base, id: 'cut', status: 'converting' },
+    { ...base, id: 'old', status: 'completed', take: { song_id: 'older', audio_url: '/v1/library/media/older' } },
   ];
   const started = { ...base, id: 'again', status: 'queued' };
   const request = vi.fn(async (_url: string, init?: RequestInit) => init?.method === 'POST' ? Response.json(started) : Response.json(rows));
+  vi.useFakeTimers();
   vi.stubGlobal('fetch', request);
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const toasts: { message: string; type: string; action?: { label: string; onClick: () => void } }[] = [];
+  const onToast = (event: Event) => toasts.push((event as CustomEvent).detail);
   const shown = vi.fn();
+  window.addEventListener('yue:toast', onToast);
   window.addEventListener('yue:show-song', shown);
   const container = document.createElement('div');
   const root = createRoot(container);
-  const button = (name: string) => [...container.querySelectorAll('button')].find(entry => entry.textContent === name)!;
   try {
     await act(async () => root.render(<RvcQuickJobs songs={[{ id: 'original', title: 'Original song' }]} />));
     expect(container.textContent).toContain('Queued — waiting for the engine');
-    expect(container.textContent).toContain('This version already exists');
-    expect(container.textContent).toContain('The job was interrupted by a studio restart.');
-    await act(async () => button('Open').click());
+    expect(toasts).toHaveLength(0);
+
+    rows = [
+      { ...base, id: 'waits', status: 'queued', waiting: 'engine' },
+      { ...base, id: 'same', status: 'completed', existing_take_id: 'old-take', take: { song_id: 'old-take', audio_url: '/v1/library/media/old-take' } },
+      { ...base, id: 'cut', status: 'interrupted', code: 'interrupted' },
+      { ...base, id: 'old', status: 'completed', take: { song_id: 'older', audio_url: '/v1/library/media/older' } },
+    ];
+    await act(async () => vi.advanceTimersByTimeAsync(1800));
+    expect(toasts.map(toast => toast.message)).toEqual([
+      'Original song · Voice A · This version already exists',
+      'Original song · Voice A · The job was interrupted by a studio restart.',
+    ]);
+    await act(async () => toasts[0].action!.onClick());
     expect(shown).toHaveBeenCalledWith(expect.objectContaining({ detail: { songId: 'old-take' } }));
-    await act(async () => button('Run again').click());
+    await act(async () => toasts[1].action!.onClick());
     expect(request).toHaveBeenCalledWith('/v1/rvc/quick', expect.objectContaining({ method: 'POST', body: JSON.stringify(base.request) }));
+
+    await act(async () => root.render(<RvcQuickJobs songs={[{ id: 'original', title: 'Original song' }]} onPage />));
+    expect(container.textContent).toBe('');
   } finally {
     act(() => root.unmount());
+    window.removeEventListener('yue:toast', onToast);
     window.removeEventListener('yue:show-song', shown);
+    vi.useRealTimers();
     vi.unstubAllGlobals();
   }
 });
