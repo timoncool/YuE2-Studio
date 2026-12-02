@@ -15,8 +15,8 @@ export type SampleModel = 'seed_vc' | 'soulx_singer_svc';
 
 export interface QuickReference {
   song_id: string;
-  start_seconds: number;
-  end_seconds: number;
+  start_seconds?: number;
+  end_seconds?: number;
   separate: boolean;
   title?: string;
   model: SampleModel;

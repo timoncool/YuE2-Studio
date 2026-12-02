@@ -164,6 +164,7 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   const sampleRange: [number, number] | null = refPick
     ? refRange ?? [0, Math.min(SAMPLE_LONGEST, duration(refPick) ?? SAMPLE_LONGEST)]
     : null;
+  const showTrimButton = (duration(refPick) ?? SAMPLE_LONGEST) > SAMPLE_LONGEST && !trimming;
 
   const fastSetup = setup?.backends['vocal-fast-rs'];
   const spareSetup = setup?.backends['audio.cpp'];
@@ -182,9 +183,10 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
   const request = (): QuickRequest | null => {
     if (!pick) return null;
     if (kind === 'sample') {
-      if (!refPick || !sampleRange) return null;
+      if (!refPick) return null;
       return { song_id: pick.songId, reference: {
-        song_id: refPick.songId, start_seconds: sampleRange[0], end_seconds: sampleRange[1],
+        song_id: refPick.songId,
+        ...(refRange ? { start_seconds: refRange[0], end_seconds: refRange[1] } : {}),
         separate: refPick.origin === 'library', title: refPick.title, model,
       } };
     }
@@ -319,12 +321,12 @@ export function RvcReplace({ voices, initialSongId, initialKind = 'voice', train
               onChange={next => { setRefPick(next); setRefRange(null); setTrimming(false); }} />
             {refPick && sampleRange && (
               <div className="grid gap-2 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">
-                <p>
-                  {text.samplePiece.replace('{from}', recordingTime(sampleRange[0])).replace('{to}', recordingTime(sampleRange[1]))}
-                  {(duration(refPick) ?? SAMPLE_LONGEST) > SAMPLE_LONGEST && !trimming && <>{' '}
+                {(refRange || showTrimButton) && <p>
+                  {refRange && text.samplePiece.replace('{from}', recordingTime(refRange[0])).replace('{to}', recordingTime(refRange[1]))}
+                  {showTrimButton && <>{' '}
                     <button type="button" className="font-semibold text-pink-600 underline-offset-2 hover:underline dark:text-pink-300"
                       onClick={() => setTrimming(true)}>{text.samplePieceChange}</button></>}
-                </p>
+                </p>}
                 {trimming && <RefTrim url={apiUrl(`/v1/library/media/${encodeURIComponent(refPick.songId)}`)} limit={SAMPLE_LONGEST} min={1}
                   initial={sampleRange} busy={false} onApply={(start, end) => { setRefRange([start, end]); setTrimming(false); }} />}
               </div>

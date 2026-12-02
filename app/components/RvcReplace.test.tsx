@@ -11,11 +11,15 @@ vi.mock('../services/studioQueries', () => ({
 vi.mock('./ToolDevice', () => ({ ToolDevice: () => null }));
 vi.mock('./HeartMuLaControls', () => ({ AudioCppModelInstall: () => null }));
 vi.mock('./RvcNativeRuntime', () => ({ RvcNativeRuntime: () => <div>native-runtime</div> }));
-vi.mock('./kit/RefTrim', () => ({ RefTrim: () => null }));
+vi.mock('./kit/RefTrim', () => ({
+  RefTrim: ({ onApply }: { onApply: (start: number, end: number) => void }) => (
+    <button type="button" onClick={() => onApply(10, 30)}>Apply trim</button>
+  ),
+}));
 vi.mock('./kit/SoundSource', () => ({
   recordingTime: (seconds: number) => String(seconds),
   SoundSource: ({ label, value, onChange }: { label: string; value: { title: string } | null; onChange: (pick: unknown) => void }) => (
-    <button type="button" aria-label={label} onClick={() => onChange({ songId: label === 'Song' ? 'song' : 'sample', title: label === 'Song' ? 'Song' : 'Anna', origin: 'library', seconds: 40 })}>
+    <button type="button" aria-label={label} onClick={() => onChange({ songId: label === 'Song' ? 'song' : 'sample', title: label === 'Song' ? 'Song' : 'Anna', origin: 'library', seconds: 60 })}>
       {label}:{value?.title ?? '-'}
     </button>
   ),
@@ -81,17 +85,24 @@ it('queues a voice take with its pitch and closeness and never calls the synchro
   expect(host.textContent).toContain('Queued');
 });
 
-it('queues a take from a sample with its bounds and the model, taken from the vocal of a library song', async () => {
+it.each([
+  { scenario: 'without bounds for an untrimmed 60-second sample', trim: false, bounds: {} },
+  { scenario: 'with the manually applied bounds', trim: true, bounds: { start_seconds: 10, end_seconds: 30 } },
+])('queues a take from a library vocal sample $scenario', async ({ trim, bounds }) => {
   const request = studio({ 'POST /v1/rvc/quick': () => Response.json({ ...job, label: 'by sample “Anna”' }, { status: 202 }) });
   await render();
   click(button('Song:-'));
   click(host.querySelector<HTMLElement>('[role="radio"][data-value="sample"]')!);
   click(button('Sample:-'));
+  if (trim) {
+    click(button('Change the piece'));
+    click(button('Apply trim'));
+  }
   click(button('Replace vocal'));
   await flush();
   const [, init] = request.mock.calls.find(([url, options]) => url === '/v1/rvc/quick' && options?.method === 'POST')!;
   expect(JSON.parse(String(init?.body))).toEqual({ song_id: 'song', reference: {
-    song_id: 'sample', start_seconds: 0, end_seconds: 25, separate: true, title: 'Anna', model: 'seed_vc',
+    song_id: 'sample', ...bounds, separate: true, title: 'Anna', model: 'seed_vc',
   } });
 });
 
