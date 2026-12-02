@@ -829,6 +829,37 @@ fn record_recogniser_language(job: &mut Job, sheets: &[(String, String)]) -> boo
     true
 }
 
+fn has_audible_vocals(samples: &[f32], cancel: &AtomicBool) -> Option<bool> {
+    const FRAME_SAMPLES: usize = 1_600;
+    const MIN_VOICED_SAMPLES: usize = 64_000;
+    let rms_floor = 10.0_f64.powf(-35.0 / 20.0);
+    let mut voiced_samples = 0;
+    for frame in samples.chunks(FRAME_SAMPLES) {
+        if cancel.load(Ordering::Relaxed) {
+            return None;
+        }
+        let power = frame.iter().map(|&sample| f64::from(sample).powi(2)).sum::<f64>();
+        let rms = (power / frame.len() as f64).sqrt();
+        if rms >= rms_floor {
+            voiced_samples += frame.len();
+            if voiced_samples >= MIN_VOICED_SAMPLES {
+                return Some(true);
+            }
+        }
+    }
+    Some(false)
+}
+
+fn recognised_instrumental() -> training::ItemPatch {
+    training::ItemPatch {
+        instrumental: Some(true),
+        lyrics: Some(String::new()),
+        lyrics_source: Some("recognised".into()),
+        lyrics_state: Some(training::LyricsState::Done),
+        ..Default::default()
+    }
+}
+
 /// Each song is stored as found as soon as its words are heard. The timed text
 /// is kept for the writer, which lays it out better than the plain lines.
 async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::DatasetItem], sheets: Vec<(String, String)>, language: Option<String>, config: &lyrics_sync::LyricsSyncConfig) -> anyhow::Result<HashMap<String, String>> {
@@ -844,13 +875,13 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
         } else {
             // The vocals alone recognise far better than the mix; they are kept
             // with the dataset, where lyric timing reads them too.
-            let mut heard: Vec<(String, PathBuf)> = Vec::new();
+            let mut heard: Vec<(String, PathBuf, bool)> = Vec::new();
             let mut to_separate: Vec<(String, PathBuf, PathBuf)> = Vec::new();
             for item in lyric_items {
                 let audio = state.training.item_audio(id, &item.id)?;
                 let vocals = state.training.item_vocals(id, &item.id)?;
                 if vocals.is_file() {
-                    heard.push((item.id.clone(), vocals));
+                    heard.push((item.id.clone(), vocals, true));
                 } else {
                     to_separate.push((item.id.clone(), audio, vocals));
                 }
@@ -879,10 +910,10 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
                             })();
                             match outcome {
                                 // a failed separation still leaves the mix to recognise
-                                Ok(()) => separated.push((item, vocals)),
+                                Ok(()) => separated.push((item, vocals, true)),
                                 Err(error) => {
                                     eprintln!("[ERROR] separating the vocals of {item}: {error:#}");
-                                    separated.push((item, audio));
+                                    separated.push((item, audio, false));
                                 }
                             }
                             progress(&task_shared, "vocals", |done| done + 1);
@@ -894,12 +925,40 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
                 }
                 _ => {
                     for (item, audio, _) in to_separate {
-                        heard.push((item, audio));
+                        heard.push((item, audio, false));
                     }
                 }
             }
-            if stopped() {
-                return Ok(HashMap::new());
+            let training = state.training.clone();
+            let (task_shared, task_cancel, dataset) = (shared.clone(), cancel.clone(), id.to_owned());
+            let heard = tokio::task::spawn_blocking(move || {
+                let mut audible = Vec::with_capacity(heard.len());
+                for (item, path, separated) in heard {
+                    if task_cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    if !separated {
+                        audible.push((item, path));
+                        continue;
+                    }
+                    let measured = crate::audio_pcm::decode_mono_16k(&path)
+                        .map(|samples| has_audible_vocals(&samples, &task_cancel));
+                    if task_cancel.load(Ordering::Relaxed) {
+                        break;
+                    }
+                    match measured {
+                        Ok(Some(true)) => audible.push((item, path)),
+                        Ok(Some(false)) => store(&training, &task_shared, &dataset, &item, "lyrics", recognised_instrumental()),
+                        Ok(None) => break,
+                        Err(error) => fail(&task_shared, &item, "lyrics", format!("{error:#}")),
+                    }
+                }
+                audible
+            })
+            .await?;
+            if stopped() || heard.is_empty() {
+                end_stage(&shared, "vocals");
+                return Ok(sheets.into_iter().collect());
             }
 
             stage(&shared, "lyrics", heard.iter().map(|(item, _)| item.clone()).collect());
@@ -909,7 +968,11 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
             let items: Vec<String> = heard.iter().map(|(item, _)| item.clone()).collect();
             let keep = {
                 let (training, shared, found, id) = (state.training.clone(), shared.clone(), found.clone(), id.to_string());
+                let task_cancel = cancel.clone();
                 move |index: usize, words: anyhow::Result<Vec<(f64, String)>>| {
+                    if task_cancel.load(Ordering::Relaxed) {
+                        return;
+                    }
                     let item = &items[index];
                     progress(&shared, "lyrics", |done| done + 1);
                     match words.map_err(|error| format!("{error:#}")).and_then(|words| transcript(&words).ok_or_else(|| lyrics_sync::NO_WORDS.to_string())) {
@@ -923,10 +986,7 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
                         }
                         // no words at all: the song is an instrumental
                         Err(error) if error.contains(lyrics_sync::NO_WORDS) => {
-                            let instrumental = training::ItemPatch { instrumental: Some(true), lyrics: Some(String::new()), lyrics_source: Some("recognised".into()), lyrics_state: Some(LyricsState::Done), ..Default::default() };
-                            if let Err(error) = training.update_item(&id, item, instrumental) {
-                                fail(&shared, item, "lyrics", format!("{error:#}"));
-                            }
+                            store(&training, &shared, &id, item, "lyrics", recognised_instrumental());
                         }
                         Err(error) => fail(&shared, item, "lyrics", error),
                     }
@@ -947,8 +1007,12 @@ async fn lyrics_branch(state: &AppState, job: &Job, lyric_items: &[&training::Da
                     let language = language.clone();
                     let config = config.clone();
                     let mut keep = keep;
-                    let recognised = tokio::task::spawn_blocking(move || sync.words_many(&config, &paths, language.as_deref(), &mut keep, &task_cancel)).await?;
-                    if recognised == lyrics_sync::Recognised::OnProcessor {
+                    let recognised = tokio::task::spawn_blocking(move || {
+                        (!task_cancel.load(Ordering::Relaxed))
+                            .then(|| sync.words_many(&config, &paths, language.as_deref(), &mut keep, &task_cancel))
+                    })
+                    .await?;
+                    if recognised == Some(lyrics_sync::Recognised::OnProcessor) {
                         update(&shared, |status| status.notices.push("recogniser_on_cpu"));
                     }
                 }
@@ -1285,6 +1349,30 @@ async fn write_style(state: &AppState, heard: &listen::Heard, facts: &audio_fact
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn silence_and_sub_floor_leakage_are_not_audible_vocals() {
+        let cancel = AtomicBool::new(false);
+        assert_eq!(has_audible_vocals(&vec![0.0; 80_000], &cancel), Some(false));
+        assert_eq!(has_audible_vocals(&vec![0.017; 80_000], &cancel), Some(false));
+    }
+
+    #[test]
+    fn audible_vocals_require_four_seconds_without_rounding_up_a_partial_frame() {
+        let cancel = AtomicBool::new(false);
+        let samples = vec![0.018; 64_000];
+        assert_eq!(has_audible_vocals(&samples, &cancel), Some(true));
+        assert_eq!(has_audible_vocals(&samples[..63_999], &cancel), Some(false));
+    }
+
+    #[test]
+    fn above_floor_vocals_across_quiet_frames_add_up() {
+        let cancel = AtomicBool::new(false);
+        let mut samples: Vec<f32> = [0.03, -0.03].repeat(24_000);
+        samples[16_000..32_000].fill(0.0);
+        samples.extend([0.03, -0.03].repeat(16_000));
+        assert_eq!(has_audible_vocals(&samples, &cancel), Some(true));
+    }
 
     #[tokio::test]
     async fn training_download_failure_finishes_prepare_without_taking_the_engine_lease() {
