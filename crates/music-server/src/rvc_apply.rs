@@ -144,9 +144,9 @@ pub(super) async fn cancel_install(State(state): State<AppState>) -> Json<Value>
 async fn setup_status(state: &AppState) -> Value {
     let device = tool_device_of(state, "voice").await;
     let native_runtime = rvc_fast_install::selected_backend(false);
-    let native = match backend_device_refusal(device, Backend::VocalFastRs, native_runtime) {
-        Some(reason) => Err(reason.to_owned()),
-        None => fast_status(update_data_root(state), false).await,
+    let (native_runtime, native) = match backend_device_refusal(device, Backend::VocalFastRs, native_runtime) {
+        Some(reason) => (None, Err(reason.to_owned())),
+        None => (native_runtime, fast_status(update_data_root(state), false).await),
     };
     let metal = match backend_device_refusal(device, Backend::VocalFastMetal, None) {
         Some(reason) => Err(reason.to_owned()),

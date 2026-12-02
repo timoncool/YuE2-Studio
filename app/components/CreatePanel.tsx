@@ -639,6 +639,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const aceDit = typeof aceStudio.synth_model === 'string' ? aceStudio.synth_model : '';
   const setAceDit = useCallback((file: string) => setAceStudio(current => ({ ...current, synth_model: file })), []);
   const aceDitDownload = useAceDitDownload(setAceDit);
+  const { clearPendingSelection } = aceDitDownload;
   useEffect(() => keepAceStudio(aceStudio), [aceStudio]);
   const miniMaxEngine = nativeEngine === 'minimaxmusic-cpp';
   const mmText = minimaxCaptionStrings[language];
@@ -879,8 +880,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     abcUpdatedAt: typeof draft.abcUpdatedAt === 'number' ? draft.abcUpdatedAt : 0,
   }));
   const { abc, abcUpdatedAt } = scoreVersion;
+  const openingRecoveryRevision = typeof draft.abcRecoveryRevision === 'string' ? draft.abcRecoveryRevision : undefined;
   const scoreVersionRef = useRef(scoreVersion);
-  const storedScoreVersion = useRef<ScoreVersion | null>(null);
+  const storedScoreVersion = useRef<(ScoreVersion & { revision: string }) | null | undefined>(undefined);
   // The ABC is what the engine reads; the complete MIDI of the score editor lives beside it in one record of the draft store.
   const [scoreSession] = useState(() => {
     const store = draftStore();
@@ -888,14 +890,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     let firstRead = true;
     return new ScoreDraftSession({
       async read() {
-        let record: TimedScoreDraft | null = await store.read();
-        if (record && firstRead && scoreVersionRef.current === opening && opening.abcUpdatedAt > (record.abcUpdatedAt ?? 0)) {
-          // MIDI in the older record belongs to that revision, not to the recovered ABC.
-          const recovered = await store.replace(record.revision, { draftId: record.draftId, ...opening, midi: null });
-          record = { ...recovered, abcUpdatedAt: opening.abcUpdatedAt };
-        }
+        const record: TimedScoreDraft | null = await store.read();
+        const recover = firstRead && scoreVersionRef.current === opening && record && openingRecoveryRevision === record.revision
+          && opening.abc !== record.abc && opening.abcUpdatedAt > (record.abcUpdatedAt ?? 0);
         firstRead = false;
-        storedScoreVersion.current = record && { abc: record.abc, abcUpdatedAt: record.abcUpdatedAt ?? 0 };
+        storedScoreVersion.current = record && { revision: record.revision, abc: record.abc, abcUpdatedAt: record.abcUpdatedAt ?? 0 };
+        if (recover) {
+          // Only the revision on which storage failed can be replaced by the local recovery copy.
+          const recovered = await store.replace(record.revision, { draftId: record.draftId, ...opening, midi: null });
+          storedScoreVersion.current = { revision: recovered.revision, ...opening };
+          return recovered;
+        }
         return record;
       },
       async replace(expected, next) {
@@ -903,7 +908,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const writeTime = next.abc === current.abc ? current.abcUpdatedAt : Math.max(Date.now(), current.abcUpdatedAt + 1);
         const timed = { ...next, abcUpdatedAt: writeTime };
         const written = await store.replace(expected, timed);
-        storedScoreVersion.current = { abc: written.abc, abcUpdatedAt: writeTime };
+        storedScoreVersion.current = { revision: written.revision, abc: written.abc, abcUpdatedAt: writeTime };
         return written;
       },
     }, abc);
@@ -934,14 +939,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [editingEmptyAbc, setEditingEmptyAbc] = useState(false);
   useEffect(() => {
     try {
+      const preserveScore = scoreDoc.status === 'loading' || scoreDoc.status === 'conflict';
+      const stored = storedScoreVersion.current;
+      const recoveryRevision = stored === undefined ? openingRecoveryRevision : stored?.revision;
+      const localScore = preserveScore ? keptDraft() : {
+        abc, abcUpdatedAt,
+        abcRecoveryRevision: scoreDoc.status === 'failed' ? recoveryRevision : undefined,
+      };
       window.localStorage.setItem(DRAFT_KEY, JSON.stringify({
-        name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled: nameFilled ? '1' : '',
+        name, style, lyrics, abc: localScore.abc, abcUpdatedAt: localScore.abcUpdatedAt,
+        abcRecoveryRevision: localScore.abcRecoveryRevision, cot, nameFilled: nameFilled ? '1' : '',
         scoreOpening: scoreOpening || undefined,
         scoreCoverTitle: scoreCover && 'title' in scoreCover ? scoreCover.title : undefined,
         scoreCoverSongId: scoreCover && 'songId' in scoreCover ? scoreCover.songId : undefined,
       }));
     } catch { /* kept until a reload */ }
-  }, [name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled, scoreOpening, scoreCover]);
+  }, [name, style, lyrics, abc, abcUpdatedAt, cot, nameFilled, scoreOpening, scoreCover, scoreDoc.status, openingRecoveryRevision]);
 
   // Strings, so an empty field can mean "engine default".
   // The ceiling last set by hand, kept between sessions like the playlist:
@@ -1752,6 +1765,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (isProfileMusicEngine(song.ditModel) || song.ditModel === 'openrouter') {
       if (isProfileMusicEngine(song.ditModel)) {
         if (song.ditModel === 'acestep-cpp') {
+          clearPendingSelection();
           setAceTask(restoreAceTask(settings));
           setAceStudio(restoreAceStudio(settings));
           const saved = Array.isArray(settings.adapters) ? settings.adapters
@@ -1818,7 +1832,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     // A song made without LoRA reuses without it, whatever was picked before.
     setAdapters(usesFromSettings(settings));
     setMode('studio');
-  }, [initialData, applyRequest, changeMusicModel, native.restore, pair.select, resetScoreVariants, setAbc, setCot]);
+  }, [initialData, applyRequest, changeMusicModel, clearPendingSelection, native.restore, pair.select, resetScoreVariants, setAbc, setCot]);
 
   useEffect(() => {
     setCoverPlaying(false);

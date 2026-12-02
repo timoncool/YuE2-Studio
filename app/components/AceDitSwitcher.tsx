@@ -43,6 +43,10 @@ export function useAceDitDownload(onChange: (file: string) => void) {
   const [wanted, setWanted] = useState<string | null>(null);
   const [cancelling, setCancelling] = useState(false);
   const pendingSelection = useRef<{ file: string } | null>(null);
+  const clearPendingSelection = useCallback(() => {
+    pendingSelection.current = null;
+    setWanted(null);
+  }, []);
 
   const load = useCallback(async () => {
     try {
@@ -70,11 +74,10 @@ export function useAceDitDownload(onChange: (file: string) => void) {
   }, [polling, load]);
 
   useEffect(() => {
-    if (!wanted || !dits || cancelling) return;
+    if (!wanted || pendingSelection.current?.file !== wanted || !dits || cancelling) return;
     const dit = dits.find(entry => entry.file === wanted);
-    if (dit && !dit.installed && !dit.download?.done) return;
-    pendingSelection.current = null;
-    setWanted(null);
+    if (dit && !dit.installed && !(dit.download?.done && dit.download.error)) return;
+    clearPendingSelection();
     if (!dit) {
       setError(failureOf('modelDownload', wanted, { code: 'modelDownloadStateInvalid' }));
     } else if (dit.installed) {
@@ -82,11 +85,10 @@ export function useAceDitDownload(onChange: (file: string) => void) {
     } else {
       setError(failureOf('modelDownload', dit.download?.error, { code: 'modelDownloadStateInvalid' }));
     }
-  }, [dits, wanted, cancelling, onChange]);
+  }, [dits, wanted, cancelling, onChange, clearPendingSelection]);
 
   const select = (file: string) => {
-    pendingSelection.current = null;
-    setWanted(null);
+    clearPendingSelection();
     setError(null);
     onChange(file);
   };
@@ -135,8 +137,7 @@ export function useAceDitDownload(onChange: (file: string) => void) {
         return;
       }
       if (selection?.file === file && pendingSelection.current === selection) {
-        pendingSelection.current = null;
-        setWanted(null);
+        clearPendingSelection();
       }
       await load();
     } catch (reason) {
@@ -146,7 +147,7 @@ export function useAceDitDownload(onChange: (file: string) => void) {
     }
   };
 
-  return { dits, downloading, wanted, error, cancelling, load, select, install, cancel, clearError: () => setError(null) };
+  return { dits, downloading, wanted, error, cancelling, load, select, install, cancel, clearPendingSelection, clearError: () => setError(null) };
 }
 
 type DitChoice = { value: string; setDit?: string };

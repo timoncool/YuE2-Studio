@@ -17,7 +17,7 @@ vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
   useActivity: () => ({ data: [] }),
   useAssistantStatus: () => ({ data: { available: false } }),
-  useLibrarySongs: () => ({ data: [source] }),
+  useLibrarySongs: () => ({ data: [source], isSuccess: true }),
   useOpenRouterSettings: () => ({ data: { configured: false } }),
   useSetupStatus: () => ({ data: { ready: true, engine_ready: true } }),
 }));
@@ -32,6 +32,7 @@ let record: (ScoreDraft & { abcUpdatedAt?: number }) | null;
 let refuseWrite: boolean;
 let ditDownloaded: boolean;
 let ditDownloading: boolean;
+let ditDownloadDone: boolean;
 let root: Root;
 let host: HTMLDivElement;
 let client: QueryClient;
@@ -40,18 +41,21 @@ let sent: YueRequest[];
 const installDit = vi.fn();
 const cancelDit = vi.fn();
 const planAce = vi.fn();
+const changeMusicEngine = vi.fn();
 
 beforeEach(() => {
   record = null;
   refuseWrite = false;
   ditDownloaded = false;
   ditDownloading = false;
+  ditDownloadDone = false;
   installDit.mockReset().mockImplementation(() => {
     ditDownloading = true;
     return Response.json({ installing: true });
   });
   cancelDit.mockReset();
   planAce.mockReset();
+  changeMusicEngine.mockReset();
   localStorage.clear();
   localStorage.setItem('studio.createFolded', JSON.stringify(['!ace-source']));
   setDraftStoreForTests({
@@ -64,12 +68,16 @@ beforeEach(() => {
     },
   });
   vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/adapters') return Response.json({ installed: [], slots: [], installing: [] });
+    if (url === '/v1/rvc/voices') return Response.json([]);
+    if (url === '/v1/music/pair') return Response.json({ revision: 1, stage: 'idle', requested: null, active: null, elapsed_ms: 0 });
+    if (url === apiUrl('/v1/score/check')) return Response.json({ problem: null });
     if (url === apiUrl('/v1/ace/plan')) return planAce();
     if (url === apiUrl('/v1/ace/dits/install')) return options?.method === 'DELETE' ? cancelDit() : installDit();
     if (url === apiUrl('/v1/ace/dits')) return Response.json({ dits: [
       { file: startupDit, bytes: 100, installed: true },
       { file: baseDit, bytes: 100, installed: ditDownloaded, download: ditDownloading ? {
-        downloaded_bytes: ditDownloaded ? 100 : 25, total_bytes: 100, done: ditDownloaded,
+        downloaded_bytes: ditDownloadDone || ditDownloaded ? 100 : 25, total_bytes: 100, done: ditDownloadDone || ditDownloaded,
       } : null },
     ] });
     if (url === apiUrl('/v1/music/native/acestep-cpp/profiles')) return Response.json({
@@ -95,9 +103,10 @@ afterEach(() => {
 });
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-const render = async (musicEngine: 'local' | 'acestep-cpp') => {
+const render = async (musicEngine: 'local' | 'acestep-cpp', initialData?: { song: Song; timestamp: number }) => {
   act(() => root.render(<QueryClientProvider client={client}>
     <CreatePanel musicEngine={musicEngine} onGenerate={request => sent.push(request)} isGenerating={false} queuedScoreComposition={{ current: null }}
+      onMusicEngineChange={musicEngine === 'acestep-cpp' ? changeMusicEngine : undefined} initialData={initialData}
       playlists={[]} playlistId="" onCreatePlaylist={async () => null} onChoosePlaylist={() => undefined} />
   </QueryClientProvider>));
   await flush();
@@ -111,7 +120,7 @@ const enter = (label: string, value: string) => act(() => {
   element.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const click = (element: HTMLElement) => act(() => element.click());
-const modelSettings = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]')!;
+const modelSettings = () => host.querySelector<HTMLButtonElement>('button[aria-haspopup="dialog"]:not([aria-label])')!;
 const openDits = async () => {
   click(modelSettings());
   await flush();
@@ -152,6 +161,7 @@ it('reopens on the newer local score after IndexedDB refuses an edit, without at
   localStorage.setItem(draftKey, JSON.stringify({ abc: older, style: 'folk' }));
   await render('local');
   refuseWrite = true;
+  click(textBox('scoreCardTitle').closest('details')!.querySelector('summary')!);
   enter('scoreCardTitle', newer);
   await flush();
   expect(record.abc).toBe(older);
@@ -182,6 +192,31 @@ it('adopts the newer IndexedDB score when the local ABC is out of date', async (
   expect(JSON.parse(localStorage.getItem(draftKey)!)).toMatchObject({ abc: record.abc, abcUpdatedAt: 20 });
 });
 
+it('does not restore an edit rejected by another tab’s newer score revision', async () => {
+  const older = 'X:1\nK:C\nCDEF|';
+  const rejected = 'X:1\nK:D\nDEFG|';
+  const saved = { draftId: 'original', revision: 'r2', abc: 'X:1\nK:E\nEFGA|', abcUpdatedAt: 20,
+    midi: new Uint8Array([77, 84, 104, 100]).buffer };
+  record = { draftId: 'original', revision: 'r1', abc: older, abcUpdatedAt: 10, midi: null };
+  localStorage.setItem(draftKey, JSON.stringify({ abc: older, abcUpdatedAt: 10, style: 'folk' }));
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(older);
+
+  record = saved;
+  localStorage.setItem(draftKey, JSON.stringify({ abc: saved.abc, abcUpdatedAt: saved.abcUpdatedAt, style: 'folk' }));
+  click(textBox('scoreCardTitle').closest('details')!.querySelector('summary')!);
+  enter('scoreCardTitle', rejected);
+  await flush();
+  expect(host.textContent).toContain('midiEdDraftConflict');
+  expect(record).toBe(saved);
+
+  act(() => root.render(null));
+  await render('local');
+  expect(textBox('scoreCardTitle').value).toBe(saved.abc);
+  expect(record).toBe(saved);
+  expect(record.midi).toBe(saved.midi);
+});
+
 it('uses the requested DiT when it downloads with Model Settings closed', async () => {
   vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
   let acknowledge!: (response: Response) => void;
@@ -200,6 +235,42 @@ it('uses the requested DiT when it downloads with Model Settings closed', async 
   await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
   click(button('create'));
   expect(sent).toMatchObject([{ ace: { synth_model: baseDit } }]);
+});
+
+it('keeps polling a finished DiT download until the model is installed', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await render('acestep-cpp');
+  enter('styleCardTitle', 'Folk');
+  const dialog = await openDits();
+  pickBase(dialog);
+  await flush();
+  expect(dialog.querySelector('[role="progressbar"]')).not.toBeNull();
+
+  ditDownloadDone = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  expect(dialog.querySelector('[role="alert"]')).toBeNull();
+  ditDownloaded = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  click(modelSettings());
+  click(button('create'));
+  expect(sent).toMatchObject([{ ace: { synth_model: baseDit } }]);
+});
+
+it('keeps the reused song’s DiT when an earlier download finishes', async () => {
+  vi.useFakeTimers({ toFake: ['setInterval', 'clearInterval'] });
+  await render('acestep-cpp');
+  const dialog = await openDits();
+  pickBase(dialog);
+  await flush();
+  expect(dialog.querySelector('[role="progressbar"]')).not.toBeNull();
+  click(modelSettings());
+
+  await render('acestep-cpp', { timestamp: 1, song: { ...source, ditModel: 'acestep-cpp', lmModel: 'original', style: 'Folk', lyrics: '',
+    generationParams: { synth_model: startupDit } } });
+  ditDownloaded = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_500); });
+  click(button('create'));
+  expect(sent).toMatchObject([{ ace: { synth_model: startupDit } }]);
 });
 
 it.each(['lego', 'extract', 'complete'])('requires Base or XL Base for %s before creating', async task => {

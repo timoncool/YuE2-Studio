@@ -564,6 +564,21 @@ fn prepare_song(
             .with_context(|| format!("No local file for {s}"))
     };
     let renamed = (|| -> Result<()> {
+        if backfill {
+            let active_file = match song.metadata["active_version"].as_str() {
+                Some("original") => song.metadata["original_audio_path"].as_str(),
+                Some(id) => song.metadata["audio_versions"]
+                    .as_array()
+                    .and_then(|versions| versions.iter().find(|version| version["id"].as_str() == Some(id)))
+                    .and_then(|version| version["file"].as_str()),
+                None => None,
+            };
+            // Missing files are already reported above and remain pending for retry.
+            if active_file.is_some_and(gone) {
+                song.metadata.as_object_mut().context("Invalid source song metadata")?
+                    .remove("active_version");
+            }
+        }
         song.audio_path = song.audio_path.as_deref().filter(|path| !gone(path)).map(rename).transpose()?;
         for field in ["cover_filename", "original_audio_path"] {
             match song.metadata[field].as_str() {
@@ -1055,6 +1070,53 @@ mod tests {
         assert_eq!(new.media_path_for_song(&song), Some(take_b.clone()));
         assert_eq!(fs::read(take_b)?, b"take B");
         assert_eq!(transfer(&new, &source)?["updated"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn take_backfill_keeps_playing_audio_when_the_selected_source_take_is_missing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        fs::write(old.media_dir().join("a.wav"), b"take A")?;
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song','a.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
+                [json!({"active_version": "a", "audio_versions": [
+                    {"id": "a", "file": "a.wav"}, {"id": "b", "file": "b.wav"}
+                ]}).to_string()])?;
+            Ok(())
+        })?;
+        let first = transfer_selected(&new, &source, &HashSet::from([Category::Takes]))?;
+        assert_eq!(first["added"], 1);
+        let before = new.list_songs()?.remove(0);
+        old.legacy_transaction(|tx| {
+            tx.execute("UPDATE songs SET audio_path='b.wav', metadata_json=json_set(metadata_json, '$.active_version', 'b') WHERE id='old'", [])?;
+            tx.execute("INSERT INTO songs VALUES('other','Other',NULL,'','','{}','{}','yue2',NULL,NULL,NULL,'native','2','2')", [])?;
+            Ok(())
+        })?;
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["added"], 1);
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([{"song_id": "old", "title": "Song", "kind": "version", "file": "b.wav", "code": "missing"}]));
+        let song = new.get_song(&before.id)?.context("Missing destination song after backfill")?;
+        assert_eq!(song.audio_path, before.audio_path);
+        assert!(song.metadata.get("active_version").is_none());
+        assert_eq!(song.metadata["audio_versions"].as_array().unwrap().len(), 1);
+        assert_eq!(song.metadata["audio_versions"][0]["id"], "a");
+        assert!(new.list_songs()?.iter().any(|song| song.title == "Other"));
+
+        fs::write(old.media_dir().join("b.wav"), b"take B")?;
+        let recovered = transfer(&new, &source)?;
+        assert_eq!(recovered["updated"], 1);
+        assert_eq!(recovered["errors"], json!([]));
+        let song = new.get_song(&before.id)?.context("Missing destination song after retry")?;
+        assert_eq!(song.audio_path, before.audio_path);
+        assert!(song.metadata.get("active_version").is_none());
+        assert_eq!(song.metadata["audio_versions"][1]["id"], "b");
         Ok(())
     }
 
