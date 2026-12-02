@@ -1,4 +1,5 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { SecondaryButton } from './kit/Buttons';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { readJson } from '../services/studioQueries';
 import {
@@ -116,24 +117,10 @@ export const ProviderSettings: React.FC = () => {
                 {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
-            <button
-              type="button"
-              disabled={!apiKey.trim() || busy}
-              onClick={() => void saveKey(apiKey.trim())}
-              className="rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-            >
-              {busy ? <Loader2 size={14} className="animate-spin" /> : t('saveKey')}
-            </button>
-            {cloudReady && (
-              <button
-                type="button"
-                disabled={busy}
-                onClick={() => void saveKey(null)}
-                className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-600 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-300"
-              >
-                {t('removeKey')}
-              </button>
-            )}
+            <SecondaryButton disabled={!apiKey.trim() || busy} onClick={() => void saveKey(apiKey.trim())}>
+              {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : t('saveKey')}
+            </SecondaryButton>
+            {cloudReady && <SecondaryButton disabled={busy} onClick={() => void saveKey(null)}>{t('removeKey')}</SecondaryButton>}
           </div>
         )}
         {settings?.source === 'environment' && (

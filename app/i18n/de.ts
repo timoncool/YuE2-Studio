@@ -1304,7 +1304,7 @@ export const de = {
   engineLogsUnavailable: "Engine-Protokolle sind nicht verfügbar.",
   localEngine: "Lokale Engine",
   keepLoadedLabel: "Modelle zwischen Songs geladen lassen",
-  keepLoadedHint: "„Auto“ lässt beide Hälften des Hauptmodells und den VAE auf der Grafikkarte, wenn der Satz, ein Cache mit vollem Kontext pro Track und eine Reserve beim Start der Engine in den freien Speicher passen; dann muss ein Song sie nicht erneut laden. Geladene Modelle werden vor Stems, Audio zu MIDI, Karaoke, Texterkennung und dem Assistenten auf der Karte entladen – und nach 10 Minuten ohne Song. „Ja“ lässt sie immer geladen, „Nein“ nie.",
+  keepLoadedHint: "„Auto“ hält das Modell zwischen Songs auf der Karte, wenn es passt – der nächste Song startet schneller. „Ja“ hält es immer, „Nein“ entlädt es nach jedem Song.",
   maxBatchLabel: "Songs pro Anfrage (--max-batch)",
   maxBatchFieldHint: "Die Engine lehnt Anfragen mit mehr Songs als diesem Wert ab.",
   maxSeqLabel: "LM-KV-Cache (--max-seq)",

@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { SecondaryButton } from './kit/Buttons';
 import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
@@ -203,22 +204,12 @@ export const ProxySettings: React.FC = () => {
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void check()}
-          disabled={busy !== null}
-          className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-        >
-          {busy === 'test' && <Loader2 size={13} className="animate-spin" />} {t('proxyTest')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy !== null}
-          className="rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-        >
-          {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : t('proxySave')}
-        </button>
+        <SecondaryButton onClick={() => void check()} disabled={busy !== null}>
+          {busy === 'test' && <Loader2 size={13} className="animate-spin" aria-hidden />}{t('proxyTest')}
+        </SecondaryButton>
+        <SecondaryButton onClick={() => void save()} disabled={busy !== null}>
+          {busy === 'save' ? <Loader2 size={14} className="animate-spin" aria-hidden /> : t('proxySave')}
+        </SecondaryButton>
         {saved && (
           <span className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-300">
             <Check size={14} /> {t('proxySaved')}

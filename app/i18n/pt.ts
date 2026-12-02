@@ -1358,7 +1358,7 @@ export const pt = {
     engineLogsUnavailable: 'Os registos do motor não estão disponíveis.',
     localEngine: 'Motor local',
     keepLoadedLabel: 'Manter os modelos carregados entre músicas',
-    keepLoadedHint: 'Auto mantém as duas metades do modelo principal e o VAE na placa quando o conjunto, uma cache de contexto completo para cada faixa e uma reserva cabem na memória livre da placa no arranque do motor; assim uma música não os carrega de novo. Os modelos mantidos são descarregados da placa antes das pistas, do Áudio para MIDI, do karaoke, da letra reconhecida e do assistente na placa, e ao fim de 10 minutos sem uma música. Sim mantém-nos sempre, Não nunca.',
+    keepLoadedHint: 'Auto mantém o modelo na placa entre músicas quando cabe, para a próxima começar mais depressa. Sim mantém sempre, Não descarrega após cada música.',
     maxBatchLabel: 'Músicas por pedido (--max-batch)',
     maxBatchFieldHint: 'O motor rejeita um pedido com mais músicas do que isto.',
     maxSeqLabel: 'Cache KV do LM (--max-seq)',
