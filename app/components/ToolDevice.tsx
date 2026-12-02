@@ -130,8 +130,8 @@ export const ToolDevice: React.FC<{
     } catch (problem) {
       if (tracked || request === latest.current) {
         updateView({ error: { ...statusFailure('componentSave', problem), saving: true } });
+        void readBackDevice();
       }
-      if (tracked) void readBackDevice();
       return;
     }
     onSavePhase?.('success');
