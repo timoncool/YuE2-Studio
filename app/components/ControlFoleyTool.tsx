@@ -1,13 +1,13 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useRef, useState, type SetStateAction } from 'react';
+import { useQuery } from '@tanstack/react-query';
 import { ErrorNote } from './kit/ErrorNote';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
-import { useQuery } from '@tanstack/react-query';
 import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
 import { queryClient, readJson, type CatalogueModel } from '../services/studioQueries';
 import { musicSourceStrings, nativeMusicSourceStrings } from '../i18n/musicSource';
-import { AudioCppModelInstall } from './HeartMuLaControls';
+import { AudioCppModelInstall, useAudioInstallDevice, type AudioInstallAttempt } from './HeartMuLaControls';
 import { Clapperboard, FileVideo } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
@@ -17,6 +17,12 @@ import { toolsPageStrings } from '../i18n/toolsPage';
 import { formatSize } from '../services/fileSize';
 
 const catalogueUrl = '/v1/tools/controlfoley/model';
+const installAttemptKey = ['audio-install-attempt', catalogueUrl];
+
+function setInstallAttempt(update: SetStateAction<AudioInstallAttempt | null>) {
+  queryClient.setQueryData<AudioInstallAttempt | null>(installAttemptKey, current =>
+    typeof update === 'function' ? update(current ?? null) : update);
+}
 
 const strings = {
   en: { description: 'Makes the sound for a video — steps, hits, ambience — from the picture itself and, if you like, a short description.', chooseVideo: 'Choose a video', heading: 'Sound from video', source: 'Original video', prompt: 'Sound description (optional)', limit: 'Seconds from the start of the video', create: 'Generate sound', error: 'Could not import the video.', ffmpeg: 'Install FFmpeg and make it available on the Studio computer’s PATH.' },
@@ -27,7 +33,7 @@ const strings = {
   pt: { description: 'Cria o som de um vídeo — passos, impactos, ambiente — a partir da própria imagem e, se quiser, de uma breve descrição.', chooseVideo: 'Escolher vídeo', heading: 'Som para vídeo', source: 'Vídeo original', prompt: 'Descrição do som (opcional)', limit: 'Segundos desde o início do vídeo', create: 'Gerar som', error: 'Não foi possível importar o vídeo.', ffmpeg: 'Instale o FFmpeg e adicione-o ao PATH do computador do Studio.' },
 };
 
-type Model = Omit<CatalogueModel, 'id'> & {
+type Model = CatalogueModel & {
   name: string;
   missing: string[];
   missing_bytes: number;
@@ -45,12 +51,26 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const text = strings[language];
   const modelText = nativeMusicSourceStrings[language];
   const common = musicSourceStrings[language];
-  const [pendingInstalls, setPendingInstalls] = useState(0);
+  const { data: attempt = null } = useQuery<AudioInstallAttempt | null>({
+    queryKey: installAttemptKey,
+    enabled: false,
+    gcTime: Infinity,
+  }, queryClient);
   const catalogue = useQuery({
     queryKey: ['catalogue', catalogueUrl],
-    queryFn: async () => ({ models: [{ ...await readJson<Model>(catalogueUrl), id: 'controlfoley' }] }),
-    refetchInterval: query => pendingInstalls > 0 || query.state.data?.models[0]?.installing ? 1_000 : false,
+    // The first post-install read must be able to populate the cache after the pane closes.
+    queryFn: async () => {
+      const model = await readJson<Model>(apiUrl(catalogueUrl));
+      if (model?.id !== 'controlfoley' || typeof model.ready !== 'boolean') {
+        throw new Error('Invalid ControlFoley model catalogue');
+      }
+      return { models: [model] };
+    },
+    gcTime: Infinity,
+    notifyOnChangeProps: 'all',
+    refetchInterval: query => attempt || query.state.data?.models[0]?.installing ? 1_000 : false,
   }, queryClient);
+  const deviceInstall = useAudioInstallDevice(catalogueUrl, catalogue.refetch);
   const [source, setSource] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
   const [description, setDescription] = useState('');
@@ -71,7 +91,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const canInstall = status && !status.ready && status.installable;
   const download = canInstall && status.missing_bytes > 0;
   const runtimeMissing = canInstall && status.missing.includes('audio.cpp runtime');
-  const installFailed = canInstall && status.download?.error && status.download.error !== 'cancelled';
+  const installFailed = !status?.ready && status?.download?.error && status.download.error !== 'cancelled';
   const installed = installing ? undefined : status?.ready && !noFfmpeg ? true : download ? false : undefined;
   const [queued, setQueued] = useState(false);
 
@@ -111,11 +131,12 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={text.description}
     action={<>
-      {status && (download || runtimeMissing || installing || installFailed) ? <>
+      {status && (download || runtimeMissing || installing || installFailed || attempt) ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
             target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
-            windowRow={{ model: status, setPendingInstalls, downloadedLabel: page.modelInstalled }}
-            offline={catalogue.isError && !installing && pendingInstalls === 0}
+            windowRow={{ model: status, attempt, setAttempt: setInstallAttempt, refreshCatalogue: catalogue.refetch, downloadedLabel: page.modelInstalled }}
+            canInstall={Boolean(download || runtimeMissing)} installDisabled={deviceInstall.installDisabled}
+            offline={catalogue.isError && !installing && !attempt}
             language={language} onInstalled={() => void catalogue.refetch()} />
           {noFfmpeg && <ActionReason>{text.ffmpeg}</ActionReason>}
         </>
@@ -133,7 +154,7 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
     error={error && <ErrorNote text={error.generating ? serviceErrorStrings[language].foleyGenerateFailed : text.error}
       detail={error.detail} onClose={() => setError(null)} />}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
-    {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceChange={() => void catalogue.refetch()}
+    {status && <ToolModelPicker tool="foley" value="controlfoley" disabled={uploading} onDeviceSavePhase={deviceInstall.onDeviceSavePhase}
       models={[{ id: 'controlfoley', name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <div className="grid text-xs">
       <FieldLabel hidden>{text.source}</FieldLabel>

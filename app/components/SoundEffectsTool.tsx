@@ -4,7 +4,7 @@ import type { YueRequest } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { queryClient, useCatalogue, type CatalogueModel } from '../services/studioQueries';
 import { nativeMusicSourceStrings, musicSourceStrings } from '../i18n/musicSource';
-import { AudioCppModelInstall } from './HeartMuLaControls';
+import { AudioCppModelInstall, useAudioInstallDevice } from './HeartMuLaControls';
 import { AudioWaveform } from 'lucide-react';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { ActionReason, ToolCard, ToolState } from './kit/ToolCard';
@@ -48,7 +48,6 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const [description, setDescription] = useState('');
   const [duration, setDuration] = useState('');
   const catalogueState = useSyncExternalStore(subscribeToCatalogue, readCatalogue);
-  const [deviceChangeUpdate, setDeviceChangeUpdate] = useState<number>();
   const [pendingInstalls, setPendingInstalls] = useState(0);
   const status = catalogueState?.data?.models[0];
   const installing = status?.installing;
@@ -56,11 +55,11 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const download = canInstall && status.missing_bytes > 0;
   const runtimeMissing = canInstall && status.missing?.includes('audio.cpp runtime');
   const installFailed = canInstall && status.download?.error && status.download.error !== 'cancelled';
-  const showInstaller = download || runtimeMissing || installing || installFailed;
+  const showInstaller = download || runtimeMissing || installing || installFailed || pendingInstalls > 0;
   const catalogue = useCatalogue(catalogueUrl, { idleMs: showInstaller ? 1_000 : undefined });
+  const deviceInstall = useAudioInstallDevice(catalogueUrl);
   const catalogueFailed = catalogueState?.status === 'error';
-  const deviceValidated = catalogueState?.status === 'success' &&
-    (deviceChangeUpdate === undefined || catalogueState.dataUpdateCount > deviceChangeUpdate);
+  const deviceValidated = catalogueState?.status === 'success' && !deviceInstall.installDisabled;
 
   const page = toolsPageStrings[language];
   const limit = status?.duration_seconds;
@@ -81,6 +80,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
       {status && showInstaller ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
           target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
           windowRow={{ model: status, setPendingInstalls, downloadedLabel: page.modelInstalled }}
+          canInstall={Boolean(download || runtimeMissing)} installDisabled={deviceInstall.installDisabled}
           offline={catalogueFailed && !installing && pendingInstalls === 0}
           language={language} onInstalled={() => void catalogue.refetch()} />
       : catalogueFailed ? null
@@ -100,10 +100,7 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
       </div>}
     </>}
     footer={status && <>{page.model}: {status.name} · <a href={status.license_url} target="_blank" rel="noreferrer" className="underline-offset-2 hover:text-pink-600 hover:underline">{page.license} ↗</a></>}>
-    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceChange={() => {
-      setDeviceChangeUpdate(readCatalogue()?.dataUpdateCount);
-      void catalogue.refetch({ cancelRefetch: true });
-    }}
+    {status && <ToolModelPicker tool="effects" value={status.id} onDeviceSavePhase={deviceInstall.onDeviceSavePhase}
       models={[{ id: status.id, name: status.name, installed, bytes: installed === undefined ? undefined : status.missing_bytes }]} />}
     <label className="grid text-xs">
       <FieldLabel>{page.sfxPrompt}</FieldLabel>

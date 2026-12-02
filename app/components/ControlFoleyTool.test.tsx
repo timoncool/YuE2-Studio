@@ -32,6 +32,7 @@ afterEach(() => {
   act(() => root?.unmount());
   host?.remove();
   queryClient.removeQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
+  queryClient.removeQueries({ queryKey: ['audio-install-attempt', catalogueUrl], exact: true });
   vi.useRealTimers();
   vi.unstubAllGlobals();
 });
@@ -160,4 +161,143 @@ it('retains ControlFoley progress across a failed refresh and keeps a cancelled 
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
   expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
   expect(button('Install ControlFoley').disabled).toBe(false);
+});
+
+it('releases a lost install only after a fresh idle catalogue and keeps FFmpeg guidance beside the old error', async () => {
+  vi.useFakeTimers();
+  const runtime = { ...model, ready: false, missing: ['audio.cpp runtime'], installing: false, download: null };
+  let mode: 'runtime' | 'offline' | 'ffmpeg' = 'runtime';
+  let posts = 0;
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url === installUrl && options?.method === 'POST') {
+      posts += 1;
+      mode = 'offline';
+      return Response.json({ installing: true });
+    }
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    if (mode === 'offline') return Response.json({ error: 'Restarting' }, { status: 503 });
+    if (mode === 'ffmpeg') return Response.json({
+      ...runtime, missing: ['FFmpeg'],
+      download: { done: true, downloaded_bytes: 20, total_bytes: 40, error: 'Previous CUDA runtime failed' },
+    });
+    return Response.json(runtime);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await renderTool();
+  const flush = async () => { await vi.advanceTimersByTimeAsync(20); };
+  await act(flush);
+  await act(async () => { button('Install ControlFoley').click(); await flush(); });
+  expect(posts).toBe(1);
+  expect(host.querySelector('[role="progressbar"]')).not.toBeNull();
+  expect(button('cancelDownload').disabled).toBe(false);
+  mode = 'runtime';
+  await act(async () => { button('Refresh models').click(); await flush(); });
+  expect(host.querySelector('[role="progressbar"]')).toBeNull();
+  expect(button('Install ControlFoley').disabled).toBe(false);
+
+  mode = 'ffmpeg';
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
+    await flush();
+  });
+  expect(button('Install ControlFoley')).toBeUndefined();
+  expect(host.textContent).toContain('Install FFmpeg');
+  act(() => host.querySelector<HTMLButtonElement>('[role="alert"] button[aria-expanded="false"]')!.click());
+  expect(host.textContent).toContain('Previous CUDA runtime failed');
+  expect(posts).toBe(1);
+});
+
+it('keeps the first post-install read and Cancel across a pane switch', async () => {
+  vi.useFakeTimers();
+  const runtime = { ...model, ready: false, missing: ['audio.cpp runtime'], installing: false, download: null };
+  let finishStatus!: (response: Response) => void;
+  let installStarted = false;
+  let cancelled = false;
+  let postInstallReads = 0;
+  const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url === installUrl && options?.method === 'POST') {
+      installStarted = true;
+      return Response.json({ installing: true });
+    }
+    if (url === installUrl && options?.method === 'DELETE') {
+      cancelled = true;
+      return Response.json({ cancelled: true });
+    }
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    if (!installStarted || cancelled) return Response.json(runtime);
+    postInstallReads += 1;
+    if (postInstallReads > 1) return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
+    return new Promise<Response>(resolve => { finishStatus = resolve; });
+  });
+  vi.stubGlobal('fetch', fetcher);
+  const generate = await renderTool();
+  const flush = async () => { await vi.advanceTimersByTimeAsync(20); };
+  const reopen = async () => {
+    root.render(<ControlFoleyTool control="" busy={false} onGenerate={generate} />);
+    await flush();
+  };
+  await act(flush);
+  await act(async () => { button('Install ControlFoley').click(); await flush(); });
+  expect(postInstallReads).toBe(1);
+
+  act(() => root.render(null));
+  await act(reopen);
+  expect(button('Install ControlFoley')).toBeUndefined();
+  expect(button('cancelDownload').disabled).toBe(false);
+  expect(postInstallReads).toBe(1);
+
+  act(() => root.render(null));
+  await act(async () => {
+    finishStatus(Response.json({
+      ...runtime, installing: true,
+      download: { done: false, downloaded_bytes: 30, total_bytes: 50 },
+    }));
+    await flush();
+  });
+  await act(reopen);
+  expect(host.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('60');
+  expect(button('cancelDownload').disabled).toBe(false);
+  expect(button('Install ControlFoley')).toBeUndefined();
+  expect(postInstallReads).toBe(2);
+
+  await act(async () => { button('cancelDownload').click(); await flush(); });
+  expect(cancelled).toBe(true);
+  expect(button('Install ControlFoley').disabled).toBe(false);
+});
+
+it('unlocks ControlFoley after an unchanged catalogue refresh at the same timestamp', async () => {
+  vi.useFakeTimers();
+  const runtime = { ...model, ready: false, missing: ['audio.cpp runtime'], installing: false, download: null };
+  let finishCatalogue!: (response: Response) => void;
+  let saved = false;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url === '/v1/tools/devices/foley') {
+      saved = true;
+      return Response.json({ tools: { foley: { ...devices.foley, device: 'cpu', build: 'cpu' } } });
+    }
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    if (!saved) return Response.json(runtime);
+    return new Promise<Response>(resolve => { finishCatalogue = resolve; });
+  }));
+  await renderTool();
+  const flush = async () => { await vi.advanceTimersByTimeAsync(20); };
+  const install = () => button('Install ControlFoley');
+  const readCatalogue = () => queryClient.getQueryState(['catalogue', catalogueUrl])!;
+  await act(flush);
+  const previous = readCatalogue();
+  expect(install().disabled).toBe(false);
+
+  await act(async () => { button('separationRuntimeCpu').click(); await flush(); });
+  expect(install().disabled).toBe(true);
+  vi.setSystemTime(previous.dataUpdatedAt);
+  await act(async () => { finishCatalogue(Response.json(runtime)); });
+
+  const verified = readCatalogue();
+  expect(verified.data).toBe(previous.data);
+  expect(verified.dataUpdatedAt).toBe(previous.dataUpdatedAt);
+  expect(verified.dataUpdateCount).toBe(previous.dataUpdateCount + 1);
+  expect(install().disabled).toBe(false);
 });

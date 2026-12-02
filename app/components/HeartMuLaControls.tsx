@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type Dispatch, type SetStateAction } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, type Dispatch, type SetStateAction } from 'react';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { apiUrl } from '../services/apiBase';
 import { formatGigabytes } from '../services/fileSize';
@@ -11,6 +11,7 @@ import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
 import { Download } from 'lucide-react';
+import type { ToolDeviceSavePhase } from './ToolDevice';
 
 export interface HeartMuLaOptions {
   temperature?: number;
@@ -99,7 +100,54 @@ type ModelInstallTarget =
   | { model: LegacyManagedModel; target?: never }
   | { model: string; target: { catalogue: string; installPath: string; label: string } };
 
-export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow }: ModelInstallTarget & {
+// A save and its catalogue verification can outlive the tool pane that started them.
+const verifyingDevices = new Map<string, { stopWatching?: () => void }>();
+const verificationListeners = new Set<() => void>();
+
+function subscribeToDeviceVerification(notify: () => void) {
+  verificationListeners.add(notify);
+  return () => { verificationListeners.delete(notify); };
+}
+
+export function useAudioInstallDevice(url: string, refreshCatalogue?: () => Promise<unknown>) {
+  const isVerifying = useCallback(() => verifyingDevices.has(url), [url]);
+  const installDisabled = useSyncExternalStore(subscribeToDeviceVerification, isVerifying);
+
+  function onDeviceSavePhase(phase: ToolDeviceSavePhase, deviceConfirmed?: boolean) {
+    const current = verifyingDevices.get(url);
+    if (phase === 'start') {
+      current?.stopWatching?.();
+      verifyingDevices.set(url, {});
+      verificationListeners.forEach(notify => notify());
+      return;
+    }
+    if (!current || (phase === 'failure' && !deviceConfirmed)) return;
+
+    const filter = { queryKey: ['catalogue', url], exact: true };
+    void (async () => {
+      await queryClient.cancelQueries(filter);
+      if (verifyingDevices.get(url) !== current) return;
+      const cache = queryClient.getQueryCache();
+      current.stopWatching = cache.subscribe(event => {
+        if (event.type !== 'updated' || event.action.type !== 'success' || event.action.manual ||
+          event.query !== cache.find(filter) || verifyingDevices.get(url) !== current) return;
+        current.stopWatching?.();
+        verifyingDevices.delete(url);
+        verificationListeners.forEach(notify => notify());
+      });
+      if (refreshCatalogue) await refreshCatalogue();
+      else await queryClient.invalidateQueries({ ...filter, refetchType: 'all' });
+    })();
+  }
+
+  return { installDisabled, onDeviceSavePhase };
+}
+
+export type AudioInstallAttempt = { model: string; url: string } & (
+  { phase: 'starting' } | { phase: 'pending'; updates: number; cancelled?: true }
+);
+
+export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onInstalled, target, secondary, compact, fit, offline = false, idleMs, windowRow, canInstall = true, installDisabled = false }: ModelInstallTarget & {
   bytes: number;
   licenseUrl?: string;
   language: string;
@@ -112,10 +160,17 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   fit?: true;
   offline?: boolean;
   idleMs?: number;
-  windowRow?: { downloadedLabel: string; model: CatalogueModel; setPendingInstalls: Dispatch<SetStateAction<number>> };
+  canInstall?: boolean;
+  installDisabled?: boolean;
+  windowRow?: { downloadedLabel: string; model: CatalogueModel } & (
+    { setPendingInstalls: Dispatch<SetStateAction<number>> } |
+    { attempt: AudioInstallAttempt | null; setAttempt: Dispatch<SetStateAction<AudioInstallAttempt | null>>; refreshCatalogue: () => Promise<unknown> }
+  );
 }) {
-  const [starting, setStarting] = useState(false);
-  const [awaitingStatus, setAwaitingStatus] = useState<{ model: string; url: string; updates: number; cancelled?: true }>();
+  const [localAttempt, setLocalAttempt] = useState<AudioInstallAttempt | null>(null);
+  const shared = windowRow && 'attempt' in windowRow ? windowRow : undefined;
+  const attempt = shared ? shared.attempt : localAttempt;
+  const setAttempt = shared ? shared.setAttempt : setLocalAttempt;
   const [error, setError] = useState<Failure | null>(null);
   const [dismissedDownload, setDismissedDownload] = useState<CatalogueModel['download']>();
   const [cancelling, setCancelling] = useState(false);
@@ -135,10 +190,11 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const [install, installing] = (installLabels[language] ?? installLabels.en).map(label => label.replace('HeartMuLa', name));
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const queryKey = ['catalogue', url];
-  const pending = awaitingStatus?.model === model && awaitingStatus.url === url ? awaitingStatus : undefined;
-  const waiting = starting || pending !== undefined;
+  const currentAttempt = attempt?.model === model && attempt.url === url ? attempt : undefined;
+  const pending = currentAttempt?.phase === 'pending' ? currentAttempt : undefined;
+  const waiting = currentAttempt !== undefined;
   const managedByWindow = windowRow !== undefined;
-  const setPendingInstalls = windowRow?.setPendingInstalls;
+  const setPendingInstalls = windowRow && 'setPendingInstalls' in windowRow ? windowRow.setPendingInstalls : undefined;
   useEffect(() => {
     if (!waiting || !setPendingInstalls) return;
     setPendingInstalls(count => count + 1);
@@ -153,15 +209,16 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const row = windowRow ? windowRow.model : statusRow;
   const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
   useEffect(() => {
-    if (pending && updates > pending.updates && statusRow &&
-      (statusRow.installing || statusRow.ready || statusRow.download?.done || statusRow.download?.error || pending.cancelled)) {
-      setAwaitingStatus(undefined);
+    if (pending && updates > pending.updates && catalogue.isSuccess && statusRow &&
+      (statusRow.installing || statusRow.ready || statusRow.download?.done || statusRow.download?.error ||
+        pending.cancelled || (managedByWindow && !statusRow.download))) {
+      setAttempt(current => current === pending ? null : current);
     }
-  }, [catalogue.dataUpdatedAt, pending, statusRow, updates]);
+  }, [catalogue.isSuccess, managedByWindow, pending, setAttempt, statusRow, updates]);
   const ready = row && row.ready && !row.installing && !waiting;
   const busy = waiting || row?.installing;
   const download = row?.download;
-  const canCancel = (pending && !pending.cancelled) || (row?.installing && download && !download.done);
+  const canCancel = (pending && !pending.cancelled) || (row?.installing && !download?.done);
   const progress = row?.installing && download && download.total_bytes > 0 && !download.done ? download : null;
   const percent = progress ? Math.min(100, Math.floor(100 * progress.downloaded_bytes / progress.total_bytes)) : null;
   const downloadError = !busy && download?.error && download.error !== 'cancelled' && download !== dismissedDownload
@@ -179,7 +236,9 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   useEffect(() => { notifyReady(ready); }, [notifyReady, ready]);
 
   async function start() {
-    setStarting(true);
+    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || busy) return;
+    const starting: AudioInstallAttempt = { model, url, phase: 'starting' };
+    setAttempt(starting);
     setError(null);
     setDismissedDownload(download);
     try {
@@ -193,15 +252,16 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       if (!result.ok || (body?.installing !== true && body?.ready !== true)) throw new Error(body?.error || `HTTP ${result.status}`);
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
-      setAwaitingStatus({ model, url, updates: queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0 });
-      await queryClient.invalidateQueries(filter);
+      const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
+      setAttempt(current => current === starting ? { model, url, phase: 'pending', updates } : current);
+      if (shared) await shared.refreshCatalogue();
+      else await queryClient.invalidateQueries(filter);
       const state = queryClient.getQueryState<NonNullable<typeof catalogue.data>>(queryKey);
       const latest = state?.status === 'success' ? state.data?.models.find(item => item.id === model) : undefined;
       if (latest?.ready && !latest.installing) notifyReady(true);
     } catch (cause) {
       if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('audioCppInstall', cause));
-    } finally {
-      setStarting(false);
+      setAttempt(current => current === starting ? null : current);
     }
   }
 
@@ -222,8 +282,9 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       const filter = { queryKey, exact: true };
       await queryClient.cancelQueries(filter);
       const updates = queryClient.getQueryState(queryKey)?.dataUpdateCount ?? 0;
-      setAwaitingStatus(current => current === pending && current ? { ...current, updates, cancelled: true } : current);
-      await queryClient.invalidateQueries(filter);
+      setAttempt(current => current === pending && current ? { ...current, updates, cancelled: true } : current);
+      if (shared) await shared.refreshCatalogue();
+      else await queryClient.invalidateQueries(filter);
     } catch (cause) {
       if (!offlineNow.current || !(cause instanceof TypeError)) setError(failureOf('componentCancel', cause));
     } finally {
@@ -236,11 +297,11 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
     {ready ? windowRow && <span className="font-semibold text-emerald-700 dark:text-emerald-300">{windowRow.downloadedLabel}</span> : busy ? (
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
-    ) : (
+    ) : canInstall && (
       secondary
-        ? <SecondaryButton disabled={offline} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
+        ? <SecondaryButton disabled={offline || installDisabled} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
           <Download size={13} aria-hidden />{bytes > 0 ? (compact ? sets.downloadSize(gb(bytes)) : sets.download(name, gb(bytes))) : install}</SecondaryButton>
-        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
+        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
     )}
     {busy && canCancel && <SecondaryButton className="mt-2" disabled={offline || cancelling}
       onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}

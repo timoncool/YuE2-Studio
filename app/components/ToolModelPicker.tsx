@@ -20,7 +20,7 @@ export type ToolModel<T extends string> = {
  * The first block of every tool: which model it runs and where it computes. One layout for all of them, so a tool with
  * one model today shows where a second one will appear, and the same choice looks the same in every card.
  */
-export function ToolModelPicker<T extends string>({ tool, models, value, onChange, disabled, cardAvailable, onDeviceChange, showDevice = true, note }: {
+export function ToolModelPicker<T extends string>({ tool, models, value, onChange, disabled, cardAvailable, onDeviceChange, onDeviceSavePhase, showDevice = true, note }: {
   tool: DeviceToolId;
   models: ToolModel<T>[];
   value: T | undefined;
@@ -28,6 +28,7 @@ export function ToolModelPicker<T extends string>({ tool, models, value, onChang
   disabled?: boolean;
   cardAvailable?: boolean;
   onDeviceChange?: () => void;
+  onDeviceSavePhase?: React.ComponentProps<typeof ToolDevice>['onSavePhase'];
   /** False for a model that has one place to compute and says so itself (RVC's engines name their card). */
   showDevice?: boolean;
   /** A word about the choice for what is chosen to work on, under the models. */
@@ -75,7 +76,7 @@ export function ToolModelPicker<T extends string>({ tool, models, value, onChang
         </div>
       </div>
       {note}
-      {showDevice && <ToolDevice tool={tool} disabled={disabled} cardAvailable={cardAvailable} onChange={onDeviceChange} />}
+      {showDevice && <ToolDevice tool={tool} disabled={disabled} cardAvailable={cardAvailable} onChange={onDeviceChange} onSavePhase={onDeviceSavePhase} />}
     </div>
   );
 }
