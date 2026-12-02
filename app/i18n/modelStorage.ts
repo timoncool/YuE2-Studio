@@ -89,8 +89,8 @@ const zh: Strings = {
 const ja: Strings = {
   switchProfileHint: '選択したモデルに切り替えています。送信済みの曲は先に処理されます。',
   storageTitle: 'モデルの保存場所',
-  storageHint: 'モデルセット、LoRA、その他のダウンロードは別のディスクに置けます。スタジオがそこへ移し、元の場所にはリンクを残すので、すべてこれまでどおり動きます。曲、データセット、学習の記録はそのままです。',
-  storageHintMore: 'The studio moves the files and leaves a link where they were, so everything keeps working.',
+  storageHint: 'モデル、LoRA、ダウンロードは別のディスクに置けます。曲、データセット、学習データは元の場所に残ります。',
+  storageHintMore: 'スタジオがファイルを移動し、元の場所にリンクを残すので、すべてこれまでどおり動きます。',
   storageSpace: 'このディスクの空き {free} / {total} · ダウンロードは {used}',
   storageChange: '別のフォルダーへ移す',
   storageBack: 'スタジオのフォルダーへ戻す',

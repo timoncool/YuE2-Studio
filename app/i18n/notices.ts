@@ -84,7 +84,7 @@ const ja: Strings = {
   hubTelemetryTitle: '匿名の統計',
   hubTelemetryCheckbox: '匿名の利用統計を送信する',
   hubTelemetryWhy: '何人がどんな用途で使っているかで、次に取り組むことを決めます。個人的な情報は一切なし：歌詞、プロンプト、音声、ファイル名は送らず、回数、使った機能（機能名のみ、中身は送りません）、使ったモデル構成、バージョン、当方のプログラム共通のPC番号（元に戻せないハッシュで、システムの番号そのものではありません）、GPU のクラス、失敗の理由だけです。理由に含まれるパス、名前、引用符内の文字は送信前にこの PC で取り除きます。',
-  hubTelemetryShort: 'Counts only: which features and models are used, the version, graphics card class and failure reasons. No lyrics, audio or file names.',
+  hubTelemetryShort: '利用状況の集計のみ：使用した機能とモデル、バージョン、GPU のクラス、失敗の理由。テキスト、音声、ファイル名は送信しません。',
   hubTelemetryWhat: '送信される内容',
   hubTelemetryStats: 'オンライン統計を見る',
   hubTelemetryEnabled: '統計はオンです',

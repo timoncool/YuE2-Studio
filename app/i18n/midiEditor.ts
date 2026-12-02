@@ -157,8 +157,8 @@ const zh: MidiEditorStrings = {
 const ja: MidiEditorStrings = {
   midiEdTitle: 'MIDIエディター',
   midiEdTitleOf: 'MIDIエディター — {title}',
-  midiEdIntro: 'MIDIキーボードでパートを演奏して録音し、マルチトラックのピアノロールでノートを描いて編集し、テンポと楽器を設定したら、曲をライブラリに保存するか、カバーのベースにします。エディターは signal、オープンソースのMIDIシーケンサーです。',
-  midiEdIntroMore: 'Set the tempo and instruments in the same multitrack editor. It uses signal, an open-source MIDI sequencer.',
+  midiEdIntro: 'MIDI キーボードでパートを録音するか、ピアノロールでノートを描き、曲を保存するかカバーのベースに使います。',
+  midiEdIntroMore: 'マルチトラックエディターで、テンポと楽器もここで設定できます。エディターにはオープンソースの MIDI シーケンサー signal を使っています。',
   midiEdOpen: 'MIDIエディターを開く',
   midiEdEdit: 'MIDIを編集',
   midiEdUntitled: '新規MIDI',
