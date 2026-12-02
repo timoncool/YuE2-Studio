@@ -4904,6 +4904,7 @@ mod tests {
         ("GET", "/v1/mic", "the person's microphone: an agent never turns it on; a recording reaches it as a library song"),
         ("POST", "/v1/mic/start", "the person's microphone: an agent never turns it on, and the route refuses one"),
         ("POST", "/v1/mic/stop", "the person's microphone: an agent never turns it on, and the route refuses one"),
+        ("POST", "/v1/ace/plan/{id}/cancel", "the window cancels its own plan when the person leaves the page (keepalive); an agent's ace_plan call has its own task"),
         ("GET", "/v1/rvc/preview/{id}/{side}", "binary audio from the before_url and after_url answered by rvc_preview"),
         ("GET", "/v1/rvc/catalog/sample/{id}", "binary verified demo audio addressed by sample_audio_url in rvc_catalog_list"),
         ("GET", "/health", "the service's identity for the desktop shell: initialize names the server and its version"),

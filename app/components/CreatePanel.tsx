@@ -1008,22 +1008,34 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
   const [acePlanning, setAcePlanning] = useState<'inspire' | 'format' | null>(null);
   const acePlanSelection = useRef(0);
+  const activeAcePlan = useRef<{ id: string; controller: AbortController; stopping: boolean } | null>(null);
+  const cancelAcePlan = useCallback(() => {
+    acePlanSelection.current += 1;
+    const active = activeAcePlan.current;
+    if (!active || active.stopping) return;
+    active.stopping = true;
+    void fetch(apiUrl(`/v1/ace/plan/${active.id}/cancel`), { method: 'POST', keepalive: true })
+      .catch(() => undefined)
+      .finally(() => active.controller.abort());
+  }, []);
   // Invalidate the plan even if the person leaves this selection and then comes back to it.
   useLayoutEffect(() => {
-    const invalidate = () => { acePlanSelection.current += 1; };
-    window.addEventListener('yue:cancel-all', invalidate);
+    window.addEventListener('yue:cancel-all', cancelAcePlan);
     return () => {
-      window.removeEventListener('yue:cancel-all', invalidate);
-      invalidate();
+      window.removeEventListener('yue:cancel-all', cancelAcePlan);
+      cancelAcePlan();
     };
-  }, [musicEngine, native.selectedId, aceTask.task]);
+  }, [musicEngine, native.selectedId, aceTask.task, cancelAcePlan]);
   // what the planner replaced, for the undo link under the card it was asked from
   const [aceUndo, setAceUndo] = useState<{ mode: 'inspire' | 'format'; style: string; lyrics: string; draft: AceStudioDraft; duration: string } | null>(null);
   // Submit on the render that holds the written style and lyrics, if this is still their selection.
   const [createAfterPlan, setCreateAfterPlan] = useState<number | null>(null);
   const planAce = async (mode: 'inspire' | 'format', idea = '', create = false) => {
-    if (!native.profile || acePlanning) return;
+    if (!native.profile || activeAcePlan.current) return;
     const selection = acePlanSelection.current;
+    const id = Array.from(crypto.getRandomValues(new Uint8Array(16)), byte => byte.toString(16).padStart(2, '0')).join('');
+    const active = { id, controller: new AbortController(), stopping: false };
+    activeAcePlan.current = active;
     const undo = { mode, style, lyrics, draft: aceStudio, duration: native.settings.duration_seconds };
     setAcePlanning(mode);
     setError(null);
@@ -1036,7 +1048,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           keyscale: aceStudio.keyscale || '', timesignature: aceStudio.timesignature || '', duration: number(native.settings.duration_seconds) };
     try {
       const response = await fetch(apiUrl('/v1/ace/plan'), {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ mode, profile: native.profile.id, request }),
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ mode, profile: native.profile.id, request, cancel_id: id }),
+        signal: active.controller.signal,
       });
       const body = await response.json().catch(() => null) as { plan?: Record<string, unknown>; error?: string } | null;
       if (selection !== acePlanSelection.current) return;
@@ -1051,6 +1065,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     } catch (reason) {
       if (selection === acePlanSelection.current) setError(failText.planAce, reason);
     } finally {
+      activeAcePlan.current = null;
       setAcePlanning(null);
     }
   };
@@ -3543,7 +3558,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 {issueAt('cloud-model')}
               </div></Card>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
-                onPlan={(mode, idea) => void planAce(mode, idea)} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
+                onPlan={(mode, idea) => void planAce(mode, idea)} onCancel={cancelAcePlan} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea, true)}
                 card={(title, body, actions) => <Card title={title} actions={actions}>{body}</Card>} />}
               {mulaCover && <Card title={mulaCoverTitle(language)}>
@@ -3607,6 +3622,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />{issueAt('ace')}</div>}
               {aceEngine && <AceStudioFields value={aceStudio} onChange={setAceStudio} kind={ditKind(aceDit || native.profile?.roles?.dit)} task={aceTask.task}
                 planning={acePlanning} ready={native.ready} canFormat={Boolean(style.trim() || lyrics.trim())} onPlan={(mode, idea) => void planAce(mode, idea)}
+                onCancel={cancelAcePlan}
                 undo={acePlanning ? null : aceUndo?.mode ?? null}
                 onUndo={undoAcePlan}
                 adapters={selectedNativeAdapters.some(adapter => !adapter.disabled)}

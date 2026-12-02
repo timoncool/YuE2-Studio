@@ -953,13 +953,17 @@ describe('automatic Create submissions', () => {
     type(field('textarea[aria-label="styleCardTitle"]')!, 'My style');
     type(field('textarea[aria-label="aceSongIdea"]')!, 'An early morning train');
     click(buttonNamed(button)!);
-    expect(fetcher).toHaveBeenCalledWith('/v1/ace/plan', expect.objectContaining({
-      method: 'POST', body: JSON.stringify({ mode: 'inspire', profile: 'original', request: {
-        caption: 'An early morning train', lyrics: '', vocal_language: 'unknown',
-      } }),
-    }));
+    const plan = fetcher.mock.calls.find(([url]) => url === '/v1/ace/plan')?.[1];
+    expect(plan?.method).toBe('POST');
+    const body = JSON.parse(String(plan?.body));
+    expect(body).toEqual({ mode: 'inspire', profile: 'original', request: {
+      caption: 'An early morning train', lyrics: '', vocal_language: 'unknown',
+    }, cancel_id: expect.stringMatching(/^[0-9a-f]{32}$/) });
     return {
       render,
+      fetcher,
+      cancelId: body.cancel_id as string,
+      signal: plan?.signal,
       finish: async (response = Response.json({ plan: { caption: 'Written style', lyrics: 'Morning comes', duration: 42 } })) => {
         resolvePlan(response);
         await flush();
@@ -994,11 +998,24 @@ describe('automatic Create submissions', () => {
   });
 
   it('does not create the song from a plan that finishes after Cancel all', async () => {
-    const { finish } = await startAcePlan();
+    const { finish, fetcher, cancelId, signal } = await startAcePlan();
     act(() => window.dispatchEvent(new CustomEvent('yue:cancel-all')));
+    expect(fetcher).toHaveBeenCalledWith(`/v1/ace/plan/${cancelId}/cancel`, { method: 'POST', keepalive: true });
     await finish();
+    expect(signal?.aborted).toBe(true);
     expect(sent).toHaveLength(0);
     expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('My style');
+  });
+
+  it('can cancel the active ACE plan from the idea card before any song is queued', async () => {
+    const { finish, fetcher, cancelId } = await startAcePlan();
+    const cancel = buttonNamed('cancel');
+    expect(cancel?.disabled).toBe(false);
+    click(cancel!);
+    expect(fetcher).toHaveBeenCalledWith(`/v1/ace/plan/${cancelId}/cancel`, { method: 'POST', keepalive: true });
+    await finish();
+    expect(sent).toHaveLength(0);
+    expect(buttonNamed('cancel')).toBeUndefined();
   });
 
   it('submits exactly one ACE request with the completed plan on the same selection', async () => {

@@ -1,6 +1,9 @@
 use super::*;
+use axum::Extension;
 use serde_json::{json, Map};
-use tokio::sync::{mpsc, oneshot};
+use std::future::Future;
+use tokio::sync::{mpsc, oneshot, watch, OwnedRwLockWriteGuard};
+use uuid::Uuid;
 
 type CancelReply = oneshot::Sender<Result<(), String>>;
 pub(super) type CancelSender = mpsc::Sender<CancelReply>;
@@ -214,7 +217,7 @@ async fn submit_inner(
 type Refusal = (StatusCode, Json<ApiError>);
 
 /// The native engine of a set, started for a task of its own while no song or training holds the card.
-async fn engine_for(state: &AppState, profile: &str) -> Result<(tokio::sync::OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal> {
+async fn engine_for(state: &AppState, profile: &str) -> Result<(OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal> {
     let lease = state.engine_use.clone().try_write_owned()
         .map_err(|_| api_error(StatusCode::CONFLICT, "The local music engine is busy.".into()))?;
     if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
@@ -247,21 +250,155 @@ pub(super) struct PlanRequest {
     mode: String,
     profile: String,
     request: Value,
+    cancel_id: Option<Uuid>,
+}
+
+#[derive(Clone)]
+struct PlanStop {
+    cancel: CancelSender,
+    finished: watch::Receiver<()>,
+}
+
+#[derive(Clone, Default)]
+pub(super) struct Plans(Arc<RwLock<HashMap<Uuid, PlanStop>>>);
+
+async fn ask_plan_to_stop(cancel: &CancelSender) -> Result<(), String> {
+    let (reply, answer) = oneshot::channel();
+    if cancel.send(reply).await.is_err() {
+        return Ok(());
+    }
+    answer.await.unwrap_or(Ok(()))
+}
+
+impl Plans {
+    async fn run(
+        &self,
+        id: Option<Uuid>,
+        engine: impl Future<Output = Result<(OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal>>
+        + Send
+        + 'static,
+        request: Value,
+    ) -> Result<Json<Value>, Refusal> {
+        let (cancel, commands) = mpsc::channel(1);
+        let (finished, completion) = watch::channel(());
+        if let Some(id) = id {
+            let mut plans = self.0.write().await;
+            match plans.entry(id) {
+                std::collections::hash_map::Entry::Occupied(_) => {
+                    return Err(api_error(
+                        StatusCode::CONFLICT,
+                        "ACE-Step plan is already active.".into(),
+                    ));
+                }
+                std::collections::hash_map::Entry::Vacant(entry) => {
+                    entry.insert(PlanStop {
+                        cancel: cancel.clone(),
+                        finished: completion,
+                    });
+                }
+            }
+        }
+        let plans = self.clone();
+        let (mut respond, outcome) = oneshot::channel();
+        tokio::spawn(async move {
+            let work = run_plan(engine, request, commands);
+            tokio::pin!(work);
+            let result = tokio::select! {
+                result = &mut work => result,
+                _ = respond.closed() => {
+                    // A disconnected caller still needs the worker to stop before the engine lease is released.
+                    let (result, _) = tokio::join!(work, ask_plan_to_stop(&cancel));
+                    result
+                }
+            };
+            if let Some(id) = id {
+                plans.0.write().await.remove(&id);
+            }
+            drop(finished);
+            let _ = respond.send(result);
+        });
+        outcome.await.map_err(|_| {
+            api_error(
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "ACE-Step planner stopped unexpectedly.".into(),
+            )
+        })?
+    }
+
+    async fn cancel(&self, id: Uuid) -> Result<StatusCode, Refusal> {
+        let stop = self.0.read().await.get(&id).cloned();
+        if let Some(PlanStop {
+            cancel,
+            mut finished,
+        }) = stop
+        {
+            ask_plan_to_stop(&cancel)
+                .await
+                .map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
+            // A cancellation acknowledgement can arrive just before the planning task drops its lease.
+            let _ = finished.changed().await;
+        }
+        Ok(StatusCode::NO_CONTENT)
+    }
 }
 
 /// The engine's language model plans a song without rendering it.
-pub(super) async fn plan(State(state): State<AppState>, Json(input): Json<PlanRequest>) -> Result<Json<Value>, Refusal> {
+pub(super) async fn plan(
+    State(state): State<AppState>,
+    Extension(plans): Extension<Plans>,
+    Json(input): Json<PlanRequest>,
+) -> Result<Json<Value>, Refusal> {
     if !matches!(input.mode.as_str(), "inspire" | "format") {
-        return Err(api_error(StatusCode::BAD_REQUEST, "mode is inspire or format".into()));
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "mode is inspire or format".into(),
+        ));
     }
-    let mut request = input.request.as_object().cloned()
-        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "request must be an object".into()))?;
+    let mut request =
+        input.request.as_object().cloned().ok_or_else(|| {
+            api_error(StatusCode::BAD_REQUEST, "request must be an object".into())
+        })?;
     request.insert("lm_mode".into(), Value::from(input.mode));
-    let (_lease, client) = engine_for(&state, &input.profile).await?;
-    let job = client.submit_lm(&[Value::Object(request)]).await
+    plans
+        .run(
+            input.cancel_id,
+            async move { engine_for(&state, &input.profile).await },
+            Value::Object(request),
+        )
+        .await
+}
+
+pub(super) async fn cancel_plan(
+    Extension(plans): Extension<Plans>,
+    Path(id): Path<Uuid>,
+) -> Result<StatusCode, Refusal> {
+    plans.cancel(id).await
+}
+
+async fn run_plan(
+    engine: impl Future<Output = Result<(OwnedRwLockWriteGuard<()>, ace::AceClient), Refusal>>,
+    request: Value,
+    mut commands: mpsc::Receiver<CancelReply>,
+) -> Result<Json<Value>, Refusal> {
+    let (_lease, client) = engine.await?;
+    let stopped = || api_error(StatusCode::CONFLICT, "ACE-Step stopped the job.".into());
+    if cancel_between_steps(&mut commands) {
+        return Err(stopped());
+    }
+    let job = client
+        .submit_lm(&[request])
+        .await
         .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
-    finished(&client, &job).await?;
-    let planned = client.lm_result(&job).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    let finished = wait_for_job(&client, &job, &mut commands)
+        .await
+        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    if !finished || cancel_between_steps(&mut commands) {
+        return Err(stopped());
+    }
+    let planned = client
+        .lm_result(&job)
+        .await
+        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     Ok(Json(json!({ "plan": planned.into_iter().next() })))
 }
 
@@ -864,6 +1001,222 @@ mod tests {
         assert_eq!(result.await.unwrap(), Ok(()));
         assert!(polled_after_cancel.load(Ordering::SeqCst));
         server.abort();
+    }
+
+    struct PlanFixture {
+        server: tokio::task::JoinHandle<()>,
+        url: String,
+        lease: Arc<RwLock<()>>,
+        started: Arc<tokio::sync::Notify>,
+        cancellation: Arc<tokio::sync::Notify>,
+        can_stop: Arc<AtomicBool>,
+    }
+
+    impl Drop for PlanFixture {
+        fn drop(&mut self) {
+            self.server.abort();
+        }
+    }
+
+    impl PlanFixture {
+        async fn new() -> Self {
+            use axum::extract::Query;
+            use tokio::sync::Notify;
+
+            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let url = format!("http://{}", listener.local_addr().unwrap());
+            let lease = Arc::new(RwLock::new(()));
+            let started = Arc::new(Notify::new());
+            let cancellation = Arc::new(Notify::new());
+            let can_stop = Arc::new(AtomicBool::new(false));
+            let engine_lock = lease.clone();
+            let engine_url = url.clone();
+            let lm_started = started.clone();
+            let lm_cancelled = cancellation.clone();
+            let lm_can_stop = can_stop.clone();
+            let app = Router::new()
+                .route(
+                    "/fixture/plan/{id}",
+                    post(
+                        move |Path(id): Path<Uuid>,
+                              Extension(plans): Extension<Plans>,
+                              Json(request): Json<Value>| {
+                            let lock = engine_lock.clone();
+                            let url = engine_url.clone();
+                            async move {
+                                plans
+                                    .run(
+                                        Some(id),
+                                        async move {
+                                            let lease = lock.try_write_owned().map_err(|_| {
+                                                api_error(
+                                                    StatusCode::CONFLICT,
+                                                    "Engine busy".into(),
+                                                )
+                                            })?;
+                                            Ok((lease, ace::AceClient::new(&url)))
+                                        },
+                                        request,
+                                    )
+                                    .await
+                            }
+                        },
+                    ),
+                )
+                .route("/v1/ace/plan/{id}/cancel", post(cancel_plan))
+                .route(
+                    "/lm",
+                    post(move |Json(input): Json<Value>| {
+                        let started = lm_started.clone();
+                        async move {
+                            if input["caption"] == "wait for cancel" {
+                                started.notify_one();
+                                Json(json!({"id": "slow"}))
+                            } else {
+                                Json(json!({"id": "ready"}))
+                            }
+                        }
+                    }),
+                )
+                .route(
+                    "/job",
+                    get(move |Query(query): Query<HashMap<String, String>>| {
+                        let can_stop = lm_can_stop.clone();
+                        async move {
+                            if query["id"] == "ready" && query.contains_key("result") {
+                                return Json(json!({"caption": "A subsequent plan"}));
+                            }
+                            let status = if query["id"] == "ready" {
+                                "done"
+                            } else if can_stop.load(Ordering::SeqCst) {
+                                "cancelled"
+                            } else {
+                                "running"
+                            };
+                            Json(json!({"status": status}))
+                        }
+                    })
+                    .post(
+                        move |Query(query): Query<HashMap<String, String>>| {
+                            let cancellation = lm_cancelled.clone();
+                            async move {
+                                assert_eq!(query["id"], "slow");
+                                assert_eq!(query["cancel"], "1");
+                                cancellation.notify_one();
+                                Json(json!({"status": "cancelled"}))
+                            }
+                        },
+                    ),
+                )
+                .layer(Extension(Plans::default()));
+            let server = tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+            Self {
+                server,
+                url,
+                lease,
+                started,
+                cancellation,
+                can_stop,
+            }
+        }
+
+        fn client() -> reqwest::Client {
+            reqwest::Client::builder()
+                .no_proxy()
+                .http1_only()
+                .timeout(std::time::Duration::from_secs(5))
+                .build()
+                .unwrap()
+        }
+
+        fn plan(&self, id: Uuid, caption: &str) -> reqwest::RequestBuilder {
+            Self::client()
+                .post(format!("{}/fixture/plan/{id}", self.url))
+                .json(&json!({"caption": caption}))
+        }
+
+        fn cancel(&self, id: Uuid) -> reqwest::RequestBuilder {
+            Self::client().post(format!("{}/v1/ace/plan/{id}/cancel", self.url))
+        }
+
+        async fn saw(signal: &tokio::sync::Notify) {
+            tokio::time::timeout(std::time::Duration::from_secs(3), signal.notified())
+                .await
+                .expect("runner did not receive the request");
+        }
+    }
+
+    #[tokio::test]
+    async fn cancelling_one_plan_holds_the_lease_until_the_runner_stops() {
+        let fixture = PlanFixture::new().await;
+        let first_id = Uuid::now_v7();
+        let next_id = Uuid::now_v7();
+        let first = tokio::spawn(fixture.plan(first_id, "wait for cancel").send());
+        PlanFixture::saw(&fixture.started).await;
+
+        assert_eq!(
+            fixture.plan(next_id, "next").send().await.unwrap().status(),
+            StatusCode::CONFLICT
+        );
+        assert_eq!(
+            fixture.cancel(next_id).send().await.unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(
+            fixture
+                .plan(first_id, "duplicate")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::CONFLICT
+        );
+        assert!(!first.is_finished());
+
+        let cancel = tokio::spawn(fixture.cancel(first_id).send());
+        PlanFixture::saw(&fixture.cancellation).await;
+        assert!(fixture.lease.try_write().is_err());
+        assert!(!cancel.is_finished());
+        fixture.can_stop.store(true, Ordering::SeqCst);
+
+        assert_eq!(
+            cancel.await.unwrap().unwrap().status(),
+            StatusCode::NO_CONTENT
+        );
+        assert_eq!(first.await.unwrap().unwrap().status(), StatusCode::CONFLICT);
+        assert!(fixture.lease.try_write().is_ok());
+        let next = fixture.plan(next_id, "next").send().await.unwrap();
+        assert_eq!(next.status(), StatusCode::OK);
+        assert_eq!(
+            next.json::<Value>().await.unwrap()["plan"]["caption"],
+            "A subsequent plan"
+        );
+    }
+
+    #[tokio::test]
+    async fn a_disconnected_planner_client_still_stops_the_runner() {
+        let fixture = PlanFixture::new().await;
+        let first = tokio::spawn(fixture.plan(Uuid::now_v7(), "wait for cancel").send());
+        PlanFixture::saw(&fixture.started).await;
+        first.abort();
+        assert!(first.await.unwrap_err().is_cancelled());
+
+        PlanFixture::saw(&fixture.cancellation).await;
+        assert!(fixture.lease.try_write().is_err());
+        fixture.can_stop.store(true, Ordering::SeqCst);
+        let lease = tokio::time::timeout(std::time::Duration::from_secs(3), fixture.lease.write())
+            .await
+            .expect("disconnected plan still holds the engine");
+        drop(lease);
+        assert_eq!(
+            fixture
+                .plan(Uuid::now_v7(), "next")
+                .send()
+                .await
+                .unwrap()
+                .status(),
+            StatusCode::OK
+        );
     }
 
     #[test]

@@ -181,13 +181,25 @@ const Stage: React.FC<{ title: string; hint: string; children: React.ReactNode }
   </section>
 );
 
-const PlanButton: React.FC<{ mode: 'inspire' | 'format'; label: string; disabled: boolean; planning: 'inspire' | 'format' | null; ready: boolean; onClick: () => void }> = ({ mode, label, disabled, planning, ready, onClick }) => (
-  <button type="button" onClick={onClick} disabled={disabled || planning !== null || !ready}
-    className="inline-flex min-h-6 items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-pink-600 transition-colors hover:bg-pink-500/10 disabled:opacity-40 dark:text-pink-300">
-    {planning === mode ? <Loader2 size={12} className="animate-spin" /> : mode === 'inspire' ? <Sparkles size={12} /> : <ListChecks size={12} />}
-    {label}
-  </button>
-);
+const PlanButton: React.FC<{
+  mode: 'inspire' | 'format';
+  label: string;
+  disabled: boolean;
+  planning: 'inspire' | 'format' | null;
+  ready: boolean;
+  onClick: () => void;
+  onCancel: () => void;
+}> = ({ mode, label, disabled, planning, ready, onClick, onCancel }) => {
+  const { t } = useI18n();
+  return <span className="inline-flex items-center gap-1">
+    <button type="button" onClick={onClick} disabled={disabled || planning !== null || !ready}
+      className="inline-flex min-h-6 items-center gap-1 rounded-md px-2 py-1 text-[10px] font-semibold text-pink-600 transition-colors hover:bg-pink-500/10 disabled:opacity-40 dark:text-pink-300">
+      {planning === mode ? <Loader2 size={12} className="animate-spin" /> : mode === 'inspire' ? <Sparkles size={12} /> : <ListChecks size={12} />}
+      {label}
+    </button>
+    {planning === mode && <SecondaryButton onClick={onCancel}>{t('cancel')}</SecondaryButton>}
+  </span>;
+};
 
 const UndoLink: React.FC<{ onClick: () => void }> = ({ onClick }) => {
   const { t } = useI18n();
@@ -197,7 +209,7 @@ const UndoLink: React.FC<{ onClick: () => void }> = ({ onClick }) => {
 };
 
 /** The idea a text-to-music song starts from: the language model writes the style, the lyrics and the metadata from it. */
-export function AceSongIdea({ idea, onIdea, planning, ready, onPlan, onCreate, undo, onUndo, card }: {
+export function AceSongIdea({ idea, onIdea, planning, ready, onPlan, onCreate, onCancel, undo, onUndo, card }: {
   idea: string;
   onIdea: (idea: string) => void;
   /** Writes the song from the idea and creates it when the writing succeeds. */
@@ -205,6 +217,7 @@ export function AceSongIdea({ idea, onIdea, planning, ready, onPlan, onCreate, u
   planning: 'inspire' | 'format' | null;
   ready: boolean;
   onPlan: (mode: 'inspire', idea: string) => void;
+  onCancel: () => void;
   undo: boolean;
   onUndo: () => void;
   card: (title: string, body: React.ReactNode, actions?: React.ReactNode) => React.ReactNode;
@@ -222,10 +235,10 @@ export function AceSongIdea({ idea, onIdea, planning, ready, onPlan, onCreate, u
       {undo && <UndoLink onClick={onUndo} />}
     </div>
   </>, <PlanButton mode="inspire" label={planning === 'inspire' ? tt('acePlanning') : tt('aceInspire')} disabled={!idea.trim()}
-    planning={planning} ready={ready} onClick={() => onPlan('inspire', idea)} />)}</>;
+    planning={planning} ready={ready} onClick={() => onPlan('inspire', idea)} onCancel={onCancel} />)}</>;
 }
 
-export function AceStudioFields({ value, onChange, kind, task, adapters, card, planning, ready, canFormat, onPlan, undo, onUndo }: {
+export function AceStudioFields({ value, onChange, kind, task, adapters, card, planning, ready, canFormat, onPlan, onCancel, undo, onUndo }: {
   value: AceStudioDraft;
   onChange: (value: AceStudioDraft) => void;
   kind: DitKind;
@@ -235,6 +248,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
   ready: boolean;
   canFormat: boolean;
   onPlan: (mode: 'inspire' | 'format', idea?: string) => void;
+  onCancel: () => void;
   undo: 'inspire' | 'format' | null;
   onUndo: () => void;
   card: (title: string, body: React.ReactNode, actions?: React.ReactNode) => React.ReactNode;
@@ -287,7 +301,7 @@ export function AceStudioFields({ value, onChange, kind, task, adapters, card, p
       </div>
       <p className="mt-2 text-[11px] leading-4 text-zinc-500">{tt('aceMetadataHint')}</p>
       {undo === 'format' && <UndoLink onClick={onUndo} />}
-    </>, <PlanButton mode="format" label={tt('aceFormat')} disabled={!canFormat} planning={planning} ready={ready} onClick={() => onPlan('format')} />)}
+    </>, <PlanButton mode="format" label={tt('aceFormat')} disabled={!canFormat} planning={planning} ready={ready} onClick={() => onPlan('format')} onCancel={onCancel} />)}
 
     {card(t('quality'), <div className="space-y-3">
       <Switch checked={think} onChange={set('think')} label={tt('aceThink')} hint={tt('aceThinkHint')} />
