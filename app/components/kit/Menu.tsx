@@ -20,6 +20,8 @@ interface MenuItemProps extends Omit<ComponentProps<'button'>, 'role'> {
 }
 
 const MENU_GAP = 8;
+const ORIGIN_PROBE_SIZE = 100;
+const SCROLL_ROUNDING_TOLERANCE = 1;
 const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"]';
 
 function enabledItems(menu: HTMLElement) {
@@ -30,12 +32,16 @@ function enabledItems(menu: HTMLElement) {
   );
 }
 
-function focusItem(menu: HTMLElement, item: HTMLElement, scaleY: number) {
-  item.focus({ preventScroll: true });
+function revealItem(menu: HTMLElement, item: HTMLElement, scaleY: number, tolerance = 0) {
   const panel = menu.getBoundingClientRect();
   const row = item.getBoundingClientRect();
-  if (row.top < panel.top) menu.scrollTop += (row.top - panel.top) / scaleY;
-  else if (row.bottom > panel.bottom) menu.scrollTop += (row.bottom - panel.bottom) / scaleY;
+  if (row.top < panel.top - tolerance) menu.scrollTop += (row.top - panel.top) / scaleY;
+  else if (row.bottom > panel.bottom + tolerance) menu.scrollTop += (row.bottom - panel.bottom) / scaleY;
+}
+
+function focusItem(menu: HTMLElement, item: HTMLElement, scaleY: number) {
+  item.focus({ preventScroll: true });
+  revealItem(menu, item, scaleY);
 }
 
 export function Menu({ anchor, position, label, onClose, portal, children }: MenuProps) {
@@ -58,14 +64,23 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       anchorBox = around;
       originBox = origin;
       const zoom = pageZoom();
-      const scaleX = origin ? origin.width : zoom;
-      const scaleY = origin ? origin.height : zoom;
+      const scaleX = origin ? origin.width / ORIGIN_PROBE_SIZE : zoom;
+      const scaleY = origin ? origin.height / ORIGIN_PROBE_SIZE : zoom;
       if (scaleX === 0 || scaleY === 0) return;
       scaleYRef.current = scaleY;
       const gap = MENU_GAP * zoom;
       const rightEdge = window.innerWidth - gap;
       const bottomEdge = window.innerHeight - gap;
       const scrollTop = menu.scrollTop;
+      const focusedItem = document.activeElement?.closest<HTMLElement>(ITEM_SELECTOR);
+      let wasVisible = false;
+      if (focusedItem && focusedItem.closest('[role="menu"]') === menu) {
+        const panel = menu.getBoundingClientRect();
+        const row = focusedItem.getBoundingClientRect();
+        // At fractional zoom, a rounded scroll offset can leave a focused row subpixel-clipped.
+        wasVisible = row.top >= panel.top - SCROLL_ROUNDING_TOLERANCE &&
+          row.bottom <= panel.bottom + SCROLL_ROUNDING_TOLERANCE;
+      }
       menu.style.maxWidth = `${Math.max(0, rightEdge - gap) / scaleX}px`;
       menu.style.maxHeight = `${Math.max(0, bottomEdge - gap) / scaleY}px`;
       const { width, height } = menu.getBoundingClientRect();
@@ -92,7 +107,8 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       menu.style.top = `${(top - (origin?.top ?? 0)) / scaleY}px`;
       menu.dataset.side = opensAbove ? 'above' : 'below';
       // Measuring at the viewport cap can clamp the scroll offset before the final cap is set.
-      if (scrollTop && menu.scrollTop !== scrollTop) menu.scrollTop = scrollTop;
+      if (menu.scrollTop !== scrollTop) menu.scrollTop = scrollTop;
+      if (focusedItem && wasVisible) revealItem(menu, focusedItem, scaleY, SCROLL_ROUNDING_TOLERANCE);
     };
 
     const place = () => align(trackedAnchor?.getBoundingClientRect(), originRef.current?.getBoundingClientRect());
@@ -156,6 +172,30 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
     onClose();
   }, [onClose]);
 
+  const onEscape = useCallback((event: KeyboardEvent<HTMLDivElement> | globalThis.KeyboardEvent) => {
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.repeat || closing.current) return;
+
+    // The held press still belongs to the menu after it unmounts or focus moves.
+    const heldEscape = new AbortController();
+    const options = { capture: true, signal: heldEscape.signal };
+    window.addEventListener('keydown', next => {
+      if (next.key !== 'Escape') return;
+      if (!next.repeat) {
+        heldEscape.abort();
+        return;
+      }
+      next.preventDefault();
+      next.stopPropagation();
+    }, options);
+    window.addEventListener('keyup', next => {
+      if (next.key === 'Escape') heldEscape.abort();
+    }, options);
+    window.addEventListener('blur', () => heldEscape.abort(), { signal: heldEscape.signal });
+    close(true);
+  }, [close]);
+
   useLayoutEffect(() => {
     const menu = menuRef.current;
     if (!menu) return;
@@ -175,48 +215,28 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
       if (next instanceof Node && (menu.contains(next) || anchor?.contains(next))) return;
       close(false);
     };
-    const onEscape = (event: globalThis.KeyboardEvent) => {
-      if (event.key !== 'Escape') return;
-      if (event.currentTarget === opener && event.composedPath()[0] !== opener) return;
-      event.preventDefault();
-      event.stopPropagation();
-      if (event.repeat || closing.current) return;
-
-      // The held press still belongs to the menu after it unmounts or focus moves.
-      const heldEscape = new AbortController();
-      const options = { capture: true, signal: heldEscape.signal };
-      window.addEventListener('keydown', next => {
-        if (next.key !== 'Escape') return;
-        if (!next.repeat) {
-          heldEscape.abort();
-          return;
-        }
-        next.preventDefault();
-        next.stopPropagation();
-      }, options);
-      window.addEventListener('keyup', next => {
-        if (next.key === 'Escape') heldEscape.abort();
-      }, options);
-      window.addEventListener('blur', () => heldEscape.abort(), { signal: heldEscape.signal });
-      close(true);
+    const onOpenerKeyDown = (event: globalThis.KeyboardEvent) => {
+      if (event.key === 'Escape' && event.composedPath()[0] === opener) onEscape(event);
     };
 
     document.addEventListener('pointerdown', onPointerDown, true);
     document.addEventListener('focusout', onFocusOut, true);
     window.addEventListener('scroll', onScroll, true);
-    // Bubbling reaches an inline submenu (or its opener) before the containing menu.
-    menu.addEventListener('keydown', onEscape);
-    opener?.addEventListener('keydown', onEscape);
+    opener?.addEventListener('keydown', onOpenerKeyDown);
     return () => {
       document.removeEventListener('pointerdown', onPointerDown, true);
       document.removeEventListener('focusout', onFocusOut, true);
       window.removeEventListener('scroll', onScroll, true);
-      menu.removeEventListener('keydown', onEscape);
-      opener?.removeEventListener('keydown', onEscape);
+      opener?.removeEventListener('keydown', onOpenerKeyDown);
     };
-  }, [anchor, close, portal]);
+  }, [anchor, close, onEscape, portal]);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
+    if (event.key === 'Escape') {
+      if (event.defaultPrevented) event.stopPropagation();
+      else onEscape(event);
+      return;
+    }
     if (event.key === 'Tab') {
       // Let the browser (or the dialog's focus trap) continue from the opener.
       close(true);
@@ -273,8 +293,14 @@ export function Menu({ anchor, position, label, onClose, portal, children }: Men
   const panel = portal === false || (portal && portal !== document.body) ? (
     <>
       {menu}
-      {/* A fixed 1px square measures the menu's origin and scale without its slide animation. */}
-      <div ref={originRef} aria-hidden="true" className="pointer-events-none fixed left-0 top-0 size-px" />
+      {/* Clip the probe without changing its measured bounds or adding scrollable overflow. */}
+      <div
+        aria-hidden="true"
+        className="pointer-events-none fixed left-0 top-0"
+        style={{ width: 0, height: 0, overflow: 'clip' }}
+      >
+        <div ref={originRef} style={{ width: ORIGIN_PROBE_SIZE, height: ORIGIN_PROBE_SIZE }} />
+      </div>
     </>
   ) : menu;
   return portal === false ? panel : createPortal(panel, portal ?? document.body);
