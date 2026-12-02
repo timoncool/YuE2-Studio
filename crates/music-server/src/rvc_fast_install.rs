@@ -662,13 +662,15 @@ mod tests {
         let vocal = fixture.join("input.wav");
         let voice = fixture.join("voice.pth");
         let index = fixture.join("retrieval.index");
+        let voice_sha256 = install_record::sha256_of(&voice).unwrap();
+        let index_sha256 = install_record::sha256_of(&index).unwrap();
         let audio = crate::rvc_fast::convert(
             scratch.path(),
             metal,
             &crate::rvc_fast::Request {
                 vocal: &vocal,
-                voice: &voice,
-                index: Some(&index),
+                voice: (&voice, &voice_sha256),
+                index: Some((&index, &index_sha256)),
                 semitone_shift: 0,
                 retrieval_blend: 0.5,
             },

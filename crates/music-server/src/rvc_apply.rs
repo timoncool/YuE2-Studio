@@ -370,7 +370,7 @@ async fn process_conversion(
             Ok(destination)
         };
         let weights = copy(voice.weights_file())?;
-        let hash = install_record::sha256_of(&weights)?;
+        let voice_sha256 = install_record::sha256_of(&weights)?;
         let index = voice.has_index().then(|| copy("retrieval.index")).transpose()?;
         let blend = if index.is_some() { request.retrieval_blend } else { 0.0 };
         // Keep the preview and the take on their source timeline.
@@ -395,9 +395,8 @@ async fn process_conversion(
         } else {
             None
         };
-        let full_native_vocal = if clip.is_none()
-            && matches!(effective, Backend::VocalFastRs | Backend::VocalFastMetal)
-        {
+        let uses_native = matches!(effective, Backend::VocalFastRs | Backend::VocalFastMetal);
+        let full_native_vocal = if clip.is_none() && uses_native {
             Some(input)
         } else {
             drop(input);
@@ -407,10 +406,18 @@ async fn process_conversion(
         let audio_cpp = || convert(&state.acpp, audio_build.context("audio.cpp runtime is unavailable")?,
             model, backend_input, &weights, index.as_deref(), request.semitone_shift, blend, &cancelled);
         anyhow::ensure!(!cancelled(), "RVC conversion cancelled.");
+        let index_snapshot = if uses_native || clip.is_none() {
+            index.as_deref().map(|path| {
+                install_record::sha256_of(path).map(|sha256| (path, sha256))
+            }).transpose()?
+        } else {
+            None
+        };
+        let indexed_asset = index_snapshot.as_ref().map(|(path, sha256)| (*path, sha256.as_str()));
         let native_convert = || {
             convert_native(full_native_vocal, backend_input, stage.path(), &cancelled, |vocal| {
                 rvc_fast::convert(update_data_root(&state), effective == Backend::VocalFastMetal, &rvc_fast::Request {
-                    vocal, voice: &weights, index: index.as_deref(),
+                    vocal, voice: (&weights, &voice_sha256), index: indexed_asset,
                     semitone_shift: request.semitone_shift, retrieval_blend: blend,
                 }, &cancelled)
             })
@@ -444,8 +451,8 @@ async fn process_conversion(
             }
         }
         let options = json!({
-            "voice_id": voice.id, "voice_name": voice.title(), "voice_sha256": hash, "voice_format": voice.format,
-            "index_sha256": index.as_deref().map(install_record::sha256_of).transpose()?,
+            "voice_id": voice.id, "voice_name": voice.title(), "voice_sha256": voice_sha256, "voice_format": voice.format,
+            "index_sha256": indexed_asset.map(|(_, sha256)| sha256),
             "semitone_shift": request.semitone_shift, "retrieval_blend": blend,
             "requested_retrieval_blend": request.retrieval_blend, "mix_gain": gain,
             "requested_backend": request.backend, "effective_backend": effective, "fallback_reason": fallback_reason, "quick": quick.is_some()

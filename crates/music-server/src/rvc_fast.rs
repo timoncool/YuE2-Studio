@@ -22,10 +22,26 @@ const CONVERSION_TIMEOUT: Duration = Duration::from_secs(15 * 60);
 
 pub struct Request<'a> {
     pub vocal: &'a Path,
-    pub voice: &'a Path,
-    pub index: Option<&'a Path>,
+    pub voice: (&'a Path, &'a str),
+    pub index: Option<(&'a Path, &'a str)>,
     pub semitone_shift: i32,
     pub retrieval_blend: f64,
+}
+
+impl Request<'_> {
+    fn ipc(&self, output: &Path) -> serde_json::Value {
+        let (voice, voice_sha256) = self.voice;
+        json!({
+            "vocal": self.vocal,
+            "voice": voice,
+            "index": self.index.map(|(path, _)| path),
+            "voice_sha256": voice_sha256,
+            "index_sha256": self.index.map(|(_, sha256)| sha256),
+            "semitone_shift": self.semitone_shift,
+            "retrieval_blend": self.retrieval_blend,
+            "output": output,
+        })
+    }
 }
 
 pub fn availability(data_root: &Path, metal: bool) -> Result<(), String> {
@@ -104,16 +120,7 @@ pub fn convert(
     std::fs::create_dir_all(&cache).context("Create native RVC cache")?;
     let handoff = tempfile::tempdir_in(&cache)?;
     let output = handoff.path().join("output.wav");
-    let ipc = json!({
-        "vocal": request.vocal,
-        "voice": request.voice,
-        "index": request.index,
-        "voice_sha256": crate::install_record::sha256_of(request.voice)?,
-        "index_sha256": request.index.map(crate::install_record::sha256_of).transpose()?,
-        "semitone_shift": request.semitone_shift,
-        "retrieval_blend": request.retrieval_blend,
-        "output": output,
-    });
+    let ipc = request.ipc(&output);
     let mut worker = WORKER
         .lock()
         .map_err(|_| anyhow!("The native RVC worker is unavailable."))?;
@@ -188,6 +195,38 @@ fn ensure_worker<'a>(
     let worker = slot.as_mut().context("Native RVC worker failed to start")?;
     anyhow::ensure!(worker.device_available, METAL_DEVICE_UNAVAILABLE);
     Ok(worker)
+}
+
+#[test]
+fn rvc_chunk_ipc_reuses_precomputed_asset_digests() {
+    let stage = tempfile::tempdir().unwrap();
+    let voice = stage.path().join("voice.pth");
+    let index = stage.path().join("retrieval.index");
+    let output = stage.path().join("output.wav");
+    let first_chunk = stage.path().join("native-vocal-1.wav");
+    let second_chunk = stage.path().join("native-vocal-2.wav");
+    let voice_sha256 = "a".repeat(64);
+    let index_sha256 = "b".repeat(64);
+    let request = Request {
+        vocal: &first_chunk,
+        voice: (&voice, &voice_sha256),
+        index: Some((&index, &index_sha256)),
+        semitone_shift: 2,
+        retrieval_blend: 0.5,
+    };
+    for vocal in [&first_chunk, &second_chunk] {
+        let ipc = Request { vocal, ..request }.ipc(&output);
+        assert_eq!(ipc["vocal"], json!(vocal));
+        assert_eq!(ipc["voice"], json!(voice));
+        assert_eq!(ipc["voice_sha256"], voice_sha256);
+        assert_eq!(ipc["index"], json!(index));
+        assert_eq!(ipc["index_sha256"], index_sha256);
+    }
+
+    let ipc = Request { index: None, ..request }.ipc(&output);
+    assert_eq!(ipc["voice_sha256"], voice_sha256);
+    assert_eq!(ipc.get("index"), Some(&serde_json::Value::Null));
+    assert_eq!(ipc.get("index_sha256"), Some(&serde_json::Value::Null));
 }
 
 #[test]
