@@ -250,6 +250,10 @@ fn snap(points: &[Q], tick: u64) -> usize {
     if points[at] - tick < tick - points[at - 1] { at } else { at - 1 }
 }
 
+fn snap_start(points: &[Q], tick: u64) -> usize {
+    snap(points, tick).min(points.len() - 2)
+}
+
 /// Semitones, whole octaves, that bring a middle pitch inside `window`; 0 when it is inside.
 fn octave_shift(median: f64, window: (f64, f64)) -> i32 {
     let (low, high) = window;
@@ -440,22 +444,18 @@ fn editor_pitch_name(pitch: i32, accidentals: &[i32; 7]) -> String {
 }
 
 fn editor_chords(
-    notes: &[smf::Note],
+    chords: BTreeMap<u64, Vec<i32>>,
     points: &[Q],
     rows: &[BeatRow],
     downbeats: &[usize],
     subbeats: usize,
     keys: &[(Q, String)],
 ) -> Result<Vec<(usize, String)>, EditorError> {
-    let mut chords = BTreeMap::<u64, Vec<i32>>::new();
-    for note in notes {
-        chords.entry(note.start).or_default().push(i32::from(note.pitch));
-    }
     let mut previous = None;
     chords.into_iter().map(|(tick, mut pitches)| {
         pitches.sort_unstable();
         pitches.dedup();
-        let start = snap(points, tick).min(points.len() - 2);
+        let start = snap_start(points, tick);
         let row = start / subbeats;
         let bar = downbeats.partition_point(|index| *index <= row);
         let beat = rows[row].1;
@@ -511,9 +511,20 @@ pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), Edit
         .max().unwrap_or(0);
     let rows = beats(song, end).map_err(|_| EditorError::TimingUnreadable)?;
     let line_notes: Vec<_> = voice.iter().chain(instrument).copied().collect();
-    let grid = grid_of(&line_notes, song.division);
-    let subbeats = subbeats_of(grid, &rows);
-    let points = points_of(&rows, subbeats as i64);
+    let mut chords = BTreeMap::<u64, Vec<i32>>::new();
+    for note in chord_notes {
+        chords.entry(note.start).or_default().push(i32::from(note.pitch));
+    }
+    let mut grid = grid_of(&line_notes, song.division);
+    let mut subbeats = subbeats_of(grid, &rows);
+    let mut points = points_of(&rows, subbeats as i64);
+    // Keep the note grid unless it merges distinct chord changes.
+    let chord_starts = chords.keys().map(|&tick| snap_start(&points, tick));
+    if grid == 16 && !chord_starts.is_sorted_by(|left, right| left < right) {
+        grid = 32;
+        subbeats = subbeats_of(grid, &rows);
+        points = points_of(&rows, subbeats as i64);
+    }
     let downbeats: Vec<_> = rows.iter().enumerate().filter_map(|(index, row)| (row.1 == 1).then_some(index)).collect();
     let last = rows[rows.len() - 1].0;
     let length = seconds_at(song, last);
@@ -525,7 +536,7 @@ pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), Edit
         weights[(note.pitch % 12) as usize] += (note.end - note.start) as f64;
     }
     let (key_starts, key_source) = keys(song, &weights, true).map_err(|_| EditorError::TimingUnreadable)?;
-    let chords = editor_chords(chord_notes, &points, &rows, &downbeats, subbeats, &key_starts)?;
+    let chords = editor_chords(chords, &points, &rows, &downbeats, subbeats, &key_starts)?;
     let key_rows = intervals(&key_starts, last);
     let built = rebuild::Rows {
         beats: rows.iter().map(|(tick, number, numerator, denominator)| (at(*tick), *number, *numerator, *denominator)).collect(),
@@ -544,7 +555,7 @@ pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), Edit
     }
     units.push(sheet.total);
     let notes = |part: &[smf::Note]| part.iter().map(|note| {
-        let start = snap(&points, note.start).min(points.len() - 2);
+        let start = snap_start(&points, note.start);
         let end = snap(&points, note.end).max(start + 1);
         notation::SheetNote {
             start: units[start],
@@ -738,3 +749,39 @@ pub fn convert_with(song: &smf::Song, mode: Mode, vocal: parts::Pick, instrument
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn editor_keeps_chord_changes_a_thirty_second_apart_on_a_coarse_melody() {
+    let quarter = u64::from(smf::DIVISION);
+    let chord_change = quarter / 8;
+    let conductor = vec![(0, smf::key(0, false))];
+    let vocal = vec![
+        (0, smf::text(smf::NAME, "Vocal")),
+        (0, smf::note_on(0, 60, 64)),
+        (quarter, smf::note_off(0, 60)),
+    ];
+    let mut chords = vec![(0, smf::text(smf::NAME, "Chords"))];
+    for (start, end, pitches) in [(0, chord_change, [48, 52, 55]), (chord_change, quarter, [50, 53, 57])] {
+        for pitch in pitches {
+            chords.push((start, smf::note_on(2, pitch, 64)));
+            chords.push((end, smf::note_off(2, pitch)));
+        }
+    }
+    let midi = smf::write(&[conductor, vocal, chords], smf::DIVISION, 4 * quarter).unwrap();
+    let mut song = smf::read(&midi).unwrap();
+
+    let (converted, _) = convert_editor(&song).unwrap();
+    let score = abc::parse(&converted.abc).unwrap();
+    assert_eq!(converted.facts.grid, 32);
+    assert_eq!(score.voices[abc::VOCAL].chords, [
+        (Q::ZERO, "C".to_string()),
+        (Q::new(1, 8), "Dm".to_string()),
+    ]);
+
+    for note in &mut song.tracks[2].notes {
+        if note.start == chord_change {
+            note.start = 1;
+        }
+    }
+    assert!(matches!(convert_editor(&song), Err(EditorError::ChordsOverlap { bar: 1, beat: 1 })));
+}
