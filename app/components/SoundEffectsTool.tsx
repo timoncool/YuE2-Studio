@@ -46,11 +46,15 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const common = musicSourceStrings[language];
   const [description, setDescription] = useState('');
   const [duration, setDuration] = useState('');
-  const catalogue = useCatalogue(catalogueUrl, {});
   const catalogueState = useSyncExternalStore(subscribeToCatalogue, readCatalogue);
   const [deviceChangeUpdate, setDeviceChangeUpdate] = useState<number>();
+  const [pendingInstalls, setPendingInstalls] = useState(0);
   const status = catalogueState?.data?.models[0];
   const installing = status?.installing;
+  const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
+  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
+  const showInstaller = download || installing || installFailed;
+  const catalogue = useCatalogue(catalogueUrl, { idleMs: showInstaller ? 1_000 : undefined });
   const catalogueFailed = catalogueState?.status === 'error';
   const deviceValidated = catalogueState?.status === 'success' &&
     (deviceChangeUpdate === undefined || catalogueState.dataUpdateCount > deviceChangeUpdate);
@@ -63,8 +67,6 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
   const inRange = Boolean(limit && duration.trim() && seconds >= limit.min && seconds <= limit.max);
   const reason = !description.trim() ? page.describeSound : limit && !inRange ? `${page.duration}: ${page.range(new Intl.NumberFormat(language).format(limit.min), new Intl.NumberFormat(language).format(limit.max))}` : busy ? page.otherGeneration : null;
   const canCreate = Boolean(deviceValidated && status?.ready && inRange && !reason);
-  const download = status && !status.ready && status.missing_bytes > 0 && status.installable;
-  const installFailed = status && !status.ready && status.installable && status.download?.error && status.download.error !== 'cancelled';
   const installed = installing ? undefined : status?.ready ? true : download ? false : undefined;
 
   return <ToolCard icon={<AudioWaveform size={17} />} title={text.heading}
@@ -73,8 +75,10 @@ export function SoundEffectsTool({ control, busy, onGenerate }: {
         : <ToolState tone="blocked">{page.unavailable}</ToolState>)}
     description={page.sfxDescription}
     action={<>
-      {status && (download || installing || installFailed) ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
+      {status && showInstaller ? <AudioCppModelInstall model={status.id} bytes={status.missing_bytes} fit
           target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
+          windowRow={{ model: status, setPendingInstalls, downloadedLabel: page.modelInstalled }}
+          offline={catalogueFailed && !installing && pendingInstalls === 0}
           language={language} onInstalled={() => void catalogue.refetch()} />
       : catalogueFailed ? null
       : !status ? <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{text.checking}</p>

@@ -68,6 +68,7 @@ it('retains ControlFoley progress and cancel through a catalogue failure, then p
   const missingModel = { ...model, ready: false, missing: ['model.gguf'], missing_bytes: 2_000_000_000 };
   let accepted = false;
   let refreshes = 0;
+  let failCatalogue = false;
   const fetcher = vi.fn(async (url: string, options?: RequestInit) => {
     if (url === '/v1/tools/devices') return Response.json({ tools: devices });
     if (url === installUrl && options?.method === 'POST') {
@@ -77,7 +78,7 @@ it('retains ControlFoley progress and cancel through a catalogue failure, then p
     if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
     if (!accepted) return Response.json(missingModel);
     refreshes += 1;
-    if (refreshes === 1) return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
+    if (refreshes === 1 || failCatalogue) return Response.json({ error: 'Catalogue unavailable' }, { status: 503 });
     if (refreshes === 2) return Response.json({ ...missingModel, installing: true,
       download: { done: false, downloaded_bytes: 40, total_bytes: 100 },
     });
@@ -94,6 +95,7 @@ it('retains ControlFoley progress and cancel through a catalogue failure, then p
     await vi.advanceTimersByTimeAsync(20);
   });
   expect(host.textContent).toContain('Could not check model availability.');
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
   expect(button('Refresh models')).toBeDefined();
   const progress = host.querySelector('[role="progressbar"]');
   const cancel = button('cancelDownload');
@@ -112,5 +114,26 @@ it('retains ControlFoley progress and cancel through a catalogue failure, then p
   expect(button('cancelDownload')).toBeUndefined();
   expect(host.textContent).toContain('Could not download the model');
   expect(button('Generate sound')).toBeUndefined();
+  expect(button('Install ControlFoley').disabled).toBe(false);
+
+  failCatalogue = true;
+  await act(async () => {
+    await queryClient.invalidateQueries({ queryKey: ['catalogue', catalogueUrl], exact: true });
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(Array.from(host.querySelectorAll('[role="alert"]')).map(alert => alert.querySelector('p')?.textContent)).toEqual([
+    'Could not download the model', 'Could not check model availability.',
+  ]);
+  expect(button('Install ControlFoley').disabled).toBe(true);
+  act(() => button('Install ControlFoley').click());
   expect(fetcher.mock.calls.filter(([url, options]) => url === installUrl && options?.method === 'POST')).toHaveLength(1);
+
+  failCatalogue = false;
+  await act(async () => {
+    button('Refresh models').click();
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(host.textContent).toContain('Could not download the model');
+  expect(button('Install ControlFoley').disabled).toBe(false);
 });

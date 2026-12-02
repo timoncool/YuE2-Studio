@@ -100,6 +100,7 @@ it('keeps the accepted effect installation cancellable after a catalogue failure
     await vi.advanceTimersByTimeAsync(20);
   });
   expect(host.textContent).toContain('MOSS-SoundEffect is unavailable.');
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
   const progress = host.querySelector('[role="progressbar"]');
   const cancel = button('cancelDownload');
   expect(progress).not.toBeNull();
@@ -125,6 +126,35 @@ it('keeps the accepted effect installation cancellable after a catalogue failure
   ]);
   expect(host.querySelector('[role="progressbar"]')).toBeNull();
   expect(downloadButton()).toBeDefined();
+});
+
+it('blocks downloads from a stale effect catalogue until Refresh models succeeds', async () => {
+  vi.useFakeTimers();
+  let failCatalogue = false;
+  const fetcher = vi.fn(async (url: string) => {
+    if (url === '/v1/tools/devices') return Response.json({ tools: devices });
+    if (url !== catalogueUrl) throw new Error(`Unexpected URL: ${url}`);
+    return failCatalogue ? Response.json({ error: 'Catalogue unavailable' }, { status: 503 }) : Response.json(model);
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await renderTool();
+  await act(async () => { await vi.advanceTimersByTimeAsync(20); });
+  expect(downloadButton().disabled).toBe(false);
+
+  failCatalogue = true;
+  await act(async () => { await vi.advanceTimersByTimeAsync(1_000); });
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(1);
+  expect(downloadButton().disabled).toBe(true);
+  act(() => downloadButton().click());
+  expect(fetcher.mock.calls.some(([url]) => url === installUrl)).toBe(false);
+
+  failCatalogue = false;
+  await act(async () => {
+    button('Refresh models').click();
+    await vi.advanceTimersByTimeAsync(20);
+  });
+  expect(host.querySelectorAll('[role="alert"]')).toHaveLength(0);
+  expect(downloadButton().disabled).toBe(false);
 });
 
 it('requires successful readiness for the newly selected effect device before submitting', async () => {

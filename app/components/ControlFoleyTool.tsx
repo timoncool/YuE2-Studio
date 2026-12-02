@@ -45,10 +45,11 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
   const text = strings[language];
   const modelText = nativeMusicSourceStrings[language];
   const common = musicSourceStrings[language];
+  const [pendingInstalls, setPendingInstalls] = useState(0);
   const catalogue = useQuery({
     queryKey: ['catalogue', catalogueUrl],
     queryFn: async () => ({ models: [{ ...await readJson<Model>(catalogueUrl), id: 'controlfoley' }] }),
-    refetchInterval: query => query.state.data?.models[0]?.installing ? 1_000 : false,
+    refetchInterval: query => pendingInstalls > 0 || query.state.data?.models[0]?.installing ? 1_000 : false,
   }, queryClient);
   const [source, setSource] = useState<File>();
   const fileInput = useRef<HTMLInputElement>(null);
@@ -111,6 +112,8 @@ export function ControlFoleyTool({ control, busy, onGenerate }: {
       {status && (download || installing || installFailed) ? <>
           <AudioCppModelInstall model="controlfoley" bytes={status.missing_bytes} fit
             target={{ catalogue: catalogueUrl, installPath: '/v1/music/audio-cpp/models/install', label: status.name }}
+            windowRow={{ model: status, setPendingInstalls, downloadedLabel: page.modelInstalled }}
+            offline={catalogue.isError && !installing && pendingInstalls === 0}
             language={language} onInstalled={() => void catalogue.refetch()} />
           {noFfmpeg && <ActionReason>{text.ffmpeg}</ActionReason>}
         </>
