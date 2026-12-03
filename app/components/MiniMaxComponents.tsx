@@ -30,7 +30,7 @@ export function MiniMaxComponents({ value, onChange, setFiles }: {
   setFiles?: Record<string, string>;
 }) {
   const { language } = useI18n();
-  const text = (minimaxCaptionStrings[language as keyof typeof minimaxCaptionStrings] ?? minimaxCaptionStrings.en);
+  const text = minimaxCaptionStrings[language as keyof typeof minimaxCaptionStrings] ?? minimaxCaptionStrings.en;
   const [roles, setRoles] = useState<Record<string, Files> | null>(null);
   const [error, setError] = useState<Failure | 'invalid' | null>(null);
 
