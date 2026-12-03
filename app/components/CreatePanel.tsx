@@ -648,7 +648,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const { clearPendingSelection } = aceDitDownload;
   useEffect(() => keepAceStudio(aceStudio), [aceStudio]);
   const miniMaxEngine = nativeEngine === 'minimaxmusic-cpp';
-  const mmText = minimaxCaptionStrings[language];
+  const mmText = (minimaxCaptionStrings[language as keyof typeof minimaxCaptionStrings] ?? minimaxCaptionStrings.en);
   const [mmComponents, setMmComponents] = useState<Record<string, string>>({});
   const mmChosenComponents = miniMaxEngine ? completeComponents(mmComponents) : undefined;
   const mmComponentsPartial = miniMaxEngine && Object.keys(mmComponents).length > 0 && !mmChosenComponents;

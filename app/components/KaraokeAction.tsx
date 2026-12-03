@@ -88,7 +88,7 @@ export const KaraokeAction: React.FC<{
     const provider = status.provider ?? 'none';
     const local = provider === 'parakeet' || provider === 'whisper';
     const note = failure && <ErrorNote compact text={failure.text} detail={failure.detail} onClose={() => setFailure(null)} />;
-    const lyricsConflict = lyricsConflictSongId === song.id && <Notice tone="info" variant="plain" text={lyricsConflictText[language]} />;
+    const lyricsConflict = lyricsConflictSongId === song.id && <Notice tone="info" variant="plain" text={(lyricsConflictText[language as keyof typeof lyricsConflictText] ?? lyricsConflictText.en)} />;
 
     if (status.enabled === false) {
         return (

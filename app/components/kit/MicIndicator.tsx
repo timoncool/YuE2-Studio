@@ -76,7 +76,7 @@ export function MicIndicator() {
         }
         const least = body.min_seconds;
         const message = micProblemText(language, problem, mic.devices[0]?.name ?? '', seconds, least ? { min: least, good: least, max: least } : undefined);
-        const action = { label: errorNoteStrings[language].details, onClick: () => setFailure({ message, detail: problem.detail, showDetails: true }) };
+        const action = { label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).details, onClick: () => setFailure({ message, detail: problem.detail, showDetails: true }) };
         window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
         return;
       }

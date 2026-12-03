@@ -261,7 +261,7 @@ export const UpdatePlanView: React.FC<{
           compact={windowConnection}
           failure={planError}
           onClose={plan ? () => setPlanError(null) : undefined}
-          action={!plan ? { label: errorNoteStrings[language].retry, disabled: reloading, run: () => { setReloading(true); void load().finally(() => setReloading(false)); } } : undefined}
+          action={!plan ? { label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry, disabled: reloading, run: () => { setReloading(true); void load().finally(() => setReloading(false)); } } : undefined}
         />
       )}
       {job?.status === 'failed' && (
