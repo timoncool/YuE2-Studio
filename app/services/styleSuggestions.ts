@@ -1,7 +1,7 @@
 /**
  * What a studio suggests while a style is written, with a gloss in the window's
- * language. The suggestions stay in English, the language the model reads its
- * style in; a window in another language shows each one's gloss beside it. The
+ * language. The values stay in English, the language the model reads its
+ * style in; the gloss supplies the label shown in the picker. The
  * same file in every studio, reading what its own `data` folder holds:
  * - `style_suggestions.txt`: the style phrases, one a line (a studio without it
  *   suggests its genres alone);
@@ -39,7 +39,11 @@ export const GENRE_GLOSSES = glossesByLanguage(genreGlossTexts, /genres\.([a-z]+
 
 /** A genre's gloss in `language`, when the language has one for it. */
 export function genreGloss(genre: string, language: Language): string | undefined {
-  return GENRE_GLOSSES[language]?.get(genre) || undefined;
+  const gloss = GENRE_GLOSSES[language]?.get(genre);
+  if (language === 'ru' && gloss?.toLowerCase().startsWith(`${genre}, `)) {
+    return gloss.slice(genre.length + 2);
+  }
+  return gloss || undefined;
 }
 
 export interface StyleSuggestion {

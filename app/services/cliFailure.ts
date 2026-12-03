@@ -11,7 +11,6 @@ type Key = 'cliNotSignedIn' | 'cliNoCredit' | 'cliThrottled' | 'cliSigninHow';
 
 /** The machine tags the server appends to classified CLI failures. */
 const TAGS: Array<{ tag: string; key: Exclude<Key, 'cliSigninHow'> }> = [
-  { tag: '[cli_not_signed_in]', key: 'cliNotSignedIn' },
   { tag: '[cli_no_credit]', key: 'cliNoCredit' },
   { tag: '[cli_throttled]', key: 'cliThrottled' },
 ];
@@ -20,14 +19,19 @@ const TAGS: Array<{ tag: string; key: Exclude<Key, 'cliSigninHow'> }> = [
  * A failure of the agent CLI assistant in the interface language. A sign-in
  * failure names the command of the CLI the server quoted, or of `fallback`.
  */
-export function explainCliFailure(raw: string, t: (key: Key) => string, fallback = ''): string {
+export function classifyCliFailure(raw: string, t: (key: Key) => string, fallback = ''): { title: string; context?: string } | undefined {
   if (raw.includes('[cli_not_signed_in]')) {
     const id = Object.keys(CLI_SIGNIN).find((candidate) => raw.includes(`\`${CLI_SIGNIN[candidate]}\``)) ?? fallback;
     const how = t('cliSigninHow').replace('{command}', CLI_SIGNIN[id] ?? id);
-    return `${t('cliNotSignedIn')} ${how.charAt(0).toUpperCase()}${how.slice(1)}`;
+    return { title: `${t('cliNotSignedIn')} ${how.charAt(0).toUpperCase()}${how.slice(1)}` };
   }
   for (const { tag, key } of TAGS) {
-    if (raw.includes(tag)) return `${t(key)} ${raw.replace(tag, '').trim()}`;
+    if (raw.includes(tag)) return { title: t(key), context: raw.replace(tag, '').trim() };
   }
-  return raw;
+}
+
+export function explainCliFailure(raw: string, t: (key: Key) => string, fallback = ''): string {
+  const failure = classifyCliFailure(raw, t, fallback);
+  if (!failure) return raw;
+  return failure.context ? `${failure.title} ${failure.context}` : failure.title;
 }

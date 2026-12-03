@@ -1,8 +1,17 @@
 import React, { useCallback, useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
+import { formatSize } from '../services/fileSize';
 import { FolderCog, Loader2, RotateCcw, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import type { TranslationKey } from '../i18n/translations';
+import { translations, type TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { ReasonDetails } from './kit/ReasonDetails';
+import type { FailureKey } from '../i18n/failures';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { modelPageLabels } from '../i18n/enginePage';
+import { settingsTails } from '../i18n/settingsTails';
 
 interface FolderUse { name: string; bytes: number; elsewhere: boolean }
 interface Storage {
@@ -26,13 +35,6 @@ interface Move {
 }
 interface Picked { path: string; directory: string; free_bytes: number; copy_bytes: number }
 
-const OUTLINE =
-  'inline-flex items-center gap-1.5 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/15 dark:text-zinc-200';
-const PRIMARY =
-  'inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-3 py-1.5 text-xs font-bold text-white disabled:cursor-not-allowed disabled:opacity-50';
-
-const size = (bytes: number) => (bytes < 1024 ** 3 ? `${Math.round(bytes / 1024 ** 2)} MB` : `${(bytes / 1024 ** 3).toFixed(1)} GB`);
-
 async function answer(response: Response): Promise<Record<string, unknown>> {
   const body = (await response.json().catch(() => null)) as Record<string, unknown> | null;
   if (!response.ok) throw new Error(typeof body?.error === 'string' ? body.error : `HTTP ${response.status}`);
@@ -44,12 +46,20 @@ async function answer(response: Response): Promise<Record<string, unknown>> {
  * the move to another disk: the folders go there and a link stays where they
  * were, so nothing else in the studio changes.
  */
-export const ModelStorageCard: React.FC = () => {
-  const { t } = useI18n();
+export const ModelStorageCard: React.FC<{
+  modelsPage?: boolean;
+  offline?: boolean;
+  dataDirectory?: string | null;
+  portable?: boolean;
+  adoptAction?: React.ReactNode;
+  adoptFeedback?: React.ReactNode;
+}> = ({ modelsPage, offline = false, dataDirectory, portable, adoptAction, adoptFeedback }) => {
+  const { t, language } = useI18n();
+  const size = (value: number) => formatSize(value, language);
   const [storage, setStorage] = useState<Storage | null>(null);
   const [move, setMove] = useState<Move | null>(null);
   const [picked, setPicked] = useState<Picked | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [asking, setAsking] = useState(false);
 
   const load = useCallback(async () => {
@@ -59,26 +69,27 @@ export const ModelStorageCard: React.FC = () => {
   }, []);
 
   useEffect(() => {
-    void load().catch(() => undefined);
-  }, [load]);
+    if (offline) return;
+    void load().catch(reason => { if (modelsPage && !(reason instanceof TypeError)) setError(failureOf('engineStatus', reason)); });
+  }, [load, modelsPage, offline]);
 
   const running = move?.running === true;
   useEffect(() => {
-    if (!running) return;
-    const timer = window.setInterval(() => void load().catch(() => undefined), 700);
+    if (!running || offline) return;
+    const timer = window.setInterval(() => void load().catch(reason => { if (modelsPage && !(reason instanceof TypeError)) setError(failureOf('engineStatus', reason)); }), 700);
     return () => window.clearInterval(timer);
-  }, [running, load]);
+  }, [running, load, modelsPage, offline]);
 
-  const guarded = async (work: () => Promise<void>) => {
+  const guarded = async (key: FailureKey, work: () => Promise<void>) => {
     setError(null);
     try {
       await work();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf(key, reason));
     }
   };
 
-  const choose = () => guarded(async () => {
+  const choose = () => guarded('folderPick', async () => {
     setAsking(true);
     try {
       const body = await answer(await fetch(apiUrl('/v1/storage/pick'), { method: 'POST' }));
@@ -88,32 +99,45 @@ export const ModelStorageCard: React.FC = () => {
     }
   });
 
-  const start = (directory: string | null) => guarded(async () => {
+  const start = (directory: string | null) => guarded('storageMove', async () => {
     const body = await answer(await fetch(apiUrl('/v1/storage'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ directory }) }));
     setPicked(null);
     setMove(body.move as Move);
     if ((body.move as Move).running !== true) await load();
   });
 
-  const stop = () => guarded(async () => {
+  const stop = () => guarded('storageStop', async () => {
     await answer(await fetch(apiUrl('/v1/storage/cancel'), { method: 'POST' }));
   });
 
-  if (!storage) return null;
+  if (!storage && !modelsPage) return null;
 
+  const normalizedPath = (path: string) => path.replace(/[\\/]+$/, '').replace(/\\/g, '/');
+  const elsewhere = dataDirectory && storage && (/^[a-z]:[\\/]|^\\\\/i.test(dataDirectory)
+    ? normalizedPath(dataDirectory).toLowerCase() !== normalizedPath(storage.directory).toLowerCase()
+    : normalizedPath(dataDirectory) !== normalizedPath(storage.directory));
+  const openFolder = () => guarded('folderPick', async () => {
+    await answer(await fetch(apiUrl('/v1/open-data-directory'), { method: 'POST' }));
+  });
   const folderName = (name: string) => t(`storageFolder_${name.replace('/', '_')}` as TranslationKey);
   const tight = picked !== null && picked.free_bytes > 0 && picked.copy_bytes > picked.free_bytes;
   const went = move?.moved.filter(folder => !folder.error) ?? [];
   const stayed = move?.moved.filter(folder => folder.error) ?? [];
 
   return (
-    <section className="mt-2 rounded-lg border border-zinc-200 p-3 text-xs dark:border-white/10" data-testid="model-storage">
-      <h3 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-900 dark:text-white"><FolderCog size={15} className="text-pink-500" />{t('storageTitle')}</h3>
-      <p className="mt-1 break-all font-mono text-[11px] text-zinc-700 dark:text-zinc-200">{storage.directory}</p>
-      <p className="mt-0.5 text-zinc-500">
-        {t('storageSpace').replace('{free}', size(storage.free_bytes)).replace('{total}', size(storage.total_bytes)).replace('{used}', size(storage.used_bytes))}
-      </p>
-      <p className="mt-1.5 leading-5 text-zinc-500">{t('storageHint')}</p>
+    <section aria-label={modelsPage ? settingsTails[language].storage : undefined}
+      className={modelsPage ? "space-y-2 text-xs" : "mt-2 rounded-lg border border-zinc-200 p-3 text-xs dark:border-white/10"} data-testid="model-storage">
+      {!modelsPage && <h3 className="flex items-center gap-1.5 text-sm font-semibold text-zinc-900 dark:text-white"><FolderCog size={15} className="text-pink-500" />{t('storageTitle')}</h3>}
+      {storage && <div className={modelsPage ? "flex flex-wrap items-baseline gap-x-2" : undefined}>
+        <p className="mt-1 break-all font-mono text-[11px] text-zinc-700 dark:text-zinc-200">{storage.directory}</p>
+        <p className="mt-0.5 text-zinc-500">
+          {(modelsPage ? modelPageLabels[language].storageUsage : t('storageSpace'))
+            .replace('{free}', size(storage.free_bytes)).replace('{total}', size(storage.total_bytes)).replace('{used}', size(storage.used_bytes))}
+        </p>
+        {!modelsPage && <p className="mt-1.5 leading-5 text-zinc-500">{t('storageHint')}{' '}<Hint text={t('storageHintMore')} /></p>}
+      </div>}
+      {modelsPage && elsewhere && <p className="break-all font-mono text-zinc-600 dark:text-zinc-300">{dataDirectory}</p>}
+      {modelsPage && portable && <p className="text-emerald-700 dark:text-emerald-300">{t('portableFolder')}</p>}
 
       {running && move && (
         <div className="mt-2">
@@ -124,7 +148,7 @@ export const ModelStorageCard: React.FC = () => {
                 {t('storageMoving').replace('{folder}', move.folder ? folderName(move.folder) : '…').replace('{done}', size(move.done_bytes)).replace('{total}', size(move.total_bytes))}
               </span>
             </span>
-            <button type="button" onClick={() => void stop()} className="shrink-0 font-semibold text-rose-600 hover:text-rose-500">{t('cancel')}</button>
+            <SecondaryButton onClick={() => void stop()} className="shrink-0">{t('cancel')}</SecondaryButton>
           </div>
           <div className="mt-1.5 h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-white/10">
             <div className="h-full bg-pink-500 transition-all" style={{ width: `${move.total_bytes > 0 ? Math.round((move.done_bytes / move.total_bytes) * 100) : 0}%` }} />
@@ -140,32 +164,33 @@ export const ModelStorageCard: React.FC = () => {
               ? t('storagePicked').replace('{folder}', picked.directory).replace('{copy}', size(picked.copy_bytes)).replace('{free}', size(picked.free_bytes))
               : t('storagePickedSame').replace('{folder}', picked.directory)}
           </p>
-          {tight && <p className="mt-1 text-rose-600 dark:text-rose-300">{t('storageTight')}</p>}
+          {tight && <div className="mt-1"><Notice variant="plain" text={t('storageTight')} /></div>}
           <div className="mt-2 flex justify-end gap-2">
-            <button type="button" onClick={() => setPicked(null)} className={OUTLINE}><X size={13} />{t('cancel')}</button>
-            <button type="button" disabled={tight} onClick={() => void start(picked.path)} className={PRIMARY}>{t('storageMove')}</button>
+            <SecondaryButton onClick={() => setPicked(null)}><X size={13} />{t('cancel')}</SecondaryButton>
+            <PrimaryButton disabled={tight} onClick={() => void start(picked.path)}>{t('storageMove')}</PrimaryButton>
           </div>
         </div>
       )}
 
       {!running && !picked && (
         <div className="mt-2 flex flex-wrap gap-2">
-          <button type="button" disabled={asking} onClick={() => void choose()} className={OUTLINE}>
-            {asking ? <Loader2 size={13} className="animate-spin" /> : <FolderCog size={13} />}{t('storageChange')}
-          </button>
-          {storage.chosen && (
-            <button type="button" onClick={() => void start(null)} className={OUTLINE}><RotateCcw size={13} />{t('storageBack')}</button>
-          )}
+          {storage && <SecondaryButton disabled={asking} onClick={() => void choose()}>
+            {asking ? <Loader2 size={13} className="animate-spin" /> : <FolderCog size={13} />}{translations[language].storageChange}
+          </SecondaryButton>}
+          {modelsPage && dataDirectory && <SecondaryButton onClick={() => void openFolder()}>{t('openFolder')}</SecondaryButton>}
+          {modelsPage && adoptAction}
+          {storage?.chosen && <SecondaryButton onClick={() => void start(null)}><RotateCcw size={13} />{t('storageBack')}</SecondaryButton>}
         </div>
       )}
 
+      {modelsPage && adoptFeedback}
       {!running && went.length > 0 && <p className="mt-2 text-emerald-700 dark:text-emerald-300">{t('storageDone').replace('{folders}', went.map(folder => folderName(folder.name)).join(', '))}</p>}
       {!running && stayed.map(folder => (
-        <p key={folder.name} className="mt-1 break-words text-amber-700 dark:text-amber-300">{t('storageStayed').replace('{folder}', folderName(folder.name)).replace('{error}', folder.error ?? '')}</p>
+        <div key={folder.name} className="mt-1 break-words"><Notice variant="plain" role={null} text={t('storageStayed').replace('{folder}', folderName(folder.name))}>{folder.error && <ReasonDetails text={folder.error} />}</Notice></div>
       ))}
-      {!running && move?.error && <p role="alert" className="mt-1 break-words text-rose-600 dark:text-rose-300">{move.error}</p>}
-      {!running && move?.engine_error && <p className="mt-1 break-words text-rose-600 dark:text-rose-300">{t('storageEngine').replace('{error}', move.engine_error)}</p>}
-      {error && <p className="mt-2 break-words text-rose-600 dark:text-rose-300">{error}</p>}
+      {!running && move?.error && <div className="mt-1"><FailureNote failure={{ key: 'storageMove', detail: move.error }} /></div>}
+      {!running && move?.engine_error && <div className="mt-1"><FailureNote failure={{ key: 'storageRestart', detail: move.engine_error }} /></div>}
+      {error && <div className="mt-2"><FailureNote failure={error} onClose={() => setError(null)} /></div>}
     </section>
   );
 };

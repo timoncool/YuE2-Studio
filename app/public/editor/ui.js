@@ -93,8 +93,27 @@
 		};
 
 		app.listenFor ('ShowError', function( message ) {
+			switch (message) {
+				case 'No recording device found':
+					message = tr ('audioMass.error.noRecordingDevice');
+					break;
+				case 'Error reading file':
+					message = tr ('audioMass.error.readFile');
+					break;
+				case 'Error loading media element':
+					message = tr ('audioMass.error.loadMedia');
+					break;
+				case 'Error decoding audiobuffer. Did you make sure to supply a valid audio file? ':
+					message = tr ('audioMass.error.decodeAudio');
+					break;
+				default:
+					if (typeof message === 'string' && message.startsWith ('Could not load remote URL.')) {
+						var status = message.slice (message.lastIndexOf ('<br />') + '<br />'.length);
+						message = tr ('audioMass.error.loadRemote', {status: status});
+					}
+			}
 			new PKSimpleModal ({
-				title : 'Oops! Something is not right',
+				title : tr ('audioMass.error.title'),
 				clss:'pk_modal_anim',
 				ondestroy : function( q ) {
 					app.ui.InteractionHandler.on = false;
@@ -125,13 +144,13 @@
 	function _topbarConfig ( app, ui ) {
 		return [
 			{
-				name:'File',
+				name:tr ('audioMass.file.menu'),
 				children : [
 					{
-						name: 'Export / Download',
+						name: tr ('audioMass.export.menu'),
 						action: function () {
 								new PKSimpleModal({
-								  title:'Export / Download',
+								  title:tr ('audioMass.export.menu'),
 
 								  ondestroy: function( q ) {
 									app.ui.InteractionHandler.on = false;
@@ -140,7 +159,7 @@
 
 								  buttons:[
 									{
-										title:'Export',
+										title:tr ('audioMass.export.action'),
 										clss:'pk_modal_a_accpt',
 										callback: function( q ) {
 											var input = q.el_body.getElementsByTagName('input')[0];
@@ -194,11 +213,11 @@
 										}
 									}
 								  ],
-								  body:'<div class="pk_row"><label for="k0">File Name</label>' + 
-									'<input style="min-width:250px" placeholder="mp3 filename" value="audiomass-output.mp3" ' +
+								  body:'<div class="pk_row"><label for="k0">' + tr ('audioMass.export.fileName') + '</label>' +
+									'<input style="min-width:250px" placeholder="' + tr ('audioMass.export.filePlaceholder') + '" value="audiomass-output.mp3" ' +
 									'class="pk_txt" type="text" id="k0" /></div>'+
 
-									'<div class="pk_row" id="frmtex" style="padding-bottom:4px"><label style="display:inline">Format</label>'+
+									'<div class="pk_row" id="frmtex" style="padding-bottom:4px"><label style="display:inline">' + tr ('audioMass.export.format') + '</label>'+
 									'<input type="radio" class="pk_check" id="k01" name="frmtex" checked value="mp3">'+
 									'<label for="k01">mp3</label>' +
 									'<input type="radio" class="pk_check" id="k02" name="frmtex" value="wav">'+  
@@ -215,21 +234,21 @@
 									'<label for="k3">256kbps</label></div>'+
 
 									'<div class="pk_row" style="display:none" id="frmtex-flac">'+
-									'<label>Flac: Compression Level</label>'+
+									'<label>' + tr ('audioMass.export.flacCompression') + '</label>'+
 									'<input type="range" class="pk_horiz" min="0" max="8" step="1" value="5" id="flac-comp">'+
 									'<span class="pk_val" style="float:left;margin-left:15px">5</span></div>' +
 
 									'<div class="pk_row" style="padding-bottom:5px">' +
 									'<input type="radio" class="pk_check" id="k6" name="chnl" checked value="mono">'+
-									'<label for="k6">Mono</label>'+
+									'<label for="k6">' + tr ('audioMass.export.mono') + '</label>'+
 									'<input type="radio" class="pk_check pk_stereo" id="k7" name="chnl" value="stereo">'+
-									'<label for="k7">Stereo</label>'+
+									'<label for="k7">' + tr ('audioMass.export.stereo') + '</label>'+
 									'</div>'+
 									'<div class="pk_row">' + 
 									'<input type="radio" class="pk_check" id="k4" name="xport" checked value="whole">'+
-									'<label for="k4">Export whole file</label>'+
+									'<label for="k4">' + tr ('audioMass.export.whole') + '</label>'+
 									'<input type="radio" class="pk_check" id="k5" name="xport" value="sel">'+
-									'<label class="pk_lblmp3" for="k5">Export Selection Only</label></div>',
+									'<label class="pk_lblmp3" for="k5">' + tr ('audioMass.export.selection') + '</label></div>',
 									
 								  setup:function( q ) {
 								  		var wv = PKAudioEditor.engine.wavesurfer;
@@ -312,7 +331,7 @@
 					},
 
 					{
-						name: 'Load from Computer',
+						name: tr ('audioMass.file.loadComputer'),
 						type: 'file',
 						action: function ( e ) {
 							app.fireEvent ('RequestLoadLocalFile');
@@ -320,17 +339,17 @@
 					},
 					
 					{
-						name: 'Load Sample File',
+						name: tr ('audioMass.file.loadSample'),
 						action: function ( e ) {
 							app.engine.LoadSample ();
 						}	
 					},
 					
 					{
-						name: 'Load From URL',
+						name: tr ('audioMass.file.loadUrl'),
 						action: function ( e ) {
 								new PKSimpleModal({
-								  title:'Load audio from remote url',
+								  title:tr ('audioMass.open.urlTitle'),
 								  
 								  ondestroy: function( q ) {
 									app.ui.InteractionHandler.on = false;
@@ -340,7 +359,7 @@
 								  
 								  buttons:[
 									{
-										title:'Load Asset',
+										title:tr ('audioMass.open.load'),
 										clss:'pk_modal_a_accpt',
 										callback: function( q ) {
 											var input = q.el_body.getElementsByTagName('input')[0];
@@ -369,14 +388,14 @@
 											}
 											else
 											{
-												OneUp ('Invalid URL entered', 1100);
+												OneUp (tr ('audioMass.open.badUrl'), 1100);
 											}
 											// -
 										}
 									}
 								  ],
-								  body:'<label for="k00">Insert url</label>' + 
-									'<input style="min-width:250px" placeholder="Please insert url" class="pk_txt" type="text" id="k00" />',
+								  body:'<label for="k00">' + tr ('audioMass.open.urlLabel') + '</label>' +
+									'<input style="min-width:250px" placeholder="' + tr ('audioMass.open.urlPlaceholder') + '" class="pk_txt" type="text" id="k00" />',
 								  setup:function( q ) {
 
 								  	  app.fireEvent ('RequestPause');
@@ -399,14 +418,14 @@
 					},
 
 					{
-						name: 'New Recording',
+						name: tr ('audioMass.file.newRecording'),
 						action: function ( e ) {
 							app.fireEvent('RequestActionNewRec');
 						}
 					},
 
 					{
-						name: 'Save Draft Locally',
+						name: tr ('audioMass.draft.save'),
 						clss: 'pk_inact',
 						action: function ( e ) {
 							if (!app.engine.is_ready) return ;
@@ -426,13 +445,13 @@
 
 								app.listenFor ('DidOpenDB', func);
 
-								if (!app.fls.on) app.fls.Init (function(err){if(err){alert("db error")}});
+								if (!app.fls.on) app.fls.Init (function(err){if(err){alert(tr ('audioMass.draft.storageError'))}});
 								else app.fireEvent ('DidOpenDB', app.fls);
 							};
 
 							// modal that asks for - full file, selection, copy buffer
 							new PKSimpleModal ({
-								title : 'Save Local Draft of...',
+								title : tr ('audioMass.draft.saveTitle'),
 
 								ondestroy : function( q ) {
 									app.ui.InteractionHandler.on = false;
@@ -441,7 +460,7 @@
 
 								buttons:[
 									{
-										title:'Save',
+										title:tr ('audioMass.dialog.save'),
 										clss:'pk_modal_a_accpt',
 										callback: function( q ) {
 											var type = 'whole';
@@ -471,17 +490,17 @@
 									}
 								],
 
-								body:'<p>Please choose source...</p>' +
+								body:'<p>' + tr ('audioMass.draft.chooseSource') + '</p>' +
 									'<div class="pk_row"><input type="radio" class="pk_check" id="sl1" name="rdslnc" checked value="whole">'+ 
-									'<label style="vertical-align:top" for="sl1">Whole Track</label>' +
+									'<label style="vertical-align:top" for="sl1">' + tr ('audioMass.draft.wholeTrack') + '</label>' +
 									'<input type="radio" class="pk_check"  id="sl2" name="rdslnc" value="sel">'+
-									'<label style="vertical-align:top" class="pk_lblsel" for="sl2">Selection'+
+									'<label style="vertical-align:top" class="pk_lblsel" for="sl2">' + tr ('audioMass.draft.selection')+
 									'<i style="display:block;font-size:11px;margin-top:-5px"></i></label>'+
 									'<input type="radio" class="pk_check"  id="sl3" name="rdslnc" value="copy">'+
-									'<label style="vertical-align:top" class="pk_lblsel2" for="sl3">"Copy" clipboard/buffer</label></div>'+
+									'<label style="vertical-align:top" class="pk_lblsel2" for="sl3">' + tr ('audioMass.draft.clipboard') + '</label></div>'+
 
-									'<div class="pk_row"><label for="slk0">Draft Name</label>' + 
-									'<input style="min-width:250px" placeholder="(optional) filename" maxlength="100" ' +
+									'<div class="pk_row"><label for="slk0">' + tr ('audioMass.draft.name') + '</label>' +
+									'<input style="min-width:250px" placeholder="' + tr ('audioMass.draft.filePlaceholder') + '" maxlength="100" ' +
 									'class="pk_txt" type="text" id="slk0" /></div>',
 
 								setup:function( q ) {
@@ -495,7 +514,7 @@
 										lblr.className = 'pk_dis';
 									} else {
 										q.el_body.getElementsByClassName('pk_check')[1].checked = true;
-										lblr.childNodes[1].textContent = app.ui.formatTime(region.start) + ' to ' + app.ui.formatTime(region.end);
+										lblr.childNodes[1].textContent = tr ('audioMass.draft.range', {start: app.ui.formatTime(region.start), end: app.ui.formatTime(region.end)});
 									}
 
 									// if no copy buffer
@@ -534,14 +553,14 @@
 
 							app.listenFor ('DidStoreDB', function ( obj, e ) {
 									var name = obj.id;
-									var txt = '<div style="padding:2px 0">id: ' + name + '</div>'+
-										'<div style="padding:2px 0"><span>durr: ' + obj.durr + 's</span>'+
+									var txt = '<div style="padding:2px 0">' + tr ('audioMass.draft.id') + ' ' + name + '</div>'+
+										'<div style="padding:2px 0"><span>' + tr ('audioMass.draft.duration') + ' ' + obj.durr + 's</span>'+
 										'&nbsp;&nbsp;&nbsp;'+
-										'<span>chan: ' + (obj.chans === 1 ? 'mono' : 'stereo') + '</span></div>'+
+										'<span>' + tr ('audioMass.draft.channel') + ' ' + (obj.chans === 1 ? tr ('audioMass.draft.mono') : tr ('audioMass.draft.stereo')) + '</span></div>'+
 										'<div style="padding:2px 0"><img src="' + obj.thumb + '" /></div>';
 
 									new PKSimpleModal ({
-										title : 'Succesfully Stored',
+										title : tr ('audioMass.draft.saved'),
 
 										ondestroy : function( q ) {
 											app.ui.InteractionHandler.on = false;
@@ -550,16 +569,16 @@
 
 										buttons:[
 											{
-												title:'OPEN IN NEW WINDOW',
+												title:tr ('audioMass.draft.openNewWindow'),
 												callback: function( q ) {
-													window.open ( window.location.pathname + '?local=' + name);
+													window.open ( window.location.pathname + '?lang=' + audioMassLanguage + '&local=' + name);
 
 													q.Destroy ();
 												}
 											}
 										],
 
-										body:'<p>Open in new window?</p>' + txt,
+										body:'<p>' + tr ('audioMass.draft.askNewWindow') + '</p>' + txt,
 										setup:function( q ) {
 											app.fireEvent ('RequestPause');
 											app.fireEvent( 'RequestRegionClear');
@@ -575,24 +594,25 @@
 					},
 
 					{
-						name: 'Open Local Drafts',
+						name: tr ('audioMass.draft.open'),
 						action: function ( e ) {
 
 							var datenow = new Date ();
+							var relativeTime = new Intl.RelativeTimeFormat (audioMassLanguage);
 							var time_ago = function ( arg ) {
 							    var a = (datenow - arg) / 1E3 >> 0;
-							    if (59 >= a) return datenow = 1 < a ? 's' : '', a + ' second' + datenow + ' ago';
-							    if (60 <= a && 3599 >= a) return a = Math.floor(a / 60), a + ' minute' + (1 < a ? 's' : '') + ' ago';
-							    if (3600 <= a && 86399 >= a) return a = Math.floor(a / 3600), a + ' hour' + (1 < a ? 's' : '') + ' ago';
-							    if (86400 <= a && 2592030 >= a) return a = Math.floor(a / 86400), a + ' day' + (1 < a ? 's' : '') + ' ago';
-							    if (2592031 <= a) return a = Math.floor(a / 2592E3), a + ' month' + (1 < a ? 's' : '') + ' ago';
+							    if (59 >= a) return relativeTime.format(-a, 'second');
+							    if (60 <= a && 3599 >= a) return a = Math.floor(a / 60), relativeTime.format(-a, 'minute');
+							    if (3600 <= a && 86399 >= a) return a = Math.floor(a / 3600), relativeTime.format(-a, 'hour');
+							    if (86400 <= a && 2592030 >= a) return a = Math.floor(a / 86400), relativeTime.format(-a, 'day');
+							    if (2592031 <= a) return a = Math.floor(a / 2592E3), relativeTime.format(-a, 'month');
 							};
 							var func = function ( fls ) {								
 								fls.ListSessions(function( ret ) {
 
 									var msg = '';
 									if (ret.length === 0) {
-										msg += 'No drafts found...';
+										msg += tr ('audioMass.draft.empty');
 									}
 									else
 									{
@@ -600,7 +620,7 @@
 										{
 											var curr = ret[i];
 											var date = new Date(curr.created);
-											var datestr =  (date.getMonth()+1) + '/' + 
+											var datestr = audioMassLanguage !== 'en' ? date.toLocaleString (audioMassLanguage) : (date.getMonth()+1) + '/' +
 															date.getDate() + '/' + 
 															date.getFullYear() + "  " + 
 															date.getHours() + ":" + 
@@ -610,23 +630,23 @@
 											var filename = curr.name || '-';
 											var duration = curr.durr;
 											var thumb    = curr.thumb;
-											var chns     = (curr.chans === 1 ? 'mono' : 'stereo');
+											var chns     = (curr.chans === 1 ? tr ('audioMass.draft.mono') : tr ('audioMass.draft.stereo'));
 
 											msg += '<div id="pk_' + curr.id + '" class="pk_lcldrf">'+
-											'<div style="padding-bottom:2px"><span><i class="pk_i">name:</i>' + filename + '</span></div>' +
-											'<div><span class="pk_lcls"><i class="pk_i">id:</i><strong>' + curr.id + '</strong><br/><i class="pk_i">chn:</i>'+ chns +'</span>' + 
-											'<span class="pk_lcls" style="width:50%;text-align:center"><i class="pk_i">date:</i><span>' + datestr + '<br/>'+ agostr +'</span></span>' +
-											'<span style="text-align:right;float:right" class="pk_lcls"><i class="pk_i">durr:</i>' + duration + 's</span></div><div>' +
+											'<div style="padding-bottom:2px"><span><i class="pk_i">' + tr ('audioMass.draft.itemName') + '</i>' + filename + '</span></div>' +
+											'<div><span class="pk_lcls"><i class="pk_i">' + tr ('audioMass.draft.id') + '</i><strong>' + curr.id + '</strong><br/><i class="pk_i">' + tr ('audioMass.draft.channelsShort') + '</i>'+ chns +'</span>' +
+											'<span class="pk_lcls" style="width:50%;text-align:center"><i class="pk_i">' + tr ('audioMass.draft.date') + '</i><span>' + datestr + '<br/>'+ agostr +'</span></span>' +
+											'<span style="text-align:right;float:right" class="pk_lcls"><i class="pk_i">' + tr ('audioMass.draft.duration') + '</i>' + duration + 's</span></div><div>' +
 
 											'<img class="pk_lcli" src="' + thumb + '" />' +
-											'<a class="pk_lcla2" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\', 3);">PLAY</a>' +
-											'<a class="pk_lcla" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\');">Open</a>';
+											'<a class="pk_lcla2" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\', 3);">' + tr ('audioMass.draft.play') + '</a>' +
+											'<a class="pk_lcla" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\');">' + tr ('audioMass.draft.openItem') + '</a>';
 
 											if (app.engine.is_ready) {
 												msg += '<a onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id +
-												 '\',1);" class="pk_lcla">Append to Current Track</a>';
+												 '\',1);" class="pk_lcla">' + tr ('audioMass.draft.append') + '</a>';
 											}
-											msg += '<a class="pk_lcla" style="color:#ad2b2b" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\',2);">Del</a>';
+											msg += '<a class="pk_lcla" style="color:#ad2b2b" onclick="PKAudioEditor.fireEvent(\'LoadDraft\',\'' + curr.id + '\',2);">' + tr ('audioMass.draft.delete') + '</a>';
 											msg += '</div></div>';
 										}
 									}
@@ -660,7 +680,7 @@
 									app.listenFor ('_lclStart', set_act_btn);
 
 									modal = new PKSimpleModal ({
-										title : 'Local Drafts',
+										title : tr ('audioMass.draft.title'),
 										clss  : 'pk_bigger',
 
 										ondestroy : function( q ) {
@@ -697,7 +717,7 @@
 
 							app.listenFor ('DidOpenDB', func);
 
-							if (!app.fls.on) app.fls.Init (function(err){if(err){alert("db error")}});
+							if (!app.fls.on) app.fls.Init (function(err){if(err){alert(tr ('audioMass.draft.storageError'))}});
 							else app.fireEvent ('DidOpenDB', app.fls);
 						},
 						setup: function () {
@@ -736,7 +756,7 @@
 												if (el)
 												{
 													if ( el.parentNode.children.length === 1 ) {
-														el.parentNode.innerHTML = 'No drafts found...';
+														el.parentNode.innerHTML = tr ('audioMass.draft.empty');
 													}
 													else el.parentNode.removeChild(el);
 
@@ -815,11 +835,11 @@
 										if (app.engine.is_ready && !append)
 										{
 											var mm = new PKSimpleModal ({
-												title : 'Open in Existing?',
-												body  : '<div>Open in new window, or in the current one?</div>',
+												title : tr ('audioMass.draft.openHereTitle'),
+												body  : '<div>' + tr ('audioMass.draft.chooseWindow') + '</div>',
 												buttons:[
 													{
-														title:'OPEN',
+														title:tr ('audioMass.dialog.open'),
 														clss:'pk_modal_a_accpt',
 														callback: function( q ) {
 															overwrite ();
@@ -828,10 +848,10 @@
 														}
 													},
 													{
-														title:'OPEN IN NEW',
+														title:tr ('audioMass.draft.openInNew'),
 														clss:'pk_modal_a_accpt',
 														callback: function( q ) {
-															window.open (window.location.pathname + '?local=' + name);
+															window.open (window.location.pathname + '?lang=' + audioMassLanguage + '&local=' + name);
 															q.Destroy ();
 														}
 													}
@@ -863,10 +883,10 @@
 				]
 			},
 			{
-				name:'Edit',
+				name:tr ('audioMass.edit.menu'),
 				children:[
 					{
-						name: 'Undo <span class="pk_shrtct">Shft+Z</span>',
+						name: tr ('audioMass.edit.undo') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Z</span>',
 						clss: 'pk_inact',
 						action: function () {
 							app.fireEvent ('StateRequestUndo');
@@ -875,12 +895,12 @@
 							app.listenFor ('DidStateChange', function ( undo_states, redo_states ) {
 								if (undo_states.length === 0)
 								{
-									obj.innerHTML = 'Undo <span class="pk_shrtct">Shft+Z</span>';
+									obj.innerHTML = tr ('audioMass.edit.undo') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Z</span>';
 									obj.classList.add ('pk_inact');
 								}
 								else
 								{
-									obj.innerHTML = 'Undo&nbsp;<i style="pointer-events:none">' + undo_states[undo_states.length - 1].desc + '</i><span class="pk_shrtct">Shft+Z</span>';
+									obj.innerHTML = tr ('audioMass.edit.undo') + '&nbsp;<i style="pointer-events:none">' + undo_states[undo_states.length - 1].desc + '</i><span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Z</span>';
 									obj.classList.remove ('pk_inact');
 								}
 							});
@@ -888,7 +908,7 @@
 					},
 					
 					{
-						name: 'Redo <span class="pk_shrtct">Shft+Y</span>',
+						name: tr ('audioMass.edit.redo') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Y</span>',
 						clss: 'pk_inact',
 						action: function () {
 							app.fireEvent ('StateRequestRedo');
@@ -897,12 +917,12 @@
 							app.listenFor('DidStateChange', function ( undo_states, redo_states ) {
 								if (redo_states.length === 0)
 								{
-									obj.innerHTML = 'Redo <span class="pk_shrtct">Shft+Y</span>';
+									obj.innerHTML = tr ('audioMass.edit.redo') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Y</span>';
 									obj.classList.add ('pk_inact');
 								}
 								else
 								{
-									obj.innerHTML = 'Redo&nbsp;<i style="pointer-events:none">' + redo_states[0].desc  + '</i><span class="pk_shrtct">Shft+Y</span>';
+									obj.innerHTML = tr ('audioMass.edit.redo') + '&nbsp;<i style="pointer-events:none">' + redo_states[0].desc  + '</i><span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+Y</span>';
 									obj.classList.remove ('pk_inact');
 								}
 							});
@@ -910,35 +930,35 @@
 					},
 
 					{
-						name: 'Play <span class="pk_shrtct">Space</span>',
+						name: tr ('audioMass.edit.play') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.space') + '</span>',
 						action: function () {
 							app.fireEvent ('RequestPlay');
 						}
 					},
 					
 					{
-						name: 'Stop',
+						name: tr ('audioMass.edit.stop'),
 						action: function () {
 							app.fireEvent ('RequestStop');
 						}
 					},
 					
 					{
-						name: 'Select All <span class="pk_shrtct">Shft+A</span>',
+						name: tr ('audioMass.edit.selectAll') + ' <span class="pk_shrtct">' + tr ('audioMass.shortcut.shiftShort') + '+A</span>',
 						action: function () {
 							app.fireEvent ('RequestSelect');
 						}
 					},
 					
 					{
-						name: 'Deselect All <span class="pk_shrtct">~</span>',
+						name: tr ('audioMass.edit.deselectAll') + ' <span class="pk_shrtct">~</span>',
 						action: function () {
 							app.fireEvent ('RequestDeselect');
 						}
 					},
 
 					{
-						name   : 'Channel Info/Flip',
+						name   : tr ('audioMass.edit.channelInfo'),
 						action : function () {
 							app.fireEvent ('RequestActionFXUI_Flip');
 						},
@@ -955,45 +975,45 @@
 				]
 			},
 			{
-				name:'Effects',
+				name:tr ('audioMass.effects.menu'),
 				children:[
 					{
-						name:'Gain',
+						name:tr ('audioMass.effects.gain.label'),
 						action:function () {
 							app.fireEvent ('RequestFXUI_Gain');
 						}
 					},
 
 					{
-						name:'Fade In',
+						name:tr ('audioMass.effects.fadeIn.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFX_FadeIn');
 						}
 					},
 
 					{
-						name:'Fade Out',
+						name:tr ('audioMass.effects.fadeOut.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFX_FadeOut');
 						}
 					},
 
                     {
-                        name: "Noise Reduction (Voice)",
+                        name: tr ('audioMass.effects.noiseReduction.label'),
                         action: function () {
                             app.fireEvent("RequestActionFX_NoiseRNN");
                         },
                     },
 
 					{
-						name   : 'Paragraphic EQ',
+						name   : tr ('audioMass.effects.paragraphicEq.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_ParaGraphicEQ');
 						}
 					},
 
 					{
-						name:'Compressor',
+						name:tr ('audioMass.effects.compressor.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Compressor');
 						}
@@ -1001,42 +1021,42 @@
 
 
 					{
-						name   : 'Normalize',
+						name   : tr ('audioMass.effects.normalize.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Normalize');
 						}
 					},
 
 					{
-						name   : 'Graphic EQ',
+						name   : tr ('audioMass.effects.graphicEq.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_GraphicEQ', 10);
 						}
 					},
 
 					{
-						name   : 'Graphic EQ (20 bands)',
+						name   : tr ('audioMass.effects.graphicEq.twentyBands'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_GraphicEQ', 20);
 						}
 					},
 
 					{
-						name   : 'Hard Limiter',
+						name   : tr ('audioMass.effects.hardLimiter.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_HardLimiter');
 						}
 					},
 
 					{
-						name   : 'Delay',
+						name   : tr ('audioMass.effects.delay.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Delay');
 						}
 					},
 
 					{
-						name:'Distortion',
+						name:tr ('audioMass.effects.distortion.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Distortion');
 						}
@@ -1044,42 +1064,42 @@
 
 
 					{
-						name:'Reverb',
+						name:tr ('audioMass.effects.reverb.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Reverb');
 						}
 					},
 
 					{
-						name   : 'Speed Up / Slow Down (pitch)',
+						name   : tr ('audioMass.effects.speed.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Speed');
 						}
 					},
 
 					{
-						name : 'Playback Rate',
+						name : tr ('audioMass.effects.rate.label'),
 						action:function () {
 							app.fireEvent ('RequestActionFXUI_Rate');
 						}
 					},
 
 					{
-						name   : 'Reverse',
+						name   : tr ('audioMass.effects.reverse.label'),
 						action : function () {
 							app.fireEvent ('RequestActionFX_Reverse');
 						}
 					},
 					
 					{
-						name   : 'Invert',
+						name   : tr ('audioMass.effects.invert.label'),
 						action : function () {
 							app.fireEvent ('RequestActionFX_Invert');
 						}
 					},
 
 					{
-						name   : 'Remove Silence',
+						name   : tr ('audioMass.effects.removeSilence.label'),
 						action : function () {
 							app.fireEvent ('RequestActionFX_RemSil');
 						}
@@ -1088,10 +1108,10 @@
 				]
 			},
 			{
-				name:'View',
+				name:tr ('audioMass.view.menu'),
 				children:[
 					{
-						name:'Follow Cursor  &#10004;',
+						name:tr ('audioMass.view.followCursor') + '  &#10004;',
 						action: function ( obj ) {
 							app.fireEvent ('RequestViewFollowCursorToggle');
 						},
@@ -1099,7 +1119,7 @@
 							// perhaps read from stored settings?
 
 							app.listenFor ('DidViewFollowCursorToggle', function ( val ) {
-								var txt = 'Follow Cursor';
+								var txt = tr ('audioMass.view.followCursor');
 
 								if (val) {
 									obj.innerHTML = txt + ' &#10004;';
@@ -1111,13 +1131,13 @@
 					},
 
 					{
-						name:'Peak Separators &#10004;',
+						name:tr ('audioMass.view.peakSeparators') + ' &#10004;',
 						action: function ( obj ) {
 							app.fireEvent ('RequestViewPeakSeparatorToggle');
 						},
 						setup: function ( obj ) {
 							app.listenFor ('DidViewPeakSeparatorToggle', function ( val ) {
-								var txt = 'Peak Separators';
+								var txt = tr ('audioMass.view.peakSeparators');
 								if (val) {
 									obj.innerHTML = txt + ' &#10004;';
 								} else {
@@ -1128,13 +1148,13 @@
 					},
 
 					{
-						name:'Timeline &#10004;',
+						name:tr ('audioMass.view.timeline') + ' &#10004;',
 						action: function ( obj ) {
 							app.fireEvent ('RequestViewTimelineToggle');
 						},
 						setup: function ( obj ) {
 							app.listenFor ('DidViewTimelineToggle', function ( val ) {
-								var txt = 'Timeline';
+								var txt = tr ('audioMass.view.timeline');
 								if (val) {
 									obj.innerHTML = txt + ' &#10004;';
 								} else {
@@ -1149,7 +1169,7 @@
 					},
 
 					{
-						name:'Frequency Analyser',
+						name:tr ('audioMass.view.frequencyAnalyser'),
 						action: function ( obj ) {
 							app.fireEvent ('RequestShowFreqAn', 'eq', [1]);
 						},
@@ -1157,7 +1177,7 @@
 							app.listenFor ('DidToggleFreqAn', function ( url, val ) {
 								if (url !== 'eq') return ;
 
-								var txt = 'Frequency Analyser';
+								var txt = tr ('audioMass.view.frequencyAnalyser');
 								if (val) {
 									obj.innerHTML = txt + ' &#10004;';
 								} else {
@@ -1168,7 +1188,7 @@
 					},
 
 					{
-						name:'Spectrum Analyser',
+						name:tr ('audioMass.view.spectrumAnalyser'),
 						action: function ( obj ) {
 							app.fireEvent ('RequestShowFreqAn', 'sp', [1]);
 						},
@@ -1176,7 +1196,7 @@
 							app.listenFor ('DidToggleFreqAn', function ( url, val ) {
 								if (url !== 'sp') return ;
 
-								var txt = 'Spectrum Analyser';
+								var txt = tr ('audioMass.view.spectrumAnalyser');
 								if (val) {
 									obj.innerHTML = txt + ' &#10004;';
 								} else {
@@ -1187,14 +1207,14 @@
 					},
 
 					{
-						name:'Tempo Tools',
+						name:tr ('audioMass.view.tempo'),
 						action: function ( obj ) {
 							app.fireEvent ('RequestActionTempo');
 						}
 					},
 
 					{
-						name:'ID3 Tags',
+						name:tr ('audioMass.view.id3'),
 						action: function ( obj ) {
 							app.fireEvent ('RequestActionID3');
 						}
@@ -1205,14 +1225,14 @@
 					},
 
 					{
-						name:'Center to Cursor <span class="pk_shrtct">[Tab]</span>',
+						name:tr ('audioMass.view.centerCursor') + ' <span class="pk_shrtct">[Tab]</span>',
 						action: function ( obj ) {
 							app.fireEvent ('RequestViewCenterToCursor');
 						}
 					},
 
 					{
-						name:'Reset Zoom <span class="pk_shrtct">[0]</span>',
+						name:tr ('audioMass.view.resetZoom') + ' <span class="pk_shrtct">[0]</span>',
 						action: function ( obj ) {
 							app.fireEvent ('RequestZoomUI', 0);
 						}
@@ -1221,19 +1241,19 @@
 				]
 			},
 			{
-				name:'Help',
+				name:tr ('audioMass.help.menu'),
 				children:[
 					{
-						name   : 'Store Offline Version',
+						name   : tr ('audioMass.help.storeOffline'),
 						action : function () {
 							if (window.location.href.indexOf('-cache') > 0) {
 
 								function onUpdateReady ( e ) {
-									if (confirm ('Would you like to refresh the page to load the newer version?'))
+									if (confirm (tr ('audioMass.help.refreshOffline')))
 										window.location.reload();
 								}
 								function downLoading ( e ) {
-									OneUp ('Downloading newer version', 1500);
+									OneUp (tr ('audioMass.help.downloadingOffline'), 1500);
 								}
 
 								window.applicationCache.onupdateready = onUpdateReady;
@@ -1248,10 +1268,10 @@
 								return ;
 							}
 
-							var message = 'This will open a new window that will try to store a local version in your browser'; // nicer text
+							var message = tr ('audioMass.help.offlineExplanation'); // nicer text
 
 							new PKSimpleModal ({
-								title : 'Open Offline Version?',
+								title : tr ('audioMass.help.openOffline'),
 
 								ondestroy : function( q ) {
 									app.ui.InteractionHandler.on = false;
@@ -1260,7 +1280,7 @@
 
 								buttons:[
 									{
-										title:'OPEN',
+										title:tr ('audioMass.dialog.open'),
 										callback: function( q ) {
 											window.open ('/index-cache.html');
 											q.Destroy ();
@@ -1283,7 +1303,7 @@
 						setup: function ( obj ) {
 							if (window.location.href.indexOf('-cache') > 0)
 							{
-								obj.innerHTML = 'Update Offline Version';
+								obj.innerHTML = tr ('audioMass.help.updateOffline');
 							}
 						}
 					},
@@ -1293,14 +1313,14 @@
 					},
 
 					{
-						name   : 'About',
+						name   : tr ('audioMass.help.about'),
 						action : function () {
-							window.open ('/about.html');
+							window.open ('about.html?lang=' + audioMassLanguage);
 						}
 					},
 
 					{
-						name   : 'See Welcome Message',
+						name   : tr ('audioMass.help.welcome'),
 						action : function () {
 							PKAudioEditor._deps.Wlc ();
 						}
@@ -1317,7 +1337,7 @@
 					// },
 
 					{
-						name   : 'SourceCode on Github',
+						name   : tr ('audioMass.help.sourceCode'),
 						action : function () {
 							window.open ('https://github.com/pkalogiros/audiomass');
 						}
@@ -1723,8 +1743,8 @@
 		btn_panner_left.className = 'pk_pan_btn';
 		btn_panner_right.className = 'pk_pan_btn';
 
-		btn_panner_left.innerHTML = '<strong>L</strong> ON';
-		btn_panner_right.innerHTML = '<strong>R</strong> ON';
+		btn_panner_left.innerHTML = '<strong>L</strong> ' + tr ('audioMass.dialog.on');
+		btn_panner_right.innerHTML = '<strong>R</strong> ' + tr ('audioMass.dialog.on');
 
 		panner_col_left.appendChild ( btn_panner_left );
 		panner_col_right.appendChild ( btn_panner_right );
@@ -1746,23 +1766,23 @@
 				if (val)
 				{
 					btn_panner_left.classList.remove ('pk_inact');
-					btn_panner_left.innerHTML = '<strong>L</strong> ON';
+					btn_panner_left.innerHTML = '<strong>L</strong> ' + tr ('audioMass.dialog.on');
 				}
 				else
 				{
 					btn_panner_left.classList.add ('pk_inact');
-					btn_panner_left.innerHTML = '<strong>L</strong> OFF';
+					btn_panner_left.innerHTML = '<strong>L</strong> ' + tr ('audioMass.dialog.off');
 				}
 			} else {
 				if (val)
 				{
 					btn_panner_right.classList.remove ('pk_inact');
-					btn_panner_right.innerHTML = '<strong>R</strong> ON';
+					btn_panner_right.innerHTML = '<strong>R</strong> ' + tr ('audioMass.dialog.on');
 				}
 				else
 				{
 					btn_panner_right.classList.add ('pk_inact');
-					btn_panner_right.innerHTML = '<strong>R</strong> OFF';
+					btn_panner_right.innerHTML = '<strong>R</strong> ' + tr ('audioMass.dialog.off');
 				}
 			}
 		});
@@ -1773,7 +1793,7 @@
 
 		var btn_zoom_in_h = d.createElement ('button');
 		btn_zoom_in_h.className = 'pk_btn pk_zoom_in_h';
-		btn_zoom_in_h.innerHTML = '+<span>Zoom In Horiz (+)</span>';
+		btn_zoom_in_h.innerHTML = '+<span>' + tr ('audioMass.transport.zoomInH') + '</span>';
 		btn_zoom_in_h.setAttribute ('tabIndex', -1);
 		btn_zoom_in_h.onclick = function () {
 			app.fireEvent ('RequestZoomUI', 'h', -1);
@@ -1782,7 +1802,7 @@
 
 		var btn_zoom_out_h = d.createElement ('button');
 		btn_zoom_out_h.className = 'pk_btn pk_zoom_out_h pk_inact';
-		btn_zoom_out_h.innerHTML = '&ndash;<span>Zoom Out Horiz (-)</span>';
+		btn_zoom_out_h.innerHTML = '&ndash;<span>' + tr ('audioMass.transport.zoomOutH') + '</span>';
 		btn_zoom_out_h.setAttribute ('tabIndex', -1);
 		btn_zoom_out_h.onclick = function () {
 			app.fireEvent ('RequestZoomUI', 'h', 1);
@@ -1791,7 +1811,7 @@
 
 		var btn_zoom_reset = d.createElement ('button');
 		btn_zoom_reset.className = 'pk_btn pk_zoom_reset pk_inact';
-		btn_zoom_reset.innerHTML = '[R] <span>Reset Zoom (0)</span>';
+		btn_zoom_reset.innerHTML = '[R] <span>' + tr ('audioMass.transport.resetZoom') + '</span>';
 		btn_zoom_reset.setAttribute ('tabIndex', -1);
 		btn_zoom_reset.onclick = function () {
 			app.fireEvent ('RequestZoomUI', 0);
@@ -1813,7 +1833,7 @@
 
 		var btn_zoom_in_v = d.createElement ('button');
 		btn_zoom_in_v.className = 'pk_btn pk_zoom_in_v';
-		btn_zoom_in_v.innerHTML = '&#x2195; +<span>Zoom In Vertically</span>';
+		btn_zoom_in_v.innerHTML = '&#x2195; +<span>' + tr ('audioMass.transport.zoomInV') + '</span>';
 		btn_zoom_in_v.setAttribute ('tabIndex', -1);
 		btn_zoom_in_v.onclick = function () {
 			app.fireEvent ('RequestZoomUI', 'v', -1);
@@ -1822,7 +1842,7 @@
 
 		var btn_zoom_out_v = d.createElement ('button');
 		btn_zoom_out_v.className = 'pk_btn pk_zoom_out_v';
-		btn_zoom_out_v.innerHTML = '&#x2195; &ndash;<span>Zoom Out Vertically</span>';
+		btn_zoom_out_v.innerHTML = '&#x2195; &ndash;<span>' + tr ('audioMass.transport.zoomOutV') + '</span>';
 		btn_zoom_out_v.setAttribute ('tabIndex', -1);
 		btn_zoom_out_v.onclick = function () {
 			app.fireEvent ('RequestZoomUI', 'v', 1);
@@ -2074,17 +2094,17 @@
 		// change temp message, it's pretty ugly #### TODO
 		var ttmp = d.createElement('div');
 		ttmp.className = 'pk_tmpMsg';
-		ttmp.innerHTML = 'Drag n drop an Audio File in this window, or click ' +
+		ttmp.innerHTML = tr ('audioMass.open.dropHint', {sample:
 		'<a style="white-space:nowrap;border:1px solid;border-radius:23px;padding:5px 18px;font-size:0.94em;margin-left:5px" '+
-		'onclick="PKAudioEditor.engine.LoadSample()">here to use a sample</a>';
+		'onclick="PKAudioEditor.engine.LoadSample()">' + tr ('audioMass.open.sampleLink') + '</a>'});
 		main_audio_view.appendChild( ttmp );
 
 		var ttmp2 = d.createElement('div');
 		ttmp2.className = 'pk_tmpMsg2';
-		ttmp2.innerHTML = '<span>Please Wait...</span><div class="pk_mload"><div></div></div>' + 
+		ttmp2.innerHTML = '<span>' + tr ('audioMass.status.wait') + '</span><div class="pk_mload"><div></div></div>' +
 			'<div class="pk_prc"><span>0%</span>' + 
 			'<button tabIndex="-1" class="pk_btn" '+
-			'onclick="PKAudioEditor.fireEvent(\'RequestCancelModal\');">cancel</button></div>';
+			'onclick="PKAudioEditor.fireEvent(\'RequestCancelModal\');">' + tr ('audioMass.status.cancel') + '</button></div>';
 
 		d.body.appendChild( ttmp2 );
 		UI.loaderEl = ttmp2;
@@ -2119,7 +2139,7 @@
 		// play button
 		var btn_stop = d.createElement ('button');
 		btn_stop.setAttribute ('tabIndex', -1);
-		btn_stop.innerHTML = '<span>Stop Playback (Space)</span>';
+		btn_stop.innerHTML = '<span>' + tr ('audioMass.transport.stop') + '</span>';
 		btn_stop.className = 'pk_btn pk_stop icon-stop2';
 		btn_stop.onclick = function() {
 			UI.fireEvent('RequestStop');
@@ -2129,7 +2149,7 @@
 		var btn_play = d.createElement ('button');
 		btn_play.setAttribute ('tabIndex', -1);
 		btn_play.className = 'pk_btn pk_play icon-play3';
-		btn_play.innerHTML = '<span>Play (Space)</span>';
+		btn_play.innerHTML = '<span>' + tr ('audioMass.transport.play') + '</span>';
 		transport.appendChild ( btn_play );
 		btn_play.onclick = function() {
 			UI.fireEvent('RequestPlay');
@@ -2145,7 +2165,7 @@
 		var btn_pause = d.createElement ('button');
 		btn_pause.setAttribute('tabIndex', -1);
 		btn_pause.className = 'pk_btn pk_pause icon-pause2';
-		btn_pause.innerHTML = '<span>Pause (Shift+Space)</span>';
+		btn_pause.innerHTML = '<span>' + tr ('audioMass.transport.pause') + '</span>';
 		transport.appendChild ( btn_pause );
 		btn_pause.onclick = function() {
 			UI.fireEvent('RequestPause');
@@ -2155,7 +2175,7 @@
 		var btn_loop = d.createElement ('button');
 		btn_loop.setAttribute('tabIndex', -1);
 		btn_loop.className = 'pk_btn pk_loop icon-loop';
-		btn_loop.innerHTML = '<span>Toggle Loop (L)</span>';
+		btn_loop.innerHTML = '<span>' + tr ('audioMass.transport.loop') + '</span>';
 		transport.appendChild ( btn_loop );
 		btn_loop.onclick = function() {
 			UI.fireEvent('RequestSetLoop');
@@ -2169,7 +2189,7 @@
 		var btn_back_jump = d.createElement ('button');
 		btn_back_jump.setAttribute('tabIndex', -1);
 		btn_back_jump.className = 'pk_btn pk_back_jump icon-backward2';
-		btn_back_jump.innerHTML = '<span>Seek (left arrow)</span>';
+		btn_back_jump.innerHTML = '<span>' + tr ('audioMass.transport.seekLeft') + '</span>';
 		transport.appendChild ( btn_back_jump );
 
 		///////////////////////////////////////////////////////////
@@ -2249,7 +2269,7 @@
 		var btn_front_jump = d.createElement ('button');
 		btn_front_jump.setAttribute('tabIndex', -1);
 		btn_front_jump.className = 'pk_btn pk_front_jump icon-forward3';
-		btn_front_jump.innerHTML = '<span>Seek (right arrow)</span>';
+		btn_front_jump.innerHTML = '<span>' + tr ('audioMass.transport.seekRight') + '</span>';
 		transport.appendChild ( btn_front_jump );
 
 		var btn_frnt_focus = false;
@@ -2448,7 +2468,7 @@
 		var btn_back_total = d.createElement ('button');
 		btn_back_total.setAttribute('tabIndex', -1);
 		btn_back_total.className = 'pk_btn icon-previous2';
-		btn_back_total.innerHTML = '<span>Seek Start (Shift + left arrow)</span>';
+		btn_back_total.innerHTML = '<span>' + tr ('audioMass.transport.seekStart') + '</span>';
 		transport.appendChild ( btn_back_total );
 		btn_back_total.onclick = function() {
 			UI.fireEvent( 'RequestRegionClear');
@@ -2459,7 +2479,7 @@
 		var btn_front_total = d.createElement ('button');
 		btn_front_total.setAttribute('tabIndex', -1);
 		btn_front_total.className = 'pk_btn icon-next2';
-		btn_front_total.innerHTML = '<span>Seek End (Shift + right arrow)</span>';
+		btn_front_total.innerHTML = '<span>' + tr ('audioMass.transport.seekEnd') + '</span>';
 		btn_front_total.onclick = function() {
 			UI.fireEvent( 'RequestRegionClear');
 			UI.fireEvent( 'RequestSeekTo', 0.996);
@@ -2471,7 +2491,7 @@
 		var btn_rec = d.createElement ('button');
 		btn_rec.setAttribute('tabIndex', -1);
 		btn_rec.className = 'pk_btn icon-rec';
-		btn_rec.innerHTML = '<span>Record (R)</span>';
+		btn_rec.innerHTML = '<span>' + tr ('audioMass.transport.record') + '</span>';
 		btn_rec.onclick = function() {
 			if (this.getAttribute('disabled') === 'disabled') {
 				this.blur (); return ;
@@ -2613,35 +2633,35 @@
 
 			var main_context = PKAudioEditor._deps.ContextMenu ( avv );
 
-			main_context.addOption ('Select Visible View', function( e,x,i ) {
+			main_context.addOption (tr ('audioMass.transport.selectVisible'), function( e,x,i ) {
 				UI.fireEvent ('RequestRegionSet');
 			}, false );
 
-			main_context.addOption ('Reset Zoom', function( e ) {
+			main_context.addOption (tr ('audioMass.view.resetZoom'), function( e ) {
 				UI.fireEvent ('RequestZoomUI', 0);
 			}, false );
 
-			main_context.addOption ('Set Volume/Gain', function( e ) {
+			main_context.addOption (tr ('audioMass.transport.setVolume'), function( e ) {
 				UI.fireEvent ('RequestFXUI_Gain');
 			}, false );
 
-			main_context.addOption ('Copy', function( e ) {
+			main_context.addOption (tr ('audioMass.edit.copy'), function( e ) {
 				var region = PKAudioEditor.engine.wavesurfer.regions.list[0];
 				if (!region) return ;
 
 				UI.fireEvent( 'RequestActionCopy');
 			}, false );
-			main_context.addOption ('Paste', function( e ) {
+			main_context.addOption (tr ('audioMass.edit.paste'), function( e ) {
 				if (!copable) return ;
 				UI.fireEvent( 'RequestActionPaste');
 			}, false );
-			main_context.addOption ('Cut', function( e ) {
+			main_context.addOption (tr ('audioMass.edit.cut'), function( e ) {
 				var region = PKAudioEditor.engine.wavesurfer.regions.list[0];
 				if (!region) return ;
 
 				UI.fireEvent( 'RequestActionCut', 1);
 			}, false );
-			main_context.addOption ('Insert Silence', function( e ) {
+			main_context.addOption (tr ('audioMass.edit.insertSilence'), function( e ) {
 				UI.fireEvent ('RequestFXUI_Silence', 0); // #### call effect
 			}, false );
 			// --- 
@@ -2778,7 +2798,7 @@
 				// UI.footer.volumeGaugeInner.style.width = '0%';
 				volume1 = 100;
 
-				UI.footer.volumeGaugePeaker.setAttribute ('title', 'Peak at ' + PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2) );
+				UI.footer.volumeGaugePeaker.setAttribute ('title', tr ('audioMass.status.peakAt', {time: PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2)}) );
 				if (loudness[1] > 0) {
 					UI.footer.volumeGaugePeaker2.className = 'pk_peaker pk_act';
 					
@@ -2786,7 +2806,7 @@
 					// UI.footer.volumeGaugeInner2.style.width = '0%';
 					volume2 = 100;
 
-					UI.footer.volumeGaugePeaker2.setAttribute ('title', 'Peak at ' + PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2) );
+					UI.footer.volumeGaugePeaker2.setAttribute ('title', tr ('audioMass.status.peakAt', {time: PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2)}) );
 				}
 			}
 			else if (loudness[1] > 0) {
@@ -2796,7 +2816,7 @@
 				// UI.footer.volumeGaugeInner2.style.width = '0%';
 				volume2 = 100;
 
-				UI.footer.volumeGaugePeaker2.setAttribute ('title', 'Peak at ' + PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2) );
+				UI.footer.volumeGaugePeaker2.setAttribute ('title', tr ('audioMass.status.peakAt', {time: PKAudioEditor.engine.wavesurfer.getCurrentTime().toFixed(2)}) );
 			}
 			else
 			{
@@ -2830,7 +2850,7 @@
 		var copy_btn = d.createElement ('button');
 		copy_btn.setAttribute('tabIndex', -1);
 		copy_btn.className = 'pk_btn icon-files-empty pk_inact';
-		copy_btn.innerHTML = '<span>Copy Selection (Shift + C)</span>';
+		copy_btn.innerHTML = '<span>' + tr ('audioMass.transport.copy') + '</span>';
 		actions.appendChild ( copy_btn );
 
 		copy_btn.onclick = function() {
@@ -2848,7 +2868,7 @@
 		var paste_btn = d.createElement ('button');
 		paste_btn.setAttribute('focusable', 'false');
 		paste_btn.className = 'pk_btn icon-file-text2 pk_inact';
-		paste_btn.innerHTML = '<span>Paste Selection (Shift + V)</span>';
+		paste_btn.innerHTML = '<span>' + tr ('audioMass.transport.paste') + '</span>';
 		actions.appendChild ( paste_btn );
 
 		paste_btn.onclick = function() {
@@ -2859,7 +2879,7 @@
 		var cut_btn = d.createElement ('button');
 		cut_btn.setAttribute('tabIndex', -1);
 		cut_btn.className = 'pk_btn icon-scissors pk_inact';
-		cut_btn.innerHTML = '<span>Cut Selection (Shift + X)</span>';
+		cut_btn.innerHTML = '<span>' + tr ('audioMass.transport.cut') + '</span>';
 		actions.appendChild ( cut_btn );
 
 		cut_btn.onclick = function() {
@@ -2870,7 +2890,7 @@
 		var silence_btn = d.createElement ('button');
 		silence_btn.setAttribute('tabIndex', -1);
 		silence_btn.className = 'pk_btn icon-silence';
-		silence_btn.innerHTML = '<span>Insert Silence (Shift + N)</span>';
+		silence_btn.innerHTML = '<span>' + tr ('audioMass.transport.silence') + '</span>';
 		actions.appendChild ( silence_btn );
 		
 		UI.KeyHandler.addCallback ('KeyShiftN', function( k ) {
@@ -2889,16 +2909,18 @@
 		var selection = d.createElement( 'div' );
 		selection.className = 'pk_selection';
 		selection.innerHTML = '<div class="pk_sellist">' + 
-			'<span class="pk_title">Selection:</span>' + 
-			'<div><span class="title">Start:</span><span class="s_s pk_dat">-</span></div>' + 
-			'<div><span class="title">End:</span><span class="s_e pk_dat">-</span></div>' + 
-			'<div><span  class="title">Duration:</span><span class="s_d pk_dat">-</span></div>' +
+			'<span class="pk_title">' + tr ('audioMass.selection.title') + '</span>' +
+			'<div><span class="title">' + tr ('audioMass.selection.start') + '</span><span class="s_s pk_dat">-</span></div>' +
+			'<div><span class="title">' + tr ('audioMass.selection.end') + '</span><span class="s_e pk_dat">-</span></div>' +
+			'<div><span  class="title">' + tr ('audioMass.selection.duration') + '</span><span class="s_d pk_dat">-</span></div>' +
 		'</div>';
 		
 		var btn_clear_selection = d.createElement ('button');
 		btn_clear_selection.setAttribute('tabIndex', -1);
 		btn_clear_selection.className = 'pk_btn icon-clearsel pk_inact';
-		btn_clear_selection.innerHTML = '<span>Clear Selection (Q key)</span>';
+		btn_clear_selection.innerHTML = '<span>' + tr ('audioMass.selection.clearShortcut') + '</span>';
+		btn_clear_selection.style.setProperty ('--audio-mass-clear', JSON.stringify (tr ('audioMass.selection.clear')));
+		btn_clear_selection.style.setProperty ('--audio-mass-clear-short', JSON.stringify (tr ('audioMass.selection.clearShort')));
 
 		var sel_spans = selection.getElementsByClassName('pk_dat');
 		UI.listenFor ('DidCreateRegion', function ( region ) {

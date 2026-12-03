@@ -79,10 +79,22 @@ connected and the address to paste.
   studio's Activity journal as what was done, to what and its name; a job is written as
   started. Reads, the window's own controls (`ui_*`, the player, the create form, the video
   editor, the visualizer) and answers that store nothing leave no line. A tool that writes
-  over what was stored (a song or playlist edit, a dataset prepared again, stems made again,
-  karaoke, MIDI, a cover) is marked destructive, so your client asks the user first.
+  over what was stored (a song or playlist edit, a song rating, a dataset prepared again,
+  stems made again, karaoke, MIDI, a cover) is marked destructive, so your client asks
+  the user first.
 - **A like lives with the song**: `library_liked` (the latest like first) and
-  `library_song_like` work without the window open.
+  `library_song_like` work without the window open. A like alone has no rating.
+  `library_song_rate` takes `song_id` and a required `rating`: an integer from 1
+  to 5 also likes the song if needed and records `rated` in the journal, with the
+  level as text (for example, `"4"`). Explicit `rating: null` clears only the
+  rating, leaves the like in place, and records `unrated`. To remove the like,
+  use `library_song_like` with `liked: false` (journal: `unliked`). The tool is
+  marked destructive because unliking also clears any saved rating. Before
+  unliking, tell the user that both the like and any saved rating will be removed
+  and wait for confirmation. `liked: true` does not set or clear a rating.
+  Compact rows from `library_liked` and `library_songs_list` show the stored
+  `rating` or `null`. Use `library_songs_list` with `min_rating` (1–5) to exclude
+  songs below that level and songs without a rating.
 - **A stem belongs to its song**: the window shows it under the song it was separated
   from, `stems_split` on a song that has stems replaces the ones it makes again, and a stem
   itself is not split.
@@ -113,7 +125,10 @@ For a native ACE-Step or MiniMax song, call `ace_music_profiles` or `minimax_mus
 Use `native_music_runtime_status` with `engine` set to `acestep-cpp` or
 `minimaxmusic-cpp` to check the pinned runtime. `native_music_runtime_install`
 starts an installation. Follow progress with the status tool and use
-`native_music_runtime_cancel` to stop an active download. Model weights are separate.
+`native_music_runtime_cancel` to stop an active download. Model weights are separate:
+`native_music_model_install` with `engine` and `profile` downloads what that set lacks,
+and the profiles call shows `installing`, `download` and `missing_bytes` while it runs;
+`native_music_model_cancel` stops it and keeps the files already verified.
 For offline provisioning, launch Studio with `STUDIO_NATIVE_RUNTIME_CACHE` pointing
 to a directory containing the runtime-only archives under their original names.
 The same optional cache is verified during release builds. Studio checks the
@@ -461,29 +476,29 @@ move around. Check the result with `ui_screenshot`.
   where they were; `directory: null` brings them back), `storage_cancel`.
 - **models**: `models_status`, `models_catalog`, `models_download`, `models_adopt` (files already on disk), `models_select`, `models_preset` (`ruach`: Ruach Studio's fine-tune and their YuE2-VAE-RS x3 decoder set up in one step), `models_own_list`, `models_own_select`, `models_own_cancel`, `models_own_discard` (what a stopped community download left), `models_own_remove` and `models_own_reveal` (your own YuE2 fine-tune in GGUF from `models/yue2-cpp/own` in place of the set's backbone, or a community model from the catalog, downloaded there first), `models_cancel_download`, `models_remove`, `models_update_plan` (what this release updates, adds and no longer needs, with the reasons: the update screen), `models_update_apply` (its button: downloads, then removes what former releases left), `models_update_later` (its «Later»).
 - **engine**: `engine_options_get`, `engine_options_set`, `engine_restart`, `engine_pause` (stops the Studio-managed YuE2 engine after active songs and scores finish or are cancelled, while library playback stays available), `engine_resume` (starts it again with the selected models and options), `engine_logs`, `diagnostics_get` (the diagnostics and their text for an issue), `diagnostics_report` (a bug-report zip in the data folder's reports), `problem_preview` (exactly what a report would send), `problem_report` (a problem reported without a GitHub account: Studio Hub's bot opens a public issue and answers its number and url; a refusal by code - field, rate, not_configured, busy, unreachable - means the GitHub form). After the card ran out of memory on a song the studio makes it once more with a smaller KV cache and keeps that step for the card (`in_effect.max_seq_reason` is `fitted`); `engine_fitted_cache_reset` goes back to the model's full context.
-- **song**: `song_defaults` (what a field left out becomes), `song_create` (playlist_id puts the made songs into a playlist), `song_job_get`, `song_jobs_list`, `song_job_cancel`, `song_replay`, `song_tokenize`, `song_job_dismiss` (an ended job's card off the page), `song_job_score_again` (a song failed with `score_unsingable_strength` made again with its LoRA at 1.0 on Composition), `song_job_again` (a song failed with `not_audio` made again with the same request).
+- **song**: `song_defaults` (what a field left out becomes), `song_create` (playlist_id puts the made songs into a playlist), `song_job_get`, `song_jobs_list`, `song_job_cancel`, `song_replay`, `song_tokenize`, `song_prompt_check` (MiniMax Music3: the caption and lyrics against the engine's 5000-token budget, words the engine drops after a section tag, a caption that does not say who sings), `song_job_dismiss` (an ended job's card off the page), `song_job_score_again` (a song failed with `score_unsingable_strength` made again with its LoRA at 1.0 on Composition), `song_job_again` (a song failed with `not_audio` made again with the same request).
+- **ace**: `ace_plan` (ACE-Step's language model on a native set: `inspire` turns a one-line idea into a caption, lyrics and metadata, `format` completes the metadata of what is written; nothing is rendered), `ace_understand` (ACE-Step listens to a library song: its caption, lyrics, metadata and the audio codes a render can follow), `minimax_components_list` (MiniMax Music3's files by role and whether each is on disk; `create_music` with `minimax.components` for all five roles renders with them in place of the set's own), `ace_dits_list` (every ACE-Step DiT of the catalogue and whether it is on disk; `create_music` with `ace.synth_model` renders with one in place of the set's own, and the lego, extract and complete tasks need a base one), `ace_dit_install` / `ace_dit_install_cancel` (download one DiT or stop it).
 - **score**: `score_compose`, `score_chord_bed`, `score_backing_tempo` (Beat This tempo estimate for a library song, with the listening pack installed), `score_backing_harmony` (read-only key, chord and repeated-section suggestions for a library song, with uncertain intervals omitted), `score_job_get`, `score_job_cancel`, `score_transcribe`, `score_match_sections`, `score_to_midi` (base64 .mid), `score_instrumental` (the voice's melody to the instrument), `score_vocal_octave`, `score_from_midi` (a .mid path), `score_mark` (sections from style and lyrics).
 - **writing**: `writing_guide`, `writing_examples`.
 - **assistant**: `assistant_requests_wait`, `assistant_request_answer` (when you are the assistant), `assistant_sections`, `assistant_write`, `assistant_status`, `assistant_set`, `assistant_local_models`, `assistant_cli_agents` (Claude Code, Codex, opencode, Antigravity, Muse Code: installed or how to install), `assistant_runtime`, `assistant_model_install`, `assistant_model_remove`, `assistant_cancel_download`, `assistant_start`, `assistant_stop`.
 - `library_migration_sources_list` returns the installed ACE-Step and MiniMax Studio libraries known to the shared local registry, with the path and version of each source.
 - `library_migration_import` copies songs, media and ordered playlists from the previewed `path`. Repeating it for the same source directory skips imported records and preserves edits made in YuE2.
 - `library_migration_preview` takes the absolute `path` of an ACE-Step or MiniMax Studio folder (or its `data` directory). It opens the old library read-only and returns songs with available and missing media, plus each playlist’s ordered song IDs.
-- **library**: `library_songs_list` (since/until), `library_liked`, `library_song_like`, `library_song_get`, `library_song_rename` (set the title), `library_song_update`, `library_song_delete` (to the bin for 30 days, with its stems), `library_trash_list`, `library_trash_restore`, `library_trash_delete` (for good), `library_trash_empty`, `library_import_audio`, `library_file_tags_get`, `library_file_tags_set`, `library_song_files`, `library_version_select`, `library_version_delete`, `library_song_describe_style` (by ear, for a cover of a recording without one), `recording_describe_style` (the same for an audio file on disk), `library_song_note_set` (the song's note).
+- **library**: `library_songs_list` (since/until/min_rating), `library_liked`, `library_song_like`, `library_song_rate`, `library_song_get`, `library_song_rename` (set the title), `library_song_update`, `library_song_lyrics_set` (only the words; an empty string clears them), `library_song_delete` (to the bin for 30 days, with its stems), `library_trash_list`, `library_trash_restore`, `library_trash_delete` (for good), `library_trash_empty`, `library_import_audio`, `library_file_tags_get`, `library_file_tags_set`, `library_song_files`, `library_version_select`, `library_version_delete`, `library_song_describe_style` (by ear, for a cover of a recording without one), `recording_describe_style` (the same for an audio file on disk), `library_song_note_set` (the song's note).
 - `album_reorder` saves the library album order. Pass `ids` containing every album ID exactly once. The track order within each album is preserved.
 - **playlist**: `playlist_list`, `playlist_create`, `playlist_update`, `playlist_delete`, `playlist_get`, `playlist_select_preferred_take` (records a member as `preferred_song_id`).
 - **cover**: `cover_draw`, `cover_templates_get`, `cover_templates_set`, `cover_set_from_file`, `cover_prompt_render`, `cover_look_get`, `cover_look_set` (the photo or pattern of tracks without a cover, unique: each track's pattern drawn from its words and music style, kept in the file or not), `cover_scenes`, `cover_photos_search`, `video_backgrounds_search`, `song_cover_photo_set`, `song_cover_pattern_set`.
 - **karaoke**: `karaoke_make`, `karaoke_settings_get`, `karaoke_settings_set`, `recogniser_install`, `recogniser_remove`, `recogniser_cancel_download`, `karaoke_delete`, `karaoke_set` (the person's own .srt, .ass or .lrc, or edited LRC lines), `lyrics_recognise` (the lyrics a song or an audio file sings, heard by the karaoke recogniser).
-- **stems**: `stems_split`, `stems_get`.
+- **stems**: `stems_split`, `stems_get`, `stems_cancel`.
 - **separator**: `separator_status`, `separator_runtime`, `separator_runtime_install`, `separator_cancel_download`, `separator_install`, `separator_remove`, `separator_settings_get`, `separator_settings_set`.
+- **where tools compute**: `tool_devices_get`, `tool_device_set` — one device per tool (stems, midi, restore, recognise, effects, foley, voice): auto, cuda (the card of any make: CUDA, Vulkan or Metal) or cpu, and the audio.cpp build it becomes here.
 - **midi**: `midi_status`, `midi_transcribe`, `midi_get`, `midi_delete`, `midi_install`, `midi_remove`, `midi_cancel`, `midi_set` (a .mid of your own).
 - **processing**: `processing_start`, `processing_get`, `processing_keep`, `processing_discard`, `processing_set_reference`.
 - **vst**: `vst_list`, `vst_scan`, `vst_open_editor`.
 - **lora**: `lora_list`, `lora_install_catalog`, `lora_search_hf`, `lora_hf_files`, `lora_install_hf`, `lora_update`, `lora_delete`, `lora_import_folder` (every LoRA of a folder, linked without a copy), `lora_import_files`, `lora_cancel_download`, `lora_export_comfyui` (a trained LoRA as one file for ComfyUI's native YuE2).
-- **Rollback**: `music_installed_package_list` reads local package versions and retained generation IDs offline. `music_package_rollback` restores the previous generation from package status and pauses automatic replacement of that package until the next explicit upgrade.
-- **Installed package updates**: `music_package_updates_get` lists available changes offline. `music_package_update_mode_set` persists manual, notify or auto. Automatic downloads apply only to installed packages.
-- **Music engine packages**: `music_engine_catalog_list` reads the local catalogue; `music_engine_catalog_refresh` checks the signed channel for new packages. `music_engine_package_install` activates a verified generation and reuses unchanged files. `music_engine_package_status` verifies the selected generation against its saved signed catalogue. `music_model_package_install` installs signed weights. `music_model_package_status` checks the engine/model pair. `music_package_progress` shows the file and bytes in flight; `music_package_cancel` interrupts installation before activation.
-- **RVC voices**: `rvc_voices_list` lists the voices installed in Studio Tools. `rvc_voice_import` takes an exported inference checkpoint at `model_path` and an optional filled FAISS `index_path`. `rvc_catalog_list` shows up to 20 curated voices with source and license. Filter by `query` (name and source labels), `vocal_style`, `rvc_version`, `sample_rate_hz`, and `has_index`; `total` counts the matching voices. Continue with the same filters and `offset` set to the returned `next_offset`. `rvc_catalog_refresh` retrieves the signed voice catalogue using the installed component channel. Listing and installing use the accepted catalogue, with the shipped snapshot available offline when no valid update is cached. `rvc_catalog_install` verifies and installs the chosen ID. `rvc_catalog_progress_get` follows the active transfer or verification. `rvc_voice_remove` removes a voice and any index by its installed ID, keeping rendered songs. `rvc_backend_status` reports availability without starting the worker. `rvc_apply_install` installs audio.cpp and its RVC support weights. On Apple Silicon with macOS 13 or newer, the managed vocal-fast-rs runtime uses CPU. Compatible NVIDIA RTX hosts on Windows and Linux use TensorRT-RTX. `rvc_native_runtime_install` starts the verified download, `rvc_native_runtime_status` shows its `backend` and progress, and `rvc_native_runtime_cancel` cancels it. Pass `metal: true` to the native runtime tools to select the separate experimental Metal component. Request `backend: "vocal-fast-metal"` when applying a voice. Metal executes supported projections on the GPU and keeps other graph operators on the CPU. The worker checks for a usable Metal device at startup. Use `rvc_apply` with the song and installed voice IDs after separation. It saves a new song with the converted vocal and the existing accompaniment. Use `backend` to choose `auto`, `vocal-fast-rs`, or `audio.cpp`. Auto tries the native worker when available and can use installed audio.cpp after a native backend failure. The returned take includes the requested and effective backend and any fallback diagnostic. Use `rvc_voice_select` to remember the voice used by `rvc_quick_start`. Read the remembered choice with `rvc_voice_selection_get`. Quick RVC separates missing stems and reuses the saved take on repeat. Set `song_create.rvc_after` to a voice and optional backend to save a second take after successful generation. Follow work with `rvc_quick_list` or `rvc_quick_get` and cancel before saving with `rvc_quick_cancel`.
-- **dataset**: `dataset_import_folder`, `dataset_reveal`, `dataset_song_files`, `dataset_prepare_train_after`, `dataset_get`, `dataset_create`, `dataset_add_folder`, `dataset_add_library_songs`, `dataset_update`, `dataset_delete`, `dataset_song_update`, `dataset_song_describe_style` (wait for an active song, then listen and save the style), `dataset_song_delete`, `lyrics_syllables` (each sung line with its syllables, as the score counts them), `lyrics_find`, `dataset_prepare`, `dataset_take_as_is` (no assistant: found lyrics and heard styles kept as they are), `dataset_prepare_cancel`.
+- **Component catalogue**: `components_status` names the catalogue the studio downloads its engines, models, runtimes and RVC voices from (its sequence, date, built-in or downloaded, and the last refresh error). `components_refresh` fetches the published one, checks its signature and keeps it only when it is newer; the studio also checks at start and once a day.
+- **RVC voices**: `rvc_voices_list` lists the voices installed in Studio Tools. `rvc_voice_import` takes an exported inference checkpoint at `model_path` and an optional filled FAISS `index_path`. `rvc_catalog_list` shows up to 20 curated voices with source and license. Filter by `query` (name and source labels), `vocal_style`, `rvc_version`, `sample_rate_hz`, and `has_index`; `total` counts the matching voices. Continue with the same filters and `offset` set to the returned `next_offset`. `rvc_catalog_refresh` checks the component catalogue for newer voices. Listing and installing use the catalogue in use, which works offline. `rvc_catalog_install` verifies and installs the chosen ID. `rvc_catalog_progress_get` follows the active transfer or verification. `rvc_voice_remove` removes a voice and any index by its installed ID, keeping rendered songs. `rvc_backend_status` reports availability without starting the worker. `rvc_apply_install` installs audio.cpp and its RVC support weights. Use `rvc_apply_install_cancel` without arguments to cancel that download. On Apple Silicon with macOS 13 or newer, the managed vocal-fast-rs runtime uses CPU. Compatible NVIDIA RTX hosts on Windows and Linux use TensorRT-RTX. `rvc_native_runtime_install` starts the verified download, `rvc_native_runtime_status` shows its `backend` and progress, and `rvc_native_runtime_cancel` cancels it. Pass `metal: true` to the native runtime tools to select the separate experimental Metal component. Request `backend: "vocal-fast-metal"` when applying a voice. Metal executes supported projections on the GPU and keeps other graph operators on the CPU. The worker checks for a usable Metal device at startup. Use `rvc_apply` with the song and installed voice IDs after separation. It saves a new song with the converted vocal and the existing accompaniment. Use `backend` to choose `auto`, `vocal-fast-rs`, or `audio.cpp`. Auto tries the native worker when available and can use installed audio.cpp after a native backend failure. The returned take includes the requested and effective backend and any fallback diagnostic. Use `rvc_voice_select` to remember the voice used by `rvc_quick_start`. Read the remembered choice with `rvc_voice_selection_get`. Quick RVC separates missing stems and reuses the saved take on repeat. Set `song_create.rvc_after` to a voice and optional backend to save a second take after successful generation. Follow work with `rvc_quick_list` or `rvc_quick_get` and cancel before saving with `rvc_quick_cancel`.
+- **dataset**: `dataset_import_folder`, `dataset_reveal`, `training_own_base_reveal`, `dataset_song_files`, `dataset_prepare_train_after`, `dataset_get`, `dataset_create`, `dataset_add_folder`, `dataset_add_library_songs`, `dataset_update`, `dataset_delete`, `dataset_song_update`, `dataset_song_describe_style` (wait for an active song, then listen and save the style), `dataset_song_delete`, `lyrics_syllables` (each sung line with its syllables, as the score counts them), `lyrics_find`, `dataset_prepare`, `dataset_take_as_is` (no assistant: found lyrics and heard styles kept as they are), `dataset_prepare_cancel`.
 - **training**: `training_pack_cancel`, `training_status`, `training_pack_install`, `training_listen_pack_install`, `training_listen_pack_cancel`, `training_start`, `training_continue`, `training_cancel`, `training_checkpoint_install`, `training_run_delete`.
 - **ui**: `ui_screenshot`, `ui_read_page`, `ui_click`, `ui_type`, `ui_select`, `ui_press_key`, `ui_scroll`, `ui_navigate`, `ui_open_settings`, `ui_notify`, `ui_console`.
 - **create form**: `create_form_get`, `create_form_set`, `create_form_submit`. In native YuE2, `create_form_get.style_hints` lists optional style suggestions with their stable rule IDs and localized text. They never prevent submission.
@@ -499,17 +514,48 @@ move around. Check the result with `ui_screenshot`.
 
 `rvc_catalog_list` reports `sample_audio_url` for a published source demo and null when none is recorded. Use `has_sample` to filter the same paginated results. Fetch the returned audio URL to play the verified demo before installing its voice.
 
-## Seed-VC vocal replacement
+## Voice replacement from a sample (Seed-VC, SoulX-Singer)
 
-Use `seed_vc_status` to find the model file and audio.cpp runtime status.
-With an already separated song, send your 1–25 second target voice sample
-through `processing_set_reference`. Pass its `upload_id` and the library song ID
+The window's Replace voice form has one Model choice: RVC (an installed voice, `rvc_apply`), Seed-VC or
+SoulX-Singer (a voice from a sample, no training; `seed_vc_apply` with `model` `seed_vc` or `soulx_singer_svc`).
+Use `seed_vc_status` to find the model file and audio.cpp runtime status (`soulx` for SoulX-Singer); when
+Seed-VC is missing, `seed_vc_install` downloads it; SoulX-Singer installs as the audio.cpp model
+`soulx_singer_svc`. Use `seed_vc_install_cancel` without arguments to cancel an active installation
+started through `POST /v1/seed-vc/install`. If you started SoulX-Singer with
+`audio_cpp_music_model_install`, use `audio_cpp_music_model_install_cancel` with `model: "soulx_singer_svc"`.
+With an already separated song, send your target voice sample through
+`processing_set_reference` (a file), or take it from a library song with `processing_reference_from_song` (its vocal
+stem when it has one); a sample longer than 25 seconds is held to its most sounding 25. The microphone is the
+person's: a recording reaches you as a library song, never by a tool. Pass its `upload_id` and the library song ID
 to `seed_vc_apply`. The new library take uses the original accompaniment and
 the source vocal's pauses. The original song is kept.
 
 ## RVC vocal audition
 
 Use `rvc_preview` with an installed voice, an already separated vocal and a 0.5–15 second interval. It returns temporary before and after WAV URLs with the same frames and rate. The preview gain applies to the comparison audio. Use `rvc_apply` to save a separate take.
+
+## Vocal replacement queue (what the window uses)
+
+`rvc_quick_start` queues the replacement the way the window's Replace vocal page does; it separates the vocal
+itself when the song has none. Give `voice_id` (an installed voice, with `semitone_shift`, `retrieval_blend`,
+`backend`) or `reference` (`{song_id, start_seconds, end_seconds, separate, title, model}` with `model` `seed_vc` or
+`soulx_singer_svc`; `separate: true` takes the sample from that song's vocal stem; `upload_id` instead of `song_id`
+for a file staged with `processing_set_reference`); never both. `reseparate: true` separates the song's vocal again.
+`kind: "preview"` with `start_seconds`/`end_seconds` (0.5–15 s) prepares a before/after fragment instead of a take;
+read it with `rvc_preview_get` (`preview.before_url`, `preview.after_url`), stop it with `rvc_preview_cancel`.
+A preview is not saved and is not in `rvc_quick_list`.
+
+A job reads as `status` (`queued`, `separating`, `converting`, `completed`, `cancelled`, `failed`, `interrupted`),
+`waiting` while queued (`song`, `score`, `training`, `engine`, `replace`, `separation`), `label`, `take`,
+`existing_take_id` (the same parameters were already saved: nothing new is made), and for a refusal or failure
+`code` and `detail`. A job that was running when the studio closed is `interrupted`; send its `request` again.
+Refusals carry a code: `invalid_request`, `no_voice_selected`, `sample_too_short`, `sample_missing`,
+`preview_range`, `preview_near_end`, `preview_expired`, `song_trashed`, `song_not_found`, `song_file_missing`,
+`song_is_stem`, `stem_mismatch`, `separator_missing`, `separation_failed`, `engine_missing`,
+`sample_component_missing`, `voice_missing`, `voice_needs_nvidia`, `burn_components_missing`,
+`engine_needs_apple_silicon`, `engine_needs_x86_64`, `engine_needs_rtx`, `driver_below_580`, `driver_below_575`,
+`fallback_unavailable`, `conversion_failed`, `cancelled`, `interrupted`. `seed_vc_install` with
+`model: "soulx_singer_svc"` installs the runtime, the model and libsoxr as one job.
 
 ## Restore a track after compression
 

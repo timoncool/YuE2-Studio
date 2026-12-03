@@ -1,8 +1,10 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { PlugZap, RefreshCw } from 'lucide-react';
-import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../services/externalLinks';
+import { restartOrRecheck } from '../services/studioRestart';
 import { useI18n } from '../context/I18nContext';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 
 /**
  * The studio service is not answering.
@@ -17,26 +19,18 @@ import { useI18n } from '../context/I18nContext';
  * the page returns to itself without a reload.
  */
 export const StudioOffline: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [seconds, setSeconds] = useState(0);
   const [checking, setChecking] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const desktop = isDesktop();
   const retry = async () => {
     setChecking(true);
-    setError('');
+    setError(null);
     try {
-      if (desktop) {
-        await invoke('restart_offline_studio');
-      } else {
-        const response = await fetch('/health');
-        if (!response.ok) return;
-        const health = await response.json();
-        if (health?.music_engine?.id !== 'yue2-cpp' || health?.status !== 'ok') return;
-      }
-      window.location.reload();
+      await restartOrRecheck();
     } catch (reason) {
-      if (desktop) setError(String(reason));
+      setError(failureOf(desktop ? 'studioRestart' : 'studioRecheck', reason));
     } finally {
       setChecking(false);
     }
@@ -56,7 +50,7 @@ export const StudioOffline: React.FC = () => {
         </div>
         <h2 className="mt-4 text-2xl font-extrabold tracking-tight text-zinc-900 dark:text-white">{t('studioOfflineTitle')}</h2>
         <p className="mt-3 text-sm leading-6 text-zinc-500 dark:text-zinc-400">{t('studioOfflineBody')}</p>
-        <p className="mt-2 text-xs tabular-nums text-zinc-400">{t('studioOfflineRetrying')} · {seconds} s</p>
+        <p className="mt-2 text-xs tabular-nums text-zinc-400">{t('studioOfflineRetrying')} · {serviceErrorStrings[language].studioOfflineElapsed.replace('{seconds}', String(seconds))}</p>
         <button
           type="button"
           disabled={checking}
@@ -66,7 +60,7 @@ export const StudioOffline: React.FC = () => {
           <RefreshCw size={15} className={checking ? 'animate-spin' : undefined} />
           {desktop ? t('shellRestartStudio') : t('studioOfflineRetry')}
         </button>
-        {error && <p role="alert" className="mt-3 break-words text-sm text-rose-600 dark:text-rose-300">{error}</p>}
+        {error && <div className="mt-3 text-left"><FailureNote compact failure={error} /></div>}
       </div>
     </div>
   );

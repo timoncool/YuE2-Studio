@@ -1,7 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { formatSize } from '../services/fileSize';
 import { useI18n } from '../context/I18nContext';
 import { signedUpdateStrings } from '../i18n/signedUpdates';
 import { apiUrl } from '../services/apiBase';
+import { Download, RefreshCw } from 'lucide-react';
+import { SecondaryButton } from './kit/Buttons';
+import { WorkProgress } from './WorkProgress';
 
 type Engine = 'acestep-cpp' | 'minimaxmusic-cpp';
 type Status = {
@@ -19,7 +24,7 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   const { t, language } = useI18n();
   const [status, setStatus] = useState<Status>();
   const [waiting, setWaiting] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const notifyInstalled = useRef(onInstalled);
   useEffect(() => { notifyInstalled.current = onInstalled; }, [onInstalled]);
   useEffect(() => {
@@ -47,14 +52,36 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
 
   async function install() {
     setWaiting(true);
-    setError('');
+    setError(null);
     try {
       const response = await fetch(url, { method: 'POST' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError(failureOf('component', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        setWaiting(false);
+        return;
+      }
       const result = await response.json();
-      if (!response.ok || result.started !== true) throw new Error(result.error || `HTTP ${response.status}`);
+      if (result?.started !== true) {
+        setError(failureOf('component', result?.error, { code: 'nativeRuntimeReason_invalidStart' }));
+        setWaiting(false);
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      setError(failureOf('component', problem));
       setWaiting(false);
+    }
+  }
+
+  async function cancel() {
+    setError(null);
+    try {
+      const response = await fetch(url, { method: 'DELETE' });
+      if (!response.ok) {
+        const body = await response.json().catch(() => null);
+        setError(failureOf('componentCancel', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+      }
+    } catch (problem) {
+      setError(failureOf('componentCancel', problem));
     }
   }
 
@@ -62,15 +89,16 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   const download = status.download;
   const busy = waiting || Boolean(download && !download.done);
   const percent = download?.total_bytes ? Math.floor(100 * download.downloaded_bytes / download.total_bytes) : 0;
-  const size = status.bytes && new Intl.NumberFormat(language, { maximumFractionDigits: 2 }).format(status.bytes / 2 ** 30);
+  const size = status.bytes ? formatSize(status.bytes, language) : '';
   const action = update ? signedUpdateStrings[language].update : t('download');
-  return <div className="space-y-1 text-xs">
-    <button type="button" disabled={busy} onClick={() => void install()} className="text-pink-600 underline disabled:opacity-50 dark:text-pink-300">
-      {busy ? `${t('downloading')} ${Math.min(100, percent)}%` : `${action}${size ? ` · ${size} GiB` : ''}`}
-    </button>
-    {busy && download && !download.done && <button type="button" className="ml-2 underline" onClick={() => {
-      void fetch(url, { method: 'DELETE' }).catch(problem => setError(String(problem)));
-    }}>{t('cancelDownload')}</button>}
-    {!busy && (error || download?.error) && <p role="alert">{error || download?.error}</p>}
+  return <div className="space-y-2 text-xs">
+    {busy ? <>
+      <WorkProgress label={t('downloading')} percent={download?.total_bytes ? Math.min(100, percent) : null} />
+      {download && !download.done && <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}
+    </> : <SecondaryButton onClick={() => void install()}>
+      {update ? <RefreshCw size={13} aria-hidden /> : <Download size={13} aria-hidden />}{size ? `${action} · ${size}` : action}
+    </SecondaryButton>}
+    {error ? <FailureNote failure={error} onClose={() => setError(null)} />
+      : !busy && download?.error && <FailureNote failure={failureOf('component', download.error)} />}
   </div>;
 }

@@ -1,5 +1,7 @@
 import React from 'react';
 import { useI18n } from '../context/I18nContext';
+import { SoundSource } from './kit/SoundSource';
+import { LibrarySongPicker } from './LibrarySongPicker';
 
 export const magentaModel = 'magenta_realtime_2';
 export type MagentaOptions = { reference_song_id?: string };
@@ -20,7 +22,11 @@ const labels = {
   ja: ['スタイル参照音源', 'テキストでスタイルを指定', '参照音源を利用できません', '選んだ曲のスタイルを使います。'],
   ko: ['스타일 참조 오디오', '텍스트 스타일 사용', '참조 오디오를 사용할 수 없음', '선택한 곡의 스타일을 사용합니다.'],
   pt: ['Referência de estilo', 'Usar descrição de estilo', 'Referência indisponível', 'Usar o estilo da faixa selecionada.'],
+  hu: ['Stílusreferencia', 'Stílusleírás használata', 'A referencia nem érhető el', 'A kiválasztott sáv stílusának használata.'],
+  de: ['Stilreferenz', 'Textstil verwenden', 'Referenz nicht verfügbar', 'Den gewählten Track als musikalischen Stil verwenden.'],
 };
+
+export const magentaTitle = (language: string) => (labels[language as keyof typeof labels] ?? labels.en)[0];
 
 export function MagentaFields({ value, onChange, tracks, controlClassName }: {
   value: MagentaOptions;
@@ -33,14 +39,10 @@ export function MagentaFields({ value, onChange, tracks, controlClassName }: {
   const reference = value.reference_song_id ?? '';
   const missing = Boolean(reference) && !tracks.some(track => track.id === reference);
 
-  return <label className="grid gap-1 text-xs text-zinc-700 dark:text-zinc-300">
-    <span>{label}</span>
-    <select className={controlClassName} value={reference}
-      onChange={event => onChange(event.target.value ? { reference_song_id: event.target.value } : {})}>
-      <option value="">{textMode}</option>
-      {missing && <option value={reference} disabled>{unavailable}</option>}
-      {tracks.map(track => <option key={track.id} value={track.id}>{track.title}</option>)}
-    </select>
-    {reference && !missing && <span className="text-zinc-500">{audioMode}</span>}
-  </label>;
+  return <div className="grid gap-1 text-xs text-zinc-700 dark:text-zinc-300">
+    <SoundSource place="magenta" label={label} showLabel={false} none={textMode} missing={unavailable}
+      value={reference ? { songId: reference, title: '', origin: 'library' } : null}
+      onChange={pick => onChange(pick ? { reference_song_id: pick.songId } : {})} />
+    {reference && !missing && <span className="text-zinc-500 dark:text-zinc-400">{audioMode}</span>}
+  </div>;
 }

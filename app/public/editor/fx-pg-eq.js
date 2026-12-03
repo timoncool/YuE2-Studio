@@ -642,7 +642,7 @@
 			el_list.className = 'pk_row pk_noselect pk_pglst';
 
 			el_list.innerHTML = '<div class="pk_pgeq_els">' +
-				'<span class="pk_txlft"> #</span><span>type</span><span>gain</span><span>freq</span><span>Q</span>' +
+				'<span class="pk_txlft"> #</span><span>' + tr ('audioMass.effects.eq.type') + '</span><span>' + tr ('audioMass.effects.eq.gain') + '</span><span>' + tr ('audioMass.effects.eq.frequency') + '</span><span>Q</span>' +
 			'</div>';
 
 			q.el.appendChild ( el_list );
@@ -896,13 +896,13 @@
 			el_num.className = 'pk_txlft';
 			el_num.innerHTML = num + 
 				'<input type="checkbox" id="pgon' + range.id + '" class="pk_check" name="onoff" ' + chckd +'>' +
-				'<label for="pgon' + range.id + '">ON</label>';
+				'<label for="pgon' + range.id + '">' + tr ('audioMass.dialog.on') + '</label>';
 
 			el_num.getElementsByTagName('input')[0].onchange = function ( e ) {
 				_range_update (q, range, {'_on': !!this.checked});
 
 				var lbl = this.parentNode.getElementsByTagName('label')[0];
-				lbl.innerHTML = this.checked ? 'ON' : 'OFF';
+				lbl.innerHTML = this.checked ? tr ('audioMass.dialog.on') : tr ('audioMass.dialog.off');
 			};
 			el.appendChild (el_num);
 
@@ -910,7 +910,9 @@
 			var sel1 = range.type === 'lowpass' ? 'selected' : '';
 			var sel2 = range.type === 'highpass' ? 'selected' : '';
 			var el_type = d.createElement ('div');
-			el_type.innerHTML = '<select><option>peaking</option><option ' + sel1 + '>lowpass</option><option ' + sel2 + '>highpass</option></select>';
+			el_type.innerHTML = '<select><option value="peaking">' + tr ('audioMass.effects.eq.peaking') + '</option>' +
+				'<option value="lowpass" ' + sel1 + '>' + tr ('audioMass.effects.eq.lowpass') + '</option>' +
+				'<option value="highpass" ' + sel2 + '>' + tr ('audioMass.effects.eq.highpass') + '</option></select>';
 
 			el_type.getElementsByTagName('select')[0].onchange = function ( e ) {
 				var val = this.options[this.selectedIndex].value;
@@ -1073,7 +1075,7 @@
 			// delete
 			var el_del = d.createElement ('div');
 			el_del.className = 'pk_del';
-			el_del.innerHTML = '<a style="cursor:pointer">DELETE</a>';
+			el_del.innerHTML = '<a style="cursor:pointer">' + tr ('audioMass.effects.eq.delete') + '</a>';
 			el_del.getElementsByTagName('a')[0].onclick = function ( e ) {
 				q.Remove (range);
 			};
@@ -1131,7 +1133,7 @@
 
 		var x = new PKAudioFXModal ({
 			id: filter_id,
-			title: 'Paragraphic EQ',
+			title: tr ('audioMass.effects.paragraphicEq.label'),
 
 			ondestroy: function ( q ) {
 				app.stopListeningFor ('DidAudioProcess', DrawBars);
@@ -1148,7 +1150,7 @@
 			body: '',
 			
 			presets:[
-					{name:'Old Telephone',val:'1,highpass,0,5800,5.8,1,lowpass,0,7060,5'}
+					{name:tr ('audioMass.presets.oldTelephone'),val:'1,highpass,0,5800,5.8,1,lowpass,0,7060,5'}
 			],
 
 			custom_pres:custom_presets.Get (filter_id),
@@ -1198,7 +1200,7 @@
 			},
 
 			buttons: [{
-				title:'Apply EQ',
+				title:tr ('audioMass.effects.eq.apply'),
 				clss:'pk_modal_a_accpt',
 				callback: function( q ) {
 
@@ -1508,25 +1510,25 @@
 				el_drawer.className = 'pk_row';
 
 				el_drawer.innerHTML = '<div class="pk_row">'+
-					'<label>BPM</label>'+
+					'<label>' + tr ('audioMass.tempo.bpm') + '</label>'+
 					'<input type="range" min="20" max="300" class="pk_horiz" step="1" value="120" />'+
 					'<span class="pk_val">120</span>'+
 					'</div>'+
 
 					'<div class="pk_row">'+
-					'<label>Volume</label>'+
+					'<label>' + tr ('audioMass.tempo.volume') + '</label>'+
 					'<input type="range" min="0.0" max="1.0" class="pk_horiz" step="0.1" value="0.5" />'+
 					'<span class="pk_val">50%</span>'+
 					'</div>'+
 
 					'<div class="pk_row">'+
 			    	'<input type="checkbox" id="xxcjgs" class="pk_check" checked name="metroAccent">'+
-					'<label for="xxcjgs">Accentuate metronome click</label></div>' + 
+					'<label for="xxcjgs">' + tr ('audioMass.tempo.accent') + '</label></div>' +
 
 					'<div class="pk_row">'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Metronome</a>'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Play Track</a>'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Play Both</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.tempo.metronome') + '</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.tempo.playTrack') + '</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.tempo.playBoth') + '</a>'+
 					'</div>';
 
 				q.body = el_drawer;
@@ -1625,11 +1627,11 @@
 
 				DidStopPlay = function() {
 					play_btn.classList.remove ('pk_act');
-					play_btn.innerText = 'Play Track';
+					play_btn.innerText = tr ('audioMass.tempo.playTrack');
 				};
 				DidPlay = function() {
 					play_btn.classList.add ('pk_act');
-					play_btn.innerText = 'Stop Track';
+					play_btn.innerText = tr ('audioMass.tempo.stopTrack');
 				};
 				q.app.listenFor ('DidStopPlay', DidStopPlay);
 				q.app.listenFor ('DidPlay', DidPlay);
@@ -1724,29 +1726,29 @@
 
 				// Estimate tempo for selected area button
 				el_drawer.innerHTML = '<div class="pk_row pk_pgeq_els">' + 
-					'<span>Average BPM</span>'+
+					'<span>' + tr ('audioMass.tempo.average') + '</span>'+
 					'<input style="margin-left:2px;min-width:64px;max-width:64px" '+
 					'type="text" class="pk_val pk_gain" value="-">'+
 					'</div>'+
 
 					'<div class="pk_row pk_pgeq_els">'+
-					'<span>Nearest BPM</span>'+
+					'<span>' + tr ('audioMass.tempo.nearest') + '</span>'+
 					'<input style="margin-left:2px;min-width:64px;max-width:64px" '+
 					'type="text" class="pk_val pk_gain" value="-">'+
 					'</div>'+
 
 					'<div class="pk_row pk_pgeq_els">'+
-					'<span>Timing Taps</span>'+
+					'<span>' + tr ('audioMass.tempo.taps') + '</span>'+
 					'<input style="margin-left:2px;min-width:64px;max-width:64px" '+
 					'type="text" class="pk_val pk_gain" value="-">'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Reset</a>'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Play Track</a>'+
-					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">Loop</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.effects.reset') + '</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.tempo.playTrack') + '</a>'+
+					'<a class="pk_modal_a_bottom" style="display:inline-block;float:none">' + tr ('audioMass.tempo.loop') + '</a>'+
 					'</div>'+
 
 					'<div><div id="pk_tmp_tap">'+
-					'<span style="opacity:0" class="pk_obj2">CLEARED...</span>'+
-					'<span class="pk_obj2">STAND BY...</span>'+
+					'<span style="opacity:0" class="pk_obj2">' + tr ('audioMass.tempo.cleared') + '</span>'+
+					'<span class="pk_obj2">' + tr ('audioMass.tempo.standBy') + '</span>'+
 					'</div>'+
 
 					'<div id="pk_tmp_tap2" style="position:relative">'+
@@ -1758,7 +1760,7 @@
 					'<div id="pk_tmp_tap3">'+
 					'<span style="position:absolute;top:50%;display:block;width:80%;left:10%;font-size:12px;'+
 					'margin-top:-20px;user-select:none;text-align:center;pointer-events:none;color:#ccc">'+
-					'Tap in this area, or hit [SPACE] rhythmically, to measure BPM.'+
+					tr ('audioMass.tempo.tapHint')+
 					'</span>'+
 					'</div>';
 
@@ -1875,12 +1877,12 @@
 				DidStopPlay = function() {
 					is_playing = false;
 					play_btn.classList.remove ('pk_act');
-					play_btn.innerText = 'Play Track';
+					play_btn.innerText = tr ('audioMass.tempo.playTrack');
 				};
 				DidPlay = function() {
 					is_playing = true;
 					play_btn.classList.add ('pk_act');
-					play_btn.innerText = 'Stop Track';
+					play_btn.innerText = tr ('audioMass.tempo.stopTrack');
 				};
 
 				q.app.listenFor ('DidStopPlay', DidStopPlay);
@@ -2113,8 +2115,8 @@
 						time_msec_first = time_msec;
 						count = 1;
 
-						bpm_el.value       = 'First Beat';
-						bpm_el_round.value = 'First Beat';
+						bpm_el.value       = tr ('audioMass.tempo.firstBeat');
+						bpm_el_round.value = tr ('audioMass.tempo.firstBeat');
 						bpm_el_count.value = count;
 					}
 					else
@@ -2414,11 +2416,11 @@
 				// Estimate tempo for selected area button
 				el_drawer.innerHTML = '<div class="pk_row">' + 
 				'<input type="radio" class="pk_check" id="tt4" name="xport" checked value="whole">'+
-				'<label for="tt4">Whole track</label>'+
+				'<label for="tt4">' + tr ('audioMass.tempo.wholeTrack') + '</label>'+
 				'<input type="radio" class="pk_check" id="tt5" name="xport" value="sel">'+
-				'<label class="pk_lblmp3" for="tt5">Estimate for Selection Only</label></div>' +
+				'<label class="pk_lblmp3" for="tt5">' + tr ('audioMass.tempo.selectionOnly') + '</label></div>' +
 				'<div class="pk_row">' + 
-				'<a class="pk_modal_a_bottom" style="margin:0;float:left">Estimate</a>'+
+				'<a class="pk_modal_a_bottom" style="margin:0;float:left">' + tr ('audioMass.tempo.estimate') + '</a>'+
 				'</div>';
 
 				q.body = el_drawer;
@@ -2438,7 +2440,7 @@
 
 		var x = new PKAudioFXModal ({
 			id: filter_id,
-			title: 'Tempo & Rhythm Tools',
+			title: tr ('audioMass.tempo.title'),
 
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
@@ -2450,9 +2452,9 @@
 			},
 
 			body: '<div class="pk_tbs">' +
-				'<a class="pk_tbsa pk_inact">Tempo Estimation</a>' +
-				'<a class="pk_tbsa">Tempo Tap</a>' +
-				'<a class="pk_tbsa">Metronome</a></div>',
+				'<a class="pk_tbsa pk_inact">' + tr ('audioMass.tempo.estimation') + '</a>' +
+				'<a class="pk_tbsa">' + tr ('audioMass.tempo.tap') + '</a>' +
+				'<a class="pk_tbsa">' + tr ('audioMass.tempo.metronome') + '</a></div>',
 
 //			buttons: [{
 //				title:'Apply EQ',
@@ -2567,7 +2569,7 @@
 
 		var x = new PKAudioFXModal ({
 			id: filter_id,
-			title: 'New Recording',
+			title: tr ('audioMass.file.newRecording'),
 
 			ondestroy: function ( q ) {
 				// destroy audio...
@@ -2584,26 +2586,26 @@
 
 			body: '<div class="pk_rec" style="user-select:none">' +
 				'<div class="pk_row">' +
-				  '<label>Devices:</label>' +
+				  '<label>' + tr ('audioMass.recording.devices') + '</label>' +
 				  '<select style="max-width:220px"></select>' +
 				'</div>' +
 				'<div class="pk_row">' +
 
-				  '<div style="float:left"><label>Volume</label>' +
+				  '<div style="float:left"><label>' + tr ('audioMass.tempo.volume') + '</label>' +
 				  '<canvas width="200" height="40"></canvas></div>' +
 
-				  '<div style="float:left;margin-left:20px;"><label>Time</label>' +
+				  '<div style="float:left;margin-left:20px;"><label>' + tr ('audioMass.effects.time') + '</label>' +
 				  '<span style="font-size: 24px;line-height: 50px;">0.0</span></div>' +
 				  '<div style="clear:both;height:10px"></div>' +
-				  '<div><label>Waveform</label><canvas width="1000" height="200" style="image-rendering:pixelated;width:500px;height:100px;display:block;background:#000"></canvas></div>'+
+				  '<div><label>' + tr ('audioMass.recording.waveform') + '</label><canvas width="1000" height="200" style="image-rendering:pixelated;width:500px;height:100px;display:block;background:#000"></canvas></div>'+
 				'</div>' +
 				'<div class="pk_row">' +
-				  '<a class="pk_tbsa pk_inact" style="text-align: center;">START RECORDING</a>' +
-				  '<a class="pk_tbsa pk_inact" style="margin-left: 24px; text-align: center;">PAUSE</a>' +
+				  '<a class="pk_tbsa pk_inact" style="text-align: center;">' + tr ('audioMass.recording.start') + '</a>' +
+				  '<a class="pk_tbsa pk_inact" style="margin-left: 24px; text-align: center;">' + tr ('audioMass.recording.pause') + '</a>' +
 				'</div>' +
 				'<div class="pk_row">' +
-					'<a class="pk_tbsa" style="float:left;display:none;text-align:center;box-shadow:0 0 7px #3a6b79 inset;">OPEN RECORDING</a>' +
-					'<a class="pk_tbsa" style="float:left;display:none;margin-left: 24px; text-align: center;">APPEND TO EXISTING</a>' +
+					'<a class="pk_tbsa" style="float:left;display:none;text-align:center;box-shadow:0 0 7px #3a6b79 inset;">' + tr ('audioMass.recording.open') + '</a>' +
+					'<a class="pk_tbsa" style="float:left;display:none;margin-left: 24px; text-align: center;">' + tr ('audioMass.recording.append') + '</a>' +
 				'</div>' +
 				'</div>',
 
@@ -2861,7 +2863,7 @@
 
 						enumerate ();
 					}).catch(function(error) {
-						alert("no microphone permissions found!");
+						alert(tr ('audioMass.recording.denied'));
 					});
 
 					var enumerate = function () {
@@ -2937,7 +2939,7 @@
 
 						// check if recording exists - ask for confirmation
 						if (has_recorded) {
-							if (!window.confirm("Are you sure? This will discard the current recording."))
+							if (!window.confirm(tr ('audioMass.recording.discard')))
 							{
 								return ;
 							}
@@ -2948,7 +2950,7 @@
 							stop ();
 
 							btn_pause.classList.add ('pk_inact');
-							btn_start.innerText = 'START RECORDING';
+							btn_start.innerText = tr ('audioMass.recording.start');
 							btn_start.style.boxShadow = 'none';
 
 							return ;
@@ -2984,7 +2986,7 @@
 
 			            	is_active = true;
 			            	btn_pause.classList.remove ('pk_inact');
-			            	btn_start.innerText = 'FINISH RECORDING';
+				btn_start.innerText = tr ('audioMass.recording.finish');
 			            	btn_start.style.boxShadow = '#992222 0px 0px 6px inset';
 			            	script_processor.onaudioprocess = fetchBufferFunction;
 
@@ -3002,7 +3004,7 @@
 
 						is_paused = !is_paused;
 
-						btn_pause.innerText = is_paused ? 'UN-PAUSE' : 'PAUSE';
+						btn_pause.innerText = is_paused ? tr ('audioMass.recording.resume') : tr ('audioMass.recording.pause');
 					};
 
 					btn_open.onclick = function () {

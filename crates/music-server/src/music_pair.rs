@@ -48,6 +48,7 @@ pub(super) struct Status {
     waiting_job_id: Option<String>,
     missing_bytes: Option<u64>,
     error: Option<String>,
+    error_code: Option<&'static str>,
     // Ready confirms the pair can accept a request. These engines can defer
     // loading their generation weights until Create.
     load_on_create: bool,
@@ -247,11 +248,12 @@ async fn prepare(state: AppState, revision: u64, source: MusicSource) {
         return;
     }
     let result = match outcome {
-        Ok(Preparation::Missing(bytes, reason)) => {
+        Ok(Preparation::Missing(bytes, code, reason)) => {
             pair.update(revision, |status| {
                 status.stage = Stage::NeedsInstall;
                 status.missing_bytes = bytes;
                 status.error = Some(reason);
+                status.error_code = Some(code);
             });
             return;
         }
@@ -265,23 +267,39 @@ async fn prepare(state: AppState, revision: u64, source: MusicSource) {
             status.load_on_create = load_on_create;
         }
         Err(error) => {
+            let text = format!("{error:#}");
             status.stage = Stage::Error;
-            status.error = Some(format!("{error:#}"));
+            status.error_code = Some(error_code(&text));
+            status.error = Some(text);
         }
     });
     drop(lease);
 }
 
+/// The window's code for a pair that could not be prepared: the OpenRouter choices checked here, else what the
+/// engine's startup failed on.
+fn error_code(text: &str) -> &'static str {
+    if text.contains("Select an OpenRouter music model") {
+        "openrouter_model_missing"
+    } else if text.contains("Configure the OpenRouter API key") {
+        "openrouter_key_missing"
+    } else if text.starts_with("Unknown ") {
+        "unknown_model"
+    } else {
+        crate::engine_error_code(text)
+    }
+}
+
 enum Preparation {
-    Missing(Option<u64>, String),
+    Missing(Option<u64>, &'static str, String),
     Lazy,
-    YuE2,
+    YuE2(EngineDevicePlan),
     Ace(ace::Launch),
     MiniMax(String),
 }
 
 async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<Preparation> {
-    let missing = |bytes, why: String| Ok(Preparation::Missing(bytes, why));
+    let missing = |bytes, code, why: String| Ok(Preparation::Missing(bytes, code, why));
     let root = update_data_root(state);
     match source {
         MusicSource::Local => {
@@ -290,11 +308,13 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
             if !status.ready {
                 return missing(
                     Some(status.download_pending),
+                    "yue2_model_set_missing",
                     "Install the selected YuE2 model set.".into(),
                 );
             }
-            let options = state.engine_options.read().await.clone();
-            if options.backend == music_engine::yue_server::ComputeBackend::Hip {
+            refresh_engine_gpu_cache(state).await.map_err(anyhow::Error::msg)?;
+            let plan = engine_device_plan(state).await.map_err(anyhow::Error::msg)?;
+            if plan.options.backend == music_engine::yue_server::ComputeBackend::Hip {
                 let status = state.engine_hip.status().await;
                 if let Some(reason) = status.reason {
                     anyhow::bail!("{reason}");
@@ -302,32 +322,25 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
                 if !status.installed {
                     return missing(
                         Some(status.missing_bytes),
+                        "yue2_hip_missing",
                         "Install the YuE2 HIP component in Engine Settings.".into(),
                     );
                 }
-                return Ok(Preparation::YuE2);
+                return Ok(Preparation::YuE2(plan));
             }
-            let chain = options.device_chain(&state.failed_devices.read().await);
-            if let Some(backend) = chain.first().copied() {
-                let cuda = EngineOptions { backend, ..options }.cuda_build();
+            return Ok(check_yue2_cuda_runtime(plan, |cuda| {
                 let assets = state.engine_runtime.missing(cuda);
-                if !assets.is_empty() {
-                    return missing(
-                        Some(
-                            assets
-                                .iter()
-                                .map(|asset| {
-                                    asset.bytes.saturating_sub(
-                                        state.engine_runtime.downloader().partial_bytes(asset),
-                                    )
-                                })
-                                .sum(),
-                        ),
-                        "Install the missing YuE2 runtime libraries.".into(),
-                    );
-                }
-            }
-            return Ok(Preparation::YuE2);
+                (!assets.is_empty()).then(|| {
+                    assets
+                        .iter()
+                        .map(|asset| {
+                            asset.bytes.saturating_sub(
+                                state.engine_runtime.downloader().partial_bytes(asset),
+                            )
+                        })
+                        .sum()
+                })
+            }));
         }
         MusicSource::OpenRouter { model } => {
             anyhow::ensure!(
@@ -340,17 +353,16 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
             );
         }
         MusicSource::Native { engine, model } if engine == ace::ENGINE_ID => {
-            let (install, _) =
-                ace::resolve_installation(root, None, engine_catalogue::install::Probe::Sha256)
-                    .await?;
+            let install = ace::resolve_installation(root);
             let profile = install
-                .profiles()
+                .profiles()?
                 .into_iter()
                 .find(|profile| profile.id == model)
                 .context("Unknown ACE-Step profile")?;
             if !install.engine_installed() || !profile.ready {
                 return missing(
                     None,
+                    "ace_files_missing",
                     format!(
                         "Install the ACE-Step engine and the missing profile files: {}",
                         profile.missing.join(", ")
@@ -360,20 +372,16 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
             return Ok(Preparation::Ace(install.launch(model)?));
         }
         MusicSource::Native { engine, model } if engine == native_minimax::ENGINE_ID => {
-            let (install, _) = native_minimax::Runtime::resolve_installation(
-                root,
-                None,
-                engine_catalogue::install::Probe::Presence,
-            )
-            .await?;
+            let install = native_minimax::Runtime::resolve_installation(root);
             let profile = install
-                .profiles()
+                .profiles()?
                 .into_iter()
                 .find(|profile| profile.profile.id == model)
                 .context("Unknown MiniMax profile")?;
             if !install.engine_installed() || !profile.ready {
                 return missing(
                     None,
+                    "minimax_files_missing",
                     format!(
                         "Install the MiniMax engine and the missing profile files: {}",
                         profile.missing.join(", ")
@@ -390,29 +398,28 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
             let Json(catalogue) = audio_cpp_music::models(State(state.clone())).await;
             return catalogue_result(&catalogue["models"], model);
         }
-        MusicSource::Signed {
-            engine,
-            model,
-            generation,
-            model_generation,
-        } => {
-            if let Err(error) = engine_catalogue::install::require_pair_presence(
-                root,
-                engine,
-                model,
-                generation.as_deref(),
-                model_generation.as_deref(),
-            )
-            .await
-            {
-                return missing(None, error.to_string());
-            }
+        MusicSource::Signed { .. } => {
+            return missing(None, "signed_package_gone", crate::SIGNED_PACKAGES_GONE.into());
         }
         MusicSource::Native { engine, .. } => {
             anyhow::bail!("Unknown native music engine {engine}.")
         }
     }
     Ok(Preparation::Lazy)
+}
+
+fn check_yue2_cuda_runtime(
+    plan: EngineDevicePlan,
+    missing_bytes: impl FnOnce(Option<hardware::CudaBuild>) -> Option<u64>,
+) -> Preparation {
+    match missing_bytes(plan.runtime_cuda()) {
+        Some(bytes) => Preparation::Missing(
+            Some(bytes),
+            "yue2_runtime_missing",
+            "Install the missing YuE2 runtime libraries.".into(),
+        ),
+        None => Preparation::YuE2(plan),
+    }
 }
 
 fn check_catalogue<'a>(catalogue: &'a Value, model: &str) -> anyhow::Result<&'a Value> {
@@ -429,6 +436,7 @@ fn catalogue_result(catalogue: &Value, model: &str) -> anyhow::Result<Preparatio
     }
     Ok(Preparation::Missing(
         item["missing_bytes"].as_u64(),
+        "model_files_missing",
         "Install the engine and model files for this choice.".into(),
     ))
 }
@@ -445,7 +453,7 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
     };
     match preparation {
         Preparation::Lazy => Ok(true),
-        Preparation::YuE2 => {
+        Preparation::YuE2(plan) => {
             anyhow::ensure!(!engine_is_paused(state), ENGINE_PAUSED_MESSAGE);
             let selected = state
                 .engine
@@ -472,7 +480,7 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
                 }
                 state.minimax.stop().await;
             }
-            start_engine_again_with(state, Some(&stage))
+            start_engine_again_with_runtime(state, plan, Some(&stage), false)
                 .await
                 .map(|()| true)
                 .map_err(anyhow::Error::msg)
@@ -511,6 +519,86 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
             }
             Ok(true)
         }
-        Preparation::Missing(_, _) => unreachable!("Missing files are handled before startup"),
+        Preparation::Missing(..) => unreachable!("Missing files are handled before startup"),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn music_pair_checks_cuda_libraries_for_the_launch_gpu() {
+        use hardware::CudaBuild::Cuda12;
+        use hardware::GpuChoice;
+        use music_engine::yue_server::ComputeBackend::Cuda;
+
+        let card = |index, uuid: &str| hardware::NvidiaCard { index, uuid: uuid.into(), name: "NVIDIA".into(), memory_gb: 8.0 };
+        let ampere = card(0, "GPU-00000000-0000-0000-0000-000000000001");
+        let pascal = card(1, "GPU-00000000-0000-0000-0000-000000000002");
+        let options = resolve_engine_device(Cuda, Some(GpuChoice::Uuid(pascal.uuid.clone())),
+            &Ok(vec![ampere, pascal.clone()]), &Ok(Vec::new()), |selected, _| {
+                assert_eq!(selected, Some(pascal.uuid.as_str()));
+                Ok(format!("{}, 6.1, 581.29, 8192, 6144", pascal.uuid))
+            }).unwrap();
+        let plan = EngineDevicePlan {
+            chain: options.device_chain(&[]),
+            options,
+        };
+
+        assert!(matches!(
+            check_yue2_cuda_runtime(plan.clone(), |cuda| {
+                assert_eq!(cuda, Some(Cuda12));
+                None
+            }),
+            Preparation::YuE2(ready_plan) if ready_plan == plan
+        ));
+        assert!(matches!(
+            check_yue2_cuda_runtime(plan, |cuda| (cuda == Some(Cuda12)).then_some(512)),
+            Preparation::Missing(Some(512), "yue2_runtime_missing", _)
+        ));
+    }
+
+    /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.
+    const CODES: [&str; 23] = [
+        "engine_no_answer", "engine_start_stalled", "engine_start_cap", "cuda_backend_missing", "runtime_libraries_failed", "device_missing", "cuda_unsupported",
+        "engine_port_busy", "engine_runtime_missing", "model_set_not_selected", "chosen_card_missing", "engine_exited",
+        "engine_failed", "yue2_model_set_missing", "yue2_hip_missing", "yue2_runtime_missing", "ace_files_missing",
+        "minimax_files_missing", "model_files_missing", "signed_package_gone", "openrouter_model_missing",
+        "openrouter_key_missing", "unknown_model",
+    ];
+
+    #[test]
+    fn every_code_has_a_translation_in_every_language() {
+        let dictionary = include_str!("../../../app/i18n/engineErrors.ts");
+        let missing: Vec<_> = CODES
+            .iter()
+            .filter_map(|code| {
+                let found = dictionary.matches(&format!("\n  {code}:")).count();
+                (found != 8).then(|| format!("{code}: {found} of 8"))
+            })
+            .collect();
+        assert!(missing.is_empty(), "without a translation: {missing:?}");
+    }
+
+    #[test]
+    fn startup_failures_and_pair_checks_get_codes_the_window_knows() {
+        for (_, _, code) in crate::ENGINE_FAILURES {
+            assert!(CODES.contains(&code), "{code}");
+        }
+        let cases = [
+            ("the local engine runtime was not found: yue-server.exe was not found below D:\\x", "engine_runtime_missing"),
+            ("the local engine runtime was not found: the engine's CUDA backend C:\\x\\ggml-cuda.dll is missing", "cuda_backend_missing"),
+            ("yue-server exited during startup with status exit code: 3", "engine_exited"),
+            ("Install the missing libraries for this YuE2 device first.", "yue2_runtime_missing"),
+            ("Select an OpenRouter music model.", "openrouter_model_missing"),
+            ("Configure the OpenRouter API key.", "openrouter_key_missing"),
+            ("Unknown ACE-Step profile", "unknown_model"),
+            ("something nobody foresaw", "engine_failed"),
+        ];
+        for (text, code) in cases {
+            assert_eq!(super::error_code(text), code, "{text}");
+        }
     }
 }

@@ -1,4 +1,9 @@
 import React, { useEffect, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
+import { Hint } from './kit/Hint';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { Check, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
@@ -33,19 +38,19 @@ const INSTALL_PROSE: Record<string, 'cliInstallAgy' | 'cliInstallMuse'> = {
 };
 
 const INPUT =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-400 dark:border-white/10 dark:bg-black/20 dark:text-white';
+  FIELD_CONTROL;
 
 export const CliAgentPanel: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [agents, setAgents] = useState<CliAgent[] | null>(null);
   const [loaded, setLoaded] = useState(false);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
   const [provider, setProvider] = useState('');
   const [chosen, setChosen] = useState('');
   const [model, setModel] = useState('');
   const [path, setPath] = useState('');
   const [testing, setTesting] = useState(false);
-  const [testResult, setTestResult] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [testResult, setTestResult] = useState<{ tone: 'ok' | 'error'; text: string; detail?: string } | null>(null);
 
   useEffect(() => {
     let alive = true;
@@ -64,7 +69,7 @@ export const CliAgentPanel: React.FC = () => {
         setLoaded(true);
         setFailed(null);
       } catch (error) {
-        if (alive) setFailed(error instanceof Error ? error.message : String(error));
+        if (alive) setFailed(failureOf('cliAgents', error));
       }
     };
     void load();
@@ -103,8 +108,6 @@ export const CliAgentPanel: React.FC = () => {
   // the server answers with the first installed CLI when none is chosen
   const effective = chosen || agents?.find((candidate) => candidate.installed)?.id || '';
 
-  const explain = (raw: string): string => explainCliFailure(raw, t, effective);
-
   const signinHow = (id: string) => {
     const [before, after] = t('cliSigninHow').split('{command}');
     return (
@@ -136,11 +139,17 @@ export const CliAgentPanel: React.FC = () => {
         body: JSON.stringify({ target: 'style', description: 'A cheerful acoustic pop song about a summer road trip' }),
       });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(explain(body?.error || `HTTP ${response.status}`));
+      if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
       const style = typeof body?.style === 'string' ? body.style : JSON.stringify(body);
       setTestResult({ tone: 'ok', text: style });
     } catch (error) {
-      setTestResult({ tone: 'error', text: explain(error instanceof Error ? error.message : String(error)) });
+      const raw = error instanceof Error ? error.message : String(error);
+      const explanation = explainCliFailure(raw, t, effective);
+      const text = raw.includes('[cli_no_credit]') ? t('cliNoCredit')
+        : raw.includes('[cli_throttled]') ? t('cliThrottled')
+        : explanation === raw ? serviceErrorStrings[language].agentCliUnknownFailure : explanation;
+      const detail = raw.replace(/\s*\[cli_(?:not_signed_in|no_credit|throttled)\]\s*$/, '');
+      setTestResult({ tone: 'error', text, detail });
     } finally {
       setTesting(false);
     }
@@ -150,8 +159,8 @@ export const CliAgentPanel: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('cliIntro')}</p>
-      {failed && <div className="text-sm text-red-600 dark:text-red-300">{failed}</div>}
+      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('cliIntro')}{' '}<Hint text={t('cliIntroMore')} /></p>
+      {failed && <FailureNote compact failure={failed} />}
 
       {agents !== null && agents.every((agent) => !agent.installed) && (
         <div className="rounded-xl border border-zinc-200 p-3 text-sm text-zinc-600 dark:border-white/10 dark:text-zinc-300">{t('cliNone')}</div>
@@ -238,20 +247,16 @@ export const CliAgentPanel: React.FC = () => {
       </div>
 
       <div>
-        <button
+        <PrimaryButton
           type="button"
           onClick={() => void test()}
           disabled={testing}
-          className="inline-flex items-center gap-2 rounded-xl bg-linear-to-r from-orange-500 to-pink-600 px-5 py-2.5 text-sm font-bold text-white shadow-lg transition-all hover:brightness-110 active:scale-[0.98] disabled:cursor-not-allowed disabled:opacity-50"
         >
           {testing && <Loader2 size={16} className="animate-spin" />}
           {testing ? t('cliTesting') : t('cliTest')}
-        </button>
-        {testResult && (
-          <div className={`mt-2 whitespace-pre-wrap rounded-xl border p-3 text-sm leading-6 ${testResult.tone === 'ok' ? 'border-emerald-300 text-zinc-800 dark:border-emerald-700 dark:text-zinc-200' : 'border-red-300 text-red-700 dark:border-red-700 dark:text-red-300'}`}>
-            {testResult.text}
-          </div>
-        )}
+        </PrimaryButton>
+        {testResult?.tone === 'ok' && <div className="mt-2 whitespace-pre-wrap rounded-xl border border-emerald-300 p-3 text-sm leading-6 text-zinc-800 dark:border-emerald-700 dark:text-zinc-200">{testResult.text}</div>}
+        {testResult?.tone === 'error' && <div className="mt-2"><ErrorNote compact text={testResult.text} detail={testResult.detail} /></div>}
       </div>
     </div>
   );

@@ -1,28 +1,80 @@
 use std::collections::VecDeque;
-use std::sync::{Arc, Mutex};
+use std::sync::{Arc, Mutex, MutexGuard};
 use std::time::{Duration, Instant};
 
 use axum::{
     Json,
-    extract::{Path, Request, State},
-    http::StatusCode,
-    response::Response,
+    body::Body,
+    extract::{FromRef, Path, Request, State, rejection::JsonRejection},
+    http::{Method, StatusCode, header},
+    response::{IntoResponse, Response},
 };
-use serde::Deserialize;
+use bytes::Bytes;
+use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
 use crate::{
-    AppState, api_error, audio_pcm,
+    AppState, audio_pcm, coded_error,
     rvc_apply::{self, ApplyRequest, Backend},
-    rvc_voices, serve_audio_file,
+    rvc_quick::{self, Failure, Run},
 };
 
 const KEEP: Duration = Duration::from_secs(30 * 60);
 const CAPACITY: usize = 6;
 const MAX_SECONDS: f64 = 15.0;
+#[derive(Debug)]
+pub(super) struct NearEnd;
+
+impl std::fmt::Display for NearEnd {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("Слишком близко к концу.")
+    }
+}
+
+impl std::error::Error for NearEnd {}
 
 #[derive(Default)]
-pub(super) struct Cache(Mutex<VecDeque<(String, Instant, Arc<tempfile::TempDir>)>>);
+pub(super) struct Cache(Mutex<VecDeque<CachedAudio>>);
+
+struct CachedAudio {
+    id: String,
+    created: Instant,
+    before: Bytes,
+    after: Bytes,
+}
+
+impl FromRef<AppState> for Arc<Cache> {
+    fn from_ref(state: &AppState) -> Self {
+        state.rvc_auditions.clone()
+    }
+}
+
+impl Cache {
+    fn entries(&self) -> MutexGuard<'_, VecDeque<CachedAudio>> {
+        let mut entries = self.0.lock().unwrap();
+        entries.retain(|entry| entry.created.elapsed() < KEEP);
+        entries
+    }
+
+    pub(super) fn contains(&self, id: &str) -> bool {
+        self.entries().iter().any(|entry| entry.id == id)
+    }
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
+pub(super) struct Preview {
+    before_url: String,
+    after_url: String,
+}
+
+impl Preview {
+    fn new(id: &str) -> Self {
+        Self {
+            before_url: format!("/v1/rvc/preview/{id}/before"),
+            after_url: format!("/v1/rvc/preview/{id}/after"),
+        }
+    }
+}
 
 #[derive(Deserialize)]
 pub(super) struct PreviewRequest {
@@ -32,10 +84,10 @@ pub(super) struct PreviewRequest {
     end_seconds: f64,
 }
 
-#[derive(Clone, Copy)]
 pub(super) struct Range {
     start: f64,
     end: f64,
+    pub(super) run: Option<Arc<Run>>,
 }
 
 pub(super) struct Clip {
@@ -44,21 +96,20 @@ pub(super) struct Clip {
     offset: usize,
     start: usize,
     end: usize,
+    run: Option<Arc<Run>>,
 }
 
 impl Range {
-    fn new(start: f64, end: f64) -> Result<Self, rvc_voices::ApiFailure> {
+    pub(super) fn new(start: f64, end: f64) -> Result<Self, Failure> {
         if !start.is_finite()
             || !end.is_finite()
             || start < 0.0
             || end - start < 0.5
             || end - start > MAX_SECONDS
         {
-            return Err(rvc_voices::invalid(
-                "Choose a vocal fragment between 0.5 and 15 seconds.",
-            ));
+            return Err(range_error());
         }
-        Ok(Self { start, end })
+        Ok(Self { start, end, run: None })
     }
 
     pub(super) fn stage(
@@ -69,10 +120,9 @@ impl Range {
         let rate = source.rate as f64;
         let start = (self.start * rate).round() as usize;
         let end = ((self.end * rate).round() as usize).min(source.frames());
-        anyhow::ensure!(
-            end.saturating_sub(start) >= (rate / 2.0) as usize,
-            "The preview starts too close to the end of the vocal."
-        );
+        if end.saturating_sub(start) < (rate / 2.0) as usize {
+            return Err(NearEnd.into());
+        }
         let pad = (rate / 2.0) as usize;
         let left = start.saturating_sub(pad);
         let right = end.saturating_add(pad).min(source.frames());
@@ -99,6 +149,7 @@ impl Range {
             offset: start - left,
             start,
             end,
+            run: self.run,
         })
     }
 }
@@ -138,24 +189,31 @@ impl Clip {
             "The converted fragment contains invalid audio."
         );
         let vocal_gain_db = match_playback_level(&self.source, &mut after);
-        let folder = tempfile::tempdir()?;
-        for (side, audio) in [("before", &self.source), ("after", &after)] {
-            std::fs::write(
-                folder.path().join(format!("{side}.wav")),
-                audio_pcm::wav_f32_bytes(audio)?,
-            )?;
+        let before = Bytes::from(audio_pcm::wav_f32_bytes(&self.source)?);
+        let after = Bytes::from(audio_pcm::wav_f32_bytes(&after)?);
+        let id = self.run.as_ref().map_or_else(
+            || uuid::Uuid::now_v7().to_string(),
+            |run| run.id().to_owned(),
+        );
+        let commit = self.run.as_ref().map(|run| run.commit()).transpose()?;
+        let preview = Preview::new(&id);
+        let mut entries = cache.entries();
+        if let Some(commit) = commit {
+            commit.complete_preview(preview.clone())?;
         }
-        let id = uuid::Uuid::now_v7().to_string();
-        let mut entries = cache.0.lock().unwrap();
-        entries.retain(|(_, time, _)| time.elapsed() < KEEP);
         while entries.len() >= CAPACITY {
             entries.pop_front();
         }
-        entries.push_back((id.clone(), Instant::now(), Arc::new(folder)));
+        entries.push_back(CachedAudio {
+            id: id.clone(),
+            created: Instant::now(),
+            before,
+            after,
+        });
         Ok(json!({
             "id": id,
-            "before_url": format!("/v1/rvc/preview/{id}/before"),
-            "after_url": format!("/v1/rvc/preview/{id}/after"),
+            "before_url": preview.before_url,
+            "after_url": preview.after_url,
             "start_seconds": self.start as f64 / self.source.rate as f64,
             "end_seconds": self.end as f64 / self.source.rate as f64,
             "frames": self.source.frames(),
@@ -195,37 +253,97 @@ fn match_playback_level(
 
 pub(super) async fn preview(
     State(state): State<AppState>,
-    Json(request): Json<PreviewRequest>,
-) -> Result<(StatusCode, Json<Value>), rvc_voices::ApiFailure> {
+    request: Result<Json<PreviewRequest>, JsonRejection>,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    let Json(request) = request.map_err(|error| rvc_quick::invalid(error.body_text()))?;
     let range = Range::new(request.start_seconds, request.end_seconds)?;
-    crate::card_free_of_training(&state, "preview vocals").await?;
-    rvc_apply::process_request(state, request.apply, None, Some(range)).await
+    crate::card_free_of_training(&state, "preview vocals").await.map_err(conversion_refusal)?;
+    render(state, request.apply, range).await
+}
+
+pub(super) async fn render(
+    state: AppState,
+    request: ApplyRequest,
+    range: Range,
+) -> Result<(StatusCode, Json<Value>), Failure> {
+    rvc_apply::process_request(state, request, range.run.clone(), Some(range))
+        .await
+        .map_err(conversion_refusal)
+}
+
+fn conversion_refusal((status, Json(error)): crate::rvc_voices::ApiFailure) -> Failure {
+    coded_error(status, error.code.unwrap_or("conversion_failed"), error.error)
+}
+
+pub(super) fn range_error() -> Failure {
+    coded_error(StatusCode::BAD_REQUEST, "preview_range", "Фрагмент 0,5–15 секунд.")
+}
+
+pub(super) fn expired() -> Failure {
+    coded_error(StatusCode::NOT_FOUND, "preview_expired", "Прослушайте заново.")
 }
 
 pub(super) async fn audio(
-    State(state): State<AppState>,
+    State(cache): State<Arc<Cache>>,
     Path((id, side)): Path<(String, String)>,
     request: Request,
-) -> Result<Response, rvc_voices::ApiFailure> {
-    let missing = || {
-        api_error(
-            StatusCode::NOT_FOUND,
-            "This RVC preview has expired.".into(),
-        )
+) -> Result<Response, Failure> {
+    let bytes = {
+        let entries = cache.entries();
+        let entry = entries.iter().find(|entry| entry.id == id).ok_or_else(expired)?;
+        match side.as_str() {
+            "before" => entry.before.clone(),
+            "after" => entry.after.clone(),
+            _ => return Err(expired()),
+        }
     };
-    if !matches!(side.as_str(), "before" | "after") {
-        return Err(missing());
+    let len = bytes.len();
+    let mut response = Response::builder()
+        .header(header::CONTENT_TYPE, "audio/wav")
+        .header(header::ACCEPT_RANGES, "bytes");
+    let bytes = match request.headers().get(header::RANGE).and_then(|value| value.to_str().ok()) {
+        Some(range) if !range.contains(',') && range.starts_with("bytes=") => {
+            let Some((first, last)) = byte_range(&range[6..], len) else {
+                let mut refusal = coded_error(
+                    StatusCode::RANGE_NOT_SATISFIABLE,
+                    "invalid_request",
+                    "Invalid audio byte range.",
+                ).into_response();
+                refusal.headers_mut().insert(
+                    header::CONTENT_RANGE,
+                    format!("bytes */{len}").parse().expect("valid content range"),
+                );
+                return Ok(refusal);
+            };
+            response = response.status(StatusCode::PARTIAL_CONTENT)
+                .header(header::CONTENT_RANGE, format!("bytes {first}-{last}/{len}"));
+            bytes.slice(first..=last)
+        }
+        _ => bytes,
+    };
+    let response = response.header(header::CONTENT_LENGTH, bytes.len());
+    let body = if request.method() == Method::HEAD {
+        Body::empty()
+    } else {
+        Body::from(bytes)
+    };
+    Ok(response.body(body).expect("valid audio response"))
+}
+
+fn byte_range(range: &str, len: usize) -> Option<(usize, usize)> {
+    let (first, last) = range.trim().split_once('-')?;
+    let end = len.checked_sub(1)?;
+    if first.is_empty() {
+        let count = last.parse::<usize>().ok()?;
+        return (count > 0).then_some((len.saturating_sub(count), end));
     }
-    let folder = {
-        let mut entries = state.rvc_auditions.0.lock().unwrap();
-        entries.retain(|(_, time, _)| time.elapsed() < KEEP);
-        entries
-            .iter()
-            .find(|(key, _, _)| key == &id)
-            .map(|(_, _, folder)| folder.clone())
-    }
-    .ok_or_else(missing)?;
-    Ok(serve_audio_file(&folder.path().join(format!("{side}.wav")), request).await)
+    let first = first.parse::<usize>().ok()?;
+    let last = if last.is_empty() {
+        end
+    } else {
+        last.parse::<usize>().ok()?.min(end)
+    };
+    (first <= last).then_some((first, last))
 }
 
 #[cfg(test)]
@@ -250,10 +368,9 @@ mod tests {
         assert_eq!(result["start_seconds"], 0.7);
         assert_eq!(result["end_seconds"], 2.0);
         assert_eq!(result["frames"], 1300);
-        let state = cache.0.lock().unwrap();
-        for side in ["before", "after"] {
-            let wave =
-                audio_pcm::decode_stereo(&state[0].2.path().join(format!("{side}.wav"))).unwrap();
+        let entries = cache.entries();
+        for bytes in [&entries[0].before, &entries[0].after] {
+            let wave = audio_pcm::decode_stereo_bytes(bytes.to_vec(), "wav").unwrap();
             assert_eq!(wave.frames(), 1300);
         }
     }
@@ -324,7 +441,49 @@ mod tests {
     #[test]
     fn rejects_invalid_or_unbounded_ranges() {
         for (start, end) in [(-1.0, 2.0), (3.0, 3.0), (0.0, 15.01), (0.0, f64::INFINITY)] {
-            assert!(Range::new(start, end).is_err(), "{start} to {end}");
+            let (status, Json(error)) = Range::new(start, end).err().unwrap();
+            assert_eq!(status, StatusCode::BAD_REQUEST);
+            assert_eq!(error, json!({"code": "preview_range", "error": "Фрагмент 0,5–15 секунд."}));
         }
+    }
+
+    #[test]
+    fn refuses_a_fragment_shortened_below_half_a_second_at_the_end() {
+        let temp = tempfile::tempdir().unwrap();
+        let audio = audio_post::Stereo::new(vec![0.25; 2000], vec![0.0; 2000], 1000);
+        let result = Range::new(1.51, 2.51).unwrap().stage(&audio, temp.path());
+        let error = result.err().unwrap();
+        assert!(error.is::<NearEnd>());
+        assert_eq!(error.to_string(), "Слишком близко к концу.");
+        assert!(!temp.path().join("preview-input.wav").exists());
+    }
+
+    #[tokio::test]
+    async fn serves_cached_audio_ranges_and_reports_an_expired_preview() {
+        let cache = Arc::new(Cache::default());
+        cache.entries().push_back(CachedAudio {
+            id: "available".into(),
+            created: Instant::now(),
+            before: Bytes::from_static(b"RIFF data"),
+            after: Bytes::from_static(b"second"),
+        });
+        let response = audio(
+            State(cache.clone()),
+            Path(("available".into(), "before".into())),
+            axum::http::Request::builder()
+                .header(header::RANGE, "bytes=0-3")
+                .body(Body::empty()).unwrap(),
+        ).await.unwrap();
+        assert_eq!(response.status(), StatusCode::PARTIAL_CONTENT);
+        assert_eq!(response.headers()[header::CONTENT_RANGE], "bytes 0-3/9");
+        assert_eq!(axum::body::to_bytes(response.into_body(), 9).await.unwrap(), Bytes::from_static(b"RIFF"));
+
+        let (status, Json(error)) = audio(
+            State(cache),
+            Path(("expired".into(), "before".into())),
+            Request::new(Body::empty()),
+        ).await.unwrap_err();
+        assert_eq!(status, StatusCode::NOT_FOUND);
+        assert_eq!(error, json!({"code": "preview_expired", "error": "Прослушайте заново."}));
     }
 }

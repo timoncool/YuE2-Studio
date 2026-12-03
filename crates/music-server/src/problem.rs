@@ -53,10 +53,10 @@ async fn report_of(state: &AppState, request: ProblemRequest) -> Result<ProblemR
         "question" => ProblemKind::Question,
         other => return Err((StatusCode::BAD_REQUEST, json!({ "code": "field", "field": format!("kind: {other} is not bug, idea or question") }))),
     };
-    let set = state.selected_profile_id.read().await.clone();
-    let models = match set {
+    let selection = state.model_selection.read().await.clone();
+    let models = match selection.profile_id {
         Some(set) => Some(set),
-        None => state.selected_component_ids.read().await.as_ref().map(|ids| ids.join(", ")),
+        None => selection.component_ids.as_ref().map(|ids| ids.join(", ")),
     };
     let log = if request.attach_log { Some(engine_log_tail(state)) } else { None };
     let given = |text: String| Some(text.trim().to_string()).filter(|text| !text.is_empty());

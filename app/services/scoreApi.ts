@@ -1,3 +1,5 @@
+import { apiUrl } from './apiBase';
+
 type Failure = { ok: false; error: string };
 
 /** What a score route answers: a problem with the score is `ok: false` and the reason, to show as it is. */
@@ -5,6 +7,34 @@ type Answer<T> = ({ ok: true } & T) | Failure;
 
 export function failed<T>(answer: Answer<T>): answer is Failure {
   return !answer.ok;
+}
+
+export type ScoreProblemCode = 'header_missing' | 'no_voice_bars' | 'stray_colons';
+export type ScoreProblem = { code: ScoreProblemCode; fields?: string[]; count?: number; fixable: boolean };
+
+export async function checkScore(abc: string, signal: AbortSignal): Promise<{ problem: ScoreProblem | null }> {
+  const result = await postScoreRepair<{ problem: ScoreProblem | null }>('/v1/score/check', { abc }, signal);
+  const problem = result?.problem;
+  if (problem !== null && (typeof problem?.fixable !== 'boolean'
+    || !['header_missing', 'no_voice_bars', 'stray_colons'].includes(problem.code))) {
+    throw new Error('Invalid score check response');
+  }
+  return result;
+}
+
+export async function fixScore(abc: string, code: ScoreProblemCode): Promise<{ abc: string; added?: string[]; removed?: number }> {
+  const result = await postScoreRepair<{ abc: string; added?: string[]; removed?: number }>('/v1/score/fix', { abc, code });
+  if (typeof result?.abc !== 'string' || (code === 'stray_colons' && typeof result.removed !== 'number')) {
+    throw new Error('Invalid score fix response');
+  }
+  return result;
+}
+
+async function postScoreRepair<T>(path: string, body: unknown, signal?: AbortSignal): Promise<T> {
+  const response = await fetch(apiUrl(path), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+  const payload = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
+  if (!response.ok) throw new Error(payload?.code ?? payload?.error ?? `HTTP ${response.status}`);
+  return payload as T;
 }
 
 export function backingTempo(songId: string): Promise<Answer<{ bpm: number; method: 'beat-this' }>> {

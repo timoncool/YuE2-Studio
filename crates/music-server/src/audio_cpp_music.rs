@@ -12,7 +12,6 @@ pub(super) const ENGINE: &str = "audio.cpp";
 pub(super) fn family_name(id: &str) -> Option<&'static str> {
     Family::parse(id).map(Family::name)
 }
-const HEARTMULA_INSTALL: &str = "audio-cpp-heartmula";
 const FAMILY: &str = "minimax_music3";
 const PROFILE: &str = "quality-q8";
 const QUANTIZATION: &str = "Q8_0";
@@ -82,6 +81,14 @@ impl Family {
 
     fn supports_weight_residency(self) -> bool {
         matches!(self, Self::Yue | Self::Ace)
+    }
+
+    fn tool(self) -> Option<&'static str> {
+        match self {
+            Self::ControlFoley => Some("foley"),
+            Self::Moss => Some("effects"),
+            _ => None,
+        }
     }
 
     fn id(self) -> &'static str {
@@ -251,41 +258,36 @@ struct ManagedModel {
     lease: Arc<tokio::sync::Mutex<()>>,
 }
 
-fn managed_model(family: Family, state: &AppState) -> Option<ManagedModel> {
-    if matches!(family, Family::Yue) {
-        return Some(ManagedModel {
-            family,
-            scope: "audio-cpp-yue2",
-            assets: audio_cpp_yue2::ASSETS.iter().map(|(asset, sha)| (asset, *sha)).collect(),
-            lease: state.audio_cpp_yue2_install.clone(),
-        });
-    }
-    let (scope, asset, sha256, lease) = match family {
-        Family::HeartMuLa => (
-            HEARTMULA_INSTALL,
-            &audio_cpp_heartmula::ASSET,
-            audio_cpp_heartmula::SHA256,
-            &state.heartmula_install,
-        ),
-        Family::Ace => ("audio-cpp-ace-step", &audio_cpp_ace_step::ASSET, audio_cpp_ace_step::SHA256, &state.audio_cpp_ace_install),
-        Family::StableAudio => (
-            "audio-cpp-stable-audio",
-            &audio_cpp_stable_audio::ASSET,
-            audio_cpp_stable_audio::SHA256,
-            &state.stable_audio_install,
-        ),
-        Family::SoulX(variant) => {
-            let (asset, sha256) = variant.asset();
-            (variant.id(), asset, sha256, &state.soulx_install)
-        }
-        _ => return None,
-    };
-    Some(ManagedModel {
-        family,
-        scope,
-        assets: vec![(asset, sha256)],
-        lease: lease.clone(),
-    })
+fn managed_model(family: Family) -> Option<ManagedModel> {
+    static LEASES: std::sync::LazyLock<std::sync::Mutex<std::collections::HashMap<&'static str, (&'static str, Arc<tokio::sync::Mutex<()>>)>>> =
+        std::sync::LazyLock::new(Default::default);
+    let assets = set_files(family.id())?;
+    let (scope, lease) = LEASES
+        .lock()
+        .unwrap_or_else(std::sync::PoisonError::into_inner)
+        .entry(family.id())
+        .or_insert_with(|| (Box::leak(format!("audio-cpp-{}", family.id()).into_boxed_str()), Arc::default()))
+        .clone();
+    Some(ManagedModel { family, scope, assets, lease })
+}
+
+/// The catalogue engine whose sets are the audio.cpp model families (`distribution/components-src/audio-cpp.json`).
+pub(super) const SETS: &str = "audio.cpp";
+
+pub(super) fn set_files(family: &str) -> Option<Vec<(&'static downloads::Asset, &'static str)>> {
+    crate::components::set_files(SETS, family)
+}
+
+/// The file of a family's set at `name` inside the family's folder.
+pub(super) fn set_file(family: &str, name: &str) -> (&'static downloads::Asset, &'static str) {
+    set_files(family)
+        .and_then(|files| files.into_iter().find(|(asset, _)| set_name(asset) == name))
+        .unwrap_or_else(|| panic!("the component catalogue has no {name} in the {family} set"))
+}
+
+/// Where a set's file lies inside the family's folder: its path after `models/<folder>/`.
+pub(super) fn set_name(asset: &downloads::Asset) -> &'static str {
+    asset.relative_path.splitn(3, '/').nth(2).unwrap_or(asset.relative_path)
 }
 
 enum PreparedTask {
@@ -406,13 +408,22 @@ fn entry(path: PathBuf) -> ModelEntry {
     }
 }
 
-async fn build(state: &AppState) -> anyhow::Result<Build> {
+/// The audio.cpp build a family computes on: sound for video and sound effects on their tools' devices, music on the
+/// music engine's.
+async fn build(state: &AppState, family: Family) -> anyhow::Result<Build> {
+    match family.tool() {
+        Some(tool) => tool_build(state, tool).await,
+        None => engine_build(state).await,
+    }
+}
+
+async fn engine_build(state: &AppState) -> anyhow::Result<Build> {
     use music_engine::yue_server::ComputeBackend;
     match state.engine_options.read().await.backend {
-        ComputeBackend::Auto | ComputeBackend::Hip => acpp::build_for("auto"),
+        ComputeBackend::Auto | ComputeBackend::Hip => acpp::build_for_with_plan("auto", cached_engine_gpu),
         ComputeBackend::Cpu => Ok(Build::Cpu),
         ComputeBackend::Vulkan => Ok(Build::Vulkan),
-        ComputeBackend::Cuda => match acpp::build_for("cuda")? {
+        ComputeBackend::Cuda => match acpp::build_for_with_plan("cuda", cached_engine_gpu)? {
             build @ (Build::Cuda12 | Build::Cuda13) => Ok(build),
             _ => anyhow::bail!("The CUDA audio.cpp runtime is unavailable."),
         },
@@ -428,15 +439,38 @@ pub(super) async fn sound_effect_model(State(state): State<AppState>) -> Json<Va
 }
 
 async fn tool_family_catalog(state: &AppState, family: Family) -> Json<Value> {
-    let runtime_ready = build(state)
+    let runtime_ready = build(state, family)
         .await
         .is_ok_and(|build| state.acpp.exe(build).is_file() && state.acpp.installed(build));
-    Json(family.catalog(studio_data_root().as_deref(), runtime_ready, true))
+    let mut model = family.catalog(studio_data_root().as_deref(), runtime_ready, true);
+    describe_install(state, &mut model).await;
+    Json(model)
+}
+
+/// What the window needs to install a family's set: the route, whether it is under way and its progress, and what is
+/// left to download.
+async fn describe_install(state: &AppState, model: &mut Value) {
+    let Some(managed) = model["id"].as_str().and_then(Family::parse).and_then(managed_model) else {
+        return;
+    };
+    let installing = managed.lease.try_lock().is_err();
+    model["install_path"] = Value::String("/v1/music/audio-cpp/models/install".into());
+    model["installing"] = Value::Bool(installing);
+    if installing {
+        model["ready"] = Value::Bool(false);
+    }
+    model["download"] = serde_json::json!(acpp_download(state, managed.scope).await);
+    model["installable"] = Value::Bool(true);
+    if model.get("missing_bytes").is_none() {
+        let downloader = state.acpp.downloader();
+        let missing: u64 = managed.assets.iter().filter(|(asset, _)| !downloader.is_installed(asset)).map(|(asset, _)| asset.bytes).sum();
+        model["missing_bytes"] = Value::from(if model["ready"] == true { 0 } else { missing });
+    }
 }
 
 pub(super) async fn models(State(state): State<AppState>) -> Json<Value> {
     let root = studio_data_root();
-    let build = build(&state).await;
+    let build = engine_build(&state).await;
     let runtime_ready = build
         .as_ref()
         .is_ok_and(|build| state.acpp.exe(*build).is_file() && state.acpp.installed(*build));
@@ -457,20 +491,7 @@ pub(super) async fn models(State(state): State<AppState>) -> Json<Value> {
     ]
     .map(|family| family.catalog(root.as_deref(), runtime_ready, soxr_ready));
     for model in &mut models {
-        let Some(managed) = model["id"]
-            .as_str()
-            .and_then(Family::parse)
-            .and_then(|family| managed_model(family, &state))
-        else {
-            continue;
-        };
-        let installing = managed.lease.try_lock().is_err();
-        model["install_path"] = Value::String("/v1/music/audio-cpp/models/install".into());
-        model["installing"] = Value::Bool(installing);
-        if installing {
-            model["ready"] = Value::Bool(false);
-        }
-        model["download"] = serde_json::json!(acpp_download(&state, managed.scope).await);
+        describe_install(&state, model).await;
     }
     Json(serde_json::json!({
         "engine": ENGINE,
@@ -488,7 +509,7 @@ pub(super) async fn cancel_install(
     State(state): State<AppState>,
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let managed = Family::parse(&request.model).and_then(|family| managed_model(family, &state))
+    let managed = Family::parse(&request.model).and_then(|family| managed_model(family))
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "This audio.cpp music model has no managed installation.".into()))?;
     Ok(Json(serde_json::json!({"cancelled": cancel_acpp_download(&state, managed.scope).await})))
 }
@@ -498,14 +519,14 @@ pub(super) async fn install(
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let Some(managed) =
-        Family::parse(&request.model).and_then(|family| managed_model(family, &state))
+        Family::parse(&request.model).and_then(|family| managed_model(family))
     else {
         return Err(api_error(
             StatusCode::BAD_REQUEST,
             "This audio.cpp music model has no managed installation.".into(),
         ));
     };
-    let build = build(&state)
+    let build = build(&state, managed.family)
         .await
         .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
     let root = studio_data_root().ok_or_else(|| {
@@ -522,12 +543,10 @@ pub(super) async fn install(
     state.acpp.downloader().clear_finished(managed.scope).await;
     tokio::spawn(async move {
         let _lease = lease;
-        if let Err(error) = install_managed_model(&state, build, root, &managed).await {
-            state
-                .acpp
-                .downloader()
-                .fail(managed.scope, format!("{error:#}"))
-                .await;
+        let downloader = state.acpp.downloader();
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = install_managed_model(&state, build, root, &managed, request_id).await {
+            downloader.fail_attempt(managed.scope, request_id, format!("{error:#}"));
         }
     });
     Ok(Json(
@@ -540,6 +559,7 @@ async fn install_managed_model(
     build: Build,
     root: PathBuf,
     managed: &ManagedModel,
+    request_id: downloads::RequestId,
 ) -> anyhow::Result<()> {
     let name = managed.family.name();
     let downloader = state.acpp.downloader();
@@ -552,19 +572,22 @@ async fn install_managed_model(
         Ok(())
     }).await??;
     if !state.acpp.installed(build) {
-        install_acpp(state, build, managed.scope)
+        install_acpp_for_attempt(state, build, managed.scope, request_id)
             .await
             .context("Installing audio.cpp runtime")?;
     }
     if matches!(managed.family, Family::SoulX(audio_cpp_soulx::Variant::Conversion)) {
         #[cfg(windows)]
         if !state.acpp.soxr_ready() {
-            state.acpp.install_soxr_for(managed.scope).await.context("Installing SoulX-Singer SVC resampler")?;
+            let soxr = acpp::assets(build).into_iter().find(|asset| asset.url == acpp::SOXR_URL)
+                .context("The audio.cpp build has no libsoxr asset")?;
+            downloader.install_all_for_attempt(managed.scope, request_id, &[soxr], None)
+                .await.context("Installing SoulX-Singer SVC resampler")?;
         }
         anyhow::ensure!(state.acpp.soxr_ready(), "Install the libsoxr runtime for SoulX-Singer SVC.");
     }
     downloader
-        .install_all(managed.scope, &managed.assets.iter().map(|(asset, _)| *asset).collect::<Vec<_>>())
+        .install_all_for_attempt(managed.scope, request_id, &managed.assets.iter().map(|(asset, _)| *asset).collect::<Vec<_>>(), None)
         .await
         .with_context(|| format!("Installing {name} weights"))?;
     anyhow::ensure!(
@@ -626,6 +649,22 @@ mod tests {
     use super::*;
 
     #[test]
+    fn acpp_generated_tool_audio_uses_a_tool_plan() {
+        let root = tempfile::tempdir().unwrap();
+        let acpp = acpp::Acpp::new(root.path());
+        for (family, tool) in [(Family::ControlFoley, "foley"), (Family::Moss, "effects")] {
+            assert_eq!(family.tool(), Some(tool));
+            let error = acpp.run_music(
+                Build::Vulkan, family.entry(root.path().into()), Value::Null, &AtomicBool::new(false),
+                || Err(format!("{tool} GPU plan unavailable")), false,
+                || panic!("a job without its GPU plan must not start"),
+            ).unwrap_err();
+            assert_eq!(error.to_string(), format!("{tool} GPU plan unavailable"));
+        }
+        assert_eq!(Family::Yue.tool(), None);
+    }
+
+    #[test]
     fn manual_magenta_and_midasheng_catalogues_reject_truncated_packages() {
         let root = tempfile::tempdir().unwrap();
         for (family, file, bytes) in [
@@ -646,6 +685,27 @@ mod tests {
     }
 
     #[test]
+    fn every_family_downloads_each_file_it_needs_from_its_set() {
+        let empty = tempfile::tempdir().unwrap();
+        for family in [
+            Family::MiniMax, Family::MiniMaxH3, Family::HeartMuLa, Family::StableAudio, Family::MiDasheng, Family::Magenta,
+            Family::MuLaCover, Family::Vevo2, Family::ControlFoley, Family::Moss, Family::Yue, Family::Ace,
+            Family::SoulX(audio_cpp_soulx::Variant::Synthesis), Family::SoulX(audio_cpp_soulx::Variant::Conversion),
+        ] {
+            let managed = managed_model(family).unwrap_or_else(|| panic!("{} has no set in the catalogue", family.id()));
+            let names: Vec<&str> = managed.assets.iter().map(|(asset, _)| set_name(asset)).collect();
+            for needed in family.missing(empty.path()) {
+                assert!(names.iter().any(|name| name.ends_with(needed)), "{}: {needed} is not in its set {names:?}", family.id());
+            }
+            let directory = family.directory(empty.path());
+            for (asset, _) in &managed.assets {
+                let landing = empty.path().join("audiocpp").join(asset.relative_path);
+                assert!(landing.starts_with(&directory), "{}: {} lands outside {}", family.id(), landing.display(), directory.display());
+            }
+        }
+    }
+
+    #[test]
     fn repairing_heartmula_preserves_download_resume_files() {
         let dir = tempfile::tempdir().unwrap();
         let target = dir.path().join("heartmula-q8_0.gguf");
@@ -654,12 +714,8 @@ mod tests {
         std::fs::write(&target, b"broken GGUF").unwrap();
         std::fs::write(&partial, b"partial bytes").unwrap();
         std::fs::write(&manifest, b"resume manifest").unwrap();
-        repair_managed_file(
-            &target,
-            &audio_cpp_heartmula::ASSET,
-            audio_cpp_heartmula::SHA256,
-        )
-        .unwrap();
+        let (asset, sha256) = set_file(audio_cpp_heartmula::FAMILY, "heartmula-q8_0.gguf");
+        repair_managed_file(&target, asset, sha256).unwrap();
         assert!(!target.exists());
         assert_eq!(std::fs::read(partial).unwrap(), b"partial bytes");
         assert_eq!(std::fs::read(manifest).unwrap(), b"resume manifest");
@@ -812,7 +868,7 @@ async fn submit_with_source(
             format!("Unknown audio.cpp music model {model}."),
         );
     };
-    if managed_model(family, &state).is_some_and(|managed| managed.lease.try_lock().is_err()) {
+    if managed_model(family).is_some_and(|managed| managed.lease.try_lock().is_err()) {
         return reject(
             StatusCode::CONFLICT,
             format!("{} installation is in progress.", family.name()),
@@ -861,7 +917,7 @@ async fn submit_with_source(
             ),
         );
     }
-    let build = match build(&state).await {
+    let build = match build(&state, family).await {
         Ok(build) if state.acpp.exe(build).is_file() && state.acpp.installed(build) => build,
         Ok(_) => {
             return reject(
@@ -1038,8 +1094,11 @@ async fn submit_with_source(
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
             let (body, _references) = task.into_request(&stop)?;
             // Cancelling the HTTP request alone would leave inference running.
-            // Only music uses this process, so it can be reaped without stopping tools.
-            let reply = acpp.run_music(build, family.entry(path), body, &stop, keep_weights, || {
+            let gpu_plan: fn() -> Result<EngineOptions, String> = match family.tool() {
+                Some(_) => cached_tool_gpu,
+                None => cached_engine_gpu,
+            };
+            let reply = acpp.run_music(build, family.entry(path), body, &stop, gpu_plan, keep_weights, || {
                 let _ = phases.send(MusicJobPhase::Synthesizing);
             })?;
             let _ = phases.send(MusicJobPhase::Encoding);

@@ -14,6 +14,9 @@ import { PlaylistTakeComparison } from './PlaylistTakeComparison';
 import { preferredTakeStrings } from '../i18n/preferredTake';
 import { PlaylistCover, PlaylistEditModal, PlaylistMenu, playlistLength, playlistSongs, reorderVisibleCollectionSongs } from './PlaylistEditor';
 import type { Playlist } from '../types';
+import { albumPageStrings } from '../i18n/album';
+import { playlistReorderStrings } from '../i18n/playlistReorder';
+import { SecondaryButton } from './kit/Buttons';
 import type { ToastType } from './Toast';
 
 interface PlaylistDetailProps {
@@ -44,6 +47,7 @@ function shuffled<T>(items: T[]): T[] {
 
 export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBack, onPlaySong, onCreateHere, onReuseHere, onSelect, onOpenLibraryTake, currentSong, isPlaying, notify, onError }) => {
     const { t, songCount, language } = useI18n();
+    const reorderText = playlistReorderStrings[language];
     const actions = useSongActions();
     // the library's own reads: a change made anywhere, a deletion included, shows here at once
     const playlists = useLibraryPlaylists();
@@ -154,7 +158,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
     return (
         <div className={`relative w-full h-full flex flex-col bg-linear-to-b ${bgGradient} overflow-hidden`}>
             {/* Header */}
-            <div className="shrink-0 p-4 md:p-8 pt-12 md:pt-8 flex flex-col md:flex-row gap-4 md:gap-8 items-center md:items-end bg-black/20 backdrop-blur-lg border-b border-white/10">
+            <div className="shrink-0 p-4 md:p-8 pt-14 md:pt-16 flex flex-col md:flex-row gap-4 md:gap-8 items-center md:items-end bg-black/20 backdrop-blur-lg border-b border-white/10">
                 <button
                     type="button"
                     onClick={() => setEditing(playlist)}
@@ -251,7 +255,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                     <PlaylistTakeComparison key={playlist.id} playlist={playlist} songs={playable} playerIsPlaying={isPlaying} onOpenLibraryTake={onOpenLibraryTake} onError={onError} />
                     <div>
                     {songs.length > 0 && (
-                        <div className="hidden md:grid grid-cols-[16px_16px_4fr_3fr_2fr_minmax(96px,1fr)] gap-4 px-4 py-2 border-b border-white/10 text-sm font-medium text-zinc-400 mb-2 sticky top-0 bg-[#121212] z-10">
+                        <div className="hidden md:grid grid-cols-[16px_16px_4fr_3fr_2fr_minmax(176px,2fr)] gap-4 px-4 py-2 border-b border-white/10 text-sm font-medium text-zinc-400 mb-2 sticky top-0 bg-[#121212] z-10">
                             <span></span>
                             <span>#</span>
                             <span>{t('title')}</span>
@@ -297,7 +301,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                                         event.preventDefault();
                                         setSongMenu({ song, at: { x: event.clientX, y: event.clientY } });
                                     }}
-                                    className={`group relative flex md:grid md:grid-cols-[16px_16px_4fr_3fr_2fr_minmax(96px,1fr)] gap-3 md:gap-4 px-2 md:px-4 py-3 rounded-md items-center transition-colors text-sm cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-pink-500 ${current ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'} ${dragId === song.id ? 'opacity-40' : ''}`}
+                                    className={`group relative flex flex-wrap md:grid md:grid-cols-[16px_16px_4fr_3fr_2fr_minmax(176px,2fr)] gap-3 md:gap-4 px-2 md:px-4 py-3 rounded-md items-center transition-colors text-sm cursor-pointer outline-hidden focus-visible:ring-2 focus-visible:ring-pink-500 ${current ? 'bg-white/10 text-white' : 'text-zinc-400 hover:bg-white/10 hover:text-white'} ${dragId === song.id ? 'opacity-40' : ''}`}
                                     onClick={() => {
                                         onSelect(song);
                                         onPlaySong(song, playable);
@@ -365,7 +369,37 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                                         {song.createdAt.toLocaleDateString(language)}
                                     </span>
 
-                                    <div className="flex items-center justify-end gap-3 md:gap-4">
+                                    <div className="flex basis-full flex-wrap items-center justify-end gap-x-3 gap-y-2 md:basis-auto">
+                                        {songs.length > 1 && (
+                                            <div className="flex flex-wrap gap-2" onKeyDown={(event) => {
+                                                if (event.key === 'Enter') event.stopPropagation();
+                                            }}>
+                                                {index > 0 && (
+                                                    <SecondaryButton
+                                                        aria-label={reorderText.upLabel.replace('{title}', song.title)}
+                                                        className="min-h-11 min-w-11 scroll-mt-12 bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500 md:min-h-6 dark:bg-transparent"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            moveSong(song.id, index - 1);
+                                                        }}
+                                                    >
+                                                        {reorderText.up}
+                                                    </SecondaryButton>
+                                                )}
+                                                {index < songs.length - 1 && (
+                                                    <SecondaryButton
+                                                        aria-label={reorderText.downLabel.replace('{title}', song.title)}
+                                                        className="min-h-11 min-w-11 scroll-mt-12 bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-pink-500 md:min-h-6 dark:bg-transparent"
+                                                        onClick={(event) => {
+                                                            event.stopPropagation();
+                                                            moveSong(song.id, index + 2);
+                                                        }}
+                                                    >
+                                                        {reorderText.down}
+                                                    </SecondaryButton>
+                                                )}
+                                            </div>
+                                        )}
                                         <span className="hidden md:inline font-mono text-xs">{song.duration || '0:00'}</span>
                                         <button
                                             type="button"
@@ -412,12 +446,12 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
                         {songs.length === 0 && (
                             <div className="mb-6 flex flex-col items-center gap-2 text-center text-zinc-400">
                                 <ListMusic size={36} className="text-zinc-500" />
-                                <p className="font-medium text-white">{t('playlistEmptyTitle')}</p>
-                                <p className="max-w-md text-sm">{t('playlistEmptyHint')}</p>
+                                <p className="font-medium text-white">{album ? albumPageStrings[language].emptyTitle : t('playlistEmptyTitle')}</p>
+                                <p className="max-w-md text-sm">{album ? albumPageStrings[language].emptyHint : t('playlistEmptyHint')}</p>
                             </div>
                         )}
                         <div className="flex items-center justify-between gap-3">
-                            <h2 id="playlist-add-title" className="text-lg font-bold text-white">{t('findSongsForPlaylist')}</h2>
+                            <h2 id="playlist-add-title" className="text-lg font-bold text-white">{album ? albumPageStrings[language].addTitle : t('findSongsForPlaylist')}</h2>
                             <button
                                 type="button"
                                 onClick={() => setAdding(!showAdd)}
@@ -476,7 +510,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
             <PlaylistMenu kind={playlist.kind} at={menuAt} empty={!playable.length} actions={menuActions} onClose={() => setMenuAt(null)} />
             {songMenu && (
                 <SongActionsProvider value={{ ...actions, reusePrompt: onReuseHere }}>
-                    <SongDropdownMenu song={songMenu.song} isOpen at={songMenu.at} onClose={() => setSongMenu(null)} />
+                    <SongDropdownMenu song={songMenu.song} playlistId={playlist.id} isOpen at={songMenu.at} onClose={() => setSongMenu(null)} />
                 </SongActionsProvider>
             )}
             <PlaylistEditModal playlist={editing} onClose={() => setEditing(null)} onError={onError} />

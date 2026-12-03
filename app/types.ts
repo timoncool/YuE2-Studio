@@ -38,10 +38,17 @@ export interface Song {
   audioUrl?: string;
   /** The thumbs-up, kept with the song in the library. */
   liked?: boolean;
+  rating?: number;
+  /** Recorded in the studio from the microphone: a voice, a hummed melody, a sample. */
+  recorded?: boolean;
+  /** A microphone take or an audio file the person added. */
+  fromPerson?: boolean;
   /** The person's own note on the song, kept in the library. */
   note?: string;
   /** When it was liked: the liked list is read from the latest. */
   likedAt?: Date;
+  likedAtRaw?: string;
+  reactionRevision?: string;
   isPublic?: boolean;
   likeCount?: number;
   viewCount?: number;
@@ -136,7 +143,7 @@ export type YueOutputFormat = 'flac' | 'mp3' | 'wav32';
 
 export type NativeMusicEngine = 'minimaxmusic-cpp' | 'acestep-cpp' | 'hotstep';
 export type ProfileMusicEngine = NativeMusicEngine | 'audio.cpp';
-export type MusicEngine = 'local' | 'openrouter' | 'signed' | ProfileMusicEngine;
+export type MusicEngine = 'local' | 'openrouter' | ProfileMusicEngine;
 
 /**
  * A YuE2 request as `/v1/music/jobs` accepts it. Field names are the engine's
@@ -213,6 +220,7 @@ export interface YueRequest {
 export interface NativeLibrarySong {
   id: string;
   title: string;
+  source?: string;
   audio_path?: string | null;
   caption: string;
   lyrics: string;
@@ -305,4 +313,4 @@ export interface UserProfile {
 }
 
 // Simplified views for ACE-Step UI
-export type View = 'create' | 'library' | 'tools' | 'adapters' | 'playlist' | 'search' | 'news';
+export type View = 'create' | 'library' | 'tools' | 'adapters' | 'voices' | 'playlist' | 'search' | 'news';

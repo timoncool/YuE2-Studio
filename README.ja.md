@@ -18,6 +18,6 @@ Windows x64 にはインストーラーとポータブル ZIP、Linux x86-64 に
 
 [はじめかた](https://timoncool.github.io/YuE2-Studio/ja.html#start) · [できること](https://timoncool.github.io/YuE2-Studio/ja.html#features) · [性能ベンチマーク](https://timoncool.github.io/YuE2-Studio/ja.html#speed) · [スクリーンショット](https://timoncool.github.io/YuE2-Studio/ja.html#screenshots) · [サンプル](https://timoncool.github.io/YuE2-Studio/ja.html#listen)
 
-[インストールと移行 (英語)](guides/en/getting-started.md) · [曲を作る (英語)](guides/en/creating-music.md) · [モデルと実行環境 (英語)](guides/en/models-and-runtimes.md) · [性能ベンチマーク (英語)](guides/en/benchmarks.md) · [MCP と開発 (英語)](guides/en/automation-and-development.md) · [画面・試聴 (英語)](guides/en/showcase.md) · [コミュニティ (英語)](guides/en/community.md)
+[インストールと移行 (英語)](guides/en/getting-started.md) · [曲を作る (英語)](guides/en/creating-music.md) · [モデルと実行環境 (英語)](guides/en/models-and-runtimes.md) · [MCP と開発 (英語)](guides/en/automation-and-development.md) · [画面・試聴 (英語)](guides/en/showcase.md) · [コミュニティ (英語)](guides/en/community.md)
 
 [![YuE2、MiniMax Music3、ACE-Step、HOT-Step、audio.cpp のエンジン（英語インターフェース）](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/ja.html#screenshots)

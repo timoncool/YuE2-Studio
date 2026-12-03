@@ -120,6 +120,7 @@ async fn report(state: &AppState) -> Value {
         },
         "dll_missing": dll,
         "data_dir": root.to_string_lossy(),
+        "components": serde_json::to_value(crate::components::state()).unwrap_or(Value::Null),
     })
 }
 
@@ -144,6 +145,9 @@ fn text(report: &Value, log: &[String]) -> String {
     }
     out.push_str(&format!("RAM: {} of {} MB used\n", shown(&memory["ram_used_mb"]), shown(&memory["ram_total_mb"])));
     out.push_str(&format!("Engine device: {} · options: {}\n", shown(&report["engine_device"]), report["engine_options"]));
+    let components = &report["components"];
+    out.push_str(&format!("Component catalogue: {} of {} ({}; built in {}){}\n", shown(&components["sequence"]), shown(&components["published"]), shown(&components["source"]), shown(&components["built_in_sequence"]),
+        components["refresh_error"].as_str().map(|error| format!(" · last refresh failed: {error}")).unwrap_or_default()));
     out.push_str(&format!("Models: {} · free {} · ready: {}\n", report["models_dir"].as_str().unwrap_or_default(), gb(&report["free_bytes"]), report["models_ready"]));
     for model in report["models"].as_array().into_iter().flatten() {
         out.push_str(&format!("  {} {}\n", if model["installed"] == true { "[OK]" } else { "[--]" }, model["id"].as_str().unwrap_or_default()));
@@ -271,9 +275,37 @@ pub async fn reveal_logs() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> 
     Ok(Json(json!({ "ok": true })))
 }
 
+#[derive(serde::Deserialize)]
+pub struct PlayerAudioNote {
+    event: String,
+    detail: Value,
+}
+
+/// One log line for a note of the window's audio path: `[player-audio] <event> <detail as one line>`.
+fn player_audio_line(note: &PlayerAudioNote) -> String {
+    let event: String = note.event.chars().filter(|c| c.is_ascii_alphanumeric() || matches!(c, '-' | '_')).take(64).collect();
+    let detail: String = note.detail.to_string().chars().take(1000).collect();
+    format!("[player-audio] {event} {detail}")
+}
+
+/// POST /v1/diagnostics/player-audio {event, detail}: the window writes what its player's audio path does to the studio log.
+pub async fn player_audio(Json(note): Json<PlayerAudioNote>) -> Json<Value> {
+    crate::studio_log!("{}", player_audio_line(&note));
+    Json(json!({ "ok": true }))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_player_audio_note_is_one_bounded_line() {
+        let note = PlayerAudioNote { event: "graph-silent\nwhile-playing".into(), detail: json!({ "state": "running", "text": "x".repeat(5000) }) };
+        let line = player_audio_line(&note);
+        assert!(line.starts_with("[player-audio] graph-silentwhile-playing {"));
+        assert!(!line.contains('\n'));
+        assert!(line.len() < 1100);
+    }
 
     #[test]
     fn the_latest_lines_come_from_the_current_log() {

@@ -29,4 +29,15 @@ describe('the order a list is read in', () => {
   it('reads the liked songs from the latest like', () => {
     expect(ids('likedNewest').slice(0, 2)).toEqual(['c', 'a']);
   });
+
+  it('reads the higher levels first, the songs without a level last and newest first among equals', () => {
+    const rated = [
+      { ...song('a', 'A', 1, '1:00', 5), rating: 3 },
+      { ...song('b', 'B', 2, '1:00', 5), rating: 5 },
+      song('c', 'C', 5, '1:00', 5),
+      { ...song('d', 'D', 3, '1:00', 5), rating: 3 },
+      song('e', 'E', 4, '1:00'),
+    ];
+    expect(orderSongs(rated, 'ratingHigh', 'en').map(entry => entry.id)).toEqual(['b', 'd', 'a', 'c', 'e']);
+  });
 });

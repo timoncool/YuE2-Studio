@@ -1,9 +1,11 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
+	<meta charset="utf-8" />
+	<title data-i18n="audioMass.spectrumAnalysisTitle">AudioMass - Spectrum Analyzer</title>
+	<script src="i18n.js"></script>
 	<script>window.update = function(){};</script>
 
-	<title>AudioMass - Spectrum Analyzer</title>
 	<style>
 	html,body{height:100%}
 	body{padding:0;margin:0;background:#111;position:relative;z-index:2;overflow:hidden;}
@@ -68,13 +70,12 @@
 	}
 
 	</style>
-	<meta charset="utf-8" />
 </head>
 <body>
 	<canvas id="fr" width="600" height="188" style="width:100%;height:100%;display:block"></canvas>
-	<div>SPECTRUM ANALYSER</div>
+	<div data-i18n="audioMass.view.spectrumHeading">SPECTRUM ANALYSER</div>
 
-	<a id="d" onclick="dock()">DOCK INTERFACE</a>
+	<a id="d" onclick="dock()" data-i18n="audioMass.view.dock">DOCK INTERFACE</a>
 	<a id="e" onclick="remove()">X</a>
 	<a id="f" onmousedown="drag(event)"></a>
 

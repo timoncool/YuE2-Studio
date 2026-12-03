@@ -1,5 +1,6 @@
 import React, { useCallback, useEffect, useRef, useState } from 'react';
-import { AlertTriangle, ExternalLink, Image as ImageIcon, Loader2, Maximize2, X } from 'lucide-react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ExternalLink, Image as ImageIcon, Loader2, Maximize2, X } from 'lucide-react';
 import { Song } from '../types';
 import { SongCover } from './AlbumCover';
 import { CoverPicker, type PickedMedia } from './CoverPicker';
@@ -39,7 +40,7 @@ export const CoverRegenModal: React.FC<CoverRegenModalProps> = ({ song, onClose,
   const [busy, setBusy] = useState(false);
   // The picture, as big as the screen allows.
   const [zoomed, setZoomed] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const wide = purpose === 'background';
 
   // A clip read from disk plays from a blob address; one not handed on is given back.
@@ -72,11 +73,14 @@ export const CoverRegenModal: React.FC<CoverRegenModalProps> = ({ song, onClose,
       const [path, method, body] = request;
       const response = await fetch(path, { method, headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const answer = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(answer?.error || `Storing the cover failed (${response.status})`);
+      if (!response.ok) {
+        setError(failureOf('coverSave', answer?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+        return;
+      }
       onCoverSaved?.(song.id, apiUrl(cover));
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Storing the cover failed.');
+      setError(failureOf('coverSave', reason));
     } finally {
       setBusy(false);
     }
@@ -143,9 +147,7 @@ export const CoverRegenModal: React.FC<CoverRegenModalProps> = ({ song, onClose,
           <CoverPicker song={song} choice={choice} onChoice={setChoice} forBackground={wide} startOn={startOn} />
 
           {error && (
-            <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertTriangle size={14} /> {error}
-            </p>
+            <FailureNote failure={error} onClose={() => setError(null)} />
           )}
         </div>
 

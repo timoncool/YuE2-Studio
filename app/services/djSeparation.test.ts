@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { djEngineReady, installDjSeparationEngine, readDjNativeStems, startDjSeparation, type DjSeparationStatus } from './djSeparation';
+import { cancelDjSeparation, djEngineReady, installDjSeparationEngine, readDjNativeStems, readDjSeparationStatus, startDjSeparation, type DjSeparationStatus } from './djSeparation';
 
 afterEach(() => vi.unstubAllGlobals());
 
@@ -40,6 +40,35 @@ describe('DJ native stem separation', () => {
       stems: ['vocals', 'drums', 'bass', 'instrumental'], run: null,
     })));
     expect(await readDjNativeStems('song-a')).toEqual([]);
+  });
+
+  it.each(['queued', 'separating'])('reads a run that reports the %s stage', async stage => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ready: true, engine: 'htdemucs', settings: { runtime: 'auto', stems: [] },
+      run: { song_id: 'song-a', started_ms: 1, stage, done: false, error: null, code: null, stems: [] },
+    })));
+    expect((await readDjSeparationStatus()).run?.stage).toBe(stage);
+  });
+
+  it('refuses a running separation that names no stage', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      ready: true, engine: 'htdemucs', settings: { runtime: 'auto', stems: [] },
+      run: { song_id: 'song-a', started_ms: 1, done: false, error: null, stems: [] },
+    })));
+    await expect(readDjSeparationStatus()).rejects.toThrow('valid stage');
+  });
+
+  it('cancels a separation with DELETE on the stems route', async () => {
+    const fetcher = vi.fn(async (_url: string, _options?: RequestInit) => Response.json({ cancelled: true }));
+    vi.stubGlobal('fetch', fetcher);
+    await cancelDjSeparation('song/a');
+    expect(fetcher.mock.calls[0][0]).toBe('/v1/library/songs/song%2Fa/stems');
+    expect(fetcher.mock.calls[0][1]?.method).toBe('DELETE');
+  });
+
+  it('names the server code when there is nothing to cancel', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({ error: 'this song is not being separated', code: 'no_separation_running' }, { status: 409 })));
+    await expect(cancelDjSeparation('song-a')).rejects.toThrow('[no_separation_running] this song is not being separated');
   });
 
   it('chooses the engine for one separation without changing the saved settings', async () => {

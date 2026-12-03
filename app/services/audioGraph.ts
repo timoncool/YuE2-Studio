@@ -1,4 +1,5 @@
 import { bandFilters, EQ_BANDS, EQ_RANGE_DB, responseDb } from './equalizerCurve';
+import { describeContext, reportPlayerAudio } from './playerAudioLog';
 
 export { EQ_BANDS, EQ_RANGE_DB };
 
@@ -65,21 +66,20 @@ const graphListeners = new Set<(graph: AudioGraph) => void>();
 
 const decibels = (value: number) => Math.max(-EQ_RANGE_DB, Math.min(EQ_RANGE_DB, value));
 
-function apply(): void {
-  if (!graph) return;
-  const now = graph.context.currentTime;
-  graph.preamp.gain.setTargetAtTime(state.enabled ? Math.pow(10, decibels(state.preamp) / 20) : 1, now, 0.015);
-  const bands = bandFilters(state.enabled ? state.gains.map(decibels) : EQ_BANDS.map(() => 0), graph.context.sampleRate);
-  graph.filters.forEach((filter, index) => filter.gain.setTargetAtTime(bands[index].gain, now, 0.015));
+function apply(target = graph): void {
+  if (!target) return;
+  const now = target.context.currentTime;
+  target.preamp.gain.setTargetAtTime(state.enabled ? Math.pow(10, decibels(state.preamp) / 20) : 1, now, 0.015);
+  const bands = bandFilters(state.enabled ? state.gains.map(decibels) : EQ_BANDS.map(() => 0), target.context.sampleRate);
+  target.filters.forEach((filter, index) => filter.gain.setTargetAtTime(bands[index].gain, now, 0.015));
   // the quieter side is turned down, the other stays
-  graph.left.gain.setTargetAtTime(Math.min(1, 1 - state.balance), now, 0.015);
-  graph.right.gain.setTargetAtTime(Math.min(1, 1 + state.balance), now, 0.015);
-  graph.mix.channelCount = state.mono ? 1 : 2;
+  target.left.gain.setTargetAtTime(Math.min(1, 1 - state.balance), now, 0.015);
+  target.right.gain.setTargetAtTime(Math.min(1, 1 + state.balance), now, 0.015);
+  target.mix.channelCount = state.mono ? 1 : 2;
 }
 
 /** Feeds `audio` through a graph on `context`, which runs: from now on the element is heard only through it. */
 function feed(context: AudioContext, audio: HTMLMediaElement): void {
-  const source = context.createMediaElementSource(audio);
   const preamp = context.createGain();
   const filters = bandFilters(EQ_BANDS.map(() => 0), context.sampleRate).map((band) => {
     const filter = context.createBiquadFilter();
@@ -101,7 +101,6 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   const left = context.createGain();
   const right = context.createGain();
   const output = context.createGain();
-  source.connect(preamp);
   filters.reduce<AudioNode>((previous, filter) => {
     previous.connect(filter);
     return filter;
@@ -111,9 +110,54 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   split.connect(right, 1).connect(merge, 0, 1);
   merge.connect(output);
   output.connect(context.destination);
-  graph = { context, preamp, filters, mix, left, right, output };
-  apply();
-  graphListeners.forEach((listener) => listener(graph as AudioGraph));
+  const readyGraph = { context, preamp, filters, mix, left, right, output };
+  apply(readyGraph);
+  // Creating the media source permanently removes the element's direct speaker output.
+  context.createMediaElementSource(audio).connect(preamp);
+  graph = readyGraph;
+  reportPlayerAudio('graph-fed', describeContext(context, audio));
+  watchPlayerOutput(readyGraph, audio);
+  graphListeners.forEach((listener) => listener(readyGraph));
+}
+
+/**
+ * After the element is fed in, the graph is the only way to the speakers. This
+ * writes down, once per kind, what a silent player would show: the context
+ * not running, its clock standing, or the graph itself carrying silence while
+ * the element plays.
+ */
+function watchPlayerOutput(ready: AudioGraph, audio: HTMLMediaElement): void {
+  const { context } = ready;
+  const analyser = context.createAnalyser();
+  analyser.fftSize = 1024;
+  ready.output.connect(analyser);
+  const samples = new Float32Array(analyser.fftSize);
+  const told = new Set<string>();
+  const tell = (kind: string) => {
+    if (told.has(kind)) return;
+    told.add(kind);
+    reportPlayerAudio(kind, describeContext(context, audio));
+  };
+  context.addEventListener('statechange', () => reportPlayerAudio('context-state', describeContext(context, audio)));
+  audio.addEventListener('volumechange', () => {
+    if (audio.muted || audio.volume === 0) reportPlayerAudio('element-silenced', describeContext(context, audio));
+  });
+  let clock = context.currentTime;
+  let element = audio.currentTime;
+  let silentTicks = 0;
+  window.setInterval(() => {
+    const playing = !audio.paused && audio.currentTime !== element;
+    element = audio.currentTime;
+    const advancing = context.currentTime !== clock;
+    clock = context.currentTime;
+    analyser.getFloatTimeDomainData(samples);
+    const loud = samples.some((sample) => Math.abs(sample) > 1e-5);
+    silentTicks = playing && !loud ? silentTicks + 1 : 0;
+    if (!playing) return;
+    if (context.state !== 'running') tell(`context-${context.state}-while-playing`);
+    else if (!advancing) tell('context-clock-stalled');
+    else if (silentTicks >= 6) tell('graph-silent-while-playing');
+  }, 500);
 }
 
 /** The context made for the graph, until it runs and the player is fed into it. */
@@ -165,7 +209,10 @@ function feedWhenRunning(context: AudioContext): void {
 function wake(context: AudioContext): void {
   if (context.state === 'running' || context.state === 'closed') return;
   // a context that is not running yet may refuse until the next gesture: the watch asks again
-  context.resume().catch(() => {});
+  context.resume().catch((problem: unknown) => {
+    console.error('[ERROR] the audio context did not resume:', problem);
+    if (graph?.context === context) reportPlayerAudio('resume-refused', { state: context.state, problem: String(problem) });
+  });
 }
 
 const kept = new WeakSet<AudioContext>();

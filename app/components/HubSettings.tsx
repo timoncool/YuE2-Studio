@@ -4,6 +4,9 @@ import { hubStateChanged, useHubState } from '../services/studioQueries';
 import { refreshHub, resetInstall, setTelemetry } from '../services/studioHub';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
 import { useHubPromotions } from '../services/hubPreferences';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import type { FailureKey } from '../i18n/failures';
 
 /**
  * When the news were last fetched, the hub's address left out: the window never prints it. Before the first fetch,
@@ -21,13 +24,13 @@ export const HubSettings: React.FC = () => {
   const [preview, setPreview] = useState(false);
   const [showPromotions, setShowPromotions] = useHubPromotions();
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const telemetry = hub.data?.telemetry;
-  const run = (action: () => Promise<unknown>) => {
+  const run = (key: FailureKey, action: () => Promise<unknown>) => {
     setBusy(true);
     setError(null);
     action()
-      .catch((failure: Error) => setError(failure.message))
+      .catch((failure: Error) => setError(failureOf(key, failure)))
       .finally(() => {
         setBusy(false);
         hubStateChanged();
@@ -46,13 +49,13 @@ export const HubSettings: React.FC = () => {
       </section>
       <section className="space-y-3">
         <h3 className="font-semibold">{t('hubTelemetryTitle')}</h3>
-        <p className="text-zinc-500 dark:text-zinc-400">{t('hubTelemetryWhy')}</p>
+        <p className="text-zinc-500 dark:text-zinc-400">{t('hubTelemetryShort')}</p>
         {telemetry?.disabledByEnv ? (
-          <p className="text-amber-600 dark:text-amber-400">{t('hubTelemetryByEnv')}</p>
+          <Notice variant="plain" role={null} text={t('hubTelemetryByEnv')} />
         ) : (
           <label className="flex cursor-pointer items-center gap-3">
             <input type="checkbox" className="h-4 w-4 accent-pink-500" checked={Boolean(telemetry?.enabled)} disabled={!telemetry || busy}
-                   onChange={(event) => run(() => setTelemetry(event.target.checked, true))} />
+                   onChange={(event) => run('hubTelemetry', () => setTelemetry(event.target.checked, true))} />
             <span>{t('hubTelemetryCheckbox')}</span>
           </label>
         )}
@@ -60,7 +63,7 @@ export const HubSettings: React.FC = () => {
           <button type="button" onClick={() => setPreview(true)} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubTelemetryWhat')}</button>
           <button type="button" onClick={() => window.open('https://timoncool.github.io/YuE2-Studio/stats.html', '_blank', 'noreferrer')} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubTelemetryStats')}</button>
           {telemetry?.install && (
-            <button type="button" disabled={busy} onClick={() => run(resetInstall)} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubTelemetryReset')}</button>
+            <button type="button" disabled={busy} onClick={() => run('hubReset', resetInstall)} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubTelemetryReset')}</button>
           )}
         </div>
       </section>
@@ -68,9 +71,9 @@ export const HubSettings: React.FC = () => {
         <p className="text-zinc-500 dark:text-zinc-400">
           {hubFeedLine(hub.data, language, t)}
         </p>
-        <button type="button" disabled={busy} onClick={() => run(refreshHub)} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubFeedRefresh')}</button>
+        <button type="button" disabled={busy} onClick={() => run('hubRefresh', refreshHub)} className="rounded-lg bg-zinc-100 px-3 py-1.5 font-medium hover:bg-zinc-200 dark:bg-white/10 dark:hover:bg-white/15">{t('hubFeedRefresh')}</button>
       </section>
-      {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
       {preview && <HubTelemetryPreview onClose={() => setPreview(false)} />}
     </div>
   );

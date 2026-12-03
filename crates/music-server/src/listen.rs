@@ -205,6 +205,9 @@ pub fn hear_batch(
     }
     if !hearing.on_card {
         command.env("CUDA_VISIBLE_DEVICES", "-1");
+    } else if !cfg!(target_os = "macos") {
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        apply_gpu_plan(&mut command, &plan)?;
     }
     quiet(&mut command);
     let started_as = format!("{command:?}");
@@ -270,6 +273,13 @@ pub fn heard(prose: &str, facts: &Facts) -> Result<Heard> {
         bail!("the captioner wrote no description");
     }
     Ok(Heard { caption: correct_facts_in_prose(&caption, facts), genre })
+}
+
+/// The captioner runs on the CUDA card the plan chose; a plan without one is an error.
+fn apply_gpu_plan(command: &mut Command, plan: &crate::EngineOptions) -> Result<()> {
+    use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+    apply_child_gpu(command, ChildGpu::Cuda(&plan.require_cuda()?.uuid));
+    Ok(())
 }
 
 fn quiet(command: &mut Command) {
@@ -395,6 +405,18 @@ mod tests {
 
     fn facts() -> Facts {
         Facts { bpm: 104 }
+    }
+
+    #[test]
+    fn the_captioner_gets_the_planned_cuda_card_and_refuses_a_plan_without_one() {
+        use crate::gpu_plan_fixtures::{UUID, cuda, env, vulkan};
+        let mut command = Command::new("captioner");
+        apply_gpu_plan(&mut command, &cuda((8, 9), None)).unwrap();
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(std::ffi::OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(std::ffi::OsStr::new("PCI_BUS_ID")));
+        let mut refused = Command::new("captioner");
+        assert!(apply_gpu_plan(&mut refused, &vulkan()).is_err());
+        assert_eq!(env(&refused, "CUDA_VISIBLE_DEVICES"), None);
     }
 
     #[test]

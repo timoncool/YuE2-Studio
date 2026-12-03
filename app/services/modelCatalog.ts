@@ -1,4 +1,5 @@
-import { translations, type TranslationKey } from '../i18n/translations';
+import { ruFixSettings } from '../i18n/ruFixSettings';
+import { translations, type Language, type TranslationKey } from '../i18n/translations';
 
 export type ModelComponent = {
   id: string;
@@ -30,16 +31,24 @@ export const COMPONENT_KINDS = [...REQUIRED_KINDS, ...OPTIONAL_KINDS] as const;
 /** In every set and never a choice: the decoder companion every render merges. */
 export const ALWAYS_KINDS = ['companion'] as const;
 
-const labels: Record<(typeof COMPONENT_KINDS)[number] | (typeof ALWAYS_KINDS)[number] | 'transcriber-base', string> = {
-  backbone: 'Backbone',
+/** The names of the models themselves, the same in every language. */
+const modelNames: Record<'vae' | 'transcriber' | 'transcriber-base', string> = {
   vae: 'VAE',
-  'vae-decoder': 'Decoder',
   transcriber: 'SheetSage2',
   'transcriber-base': 'MERT-v2',
-  companion: 'Decoder companion',
 };
 
-export const componentKindLabel = (kind: string) => labels[kind as keyof typeof labels] || kind;
+/** What a component is for, in the window's language; a kind the window does not know is named as an other component. */
+export const componentKindLabel = (kind: string, language: Language) => {
+  const words = ruFixSettings[language];
+  if (Object.hasOwn(modelNames, kind)) return modelNames[kind as keyof typeof modelNames];
+  switch (kind) {
+    case 'backbone': return words.modelRoleBackbone;
+    case 'vae-decoder': return words.modelRoleDecoder;
+    case 'companion': return words.modelRoleCompanion;
+    default: return words.modelRoleUnknown;
+  }
+};
 
 export const isOptionalKind = (kind: string) => (OPTIONAL_KINDS as readonly string[]).includes(kind);
 

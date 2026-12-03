@@ -1,7 +1,7 @@
 {
  "product": "yue2-studio",
- "sequence": 17,
- "published": "2026-11-26",
+ "sequence": 20,
+ "published": "2026-12-02",
  "files": {
   "acestep-v15-base-Q4_K_M.gguf": {
    "label": "acestep-v15-base-Q4_K_M.gguf",
@@ -677,9 +677,9 @@
   "llama-cuda@windows": {
    "label": "llama.cpp runtime (CUDA 13.5)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-13.5-x64.zip",
-   "bytes": 229295176,
-   "sha256": "dde6d3f922b2225574ba32fe4bad227fb4784a8a5ebabc78c69fb3da7979ae23",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cuda-13.5-x64.zip",
+   "bytes": 232623888,
+   "sha256": "950ed8364637491be72ba39fcc0f701d978177670229d71665cd391e75a180af",
    "path": "runtime/llama-cuda.zip",
    "unzip_into": "cuda",
    "marker": "llama-server",
@@ -699,9 +699,9 @@
   "llama-cuda12@windows": {
    "label": "llama.cpp runtime (CUDA 12.4)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-12.4-x64.zip",
-   "bytes": 364747106,
-   "sha256": "e18df7a7189e1446ca338aa4f04529acb4dce7537164baed2fbc624e48864932",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cuda-12.4-x64.zip",
+   "bytes": 371732618,
+   "sha256": "cb3eda7d79195217f498ea0e85d2ed1580cc48c3d3fe55e963a78831b2cbc311",
    "path": "runtime/llama-cuda12.zip",
    "unzip_into": "cuda12",
    "marker": "llama-server",
@@ -721,9 +721,9 @@
   "llama-vulkan@windows": {
    "label": "llama.cpp runtime (Vulkan)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-vulkan-x64.zip",
-   "bytes": 38690012,
-   "sha256": "73f3346fbbad14db8f5a5b35c4e9dbae7debf306309bfc77aca4a17096cb2f93",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-vulkan-x64.zip",
+   "bytes": 40125428,
+   "sha256": "5dfb1ec69c76bfdc967092fb48f9f6c320ddd04f487f5fa5cc89a272798f246e",
    "path": "runtime/llama-vulkan.zip",
    "unzip_into": "vulkan",
    "marker": "llama-server",
@@ -732,9 +732,9 @@
   "llama-cpu@windows": {
    "label": "llama.cpp runtime (CPU)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cpu-x64.zip",
-   "bytes": 24876692,
-   "sha256": "98882a3ca45688ffa585c3adba49213ca90c5b2dbbf1bc2af41ac437a0987d17",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cpu-x64.zip",
+   "bytes": 25430120,
+   "sha256": "540f7319af587d106f64de930eeb6707d3a32a08b87becfddeb08e6068f47c4e",
    "path": "runtime/llama-cpu.zip",
    "unzip_into": "cpu",
    "marker": "llama-server",
@@ -743,9 +743,9 @@
   "llama-cuda@linux": {
    "label": "llama.cpp runtime (CUDA 13.5)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-cuda-13.5-x64.tar.gz",
-   "bytes": 228129368,
-   "sha256": "3a0bf2925d2df14161b371663628d208d8ac52538fc43987f89d03c2a289dac4",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-ubuntu-cuda-13.5-x64.tar.gz",
+   "bytes": 231545949,
+   "sha256": "251fef84f0012090c87ba75c52618519fb3661244e39e1217794800c58f4e8b1",
    "path": "runtime/llama-cuda.tar.gz",
    "unzip_into": "cuda",
    "marker": "llama-server",
@@ -754,9 +754,9 @@
   "llama-cuda-runtime@linux": {
    "label": "CUDA runtime for llama.cpp",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-b12556-bin-ubuntu-cuda-13.5-x64.tar.gz",
-   "bytes": 444077889,
-   "sha256": "0c6e5cc050df6d3860bb41c197c19935596dee03c759c6aab7b6d4dca69cc890",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/cudart-llama-b12887-bin-ubuntu-cuda-13.5-x64.tar.gz",
+   "bytes": 444080228,
+   "sha256": "af4473208e048fe1ed50327f5d99f2506b2250cb23b7786b123f2c90810a3bff",
    "path": "runtime/cudart.tar.gz",
    "unzip_into": "cuda",
    "marker": "libcudart",
@@ -765,9 +765,9 @@
   "llama-cuda12@linux": {
    "label": "llama.cpp runtime (CUDA 12.8)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-cuda-12.8-x64.tar.gz",
-   "bytes": 223234282,
-   "sha256": "8899c2bf48e50dbd089ce128c51aa7924f7fe204fc479303a1929be2da1bcc26",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-ubuntu-cuda-12.8-x64.tar.gz",
+   "bytes": 227455075,
+   "sha256": "0093f3cfd7d5151dfb840f91577c46a12b35adfa8ce516b6b43892c9924d23eb",
    "path": "runtime/llama-cuda12.tar.gz",
    "unzip_into": "cuda12",
    "marker": "llama-server",
@@ -776,9 +776,9 @@
   "llama-cuda12-runtime@linux": {
    "label": "CUDA 12 runtime for llama.cpp",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-b12556-bin-ubuntu-cuda-12.8-x64.tar.gz",
-   "bytes": 594376772,
-   "sha256": "cd8cd6af77de4137b399da187ff48ae16f6a09c9e14a76832d1f62b430396b42",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/cudart-llama-b12887-bin-ubuntu-cuda-12.8-x64.tar.gz",
+   "bytes": 594379721,
+   "sha256": "818722a0c4204444997da2ceb7384b3d1e395434cc861eddd464ed04bfac4039",
    "path": "runtime/cudart12.tar.gz",
    "unzip_into": "cuda12",
    "marker": "libcudart",
@@ -787,9 +787,9 @@
   "llama-vulkan@linux": {
    "label": "llama.cpp runtime (Vulkan)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-vulkan-x64.tar.gz",
-   "bytes": 36721000,
-   "sha256": "75ea69b93eea3abfb9539cc0bb21701cfa1f7f791e6fc30b290eab4d5dbcee4f",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-ubuntu-vulkan-x64.tar.gz",
+   "bytes": 38168758,
+   "sha256": "e8016eeb45998af2df5bbc9cbdce58a01593c30f369426b6588c7d6dd20af77b",
    "path": "runtime/llama-vulkan.tar.gz",
    "unzip_into": "vulkan",
    "marker": "llama-server",
@@ -798,9 +798,9 @@
   "llama-cpu@linux": {
    "label": "llama.cpp runtime (CPU)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-x64.tar.gz",
-   "bytes": 23057457,
-   "sha256": "1a573b6089d29c9048eefe8497dd40cac4115400f223d33f2a71e506bf6d5b18",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-ubuntu-x64.tar.gz",
+   "bytes": 23611552,
+   "sha256": "f4c45856f2afe0505333cd04893526c506ba76b90a98a32ce56319cfb517b620",
    "path": "runtime/llama-cpu.tar.gz",
    "unzip_into": "cpu",
    "marker": "llama-server",
@@ -809,9 +809,9 @@
   "llama-cpu@macos": {
    "label": "llama.cpp runtime (Metal)",
    "kind": "runtime",
-   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-macos-arm64.tar.gz",
-   "bytes": 16449908,
-   "sha256": "eb92254d5ada74c6753bd6ef0d23f498ffe2872b7222043eb48743abcaac8333",
+   "url": "https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-macos-arm64.tar.gz",
+   "bytes": 16978103,
+   "sha256": "d850c2c7d0a38ff672b1f205e9ad00d1ce8988a20096f712afeccd7ee32b0d8a",
    "path": "runtime/llama-cpu.tar.gz",
    "unzip_into": "cpu",
    "marker": "llama-server",
@@ -1416,33 +1416,33 @@
    "marker": "sa3-dit-base-BF16.gguf",
    "note": "HOT-Step Stable Audio 3 CUDA training component."
   },
-  "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll": {
+  "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll": {
    "label": "cublas64_12.dll",
    "kind": "model",
    "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cublas64_12.dll",
    "bytes": 113712640,
    "sha256": "0a60a7ecbf906f7f3842826fecaf412f1587ff6269729339245a1ec224364161",
-   "path": "runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll",
+   "path": "runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll",
    "marker": "cublas64_12.dll",
    "note": "HOT-Step Stable Audio 3 CUDA training component."
   },
-  "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll": {
+  "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll": {
    "label": "cublasLt64_12.dll",
    "kind": "model",
    "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cublasLt64_12.dll",
    "bytes": 692441600,
    "sha256": "a21ddfc1c9cd090ab07d2c6aad235aa4f15fe60fe896d5db28adf7a279c09ef3",
-   "path": "runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll",
+   "path": "runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll",
    "marker": "cublasLt64_12.dll",
    "note": "HOT-Step Stable Audio 3 CUDA training component."
   },
-  "hotstep/runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll": {
+  "hotstep/runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll": {
    "label": "cudart64_12.dll",
    "kind": "model",
    "url": "https://huggingface.co/scragnog/HOT-Step-CPP-SuperSep/resolve/440487b8300dcd61453cc52ec244a38150b03456/runtime/cuda12/cudart64_12.dll",
    "bytes": 573952,
    "sha256": "9d9b868955149875ac4ef43442aaaa8913d4a7b3e4d6dd60ee871626aa045768",
-   "path": "runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll",
+   "path": "runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll",
    "marker": "cudart64_12.dll",
    "note": "HOT-Step Stable Audio 3 CUDA training component."
   },
@@ -1586,23 +1586,23 @@
    "marker": "vae-BF16.gguf",
    "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
   },
-  "hotstep/runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua": {
+  "hotstep/runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua": {
    "label": "euler.lua",
    "kind": "model",
-   "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/cdef1b0d67afa96b4b202ce69d0aed793af2be2e/engine/plugins/solvers/euler.lua",
+   "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/335e378dca17c253a4a55dc612e9e1bc885e0aaa/engine/plugins/solvers/euler.lua",
    "bytes": 521,
    "sha256": "db90641436e49d2d1f74ebcb26b5919903190b0dc4a4b69b28387885bed4e557",
-   "path": "runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua",
+   "path": "runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua",
    "marker": "euler.lua",
    "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
   },
-  "hotstep/runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua": {
+  "hotstep/runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua": {
    "label": "apg.lua",
    "kind": "model",
-   "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/cdef1b0d67afa96b4b202ce69d0aed793af2be2e/engine/plugins/guidance/apg.lua",
+   "url": "https://raw.githubusercontent.com/scragnog/HOT-Step-CPP/335e378dca17c253a4a55dc612e9e1bc885e0aaa/engine/plugins/guidance/apg.lua",
    "bytes": 1073,
    "sha256": "ea804bb957fd99724acb7b199d5214526c350c0355353de155fb8fc5aa869f4b",
-   "path": "runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua",
+   "path": "runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua",
    "marker": "apg.lua",
    "note": "ACE-Step 1.5 Turbo for the published HOT-Step profile"
   },
@@ -2671,9 +2671,9 @@
      "pt": "HOT-Step trainer CUDA 12 libraries"
     },
     "roles": {
-     "runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublas64_12.dll",
-     "runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cublasLt64_12.dll",
-     "runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll": "hotstep/runtime/hotstep-1.5.2-cuda12.8/cudart64_12.dll"
+     "runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublas64_12.dll",
+     "runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cublasLt64_12.dll",
+     "runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll": "hotstep/runtime/hotstep-1.6.0-cuda12.8/cudart64_12.dll"
     }
    },
    {
@@ -2744,8 +2744,8 @@
      "models/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf": "hotstep/ace-step-1.5/acestep-v15-turbo-Q8_0.gguf",
      "models/ace-step-1.5/Qwen3-Embedding-0.6B-BF16.gguf": "hotstep/ace-step-1.5/Qwen3-Embedding-0.6B-BF16.gguf",
      "models/ace-step-1.5/vae-BF16.gguf": "hotstep/ace-step-1.5/vae-BF16.gguf",
-     "runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua": "hotstep/runtime/hotstep-1.5.2-cpu/plugins/solvers/euler.lua",
-     "runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua": "hotstep/runtime/hotstep-1.5.2-cpu/plugins/guidance/apg.lua"
+     "runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua": "hotstep/runtime/hotstep-1.6.0-cpu/plugins/solvers/euler.lua",
+     "runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua": "hotstep/runtime/hotstep-1.6.0-cpu/plugins/guidance/apg.lua"
     }
    },
    {
@@ -2825,12 +2825,12 @@
    {
     "id": "balanced-mxfp4",
     "label": {
-     "en": "Balanced · MXFP4 for RTX 50",
-     "ru": "Сбалансированная · MXFP4 для RTX 50",
-     "zh": "均衡 · 适用于 RTX 50 的 MXFP4",
-     "ja": "バランス · RTX 50 向け MXFP4",
-     "ko": "균형 · RTX 50용 MXFP4",
-     "pt": "Equilibrada · MXFP4 para RTX 50"
+     "en": "Balanced · for RTX 50",
+     "ru": "Сбалансированная · для RTX 50",
+     "zh": "均衡 · 适用于 RTX 50",
+     "ja": "バランス · RTX 50 向け",
+     "ko": "균형 · RTX 50용",
+     "pt": "Equilibrada · para RTX 50"
     },
     "vram_gb": 8.0,
     "requires": [],
@@ -2864,12 +2864,12 @@
    {
     "id": "quality-mxfp4",
     "label": {
-     "en": "Best · MXFP4 for RTX 50",
-     "ru": "Максимальная · MXFP4 для RTX 50",
-     "zh": "最佳 · 适用于 RTX 50 的 MXFP4",
-     "ja": "最高 · RTX 50 向け MXFP4",
-     "ko": "최고 · RTX 50용 MXFP4",
-     "pt": "Máxima · MXFP4 para RTX 50"
+     "en": "Best · for RTX 50",
+     "ru": "Максимальная · для RTX 50",
+     "zh": "最佳 · 适用于 RTX 50",
+     "ja": "最高 · RTX 50 向け",
+     "ko": "최고 · RTX 50용",
+     "pt": "Máxima · para RTX 50"
     },
     "vram_gb": 13.0,
     "requires": [],
@@ -2986,12 +2986,12 @@
    {
     "id": "quality-lm-nvfp4",
     "label": {
-     "en": "Best · NVFP4 language model for RTX 50",
-     "ru": "Максимальная · языковая модель NVFP4 для RTX 50",
-     "zh": "最佳 · 适用于 RTX 50 的 NVFP4 语言模型",
-     "ja": "最高 · RTX 50 向け NVFP4 言語モデル",
-     "ko": "최고 · RTX 50용 NVFP4 언어 모델",
-     "pt": "Máxima · modelo de linguagem NVFP4 para RTX 50"
+     "en": "Best · for RTX 50",
+     "ru": "Максимальная · для RTX 50",
+     "zh": "最佳 · 适用于 RTX 50",
+     "ja": "最高 · RTX 50 向け",
+     "ko": "최고 · RTX 50용",
+     "pt": "Máxima · para RTX 50"
     },
     "vram_gb": 11.5,
     "requires": [
@@ -3009,12 +3009,12 @@
    {
     "id": "quality-nvfp4",
     "label": {
-     "en": "NVFP4 for RTX 50",
-     "ru": "NVFP4 для RTX 50",
-     "zh": "适用于 RTX 50 的 NVFP4",
-     "ja": "RTX 50 向け NVFP4",
-     "ko": "RTX 50용 NVFP4",
-     "pt": "NVFP4 para RTX 50"
+     "en": "Balanced · for RTX 50",
+     "ru": "Сбалансированная · для RTX 50",
+     "zh": "均衡 · 适用于 RTX 50",
+     "ja": "バランス · RTX 50 向け",
+     "ko": "균형 · RTX 50용",
+     "pt": "Equilibrada · para RTX 50"
     },
     "vram_gb": 9.5,
     "requires": [
@@ -3135,6 +3135,23 @@
   {
    "engine": "acestep-cpp",
    "platform": "windows-x86_64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-windows-universal-x64.zip",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-windows-universal-x64.zip",
+   "bytes": 484633220,
+   "sha256": "031fb0c5c3632cc33d91c5bee3c0b97c5f936cd4d1d33f0060cf741baecffa7a",
+   "executable": "ace-server.exe",
+   "required": {
+    "ace-server.exe": "4eba143c53898cc530be788f2edef7eef15847f640954432b73b7337bee13cf8",
+    "cuda12/ggml-cuda.dll": "4c40050b47edb21ef420e4c3918e3b4366444c335cab516b69264aa3f2aaa415",
+    "cuda13/ggml-cuda.dll": "c7cf591fbc60d557fd866c8d80f60188f739775a8050172f2b2c27122532d49d",
+    "ggml-vulkan.dll": "90edd11fae0205d7c613411e613b1fa6f862e81606963316f718b62db4e8f3a1"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "windows-x86_64",
    "revision": "d058cd86564abbad2d1d49a1d79e3eae87688d2a",
    "directory": "acestep-cpp-d058cd86564a",
    "archive": "ace-runtime-d058cd8-windows-universal-x64.zip",
@@ -3169,6 +3186,22 @@
   {
    "engine": "acestep-cpp",
    "platform": "linux-x86_64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-linux-x64.tar.gz",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-linux-x64.tar.gz",
+   "bytes": 491251700,
+   "sha256": "45e87c7f991f0fdb8babaaab15a9dff19eeaef59014c11257b9186628c198cb8",
+   "executable": "ace-server",
+   "required": {
+    "ace-server": "b46c3123554e9c1631c6c14d56936cf8539125fbc0e2e482bdf4651080c74523",
+    "cuda12/libggml-cuda.so": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
+    "cuda13/libggml-cuda.so": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "linux-x86_64",
    "revision": "6e0e414ec1131da7c0724adb1079d581bbf6cbf3",
    "directory": "acestep-cpp-6e0e414ec113",
    "archive": "ace-runtime-6e0e414-linux-x64.tar.gz",
@@ -3180,6 +3213,20 @@
     "ace-server": "8c3a2e8175cecf9acde0ecff8938a7f8f1ad3bbf67d50a4bb42bc3970efc6cdc",
     "cuda12/libggml-cuda.so": "670a8f321163e6f87a4e191f091f76abf7ffd51d18ab987ee90f8bc1ea17d893",
     "cuda13/libggml-cuda.so": "d5742a5b345556b6e696fe36425e460bcbd209864dd4eb450a0e1478f95dad9c"
+   }
+  },
+  {
+   "engine": "acestep-cpp",
+   "platform": "macos-aarch64",
+   "revision": "5a4759d24d30c6172e19233b5a6c120acae4f6b8",
+   "directory": "acestep-cpp-5a4759d24d30",
+   "archive": "ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "url": "https://github.com/timoncool/acestep.cpp/releases/download/studio-runtime-5a4759d24d30/ace-runtime-5a4759d-macos-arm64.tar.gz",
+   "bytes": 2838317,
+   "sha256": "ab66fd0d8665d8ccb28db5054d3727fc9b29a88a22fe6da2f6011d5cd787aecf",
+   "executable": "ace-server",
+   "required": {
+    "ace-server": "15ee79d657dc1ce55b3895a6f24cc7c6c3e37421826899af42a94da1c205bee6"
    }
   },
   {

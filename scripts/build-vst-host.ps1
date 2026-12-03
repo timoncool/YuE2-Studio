@@ -41,7 +41,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Could not initialise the HOT-Step submodules.'
 
 $buildDirectory = 'build-vst-host'
 $parallelism = [Math]::Max(1, [Environment]::ProcessorCount)
-$command = "call `"$(Get-VcVars64)`" >nul && cmake -S . -B `"$buildDirectory`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF -DGGML_CCACHE=OFF && cmake --build `"$buildDirectory`" --target vst-host --parallel $parallelism"
+$ccache = if (Get-Command ccache -ErrorAction SilentlyContinue) { '-DGGML_CCACHE=ON' } else { '-DGGML_CCACHE=OFF' }
+$command = "call `"$(Get-VcVars64)`" >nul && cmake -S . -B `"$buildDirectory`" -G Ninja -DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_CUDA=OFF $ccache && cmake --build `"$buildDirectory`" --target vst-host --parallel $parallelism"
 Push-Location (Join-Path $worktree $source.source_dir)
 try { & cmd.exe /d /s /c $command | Out-Host } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'The VST host build failed.' }

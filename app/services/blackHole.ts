@@ -90,6 +90,12 @@ export function blackHoleDrive(input: BlackHoleDriveInput): BlackHoleDrive {
 
 // --- WebGL2 renderer -------------------------------------------------------
 
+export class VisualizerWebGLError extends Error {
+  constructor(readonly stage: 'shader' | 'program', message: string) {
+    super(message);
+  }
+}
+
 const VERT = `#version 300 es
 precision highp float;
 const vec2 P[3] = vec2[3](vec2(-1.0,-1.0), vec2(3.0,-1.0), vec2(-1.0,3.0));
@@ -237,20 +243,20 @@ void main() {
 
 function compile(gl: WebGL2RenderingContext, type: number, src: string): WebGLShader {
   const shader = gl.createShader(type);
-  if (!shader) throw new Error('WebGL shader alloc failed');
+  if (!shader) throw new VisualizerWebGLError('shader', 'WebGL shader alloc failed');
   gl.shaderSource(shader, src);
   gl.compileShader(shader);
   if (!gl.getShaderParameter(shader, gl.COMPILE_STATUS)) {
     const log = gl.getShaderInfoLog(shader) ?? 'compile failed';
     gl.deleteShader(shader);
-    throw new Error(log);
+    throw new VisualizerWebGLError('shader', log);
   }
   return shader;
 }
 
 function link(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLProgram {
   const program = gl.createProgram();
-  if (!program) throw new Error('WebGL program alloc failed');
+  if (!program) throw new VisualizerWebGLError('program', 'WebGL program alloc failed');
   const vs = compile(gl, gl.VERTEX_SHADER, vert);
   const fs = compile(gl, gl.FRAGMENT_SHADER, frag);
   gl.attachShader(program, vs);
@@ -261,7 +267,7 @@ function link(gl: WebGL2RenderingContext, vert: string, frag: string): WebGLProg
   if (!gl.getProgramParameter(program, gl.LINK_STATUS)) {
     const log = gl.getProgramInfoLog(program) ?? 'link failed';
     gl.deleteProgram(program);
-    throw new Error(log);
+    throw new VisualizerWebGLError('program', log);
   }
   return program;
 }

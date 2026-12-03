@@ -1,9 +1,10 @@
 <!DOCTYPE html>
 <html lang="en">
 <head>
-	<title>AudioMass - Audio Editor</title>
-	<link href="ico.png" rel="shortcut icon">
 	<meta charset="utf-8" />
+	<title data-i18n="audioMass.editorTitle">AudioMass - Audio Editor</title>
+	<script src="i18n.js"></script>
+	<link href="ico.png" rel="shortcut icon">
 	<link rel="manifest" href="manifest.json">
 
 	<meta http-equiv="X-UA-Compatible" content="IE=edge" />
@@ -30,6 +31,12 @@
 
 
 	<link rel="stylesheet" type="text/css" href="main.css">
+	<style>
+		.icon-clearsel:before { content: var(--audio-mass-clear); }
+		@media only screen and (max-width: 864px) {
+			.icon-clearsel:before { content: var(--audio-mass-clear-short); }
+		}
+	</style>
 </head>
 <body>
 	<div id="app"></div>
@@ -59,6 +66,7 @@
 <!--
 -->
 	<script>
+		observeAudioMassDialogs();
 		var editor = PKAudioEditor.init ('app');
 		if ('serviceWorker' in navigator) {
 			try {

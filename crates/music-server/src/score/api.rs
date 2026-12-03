@@ -9,7 +9,7 @@ use base64::Engine;
 use serde::Deserialize;
 use serde_json::{json, Value};
 
-use super::{chord_bed, edits, export, import, instrumental, notation, phrasing, smf, transpose};
+use super::{check as preflight, chord_bed, edits, export, import, instrumental, notation, phrasing, smf, transpose};
 
 type Answer = Result<Json<Value>, (StatusCode, Json<Value>)>;
 
@@ -51,6 +51,64 @@ pub async fn mark(Json(request): Json<MarkRequest>) -> Answer {
     Ok(Json(json!({ "ok": true, "abc": edits::attach(&score, Some(&words), request.keep) })))
 }
 
+fn validate_preflight_input(abc: &str) -> Result<(), (StatusCode, Json<Value>)> {
+    if abc.trim().is_empty() {
+        return Err(refused("Send the score as abc."));
+    }
+    too_long(abc)
+}
+
+fn fix_problem(abc: &str, problem: &preflight::Problem) -> Option<Value> {
+    match problem {
+        preflight::Problem::HeaderMissing { .. } => {
+            let (abc, added) = preflight::fill_header(abc);
+            preflight::problem(&abc).is_none().then(|| json!({ "abc": abc, "added": added }))
+        }
+        preflight::Problem::StrayColons { count, .. } => {
+            let abc = preflight::remove_stray_colons(abc);
+            preflight::problem(&abc).is_none().then(|| json!({ "abc": abc, "removed": count }))
+        }
+        preflight::Problem::NoVoiceBars => None,
+    }
+}
+
+pub async fn check(Json(request): Json<MidiRequest>) -> Answer {
+    validate_preflight_input(&request.abc)?;
+    let problem = preflight::problem(&request.abc).map(|problem| {
+        let mut response = json!({
+            "code": problem.code(),
+            "fixable": fix_problem(&request.abc, &problem).is_some(),
+        });
+        match problem {
+            preflight::Problem::HeaderMissing { fields } => response["fields"] = json!(fields),
+            preflight::Problem::StrayColons { count, .. } => response["count"] = json!(count),
+            preflight::Problem::NoVoiceBars => (),
+        }
+        response
+    });
+    Ok(Json(json!({ "problem": problem })))
+}
+
+#[derive(Deserialize)]
+pub struct FixRequest {
+    abc: String,
+    code: String,
+}
+
+pub async fn fix(Json(request): Json<FixRequest>) -> Answer {
+    validate_preflight_input(&request.abc)?;
+    let fixed = preflight::problem(&request.abc)
+        .filter(|problem| problem.code() == request.code.as_str())
+        .and_then(|problem| fix_problem(&request.abc, &problem));
+    fixed.map(Json).ok_or_else(|| {
+        let error = crate::ApiError {
+            error: "This score cannot be fixed with that code.".into(),
+            code: Some("score_not_fixable"),
+        };
+        (StatusCode::UNPROCESSABLE_ENTITY, Json(json!(error)))
+    })
+}
+
 /// The largest MIDI file read: a long song is tens of kilobytes.
 const LARGEST_MIDI: usize = 8 * 1024 * 1024;
 
@@ -58,6 +116,8 @@ const LARGEST_MIDI: usize = 8 * 1024 * 1024;
 pub struct FromMidiRequest {
     /// The file, as base64.
     data: String,
+    #[serde(default)]
+    editor: bool,
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
@@ -78,23 +138,55 @@ pub struct FromMidiRequest {
 /// A MIDI file as a score YuE2 sings and its lyrics. A file that reads but whose choice of tracks
 /// makes no score answers with the reason and the file's tracks, so another choice can be made.
 pub async fn from_midi(Json(request): Json<FromMidiRequest>) -> Answer {
-    let data = base64::engine::general_purpose::STANDARD.decode(request.data.trim()).map_err(|_| refused("'data' is not base64."))?;
+    let data = base64::engine::general_purpose::STANDARD.decode(request.data.trim()).map_err(|_| {
+        if request.editor {
+            (StatusCode::BAD_REQUEST, Json(json!({ "ok": false, "code": "invalid_data" })))
+        } else {
+            refused("'data' is not base64.")
+        }
+    })?;
     if data.len() > LARGEST_MIDI {
+        if request.editor {
+            return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "ok": false, "code": "midi_too_large" }))));
+        }
         return Err((StatusCode::PAYLOAD_TOO_LARGE, Json(json!({ "ok": false, "error": "That file is larger than 8 MB, far more than the MIDI of any song." }))));
     }
-    let mode = import::Mode::parse(request.mode.as_deref()).map_err(|error| refused(&error))?;
-    let vocal = import::parts::Pick::parse(request.vocal.as_deref()).map_err(|error| refused(&error))?;
-    let instrument = import::parts::Pick::parse(request.instrument.as_deref()).map_err(|error| refused(&error))?;
-    if vocal == import::parts::Pick::None {
-        return Err(refused("The voice takes a track, 'auto' or a number."));
-    }
+    let selection = if request.editor {
+        None
+    } else {
+        let mode = import::Mode::parse(request.mode.as_deref()).map_err(|error| refused(&error))?;
+        let vocal = import::parts::Pick::parse(request.vocal.as_deref()).map_err(|error| refused(&error))?;
+        let instrument = import::parts::Pick::parse(request.instrument.as_deref()).map_err(|error| refused(&error))?;
+        if vocal == import::parts::Pick::None {
+            return Err(refused("The voice takes a track, 'auto' or a number."));
+        }
+        Some((mode, vocal, instrument))
+    };
     let song = match smf::read(&data) {
         Ok(song) => song,
+        Err(_) if request.editor => return Ok(Json(json!({ "ok": false, "code": "midi_unreadable" }))),
         Err(reason) => return problem(format!("This file could not be read as a MIDI file: {}.", reason.trim_end_matches('.'))),
     };
-    match import::convert_with(&song, mode, vocal, instrument, import::Options { grid: request.grid, vocal_octaves: request.vocal_octaves, instrument_octaves: request.instrument_octaves }) {
-        Ok(made) => {
-            let abc = if request.sections { phrasing::labelled(&made.abc, "verse") } else { phrasing::bare(&made.abc) };
+    let converted = match selection {
+        Some((mode, vocal, instrument)) => import::convert_with(&song, mode, vocal, instrument, import::Options { grid: request.grid, vocal_octaves: request.vocal_octaves, instrument_octaves: request.instrument_octaves }).map(|made| (made, None)),
+        None => match import::convert_editor(&song) {
+            Ok((made, unused)) => Ok((made, Some(unused))),
+            Err(error) => {
+                let mut response = json!(error);
+                response["ok"] = json!(false);
+                return Ok(Json(response));
+            }
+        },
+    };
+    match converted {
+        Ok((made, unused_tracks)) => {
+            let abc = if request.editor {
+                made.abc
+            } else if request.sections {
+                phrasing::labelled(&made.abc, "verse")
+            } else {
+                phrasing::bare(&made.abc)
+            };
             let notices: Vec<Value> = made
                 .notices
                 .iter()
@@ -104,7 +196,11 @@ pub async fn from_midi(Json(request): Json<FromMidiRequest>) -> Answer {
                     value
                 })
                 .collect();
-            Ok(Json(json!({ "ok": true, "abc": abc, "lyrics": made.lyrics, "parts": made.parts, "facts": made.facts, "notices": notices })))
+            let mut response = json!({ "ok": true, "abc": abc, "lyrics": made.lyrics, "parts": made.parts, "facts": made.facts, "notices": notices });
+            if let Some(unused_tracks) = unused_tracks {
+                response["unused_tracks"] = json!(unused_tracks);
+            }
+            Ok(Json(response))
         }
         Err(reason) => Ok(Json(json!({
             "ok": false,

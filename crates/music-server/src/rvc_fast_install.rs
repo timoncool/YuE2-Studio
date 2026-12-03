@@ -11,7 +11,7 @@ use axum::{
 use serde::Serialize;
 
 use crate::{
-    AppState, api_error,
+    AppState, coded_error,
     downloads::{Asset, AssetKind, DownloadProgress, Downloader},
     hardware, install_record,
 };
@@ -198,7 +198,38 @@ fn macos_cpu_supported(apple_silicon: bool, version: Option<&str>) -> bool {
             .is_some_and(|major| major >= 13)
 }
 
-fn selected(metal: bool) -> Result<&'static RuntimeComponent, String> {
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Unsupported {
+    AppleSilicon,
+    X86_64,
+    Rtx,
+    WindowsDriver,
+    LinuxDriver,
+}
+
+impl Unsupported {
+    fn code(self) -> &'static str {
+        match self {
+            Self::AppleSilicon => "engine_needs_apple_silicon",
+            Self::X86_64 => "engine_needs_x86_64",
+            Self::Rtx => "engine_needs_rtx",
+            Self::WindowsDriver => "driver_below_580",
+            Self::LinuxDriver => "driver_below_575",
+        }
+    }
+
+    fn detail(self) -> &'static str {
+        match self {
+            Self::AppleSilicon => "Native macOS RVC requires Apple Silicon and macOS 13 or newer.",
+            Self::X86_64 => "TensorRT-RTX requires x86-64 Windows or Linux.",
+            Self::Rtx => "This TensorRT-RTX component requires an NVIDIA RTX GPU with compute capability 8.6 or newer.",
+            Self::WindowsDriver => "Update the NVIDIA graphics driver to R580 or newer for TensorRT-RTX.",
+            Self::LinuxDriver => "Update the NVIDIA graphics driver to R575 or newer for TensorRT-RTX.",
+        }
+    }
+}
+
+fn selected(metal: bool) -> Result<&'static RuntimeComponent, Unsupported> {
     if cfg!(target_os = "macos") {
         if macos_cpu_supported(
             cfg!(target_arch = "aarch64"),
@@ -206,35 +237,43 @@ fn selected(metal: bool) -> Result<&'static RuntimeComponent, String> {
         ) {
             return Ok(&runtimes()[if metal { 4 } else { 3 }]);
         }
-        return Err("Native macOS RVC requires Apple Silicon and macOS 13 or newer.".into());
+        return Err(Unsupported::AppleSilicon);
     }
     if metal {
-        return Err("Metal RVC requires Apple Silicon and macOS 13 or newer.".into());
+        return Err(Unsupported::AppleSilicon);
     }
     if !cfg!(all(
         target_arch = "x86_64",
         any(target_os = "windows", target_os = "linux")
     )) {
-        return Err("TensorRT-RTX requires x86-64 Windows or Linux.".into());
+        return Err(Unsupported::X86_64);
     }
     let hardware = hardware::hardware();
-    if !hardware.nvidia
-        || hardware
-            .compute_capability
-            .is_none_or(|compute| compute < (8, 6))
-        || !hardware
-            .gpu_name
-            .as_ref()
-            .is_some_and(|name| name.contains("RTX"))
+    select_rtx(
+        cfg!(windows),
+        hardware.nvidia,
+        hardware.compute_capability,
+        hardware.gpu_name.as_deref(),
+        hardware.driver_major,
+    )
+}
+
+fn select_rtx(
+    windows: bool,
+    nvidia: bool,
+    compute_capability: Option<(u32, u32)>,
+    gpu_name: Option<&str>,
+    driver: Option<u32>,
+) -> Result<&'static RuntimeComponent, Unsupported> {
+    if !nvidia || compute_capability.is_none_or(|compute| compute < (8, 6))
+        || !gpu_name.is_some_and(|name| name.contains("RTX"))
     {
-        return Err("This TensorRT-RTX component requires an NVIDIA RTX GPU with compute capability 8.6 or newer.".into());
+        return Err(Unsupported::Rtx);
     }
-    let driver = hardware.driver_major.unwrap_or_default();
-    let runtime = if cfg!(windows) {
+    let driver = driver.unwrap_or_default();
+    let runtime = if windows {
         if driver < 580 {
-            return Err(
-                "Update the NVIDIA graphics driver to R580 or newer for TensorRT-RTX.".into(),
-            );
+            return Err(Unsupported::WindowsDriver);
         }
         0
     } else if driver >= 580 {
@@ -242,13 +281,18 @@ fn selected(metal: bool) -> Result<&'static RuntimeComponent, String> {
     } else if driver >= 575 {
         1
     } else {
-        return Err("Update the NVIDIA graphics driver to R575 or newer for TensorRT-RTX.".into());
+        return Err(Unsupported::LinuxDriver);
     };
     Ok(&runtimes()[runtime])
 }
 
 pub(crate) fn selected_backend(metal: bool) -> Option<RuntimeBackend> {
     selected(metal).ok().map(|runtime| runtime.backend)
+}
+
+/// The code of why the fast engine cannot run on this machine, if it cannot.
+pub(crate) fn refusal_code(metal: bool) -> Option<&'static str> {
+    selected(metal).err().map(Unsupported::code)
 }
 
 fn assets(runtime: &'static RuntimeComponent) -> [&'static Asset; 3] {
@@ -264,7 +308,7 @@ pub(crate) fn installed_worker(
     data_root: &Path,
     metal: bool,
 ) -> Result<Option<InstalledWorker>, String> {
-    let runtime = selected(metal)?;
+    let runtime = selected(metal).map_err(|reason| reason.detail().to_owned())?;
     let downloader = downloader(data_root);
     if assets(runtime)
         .iter()
@@ -291,6 +335,7 @@ pub(crate) struct Setup {
     backend: Option<RuntimeBackend>,
     installed: bool,
     missing_bytes: u64,
+    code: Option<&'static str>,
     reason: Option<String>,
     download: Option<DownloadProgress>,
 }
@@ -311,24 +356,33 @@ pub(crate) async fn get(
 ) -> Json<Setup> {
     let downloader = &state.rvc_native_downloads;
     let download = downloader.active_for(download_scope(query.metal)).await;
-    let runtime = match selected(query.metal) {
+    Json(setup(downloader, selected(query.metal), download))
+}
+
+fn setup(
+    downloader: &Downloader,
+    selection: Result<&'static RuntimeComponent, Unsupported>,
+    download: Option<DownloadProgress>,
+) -> Setup {
+    let runtime = match selection {
         Ok(runtime) => runtime,
         Err(reason) => {
-            return Json(Setup {
+            return Setup {
                 supported: false,
                 backend: None,
                 installed: false,
                 missing_bytes: 0,
-                reason: Some(reason),
+                code: Some(reason.code()),
+                reason: Some(reason.detail().into()),
                 download,
-            });
+            };
         }
     };
     let missing: Vec<_> = assets(runtime)
         .into_iter()
         .filter(|asset| !present(downloader, asset))
         .collect();
-    Json(Setup {
+    Setup {
         supported: true,
         backend: Some(runtime.backend),
         installed: missing.is_empty(),
@@ -336,9 +390,10 @@ pub(crate) async fn get(
             .iter()
             .map(|asset| asset.bytes.saturating_sub(downloader.partial_bytes(asset)))
             .sum(),
+        code: None,
         reason: None,
         download,
-    })
+    }
 }
 
 pub(crate) async fn start(
@@ -347,7 +402,7 @@ pub(crate) async fn start(
 ) -> impl IntoResponse {
     let assets = match selected(query.metal) {
         Ok(runtime) => assets(runtime),
-        Err(reason) => return api_error(StatusCode::CONFLICT, reason).into_response(),
+        Err(reason) => return coded_error(StatusCode::CONFLICT, reason.code(), reason.detail()).into_response(),
     };
     let downloader = state.rvc_native_downloads.clone();
     let scope = download_scope(query.metal);
@@ -357,21 +412,23 @@ pub(crate) async fn start(
         .await
         .is_some_and(|progress| !progress.done)
     {
-        return api_error(
+        return coded_error(
             StatusCode::CONFLICT,
-            "Another RVC runtime download is already running.".into(),
+            "download_failed",
+            "Another RVC runtime download is already running.",
         )
         .into_response();
     }
     downloader.clear_finished(scope).await;
     tokio::spawn(async move {
-        if let Err(error) = downloader.install_all(scope, &assets).await {
+        let request_id = downloader.reserve_attempt();
+        if let Err(error) = downloader.install_all_for_attempt(scope, request_id, &assets, None).await {
             if downloader
                 .active_for(other)
                 .await
                 .is_some_and(|progress| !progress.done)
             {
-                downloader.fail(scope, error.to_string()).await;
+                downloader.fail_attempt(scope, request_id, error.to_string());
             }
             eprintln!("Could not install native RVC: {error:#}");
         }
@@ -436,6 +493,40 @@ mod tests {
                 serde_json::to_value(component.backend).unwrap(),
                 component.backend.protocol_name()
             );
+        }
+    }
+
+    #[test]
+    fn setup_reports_support_independently_from_installation_and_codes_each_refusal() {
+        let scratch = tempfile::tempdir().unwrap();
+        let downloader = downloader(scratch.path());
+        let rtx = |windows, driver| {
+            select_rtx(windows, true, Some((8, 6)), Some("RTX 3060"), Some(driver))
+        };
+        for (selection, code) in [
+            (Err(Unsupported::AppleSilicon), "engine_needs_apple_silicon"),
+            (Err(Unsupported::X86_64), "engine_needs_x86_64"),
+            (select_rtx(false, true, Some((8, 5)), Some("RTX"), Some(580)), "engine_needs_rtx"),
+            (rtx(true, 579), "driver_below_580"),
+            (rtx(false, 574), "driver_below_575"),
+        ] {
+            let status = serde_json::to_value(setup(&downloader, selection, None)).unwrap();
+            assert_eq!(status["supported"], false);
+            assert_eq!(status["installed"], false);
+            assert_eq!(status["code"], code);
+            assert!(status["reason"].is_string());
+        }
+        for (selection, folder) in [
+            (rtx(true, 580), "cuda13"),
+            (rtx(false, 575), "cuda12"),
+            (rtx(false, 580), "cuda13"),
+        ] {
+            assert_eq!(selection.as_ref().unwrap().asset.unzip_into, Some(folder));
+            let status = serde_json::to_value(setup(&downloader, selection, None)).unwrap();
+            assert_eq!(status["supported"], true);
+            assert_eq!(status["installed"], false);
+            assert!(status["missing_bytes"].as_u64().unwrap() > 0);
+            assert!(status["code"].is_null());
         }
     }
 
@@ -576,13 +667,15 @@ mod tests {
         let vocal = fixture.join("input.wav");
         let voice = fixture.join("voice.pth");
         let index = fixture.join("retrieval.index");
+        let voice_sha256 = install_record::sha256_of(&voice).unwrap();
+        let index_sha256 = install_record::sha256_of(&index).unwrap();
         let audio = crate::rvc_fast::convert(
             scratch.path(),
             metal,
             &crate::rvc_fast::Request {
                 vocal: &vocal,
-                voice: &voice,
-                index: Some(&index),
+                voice: (&voice, &voice_sha256),
+                index: Some((&index, &index_sha256)),
                 semitone_shift: 0,
                 retrieval_blend: 0.5,
             },

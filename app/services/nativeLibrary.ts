@@ -1,6 +1,47 @@
 import { apiUrl } from './apiBase';
 import type { NativeLibrarySong, Song } from '../types';
 
+export type NativeSongReaction = {
+  liked: boolean;
+  liked_at: string | null;
+  rating: number | null;
+  revision: string | null;
+};
+
+export class NativeReactionConflict extends Error {
+  constructor(readonly current: NativeSongReaction) {
+    super('Song reaction changed');
+  }
+}
+
+export class NativeReactionNotFound extends Error {
+  constructor() {
+    super('Native like failed (404)');
+  }
+}
+
+function readNativeSongReaction(value: unknown): NativeSongReaction {
+  const reaction = value as NativeSongReaction | null | undefined;
+  if (typeof reaction?.liked !== 'boolean'
+      || (reaction.liked_at !== null && typeof reaction.liked_at !== 'string')
+      || (reaction.revision !== null && typeof reaction.revision !== 'string')
+      || (reaction.rating !== null && (!Number.isInteger(reaction.rating) || reaction.rating < 1 || reaction.rating > 5))) {
+    throw new Error('Invalid native song reaction');
+  }
+  return reaction;
+}
+
+export function mapNativeSongReaction({ liked, liked_at, rating, revision }: NativeSongReaction) {
+  const date = liked && liked_at !== null ? nativeDate(liked_at) : undefined;
+  return {
+    liked,
+    likedAtRaw: liked_at ?? undefined,
+    likedAt: date && Number.isFinite(date.getTime()) ? date : undefined,
+    rating: rating ?? undefined,
+    reactionRevision: revision ?? undefined,
+  };
+}
+
 function audioVersions(metadata: Record<string, unknown>): import('../types').SongVersion[] | undefined {
   const list = metadata.audio_versions;
   if (!Array.isArray(list) || list.length === 0) return undefined;
@@ -29,7 +70,10 @@ interface NativePlaylist {
 
 function nativeDate(value: string): Date {
   const epochSeconds = Number(value);
-  return Number.isFinite(epochSeconds) && epochSeconds > 0 ? new Date(epochSeconds * 1000) : new Date(value);
+  if (Number.isFinite(epochSeconds) && (epochSeconds > 0 || /^\+?0+$/.test(value))) {
+    return new Date(epochSeconds * 1000);
+  }
+  return new Date(value);
 }
 
 function numberMetadata(metadata: Record<string, unknown> | null | undefined, key: string): number | undefined {
@@ -72,6 +116,13 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
   const metadata = song.metadata ?? {};
   const tags = Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : [];
   const seconds = numberMetadata(metadata, 'duration_seconds') ?? numberMetadata(metadata, 'duration');
+  const rating = numberMetadata(metadata, 'rating');
+  const reaction = mapNativeSongReaction({
+    liked: metadata.liked === true,
+    liked_at: stringMetadata(metadata, 'liked_at') ?? null,
+    rating: rating !== undefined && Number.isInteger(rating) && rating >= 1 && rating <= 5 ? rating : null,
+    revision: stringMetadata(metadata, 'reaction_revision') ?? null,
+  });
 
   return {
     id: song.id,
@@ -90,9 +141,10 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
     durationSeconds: seconds,
     createdAt: nativeDate(song.created_at),
     madeByJob: stringMetadata(metadata, 'job_id'),
-    liked: metadata.liked === true,
+    ...reaction,
+    recorded: metadata.recorded === true,
+    fromPerson: song.source === 'mic' || song.source === 'audio_import',
     note: stringMetadata(metadata, 'note'),
-    likedAt: metadata.liked === true && typeof metadata.liked_at === 'string' ? nativeDate(metadata.liked_at) : undefined,
     tags,
     derived: (() => {
       const derived = metadata.derived as { from?: unknown; from_title?: unknown; tool?: unknown; settings?: unknown } | null | undefined;
@@ -322,14 +374,50 @@ export async function emptyTrash(): Promise<void> {
   await trashRequest('/v1/library/trash', 'DELETE');
 }
 
-/** The thumbs-up, set or taken back in the library; answers with the song as stored. */
-export async function setNativeSongLiked(id: string, liked: boolean): Promise<Song> {
-  const response = await fetch(`/v1/library/songs/${encodeURIComponent(id)}/liked`, {
+async function writeNativeSongReaction(id: string, field: 'liked' | 'rating', payload: object): Promise<Response> {
+  const response = await fetch(`/v1/library/songs/${encodeURIComponent(id)}/${field}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ liked }),
+    body: JSON.stringify(payload),
   });
-  if (!response.ok) throw new Error(`Native like failed (${response.status})`);
+  if (!response.ok) {
+    if (field === 'liked' && response.status === 404) throw new NativeReactionNotFound();
+    const body: { error?: string; code?: string; current_reaction?: unknown } =
+      (field === 'rating' || response.status === 409) && response.headers.get('content-type')?.includes('application/json')
+        ? await response.json()
+        : {};
+    if (response.status === 409 && body.code === 'reaction_conflict') {
+      throw new NativeReactionConflict(readNativeSongReaction(body.current_reaction));
+    }
+    if (field === 'liked') throw new Error(`Native like failed (${response.status})`);
+    const detail = body.error || `Native rating failed (${response.status})`;
+    throw new Error(body.code ? `[${body.code}] ${detail}` : detail);
+  }
+  return response;
+}
+
+/** The thumbs-up, set or taken back in the library; answers with the song as stored. */
+export async function setNativeSongLiked(id: string, liked: boolean, likedAt?: Date): Promise<Song> {
+  const response = await writeNativeSongReaction(id, 'liked', {
+    liked,
+    liked_at: liked && likedAt ? String(Math.floor(likedAt.getTime() / 1000)) : undefined,
+  });
+  return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
+}
+
+export async function unlikeNativeSong(id: string): Promise<{ song: Song; previous: NativeSongReaction }> {
+  const response = await writeNativeSongReaction(id, 'liked', { liked: false, include_previous: true });
+  const { song, previous_reaction } = await response.json() as { song: NativeLibrarySong; previous_reaction: unknown };
+  return { song: mapNativeLibrarySong(song), previous: readNativeSongReaction(previous_reaction) };
+}
+
+export async function restoreNativeSongReaction(id: string, { liked, liked_at, rating }: NativeSongReaction, expected: NativeSongReaction): Promise<Song> {
+  const response = await writeNativeSongReaction(id, 'liked', { liked, liked_at, rating, expected_reaction: expected });
+  return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
+}
+
+export async function setNativeSongRating(id: string, rating: number | null, expected?: NativeSongReaction): Promise<Song> {
+  const response = await writeNativeSongReaction(id, 'rating', { rating, expected_reaction: expected });
   return mapNativeLibrarySong(await response.json() as NativeLibrarySong);
 }
 

@@ -1,29 +1,42 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { OptionalGroup, SetupGate, WHERE_IT_RUNS } from './SetupGate';
+import { OptionalGroup, SetupGate } from './SetupGate';
+import { WHERE_IT_RUNS } from './WhereItRuns';
 import { SettingsModal } from './SettingsModal';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { engineUpdateTarget } from '../i18n/enginePage';
-import { useOpenRouterSettings, useSetupStatus } from '../services/studioQueries';
+import { queryClient, useOpenRouterSettings, useSetupStatus, useStudioConnection } from '../services/studioQueries';
+import { initializeCloudModels, saveOpenRouterKey } from '../services/openRouterKey';
 
+vi.mock('../services/openRouterKey', { spy: true });
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
   t: (key: string) => key === 'ramShort' ? 'Have {have} GB, need {need} GB' : key,
   language: 'en',
 }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: { username: 'test' }, setDisplayName: vi.fn() }) }));
-vi.mock('../services/studioQueries', () => ({ openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
-  useOpenRouterSettings: vi.fn(() => ({})), SELF_READ: { 'x-hub-skip': '1' } }));
+vi.mock('../services/studioQueries', async importOriginal => ({
+  ...await importOriginal<typeof import('../services/studioQueries')>(),
+  openRouterSettingsChanged: vi.fn(), useSetupStatus: vi.fn(() => ({})),
+  useOpenRouterSettings: vi.fn(() => ({})), SELF_READ: { 'x-hub-skip': '1' },
+  useStudioConnection: vi.fn(() => ({ offline: false, failedPolls: 0 })),
+}));
 vi.mock('./EngineSettings', () => ({ EngineSettings: () => null }));
 vi.mock('./ModelPreset', () => ({ ModelPreset: () => null }));
-vi.mock('./ModelStorageCard', () => ({ ModelStorageCard: () => null }));
-vi.mock('./OwnModelPanel', () => ({ OwnModelPanel: () => null }));
+vi.mock('./OwnModelPanel', () => ({ OwnModelPanel: () => <div data-testid="own-model-panel" /> }));
 vi.mock('./AssistantSettings', () => ({ AssistantExtras: () => null }));
 vi.mock('./KaraokeSettings', () => ({ KaraokeExtras: () => null }));
 vi.mock('./HubTelemetryPreview', () => ({ HubTelemetryPreview: () => null }));
 vi.mock('../services/studioHub', () => ({ setTelemetry: vi.fn() }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+/** Opens the raw reason behind every error note's Details toggle. */
+async function openDetails(host: HTMLElement) {
+  for (const toggle of [...host.querySelectorAll('button')].filter(button => button.textContent === 'Details')) {
+    await act(async () => toggle.click());
+  }
+}
 
 it('opens upgrades from the notification target and reads per-engine readiness without starting jobs', async () => {
   const queries = await vi.importActual<typeof import('../services/studioQueries')>('../services/studioQueries');
@@ -54,6 +67,7 @@ it('opens upgrades from the notification target and reads per-engine readiness w
     ] });
     if (url === '/v1/rvc/native/runtime') return Response.json({ supported: false, reason: 'Unsupported GPU' });
     if (url === '/v1/components/updates') return Response.json({ mode: 'notify', updates: [] });
+    if (url === '/setup/catalog') return Response.json({ profiles: [], roles: [] });
     return Response.json({});
   });
   vi.stubGlobal('fetch', onlyRead);
@@ -65,32 +79,43 @@ it('opens upgrades from the notification target and reads per-engine readiness w
       <SettingsModal isOpen target={engineUpdateTarget} onNavigate={vi.fn()} onClose={vi.fn()} theme="light" onToggleTheme={vi.fn()} />
     </QueryClientProvider>));
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(host.querySelector('h3')?.textContent).toBe('Engines and updates');
-    expect(host.querySelector('section[aria-label="Signed component updates"]')).toBeTruthy();
-    expect(host.querySelector('[data-engine="local"]')?.textContent).toContain('Installed · profileReady');
-    expect(host.querySelector('[data-engine="local"]')?.textContent).not.toContain('Active');
-    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('Installed · Active · profileNotInstalled');
-    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('Installed · 6e0e414ec113');
-    expect(host.querySelector('[data-engine="acestep-cpp"]')?.textContent).toContain('download · d058cd86564a');
-    expect(host.querySelector('[data-engine="audio.cpp"]')?.textContent).toContain('Installed · profileReady');
-    expect(host.querySelector('[data-engine="minimaxmusic-cpp"]')?.textContent).toContain('Selected local executable · /external/mm-server');
-    expect(host.querySelector('[data-engine="minimaxmusic-cpp"]')?.textContent).toContain('Managed package · Installed · managed12345');
-    expect(host.querySelector('[data-engine="hotstep"]')?.textContent).toContain('Not installed');
-    expect(host.querySelector('[data-engine="hotstep"] summary')?.textContent).toBe('New compatible model');
-    expect(host.querySelector('[data-engine="hotstep"]')?.textContent).not.toContain('Invalid install target');
-    expect(host.querySelector('[data-engine="rvc"]')).toBeNull();
-    await act(async () => host.querySelector<HTMLInputElement>('label:has(input[type="checkbox"]) input')!.click());
-    expect(host.querySelector('[data-engine="rvc"]')?.textContent).toContain('Unsupported GPU');
-    expect(host.querySelector('[data-engine="openrouter"]')?.textContent).toContain('openRouterNotConfigured');
+    expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
+    const engines = host.querySelector<HTMLElement>('section[aria-label="Engines"]')!;
+    expect(engines.hidden).toBe(false);
+    expect(host.querySelector<HTMLElement>('section[aria-label="Models"]')!.hidden).toBe(true);
+    const engineRow = (id: string) => engines.querySelector(`[data-engine="${id}"]`);
+    const modelCard = (id: string) => host.querySelector(`[data-model="${id}"]`);
+    expect([...engines.querySelectorAll('li > div > h3')].map(row => row.textContent)).toEqual([
+      'yue2.cpp', 'acestep.cpp', 'minimaxmusic.cpp', 'audio.cpp', 'HOT-Step',
+    ]);
+    expect(modelCard('local')?.textContent).toContain('YuE2yue2.cppReady');
+    expect(modelCard('local')?.textContent).not.toContain('In use now');
+    expect(modelCard('acestep-cpp')?.textContent).toContain('Download neededIn use now');
+    expect(modelCard('acestep-cpp')?.textContent).not.toContain('6e0e414ec113');
+    expect(engineRow('acestep-cpp')?.textContent).toContain('Engine version: 6e0e414ec113');
+    expect(engineRow('acestep-cpp')?.textContent).toContain('Available version: d058cd86564a');
+    expect(modelCard('local')?.querySelector('ul[aria-label="YuE2"] [data-engine="audio.cpp"]')?.textContent).toContain('Downloaded');
+    expect(engineRow('minimaxmusic-cpp')?.querySelector('details')?.textContent).toContain('Own executable: /external/mm-server');
+    expect(modelCard('minimaxmusic-cpp')?.textContent).not.toContain('/external/mm-server');
+    expect(engineRow('minimaxmusic-cpp')?.textContent).toContain('Available version: managed12345');
+    const instrumental = host.querySelector('section[aria-label="Instrumentals and sound"]');
+    expect(instrumental?.textContent).toContain('New compatible model');
+    const invalidModel = [...instrumental!.querySelectorAll('[data-engine="hotstep"]')].find(row => row.textContent?.includes('Invalid install target'));
+    expect(invalidModel).toBeDefined();
+    expect(invalidModel?.querySelector('button')).toBeNull();
+    expect(engineRow('rvc')).toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('button[role="switch"]')!.click());
+    expect(engineRow('rvc')?.querySelector('details')?.textContent).toContain('Unsupported GPU');
+    expect(host.querySelector('[data-engine="openrouter"]')).toBeNull();
     openRouterConfigured = true;
     activeEngine = 'minimaxmusic-cpp';
-    const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === 'refresh')!;
+    const refresh = [...host.querySelectorAll('button')].find(button => button.textContent === 'Check for updates')!;
     await act(async () => refresh.click());
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
-    expect(host.querySelector('[data-engine="openrouter"]')?.textContent).toContain('openRouterConfigured');
-    expect(host.querySelector('[data-engine="minimaxmusic-cpp"] p')?.textContent).toContain('Installed · Active');
-    expect(host.querySelector('[data-engine="minimaxmusic-cpp"] p')?.textContent).not.toContain('managed12345');
-    expect(onlyRead.mock.calls.filter(([url]) => url === '/setup/status')).toHaveLength(2);
+    expect(modelCard('minimaxmusic-cpp')?.textContent).toContain('In use now');
+    expect(modelCard('minimaxmusic-cpp')?.textContent).not.toContain('managed12345');
+    expect(onlyRead.mock.calls.filter(([url]) => url === '/engine/options')).toHaveLength(2);
+    expect(onlyRead.mock.calls.filter(([url, init]) => url === '/setup/status' && (init?.method ?? 'GET') === 'GET').length).toBeGreaterThanOrEqual(4);
   } finally {
     await act(async () => root.unmount());
     client.clear();
@@ -112,10 +137,24 @@ const response = (body: unknown, code = 200): Response => ({
   ok: code >= 200 && code < 300, status: code, json: async () => body,
 }) as Response;
 
+const suggested = {
+  cover_art: 'catalog/image',
+  prompt_enhancement: 'catalog/assistant',
+  speech_to_text: 'catalog/recogniser',
+};
+const defaultsUrl = '/v1/openrouter/defaults';
+
 function deferred<T>() {
   let resolve!: (value: T) => void;
   const promise = new Promise<T>(done => { resolve = done; });
   return { promise, resolve };
+}
+
+async function enterInput(input: HTMLInputElement, value: string) {
+  await act(async () => {
+    Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!.call(input, value);
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
 }
 
 async function mount(ready = false, modelInstalled = true, withSet = true, pack?: Record<string, unknown>) {
@@ -149,12 +188,11 @@ async function mount(ready = false, modelInstalled = true, withSet = true, pack?
 
 const button = (title: string) => host.querySelector<HTMLButtonElement>(`button[title="${title}"]`);
 const start = async () => { await act(async () => button('download')!.click()); };
+const modelField = () => host.querySelector<HTMLInputElement>('input[role="combobox"][aria-label="Text engine"]')!;
 const selectModel = async () => {
-  await act(async () => {
-    const select = host.querySelector('select')!;
-    select.value = 'other-model';
-    select.dispatchEvent(new Event('change', { bubbles: true }));
-  });
+  await act(async () => modelField().click());
+  await act(async () => [...document.querySelectorAll<HTMLElement>('[role="listbox"][aria-label="Text engine"] [role="option"]')]
+    .find(option => option.textContent?.startsWith('Other model'))!.click());
 };
 
 function expectReady(ready: boolean) {
@@ -172,6 +210,39 @@ afterEach(() => {
   host?.remove();
   vi.useRealTimers();
   vi.unstubAllGlobals();
+});
+
+it('leaves connection notes to the settings window and reloads the setup catalogue once on reconnect', async () => {
+  let offline = false;
+  let reachable = false;
+  const connection = vi.mocked(useStudioConnection).mockImplementation(() => ({ offline, failedPolls: 0 }));
+  const fetchSetup = vi.fn(async (url: string) => {
+    if (url === '/setup/catalog' || url === '/setup/status') {
+      if (!reachable) throw new TypeError('Failed to fetch');
+      return url === '/setup/catalog' ? response({ profiles: [], components: [] }) : response({ active: null });
+    }
+    return response({});
+  });
+  vi.stubGlobal('fetch', fetchSetup);
+  host = document.createElement('div');
+  root = createRoot(host);
+  const render = () => root.render(<SetupGate mode="settings" renderSettings={parts => <>{parts.ownStatus}{parts.ownDetails}</>} />);
+  const reads = () => fetchSetup.mock.calls.filter(([url]) => url === '/setup/catalog').length;
+  try {
+    await act(async () => render());
+    expect(reads()).toBe(1);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    offline = true;
+    await act(async () => render());
+    expect(reads()).toBe(1);
+    offline = false;
+    reachable = true;
+    await act(async () => render());
+    expect(reads()).toBe(2);
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  } finally {
+    connection.mockImplementation(() => ({ offline: false, failedPolls: 0 }));
+  }
 });
 
 describe('first-run memory recommendation', () => {
@@ -209,7 +280,8 @@ describe('first-run memory recommendation', () => {
     const heavy = [...host.querySelectorAll('button')].find(element => element.textContent?.includes('Test heavy set'))!;
     expect(heavy.disabled).toBe(false);
     await act(async () => heavy.click());
-    expect(heavy.className).toContain('border-pink-400');
+    expect(heavy.getAttribute('aria-pressed')).toBe('true');
+    expect(heavy.parentElement?.className).toContain('border-pink-400');
     expect(calls.some(({ url }) => url === '/setup/download')).toBe(false);
   });
 
@@ -219,6 +291,154 @@ describe('first-run memory recommendation', () => {
     expect(host.textContent).toContain('recommendedBadge');
     expect(host.textContent).not.toContain('Have 12 GB, need 9 GB');
     expect(host.textContent).toContain('Have 12 GB, need 14 GB');
+  });
+});
+
+describe('initializing cloud defaults', () => {
+  it.each([
+    { capabilities: [], notices: 0 },
+    { capabilities: ['prompt_enhancement', 'cover_art'], notices: 1 },
+  ])('delegates saved choices to the server and announces $notices settings changes', async ({ capabilities, notices }) => {
+    const request = vi.fn(async () => response({ changed: capabilities }));
+    vi.stubGlobal('fetch', request);
+    const report = vi.fn();
+    const changed = vi.fn();
+    window.addEventListener('yue:settings-changed', changed);
+    try {
+      await initializeCloudModels(false, report);
+      expect(request.mock.calls).toEqual([[defaultsUrl, { method: 'POST' }]]);
+      expect(report).not.toHaveBeenCalled();
+      expect(changed).toHaveBeenCalledTimes(notices);
+    } finally {
+      window.removeEventListener('yue:settings-changed', changed);
+    }
+  });
+
+  it.each([
+    { status: 409, body: { code: 'openrouter_catalog_missing', error: 'Refresh the catalog' }, operation: 'openRouterCatalog', message: 'Refresh the catalog' },
+    { status: 503, body: {}, operation: 'settingsSave', message: '503' },
+  ])('reports a defaults POST failure ($status) without announcing a model change', async ({ status, body, operation, message }) => {
+    const request = vi.fn(async () => response(body, status));
+    vi.stubGlobal('fetch', request);
+    const report = vi.fn();
+    const changed = vi.fn();
+    window.addEventListener('yue:settings-changed', changed);
+    try {
+      await initializeCloudModels(false, report);
+      expect(report).toHaveBeenCalledExactlyOnceWith(operation, expect.objectContaining({ message: expect.stringContaining(message) }));
+      expect(request.mock.calls).toEqual([[defaultsUrl, { method: 'POST' }]]);
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('yue:settings-changed', changed);
+    }
+  });
+});
+
+describe('assistant and karaoke model settings', () => {
+  const models = [
+    { id: 'catalog/old', name: 'Old catalog model', capabilities: ['prompt_enhancement', 'speech_to_text'] },
+    { id: 'catalog/new', name: 'New catalog model', capabilities: ['prompt_enhancement', 'speech_to_text'] },
+  ];
+  const picker = () => host.querySelector<HTMLInputElement>('input[aria-label="assistantModel"]')!;
+  const option = (label: string) => [...document.querySelectorAll<HTMLElement>('[role="option"]')]
+    .find(element => element.textContent === label);
+  const select = async (label: string) => {
+    await act(async () => picker().click());
+    await act(async () => option(label)!.click());
+  };
+
+  async function mountExtras(capability: 'assistant' | 'karaoke', engine: string, client: QueryClient) {
+    const [extras, karaoke] = await Promise.all([
+      vi.importActual<typeof import('./AssistantSettings')>('./AssistantSettings'),
+      vi.importActual<typeof import('./KaraokeSettings')>('./KaraokeSettings'),
+    ]);
+    const Extras = capability === 'assistant' ? extras.AssistantExtras : karaoke.KaraokeExtras;
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<QueryClientProvider client={client}><Extras engine={engine} /></QueryClientProvider>));
+  }
+
+  it('does not autosave the cached local assistant settings and still saves user edits', async () => {
+    vi.useFakeTimers();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    client.setQueryData(['assistant-status'], { local_base_url: 'http://cached', local_model: 'cached-model' });
+    const fresh = deferred<Response>();
+    const fetchSettings = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === '/v1/assistant/status' && init?.method !== 'PUT') return fresh.promise;
+      if (url.startsWith('/v1/assistant/local-models?')) return response({ models: [] });
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchSettings);
+    await mountExtras('assistant', 'local', client);
+    const base = host.querySelector<HTMLInputElement>('input[placeholder="http://127.0.0.1:1234/v1"]')!;
+    const writes = () => fetchSettings.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(base.value).toBe('http://cached');
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(writes()).toEqual([]);
+
+    await act(async () => {
+      fresh.resolve(response({ local_base_url: 'http://fresh', local_model: 'fresh-model' }));
+      await vi.advanceTimersByTimeAsync(700);
+    });
+    expect(base.value).toBe('http://fresh');
+    await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+    expect(writes()).toEqual([]);
+    await enterInput(base, 'http://edited');
+    await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+    expect(writes().map(([, init]) => JSON.parse(init!.body as string))).toEqual([
+      { provider: 'local', local_base_url: 'http://edited', local_model: 'fresh-model' },
+    ]);
+  });
+
+  it.each(['assistant', 'karaoke'] as const)('syncs the %s picker when it has no draft and retains a real draft', async capability => {
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => response(url === '/v1/openrouter/catalog'
+      ? { models }
+      : { openrouter_model: null })));
+    await mountExtras(capability, 'open_router', client);
+    const updateSavedModel = async (openrouter_model: string) => {
+      await act(async () => {
+        client.setQueryData([`${capability}-status`], { openrouter_model });
+        await new Promise(resolve => setTimeout(resolve, 0));
+      });
+    };
+
+    await select('Old catalog model');
+    await select('assistantPickModel');
+    await updateSavedModel('catalog/new');
+    expect(picker().value).toBe('New catalog model');
+
+    await select('New catalog model');
+    await updateSavedModel('catalog/old');
+    expect(picker().value).toBe('Old catalog model');
+
+    await select('New catalog model');
+    await updateSavedModel('catalog/unlisted');
+    expect(picker().value).toBe('New catalog model');
+    await updateSavedModel('catalog/new');
+    await updateSavedModel('catalog/old');
+    expect(picker().value).toBe('Old catalog model');
+  });
+
+  it.each(['assistant', 'karaoke'] as const)('keeps the successful manual %s refresh when settings change mid-request', async capability => {
+    const refresh = deferred<Response>();
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url === '/v1/openrouter/catalog/refresh') return refresh.promise;
+      if (url === '/v1/openrouter/catalog') return response({ models: [models[0]] });
+      return response({});
+    }));
+    await mountExtras(capability, 'open_router', client);
+    const refreshButton = [...host.querySelectorAll('button')].find(element => element.textContent === 'refresh')!;
+    await act(async () => refreshButton.click());
+    expect(refreshButton.disabled).toBe(true);
+    await act(async () => window.dispatchEvent(new Event('yue:settings-changed')));
+    await act(async () => refresh.resolve(response({ models: [models[1]] })));
+    expect(refreshButton.disabled).toBe(false);
+    await act(async () => picker().click());
+    expect(option('New catalog model')).toBeDefined();
+    expect(option('Old catalog model')).toBeUndefined();
   });
 });
 
@@ -240,10 +460,25 @@ describe('saving a model set from Settings', () => {
     ],
   };
 
-  async function mountSettings({ installed = true, selected = true, initialTarget = 'models' } = {}) {
+  const localCover = { capability: 'cover_art', mode: 'local', local_engine: 'cover-engine', cloud_model: null };
+  const cloudCover = { capability: 'cover_art', mode: 'open_router', local_engine: null, cloud_model: null };
+  const emptyCloudCatalog = { models: [], suggested: { cover_art: null } };
+
+  async function mountSettings({
+    installed = true, selected = true, initialTarget = 'models', configured = false,
+    selectedProfile = false,
+    selections = [localCover] as { capability: string; mode: string; local_engine: string | null; cloud_model: string | null }[],
+    readCloudCatalog = async () => response(emptyCloudCatalog),
+    karaoke = { provider: 'parakeet', openrouter_model: null as string | null },
+    assistant = { provider: 'none', openrouter_model: null as string | null },
+  } = {}) {
     const close = vi.fn();
+    let active: { profile_id: string; status: 'downloading'; downloaded_bytes: number; total_bytes: number } | null = null;
     calls = [];
     save = async () => response({});
+    vi.mocked(useOpenRouterSettings).mockReturnValue({
+      data: { configured },
+    } as ReturnType<typeof useOpenRouterSettings>);
     vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
       calls.push({ url, init });
       if (url === '/setup/status') return response({
@@ -251,13 +486,64 @@ describe('saving a model set from Settings', () => {
         engine_ready: true,
         first_run: false,
         recommended_profile_id: 'next',
-        active: null,
+        active,
         installed_components: installed ? [...previous, next[0]] : previous,
+        selected_profile_id: selectedProfile ? 'previous' : null,
         selected_component_ids: selected ? previous : [],
+        data_directory: '/studio-data',
       });
       if (url === '/setup/catalog') return response(catalog);
+      if (url === '/setup/download') {
+        active = { profile_id: JSON.parse(String(init?.body)).profile_id, status: 'downloading', downloaded_bytes: 1, total_bytes: 2 };
+        return response({});
+      }
+      if (url === '/setup/cancel') {
+        active = null;
+        return response({});
+      }
+      if (url === '/v1/storage') return response({
+        storage: { directory: '/studio-models', chosen: null, free_bytes: 1000, total_bytes: 2000, used_bytes: 100 },
+      });
+      if (url === '/v1/capabilities') return response({
+        engines: [{ id: 'cover-engine', display_name: 'Test cover engine', capabilities: ['cover_art'], execution_mode: 'local', installed: true }],
+      });
+      if (url === '/v1/configuration') return response({ selections });
+      if (url === '/v1/karaoke/status' || url === '/v1/assistant/status' || url === '/v1/assistant/runtime') {
+        const status = url === '/v1/karaoke/status' ? karaoke : assistant;
+        return response({
+          ...status,
+          set: { ready: status.provider === 'open_router' && Boolean(status.openrouter_model) },
+          assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+        });
+      }
+      if (url === '/v1/openrouter/settings') {
+        if (init?.method === 'PUT') return response({ configured: true, source: 'local_store' });
+        return response({ configured, source: configured ? 'local_store' : null });
+      }
+      if (url === '/v1/openrouter/catalog/refresh') return response({ models: [] });
+      if (url === '/v1/openrouter/catalog') return readCloudCatalog();
+      if (url === defaultsUrl && init?.method === 'POST') {
+        const changed: string[] = [];
+        for (const { status, capability } of [
+          { status: karaoke, capability: 'speech_to_text' },
+          { status: assistant, capability: 'prompt_enhancement' },
+        ] as const) {
+          if (status.provider !== 'open_router' || status.openrouter_model?.trim()) continue;
+          status.openrouter_model = suggested[capability];
+          changed.push(capability);
+        }
+        const cover = selections.find(selection => selection.capability === 'cover_art');
+        if (cover?.mode === 'open_router' && !cover.cloud_model?.trim()) {
+          cover.cloud_model = suggested.cover_art;
+          changed.push('cover_art');
+        }
+        return response({ changed });
+      }
+      if (url === '/v1/network/proxy') return response({ mode: 'system', kind: 'http', address: null, huggingface_mirror: false });
+      if (url === '/v1/covers/look') return response({ photo: false, pattern: 'waves', unique: false, keep: false });
       if (url === '/v1/components/updates') return response({ mode: 'notify', updates: [] });
       if (url === '/setup/select') return save();
+      if (url === '/v1/music/audio-cpp/models' || url === '/v1/music/native/hotstep/profiles') return response({ engine_installed: false, models: [] });
       return response({});
     }));
     host = document.createElement('div');
@@ -265,12 +551,14 @@ describe('saving a model set from Settings', () => {
     root = createRoot(host);
     function SettingsWindow() {
       const [target, setTarget] = React.useState(initialTarget);
+      const [open, setOpen] = React.useState(true);
       return <>
-        <button onClick={() => setTarget('models')}>Open models from the window bridge</button>
-        <SettingsModal isOpen target={target} onNavigate={setTarget} onClose={close} theme="light" onToggleTheme={() => {}} />
+        <button onClick={() => { setTarget('models'); setOpen(true); }}>Open models from the window bridge</button>
+        <SettingsModal isOpen={open} target={target} onNavigate={setTarget} onClose={() => { close(); setOpen(false); }} theme="light" onToggleTheme={() => {}} />
       </>;
     }
-    await act(async () => root.render(<SettingsWindow />));
+    const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+    await act(async () => root.render(<QueryClientProvider client={client}><SettingsWindow /></QueryClientProvider>));
     return close;
   }
 
@@ -280,22 +568,215 @@ describe('saving a model set from Settings', () => {
     await act(async () => target!.click());
   }
   const mutations = () => calls.filter(({ url }) => url === '/setup/select' || url === '/setup/download');
+  // ready sets are chosen in the YuE2 card now; Done saves a hand-picked quantisation per role
+  async function chooseNextBackbone() {
+    const summary = [...host.querySelectorAll('summary')].find(element => element.textContent?.includes('Custom set by role'));
+    if (!summary?.closest('details')?.open) await act(async () => summary!.click());
+    const role = [...host.querySelectorAll<HTMLInputElement>('input[role="combobox"]')].find(field => field.value.startsWith('Q8_0'))!;
+    await act(async () => role.click());
+    await act(async () => [...document.querySelectorAll<HTMLElement>(`[role="listbox"][aria-label="${role.getAttribute('aria-label')}"] [role="option"]`)]
+      .find(option => option.textContent?.startsWith('Q6_K'))!.click());
+  }
 
-  it('opens the component update panel for the notification action target', async () => {
-    await mountSettings({ initialTarget: 'models:component-updates' });
-    const panel = [...host.querySelectorAll('details')]
-      .find(detail => detail.querySelector('summary')?.textContent?.includes('updateSettingsEntry'));
-    expect(panel?.open).toBe(true);
-    expect(panel?.querySelector('section[aria-label="Signed component updates"]')).toBeTruthy();
+  it('opens the karaoke group of Models and scrolls to it for the models:karaoke target', async () => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await mountSettings({ initialTarget: 'models:karaoke' });
+      await act(async () => { await new Promise(resolve => setTimeout(resolve, 50)); });
+      expect(scroll).toHaveBeenCalledOnce();
+      expect((scroll.mock.contexts[0] as HTMLElement).textContent).toContain('karaokeSection');
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('opens Models and engines, with the engines and their update plan, for the notification action target', async () => {
+    await mountSettings({ initialTarget: 'engines:updates' });
+    expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
+    expect(host.querySelector('section[aria-label="Models and engines"]')).not.toBeNull();
+    expect(host.querySelector('[data-value="engines"]')?.getAttribute('aria-checked')).toBe('true');
+    expect([...host.querySelectorAll('summary')].some(summary => summary.textContent?.includes('updateSettingsEntry'))).toBe(false);
+  });
+
+  it.each([
+    ['models:local', 'models', '[data-model="local"]'],
+    ['models:acestep-cpp', 'models', '[data-model="acestep-cpp"]'],
+    ['models:minimaxmusic-cpp', 'models', '[data-model="minimaxmusic-cpp"]'],
+    ['engines:local', 'engines', '[data-engine="local"]'],
+  ])('opens %s on the %s tab and scrolls to its card or engine', async (initialTarget, tab, selector) => {
+    const scroll = vi.fn();
+    Element.prototype.scrollIntoView = scroll;
+    try {
+      await mountSettings({ initialTarget });
+      expect(host.querySelector(`[data-value="${tab}"]`)?.getAttribute('aria-checked')).toBe('true');
+      expect(scroll.mock.contexts).toContain(host.querySelector(selector));
+    } finally {
+      delete (Element.prototype as { scrollIntoView?: unknown }).scrollIntoView;
+    }
+  });
+
+  it('shows progress and can cancel a different YuE2 set after reopening Settings', async () => {
+    await mountSettings({ installed: false, selectedProfile: true });
+    const nextSet = host.querySelector<HTMLInputElement>('[data-model="local"] input[value="next"]')!;
+    await act(async () => nextSet.click());
+    await press('Download ·');
+    expect(JSON.parse(String(mutations()[0].init?.body))).toEqual({ profile_id: 'next' });
+    await press('done');
+    expect(host.querySelector('[data-model="local"]')).toBeNull();
+
+    await press('Open models from the window bridge');
+    const card = host.querySelector('[data-model="local"]')!;
+    expect(card.querySelector<HTMLInputElement>('input[value="previous"]')?.checked).toBe(true);
+    const progress = card.querySelector('[role="progressbar"]');
+    expect(progress?.getAttribute('aria-valuenow')).toBe('50');
+    expect(progress?.closest('details:not([open]), [hidden]')).toBeNull();
+    const cancel = [...card.querySelectorAll('button')].find(button => button.textContent === 'cancelDownload')!;
+    expect(cancel?.closest('details:not([open]), [hidden]')).toBeNull();
+    await act(async () => cancel.click());
+    expect(calls.filter(({ url }) => url === '/setup/cancel')).toHaveLength(1);
+    expect(card.querySelector('[role="progressbar"]')).toBeNull();
+  });
+
+  it('folds the own set by default and groups both folders under Storage', async () => {
+    await mountSettings();
+    const card = host.querySelector('[data-model="local"]')!;
+    const details = [...card.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Details');
+    const roles = [...details!.querySelectorAll('details')].find(element => element.querySelector('summary')?.textContent === 'Custom set by role');
+    expect(details?.open).toBe(false);
+    expect(roles?.open).toBe(false);
+    expect(details?.querySelector('[data-testid="own-model-panel"]')).not.toBeNull();
+    expect(roles?.querySelector('input[role="combobox"]')).not.toBeNull();
+
+    const storageSections = host.querySelectorAll('section[aria-label="Storage"]');
+    expect(storageSections).toHaveLength(1);
+    const storage = storageSections[0];
+    expect(storage.closest('[hidden]')).not.toBeNull();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-value="storage"]')!.click());
+    expect(storage.closest('[hidden]')).toBeNull();
+    expect(storage.querySelector('h3')).toBeNull();
+    expect(card.closest('[hidden]')).not.toBeNull();
+    expect(storage.textContent).toContain('/studio-models');
+    expect(storage.textContent).toContain('/studio-data');
+    expect([...storage.querySelectorAll('button')].map(button => button.textContent)).toEqual(['Move to another folder', 'openFolder', 'useExistingModels']);
+  });
+
+  it('shows the cover model chooser on Covers and not on Cloud and network', async () => {
+    await mountSettings({ initialTarget: 'covers' });
+    expect([...host.querySelectorAll('h4')].some(heading => heading.textContent?.includes('What draws the covers'))).toBe(true);
+    expect(host.querySelector<HTMLInputElement>('input[aria-label="coverArt"]')?.value).toBe('Test cover engine');
+
+    await press('Cloud and network');
+    expect(host.textContent).not.toContain('What draws the covers');
+    expect(host.querySelector('input[aria-label="coverArt"]')).toBeNull();
+    expect(host.querySelector('input[type="password"]')).not.toBeNull();
+    expect(calls.filter(({ url }) => url === '/v1/configuration')).toHaveLength(1);
+  });
+
+  const cloudCatalog = async () => response({ models: [], suggested });
+  async function enterKey(container: ParentNode) {
+    await enterInput(container.querySelector<HTMLInputElement>('input[type="password"]')!, 'sk-or-test');
+  }
+
+  it.each([
+    { provider: 'parakeet', model: null, assistantProvider: 'none', assistantModel: null },
+    { provider: 'open_router', model: 'chosen/recogniser', assistantProvider: 'open_router', assistantModel: 'chosen/assistant' },
+    { provider: 'open_router', model: null, assistantProvider: 'open_router', assistantModel: null },
+  ])('saves a key without changing the live karaoke provider ($provider) or its saved model ($model)', async ({ provider, model, assistantProvider, assistantModel }) => {
+    const karaoke = { provider, openrouter_model: model };
+    const assistant = { provider: assistantProvider, openrouter_model: assistantModel };
+    const cover = { ...cloudCover, cloud_model: null as string | null };
+    vi.mocked(saveOpenRouterKey).mockClear();
+    await mountSettings({
+      initialTarget: 'cloud',
+      selections: [
+        { ...cloudCover, capability: 'prompt_enhancement' },
+        { ...cloudCover, capability: 'speech_to_text' },
+        cover,
+      ],
+      readCloudCatalog: cloudCatalog,
+      karaoke,
+      assistant,
+    });
+    const changed = vi.fn();
+    window.addEventListener('yue:settings-changed', changed, { once: true });
+    await enterKey(host);
+    await press('saveKey');
+
+    expect(saveOpenRouterKey).toHaveBeenCalledOnce();
+    expect(changed).toHaveBeenCalledOnce();
+    expect(calls.filter(({ url }) => url.startsWith('/v1/openrouter')).map(({ url, init }) => [url, init?.method])).toEqual([
+      ['/v1/openrouter/settings', undefined],
+      ['/v1/openrouter/settings', 'PUT'],
+      ['/v1/openrouter/catalog/refresh', 'POST'],
+      [defaultsUrl, 'POST'],
+    ]);
+    const fillsKaraoke = provider === 'open_router' && model === null;
+    const fillsAssistant = assistantProvider === 'open_router' && assistantModel === null;
+    expect(karaoke).toEqual({ provider, openrouter_model: fillsKaraoke ? suggested.speech_to_text : model });
+    expect(assistant).toEqual({ provider: assistantProvider, openrouter_model: fillsAssistant ? suggested.prompt_enhancement : assistantModel });
+    expect(cover).toEqual({ ...cloudCover, cloud_model: suggested.cover_art });
+    expect(calls.filter(({ url }) => url === defaultsUrl)).toEqual([{ url: defaultsUrl, init: { method: 'POST' } }]);
+    expect(calls.filter(({ init }) => init?.method === 'PUT').map(({ url }) => url)).toEqual(['/v1/openrouter/settings']);
+  });
+
+  it.each(['assistantSection', 'karaokeSection'])('runs the shared key-save flow from %s', async section => {
+    vi.mocked(saveOpenRouterKey).mockClear();
+    const karaoke = { provider: 'open_router', openrouter_model: null as string | null };
+    const assistant = { provider: 'open_router', openrouter_model: null as string | null };
+    await mountSettings({ karaoke, assistant, readCloudCatalog: cloudCatalog });
+    await press(section);
+    const headers = ['assistantSection', 'karaokeSection'].map(label =>
+      [...host.querySelectorAll('button')].find(button => button.textContent?.startsWith(label))!);
+    const card = headers[section === 'assistantSection' ? 0 : 1].parentElement!;
+    for (const header of headers) expect(header.textContent).toContain('notInstalledSuffix');
+    await enterKey(card);
+    const saveButton = [...card.querySelectorAll('button')].find(button => button.textContent === 'save')!;
+    await act(async () => saveButton.click());
+    expect(saveOpenRouterKey).toHaveBeenCalledOnce();
+    expect(calls.filter(({ url }) => url === '/v1/openrouter/catalog/refresh')).toHaveLength(1);
+    expect(calls.filter(({ url }) => url === defaultsUrl)).toEqual([{ url: defaultsUrl, init: { method: 'POST' } }]);
+    expect(calls.filter(({ init }) => init?.method === 'PUT').map(({ url }) => url)).toEqual(['/v1/openrouter/settings']);
+    expect(karaoke.openrouter_model).toBe(suggested.speech_to_text);
+    expect(assistant.openrouter_model).toBe(suggested.prompt_enhancement);
+    for (const header of headers) {
+      expect(header.textContent).not.toContain('notInstalledSuffix');
+      expect(header.textContent).toContain('installed');
+    }
+  });
+
+  it('shows the key requirement and links to Cloud when Covers uses OpenRouter without a key', async () => {
+    await mountSettings({ initialTarget: 'covers', selections: [cloudCover] });
+    expect(host.textContent).toContain('To draw covers through OpenRouter, add a key in Cloud and network.');
+    expect(host.textContent).not.toContain('noCatalogModelForCapability');
+    expect(calls.some(({ url }) => url === '/v1/openrouter/catalog')).toBe(false);
+    const navigate = vi.fn();
+    window.addEventListener('yue:open-settings', navigate, { once: true });
+    await press('Open cloud settings');
+    expect(navigate).toHaveBeenCalledWith(expect.objectContaining({ detail: 'cloud' }));
+  });
+
+  it.each([200, 503])('waits for a successful catalogue read before reporting no cover models (%s)', async status => {
+    const pending = deferred<Response>();
+    await mountSettings({
+      initialTarget: 'covers', configured: true, selections: [cloudCover],
+      readCloudCatalog: () => pending.promise,
+    });
+    expect(host.textContent).toContain('Loading the model list…');
+    expect(host.textContent).not.toContain('noCatalogModelForCapability');
+    await act(async () => pending.resolve(response(emptyCloudCatalog, status)));
+    expect(host.textContent).not.toContain('Loading the model list…');
+    expect(host.textContent?.includes('noCatalogModelForCapability')).toBe(status === 200);
+    if (status !== 200) expect(host.querySelector('[role="alert"]')).not.toBeNull();
   });
 
   it('returns to the requested page after a manual tab change and retains model edits', async () => {
     await mountSettings();
-    await press('Next set');
+    await chooseNextBackbone();
     await press('account');
     expect(host.querySelector('h3')?.textContent).toBe('account');
     await press('Open models from the window bridge');
-    expect(host.querySelector('h3')?.textContent).toBe('modelsSection');
+    expect(host.querySelector('h3')?.textContent).toBe('Models and engines');
     await press('done');
     expect(JSON.parse(mutations()[0].init?.body as string)).toEqual({ component_ids: next });
   });
@@ -304,7 +785,7 @@ describe('saving a model set from Settings', () => {
     const close = await mountSettings();
     const pending = deferred<Response>();
     save = () => pending.promise;
-    await press('Next set');
+    await chooseNextBackbone();
     await press('account');
     await press('done');
     expect(mutations()).toHaveLength(1);
@@ -320,18 +801,23 @@ describe('saving a model set from Settings', () => {
   it('leaves Settings open and preserves the error when selection fails', async () => {
     const close = await mountSettings();
     save = async () => response({ error: 'Cannot save selection' }, 409);
-    await press('Next set');
+    await chooseNextBackbone();
+    await act(async () => host.querySelector<HTMLButtonElement>('[data-value="storage"]')!.click());
     await press('done');
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('Cannot save selection');
+    expect(host.querySelector('[data-value="models"]')?.getAttribute('aria-checked')).toBe('true');
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Could not save the model set');
+    await openDetails(host);
+    expect(host.querySelector('[role="alert"]')?.textContent).toContain('Cannot save selection');
     expect(close).not.toHaveBeenCalled();
     expect(mutations().map(({ url }) => url)).toEqual(['/setup/select']);
   });
 
   it('leaves an edited set with missing weights open without starting a download', async () => {
     const close = await mountSettings({ installed: false });
-    await press('Next set');
+    await chooseNextBackbone();
     await press('done');
-    expect(host.querySelector('[role="alert"]')?.textContent).toBe('downloadSelectedProfile');
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+    expect(host.textContent).toContain('downloadSelectedProfile');
     expect(close).not.toHaveBeenCalled();
     expect(mutations()).toEqual([]);
   });
@@ -352,6 +838,7 @@ describe('optional capability readiness', () => {
     await mount(false, true, true, {
       active_download: { done: true, error, manual_archive: { url, path } },
     });
+    await openDetails(host);
     expect(host.textContent).toContain(error);
     expect(host.textContent).toContain(path);
     expect(host.textContent).toContain('manualRuntimeHint');
@@ -365,6 +852,7 @@ describe('optional capability readiness', () => {
       return response({ started: true });
     };
     await start();
+    await openDetails(host);
     expect(host.textContent).toContain('invalid certificate');
     expect(button('download')).not.toBeNull();
     expect(button('cancelDownload')).toBeNull();
@@ -406,19 +894,19 @@ describe('optional capability readiness', () => {
     save = () => write.promise;
     await selectModel();
     expectReady(false);
-    expect(host.querySelector('select')!.disabled).toBe(true);
+    expect(modelField().disabled).toBe(true);
     expect(button('download')!.disabled).toBe(true);
     expect(JSON.parse(calls.find(call => call.url === '/settings')!.init!.body as string)).toEqual({ managed_model: 'other-model' });
     readStatus = () => reload.promise;
     await act(async () => write.resolve(response({})));
     expectReady(false);
-    expect(host.querySelector('select')!.disabled).toBe(true);
+    expect(modelField().disabled).toBe(true);
     status.chosen_model = 'other-model';
     status.set = { ready };
     await act(async () => reload.resolve(response(structuredClone(status))));
     expectReady(ready);
-    expect(host.querySelector('select')!.disabled).toBe(false);
-    expect(host.querySelector('select')!.value).toBe('other-model');
+    expect(modelField().disabled).toBe(false);
+    expect(modelField().value).toMatch(/^Other model ·/);
   });
 
   it.each(['before save', 'during save'])('ignores a stale poll begun %s after the saved model refresh completes', async timing => {
@@ -447,10 +935,10 @@ describe('optional capability readiness', () => {
     readStatus = undefined;
     await act(async () => write.resolve(response({})));
     expectReady(false);
-    expect(host.querySelector('select')!.disabled).toBe(false);
+    expect(modelField().disabled).toBe(false);
     await act(async () => stale.resolve(response(oldStatus)));
     expectReady(false);
-    expect(host.querySelector('select')!.value).toBe('other-model');
+    expect(modelField().value).toMatch(/^Other model ·/);
     await act(async () => installReply.resolve(response({ started: true })));
     expectReady(false);
   });
@@ -461,9 +949,11 @@ describe('optional capability readiness', () => {
       ? async () => response({ error: 'Status unavailable' }, 503)
       : async () => { throw new Error('Status unreachable'); };
     await selectModel();
+    expect(host.textContent).toContain('Could not check the component');
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Status unavailable' : 'Status unreachable');
     expectReady(false);
-    expect(host.querySelector('select')!.disabled).toBe(false);
+    expect(modelField().disabled).toBe(false);
     expect(button('download')!.disabled).toBe(false);
   });
 
@@ -473,10 +963,11 @@ describe('optional capability readiness', () => {
       ? async () => response({ error: 'Model refused' }, 400)
       : async () => { throw new Error('Save unreachable'); };
     await selectModel();
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Model refused' : 'Save unreachable');
     expect(calls.filter(call => call.url === '/status')).toHaveLength(2);
-    expect(host.querySelector('select')!.disabled).toBe(false);
-    expect(host.querySelector('select')!.value).toBe('text-model');
+    expect(modelField().disabled).toBe(false);
+    expect(modelField().value).toMatch(/^Text model/);
     expectReady(true);
   });
 });
@@ -501,6 +992,8 @@ describe('optional capability installation', () => {
       ? async () => response({ error: 'Install refused' }, 400)
       : async () => { throw new Error('Install unreachable'); };
     await start();
+    expect(host.textContent).toContain('Could not download the component');
+    await openDetails(host);
     expect(host.textContent).toContain(kind === 'HTTP' ? 'Install refused' : 'Install unreachable');
     expect(button('cancelDownload')).toBeNull();
     expect(button('download')).not.toBeNull();
@@ -532,6 +1025,248 @@ describe('optional capability installation', () => {
 });
 
 describe('optional capability reads', () => {
+  const assistantEngines = [
+    { id: 'managed', label: 'Managed' },
+    { id: 'open_router', label: 'OpenRouter', device: false },
+    { id: 'local', label: 'Local', device: false, byAddress: true },
+  ];
+  const assistantSettingsUrl = '/v1/assistant/status';
+  const assistantRuntimeUrl = '/v1/assistant/runtime';
+
+  async function mountAssistantGroup(children?: React.ComponentProps<typeof OptionalGroup>['children']) {
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<OptionalGroup title="Writing assistant" purpose="Write songs"
+      engines={assistantEngines} statusUrl={assistantRuntimeUrl} settingsUrl={assistantSettingsUrl} installUrl="/install" serverField>
+      {children}
+    </OptionalGroup>));
+    await act(async () => host.querySelector('button')!.click());
+  }
+
+  async function chooseProvider(label: string) {
+    const tab = [...host.querySelectorAll('button')].find(button => button.textContent === label)!;
+    await act(async () => tab.click());
+  }
+
+  it.each([true, false])('persists an explicit Local switch only if a URL is saved (%s)', async configured => {
+    const settings = { provider: 'open_router', local_base_url: configured ? 'http://localhost:1234/v1' : null, local_model: configured ? 'saved-model' : null };
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method === 'PUT') Object.assign(settings, JSON.parse(init.body as string));
+        return response(settings);
+      }
+      return response({
+        provider: settings.provider, set: { ready: true },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+    await chooseProvider('Local');
+
+    const writes = fetchAssistant.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes.map(([url, init]) => [url, JSON.parse(init!.body as string)])).toEqual(
+      configured ? [[assistantSettingsUrl, { provider: 'local' }]] : [],
+    );
+    expect(settings.provider).toBe(configured ? 'local' : 'open_router');
+  });
+
+  it('serializes provider saves and skips selections superseded before their write', async () => {
+    const localWrite = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'open_router';
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return response({ local_base_url: 'http://localhost:1234/v1' });
+        const { provider: selected } = JSON.parse(init.body as string);
+        writes.push(selected);
+        if (selected === 'local') await localWrite.promise;
+        provider = selected;
+      }
+      return response({
+        provider, set: { ready: provider === 'open_router' },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+
+    await chooseProvider('Local');
+    expect(writes).toEqual(['local']);
+    await chooseProvider('Managed');
+    await chooseProvider('OpenRouter');
+    expect(writes).toEqual(['local']);
+    await act(async () => localWrite.resolve(response({})));
+    expect(writes).toEqual(['local', 'open_router']);
+    expect(provider).toBe('open_router');
+    expect(host.querySelector('button')!.textContent).not.toContain('notInstalledSuffix');
+  });
+
+  it('saves a newer provider without waiting for the superseded Local address lookup', async () => {
+    const addressLookup = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'managed';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return addressLookup.promise;
+        provider = JSON.parse(init.body as string).provider;
+        writes.push(provider);
+      }
+      return response({ provider, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    await mountAssistantGroup();
+
+    await chooseProvider('Local');
+    await chooseProvider('OpenRouter');
+    const writesBeforeLookup = [...writes];
+    await act(async () => addressLookup.resolve(response({ local_base_url: 'http://localhost:1234/v1' })));
+
+    expect(writesBeforeLookup).toEqual(['open_router']);
+    expect(writes).toEqual(['open_router']);
+  });
+
+  it('keeps provider saves ordered and skips superseded choices across remounts', async () => {
+    const localWrite = deferred<Response>();
+    const writes: string[] = [];
+    let provider = 'open_router';
+    vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantSettingsUrl) {
+        if (init?.method !== 'PUT') return response({ local_base_url: 'http://localhost:1234/v1' });
+        const { provider: selected } = JSON.parse(init.body as string);
+        writes.push(selected);
+        if (selected === 'local') await localWrite.promise;
+        provider = selected;
+      }
+      return response({ provider, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    await mountAssistantGroup();
+    await chooseProvider('Local');
+    await chooseProvider('Managed');
+
+    await act(async () => root.unmount());
+    host.remove();
+    await mountAssistantGroup();
+    await chooseProvider('OpenRouter');
+    const writesBeforeRelease = [...writes];
+    await act(async () => localWrite.resolve(response({})));
+
+    expect(provider).toBe('open_router');
+    expect(writesBeforeRelease).toEqual(['local']);
+    expect(writes).toEqual(['local', 'open_router']);
+  });
+
+  it('refreshes the Models card after a discovered Local model is saved', async () => {
+    vi.useFakeTimers();
+    const { AssistantExtras } = await vi.importActual<typeof import('./AssistantSettings')>('./AssistantSettings');
+    const model = 'server-model';
+    const saveModel = deferred<Response>();
+    const settings = { provider: 'open_router', local_base_url: 'http://localhost:1234/v1', local_model: null as string | null };
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url.startsWith('/v1/assistant/local-models?')) return response({ models: [model] });
+      if (url === assistantSettingsUrl) {
+        if (init?.method === 'PUT') {
+          const patch = JSON.parse(init.body as string);
+          if (patch.local_model) await saveModel.promise;
+          Object.assign(settings, patch);
+        }
+        return response({ ...settings });
+      }
+      if (url === assistantRuntimeUrl) return response({
+        provider: settings.provider, set: { ready: settings.provider === 'open_router' || Boolean(settings.local_model) },
+        assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+      });
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    const badge = () => host.querySelector('button')!.textContent;
+    try {
+      await mountAssistantGroup(engine => <QueryClientProvider client={queryClient}>
+        <AssistantExtras engine={engine} />
+      </QueryClientProvider>);
+      await chooseProvider('Local');
+      expect(badge()).toContain('notInstalledSuffix');
+      await act(async () => { await vi.advanceTimersByTimeAsync(700); });
+      await act(async () => host.querySelector<HTMLInputElement>('input[aria-label="assistantModel"]')!.click());
+      const option = document.querySelector<HTMLElement>('[role="option"]')!;
+      expect(option.textContent).toBe(model);
+      await act(async () => option.click());
+      await act(async () => { await vi.advanceTimersByTimeAsync(500); });
+      expect(badge()).toContain('notInstalledSuffix');
+      await act(async () => saveModel.resolve(response({})));
+      expect(settings.local_model).toBe(model);
+      expect(badge()).not.toContain('notInstalledSuffix');
+      expect(badge()).toContain('installed');
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it('retries Local readiness on the next status poll after a runtime read fails', async () => {
+    const queryKey = ['assistant-status'];
+    const settings = { provider: 'local', local_base_url: 'http://localhost:1234/v1', local_model: null };
+    const savedSettings = { ...settings, local_model: 'server-model' };
+    let ready = false;
+    let runtimeUnavailable = false;
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      if (url !== assistantRuntimeUrl) return response({});
+      if (runtimeUnavailable) return response({ error: 'Runtime status unavailable' }, 503);
+      return response({ provider: 'local', set: { ready }, assets: [{ id: 'native-runtime', kind: 'runtime' }] });
+    }));
+    const badge = () => host.querySelector('button')!.textContent;
+    queryClient.setQueryData(queryKey, settings);
+    try {
+      await mountAssistantGroup();
+      expect(badge()).toContain('notInstalledSuffix');
+
+      ready = true;
+      runtimeUnavailable = true;
+      await act(async () => { queryClient.setQueryData(queryKey, savedSettings); });
+      expect(badge()).toContain('notInstalledSuffix');
+      expect(host.textContent).toContain('Could not check the component');
+
+      runtimeUnavailable = false;
+      await act(async () => { queryClient.setQueryData(queryKey, savedSettings); });
+      expect(badge()).toContain('installed');
+      expect(badge()).not.toContain('notInstalledSuffix');
+      expect(host.textContent).not.toContain('Could not check the component');
+    } finally {
+      queryClient.clear();
+    }
+  });
+
+  it('ignores cloud readiness returned after switching providers', async () => {
+    let provider = 'open_router';
+    let nextStatus: Promise<Response> | undefined;
+    const runtimeStatus = () => ({
+      provider, set: { ready: provider === 'open_router' },
+      assets: [{ id: 'native-runtime', label: 'Native runtime', kind: 'runtime' }],
+    });
+    const fetchAssistant = vi.fn(async (url: string, init?: RequestInit) => {
+      if (url === assistantRuntimeUrl) {
+        const pending = nextStatus;
+        nextStatus = undefined;
+        return pending ?? response(runtimeStatus());
+      }
+      if (url === assistantSettingsUrl && init?.method === 'PUT') provider = JSON.parse(init.body as string).provider;
+      return response({});
+    });
+    vi.stubGlobal('fetch', fetchAssistant);
+    await mountAssistantGroup();
+
+    const badge = () => host.querySelector('button')!.textContent;
+    expect(badge()).toContain('installed');
+    const stale = deferred<Response>();
+    const oldStatus = runtimeStatus();
+    nextStatus = stale.promise;
+    await act(async () => window.dispatchEvent(new Event('yue:settings-changed')));
+    expect(nextStatus).toBeUndefined();
+    await chooseProvider('Managed');
+    expect(badge()).toContain('notInstalledSuffix');
+    await act(async () => stale.resolve(response(oldStatus)));
+    expect(badge()).toContain('notInstalledSuffix');
+  });
+
   it('a page drawn again with the same engines does not ask the group again', async () => {
     let asked = 0;
     vi.stubGlobal('fetch', vi.fn(async (url: string) => {
@@ -556,4 +1291,28 @@ describe('where each part runs', () => {
     expect(row('HT-Demucs')?.other).toBe('vulkan');
     expect(row('Mel-Band RoFormer')?.other).toBe('vulkan');
   });
+});
+
+it('opens the settings after they were closed and closes them on Escape', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({})));
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const onClose = vi.fn();
+  const render = (isOpen: boolean) => act(async () => root.render(<QueryClientProvider client={client}>
+    <SettingsModal isOpen={isOpen} target="about" onNavigate={vi.fn()} onClose={onClose} theme="light" onToggleTheme={vi.fn()} />
+  </QueryClientProvider>));
+  try {
+    await render(false);
+    await render(true);
+    expect(host.querySelector('[role="dialog"]')).not.toBeNull();
+    await act(async () => { document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })); });
+    expect(onClose).toHaveBeenCalledTimes(1);
+  } finally {
+    await act(async () => root.unmount());
+    client.clear();
+    host.remove();
+    vi.unstubAllGlobals();
+  }
 });

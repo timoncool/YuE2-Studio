@@ -1,195 +1,581 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react';
+import { useCallback, useEffect, useImperativeHandle, useLayoutEffect, useRef, useState, type ReactNode, type Ref } from 'react';
+import { createPortal } from 'react-dom';
+import { Notice } from './kit/Notice';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Skeleton } from './kit/Skeleton';
+import { errorNoteStrings } from '../i18n/errorNote';
 import { useQuery } from '@tanstack/react-query';
+import { RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import { enginePageStrings, runtimeSourceStrings, showUnsupportedEngines } from '../i18n/enginePage';
+import { componentCatalogueStrings, engineCardStrings, enginePageStrings, modelPageLabels } from '../i18n/enginePage';
 import { apiUrl } from '../services/apiBase';
 import type { PairStatus } from '../services/musicPair';
-import { SELF_READ, useOpenRouterSettings, useSetupStatus } from '../services/studioQueries';
-import { postSignedPackage, type Catalogue } from '../services/signedMusicSelection';
-import { SignedNativeRuntimeInstall } from './SignedNativeRuntimeInstall';
-import { NativeMusicRuntimeInstall } from './NativeMusicRuntimeInstall';
-import { AudioCppModelInstall } from './HeartMuLaControls';
-import { UpdatePlanView } from './UpdateScreen';
+import { queryClient, SELF_READ, useCatalogue, useSetupStatus, useStudioConnection, type CatalogueModel } from '../services/studioQueries';
+import { restartOrRecheck } from '../services/studioRestart';
+import { isDesktop } from '../services/externalLinks';
+import { engineCardText } from '../i18n/engineCards';
+import { useNativeMusicProfiles } from '../services/nativeMusicProfiles';
+import { NativeModelSetPicker } from './NativeModelSetPicker';
+import { YueModelSetPicker, type YueActiveDownload } from './YueModelSetPicker';
+import { ModelRow, CatalogueModelRow, modelInstallPath, type ModelVariant } from './ModelRows';
+import { UpdatePlanView, type UpdatePlan, type UpdatePlanHandle } from './UpdateScreen';
 import { RvcNativeRuntime } from './RvcNativeRuntime';
+import { CatalogBadge, CatalogSegments } from './kit/Catalog';
+import { SecondaryButton } from './kit/Buttons';
+import { Disclosure } from './kit/Disclosure';
+import { Switch } from './kit/Switch';
+import { ReasonDetails } from './kit/ReasonDetails';
+import { ruFixSettings } from '../i18n/ruFixSettings';
+import { settingsTails } from '../i18n/settingsTails';
 
-const native = [
+const audioCppCatalogue = '/v1/music/audio-cpp/models';
+const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
+const engineNames = {
+  local: 'yue2.cpp',
+  'acestep-cpp': 'acestep.cpp',
+  'minimaxmusic-cpp': 'minimaxmusic.cpp',
+  'audio.cpp': 'audio.cpp',
+  hotstep: 'HOT-Step',
+  rvc: 'RVC',
+};
+type EngineId = keyof typeof engineNames;
+type PageTab = 'models' | 'engines' | 'storage';
+
+const profileEngines = [
   { id: 'acestep-cpp', name: 'ACE-Step', path: '/v1/music/native/acestep-cpp/profiles' },
   { id: 'minimaxmusic-cpp', name: 'MiniMax Music3', path: '/v1/music/native/minimaxmusic-cpp/profiles' },
-  { id: 'audio.cpp', name: 'audio.cpp', path: '/v1/music/audio-cpp/models' },
-  { id: 'hotstep', name: 'HOT-Step', path: '/v1/music/native/hotstep/profiles' },
 ] as const;
-type ModelStatus = { id: string; label?: string; name?: string; ready: boolean; missing_bytes?: number; install_path?: string | null };
+const heading = 'text-sm font-semibold text-zinc-900 dark:text-white';
+const modelGroups = ['vocals', 'instrumental', 'covers'] as const;
+type ModelGroup = typeof modelGroups[number];
+type Family = { name: string; group: ModelGroup; primary: EngineId; ids: readonly string[] };
+type MusicCatalogueModel = CatalogueModel & { description?: string; task?: string; supported?: boolean; installable?: boolean; profile_id?: string; quantization?: string };
+
+const families: readonly Family[] = [
+  { name: 'YuE2', group: 'vocals', primary: 'local', ids: ['yue2', 'hotstep-yue2-q4-k-m'] },
+  { name: 'ACE-Step', group: 'vocals', primary: 'acestep-cpp', ids: ['ace_step', 'hotstep-ace-step-1.5'] },
+  { name: 'MiniMax Music3', group: 'vocals', primary: 'minimaxmusic-cpp', ids: ['minimax_music3', 'hotstep-minimax-music3'] },
+  { name: 'HeartMuLa', group: 'vocals', primary: 'audio.cpp', ids: ['heartmula', 'heartmula-3b-q8_0'] },
+  { name: 'Stable Audio 3', group: 'instrumental', primary: 'audio.cpp', ids: ['stable_audio', 'stable-audio-3-medium'] },
+  { name: 'Magenta RealTime 2', group: 'instrumental', primary: 'audio.cpp', ids: ['magenta_realtime_2'] },
+  { name: 'MiniMax-H3', group: 'instrumental', primary: 'audio.cpp', ids: ['minimax_h3'] },
+  { name: 'MiDashengLM-Gen', group: 'instrumental', primary: 'audio.cpp', ids: ['midashenglm_gen'] },
+  { name: 'MuLaCover', group: 'covers', primary: 'audio.cpp', ids: ['mulacover', 'heartmula-mulacover'] },
+  { name: 'Vevo2', group: 'covers', primary: 'audio.cpp', ids: ['vevo2'] },
+  { name: 'SoulX-Singer SVS', group: 'covers', primary: 'audio.cpp', ids: ['soulx_singer', 'soulx_singer_svs'] },
+  { name: 'SoulX-Singer SVC', group: 'covers', primary: 'audio.cpp', ids: ['soulx_singer_svc'] },
+  { name: 'RVC', group: 'covers', primary: 'rvc', ids: ['rvc'] },
+];
+
+function familyOrder(name: string) {
+  const index = families.findIndex(family => family.name === name);
+  return index === -1 ? families.length : index;
+}
+
+function catalogueGroup(task?: string): ModelGroup {
+  switch (task?.trim().toLowerCase().replace(/[\s-]+/g, '_')) {
+    case 'vocals': case 'vocal': case 'songs_with_vocals': case 'song': case 'song_generation': return 'vocals';
+    case 'covers': case 'cover': case 'voice': case 'singing': case 'voice_conversion': case 'svs': case 'svc': case 'tts': return 'covers';
+    default: return 'instrumental';
+  }
+}
+
+function familyOf(model: MusicCatalogueModel, title: string) {
+  const id = model.id.toLowerCase().replace(/[_]+/g, '-');
+  const name = title.toLowerCase();
+  return families.find(family => family.ids.some(alias => alias.replace(/_/g, '-') === id))
+    ?? families.find(family => name === family.name.toLowerCase() || name.startsWith(`${family.name.toLowerCase()} `));
+}
+
 type ProfileStatus = {
   engine_installed: boolean;
-  adapter_runtime_update?: boolean;
-  selected_executable?: { path: string; source: 'local' | 'managed' | 'signed'; package?: { version: string } } | null;
-  profiles?: ModelStatus[];
-  models?: ModelStatus[];
+  selected_executable?: { path: string; source: 'local' | 'managed'; revision?: string | null } | null;
+  profiles?: CatalogueModel[];
+  models?: CatalogueModel[];
 };
-type RuntimeStatus = { supported: boolean; installed?: boolean; revision?: string; installed_revision?: string | null };
+type RuntimeStatus = { supported: boolean; installed?: boolean; revision?: string; installed_revision?: string | null; reason?: string | null };
 type RvcStatus = { installed: boolean; supported: boolean; reason?: string | null };
-function modelInstallPath(engine: string, path?: string | null) {
-  if (engine === 'audio.cpp' && path === '/v1/music/audio-cpp/models/install') return path;
-  if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9-]+\/)?install$/.test(path)) return path;
+type EngineStatus = {
+  installed?: boolean;
+  unsupported?: boolean;
+  builtIn?: boolean;
+  version?: string | null;
+  available?: string;
+  executable?: string | null;
+  ownBuild?: boolean;
+  environment?: boolean;
+  backend?: string;
+  reason?: string | null;
+};
+type ComponentsState = { sequence: number; published: string; source: 'built-in' | 'downloaded'; checked_at?: number | null; refresh_error?: string | null;
+  refresh_problem?: 'unreachable' | 'not_found' | 'rejected' | null };
+type CatalogueRefresh = { problem: ComponentsState['refresh_problem']; detail?: string | null } | 'unreachable';
+async function read<T>(path: string, signal: AbortSignal): Promise<T> {
+  const response = await fetch(apiUrl(path), { signal, headers: SELF_READ });
+  const body = await response.json().catch(() => { throw new Error(`HTTP ${response.status}`); });
+  if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+  return body as T;
 }
 
-function InstallDetails({ label, initialOpen = false, children }: { label: string; initialOpen?: boolean; children: ReactNode }) {
-  const [open, setOpen] = useState(initialOpen);
-  return <details open={open} onToggle={event => setOpen(event.currentTarget.open)}>
-    <summary className="cursor-pointer text-sm">{label}</summary>
-    {open && <div className="mt-2 space-y-2">{children}</div>}
-  </details>;
+function value<T>(result?: PromiseSettledResult<T>): T | undefined {
+  return result?.status === 'fulfilled' ? result.value : undefined;
 }
 
-async function read<T>(path: string, signal: AbortSignal): Promise<T | null> {
-  try {
-    const response = await fetch(apiUrl(path), { signal, headers: SELF_READ });
-    return response.ok ? await response.json() : null;
-  } catch {
-    return null;
-  }
-}
-
-export function EnginesAndUpdates({ focus, onNavigate }: {
-  focus?: string;
-  onNavigate: (target: 'models' | 'engine' | 'cloud') => void;
-}) {
-  const { language, t } = useI18n();
-  const [showUnsupported, setShowUnsupported] = useState(false);
-  const list = useRef<HTMLUListElement>(null);
-  useEffect(() => {
-    const target = [...(list.current?.children ?? [])].find(item => item.getAttribute('data-engine') === focus);
-    target?.scrollIntoView?.({ block: 'nearest' });
-  }, [focus]);
-  const [title, active, installed, missing, checking, unavailable, manageModels, settings] = enginePageStrings[language];
-  const [managedPackage, localExecutable] = runtimeSourceStrings[language];
-  const setup = useSetupStatus<{ ready?: boolean; engine_ready?: boolean }>();
-  const cloud = useOpenRouterSettings<{ configured?: boolean }>();
-  const catalogue = useQuery({
-    queryKey: ['engine-page'],
-    queryFn: async ({ signal }) => {
-      const [pair, local, rvc, profiles, ace, minimax, signed] = await Promise.all([
-        read<PairStatus>('/v1/music/pair', signal),
-        read<{ executable?: string | null; executable_source?: string; in_effect?: { backend?: string } }>('/engine/options', signal),
-        read<RvcStatus>('/v1/rvc/native/runtime', signal),
-        Promise.all(native.map(engine => read<ProfileStatus>(engine.path, signal))),
-        read<RuntimeStatus>('/v1/music/native/acestep-cpp/runtime', signal),
-        read<RuntimeStatus>('/v1/music/native/minimaxmusic-cpp/runtime', signal),
-        read<Catalogue>('/v1/components/music-engines', signal),
-      ]);
-      return { pair, local, rvc, profiles, ace, minimax, signed };
-    },
-    staleTime: 0,
-    refetchInterval: query => query.state.data?.signed?.source === 'bundled' ? 2_000 : false,
-  });
-  const data = catalogue.data;
-  const [refreshingSigned, setRefreshingSigned] = useState(false);
-  const [signedError, setSignedError] = useState('');
-  const requestedBootstrap = useRef(false);
-  async function refreshSigned() {
-    setRefreshingSigned(true);
-    setSignedError('');
-    try {
-      await postSignedPackage('/v1/components/music-engines/refresh');
-    } catch (error) {
-      setSignedError(error instanceof Error ? error.message : String(error));
-    } finally {
-      setRefreshingSigned(false);
-      void catalogue.refetch();
+function engineFailure(...results: (PromiseSettledResult<unknown> | undefined)[]): Failure | undefined {
+  for (const result of results) {
+    if (result?.status === 'rejected' && !(result.reason instanceof TypeError)) {
+      return failureOf('engineStatus', result.reason);
     }
   }
-  const hasUnsupported = data?.rvc?.supported === false
-    || (data?.ace?.supported === false && data.profiles[0]?.engine_installed === false)
-    || (data?.minimax?.supported === false && data.profiles[1]?.engine_installed === false);
-  const refresh = async () => { await Promise.all([catalogue.refetch(), setup.refetch(), cloud.refetch()]); };
-  const status = (value: boolean | undefined) => value === undefined ? (catalogue.isPending ? checking : unavailable) : value ? installed : missing;
-  const mark = (id: string) => id === focus ? ' border-pink-500' : ' border-zinc-200 dark:border-white/10';
-  const action = 'text-sm text-pink-600 underline dark:text-pink-300';
-  const activePair = data?.pair?.active;
-  const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind === 'audio_cpp' ? 'audio.cpp' : activePair?.kind;
+}
+
+function QualityModelCard({ id, engine, name, about, status, inUse, details, detailsLabel, alternatives, children }: {
+  id: EngineId;
+  engine?: EngineId;
+  name: string;
+  about?: string;
+  status: ReactNode;
+  inUse?: ReactNode;
+  details?: ReactNode;
+  detailsLabel: string;
+  alternatives?: ReactNode;
+  children?: ReactNode;
+}) {
   return (
-    <section aria-label={title} className="space-y-5">
-      {focus === 'updates' && <UpdatePlanView />}
-      <div className="flex flex-wrap items-center gap-3">
-        <button type="button" className={action} disabled={catalogue.isFetching || setup.isFetching || cloud.isFetching || refreshingSigned} onClick={() => {
-          if (data?.signed?.platform && !refreshingSigned) void refreshSigned();
-          void refresh();
-        }}>{t('refresh')}</button>
-        {hasUnsupported && <label className="flex items-center gap-2 text-sm">
-          <input type="checkbox" checked={showUnsupported} onChange={event => setShowUnsupported(event.target.checked)} />
-          {showUnsupportedEngines[language]}
-        </label>}
+    <li data-model={id} aria-label={name} className="space-y-3 rounded-2xl border border-zinc-200 p-4 dark:border-white/10">
+      <div>
+        <div className="flex flex-wrap items-center gap-2">
+          <h4 className="mr-1 text-sm font-semibold text-zinc-900 dark:text-white">{name}</h4>
+          {engine && <CatalogBadge tone="muted">{engineNames[engine]}</CatalogBadge>}
+          {status}
+          {inUse}
+        </div>
+        {about && <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{about}</p>}
       </div>
-      {signedError && <p role="alert" className="text-sm">{signedError}</p>}
-      <ul ref={list} className="grid gap-2" aria-label={title}>
-        <li data-engine="local" className={'space-y-1 rounded-lg border p-3' + mark('local')}>
-          <h4 className="font-semibold">yue2.cpp</h4>
-          <p>{status(data?.local ? Boolean(data.local.executable || setup.data?.engine_ready) : undefined)}
-            {activeId === 'local' && <> · {active}{data?.local?.in_effect?.backend && ' · ' + data.local.in_effect.backend}</>}
-            {setup.data?.ready !== undefined && <> · {t(setup.data.ready ? 'profileReady' : 'profileNotInstalled')}</>}
-          </p>
-          {data?.local?.executable && <p className="break-all text-xs">{data.local.executable}
-            {data.local.executable_source === 'environment' && <> · {t('engineBinEnvOverride')}</>}
-          </p>}
-          <button type="button" className={action} onClick={() => onNavigate('models')}>{manageModels}</button>
-          {' · '}<button type="button" className={action} onClick={() => onNavigate('engine')}>{settings}</button>
-        </li>
-        {native.map((engine, index) => {
-          const profile = data?.profiles[index];
-          const models = profile?.profiles ?? profile?.models;
-          const ready = models?.some(model => model.ready);
-          const runtime = engine.id === 'acestep-cpp' ? data?.ace : engine.id === 'minimaxmusic-cpp' ? data?.minimax : null;
-          const installedRevision = runtime?.installed_revision ?? (runtime?.installed ? runtime.revision : undefined);
-          const firstParty = (engine.id === 'acestep-cpp' || engine.id === 'minimaxmusic-cpp') && data?.signed?.source === 'signed'
-            ? data.signed.engines?.find(item => item.id === engine.id && item.platform === data.signed?.platform
-              && item.protocol === 'music-native-windows-v2' && item.native_runtime?.api_version === 2)
-            : undefined;
-          const selectedSource = profile?.selected_executable?.source;
-          const signedInstall = profile && firstParty && selectedSource !== 'signed' && selectedSource !== 'local';
-          const unsupported = !firstParty && runtime?.supported === false && profile?.engine_installed === false;
-          if (unsupported && !showUnsupported && focus !== engine.id) return null;
-          return <li key={engine.id} data-engine={engine.id} aria-label={engine.name} className={'space-y-1 rounded-lg border p-3' + mark(engine.id)}>
-            <h4 className="font-semibold">{engine.name}</h4>
-            <p>{status(profile?.engine_installed)}{activeId === engine.id && ' · ' + active}
-              {ready !== undefined && <> · {t(ready ? 'profileReady' : 'profileNotInstalled')}</>}</p>
-            {unsupported && <p className="text-sm">{t('engineUnavailable')}</p>}
-            {profile?.selected_executable?.source === 'local' &&
-              <p className="break-all text-xs">{localExecutable} · <code>{profile.selected_executable.path}</code></p>}
-            {profile?.selected_executable?.source === 'signed' &&
-              <p className="break-all text-xs">{managedPackage} · {profile.selected_executable.package?.version} · <code>{profile.selected_executable.path}</code></p>}
-            {installedRevision && <p className="text-xs">{managedPackage} · {installed} · <code>{installedRevision.slice(0, 12)}</code></p>}
-            {!firstParty && runtime?.revision && runtime.revision !== installedRevision &&
-              <p className="text-xs">{t('download')} · <code>{runtime.revision.slice(0, 12)}</code></p>}
-            {signedInstall && <SignedNativeRuntimeInstall key={firstParty.version} pack={firstParty} onInstalled={refresh} />}
-            {!signedInstall && !firstParty && (engine.id === 'acestep-cpp' || engine.id === 'minimaxmusic-cpp') && profile &&
-              runtime?.supported && (!profile.engine_installed || profile.adapter_runtime_update) &&
-              <InstallDetails key={focus} label={t('download')} initialOpen={focus === engine.id}>
-                <NativeMusicRuntimeInstall engine={engine.id} update={profile.adapter_runtime_update} onInstalled={refresh} />
-              </InstallDetails>}
-            {models?.map(model => {
-              const installPath = modelInstallPath(engine.id, model.install_path);
-              const label = model.label ?? model.name ?? model.id;
-              return installPath && !model.ready ? <InstallDetails key={model.id} label={label}>
-                <AudioCppModelInstall model={model.id} bytes={model.missing_bytes ?? 0} language={language} onInstalled={refresh}
-                  target={{ catalogue: engine.path, installPath, label }} />
-              </InstallDetails> : null;
-            })}
-          </li>;
-        })}
-        {(data?.rvc?.supported !== false || showUnsupported || focus === 'rvc') &&
-        <li data-engine="rvc" className={'space-y-1 rounded-lg border p-3' + mark('rvc')}>
-          <h4 className="font-semibold">RVC · vocal-fast-rs</h4>
-          <p>{data?.rvc?.supported === false ? data.rvc.reason || unavailable : status(data?.rvc?.installed)}</p>
-          {data?.rvc?.supported && !data.rvc.installed &&
-            <InstallDetails label={t('download')}><RvcNativeRuntime onInstalled={refresh} disabled={false} /></InstallDetails>}
-        </li>}
-        <li data-engine="openrouter" className={'space-y-1 rounded-lg border p-3' + mark('openrouter')}>
-          <h4 className="font-semibold">OpenRouter</h4>
-          <p>{cloud.data ? t(cloud.data.configured ? 'openRouterConfigured' : 'openRouterNotConfigured') : cloud.isPending ? checking : unavailable}</p>
-          <button type="button" className={action} onClick={() => onNavigate('cloud')}>{t('providers')}</button>
-        </li>
-      </ul>
-      {focus !== 'updates' && <UpdatePlanView />}
+      {children}
+      {alternatives}
+      {details && <Disclosure title={detailsLabel}>
+        <div className="space-y-2 break-words text-xs text-zinc-600 dark:text-zinc-400">{details}</div>
+      </Disclosure>}
+    </li>
+  );
+}
+
+
+/** ACE-Step and MiniMax: the same quality choice as in the create form, so the words, sizes and downloads match. */
+function NativeEngineQuality({ engine, name, offline, onChanged }: { engine: 'acestep-cpp' | 'minimaxmusic-cpp'; name: string; offline: boolean; onChanged: () => void }) {
+  const native = useNativeMusicProfiles(engine);
+  const { profiles, profile, installed, loading, error } = native;
+  const [lastProfiles, setLastProfiles] = useState<{ profiles: typeof profiles; installed: boolean }>();
+  useEffect(() => {
+    if (!loading && !error) setLastProfiles({ profiles, installed });
+  }, [loading, error, profiles, installed]);
+  const wasOffline = useRef(offline);
+  useEffect(() => {
+    if (wasOffline.current && !offline) native.refresh();
+    wasOffline.current = offline;
+  }, [offline, native.refresh]);
+  const previous = loading || error ? lastProfiles : undefined;
+  const shown = previous?.profiles ?? profiles;
+  const selected = previous ? shown.find(entry => native.selectedId ? entry.id === native.selectedId : entry.recommended) : profile;
+  if (!shown.length) return null;
+  return <NativeModelSetPicker engine={engine} name={name} profiles={shown} selected={selected} engineInstalled={previous?.installed ?? installed} settings connectionShownByParent
+    onSelect={native.select} onChanged={() => { native.refresh(); onChanged(); }} />;
+}
+
+export type ModelsPageHandle = { showModels: () => void };
+
+export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, extras, modelRevision, yueDownload, ref }: {
+  focus?: string; ownStatus?: ReactNode; ownDetails?: ReactNode; storage?: ReactNode; extras?: ReactNode; modelRevision?: string;
+  ref?: Ref<ModelsPageHandle>;
+  yueDownload?: YueActiveDownload;
+}) {
+  const { language, t } = useI18n();
+  const { offline, failedPolls } = useStudioConnection();
+  const desktop = isDesktop();
+  const wasOffline = useRef(false);
+  const [showUnsupported, setShowUnsupported] = useState(false);
+  const [focusTab, focusId, focusModel] = focus.split(':');
+  const engineFocus = focusTab === 'engines' ? focusId : undefined;
+  const modelFocus = focusTab === 'models' ? focusId : undefined;
+  const targetTab = engineFocus && (engineFocus === 'updates' || Object.prototype.hasOwnProperty.call(engineNames, engineFocus)) ? 'engines' : 'models';
+  const [tab, setTab] = useState<PageTab>(targetTab);
+  useImperativeHandle(ref, () => ({ showModels: () => setTab('models') }), []);
+  const [plan, setPlan] = useState<UpdatePlan | null>(null);
+  const enginePanel = useRef<HTMLElement>(null);
+  const modelPanel = useRef<HTMLElement>(null);
+  const rvcModelSlot = useRef<HTMLDivElement>(null);
+  const rvcEngineSlot = useRef<HTMLDivElement>(null);
+  const [rvcControls] = useState(() => document.createElement('div'));
+  useEffect(() => {
+    if (focus) setTab(targetTab);
+  }, [focus, targetTab]);
+  const [title, checking, unavailable] = enginePageStrings[language];
+  const catalogueText = componentCatalogueStrings[language];
+  const labels = modelPageLabels[language];
+  const card = engineCardStrings[language];
+  const text = engineCardText[language];
+  const setup = useSetupStatus<{ ready?: boolean; engine_ready?: boolean }>(false);
+  const [audioCppPending, setAudioCppPending] = useState(0);
+  const [hotstepPending, setHotstepPending] = useState(0);
+  const audioCpp = useCatalogue(audioCppCatalogue, { idleMs: audioCppPending > 0 ? 1_000 : 10_000, enabled: !offline });
+  const hotstep = useCatalogue(hotstepCatalogue, { idleMs: hotstepPending > 0 ? 1_000 : 10_000, enabled: !offline });
+  const pair = useQuery({
+    queryKey: ['engine-page-pair'],
+    queryFn: ({ signal }) => read<PairStatus>('/v1/music/pair', signal),
+    enabled: !offline,
+    refetchInterval: tab === 'models' ? 2_000 : false,
+  });
+  const { refetch: refetchPair } = pair;
+  const catalogue = useQuery({
+    queryKey: ['engine-page'],
+    enabled: !offline,
+    queryFn: async ({ client, queryKey, signal }) => {
+      const reads = await Promise.allSettled([
+        read<{ executable?: string | null; running_executable?: string | null; executable_source?: string; in_effect?: { backend?: string } }>('/engine/options', signal),
+        read<RvcStatus>('/v1/rvc/native/runtime', signal),
+        read<ProfileStatus>(profileEngines[0].path, signal),
+        read<ProfileStatus>(profileEngines[1].path, signal),
+        read<RuntimeStatus>('/v1/music/native/acestep-cpp/runtime', signal),
+        read<RuntimeStatus>('/v1/music/native/minimaxmusic-cpp/runtime', signal),
+        read<ComponentsState>('/v1/components', signal),
+      ]);
+      const [local, rvc, aceProfile, minimaxProfile, ace, minimax, components] = reads;
+      if (local.status === 'rejected' && reads.every(result => result.status === 'rejected' && result.reason instanceof TypeError)) {
+        throw local.reason;
+      }
+      const componentsReadId = components.status === 'fulfilled'
+        ? Symbol()
+        : client.getQueryData<{ componentsReadId: symbol | undefined }>(queryKey)?.componentsReadId;
+      return { local, rvc, profiles: [aceProfile, minimaxProfile] as const, runtimes: [ace, minimax] as const, components, componentsReadId };
+    },
+    staleTime: 0,
+  });
+  const data = catalogue.data;
+  const local = value(data?.local);
+  const rvc = value(data?.rvc);
+  const components = value(data?.components);
+  const localFailure = engineFailure(data?.local);
+  const rvcFailure = engineFailure(data?.rvc);
+  const pairFailure = pair.error && !(pair.error instanceof TypeError) ? failureOf('engineStatus', pair.error) : undefined;
+  const componentsFailure = engineFailure(data?.components);
+  const { refetch } = catalogue;
+  useEffect(() => {
+    if (wasOffline.current && !offline) {
+      void refetch({ cancelRefetch: false });
+      void queryClient.invalidateQueries({ queryKey: ['catalogue'] }, { cancelRefetch: false });
+    }
+    wasOffline.current = offline;
+  }, [offline, refetch]);
+
+  const [restarting, setRestarting] = useState(false);
+  const [restartFailure, setRestartFailure] = useState<Failure | null>(null);
+  const [refreshingCatalogue, setRefreshingCatalogue] = useState(false);
+  const [refreshOutcome, setRefreshOutcome] = useState<{ readId: symbol | undefined; outcome: CatalogueRefresh }>();
+  const updatePlan = useRef<UpdatePlanHandle>(null);
+  async function recheck() {
+    setRestarting(true);
+    setRestartFailure(null);
+    try {
+      await restartOrRecheck();
+    } catch (error) {
+      setRestartFailure(failureOf(desktop ? 'studioRestart' : 'studioRecheck', error));
+    } finally {
+      setRestarting(false);
+    }
+  }
+
+  async function refreshCatalogue(reloadPlan = false) {
+    setRefreshingCatalogue(true);
+    let attempt: { status: number; ok: boolean; body: (Partial<ComponentsState> & { error?: string }) | null } | undefined;
+    try {
+      const response = await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
+      attempt = { status: response.status, ok: response.ok, body: await response.json() };
+    } catch (error) {
+      if (!(error instanceof TypeError)) console.error('[ERROR] Could not check the component catalogue:', error);
+    }
+    if (reloadPlan) void updatePlan.current?.reload();
+    void refetchPair({ cancelRefetch: false });
+    const result = await refetch();
+    const next = result.isSuccess ? value(result.data.components) : undefined;
+    let outcome: CatalogueRefresh;
+    if (attempt?.ok && attempt.body) {
+      outcome = { problem: attempt.body.refresh_problem, detail: attempt.body.refresh_error };
+    } else if (attempt?.status === 502 && typeof attempt.body?.error === 'string' && next?.refresh_problem && attempt.body.error === next.refresh_error) {
+      // The 502 body and catalogue status contain the same error for this attempt.
+      outcome = { problem: next.refresh_problem, detail: next.refresh_error };
+    } else {
+      outcome = 'unreachable';
+    }
+    setRefreshOutcome({ readId: result.data?.componentsReadId, outcome });
+    setRefreshingCatalogue(false);
+  }
+  const refresh = useCallback(async () => {
+    await Promise.all([refetch(), refetchPair({ cancelRefetch: false }), setup.refetch()]);
+  }, [refetch, refetchPair, setup.refetch]);
+  const busy = catalogue.isFetching || setup.isFetching || refreshingCatalogue;
+  const unknownStatus = catalogue.isPending ? checking : unavailable;
+  const modelStatus = (ready: boolean | undefined, unsupported = false) =>
+    <CatalogBadge tone={ready && !unsupported ? 'good' : 'muted'}>
+      {unsupported ? labels.unsupported : ready === undefined ? unknownStatus : ready ? text.ready : labels.needsDownload}
+    </CatalogBadge>;
+  const inUse = <CatalogBadge tone="accent">{text.inUse}</CatalogBadge>;
+  const activePair = pair.data?.active;
+  const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind;
+  const variants = new Map<string, { name: string; group: ModelGroup; variants: ModelVariant[] }>();
+  const nativeEngines = profileEngines.map((engine, index) => {
+    const profileRead = data?.profiles[index];
+    const runtimeRead = data?.runtimes[index];
+    const profile = value(profileRead);
+    const runtime = value(runtimeRead);
+    const installed = profile?.engine_installed ?? runtime?.installed;
+    const unsupported = runtime?.supported === false && installed !== true;
+    const executable = profile?.selected_executable;
+    const version = executable ? executable.revision : runtime?.installed_revision ?? (runtime?.installed ? runtime.revision : undefined);
+    return {
+      ...engine,
+      status: { installed, unsupported, version, available: runtime?.revision, executable: executable?.path,
+        ownBuild: executable?.source === 'local', reason: runtime?.reason },
+      ready: profile && (profile.engine_installed && (profile.profiles ?? profile.models)?.some(model => model.ready)),
+      failure: engineFailure(profileRead, runtimeRead),
+    };
+  });
+  let unsupportedCount = nativeEngines.filter(engine => engine.status.unsupported).length + Number(rvc?.supported === false);
+  const unsupportedCatalogues = new Set<EngineId>();
+  let modelAnchor = focusModel === undefined ? modelFocus : undefined;
+  let focusedFamily: string | undefined;
+
+  for (const [engine, engineName, path, result, setPendingInstalls] of [
+    ['audio.cpp', engineNames['audio.cpp'], audioCppCatalogue, audioCpp, setAudioCppPending],
+    ['hotstep', engineNames.hotstep, hotstepCatalogue, hotstep, setHotstepPending],
+  ] as const) {
+    if (!result.data) continue;
+    const models: MusicCatalogueModel[] = result.data.models;
+    let unavailableModels = 0;
+    for (const model of models) {
+      const [catalogueTitle, ...parts] = (model.label ?? model.name ?? model.id).split(' · ');
+      const family = familyOf(model, catalogueTitle);
+      const focused = focusModel !== undefined && engine === modelFocus && (focusModel === model.id || focusModel === model.profile_id);
+      const unsupported = model.supported === false || (!model.ready && !model.installing && (model.installable === false || (engine === 'hotstep' && model.install_path === null)));
+      if (unsupported) unavailableModels += 1;
+      if (unsupported && family) unsupportedCount += 1;
+      if (unsupported && !showUnsupported && family && !focused) continue;
+      const name = family?.name ?? catalogueTitle;
+      const title = model.profile_id?.startsWith('stable_audio_3_small_') && catalogueTitle === name ? `${name} Small` : catalogueTitle;
+      const key = family?.name ?? model.id;
+      if (focused) {
+        const primary = family?.primary;
+        focusedFamily = family?.name;
+        modelAnchor = primary === 'local' || profileEngines.some(entry => entry.id === primary) ? primary : key;
+      }
+      const entry = variants.get(key) ?? { name, group: family?.group ?? catalogueGroup(model.task), variants: [] };
+      if (!variants.has(key)) variants.set(key, entry);
+      const quant = (parts.filter(part => part !== engineName).join(' · ') || model.quantization || '').replace(/\s*\(experimental\)/i, '')
+        .replace(/\b[A-Z][a-z]+\b/g, word => text.words[word] ?? word);
+      entry.variants.push({ engine, engineName, catalogue: path, model, familyId: family?.ids[0], title, quant, unsupported, setPendingInstalls,
+        installPath: modelInstallPath(engine, model.install_path),
+        inUse: (activePair?.kind === 'audio_cpp' && engine === 'audio.cpp' || activePair?.kind === 'native' && activePair.engine === engine)
+          && (activePair.model === model.id || activePair.model === model.profile_id),
+      });
+    }
+    if (result.data.engine_installed === false && unavailableModels > 0 && unavailableModels === models.length) {
+      unsupportedCatalogues.add(engine);
+      unsupportedCount += 1;
+    }
+  }
+
+  const rows = (name: string, entries: ModelVariant[]) => (
+    <ul aria-label={name} className="divide-y divide-zinc-100 dark:divide-white/5">
+      {entries.map(variant => <CatalogueModelRow key={`${variant.engine}:${variant.model.id}`} variant={variant}
+        onChanged={() => void refresh()} offline={offline} />)}
+    </ul>
+  );
+
+  const otherEngines = (name: string, open?: boolean) => {
+    const entry = variants.get(name);
+    return entry && <Disclosure open={focusedFamily === name ? true : open} title={<>{labels.otherEngines}{entry.variants.some(variant => variant.inUse) && inUse}</>}>
+      {rows(name, entry.variants)}
+    </Disclosure>;
+  };
+  const manualOutcome = refreshOutcome?.readId === data?.componentsReadId ? refreshOutcome?.outcome : undefined;
+  const refreshUnreachable = manualOutcome === 'unreachable';
+  const catalogueProblem = refreshUnreachable ? 'unreachable' : manualOutcome ? manualOutcome.problem : components?.refresh_problem;
+  const catalogueWarning = catalogueProblem === 'unreachable' ? text.catalogueUnreachable
+    : catalogueProblem === 'rejected' ? text.catalogueRejected : null;
+  const catalogueDetail = refreshUnreachable ? undefined : manualOutcome ? manualOutcome.detail : components?.refresh_error;
+  const updateFinished = () => {
+    void refresh();
+    void queryClient.invalidateQueries({ queryKey: ['update-plan'], exact: true });
+    void queryClient.invalidateQueries({ queryKey: ['catalogue'] });
+  };
+  const checkUpdates = () => {
+    void refreshCatalogue(true);
+    void setup.refetch();
+    void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
+    void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
+  };
+  const upToDate = plan !== null && plan.updated.length + plan.added.length + plan.retired.length === 0;
+  const engineUpdates = plan ? [...plan.updated, ...plan.added].filter(row =>
+    row.part === 'native_music_runtime' || row.part === 'engine' || row.part === 'audiocpp').length : 0;
+  const localInstalled = local ? Boolean(local.executable || setup.data?.engine_ready) : setup.data?.engine_ready;
+  const rvcNeedsInstall = rvc?.supported === true && !rvc.installed;
+  useLayoutEffect(() => {
+    if (!rvcNeedsInstall) return;
+    const slot = tab === 'engines' ? rvcEngineSlot.current : rvcModelSlot.current;
+    // The portal target stays mounted when switching between the two entry points.
+    slot?.append(rvcControls);
+  }, [rvcNeedsInstall, rvcControls, tab]);
+  const audioCppFailure = !offline && audioCpp.error && !(audioCpp.error instanceof TypeError) ? failureOf('audioCppModels', audioCpp.error) : undefined;
+  const hotstepFailure = !offline && hotstep.error && !(hotstep.error instanceof TypeError) ? failureOf('audioCppModels', hotstep.error) : undefined;
+  const engineRows: { id: EngineId; status: EngineStatus; failure?: Failure }[] = [
+    { id: 'local', status: { installed: localInstalled, builtIn: local?.executable_source === 'bundled',
+      executable: local?.executable ?? local?.running_executable, ownBuild: local?.executable_source === 'settings' || local?.executable_source === 'environment',
+      environment: local?.executable_source === 'environment', backend: local?.in_effect?.backend }, failure: localFailure },
+    ...nativeEngines.map(({ id, status, failure }) => ({ id, status, failure })),
+    { id: 'audio.cpp', status: { installed: audioCpp.data?.engine_installed, unsupported: unsupportedCatalogues.has('audio.cpp') }, failure: audioCppFailure },
+    { id: 'hotstep', status: { installed: hotstep.data?.engine_installed, unsupported: unsupportedCatalogues.has('hotstep') }, failure: hotstepFailure },
+    { id: 'rvc', status: { installed: rvc?.installed, unsupported: rvc?.supported === false, reason: rvc?.reason }, failure: rvcFailure },
+  ];
+  const storageTitle = settingsTails[language].storage;
+  const skeleton = offline && !data;
+
+  useLayoutEffect(() => {
+    if (!focus || tab !== targetTab || skeleton) return;
+    const anchor = tab === 'engines' ? engineFocus : modelAnchor;
+    if (!anchor) return;
+    const panel = tab === 'engines' ? enginePanel.current : modelPanel.current;
+    const attribute = tab === 'engines' || modelFocus === 'rvc' ? 'data-engine' : 'data-model';
+    const target = panel && Array.from(panel.querySelectorAll(`[${attribute}]`)).find(item => item.getAttribute(attribute) === anchor);
+    target?.scrollIntoView?.({ block: 'nearest' });
+  }, [focus, tab, targetTab, skeleton, engineFocus, modelAnchor, modelFocus]);
+
+  return (
+    <section aria-label={title} className="space-y-4">
+      {offline && <Notice tone="warn" role="status" title={t('serviceUnavailable')} text={text.modelsWindowOffline}
+        action={failedPolls >= 3 ? { label: t(desktop ? 'shellRestartStudio' : 'studioOfflineRetry'), disabled: restarting, run: () => void recheck() } : undefined} />}
+      {offline && restartFailure && <FailureNote compact failure={restartFailure} onClose={() => setRestartFailure(null)} />}
+      {skeleton ? <Skeleton lines={4} /> :
+        <fieldset disabled={offline} className={`min-w-0 space-y-5 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
+          <UpdatePlanView ref={updatePlan} connection="window" offline={offline} windowTitle={labels.updates}
+            onPlan={setPlan} onDone={updateFinished} />
+          <CatalogSegments<PageTab> value={tab} label={title} onChange={setTab} options={[
+            { value: 'models', label: labels.shortNav },
+            { value: 'engines', label: engineUpdates > 0 ? `${labels.engines} · ${engineUpdates}` : labels.engines },
+            { value: 'storage', label: storageTitle },
+          ]} />
+
+          <section ref={modelPanel} aria-label={labels.shortNav} hidden={tab !== 'models'} className="space-y-5">
+            {pairFailure && <FailureNote compact failure={pairFailure} />}
+            {modelGroups.map(group => (
+              <section key={group} aria-label={labels[group]} className="space-y-2">
+                <h3 className={heading}>{labels[group]}</h3>
+                <ul className="space-y-2">
+                  {group === 'vocals' && <>
+                    <QualityModelCard id="local" engine="local" name="YuE2" about={text.about.local} detailsLabel={labels.details}
+                      status={modelStatus(localInstalled && setup.data?.ready)}
+                      inUse={activeId === 'local' ? inUse : undefined} alternatives={otherEngines('YuE2')} details={ownDetails}>
+                      {localFailure && <FailureNote compact failure={localFailure} />}
+                      {ownStatus}
+                      <YueModelSetPicker manage connectionShownByParent revision={modelRevision} activeDownload={yueDownload} onChanged={() => void refresh()} />
+                    </QualityModelCard>
+                    {nativeEngines.map(({ id, name, status, ready, failure }) => {
+                      const showPrimary = !status.unsupported || showUnsupported || modelFocus === id;
+                      if (!showPrimary && !variants.has(name)) return null;
+                      return <QualityModelCard key={id} id={id} engine={showPrimary ? id : undefined} name={name} about={text.about[id]} detailsLabel={labels.details}
+                        status={showPrimary && modelStatus(ready, status.unsupported)} inUse={activeId === id ? inUse : undefined}
+                        alternatives={otherEngines(name, showPrimary ? undefined : true)}>
+                        {failure && <FailureNote compact failure={failure} />}
+                        {!status.unsupported && <NativeEngineQuality engine={id} name={name} offline={offline} onChanged={() => void refresh()} />}
+                      </QualityModelCard>;
+                    })}
+                  </>}
+                  {Array.from(variants.entries()).filter(([key, entry]) => entry.group === group && !families.some(family =>
+                    family.name === key && (family.primary === 'local' || profileEngines.some(engine => engine.id === family.primary))))
+                    .sort(([a], [b]) => familyOrder(a) - familyOrder(b))
+                    .map(([key, entry]) => (
+                      <li key={key} data-model={key} className="rounded-xl border border-zinc-200 dark:border-white/10">
+                        {entry.variants.length > 1 && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
+                        {rows(entry.name, entry.variants)}
+                      </li>
+                    ))}
+                  {group === 'covers' && (rvc?.supported !== false || showUnsupported || modelFocus === 'rvc') &&
+                    <ModelRow engine="rvc" title="RVC" description={text.about.rvc}
+                      status={modelStatus(rvc?.installed, rvc?.supported === false)}>
+                      {rvcFailure && <FailureNote compact failure={rvcFailure} />}
+                      {rvcNeedsInstall && <div ref={rvcModelSlot} />}
+                    </ModelRow>}
+                </ul>
+                {group === 'instrumental' && <>
+                  {audioCppFailure && <FailureNote compact failure={audioCppFailure} />}
+                  {hotstepFailure && <FailureNote compact failure={hotstepFailure} />}
+                </>}
+              </section>
+            ))}
+            {extras && <Disclosure title={t('optionalExtras')} open={modelFocus === 'assistant' || modelFocus === 'karaoke' ? true : undefined}>
+              <div className="space-y-2">{extras}</div>
+            </Disclosure>}
+          </section>
+
+          <section ref={enginePanel} aria-label={labels.engines} hidden={tab !== 'engines'} className="space-y-3">
+            <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 px-3 dark:divide-white/10 dark:border-white/10">
+              {engineRows.map(({ id, status, failure }) => {
+                if (status.unsupported && !showUnsupported && engineFocus !== id) return null;
+                const hasDetails = status.executable || status.backend || status.unsupported || id === 'rvc' && rvcNeedsInstall;
+                return <li key={id} data-engine={id} className="space-y-2 py-3">
+                  <div className="flex flex-wrap items-center gap-2">
+                    <h3 className={heading}>{engineNames[id]}</h3>
+                    <CatalogBadge tone={status.installed && !status.unsupported ? 'good' : 'muted'}>
+                      {status.unsupported ? labels.unsupportedEngine : status.installed === undefined ? unknownStatus : status.installed ? text.ready : text.notInstalled}
+                    </CatalogBadge>
+                    {status.builtIn && <span className="text-xs text-zinc-500">{labels.builtIn}</span>}
+                    {status.version && <span title={status.version} className="text-xs text-zinc-500">{text.facts.version}: {status.version.slice(0, 12)}</span>}
+                    {status.available && status.available !== status.version &&
+                      <span title={status.available} className="text-xs text-zinc-500">{text.facts.available}: {status.available.slice(0, 12)}</span>}
+                  </div>
+                  {failure && <FailureNote compact failure={failure} />}
+                  <Disclosure title={labels.details}>
+                    <div className="space-y-2 break-words text-xs text-zinc-600 dark:text-zinc-400">
+                      {status.executable && <p>{status.ownBuild ? text.facts.executable : text.facts.executableFile}: {status.executable}
+                        {status.environment && <> · {t('engineBinEnvOverride')}</>}</p>}
+                      {status.backend && <p>{text.facts.computesOn}: {status.backend.toUpperCase()}</p>}
+                      {status.unsupported && <Notice variant="plain" tone="info" role={null} text={id === 'rvc' ? ruFixSettings[language].rvcUnsupported : text.noBuild}>
+                        {status.reason && <ReasonDetails text={status.reason} />}
+                      </Notice>}
+                      {id === 'rvc' && rvcNeedsInstall && <div ref={rvcEngineSlot} />}
+                      {!hasDetails && <p>{labels.noEngineDetails}</p>}
+                    </div>
+                  </Disclosure>
+                </li>;
+              })}
+            </ul>
+            <div className="flex flex-wrap items-center gap-3">
+              {(upToDate || components) && <p className="text-sm text-zinc-600 dark:text-zinc-400">
+                {upToDate && labels.current}
+                {components && <>{upToDate && ' · '}{catalogueText.list(components.sequence, new Date(components.published).toLocaleDateString(language))}
+                  {components.source === 'built-in' && <> · {catalogueText.builtIn}</>}
+                  {components.checked_at && <> · {catalogueText.checked(new Date(components.checked_at * 1000).toLocaleString(language))}</>}
+                </>}
+              </p>}
+              <SecondaryButton className="ml-auto" disabled={offline || busy} onClick={checkUpdates}>
+                <RefreshCw size={14} className={busy ? 'animate-spin' : undefined} aria-hidden />{text.checkUpdates}
+              </SecondaryButton>
+            </div>
+            {!offline && catalogueWarning && !(refreshUnreachable && componentsFailure) && (
+              <Notice tone="warn" text={catalogueWarning} role="status"
+                action={{ label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue(true) }}>
+                {catalogueDetail && <Disclosure title={errorNoteStrings[language].details}>
+                  <p className="mono mt-1 select-text break-words">{catalogueDetail}</p>
+                </Disclosure>}
+              </Notice>
+            )}
+            {!offline && componentsFailure && <FailureNote compact failure={componentsFailure}
+              hint={refreshUnreachable ? text.catalogueUnreachable : undefined}
+              action={refreshOutcome ? { label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue(true) } : undefined} />}
+            {unsupportedCount > 0 && <Switch label={`${labels.showUnsupported} (${unsupportedCount})`} checked={showUnsupported} onChange={setShowUnsupported} />}
+          </section>
+          <div hidden={tab !== 'storage'}>{storage}</div>
+          {rvcNeedsInstall && createPortal(<RvcNativeRuntime onInstalled={refresh} disabled={offline} />, rvcControls)}
+        </fieldset>}
     </section>
   );
 }

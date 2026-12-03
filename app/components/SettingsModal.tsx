@@ -1,13 +1,17 @@
-import React, { useEffect, useRef, useState } from 'react';
-import { BarChart3, Bell, Boxes, Bug, Cloud, Cpu, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ChoiceTabs } from './DevicePicker';
+import { BarChart3, Bell, Boxes, Bug, Cloud, Gauge, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
 import { LANGUAGE_NAMES, type Language } from '../i18n/translations';
 import { ProviderSettings } from './ProviderSettings';
+import { Select } from './kit/Select';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { EngineSettings } from './EngineSettings';
-import { EnginesAndUpdates } from './EnginesAndUpdates';
-import { enginePageStrings } from '../i18n/enginePage';
+import { EnginesAndUpdates, type ModelsPageHandle } from './EnginesAndUpdates';
+import { engineCardText } from '../i18n/engineCards';
 import { SetupGate, type SetupSelection } from './SetupGate';
 import { CoverTemplateSettings } from './CoverTemplateSettings';
 import { AgentPanel } from './AgentPanel';
@@ -18,9 +22,14 @@ import { HubSettings } from './HubSettings';
 import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/issueReport';
 import { ProblemReportDialog } from './ProblemReportDialog';
 import { ABOUT_HEADING, ABOUT_LINK, AuthorLinks } from './AuthorLinks';
+import { FIELD_HINT_TEXT } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
+import { LINK_CHOICE_TITLE } from './kit/LinkChoice';
 import { SupportAuthor } from './SupportAuthor';
-import { useSetupStatus } from '../services/studioQueries';
+import { useSetupStatus, useStudioHealth } from '../services/studioQueries';
 import { onSidebarExtras, setSidebarExtras, sidebarExtras, type SidebarExtras } from '../services/playerPanels';
+import { djStrings } from '../i18n/dj';
+import { ruFixSettings } from '../i18n/ruFixSettings';
 import { setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, UI_SCALE_STEP } from '../services/uiScale';
 
 /**
@@ -46,6 +55,17 @@ export function isSettingsTarget(value: unknown): value is string {
 const INPUT =
   'w-full rounded-lg border-2 border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 outline-hidden focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white';
 
+const settingsCorrupt: Record<Language, { message: string; backup: string }> = {
+  de: { message: 'Die Einstellungsdatei ist beschädigt. Das Studio verwendet die eingebauten Einstellungen und kann Änderungen nicht in der Datei speichern.', backup: 'Sicherungskopie:' },
+  en: { message: 'The settings file is corrupt. The studio is using built-in settings and cannot save changes to the file.', backup: 'Backup:' },
+  ru: { message: 'Файл настроек повреждён. Студия использует встроенные настройки и не может сохранить изменения в файл.', backup: 'Резервная копия:' },
+  zh: { message: '设置文件已损坏。工作室正在使用内置设置，无法将更改保存到文件。', backup: '备份：' },
+  ja: { message: '設定ファイルが破損しています。スタジオは組み込みの設定で動作しており、変更をファイルに保存できません。', backup: 'バックアップ：' },
+  ko: { message: '설정 파일이 손상되었습니다. 스튜디오는 기본 제공 설정을 사용 중이며 변경 사항을 파일에 저장할 수 없습니다.', backup: '백업:' },
+  pt: { message: 'O ficheiro de definições está danificado. O estúdio está a usar as definições incorporadas e não pode guardar alterações no ficheiro.', backup: 'Cópia de segurança:' },
+  hu: { message: 'A beállításfájl sérült. A stúdió a beépített beállításokat használja, és nem tudja a módosításokat a fájlba menteni.', backup: 'Biztonsági másolat:' },
+};
+
 interface SettingsModalProps {
   isOpen: boolean;
   target: string;
@@ -58,15 +78,24 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, onNavigate, onClose, theme, onToggleTheme }) => {
   const { user, setDisplayName } = useAuth();
   const { t, language, setLanguage } = useI18n();
-  const [section, focus] = target.split(':');
+  const [requested, focus] = target.split(':');
+  // engines live in the models section now; their old addresses still lead there
+  const section = requested === 'engines' ? 'models' : requested;
+  const sectionText = engineCardText[language].sections;
   const [modelsVisited, setModelsVisited] = useState(false);
   const modelSelection = useRef<SetupSelection>(null);
+  const modelsPage = useRef<ModelsPageHandle>(null);
   const [savingModels, setSavingModels] = useState(false);
+  useLayoutEffect(() => {
+    if (isOpen) window.dispatchEvent(new Event('yue:settings-opened'));
+  }, [isOpen]);
   useEffect(() => {
     if (!isOpen) setModelsVisited(false);
     else if (section === 'models') setModelsVisited(true);
   }, [isOpen, section]);
   const reportFacts = useSetupStatus<ReportFacts>().data;
+  const settingsProblem = useStudioHealth(isOpen).data?.settings_error;
+  const corruptText = settingsCorrupt[language];
   const [reporting, setReporting] = useState(false);
   const [showLangInfo, setShowLangInfo] = useState(false);
   const langInfoRef = useRef<HTMLDivElement>(null);
@@ -80,14 +109,25 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
     return () => document.removeEventListener('mousedown', handleClick);
   }, [showLangInfo]);
 
+  useEffect(() => {
+    if (!isOpen) return;
+    const escape = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented || savingModels) return;
+      // a confirmation opened over the settings takes this Escape for itself
+      if (document.querySelectorAll('[aria-modal="true"], [role="alertdialog"]').length > 1) return;
+      onClose();
+    };
+    document.addEventListener('keydown', escape);
+    return () => document.removeEventListener('keydown', escape);
+  }, [isOpen, savingModels, onClose]);
+
   if (!isOpen) return null;
 
   const sections: Array<{ id: SectionId; label: string; hint: string; icon: React.ReactNode }> = [
     { id: 'account', label: t('account'), hint: t('accountSectionHint'), icon: <UserIcon size={16} /> },
-    { id: 'models', label: t('modelsSection'), hint: t('modelsSectionHint'), icon: <Boxes size={16} /> },
-    { id: 'engines', label: enginePageStrings[language][0], hint: '', icon: <Cpu size={16} /> },
-    { id: 'engine', label: t('localEngine'), hint: t('engineSectionHint'), icon: <Cpu size={16} /> },
-    { id: 'cloud', label: t('providers'), hint: t('cloudSectionHint'), icon: <Cloud size={16} /> },
+    { id: 'models', label: sectionText.models, hint: sectionText.modelsHint, icon: <Boxes size={16} /> },
+    { id: 'engine', label: sectionText.engine, hint: sectionText.engineHint, icon: <Gauge size={16} /> },
+    { id: 'cloud', label: sectionText.cloud, hint: sectionText.cloudHint, icon: <Cloud size={16} /> },
     { id: 'agent', label: t('agentSection'), hint: t('agentSectionHint'), icon: <Plug size={16} /> },
     { id: 'covers', label: t('coversSection'), hint: t('coversSectionHint'), icon: <ImageIcon size={16} /> },
     { id: 'interface', label: t('appearance'), hint: t('interfaceSectionHint'), icon: <Monitor size={16} /> },
@@ -105,7 +145,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
     setSavingModels(true);
     try {
       if (!modelSelection.current || await modelSelection.current.saveSelection()) onClose();
-      else onNavigate('models');
+      else {
+        modelsPage.current?.showModels();
+        onNavigate('models');
+      }
     } finally {
       setSavingModels(false);
     }
@@ -170,24 +213,27 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
           </div>
 
           <div className="min-h-0 flex-1 overflow-y-auto p-6">
+            {settingsProblem?.code === 'settings_corrupt' && (
+              <ErrorNote compact
+                text={settingsProblem.backup_path ? `${corruptText.message} ${corruptText.backup} ${settingsProblem.backup_path}` : corruptText.message}
+                detail={[settingsProblem.error, settingsProblem.backup_error].filter(Boolean).join('\n')} />
+            )}
             {section === 'account' && (
               <div className="max-w-lg space-y-2">
                 <label className="text-sm text-zinc-500 dark:text-zinc-400">{t('username')}</label>
-                <input defaultValue={user.username} onBlur={(event) => setDisplayName(event.target.value)} className={INPUT} />
+                <input defaultValue={user.username} placeholder={ruFixSettings[language].defaultLocalDisplayName} onBlur={(event) => setDisplayName(event.target.value)} className={INPUT} />
                 <p className="text-xs text-zinc-400">{t('displayNameHint')}</p>
               </div>
             )}
 
-            {/* The same chooser as the first run, because it is the same
-                decision - only now nothing is waiting on it. */}
             {section === 'covers' && <CoverTemplateSettings />}
             {(section === 'models' || modelsVisited) && (
-              <div className="-m-6" hidden={section !== 'models'}>
-                <SetupGate mode="settings" focus={focus} selectionRef={modelSelection} />
+              <div className="mx-auto max-w-2xl" hidden={section !== 'models'}>
+                <SetupGate mode="settings" focus={focus} selectionRef={modelSelection}
+                  renderSettings={parts => <EnginesAndUpdates ref={modelsPage} focus={section === 'models' && focus ? target : undefined} {...parts} />} />
               </div>
             )}
             {section === 'engine' && <EngineSettings />}
-            {section === 'engines' && <EnginesAndUpdates focus={focus} onNavigate={onNavigate} />}
             {section === 'cloud' && <ProviderSettings />}
             {section === 'agent' && <AgentPanel />}
             {section === 'privacy' && <div className="space-y-8"><HubSettings /><FileTagSettings /></div>}
@@ -216,29 +262,15 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                       )}
                     </div>
                   </div>
-                  <select value={language} onChange={(event) => setLanguage(event.target.value as Language)} className={INPUT}>
-                    {(Object.entries(LANGUAGE_NAMES) as [Language, string][]).map(([code, name]) => (
-                      <option key={code} value={code} lang={code}>{name}</option>
-                    ))}
-                  </select>
+                  <Select<Language> label={t('language')} value={language} onChange={setLanguage} inputClassName={INPUT}
+                    options={(Object.entries(LANGUAGE_NAMES) as [Language, string][]).map(([code, name]) => ({ value: code, label: name }))} />
                 </div>
 
                 <div className="space-y-3">
                   <span className="text-sm font-semibold text-zinc-900 dark:text-white">{t('appearance')}</span>
-                  <div className="flex gap-3">
-                    <button
-                      onClick={theme === 'dark' ? onToggleTheme : undefined}
-                      className={`flex-1 rounded-lg border-2 px-4 py-3 font-medium transition-colors ${theme === 'light' ? 'border-indigo-500 bg-indigo-50 text-indigo-700' : 'border-zinc-300 dark:border-zinc-700'}`}
-                    >
-                      {t('light')}
-                    </button>
-                    <button
-                      onClick={theme === 'light' ? onToggleTheme : undefined}
-                      className={`flex-1 rounded-lg border-2 px-4 py-3 font-medium transition-colors ${theme === 'dark' ? 'border-indigo-500 bg-indigo-950 text-indigo-300' : 'border-zinc-300 dark:border-zinc-700'}`}
-                    >
-                      {t('dark')}
-                    </button>
-                  </div>
+                  <ChoiceTabs<'light' | 'dark'> columns={2} value={theme === 'dark' ? 'dark' : 'light'}
+                    onChange={next => { if (next !== theme) onToggleTheme(); }}
+                    options={[{ id: 'light', label: t('light') }, { id: 'dark', label: t('dark') }]} />
                 </div>
 
                 <UiScaleSetting />
@@ -252,9 +284,9 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             )}
 
             {section === 'about' && (
-              <div className="max-w-xl space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
-                <div className="space-y-0.5">
-                  <p className="text-zinc-900 dark:text-white">YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
+              <div className="space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
+                <div className="max-w-xl space-y-0.5">
+                  <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
                   <p className="text-xs">{t('localAIMusicGenerator')}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button type="button" onClick={() => setReporting(true)} className={ABOUT_LINK}><Bug size={14} aria-hidden="true" />{t('problemTitle')}</button>
@@ -266,15 +298,14 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                 <section aria-labelledby="about-author" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700/50">
                   <div className="flex items-baseline gap-2 whitespace-nowrap">
                     <h4 id="about-author" className={ABOUT_HEADING}>{t('aboutAuthor')}</h4>
-                    <p className="font-medium text-zinc-900 dark:text-white">Nerual Dreming</p>
+                    <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>Nerual Dreming</p>
                   </div>
-                  <p className="text-xs leading-5">{t('aboutAuthorLede')}</p>
+                  <p className={"max-w-xl " + FIELD_HINT_TEXT}>{t('aboutAuthorLede')}</p>
                   <AuthorLinks />
                 </section>
 
                 <section aria-labelledby="about-support" className="space-y-2 border-t border-zinc-200 pt-3 dark:border-zinc-700/50">
                   <h4 id="about-support" className={ABOUT_HEADING}>{t('supportTheAuthor')}</h4>
-                  <p className="text-xs leading-5">{t('supportLine')}</p>
                   <SupportAuthor donatePage={`${STUDIO_SITE_URL}donate.html`} />
                 </section>
               </div>
@@ -297,7 +328,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
 const UiScaleSetting: React.FC = () => {
   const { t } = useI18n();
   const [scale, setScale] = React.useState(storedUiScale);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     const onScale = (event: Event) => setScale((event as CustomEvent<number>).detail);
     window.addEventListener(UI_SCALE_EVENT, onScale);
@@ -306,7 +337,7 @@ const UiScaleSetting: React.FC = () => {
   const change = (next: number) => {
     setError(null);
     setScale(next);
-    setUiScale(next).catch((problem) => setError(problem instanceof Error ? problem.message : String(problem)));
+    setUiScale(next).catch((problem) => setError(failureOf('uiScale', problem)));
   };
   return (
     <div className="space-y-2">
@@ -325,13 +356,13 @@ const UiScaleSetting: React.FC = () => {
         className="w-full accent-pink-500"
       />
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('uiScaleHint')}</p>
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };
 
 const SidebarExtrasSetting: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const [extras, setExtras] = React.useState(sidebarExtras);
   React.useEffect(() => onSidebarExtras(setExtras), []);
   const row = (key: keyof SidebarExtras, label: string) => (
@@ -347,6 +378,7 @@ const SidebarExtrasSetting: React.FC = () => {
       {row('winamp', t('winampTitle'))}
       {row('equalizer', t('eqTitle'))}
       {row('visualizer', t('vizTitle'))}
+      {row('dj', djStrings[language].mode)}
     </div>
   );
 };
@@ -361,18 +393,18 @@ const CloseToTraySetting: React.FC = () => {
   const { t } = useI18n();
   const invoke = (window as unknown as { __TAURI__?: { core?: { invoke?: ShellInvoke } } }).__TAURI__?.core?.invoke;
   const [enabled, setEnabled] = React.useState<boolean | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     invoke?.('close_to_tray')
       .then((saved) => setEnabled(saved === true))
-      .catch((reason: unknown) => setError(String(reason)));
+      .catch((reason: unknown) => setError(failureOf('closeToTray', reason)));
   }, [invoke]);
   if (!invoke) return null;
   const change = (next: boolean) => {
     setError(null);
     invoke('set_close_to_tray', { enabled: next })
       .then((saved) => setEnabled(saved === true))
-      .catch((reason: unknown) => setError(String(reason)));
+      .catch((reason: unknown) => setError(failureOf('closeToTray', reason)));
   };
   return (
     <div className="space-y-2">
@@ -381,7 +413,7 @@ const CloseToTraySetting: React.FC = () => {
         {t('shellCloseToTray')}
       </label>
       <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('shellCloseToTrayHint')}</p>
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };
@@ -401,7 +433,7 @@ interface NetworkStatus {
 const NetworkAccessSetting: React.FC = () => {
   const { t } = useI18n();
   const [status, setStatus] = React.useState<NetworkStatus | null>(null);
-  const [error, setError] = React.useState<string | null>(null);
+  const [error, setError] = React.useState<Failure | null>(null);
   React.useEffect(() => {
     void fetch('/v1/network').then(response => (response.ok ? response.json() : null)).then(setStatus).catch(() => undefined);
   }, []);
@@ -413,7 +445,7 @@ const NetworkAccessSetting: React.FC = () => {
       if (!response.ok) throw new Error(answer?.error || `HTTP ${response.status}`);
       setStatus(answer);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('networkAccess', reason));
     }
   };
   // the key comes only to the studio's own computer, where the setting is changed
@@ -426,8 +458,8 @@ const NetworkAccessSetting: React.FC = () => {
         <input type="checkbox" checked={status.enabled} onChange={event => void change({ enabled: event.target.checked })} className="accent-pink-500" />
         {t('networkAccess')}
       </label>
-      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('networkAccessHint')}</p>
-      {restart && <p className="text-xs text-amber-600 dark:text-amber-300">{t('networkAccessRestart')}</p>}
+      <p className="text-xs text-zinc-500 dark:text-zinc-400">{t('networkAccessHint')}{' '}<Hint text={t('networkAccessHintMore')} /></p>
+      {restart && <Notice variant="plain" role={null} text={t('networkAccessRestart')} />}
       {status.enabled && status.key && (
         <div className="space-y-1.5 rounded-lg border border-zinc-200 p-2 text-xs dark:border-white/10">
           <div className="flex items-center gap-2">
@@ -444,7 +476,7 @@ const NetworkAccessSetting: React.FC = () => {
           <p className="text-zinc-500">{t('networkAccessInternet')}</p>
         </div>
       )}
-      {error && <p className="text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 };

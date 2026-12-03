@@ -5,21 +5,20 @@
 import { existsSync, openSync, readFileSync, readSync, closeSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
-import { ORDER, SAMPLES, SETS, STRINGS } from '../docs/site/strings.mjs';
+import { HU_SITE, ORDER, SAMPLES, SETS, STRINGS } from '../docs/site/strings.mjs';
 import { STUDIO } from '../docs/site/studio.mjs';
-import { GALLERY, GALLERY_NAMES } from '../docs/site/gallery.mjs';
-import { MATRIX_TEXT, NATIVE_RADEON_NOTE, NATIVE_YUE2, RADEON_TEXT, RVC, WSL_TEXT } from '../docs/site/music-benchmarks.mjs';
+import { GALLERY as GALLERY_BY_LANGUAGE, GALLERY_NAMES } from '../docs/site/gallery.mjs';
 // the studio's version, from the one place it is written
 const VERSION = JSON.parse(readFileSync(new URL('../desktop/src-tauri/tauri.conf.json', import.meta.url), 'utf8')).version;
 
 const docs = join(dirname(fileURLToPath(import.meta.url)), '..', 'docs');
 const css = readFileSync(join(docs, 'site', 'page.css'), 'utf8');
-const musicBenchmarks = JSON.parse(readFileSync(join(docs, 'music-gpu-benchmarks.json'), 'utf8'));
 const { name: NAME, repo: REPO, site: SITE } = STUDIO;
 // The donation page is one for every studio site and lives in studio-hub/site/donate; this site only frames it.
 const DONATE_MODULE = join(process.env.STUDIO_HUB_DIR || join(docs, '..', '..', 'studio-hub'), 'site', 'donate', 'donate.mjs');
 if (!existsSync(DONATE_MODULE)) throw new Error(`[ERROR] ${DONATE_MODULE} not found: set STUDIO_HUB_DIR to the studio-hub checkout`);
 const { donatePage: sharedDonatePage, syncDonateImages } = await import(pathToFileURL(DONATE_MODULE).href);
+const GALLERY = { ...GALLERY_BY_LANGUAGE, hu: HU_SITE.gallery };
 
 // The studio family as tabs over the page: the same language on each site, English where a site lacks it.
 const FAMILY_LANGUAGES = ['en', 'ru', 'zh', 'ja', 'ko'];
@@ -31,6 +30,17 @@ const FAMILY = [
 
 // The questions every studio answers the same way; the answers come from the studio's own strings.
 const WORDS = {
+  hu: {
+    starCta: 'Csillag adása a GitHubon', download: 'Letöltés', moreSamples: 'További példák',
+    faqTitle: 'Gyakori kérdések', qGpu: 'Milyen videokártyára van szükségem?', qFree: 'Ingyenes?',
+    aFree: 'Igen. A stúdió ingyenes és nyílt forráskódú, a modellek ingyen letölthetők a stúdióból.',
+    qOffline: 'Működik internet nélkül? Elküldi valahová a zenémet?', qLicense: 'Felhasználhatom az elkészült dalokat?',
+    qLora: 'Betaníthatom a saját stílusomra?', qAgent: 'Használhatja MI-ügynök?',
+    qInside: 'Mit tartalmaz a letöltés?', qBuilt: 'Hogyan épül fel a stúdió?', updated: 'Frissítve',
+    stars: 'GitHub-csillagok', reviewsTitle: 'Közösségi bemutatók', reviewsSub: 'A közösség videós ismertetői és útmutatói.',
+    reviewsCta: 'Ismertetőt vagy útmutatót készítettél? Tedd a projekt linkjét a leírásba. A legjobbakat itt bemutatjuk. A videódat itt küldheted el:',
+    reviewsMore: 'Továbbiak',
+  },
   en: { starCta: 'Star on GitHub', download: 'Download', moreSamples: 'More examples', faqTitle: 'Questions', qGpu: 'What graphics card do I need?', qFree: 'Is it free?', aFree: 'Yes. The studio is free and open source, and the models download for free from inside it.', qOffline: 'Does it work offline? Is my music sent anywhere?', qLicense: 'Can I use the songs I make?', qLora: 'Can I train it on my own style?', qAgent: 'Can an AI agent use it?', qInside: 'What is inside the download?', qBuilt: 'How is it built?', updated: 'Updated', stars: 'GitHub stars', reviewsTitle: 'Community reviews', reviewsSub: 'Video reviews and tutorials made by the community.', reviewsCta: 'Made a review or tutorial? Put a link to the project in the description — we feature the best here. Send yours through', reviewsMore: 'More' },
   ru: { starCta: 'Поставить звезду', download: 'Скачать', moreSamples: 'Ещё примеры', faqTitle: 'Вопросы', qGpu: 'Какая нужна видеокарта?', qFree: 'Это бесплатно?', aFree: 'Да. Студия бесплатная и с открытым кодом, модели скачиваются бесплатно прямо из неё.', qOffline: 'Работает ли без интернета? Уходит ли куда-то моя музыка?', qLicense: 'Можно ли использовать сделанные песни?', qLora: 'Можно ли обучить её своему стилю?', qAgent: 'Может ли ею управлять ИИ-агент?', qInside: 'Что внутри установщика?', qBuilt: 'Как она устроена?', updated: 'Обновлено', stars: 'Звёзды на GitHub', reviewsTitle: 'Обзоры от сообщества', reviewsSub: 'Видеообзоры и туториалы, снятые сообществом.', reviewsCta: 'Сняли обзор или туториал? Добавьте ссылку на проект в описание — лучшие попадут сюда. Пришлите свой через', reviewsMore: 'Ещё' },
   zh: { starCta: '在 GitHub 上加星', download: '下载', moreSamples: '更多示例', faqTitle: '常见问题', qGpu: '需要什么显卡？', qFree: '免费吗？', aFree: '是的。工作室免费且开源，模型也可以在其中免费下载。', qOffline: '没有网络能用吗？我的音乐会被上传吗？', qLicense: '生成的歌曲可以使用吗？', qLora: '能用我自己的风格训练吗？', qAgent: 'AI 智能体能操作它吗？', qInside: '安装包里有什么？', qBuilt: '它是如何构建的？', updated: '更新于', stars: 'GitHub 星标', reviewsTitle: '社区评测', reviewsSub: '来自社区的视频评测和教程。', reviewsCta: '做了评测或教程？在简介中加上项目链接——优秀的作品会出现在这里。欢迎投稿：', reviewsMore: '更多' },
@@ -85,113 +95,17 @@ function firstSentence(text) {
   return cut ?? text;
 }
 
-function musicGpuMatrix(lang) {
-  const { title, note, columns, detail } = MATRIX_TEXT[lang];
-  const gib = 2 ** 30;
-  const number = (value, places) => {
-    const printed = value.toFixed(places);
-    return lang === 'ru' || lang === 'pt' ? printed.replace('.', ',') : printed;
-  };
-  const residency = [
-    ...Object.values(musicBenchmarks.published_residency),
-    ...Object.values(musicBenchmarks.candidate_residency ?? {}),
-  ];
-  const residentCell = (entry) => entry
-    ? `${number(entry.dedicated_gpu_bytes / gib, 2)} / ${number(entry.rss_bytes / gib, 2)}`
-    : '—';
-  const renderRow = (cells) => `      <tr>${cells.map((cell) => `<td>${escape(cell)}</td>`).join('')}</tr>`;
-  const rows = musicBenchmarks.rows.map((row) => {
-    const resident = residency.find((entry) => entry.timing_summary_id === row.summary_id);
-    const label = resident?.label ?? [row.family, `${row.engine} ${row.revision}`, row.weight_profile, row.workload].join(' · ');
-    const peak = number(row.cold_vram_peak_bytes / gib, 2);
-    const delta = row.cold_vram_increase_bytes / gib;
-    const cells = [
-      label, row.backend, number(row.runs[0].audio_seconds, 3),
-      number(row.cold_seconds, 3), number(row.warm_median_seconds, 3),
-      `${number(row.warm_audio_seconds_per_second, 2)}×`,
-      `${peak} / ${delta >= 0 ? '+' : ''}${number(delta, 2)}`,
-      number(row.warm_pre_request_vram_bytes / gib, 2),
-      number(row.cold_rss_peak_bytes / gib, 2),
-      residentCell(resident),
-    ];
-    return renderRow(cells);
-  });
-  for (const entry of residency.filter((item) => !item.timing_summary_id)) {
-    rows.push(renderRow([entry.label, entry.backend, number(entry.audio_seconds, 3),
-      '—', '—', '—', '—', '—', '—', residentCell(entry)]));
-  }
-  const wslColumns = [0, 1, 2, 3, 4, 6, 8].map((index) => columns[index]);
-  const [wslTitle, wslNote] = WSL_TEXT[lang];
-  const wslRows = musicBenchmarks.wsl2_linux.rows.map((row) => renderRow([
-    row.label, row.backend, number(row.runs[0].audio_seconds, 3),
-    number(row.runs[0].wall_seconds, 3), number(row.warm_median_seconds, 3),
-    `${number(row.runs[0].vram_peak_bytes / gib, 2)} / +${number(row.cold_vram_increase_bytes / gib, 2)}`,
-    number(row.runs[0].rss_peak_bytes / gib, 2),
-  ]));
-  const [radeonTitle, radeonNote, radeonColumns] = RADEON_TEXT[lang];
-  const radeon = musicBenchmarks.radeon_pair;
-  const radeonRows = radeon.results.map((row) => renderRow([
-    row.backend, number(row.cold_seconds, 3), number(row.warm_median_seconds, 3),
-    number(row.wddm_peak_sampled_bytes.dedicated / gib, 2),
-    number(row.wddm_peak_sampled_bytes.shared / gib, 2),
-  ]));
-  const nativeRows = musicBenchmarks.native_radeon_pair.results.map((row) => renderRow([
-    `${row.backend} ${row.revision.slice(0, 8)}`, number(row.process_start_to_first_wav_s, 3),
-    number(row.warm_median_s, 3), number(row.wddm.dedicated_bytes / gib, 2), number(row.wddm.shared_bytes / gib, 2),
-  ]));
-  return `<!-- music-gpu-matrix:start -->
-    <h3 id="music-gpu-matrix-title">${escape(title)}</h3>
-    <p class="note">${escape(note)}</p>
-    <div class="scroll benchmark-scroll" role="region" aria-labelledby="music-gpu-matrix-title" tabindex="0"><table>
-      <thead><tr>${columns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${rows.join('\n')}
-      </tbody>
-    </table></div>
-    <p><a href="music-gpu-benchmarks.json">${escape(detail)}</a></p>
-<!-- music-gpu-matrix:end -->
-<!-- music-gpu-wsl:start -->
-    <h3 id="music-gpu-wsl-title">${escape(wslTitle)}</h3>
-    <p class="note">${escape(wslNote)}</p>
-    <div class="scroll benchmark-scroll" role="region" aria-labelledby="music-gpu-wsl-title" tabindex="0"><table>
-      <thead><tr>${wslColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${wslRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- music-gpu-wsl:end -->
-<!-- radeon-gpu-pair:start -->
-    <h3 id="radeon-gpu-pair-title">${escape(radeonTitle)}</h3>
-    <p class="note">${escape(radeonNote)} <code>audio.cpp ${escape(radeon.source_sha.slice(0, 8))}</code></p>
-    <div class="scroll benchmark-scroll" role="group" aria-labelledby="radeon-gpu-pair-title" tabindex="0"><table>
-      <thead><tr>${radeonColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${radeonRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- radeon-gpu-pair:end -->
-<!-- native-radeon-pair:start -->
-    <h3 id="native-radeon-pair-title">YuE2-3B Q8_0 · Radeon gfx1036</h3>
-    <p class="note">${escape(NATIVE_RADEON_NOTE[lang])}</p>
-    <div class="scroll benchmark-scroll" role="group" aria-labelledby="native-radeon-pair-title" tabindex="0"><table>
-      <thead><tr>${radeonColumns.map((column) => `<th scope="col">${escape(column)}</th>`).join('')}</tr></thead>
-      <tbody>
-${nativeRows.join('\n')}
-      </tbody>
-    </table></div>
-<!-- native-radeon-pair:end -->`;
-}
-
 function page(lang) {
   const s = STRINGS[lang];
   const w = WORDS[lang];
+  const assetLanguage = lang === 'hu' ? 'en' : lang;
   for (const key of Object.keys(STRINGS.en)) {
     if (!(key in s)) throw new Error(`[ERROR] ${lang} is missing "${key}"`);
   }
   const shotAlt = (name) => {
     const found = s.shots.find(([id]) => id === name);
     if (!found) throw new Error(`[ERROR] no screenshot ${name} in ${lang}`);
-    return found[1];
+    return assetLanguage === lang ? found[1] : `${found[1]} (${GALLERY[lang].english})`;
   };
 
   const alternates = [
@@ -209,10 +123,10 @@ function page(lang) {
 
   const tiles = STUDIO.bento.map(({ feature, shot: name }) => {
     const [title, body] = s.features[feature];
-    const [width, height] = pictureSize(lang, name);
+    const [width, height] = pictureSize(assetLanguage, name);
     return `      <article class="tile">
         <h3>${escape(title)}</h3>
-        <figure class="shot"><img src="${shot(lang, name)}" alt="${escape(shotAlt(name))}" loading="lazy" width="${width}" height="${height}" /></figure>
+        <figure class="shot"><img src="${shot(assetLanguage, name)}" alt="${escape(shotAlt(name))}" loading="lazy" width="${width}" height="${height}" /></figure>
         <p>${escape(firstSentence(body))}</p>
       </article>`;
   }).join('\n');
@@ -243,40 +157,7 @@ ${SAMPLES.slice(6).map(sampleCard).join('\n')}
     .map(([title, body], index) => `      <li><b><span class="num">${index + 1}</span>${escape(title.replace(/\s*[—-]\s*$/, ''))}</b><span>${escape(capital(body))}</span></li>`)
     .join('\n');
 
-  const headings = {
-    en: ['Engine benchmarks', '4.0.0 development builds', 'Model and engine', 'Audio', 'Time', 'Speed', 'Peak VRAM'],
-    ru: ['Замеры движков', 'Тестовые сборки 4.0.0', 'Модель и движок', 'Аудио', 'Время', 'Скорость', 'Пик VRAM'],
-    zh: ['引擎性能测试', '4.0.0 开发版本', '模型与引擎', '音频时长', '耗时', '速度', '峰值显存'],
-    ja: ['エンジン別ベンチマーク', '4.0.0 開発ビルド', 'モデルとエンジン', '音声の長さ', '所要時間', '速度', '最大 VRAM'],
-    ko: ['엔진 벤치마크', '4.0.0 개발 빌드', '모델 및 엔진', '오디오 길이', '소요 시간', '속도', '최대 VRAM'],
-    pt: ['Desempenho dos motores', 'Versões de desenvolvimento 4.0.0', 'Modelo e motor', 'Áudio', 'Tempo', 'Velocidade', 'Pico de VRAM'],
-  }[lang];
-  const baseline = [
-    ['YuE2 · yue2.cpp · Q8_0 · Flash Attention', '60 s', '20.0 s', '3.0×', '5045 MiB'],
-    ['YuE2 · yue2.cpp · Q8_0 · Flash Attention', '240 s', '54.4 s', '4.4×', '6500 MiB'],
-    ['MiniMax Music3 · minimaxmusic.cpp · Q8_0 · 30 steps · CFG 1.5', '30 s', '33.0 s', '0.9×', '—'],
-  ];
-  const aceColumns = {
-    en: ['Backend', 'Start to first WAV', 'Warm median (3 runs)', 'Warm speed', 'Peak VRAM (whole GPU)', 'Peak process-tree RAM'],
-    ru: ['Бэкенд', 'От запуска до WAV', 'Медиана 3 прогретых запросов', 'Скорость после прогрева', 'Пик VRAM всей карты', 'Пик ОЗУ дерева процессов'],
-    zh: ['后端', '启动至首个 WAV', '预热后中位数（3 次）', '预热后速度', '整卡峰值显存', '进程树峰值内存'],
-    ja: ['バックエンド', '起動から最初の WAV まで', 'ウォーム時の中央値（3 回）', 'ウォーム時の速度', 'GPU 全体の最大 VRAM', 'プロセスツリーの最大 RAM'],
-    ko: ['백엔드', '시작부터 첫 WAV까지', '예열 후 중앙값 (3회)', '예열 후 속도', 'GPU 전체 최대 VRAM', '프로세스 트리 최대 RAM'],
-    pt: ['Backend', 'Do início ao primeiro WAV', 'Mediana após aquecimento (3 execuções)', 'Velocidade após aquecimento', 'Pico de VRAM da placa', 'Pico de RAM da árvore de processos'],
-  }[lang];
-  const aceAudioNote = {
-    en: 'For seed 42, both WAVs contain 30.0 s of stereo audio at 48 kHz. Measured in 100 ms windows across both channels, the last 5.3 s on CUDA and 5.0 s on Vulkan stay below −60 dBFS RMS. The speed column uses the full WAV duration.',
-    ru: 'При seed 42 оба WAV содержат 30,0 с стереозвука при 48 кГц. В окнах по 100 мс уровень RMS по обоим каналам держится ниже −60 dBFS последние 5,3 с на CUDA и 5,0 с на Vulkan. Скорость рассчитана по полной длине WAV.',
-    zh: '种子为 42 时，两份 WAV 均为 30.0 秒、48 kHz 的立体声。按 100 毫秒窗口计算双声道 RMS，CUDA 的最后 5.3 秒和 Vulkan 的最后 5.0 秒均低于 −60 dBFS。速度按 WAV 的完整时长计算。',
-    ja: 'シード 42 で生成した WAV はどちらも 48 kHz のステレオで、長さは 30.0 秒です。両チャンネルを合わせて 100 ミリ秒ごとに求めた RMS は、CUDA では最後の 5.3 秒、Vulkan では最後の 5.0 秒で −60 dBFS を下回りました。速度は WAV 全体の長さから算出しています。',
-    ko: '시드 42에서 두 WAV 모두 48 kHz 스테레오로 30.0초입니다. 두 채널을 함께 100 ms 단위로 측정한 RMS는 CUDA에서 마지막 5.3초, Vulkan에서 마지막 5.0초 동안 −60 dBFS 미만이었습니다. 속도는 WAV 전체 길이로 계산했습니다.',
-    pt: 'Com a semente 42, ambos os WAVs têm 30,0 s de áudio estéreo a 48 kHz. Em janelas de 100 ms, o nível RMS dos dois canais fica abaixo de −60 dBFS nos últimos 5,3 s com CUDA e 5,0 s com Vulkan. A velocidade usa a duração total do WAV.',
-  }[lang];
-  const aceRows = [
-    ['CUDA 13', '6.813 s', '0.474 s', '63.3×', '12.00 GiB', '1.97 GiB'],
-    ['Vulkan', '19.063 s', '0.507 s', '59.2×', '12.42 GiB', '2.66 GiB'],
-  ];
-  const sp = STUDIO.speed?.[lang];
+  const sp = lang === 'hu' ? HU_SITE.speed : STUDIO.speed?.[lang];
   const speed = sp ? `  <section id="speed">
     <h2>${escape(sp.title)}</h2>
     <p class="sub">${escape(sp.sub)}</p>
@@ -287,21 +168,6 @@ ${sp.rows.map((row) => `          <tr>${row.map((cell) => `<td>${escape(cell)}</
           </tbody>
         </table></div>
     <p class="note">${escape(sp.note)}</p>
-    <h3 id="engine-benchmarks">${escape(headings[0])}</h3>
-    <p>${escape(headings[1])} · Windows 11 · Ryzen 9 9950X3D · RTX 4090 24 GB · CUDA 13</p>
-    <div class="scroll"><table>
-      <thead><tr>${headings.slice(2).map(label => `<th>${escape(label)}</th>`).join('')}</tr></thead>
-      <tbody>${baseline.map(row => `<tr>${row.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('\n')}</tbody>
-    </table></div>
-${lang === 'en' ? NATIVE_YUE2 : ''}    <h3>ACE-Step Studio 4.0.2 · acestep.cpp 9eb75e8</h3>
-    <p>Windows · RTX 4090 · 617.42 · Turbo Q8_0 · 30 s · Euler × 8</p>
-    <div class="scroll"><table>
-      <thead><tr>${aceColumns.map(label => `<th>${escape(label)}</th>`).join('')}</tr></thead>
-      <tbody>${aceRows.map(row => `<tr>${row.map(cell => `<td>${escape(cell)}</td>`).join('')}</tr>`).join('\n')}</tbody>
-    </table></div>
-    <p class="note">${escape(aceAudioNote)}</p>
-${lang === 'en' ? RVC : ''}${musicGpuMatrix(lang)}
-
   </section>
 
 ` : '';
@@ -341,7 +207,7 @@ ${s.inside.map((row) => `            <tr>${row.map((cell) => `<td>${escape(cell)
         operatingSystem: ['Windows 10', 'Windows 11', 'Linux', 'macOS'], softwareVersion: VERSION,
         downloadUrl: `${REPO}/releases/latest`, isAccessibleForFree: true, license: 'https://opensource.org/licenses/MIT',
         offers: { '@type': 'Offer', price: '0', priceCurrency: 'USD' },
-        image: `${SITE}og-${lang}.jpg`, screenshot: `${SITE}${shot(lang, '01-create')}`,
+        image: `${SITE}og-${assetLanguage}.jpg`, screenshot: `${SITE}${shot(assetLanguage, '01-create')}`,
         codeRepository: REPO, sameAs: [REPO], author: { '@id': author['@id'] }, dateModified: STUDIO.updated,
       },
       author,
@@ -392,13 +258,13 @@ ${alternates}
 <meta property="og:description" content="${escape(s.description)}" />
 <meta property="og:url" content="${pageUrl(lang)}" />
 <meta property="og:locale" content="${lang}" />
-<meta property="og:image" content="${SITE}og-${lang}.jpg" />
+<meta property="og:image" content="${SITE}og-${assetLanguage}.jpg" />
 <meta property="og:image:width" content="1200" />
 <meta property="og:image:height" content="630" />
 <meta property="og:image:alt" content="${escape(s.heroTitle)}" />
 <meta name="twitter:card" content="summary_large_image" />
-<meta name="twitter:image" content="${SITE}og-${lang}.jpg" />
-<link rel="preload" as="image" href="${shot(lang, '01-create')}" fetchpriority="high" />
+<meta name="twitter:image" content="${SITE}og-${assetLanguage}.jpg" />
+<link rel="preload" as="image" href="${shot(assetLanguage, '01-create')}" fetchpriority="high" />
 <script type="application/ld+json">${JSON.stringify(ld).replace(/</g, '\\u003c')}</script>
 <style>
 ${css.trimEnd()}
@@ -431,7 +297,7 @@ ${nav}
       <a class="btn" href="${REPO}">${escape(w.starCta)}${starsBadge(escape(w.stars))}</a>
     </div>
     <p class="note">${escape(s.ctaNote)}</p>
-    <figure class="hero-shot"><img src="${shot(lang, '01-create')}" alt="${escape(shotAlt('01-create'))}" width="${pictureSize(lang, '01-create')[0]}" height="${pictureSize(lang, '01-create')[1]}" fetchpriority="high" /></figure>
+    <figure class="hero-shot"><img src="${shot(assetLanguage, '01-create')}" alt="${escape(shotAlt('01-create'))}" width="${pictureSize(assetLanguage, '01-create')[0]}" height="${pictureSize(assetLanguage, '01-create')[1]}" fetchpriority="high" /></figure>
   </section>
 
 ${samples}  <section id="features">

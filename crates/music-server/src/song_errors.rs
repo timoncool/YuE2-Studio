@@ -15,6 +15,8 @@ use serde_json::{json, Map, Value};
 pub enum SongError {
     /// A reason with no kind of its own: shown as it is.
     Raw(String),
+    /// MiniMax Music3's caption and lyrics over the prompt budget the engine enforces.
+    PromptTooLong { tokens: u64, limit: u64 },
     TrainingOnCard,
     /// Lost with an engine that restarted: the card's memory ran out.
     LostVram,
@@ -116,6 +118,7 @@ impl SongError {
     pub fn code(&self) -> Option<&'static str> {
         Some(match self {
             SongError::Raw(_) => return None,
+            SongError::PromptTooLong { .. } => "prompt_too_long",
             SongError::TrainingOnCard => "training_on_card",
             SongError::LostVram => "lost_vram",
             SongError::LostVramRetried(_) => "lost_vram_retried",
@@ -161,6 +164,11 @@ impl SongError {
             | SongError::EngineRefused(detail) => put("detail", json!(detail)),
             SongError::LostAtLine(line) | SongError::EngineFatal(line) | SongError::NotAudio(line) => put("line", json!(line)),
             SongError::AdapterMissing(name) => put("name", json!(name)),
+            SongError::PromptTooLong { tokens, limit } => {
+                put("tokens", json!(tokens));
+                put("limit", json!(limit));
+                put("over", json!(tokens.saturating_sub(*limit)));
+            }
             SongError::LostExited { exit, line } => {
                 put("exit", json!(exit));
                 put("meaning", json!(exit_meaning_key(exit)));
@@ -242,6 +250,11 @@ impl fmt::Display for SongError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             SongError::Raw(text) => f.write_str(text),
+            SongError::PromptTooLong { tokens, limit } => write!(
+                f,
+                "The caption and lyrics are {tokens} tokens, over the model's limit of {limit}: shorten the caption or the lyrics by {} tokens.",
+                tokens.saturating_sub(*limit)
+            ),
             SongError::TrainingOnCard => f.write_str("a training run has the card; songs can be made once it finishes or is stopped"),
             SongError::LostVram => f.write_str("The graphics card ran out of memory on this song and the engine restarted, so the song was lost. Choose a smaller model set in the model manager or a shorter song, and close whatever else uses the card; a card below the smallest set cannot make songs."),
             SongError::LostVramRetried(max_seq) => write!(f, "The graphics card ran out of memory on this song, and again when it was made with a {max_seq} KV cache. Choose a smaller model set or a shorter song, and close whatever else uses the card."),
@@ -266,7 +279,13 @@ impl fmt::Display for SongError {
                 let chosen = note.as_deref().map(|note| format!(" (At start {note}.)")).unwrap_or_default();
                 write!(f, "The engine could not listen on port {port}, so the song was lost: another program took the port after the studio chose it.{chosen} Restart the studio: it chooses a free port at start.")
             }
-            SongError::LoadVram => f.write_str("The graphics card ran out of memory while the engine was loading the models. Choose a smaller quantisation in the model manager, or close whatever else is using the card - the writing assistant holds several gigabytes of its own."),
+            SongError::LoadVram => {
+                let fitting = crate::model_manager::profiles().into_iter()
+                    .find(|profile| profile.id == crate::hardware::recommended_local_profile())
+                    .map(|profile| format!(" The set made for this card is {}.", profile.label))
+                    .unwrap_or_default();
+                write!(f, "The graphics card ran out of memory while the engine was loading the models. Choose a smaller set in the model manager, or close whatever else is using the card - the writing assistant holds several gigabytes of its own.{fitting}")
+            }
             SongError::LoadRam => f.write_str("The computer ran out of memory (RAM) while the engine was loading the models. Close other programs that take memory, or choose a smaller quantisation in the model manager."),
             SongError::EngineFatal(line) | SongError::ContextShort { line, .. } | SongError::ScoreUnsingable { line, .. } => f.write_str(line),
             SongError::NotAudio(line) => write!(f, "The graphics card computed something that is not sound on this song ({line}), so the engine stopped it instead of writing silence. Make the song again: a new run usually comes out right."),
@@ -301,6 +320,7 @@ mod tests {
     fn one_of_each() -> Vec<SongError> {
         let all = vec![
             SongError::Raw("x".into()),
+            SongError::PromptTooLong { tokens: 5100, limit: 5000 },
             SongError::TrainingOnCard,
             SongError::LostVram,
             SongError::LostVramRetried(16384),
@@ -333,6 +353,7 @@ mod tests {
         for error in &all {
             match error {
                 SongError::Raw(_)
+                | SongError::PromptTooLong { .. }
                 | SongError::TrainingOnCard
                 | SongError::LostVram
                 | SongError::LostVramRetried(_)
@@ -361,25 +382,205 @@ mod tests {
         all
     }
 
-    /// Each code is translated into every language of the window: a code without a translation fails here.
+    fn dictionary_without_comments(source: &str) -> String {
+        let tokens = regex::Regex::new(
+            r#"(?s:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|(?P<comment>//[^\n]*|/\*(?s:.*?)\*/)"#,
+        )
+        .expect("valid dictionary token pattern");
+        let source = source.replace("\r\n", "\n");
+        tokens
+            .replace_all(&source, |captures: &regex::Captures<'_>| {
+                let token = &captures[0];
+                if captures.name("comment").is_some() {
+                    token.chars().map(|character| if character == '\n' { '\n' } else { ' ' }).collect()
+                } else {
+                    token.to_owned()
+                }
+            })
+            .into_owned()
+    }
+
+    fn registered_translation_tables(dictionary: &str) -> Vec<(&str, &str)> {
+        let header = regex::Regex::new(
+            r"(?m)^[ \t]*const\s+BY_LANGUAGE\s*:\s*Record\s*<\s*Language\s*,\s*ErrorTexts\s*>\s*=\s*\{",
+        )
+        .expect("valid BY_LANGUAGE declaration pattern");
+        let declaration = header.find(dictionary)
+            .expect("missing BY_LANGUAGE translation registry");
+        let registry = &dictionary[declaration.end()..];
+        let (entries, _) = registry.split_once('}').expect("missing BY_LANGUAGE closing delimiter");
+        let mut owners = std::collections::HashMap::new();
+        entries
+            .trim()
+            .trim_end_matches(',')
+            .split(',')
+            .map(|entry| {
+                let (locale, table) = entry.split_once(':').expect("expected a locale-to-table entry in BY_LANGUAGE");
+                let locale = locale.trim();
+                let table = table.trim();
+                assert!(!locale.is_empty(), "missing locale in BY_LANGUAGE entry: {entry}");
+                assert!(!table.is_empty(), "missing table name in BY_LANGUAGE entry: {entry}");
+                if let Some(owner) = owners.insert(table, locale) {
+                    panic!("translation table {table} is shared by locales {owner} and {locale}");
+                }
+                (locale, table)
+            })
+            .collect()
+    }
+
+    fn translation_table_body<'a>(dictionary: &'a str, locale: &str) -> &'a str {
+        let header = regex::Regex::new(&format!(
+            r"(?m)^[ \t]*const\s+{}\s*:\s*ErrorTexts\s*=\s*\{{",
+            regex::escape(locale)
+        ))
+        .expect("valid translation table declaration pattern");
+        let declaration = header.find(dictionary)
+            .unwrap_or_else(|| panic!("missing {locale} translation table declaration"));
+        let table = &dictionary[declaration.end()..];
+        let tokens = regex::Regex::new(
+            r#"(?s:'(?:\\.|[^'\\])*'|"(?:\\.|[^"\\])*"|`(?:\\.|[^`\\])*`)|(?P<declaration>(?m:^[ \t]*const\s+))|(?P<close>(?:\n[ \t]*)?\})"#,
+        )
+        .expect("valid table token pattern");
+        let close = tokens
+            .captures_iter(table)
+            .find(|captures| captures.name("close").is_some() || captures.name("declaration").is_some())
+            .and_then(|captures| captures.name("close"))
+            .unwrap_or_else(|| panic!("missing closing delimiter for {locale} translation table"));
+        let body = &table[..close.start()];
+        body.trim_start_matches(|character| character != '\n')
+    }
+
     #[test]
-    fn every_code_has_a_translation_in_every_language() {
-        let dictionary = include_str!("../../../app/i18n/songErrors.ts");
+    fn translation_table_bodies_ignore_declaration_line_suffixes() {
+        for suffix in ["", " \t", " // {not_a_parameter}", " /* {not_a_parameter} */"] {
+            let source = format!("\nconst EN: ErrorTexts = {{{suffix}\n  lost: 'Lost',\n}};");
+            let dictionary = dictionary_without_comments(&source);
+            assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
+        }
+    }
+
+    #[test]
+    fn translation_table_bodies_allow_unindented_comments_and_tab_only_lines() {
+        let body = "\n// Translation note\n\t\n  lost: 'Lost',";
+        let dictionary = format!("\nconst EN: ErrorTexts = {{{body}\n}};");
+        assert_eq!(translation_table_body(&dictionary, "EN"), body);
+    }
+
+    #[test]
+    fn translation_table_closing_brace_needs_no_semicolon_or_fixed_indentation() {
+        for closing in ["\n}", "\n  }  ;", " }"] {
+            let dictionary = format!(
+                "\nconst EN: ErrorTexts = {{\n  lost: 'Lost at {{line}}',{closing}\nconst RU: ErrorTexts = {{\n}};"
+            );
+            let body = translation_table_body(&dictionary, "EN");
+            assert_eq!(body.trim_end(), "\n  lost: 'Lost at {line}',");
+        }
+    }
+
+    #[test]
+    #[should_panic(expected = "missing closing delimiter for EN translation table")]
+    fn translation_table_cannot_use_the_next_tables_closing_delimiter() {
+        let dictionary = "\nconst EN: ErrorTexts = {\n  lost: 'Lost',\n\nconst RU: ErrorTexts = {\n};";
+        translation_table_body(dictionary, "EN");
+    }
+
+    #[test]
+    fn translation_table_boundaries_ignore_block_comment_examples() {
+        let source = "\nconst EN: ErrorTexts = {\n/* Example:\nconst XX = {\n};\n  lost: 'example',\n*/\n  lost: 'Lost // /* still text */',\n};";
+        let dictionary = dictionary_without_comments(source);
+        let body = translation_table_body(&dictionary, "EN");
+        assert_eq!(body.matches("\n  lost:").count(), 1);
+        assert!(body.contains("'Lost // /* still text */'"));
+    }
+
+    #[test]
+    fn translation_table_list_includes_a_newly_registered_locale() {
+        let source = " /* registry */ const BY_LANGUAGE : Record < Language ,\n ErrorTexts > =\n{ en: EN, de: DE }";
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(registered_translation_tables(&dictionary), vec![("en", "EN"), ("de", "DE")]);
+    }
+
+    #[test]
+    #[should_panic(expected = "translation table EN is shared by locales en and ru")]
+    fn translation_table_registry_rejects_shared_tables() {
+        registered_translation_tables("const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: EN }");
+    }
+
+    #[test]
+    fn translation_table_allows_whitespace_between_declaration_tokens() {
+        let source = "\t/* table */ const\tEN :\n ErrorTexts =\n{\n  lost: 'Lost',\n};";
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(translation_table_body(&dictionary, "EN"), "\n  lost: 'Lost',");
+    }
+
+    #[test]
+    fn translation_strings_allow_escaped_newlines() {
+        let body = "\n  lost_at_line: 'Lost at \\\n{line} // still text',\n  lost: 'Lost',";
+        let source = format!("const EN: ErrorTexts = {{{body}\n}};");
+        let dictionary = dictionary_without_comments(&source);
+        assert_eq!(translation_table_body(&dictionary, "EN"), body);
+    }
+
+    fn translation_coverage_errors(source: &str) -> Vec<String> {
+        let dictionary = dictionary_without_comments(source);
+        let tables: Vec<_> = registered_translation_tables(&dictionary)
+            .into_iter()
+            .map(|(locale, table)| (locale, translation_table_body(&dictionary, table)))
+            .collect();
         let mut missing = Vec::new();
-        for error in one_of_each() {
-            let Some(code) = error.code() else { continue };
-            let found = dictionary.matches(&format!("\n  {code}:")).count();
-            if found != 6 {
-                missing.push(format!("{code}: {found} of 6"));
+        let strength_reason = score_strength_reason(
+            Some("score_unsingable_adapters"),
+            &Map::new(),
+            &json!({ "adapters": [{ "ar_scale": 2.0 }] }),
+        )
+        .expect("strength above the score limit must produce a reason");
+        let reasons = one_of_each().into_iter()
+            .filter_map(|error| error.code().map(|code| (code, error.params())))
+            .chain([strength_reason]);
+        for (code, params) in reasons {
+            let entry = format!("\n  {code}:");
+            for (locale, body) in &tables {
+                let found = body.matches(entry.as_str()).count();
+                if found != 1 {
+                    missing.push(format!("{locale} {code}: expected 1 entry, found {found}"));
+                }
             }
-            for key in error.params().keys() {
-                let named = dictionary.matches(&format!("{{{key}}}")).count();
-                if named == 0 {
+            for key in params.keys() {
+                let marker = format!("{{{key}}}");
+                if !tables.iter().any(|(_, body)| body.contains(marker.as_str())) {
                     missing.push(format!("{code}: no translation uses {{{key}}}"));
                 }
             }
         }
+        missing
+    }
+
+    #[test]
+    fn every_code_has_a_translation_in_every_language() {
+        let source = include_str!("../../../app/i18n/songErrors.ts");
+        let dictionary = dictionary_without_comments(source);
+        assert_eq!(registered_translation_tables(&dictionary).len(), 8);
+        let missing = translation_coverage_errors(source);
         assert!(missing.is_empty(), "without a translation: {missing:?}");
+    }
+
+    #[test]
+    fn a_new_locale_must_translate_the_score_strength_reason() {
+        let source = include_str!("../../../app/i18n/songErrors.ts");
+        let dictionary = dictionary_without_comments(source);
+        let english = translation_table_body(&dictionary, "EN");
+        let french = english.lines()
+            .filter(|line| !line.starts_with("  score_unsingable_strength:"))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let fixture = format!(
+            "const EN: ErrorTexts = {{{english}\n}};\nconst FR: ErrorTexts = {{{french}\n}};\n\
+             const BY_LANGUAGE: Record<Language, ErrorTexts> = {{ en: EN, fr: FR }};"
+        );
+        assert_eq!(
+            translation_coverage_errors(&fixture),
+            vec!["fr score_unsingable_strength: expected 1 entry, found 0"]
+        );
     }
 
     #[test]
@@ -442,8 +643,6 @@ mod tests {
         assert!(score_strength_reason(error.code(), &error.params(), &body(&[SCORE_STRENGTH_LIMIT])).is_none(), "at the limit");
         let seed = SongError::from_fatal("the score the model wrote for song 1 cannot be sung: it has no voice with bars. Draw another seed.".into());
         assert!(score_strength_reason(seed.code(), &seed.params(), &json!({})).is_none(), "without LoRA");
-        let dictionary = include_str!("../../../app/i18n/songErrors.ts");
-        assert_eq!(dictionary.matches("score_unsingable_strength:").count(), 6, "the reason is in every language of the window");
     }
 
     /// A song lost with an engine that exited gives the window what the exit status means and the engine's last line,

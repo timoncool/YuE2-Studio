@@ -1,10 +1,16 @@
 import React, { useState } from 'react';
-import { AlertTriangle, Loader2, Repeat, X } from 'lucide-react';
+import { PrimaryButton } from './kit/Buttons';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Hint } from './kit/Hint';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { nativeMusicEngineName, parseDuration } from '../services/nativeLibrary';
 import { isNativeMusicEngine } from '../services/nativeMusicProfiles';
+import { Select } from './kit/Select';
 
 /**
  * Deterministic re-render.
@@ -25,10 +31,11 @@ interface ReplayModalProps {
 }
 
 const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+  FIELD_CONTROL;
 
 export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClose, onQueued }) => {
   const { language, t } = useI18n();
+  const text = createTextStrings[language];
   const settings = (song.generationParams ?? {}) as Record<string, unknown>;
   const numberOr = (key: string, fallback: number) =>
     typeof settings[key] === 'number' ? (settings[key] as number) : fallback;
@@ -56,16 +63,17 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
   // the service makes songs up to ten minutes long
   const room = 600 - (parseDuration(song.duration) ?? 0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | 'seed' | null>(null);
 
   const submit = async () => {
+    const parsedSeed = seed.trim() === '' ? undefined : Number(seed);
+    if (parsedSeed !== undefined && (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0)) {
+      setError('seed');
+      return;
+    }
     setBusy(true);
     setError(null);
     try {
-      const parsedSeed = seed.trim() === '' ? undefined : Number(seed);
-      if (parsedSeed !== undefined && (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0)) {
-        throw new Error('Seed must be a non-negative integer.');
-      }
       const response = await fetch('/v1/music/replay', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -81,11 +89,11 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
         }),
       });
       const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || body?.message || `Re-render failed (${response.status})`);
+      if (!response.ok) throw new Error(body?.error || body?.message || `HTTP ${response.status}`);
       onQueued(body.id);
       onClose();
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Re-render failed.');
+      setError(failureOf('replay', reason));
     } finally {
       setBusy(false);
     }
@@ -105,7 +113,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
 
         <div className="space-y-3 p-5">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
-          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native ? nativeMusicEngineName(song.ditModel) : t('replayHint')}</p>
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native ? nativeMusicEngineName(song.ditModel) : <>{t('replayHint')}{' '}<Hint text={t('replayHintMore')} /></>}</p>
           {(song.lmModel || song.replayModelFiles?.length) && (
             <div className="break-all text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               <p>{[nativeMusicSourceStrings[language].model, song.lmModel].filter(Boolean).join(' · ')}</p>
@@ -130,48 +138,39 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
             </label>
             <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('outputFormat')}</span>
-              <select value={format} onChange={event => setFormat(event.target.value as typeof format)} className={CONTROL}>
-                <option value="flac">FLAC</option>
-                <option value="mp3">MP3</option>
-                <option value="wav32">WAV (32-bit float)</option>
-              </select>
+              <Select<string> label={t('outputFormat')} value={format} onChange={value => setFormat(value as typeof format)} inputClassName={CONTROL}
+                options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: text.audioFormatWavFloat32 }]} />
             </label>
             {!native && !hotStepReplayLabel && !audioCppLabel && <label className="col-span-2 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('replayExtend')}</span>
-              <select value={extend} onChange={event => setExtend(Number(event.target.value))} className={CONTROL}>
-                {[0, 15, 30, 60, 90, 120].filter(seconds => seconds <= room).map(seconds => <option key={seconds} value={seconds}>{seconds === 0 ? t('replayExtendNone') : `+${seconds} s`}</option>)}
-              </select>
+              <Select<string> label={t('replayExtend')} value={String(extend)} onChange={value => setExtend(Number(value))} inputClassName={CONTROL}
+                options={[0, 15, 30, 60, 90, 120].filter(seconds => seconds <= room).map(seconds => ({ value: String(seconds), label: seconds === 0 ? t('replayExtendNone') : `+${seconds} ${t('secondsShort')}` }))} />
               {extend > 0 && <span className="mt-1 block text-[11px] leading-4 text-zinc-500">{t('replayExtendHint')}</span>}
             </label>}
             {format === 'mp3' && (
               <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
                 <span className="mb-1.5 block">{t('mp3Bitrate')}</span>
-                <select value={bitrate} onChange={event => setBitrate(Number(event.target.value))} className={CONTROL}>
-                  {[128, 192, 256, 320].map(rate => <option key={rate} value={rate}>{rate} kbps</option>)}
-                </select>
+                <Select<string> label={t('mp3Bitrate')} value={String(bitrate)} onChange={value => setBitrate(Number(value))} inputClassName={CONTROL}
+                  options={[128, 192, 256, 320].map(rate => ({ value: String(rate), label: `${rate} kbps` }))} />
               </label>
             )}
           </div>
 
-          {error && (
-            <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertTriangle size={14} /> {error}
-            </p>
-          )}
+          {error === 'seed' ? <ErrorNote compact text={text.replaySeedInvalid} onClose={() => setError(null)} />
+            : error && <FailureNote failure={error} onClose={() => setError(null)} />}
         </div>
 
         <div className="flex justify-end gap-2 border-t border-zinc-200 px-5 py-4 dark:border-white/10">
           <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
             {t('cancel')}
           </button>
-          <button
+          <PrimaryButton
             type="button"
             onClick={() => void submit()}
             disabled={busy}
-            className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
           >
             {busy ? <Loader2 size={14} className="animate-spin" /> : <Repeat size={14} />} {t('replayStart')}
-          </button>
+          </PrimaryButton>
         </div>
       </div>
     </div>

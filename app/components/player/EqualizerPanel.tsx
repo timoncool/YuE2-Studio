@@ -1,11 +1,15 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Move, RotateCcw, Save, Upload, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
+import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
 import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
-import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
+import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, createEqfExport, ownPresets, readEqf, storeOwnPresets, type EqPreset } from '../../services/equalizerPresets';
 import { saveFile } from '../../services/saveFile';
 import { useFloatable } from '../../services/useFloatable';
 import { NumberField } from '../NumberField';
+import Combobox from '../kit/Combobox';
+import { SELECT_FIELD } from '../kit/Select';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
  * The ten-band equalizer, as a panel over the studio: Winamp's bands and
@@ -25,7 +29,7 @@ const FREQUENCIES = (() => {
 
 const Slider: React.FC<{ value: number; label: string; title: string; onChange: (value: number) => void; disabled: boolean }> = ({ value, label, title, onChange, disabled }) => (
   <label className="flex flex-col items-center gap-1" title={title}>
-    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={number => (number > 0 ? `+${number.toFixed(0)}` : number.toFixed(0))} onChange={onChange} className="w-8 px-0 !text-center !text-[9px]" />
+    <NumberField value={value} min={-EQ_RANGE_DB} max={EQ_RANGE_DB} step={0.5} label={title} disabled={disabled} format={number => (number > 0 ? `+${number.toFixed(0)}` : number.toFixed(0))} onChange={onChange} className="w-8 px-0 !text-center !text-[10px]" />
     <input
       type="range"
       min={-EQ_RANGE_DB}
@@ -37,15 +41,16 @@ const Slider: React.FC<{ value: number; label: string; title: string; onChange: 
       disabled={disabled}
       className="h-28 w-4 cursor-pointer accent-pink-500 disabled:opacity-40 [direction:rtl] [writing-mode:vertical-lr]"
     />
-    <span className="text-[9px] font-semibold text-zinc-500">{label}</span>
+    <span className="text-[10px] font-semibold text-zinc-500">{label}</span>
   </label>
 );
 
 export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
+  const presetLabels = ruFixPlayerDj[language];
   const [eq, setEq] = useState<EqualizerState>(equalizer);
   const [own, setOwn] = useState(ownPresets);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [naming, setNaming] = useState<string | null>(null);
   const importer = useRef<HTMLInputElement>(null);
   const panel = useFloatable('equalizer', { x: Math.max(8, window.innerWidth / 2 - 190), y: window.innerHeight - 420 });
@@ -97,13 +102,13 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
       setOwn(next);
       setEqualizer({ preamp: presets[0].preamp, gains: [...presets[0].gains], preset: presets[0].name, enabled: true });
     } catch (error) {
-      setProblem(`${t('eqFileUnreadable')}: ${error instanceof Error ? error.message : String(error)}`);
+      setProblem(failureOf('eqFile', error));
     }
   };
 
   const exportEqf = () => {
-    const name = eq.preset ?? 'Studio';
-    void saveFile(`${name}.eqf`, { blob: writeEqf([current(name)]) });
+    const { filename, blob } = createEqfExport(eq.preset, presetLabels.eqPresetUntitled, eq);
+    void saveFile(filename, { blob });
   };
 
   return (
@@ -147,25 +152,19 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
           </div>
 
           <div className="flex flex-wrap items-center gap-1.5">
-            <select
-              aria-label={t('eqPresetLabel')}
+            <Combobox
+              label={t('eqPresetLabel')}
               value={eq.preset ?? ''}
-              onChange={(event) => choose(event.target.value)}
-              className="min-w-0 flex-1 rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-800 dark:border-white/10 dark:bg-black/30 dark:text-zinc-100"
-            >
-              <option value="">{t('eqCustom')}</option>
-              {own.length > 0 && (
-                <optgroup label={t('eqOwnPresets')}>
-                  {own.map((preset) => <option key={`own-${preset.name}`} value={preset.name}>{preset.name}</option>)}
-                </optgroup>
-              )}
-              <optgroup label="Winamp">
-                {WINAMP_PRESETS.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}
-              </optgroup>
-              <optgroup label={t('eqSituations')}>
-                {SITUATION_PRESETS.map((preset) => <option key={preset.name} value={preset.name}>{preset.name}</option>)}
-              </optgroup>
-            </select>
+              onChange={choose}
+              className="min-w-0 flex-1"
+              inputClassName={SELECT_FIELD}
+              options={[
+                { value: '', label: t('eqCustom') },
+                ...own.map((preset) => ({ value: preset.name, label: preset.name, group: t('eqOwnPresets') })),
+                ...WINAMP_PRESETS.map((preset) => ({ value: preset.name, label: presetLabels[preset.labelKey], group: 'Winamp' })),
+                ...SITUATION_PRESETS.map((preset) => ({ value: preset.name, label: presetLabels[preset.labelKey], group: t('eqSituations') })),
+              ]}
+            />
             <button type="button" onClick={() => setEqualizer({ preamp: 0, gains: EQ_BANDS.map(() => 0), preset: null })} title={t('eqReset')} className="rounded-lg border border-zinc-200 p-1.5 text-zinc-500 hover:border-pink-400 hover:text-pink-600 dark:border-white/10">
               <RotateCcw size={14} />
             </button>
@@ -232,7 +231,7 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               <button type="button" onClick={() => setNaming(null)} className="rounded-lg border border-zinc-200 px-2 py-1.5 text-xs text-zinc-500 dark:border-white/10">{t('cancel')}</button>
             </form>
           )}
-          {problem && <p className="text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+          {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
         </div>
       </div>
     </div>

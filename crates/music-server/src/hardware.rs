@@ -93,14 +93,14 @@ pub fn cuda_build(compute: (u32, u32), driver_major: u32) -> Option<CudaBuild> {
     }
 }
 
-/// Why neither CUDA build runs on this NVIDIA card, in the words of the
-/// thresholds `cuda_build` applies.
-pub fn cuda_unavailable_reason(hardware: &Hardware) -> String {
-    match (hardware.compute_capability, hardware.driver_major) {
-        (Some(compute), _) if compute < CUDA12_OLDEST => format!("compute capability {}.{} is older than the 5.2 the CUDA 12 build starts at", compute.0, compute.1),
-        (Some(_), Some(driver)) if driver < CUDA12_DRIVER => format!("driver {driver} is older than the {CUDA12_DRIVER} CUDA 12 needs"),
-        (Some(compute), _) if !engine_has_cuda_image(compute) => format!("the packaged engine has no CUDA image for compute capability {}.{}", compute.0, compute.1),
-        _ => "nvidia-smi did not report the card's compute capability and driver".into(),
+/// Why neither packaged CUDA build runs on the selected card.
+pub(crate) fn cuda_unavailable_reason((major, minor): (u32, u32), driver: u32) -> String {
+    if (major, minor) < CUDA12_OLDEST {
+        format!("compute {major}.{minor} below minimum")
+    } else if driver < CUDA12_DRIVER {
+        format!("driver {driver} below minimum")
+    } else {
+        format!("compute {major}.{minor} not packaged")
     }
 }
 
@@ -138,7 +138,7 @@ fn describe_card_on(hardware: &Hardware, macos: bool) -> Option<String> {
 /// overflow to infinity and poison every later attention; the engine's clamp
 /// keeps it in range and changes nothing on a card that never overflows.
 pub fn accumulates_in_fp16() -> bool {
-    probe().compute_capability.is_some_and(|compute| compute < (8, 0))
+    hardware().compute_capability.is_some_and(|compute| compute < (8, 0))
 }
 
 /// The universal Windows and Linux packages contain cubins, without forward-compatible PTX.
@@ -147,82 +147,76 @@ fn engine_has_cuda_image(compute: (u32, u32)) -> bool {
     matches!(compute, (5, 2..) | (6..=9, _) | (12, 0))
 }
 
-fn engine_cuda(device: Option<((u32, u32), u32)>) -> Option<CudaBuild> {
+pub(crate) fn engine_cuda(device: Option<((u32, u32), u32)>) -> Option<CudaBuild> {
     let (compute, driver) = device?;
     if cfg!(target_os = "macos") || !engine_has_cuda_image(compute) { return None; }
     cuda_build(compute, driver)
 }
 
-/// `nvidia-smi` costs tens of milliseconds and the setup screen polls status
-/// once per second while a download runs. The machine's GPU does not change
-/// inside one process lifetime, so probe it once.
-fn probe() -> &'static Hardware {
-    static HARDWARE: OnceLock<Hardware> = OnceLock::new();
-    HARDWARE.get_or_init(|| {
+pub fn hardware() -> Hardware {
+    static HOST: OnceLock<(f64, Option<(String, f64)>)> = OnceLock::new();
+    let (total_ram_gb, metal) = HOST.get_or_init(|| {
         let mut system = System::new().expect("sysinfo has Windows, Linux and macOS");
         system.refresh_memory();
-        let total_ram_gb = system.total_memory() as f64 / GIB;
-        let (gpu_name, total_vram_gb, nvidia) = match nvidia_smi() {
-            Some((name, vram)) => (Some(name), vram, true),
-            None => match display_adapter() {
-                Some((name, vram)) => (Some(name), vram, false),
-                None => (None, 0.0, false),
-            },
-        };
-        let device = if nvidia { nvidia_cuda_device() } else { None };
-        let card_cuda = device.and_then(|(compute, driver)| cuda_build(compute, driver));
-        let runs_cuda = card_cuda.is_some();
-        let cuda = engine_cuda(device);
-        let compute_capability = device.map(|(compute, _)| compute);
-        let driver_major = device.map(|(_, driver)| driver);
-        let vulkan = gpu_name.is_some() && cuda.is_none() && !cfg!(target_os = "macos");
-        Hardware {
-            vulkan,
-            on_processor: computes_on_processor(nvidia, total_vram_gb),
-            short_of_smallest_set: short_of_smallest_set(nvidia, total_vram_gb),
-            gpu_name,
+        (system.total_memory() as f64 / GIB, cfg!(target_os = "macos").then(display_adapter).flatten())
+    });
+    let plan = crate::cached_engine_gpu().ok();
+    let cuda_gpu = plan.as_ref().and_then(|plan| plan.resolved_cuda_gpu.as_ref());
+    let vulkan_gpu = plan.as_ref().filter(|plan| plan.uses_vulkan()).and_then(|plan| plan.resolved_vulkan_gpu.as_ref());
+    let (gpu_name, total_vram_gb) = if let Some(card) = cuda_gpu {
+        (Some(card.name.clone()), card.memory_mib as f64 / 1024.0)
+    } else if let Some(card) = vulkan_gpu {
+        (Some(card.name.clone()), card.memory_gib())
+    } else if let Some((name, memory)) = metal {
+        (Some(name.clone()), *memory)
+    } else {
+        (None, 0.0)
+    };
+    let nvidia = cuda_gpu.is_some();
+    let cuda = cuda_gpu.and_then(|card| card.build);
+    Hardware {
+        vulkan: vulkan_gpu.is_some(),
+        on_processor: computes_on_processor(nvidia, total_vram_gb),
+        short_of_smallest_set: short_of_smallest_set(nvidia, total_vram_gb),
+        gpu_name,
+        total_vram_gb,
+        total_ram_gb: *total_ram_gb,
+        nvidia,
+        cuda,
+        runs_cuda: cuda.is_some(),
+        card_cuda: cuda,
+        compute_capability: cuda_gpu.map(|card| card.compute),
+        driver_major: cuda_gpu.map(|card| card.driver),
+        recommended: profile_for_machine(
             total_vram_gb,
-            total_ram_gb,
-            nvidia,
-            cuda,
-            runs_cuda,
-            card_cuda,
-            compute_capability,
-            driver_major,
-            recommended: profile_for_machine(
-                total_vram_gb,
-                total_ram_gb,
-                cfg!(all(target_os = "macos", target_arch = "aarch64")),
-                crate::model_manager::profile_weights_bytes,
-            ),
-        }
-    })
-}
-
-pub fn hardware() -> Hardware {
-    probe().clone()
+            *total_ram_gb,
+            cfg!(all(target_os = "macos", target_arch = "aarch64")),
+            crate::model_manager::profile_weights_bytes,
+        ),
+    }
 }
 
 
 /// Whether songs are computed on the processor: no card, or built-in graphics below the smallest local set. An
 /// NVIDIA card nvidia-smi lists is where the engine computes on CUDA at any size; a Mac computes on Metal.
 fn computes_on_processor(nvidia: bool, total_vram_gb: f64) -> bool {
-    let smallest = VRAM_TIERS.iter().map(|(_, tier)| *tier).fold(f64::INFINITY, f64::min);
+    let smallest = vram_tiers().iter().map(|(_, tier)| *tier).fold(f64::INFINITY, f64::min);
     !cfg!(target_os = "macos") && !nvidia && total_vram_gb < smallest
 }
 
 /// What the smallest set needs, when the card that computes the songs has less of it: an NVIDIA card computes on
 /// CUDA at any size, so one below the smallest tier is where songs run out of memory.
 fn short_of_smallest_set(nvidia: bool, total_vram_gb: f64) -> Option<f64> {
-    let smallest = VRAM_TIERS.iter().map(|(_, tier)| *tier).fold(f64::INFINITY, f64::min);
+    let smallest = vram_tiers().iter().map(|(_, tier)| *tier).fold(f64::INFINITY, f64::min);
     (!cfg!(target_os = "macos") && !computes_on_processor(nvidia, total_vram_gb) && total_vram_gb > 0.0 && total_vram_gb < smallest).then_some(smallest)
 }
 
-/// VRAM tiers follow the strict-eviction peak of each set: the larger backbone
-/// half plus the KV cache and the compute buffers. The cache is sized to the
-/// song, about 1.5 GB for 130 s under guidance, so the tiers keep headroom for
-/// the longest songs.
-const VRAM_TIERS: [(&str, f64); 4] = [("native", 12.0), ("quality-q8", 8.0), ("balanced", 7.0), ("light", 5.5)];
+/// The video memory each local set needs, largest first, from the component catalogue's YuE2 sets: the strict-eviction
+/// peak of the set (the larger backbone half, a KV cache sized for the longest songs, the compute buffers) and the
+/// part of the card the system keeps for itself - an 8 GB card holds Balanced, not Q8_0.
+fn vram_tiers() -> &'static [(&'static str, f64)] {
+    crate::model_manager::vram_tiers()
+}
 
 /// The unquantised set stays in the list for whoever picks it; the studio never recommends full weights,
 /// Q8_0 is near lossless at half the memory.
@@ -240,7 +234,7 @@ const WORK_RAM_GB: f64 = 2.0;
 /// computer's memory, or on the processor they live in RAM with the buffers.
 pub fn ram_needed_gb(profile: &str, weights_bytes: u64, total_vram_gb: f64) -> f64 {
     // Apple Silicon's video memory is the system's own, so weights "on the card" still take the RAM
-    let on_card = !cfg!(target_os = "macos") && VRAM_TIERS.iter().any(|(id, tier)| *id == profile && total_vram_gb >= *tier);
+    let on_card = !cfg!(target_os = "macos") && vram_tiers().iter().any(|(id, tier)| *id == profile && total_vram_gb >= *tier);
     if on_card {
         SYSTEM_RAM_GB + LOADING_RAM_GB
     } else {
@@ -258,7 +252,7 @@ fn profile_for_machine(total_vram_gb: f64, total_ram_gb: f64, apple_silicon: boo
     if apple_silicon && total_ram_gb <= 16.0 {
         return Some(FALLBACK_PROFILE).filter(|id| fits(id));
     }
-    VRAM_TIERS
+    vram_tiers()
         .iter()
         .filter(|(id, _)| *id != FULL_WEIGHTS_PROFILE)
         .find(|(id, tier)| total_vram_gb >= *tier && fits(id))
@@ -269,7 +263,7 @@ fn profile_for_machine(total_vram_gb: f64, total_ram_gb: f64, apple_silicon: boo
 /// Chooses the complete local set on a clean install. This only records a
 /// selection; downloading any component remains a separate user action.
 pub fn recommended_local_profile() -> &'static str {
-    probe().recommended.unwrap_or(FALLBACK_PROFILE)
+    hardware().recommended.unwrap_or(FALLBACK_PROFILE)
 }
 
 fn quiet(program: &str) -> Command {
@@ -286,14 +280,8 @@ fn quiet(program: &str) -> Command {
 
 /// The explicitly selected device, as nvidia-smi's -i takes it.
 pub(crate) fn chosen_card() -> Vec<String> {
-    cuda_visible_device()
-        .map_or_else(Vec::new, |device| vec!["-i".into(), device])
-}
-
-pub(crate) fn cuda_visible_device() -> Option<String> {
-    let value = std::env::var("CUDA_VISIBLE_DEVICES").ok()?;
-    let device = value.trim();
-    (valid_gpu_uuid(device) || device.parse::<u32>().is_ok()).then(|| device.to_string())
+    crate::cached_engine_gpu().ok().and_then(|plan| plan.resolved_cuda_gpu)
+        .map_or_else(Vec::new, |card| vec!["-i".into(), card.uuid])
 }
 
 pub(crate) fn valid_gpu_uuid(value: &str) -> bool {
@@ -305,26 +293,6 @@ pub(crate) fn valid_gpu_uuid(value: &str) -> bool {
 pub(crate) enum GpuChoice {
     LegacyIndex(u32),
     Uuid(String),
-}
-
-impl GpuChoice {
-    pub(crate) fn card<'a>(&self, cards: &'a [NvidiaCard]) -> Option<&'a NvidiaCard> {
-        cards.iter().find(|card| match self {
-            Self::LegacyIndex(index) => *index == card.index,
-            Self::Uuid(uuid) => uuid.eq_ignore_ascii_case(&card.uuid),
-        })
-    }
-
-    /// The NVML index from an older setting is resolved before it reaches CUDA.
-    pub(crate) fn cuda_mask<'a>(&'a self, cards: Option<&'a [NvidiaCard]>) -> Option<&'a str> {
-        match cards {
-            Some(cards) => self.card(cards).map(|card| card.uuid.as_str()),
-            None => match self {
-                Self::Uuid(uuid) if valid_gpu_uuid(uuid) => Some(uuid),
-                _ => None,
-            },
-        }
-    }
 }
 
 /// Every NVIDIA card; `None` when nvidia-smi did not answer (not on PATH, did not start, failed), which says nothing
@@ -358,17 +326,17 @@ fn remembered<T: Clone>(slot: &std::sync::Mutex<Option<(std::time::Instant, T)>>
     answer
 }
 
-fn ask_nvidia_smi_for_cards() -> Option<Cards> {
+pub(crate) fn ask_nvidia_smi_for_cards() -> Option<Cards> {
     let output = quiet("nvidia-smi").args(["--query-gpu=index,uuid,name,memory.total", "--format=csv,noheader,nounits"]).output().ok()?;
     if !output.status.success() {
         return None;
     }
-    Some(parse_cards(&String::from_utf8_lossy(&output.stdout)))
+    parse_cards(std::str::from_utf8(&output.stdout).ok()?)
 }
 
-fn parse_cards(csv: &str) -> Cards {
+fn parse_cards(csv: &str) -> Option<Cards> {
     csv.lines()
-        .filter_map(|line| {
+        .map(|line| {
             let mut fields = line.split(',').map(str::trim);
             let index = fields.next()?.parse().ok()?;
             let uuid = fields.next()?;
@@ -377,35 +345,6 @@ fn parse_cards(csv: &str) -> Cards {
             valid_gpu_uuid(uuid).then(|| NvidiaCard { index, uuid: uuid.to_string(), name, memory_gb })
         })
         .collect()
-}
-
-fn nvidia_smi() -> Option<(String, f64)> {
-    let output = quiet("nvidia-smi").args(chosen_card()).args(["--query-gpu=name,memory.total", "--format=csv,noheader,nounits"]).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let line = String::from_utf8_lossy(&output.stdout).lines().next()?.trim().to_owned();
-    let (name, memory) = line.rsplit_once(',')?;
-    Some((name.trim().into(), memory.trim().parse::<f64>().ok()? / 1024.0))
-}
-
-/// Asked apart from the name and memory: a driver too old to know
-/// `compute_cap` fails the whole query, and such a driver runs neither build.
-fn nvidia_cuda_device() -> Option<((u32, u32), u32)> {
-    let output = quiet("nvidia-smi").args(chosen_card()).args(["--query-gpu=compute_cap,driver_version", "--format=csv,noheader"]).output().ok()?;
-    if !output.status.success() {
-        return None;
-    }
-    let line = String::from_utf8_lossy(&output.stdout).lines().next()?.trim().to_owned();
-    parse_cuda_query(&line)
-}
-
-/// `7.5, 581.29` into the compute capability and the driver's major version.
-fn parse_cuda_query(line: &str) -> Option<((u32, u32), u32)> {
-    let (compute, driver) = line.split_once(',')?;
-    let (major, minor) = compute.trim().split_once('.')?;
-    let driver_major = driver.trim().split('.').next()?.parse().ok()?;
-    Some(((major.parse().ok()?, minor.parse().ok()?), driver_major))
 }
 
 /// The display adapter with the most dedicated memory, from the driver's own
@@ -620,7 +559,9 @@ mod tests {
     fn with_enough_memory_the_card_picks_the_set() {
         assert_eq!(profile_for_machine(24.0, 64.0, false, weights), Some("quality-q8"));
         assert_eq!(profile_for_machine(11.9, 32.0, false, weights), Some("quality-q8"));
-        assert_eq!(profile_for_machine(8.0, 16.0, false, weights), Some("quality-q8"));
+        assert_eq!(profile_for_machine(10.0, 16.0, false, weights), Some("quality-q8"));
+        // Q8_0 on an 8 GB card ran out of memory while loading for 108 of 118 such failures of 5.0
+        assert_eq!(profile_for_machine(8.0, 16.0, false, weights), Some("balanced"));
         assert_eq!(profile_for_machine(7.6, 16.0, false, weights), Some("balanced"));
         assert_eq!(profile_for_machine(6.0, 16.0, false, weights), Some("light"));
     }
@@ -638,7 +579,7 @@ mod tests {
     #[test]
     fn a_discrete_gpu_with_16_gib_of_system_ram_can_still_recommend_quality() {
         let weights = crate::model_manager::profile_weights_bytes;
-        assert_eq!(profile_for_machine(8.0, 16.0, false, weights), Some("quality-q8"));
+        assert_eq!(profile_for_machine(12.0, 16.0, false, weights), Some("quality-q8"));
     }
 
     #[test]
@@ -680,13 +621,6 @@ mod tests {
         assert_eq!(cuda_build((3, 5), 581), None);
         assert_eq!(cuda_build((5, 0), 581), None);
         assert_eq!(cuda_build((8, 6), 511), None);
-    }
-
-    #[test]
-    fn the_cuda_query_reads_the_capability_and_the_driver_major() {
-        assert_eq!(parse_cuda_query("7.5, 581.29"), Some(((7, 5), 581)));
-        assert_eq!(parse_cuda_query("12.0, 591.44"), Some(((12, 0), 591)));
-        assert_eq!(parse_cuda_query("[N/A], 581.29"), None);
     }
 
     #[cfg(windows)]
@@ -741,16 +675,11 @@ mod tests {
         let low_pci = "GPU-00000000-0000-0000-0000-000000000001";
         let high_pci = "GPU-00000000-0000-0000-0000-000000000002";
         // NVML calls the card at the higher PCI address 0. CUDA's PCI order would call it 1.
-        let cards = parse_cards(&format!("0, {high_pci}, NVIDIA GeForce RTX 4090, 24564\n1, {low_pci}, NVIDIA GeForce RTX 3060, 12288\n"));
+        let cards = parse_cards(&format!("0, {high_pci}, NVIDIA GeForce RTX 4090, 24564\n1, {low_pci}, NVIDIA GeForce RTX 3060, 12288\n")).unwrap();
         assert_eq!(cards[0].name, "NVIDIA GeForce RTX 4090");
         assert_eq!(cards[1].memory_gb, 12.0);
-        let old_setting: GpuChoice = serde_json::from_str("1").unwrap();
-        assert_eq!(old_setting.cuda_mask(Some(&cards)), Some(low_pci));
-        let new_setting: GpuChoice = serde_json::from_str(&format!("\"{low_pci}\"")).unwrap();
-        let reordered = parse_cards(&format!("0, {low_pci}, NVIDIA GeForce RTX 3060, 12288\n1, {high_pci}, NVIDIA GeForce RTX 4090, 24564\n"));
-        assert_eq!(new_setting.cuda_mask(Some(&reordered)), Some(low_pci));
-        assert_eq!(new_setting.cuda_mask(Some(&cards[..1])), None);
-        assert_eq!(old_setting.cuda_mask(None), None);
+        assert_eq!(cards[1].uuid, low_pci);
+        assert!(parse_cards("0, unreadable").is_none());
     }
 
     #[test]

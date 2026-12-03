@@ -1,6 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
+import { Hint } from './kit/Hint';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { createPortal } from 'react-dom';
-import { AlertTriangle, CheckCircle2, Download, Loader2, X } from 'lucide-react';
+import { CheckCircle2, Download, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
 import { apiUrl } from '../services/apiBase';
@@ -8,6 +12,8 @@ import { saveFile } from '../services/saveFile';
 import { saveTrackZip } from '../services/trackZip';
 import { SongMidiFiles } from './SongMidiFiles';
 import { AbletonProject } from './AbletonProject';
+import { Select } from './kit/Select';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 
 const EXPORT_EVENT = 'studio:export';
 
@@ -48,8 +54,7 @@ const TARGETS: { id: string; lufs: number | null; ceiling: number }[] = [
   { id: 'custom', lufs: -14, ceiling: -1 },
 ];
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-zinc-50 px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 aria-invalid:border-rose-500 dark:border-white/10 dark:bg-black/25 dark:text-white dark:aria-invalid:border-rose-500';
+const CONTROL = FIELD_CONTROL;
 const LABEL = 'mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400';
 
 const level = (value: number | null | undefined, unit: string) => (value === null || value === undefined || !Number.isFinite(value) ? '–' : `${value.toFixed(1)} ${unit}`);
@@ -67,7 +72,7 @@ export const ExportDialog: React.FC = () => {
   const [customLufs, setCustomLufs] = useState('-14');
   const [customCeiling, setCustomCeiling] = useState('-1');
   const [job, setJob] = useState<Job | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [savingZip, setSavingZip] = useState(false);
   const poll = useRef<number | null>(null);
   const held = useRef<string | null>(null);
@@ -107,7 +112,7 @@ export const ExportDialog: React.FC = () => {
     try {
       await saveTrackZip([song.id]);
     } catch (error) {
-      setError(error instanceof Error ? error.message : String(error));
+      setError(failureOf('exportZip', error));
     } finally {
       setSavingZip(false);
     }
@@ -145,7 +150,7 @@ export const ExportDialog: React.FC = () => {
       const response = await fetch(apiUrl('/v1/exports'), { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
       const answer = await response.json().catch(() => null);
       if (!response.ok) {
-        setError(answer?.error ?? `HTTP ${response.status}`);
+        setError(failureOf('export', answer?.error ?? `HTTP ${response.status}`));
         return;
       }
       const id = String(answer.id);
@@ -161,7 +166,7 @@ export const ExportDialog: React.FC = () => {
         }
       }, 400);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('export', reason));
     }
   };
 
@@ -199,44 +204,36 @@ export const ExportDialog: React.FC = () => {
           <div className="mt-4 grid grid-cols-2 gap-3">
             <label className="block">
               <span className={LABEL}>{t('exportFormat')}</span>
-              <select className={CONTROL} value={format} disabled={busy} onChange={event => setFormat(event.target.value as Format)}>
-                <option value="wav">WAV</option>
-                <option value="flac">{t('exportFormatFlac')}</option>
-                <option value="mp3">{t('exportFormatMp3')}</option>
-              </select>
+              <Select<string> label={t('exportFormat')} inputClassName={CONTROL} value={format} disabled={busy} onChange={value => setFormat(value as Format)}
+                options={[{ value: 'wav', label: 'WAV' }, { value: 'flac', label: t('exportFormatFlac') }, { value: 'mp3', label: t('exportFormatMp3') }]} />
             </label>
             <label className="block">
               <span className={LABEL}>{t('exportRate')}</span>
-              <select className={CONTROL} value={rate} disabled={busy} onChange={event => setRate(event.target.value)}>
-                <option value="source">{t('exportRateSource')}</option>
-                <option value="44100">44.1 kHz</option>
-                <option value="48000">48 kHz</option>
-                {format !== 'mp3' && <option value="88200">88.2 kHz</option>}
-                {format !== 'mp3' && <option value="96000">96 kHz</option>}
-              </select>
+              <Select<string> label={t('exportRate')} inputClassName={CONTROL} value={rate} disabled={busy} onChange={setRate}
+                options={[
+                  { value: 'source', label: t('exportRateSource') },
+                  { value: '44100', label: '44.1 kHz' },
+                  { value: '48000', label: '48 kHz' },
+                  ...(format !== 'mp3' ? [{ value: '88200', label: '88.2 kHz' }, { value: '96000', label: '96 kHz' }] : []),
+                ]} />
             </label>
             {format === 'mp3' ? (
               <label className="block">
                 <span className={LABEL}>{t('exportBitrate')}</span>
-                <select className={CONTROL} value={kbps} disabled={busy} onChange={event => setKbps(event.target.value)}>
-                  {['320', '256', '224', '192', '160', '128'].map(value => <option key={value} value={value}>{value} kbps CBR</option>)}
-                </select>
+                <Select<string> label={t('exportBitrate')} inputClassName={CONTROL} value={kbps} disabled={busy} onChange={setKbps}
+                  options={['320', '256', '224', '192', '160', '128'].map(value => ({ value, label: `${value} kbps CBR` }))} />
               </label>
             ) : (
               <label className="block">
                 <span className={LABEL}>{t('exportDepth')}</span>
-                <select className={CONTROL} value={depth} disabled={busy} onChange={event => setDepth(event.target.value as Depth)}>
-                  <option value="16">{bits(16)}</option>
-                  <option value="24">{bits(24)}</option>
-                  {format === 'wav' && <option value="32f">{t('exportFloat')}</option>}
-                </select>
+                <Select<string> label={t('exportDepth')} inputClassName={CONTROL} value={depth} disabled={busy} onChange={value => setDepth(value as Depth)}
+                  options={[{ value: '16', label: bits(16) }, { value: '24', label: bits(24) }, ...(format === 'wav' ? [{ value: '32f', label: t('exportFloat') }] : [])]} />
               </label>
             )}
             <label className="col-span-2 block">
               <span className={LABEL}>{t('exportLoudness')}</span>
-              <select className={CONTROL} value={target} disabled={busy} onChange={event => setTarget(event.target.value)}>
-                {TARGETS.map(entry => <option key={entry.id} value={entry.id}>{t(`exportTarget_${entry.id}` as TranslationKey)}</option>)}
-              </select>
+              <Select<string> label={t('exportLoudness')} inputClassName={CONTROL} value={target} disabled={busy} onChange={setTarget}
+                options={TARGETS.map(entry => ({ value: entry.id, label: t(`exportTarget_${entry.id}` as TranslationKey) }))} />
             </label>
             {target === 'custom' && (
               <>
@@ -244,7 +241,7 @@ export const ExportDialog: React.FC = () => {
                 <label className="block"><span className={LABEL}>{t('exportCeiling')}</span><input className={CONTROL} inputMode="decimal" value={customCeiling} disabled={busy} aria-invalid={!Number.isFinite(decimal(customCeiling))} onChange={event => setCustomCeiling(event.target.value)} /></label>
               </>
             )}
-            <p className="col-span-2 text-[11px] leading-4 text-zinc-500">{t('exportHint')}</p>
+            <p className="col-span-2 text-[11px] leading-4 text-zinc-500">{t('exportHint')}{' '}<Hint text={t('exportHintMore')} /></p>
           </div>
         )}
 
@@ -262,10 +259,7 @@ export const ExportDialog: React.FC = () => {
         )}
 
         {job?.done && job.error && (
-          <p className="mt-4 flex gap-1.5 text-sm text-rose-600 dark:text-rose-300">
-            <AlertTriangle size={15} className="mt-0.5 shrink-0" />
-            {job.error === 'cancelled' ? t('exportCancelled') : job.error}
-          </p>
+          <div className="mt-4">{job.error === 'cancelled' ? <Notice tone="info" text={t('exportCancelled')} /> : <FailureNote failure={failureOf('export', job.error)} />}</div>
         )}
 
         {report && (
@@ -287,7 +281,7 @@ export const ExportDialog: React.FC = () => {
           </div>
         )}
 
-        {error && <p className="mt-3 text-xs text-rose-600 dark:text-rose-300">{error}</p>}
+        {error && <div className="mt-3"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>}
 
         <div className="mt-5 flex justify-end gap-2">
           <button type="button" disabled={savingZip || busy} onClick={() => void exportZip()}
@@ -298,16 +292,16 @@ export const ExportDialog: React.FC = () => {
           {report ? (
             <>
               <button type="button" onClick={again} className="rounded-lg border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-700 dark:border-white/10 dark:text-zinc-200">{t('exportAgain')}</button>
-              <button type="button" onClick={save} className="inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white"><Download size={13} />{t('exportSave')}</button>
+              <PrimaryButton type="button" onClick={save}><Download size={13} />{t('exportSave')}</PrimaryButton>
             </>
           ) : (
-            <button type="button" disabled={busy || !customOk} onClick={() => void start()} className="inline-flex items-center gap-1.5 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50">
+            <PrimaryButton type="button" disabled={busy || !customOk} onClick={() => void start()}>
               {busy && <Loader2 size={13} className="animate-spin" />}{t('exportStart')}
-            </button>
+            </PrimaryButton>
           )}
         </div>
 
-        <SongMidiFiles songId={song.id} />
+        <SongMidiFiles key={song.id} songId={song.id} />
         <AbletonProject songId={song.id} />
       </div>
     </div>,

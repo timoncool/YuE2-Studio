@@ -35,12 +35,13 @@ interface EncoderOptions {
   width: number;
   height: number;
   fps: number;
-  /** Roughly 0.1 bits per pixel per frame at 1080p30 looks clean enough. */
+  /** Target bitrate in bits per second, overriding the size- and frame-rate-based default. */
   bitrate?: number;
 }
 
 /** A key frame every two seconds keeps seeking usable without bloating size. */
 const KEYFRAME_SECONDS = 2;
+const BITS_PER_PIXEL = 0.2;
 
 /**
  * How many frames may sit in the encoder's queue.
@@ -67,7 +68,7 @@ export async function createHardwareEncoder(options: EncoderOptions): Promise<Ha
   // Dimensions must be even for 4:2:0 chroma; the canvas is not always.
   if (width % 2 !== 0 || height % 2 !== 0) return null;
 
-  const bitrate = options.bitrate ?? Math.round(width * height * fps * 0.1);
+  const bitrate = options.bitrate ?? Math.round(width * height * fps * BITS_PER_PIXEL);
   // Three steps down, in order: a fixed-function encoder wherever it lives,
   // graphics card or processor; then the browser's own software encoder; and
   // when neither configures, the caller's WebAssembly path.
@@ -81,6 +82,8 @@ export async function createHardwareEncoder(options: EncoderOptions): Promise<Ha
         height,
         framerate: fps,
         bitrate,
+        bitrateMode: 'variable',
+        latencyMode: 'quality',
         hardwareAcceleration: acceleration,
         avc: { format: 'avc' },
       };

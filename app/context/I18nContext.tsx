@@ -1,5 +1,6 @@
-import React, { createContext, useContext, useState, ReactNode } from 'react';
+import React, { createContext, useContext, useEffect, useState, ReactNode } from 'react';
 import { translations, Language, LANGUAGE_NAMES, TranslationKey } from '../i18n/translations';
+import { ruFixPlayerDj } from '../i18n/ruFixPlayerDj';
 
 interface I18nContextType {
   language: Language;
@@ -16,21 +17,50 @@ const I18nContext: React.Context<I18nContextType | undefined> =
   import.meta.hot?.data.i18nContext ?? createContext<I18nContextType | undefined>(undefined);
 if (import.meta.hot) import.meta.hot.data.i18nContext = I18nContext;
 
-export const I18nProvider: React.FC<{ children: ReactNode }> = ({ children }) => {
-  const [language, setLanguage] = useState<Language>(() => {
-    const stored = localStorage.getItem('language') as Language;
-    if (stored && stored in LANGUAGE_NAMES) return stored;
-    if (typeof navigator !== 'undefined' && navigator.language?.startsWith('ru')) return 'ru';
-    if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
-    return 'en';
-  });
+const languageStorageKey = 'language';
+
+function readLanguage(): Language {
+  const stored = localStorage.getItem(languageStorageKey);
+  if (stored && Object.prototype.hasOwnProperty.call(LANGUAGE_NAMES, stored)) return stored as Language;
+  if (typeof navigator !== 'undefined' && navigator.language?.startsWith('ru')) return 'ru';
+  if (typeof navigator !== 'undefined' && navigator.language?.startsWith('pt')) return 'pt';
+  if (typeof navigator !== 'undefined' && /^hu(?:-|$)/i.test(navigator.language)) return 'hu';
+  if (typeof navigator !== 'undefined' && /^de(?:-|$)/i.test(navigator.language)) return 'de';
+  return 'en';
+}
+
+export const I18nProvider: React.FC<{
+  children: ReactNode;
+  documentTitleKey?: 'studioWindowTitle' | 'vizTitle';
+}> = ({ children, documentTitleKey = 'studioWindowTitle' }) => {
+  const [language, setLanguage] = useState(readLanguage);
+
+  useEffect(() => {
+    const syncLanguage = (event: StorageEvent) => {
+      if (event.storageArea === localStorage && (event.key === languageStorageKey || event.key === null)) {
+        setLanguage(readLanguage());
+      }
+    };
+    window.addEventListener('storage', syncLanguage);
+    setLanguage(readLanguage());
+    return () => window.removeEventListener('storage', syncLanguage);
+  }, []);
+
+  useEffect(() => {
+    document.title = documentTitleKey === 'studioWindowTitle'
+      ? ruFixPlayerDj[language].studioWindowTitle
+      : translations[language][documentTitleKey] || documentTitleKey;
+    document.documentElement.lang = language;
+  }, [language, documentTitleKey]);
 
   const handleSetLanguage = (lang: Language) => {
     setLanguage(lang);
-    localStorage.setItem('language', lang);
+    localStorage.setItem(languageStorageKey, lang);
   };
 
   const t = (key: TranslationKey): string => {
+    if (language === 'hu') return translations.hu[key];
+    if (language === 'de') return translations.de[key];
     return translations[language][key] || key;
   };
 

@@ -6,6 +6,7 @@ import newsData from '../data/news.json';
 import { hubStateChanged, useHubState } from '../services/studioQueries';
 import { hubMediaUrl, hubText, reportLinkClick, reportNotice, type HubButton, type HubItem } from '../services/studioHub';
 import { openExternal } from '../services/externalLinks';
+import { markNewsSeen } from '../services/newsSeen';
 import changelogData from '../data/changelog.json';
 
 type TabId = 'news' | 'changelog';
@@ -204,6 +205,7 @@ const ChangelogTab: React.FC = () => {
 export const NewsPage: React.FC<{ onOpen?: (target: NonNullable<HubButton['target']>) => void }> = ({ onOpen }) => {
   const { t, language } = useI18n();
   const [activeTab, setActiveTab] = useState<TabId>('news');
+  const dateFormatter = new Intl.DateTimeFormat(language, { dateStyle: 'long', timeZone: 'UTC' });
 
   const localize = (value: LocalizedString): string => {
     if (typeof value === 'string') return value;
@@ -237,6 +239,8 @@ export const NewsPage: React.FC<{ onOpen?: (target: NonNullable<HubButton['targe
   const allNews = [...hubNews.filter((n) => !bundledIds.has(n.id.slice(4))), ...(newsData as NewsItem[])]
     .sort((a, b) => b.date.localeCompare(a.date));
   const activeNews = allNews.filter(n => !dismissedNews.has(n.id));
+  const shownIds = allNews.map(n => n.id).join(',');
+  useEffect(() => { if (shownIds) markNewsSeen(shownIds.split(',')); }, [shownIds]);
   const dismissed = allNews.filter(n => dismissedNews.has(n.id));
 
   // the hub's news count as its notices do: seen once a launch, clicks by button or link, closes
@@ -282,8 +286,13 @@ export const NewsPage: React.FC<{ onOpen?: (target: NonNullable<HubButton['targe
     }
   };
 
-  const renderCard = (item: NewsItem, isDismissed: boolean) => (
-    <div
+  const renderCard = (item: NewsItem, isDismissed: boolean) => {
+    const date = /^\d{4}-\d{2}-\d{2}$/.test(item.date) ? new Date(`${item.date}T00:00:00Z`) : null;
+    const dateLabel = date && Number.isFinite(date.getTime()) && date.toISOString().slice(0, 10) === item.date
+      ? dateFormatter.format(date)
+      : item.date;
+
+    return <div
       key={item.id}
       className={`
         group rounded-2xl border transition-all duration-200
@@ -299,15 +308,16 @@ export const NewsPage: React.FC<{ onOpen?: (target: NonNullable<HubButton['targe
             <h3 className="text-base sm:text-lg font-semibold text-zinc-900 dark:text-zinc-100 leading-snug">
               {localize(item.title)}
             </h3>
-            <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">{item.date}</p>
+            <p className="text-xs text-zinc-400 dark:text-zinc-500 mt-1">{dateLabel}</p>
           </div>
           {!isDismissed ? (
             <button
               onClick={() => dismissNewsItem(item.id)}
-              className="opacity-0 group-hover:opacity-100 p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 transition-all shrink-0"
+              className="opacity-0 group-hover:opacity-100 focus-visible:opacity-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-blue-600 dark:focus-visible:outline-blue-400 p-1.5 rounded-lg text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-300 hover:bg-zinc-100 dark:hover:bg-white/10 transition-all shrink-0"
+              aria-label={t('dismiss')}
               title={t('dismiss')}
             >
-              <X size={16} />
+              <X size={16} aria-hidden="true" />
             </button>
           ) : (
             <button
@@ -381,8 +391,8 @@ export const NewsPage: React.FC<{ onOpen?: (target: NonNullable<HubButton['targe
           </div>
         )}
       </div>
-    </div>
-  );
+    </div>;
+  };
 
   return (
     <div className="flex-1 bg-white dark:bg-black overflow-y-auto p-6 lg:p-10 pb-32 transition-colors duration-300">

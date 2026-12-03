@@ -1,7 +1,9 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
 import { Song, Playlist } from '../types';
-import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight } from 'lucide-react';
+import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight, Mic } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { soundSourceStrings } from '../i18n/soundSource';
 import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { useSongActions } from '../context/SongActionsContext';
 import { deleteNativePlaylist } from '../services/nativeLibrary';
@@ -14,17 +16,21 @@ import { foldStems } from '../services/songStems';
 import { LegacyLibraryPreview, type LegacySource } from './LegacyLibraryPreview';
 import { LibraryTrash } from './LibraryTrash';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { SoundSource } from './kit/SoundSource';
+import { Tabs } from './kit/Tabs';
 
 /** The liked songs are read from the latest like first. */
 const LIKED_ORDERS: SongOrder[] = ['likedNewest', ...SONG_ORDERS];
 
-type LibraryTab = 'all' | 'playlists' | 'albums' | 'liked' | 'import' | 'trash';
+type LibraryTab = 'all' | 'playlists' | 'albums' | 'liked' | 'recordings' | 'import' | 'trash';
 const TAB_KEY = 'studio.library.tab';
 /** The tab last open: coming back from a playlist lands on the playlists. */
 function readTab(): LibraryTab {
   try {
     const kept = window.sessionStorage.getItem(TAB_KEY);
-    return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'import' || kept === 'trash' ? kept : 'all';
+    return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'recordings' || kept === 'import' || kept === 'trash' ? kept : 'all';
   } catch {
     return 'all';
   }
@@ -100,13 +106,19 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     onOpenCoverRegen,
     detailsSongId,
 }) => {
-    const { t, songCount } = useI18n();
+    const { t, songCount, language } = useI18n();
+    const strings = soundSourceStrings[language];
     const songActions = useSongActions();
     const [activeTab, setTab] = useState<LibraryTab>(readTab);
-    const setActiveTab = (tab: LibraryTab) => {
+    const tabNow = useRef(activeTab);
+    tabNow.current = activeTab;
+    const setActiveTab = useCallback((tab: LibraryTab) => {
         setTab(tab);
         try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
-    };
+    }, []);
+    const libraryRef = useRef<HTMLDivElement>(null);
+    const [reveal, setReveal] = useState<{ songId: string; listReset?: boolean } | null>(null);
+    const [listRevision, setListRevision] = useState(0);
     const [playlistMenu, setPlaylistMenu] = useState<{ playlist: Playlist; at: { x: number; y: number } } | null>(null);
     const [editing, setEditing] = useState<Playlist | null>(null);
     const [deleting, setDeleting] = useState<Playlist | null>(null);
@@ -137,7 +149,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }
     };
     const [importing, setImporting] = useState(false);
-    const [importError, setImportError] = useState<string | null>(null);
+    const [importError, setImportError] = useState<Failure | null>(null);
     const importInput = useRef<HTMLInputElement | null>(null);
 
     /// Imports an existing MP3, WAV, FLAC or OGG into the local library. The service
@@ -160,7 +172,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             }
             onImported?.(done);
         } catch (reason) {
-            setImportError(reason instanceof Error ? reason.message : 'Import failed.');
+            setImportError(failureOf('audioImport', reason));
         } finally {
             setImporting(false);
         }
@@ -169,6 +181,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     // the list of a tab: the same rows, search, filters and selection as the create page's
     const songList = (songs: Song[], orderKey: string, orders: SongOrder[], defaultOrder: SongOrder, emptyMessage?: string) => (
         <SongList
+            key={listRevision}
             embedded
             songs={songs}
             librarySongs={allSongs}
@@ -195,23 +208,61 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     );
     // a stem is part of its song: the tab counts what the list under it counts
     const songsInLibrary = useMemo(() => foldStems(allSongs.filter(song => !isCard(song)), allSongs).songs.length, [allSongs]);
-    const tabButton = (tab: LibraryTab, label: string, count?: number) => (
-        <button
-            type="button"
-            role="tab"
-            aria-selected={activeTab === tab}
-            onClick={() => setActiveTab(tab)}
-            className={`relative whitespace-nowrap pb-3 text-sm font-bold transition-colors ${activeTab === tab ? 'text-zinc-900 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
-        >
-            {label}
-            {count !== undefined && <span className="ml-1.5 text-xs font-medium text-zinc-400">{count}</span>}
-            {activeTab === tab && <div className="absolute bottom-0 left-0 right-0 h-0.5 rounded-full bg-green-500"></div>}
-        </button>
-    );
+    const recordedSongs = useMemo(() => allSongs.filter(song => song.fromPerson), [allSongs]);
+
+    useEffect(() => {
+        const requestReveal = (event: Event) => {
+            const songId = (event as CustomEvent<{ songId: string }>).detail?.songId;
+            if (songId) setReveal({ songId });
+        };
+        window.addEventListener('yue:library-reveal', requestReveal);
+        return () => window.removeEventListener('yue:library-reveal', requestReveal);
+    }, []);
+
+    useEffect(() => {
+        const library = libraryRef.current;
+        if (!reveal || !library) return;
+        const { songId } = reveal;
+        const tabSongs = activeTab === 'all' ? allSongs : activeTab === 'liked' ? likedSongs : activeTab === 'recordings' ? recordedSongs : [];
+        const { songs, stemsOf } = foldStems(tabSongs, allSongs);
+        const parent = [...stemsOf].find(([, stems]) => stems.some(song => song.id === songId))?.[0];
+        if (!parent && !songs.some(song => song.id === songId)) {
+            if (activeTab !== 'all') setActiveTab('all');
+            return;
+        }
+
+        const row = (id: string) => [...library.querySelectorAll<HTMLElement>('[data-mcp-context^="song "]')]
+            .find(element => element.dataset.mcpContext?.startsWith(`song ${id}:`));
+        const scrollToSong = () => {
+            const target = row(songId);
+            if (!target) return false;
+            target.scrollIntoView?.({ block: 'nearest' });
+            setReveal(null);
+            return true;
+        };
+        if (scrollToSong()) return;
+
+        const toggle = parent && row(parent)?.nextElementSibling?.querySelector<HTMLButtonElement>(':scope > button[aria-expanded="false"]');
+        if (toggle) {
+            const observer = new MutationObserver(() => {
+                if (scrollToSong()) observer.disconnect();
+            });
+            observer.observe(library, { childList: true, subtree: true });
+            toggle.click();
+            return () => observer.disconnect();
+        }
+
+        if (!reveal.listReset) {
+            // SongList owns the search and filter state; a fresh list starts unfiltered.
+            setListRevision(revision => revision + 1);
+            setReveal({ songId, listReset: true });
+        }
+    }, [reveal, activeTab, allSongs, likedSongs, recordedSongs, setActiveTab]);
+
 
     return (
         <>
-        <div className="min-w-0 flex-1 overflow-y-auto bg-white p-4 pb-32 transition-colors duration-300 dark:bg-black sm:p-6 lg:p-10">
+        <div ref={libraryRef} className="min-w-0 flex-1 overflow-y-auto bg-white p-4 pb-32 transition-colors duration-300 dark:bg-black sm:p-6 lg:p-10">
              <div className="mb-8 flex flex-col items-start justify-between gap-3 sm:flex-row sm:items-center">
                 <h1 className="min-w-0 truncate text-2xl font-bold text-zinc-900 dark:text-white sm:text-3xl">{t('yourLibrary')}</h1>
                 <div className="flex flex-wrap items-center gap-2">
@@ -225,20 +276,27 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
              </div>
 
              {/* Tabs, and the order of the list they show */}
-             <div role="tablist" className="mb-8 flex min-w-0 flex-wrap items-center gap-x-5 gap-y-1 border-b border-zinc-200 pb-1 dark:border-white/10">
-                 {tabButton('all', t('allSongs'), songsInLibrary)}
-                 {tabButton('liked', t('likedTab'), likedSongs.length)}
-                 {tabButton('playlists', t('playlists'), ordinaryPlaylists.length)}
-                  {tabButton('albums', t('albums'), albums.length)}
-                 {tabButton('import', t('importAudioTab'))}
-                 {tabButton('trash', t('trashTab'))}
-             </div>
+             <Tabs<LibraryTab> value={activeTab} onChange={setActiveTab} label={t('yourLibrary')} options={[
+                 { value: 'all', label: t('allSongs'), count: songsInLibrary },
+                 { value: 'liked', label: t('likedTab'), count: likedSongs.length },
+                 { value: 'recordings', label: strings.recordingsTab, count: recordedSongs.length },
+                 { value: 'playlists', label: t('playlists'), count: ordinaryPlaylists.length },
+                 { value: 'albums', label: t('albums'), count: albums.length },
+                 { value: 'import', label: t('importAudioTab') },
+                 { value: 'trash', label: t('trashTab') },
+             ]} />
              {activeTab === 'trash' && <LibraryTrash onToast={onToast} />}
 
              {/* Content */}
              {activeTab === 'all' && (allSongs.length === 0
                  ? <div className="text-sm text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</div>
                  : songList(allSongs, 'library', SONG_ORDERS, 'newest'))}
+             {activeTab === 'recordings' && (recordedSongs.length === 0 ? (
+                 <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 px-6 py-16 text-center dark:border-white/5 dark:bg-white/2">
+                     <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-100 dark:bg-white/5"><Mic size={30} className="text-zinc-400" /></div>
+                     <p className="max-w-sm text-sm text-zinc-500">{strings.recordingsEmpty}</p>
+                 </div>
+             ) : songList(recordedSongs, 'recordings', SONG_ORDERS, 'newest'))}
              {activeTab === 'liked' && likedSongs.length === 0 && (
                  <div className="flex flex-col items-center justify-center gap-3 rounded-2xl border border-dashed border-zinc-200 bg-zinc-50 px-6 py-16 text-center dark:border-white/5 dark:bg-white/2">
                      <div className="flex h-16 w-16 items-center justify-center rounded-full bg-zinc-100 dark:bg-white/5"><Heart size={30} className="text-zinc-400" /></div>
@@ -362,10 +420,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                                      <h3 className="truncate font-bold text-zinc-900 dark:text-white">{playlist.name}</h3>
                                      <p className="line-clamp-2 text-sm text-zinc-500 dark:text-zinc-400">{playlist.description || songCount(songs.length)}</p>
                                      {bin.isSuccess && availability.inBin.length > 0 && (
-                                         <p className="text-xs text-amber-500">{t('collectionInBin').replace('{count}', String(availability.inBin.length))}</p>
+                                         <Notice variant="plain" role={null} text={t('collectionInBin').replace('{count}', String(availability.inBin.length))} />
                                      )}
                                      {bin.isSuccess && availability.missingIds.length > 0 && (
-                                         <p className="text-xs text-amber-500">{t('collectionMissing').replace('{count}', String(availability.missingIds.length))}</p>
+                                         <Notice variant="plain" role={null} text={t('collectionMissing').replace('{count}', String(availability.missingIds.length))} />
                                      )}
                                  </div>
                                  <button
@@ -421,15 +479,15 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                      <Upload size={26} className="mx-auto text-zinc-400" />
                      <p className="mt-3 text-sm font-medium text-zinc-700 dark:text-zinc-200">{t('importAudioTitle')}</p>
                      <p className="mt-1 text-xs text-zinc-500">{t('importAudioHint')}</p>
-                     <button
+                     <PrimaryButton
                          type="button"
                          onClick={() => importInput.current?.click()}
                          disabled={importing}
-                         className="mt-4 inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50"
+                         className="mt-4"
                      >
                          {importing ? <Loader2 size={15} className="animate-spin" /> : <Upload size={15} />}
                          {t('chooseFiles')}
-                     </button>
+                     </PrimaryButton>
                      <input
                          ref={importInput}
                          type="file"
@@ -438,7 +496,20 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                          className="hidden"
                          onChange={(event) => { void importAudio(event.target.files); event.target.value = ''; }}
                      />
-                     {importError && <p role="alert" className="mt-3 text-xs text-rose-600 dark:text-rose-300">{importError}</p>}
+                     {importError && <div className="mt-3"><FailureNote compact failure={importError} onClose={() => setImportError(null)} /></div>}
+                 </div>
+             )}
+             {activeTab === 'import' && (
+                 <div className="mt-4 rounded-2xl border-2 border-zinc-300 p-4 dark:border-white/15">
+                     <SoundSource
+                         place="library-record"
+                         label={strings.recordFromMic}
+                         sources={['mic']}
+                         need={{ min: 1, good: 10, max: 600 }}
+                         value={null}
+                         titleFor={() => `${strings.recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`}
+                         onChange={pick => { if (pick && tabNow.current === 'import') setActiveTab('recordings'); }}
+                     />
                  </div>
              )}
         </div>

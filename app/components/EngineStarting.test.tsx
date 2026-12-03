@@ -3,7 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { EngineStarting } from './EngineStarting';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.mock('../services/studioQueries', () => ({ SELF_READ: { 'x-hub-skip': '1' } }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
@@ -18,6 +18,21 @@ afterEach(() => {
 });
 
 describe('engine start poll', () => {
+  it('offers Diagnostics when the engine runtime cannot be installed', async () => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === '/setup/status' ? { engine_runtime: { ready: false, error: 'installation failed' } } : {},
+    })));
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<EngineStarting />));
+
+    const note = host.querySelector('[role="alert"]');
+    expect(note?.textContent).toContain('engineStartFailed');
+    expect([...note!.querySelectorAll('button')].some(button => button.textContent === 'Diagnostics')).toBe(true);
+  });
+
   it('a page drawn again with a new onReady asks no sooner than the pause', async () => {
     vi.useFakeTimers();
     let asked = 0;

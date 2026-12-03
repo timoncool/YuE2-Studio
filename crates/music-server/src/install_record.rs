@@ -41,6 +41,10 @@ const KEY_FILES: &[(&str, &str, u64)] = &[
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-12.4-x64.zip", "ggml-cuda.dll", 789_349_376),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-vulkan-x64.zip", "ggml-vulkan.dll", 44_831_232),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cpu-x64.zip", "ggml-cpu-haswell.dll", 1_503_232),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cuda-13.5-x64.zip", "ggml-cuda.dll", 223_461_376),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cuda-12.4-x64.zip", "ggml-cuda.dll", 800_359_936),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-vulkan-x64.zip", "ggml-vulkan.dll", 47_756_800),
+    ("https://github.com/ggml-org/llama.cpp/releases/download/b12887/llama-b12887-bin-win-cpu-x64.zip", "ggml-cpu-haswell.dll", 1_515_008),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip", "onnxruntime.dll", 17_253_728),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip", "onnxruntime.dll", 20_602_168),
     ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-bin-win-cuda-13.5-x64.zip", "cublasLt64_13.dll", 499_102_832),
@@ -52,8 +56,8 @@ const KEY_FILES: &[(&str, &str, u64)] = &[
     ("https://developer.download.nvidia.com/compute/cudnn/redist/cudnn/windows-x86_64/cudnn-windows-x86_64-8.9.7.29_cuda11-archive.zip", "cudnn64_8.dll", 288_296),
     ("https://files.pythonhosted.org/packages/20/e2/fc9a0e985249d873150276d5afb02e39a66817fedbf1a385724393e505ed/nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "cublasLt64_12.dll", 668_673_536),
     // BSRoformer.cpp and transcribe.cpp all-variants archives: the cli/library is one file across the builds, so a build's key is its GPU module (unique by build and version); the processor build, which has none, keeps the cli/library.
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-cuda13-x64.zip", "ggml-cuda.dll", 129_091_584),
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-cpu-x64.zip", "bs_roformer-cli.exe", 183_808),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-cuda13-x64.zip", "ggml-cuda.dll", 129_633_280),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-cpu-x64.zip", "bs_roformer-cli.exe", 185_856),
     ("https://github.com/timoncool/transcribe.cpp/releases/download/engine-0.2.1/transcribe-windows-cuda13-x64.zip", "ggml-cuda.dll", 140_795_392),
     ("https://github.com/timoncool/transcribe.cpp/releases/download/engine-0.2.1/transcribe-windows-cuda12-x64.zip", "transcribe.dll", 2_052_096),
     ("https://github.com/timoncool/transcribe.cpp/releases/download/engine-0.2.1/transcribe-windows-vulkan-x64.zip", "ggml-vulkan.dll", 45_308_928),
@@ -356,9 +360,9 @@ mod tests {
     fn every_pinned_windows_archive_names_its_key_file() {
         let archive = |url: &str| url.ends_with(".zip") || url.ends_with(".nupkg");
         let mut missing: Vec<&str> = Vec::new();
-        let downloads = crate::lyrics_sync::ASSETS
-            .iter()
-            .chain(crate::engine_runtime::ASSETS)
+        let downloads = crate::lyrics_sync::assets()
+            .into_iter()
+            .chain(crate::engine_runtime::assets())
             // the builds a studio downloaded before records: CUDA 13 and the processor
             .chain([crate::separation::RoformerBuild::Cuda13, crate::separation::RoformerBuild::Cpu].into_iter().filter_map(crate::separation::roformer_asset));
         for asset in downloads.filter(|asset| asset.kind == crate::downloads::AssetKind::Runtime && archive(asset.url)) {
@@ -366,7 +370,7 @@ mod tests {
                 missing.push(asset.url);
             }
         }
-        for asset in crate::assistant_runtime::ASSETS.iter().filter(|asset| asset.kind == crate::assistant_runtime::AssetKind::Runtime && archive(asset.url)) {
+        for asset in crate::assistant_runtime::assets().into_iter().filter(|asset| asset.kind == crate::assistant_runtime::AssetKind::Runtime && archive(asset.url)) {
             if key_file(asset.url).is_none() {
                 missing.push(asset.url);
             }

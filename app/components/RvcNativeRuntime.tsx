@@ -1,8 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { useI18n } from '../context/I18nContext';
 import { rvcApplyStrings } from '../i18n/rvcApply';
 import { poll } from '../services/poll';
 import { responseJson } from '../services/rvcVoices';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { WorkProgress } from './WorkProgress';
 
 interface NativeRuntime {
   supported: boolean;
@@ -23,8 +26,8 @@ export function RvcNativeRuntime({ onInstalled, disabled, metal = false }: {
   const [status, setStatus] = useState<NativeRuntime | null>(null);
   const [pending, setPending] = useState(false);
   const [starting, setStarting] = useState(false);
-  const [error, setError] = useState<string>();
-  const [statusError, setStatusError] = useState<string>();
+  const [error, setError] = useState<Failure>();
+  const [statusError, setStatusError] = useState<Failure>();
   const [retry, setRetry] = useState(0);
   const reportedInstalled = useRef(false);
 
@@ -46,7 +49,7 @@ export function RvcNativeRuntime({ onInstalled, disabled, metal = false }: {
           setPending(true);
         }
       } catch (failure) {
-        if (!controller.signal.aborted) setStatusError(failure instanceof Error ? failure.message : String(failure));
+        if (!controller.signal.aborted) setStatusError(failureOf('rvcSetup', failure));
       }
     }
     const stop = pending ? poll(refresh, 500) : undefined;
@@ -61,7 +64,7 @@ export function RvcNativeRuntime({ onInstalled, disabled, metal = false }: {
       await responseJson(await fetch(url, { method: 'POST' }));
       setPending(true);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('rvcInstall', failure));
     } finally {
       setStarting(false);
     }
@@ -72,16 +75,12 @@ export function RvcNativeRuntime({ onInstalled, disabled, metal = false }: {
       setStatus(await responseJson<NativeRuntime>(await fetch(url, { method: 'DELETE' })));
       setPending(false);
     } catch (failure) {
-      setError(failure instanceof Error ? failure.message : String(failure));
+      setError(failureOf('componentCancel', failure));
     }
   }
 
   if (statusError && !pending) {
-    return <div className="space-y-1">
-      <p role="alert" className="text-rose-600 dark:text-rose-300">{statusError}</p>
-      <button type="button" className="font-semibold text-pink-600 underline dark:text-pink-300"
-        onClick={() => { setStatusError(undefined); setRetry(value => value + 1); }}>{labels.retry}</button>
-    </div>;
+    return <FailureNote failure={statusError} action={{ label: labels.retry, run: () => { setStatusError(undefined); setRetry(value => value + 1); } }} />;
   }
   if (!status?.supported || status.installed) return null;
   const bytes = new Intl.NumberFormat(language, { style: 'unit', unit: 'megabyte', maximumFractionDigits: 0 })
@@ -91,19 +90,14 @@ export function RvcNativeRuntime({ onInstalled, disabled, metal = false }: {
     <div className="space-y-1">
       {pending ? (
         <>
-          <p role="status">{labels.installing}</p>
-          {download && download.total_bytes > 0 && (
-            <progress className="w-full accent-pink-500" aria-label={labels.installing}
-              value={Math.min(download.downloaded_bytes, download.total_bytes)} max={download.total_bytes} />
-          )}
-          <button type="button" className="font-semibold text-pink-600 underline dark:text-pink-300"
-            onClick={() => void cancel()}>{t('cancel')}</button>
+          <WorkProgress label={labels.installing} percent={download && download.total_bytes > 0
+            ? Math.min(100, Math.floor(100 * download.downloaded_bytes / download.total_bytes)) : null} />
+          <SecondaryButton className="mt-2" onClick={() => void cancel()}>{t('cancel')}</SecondaryButton>
         </>
       ) : (
-        <button type="button" disabled={disabled || starting} className="font-semibold text-pink-600 underline disabled:opacity-50 dark:text-pink-300"
-          onClick={() => void install()}>{labels.installNative} · {bytes}</button>
+        <PrimaryButton disabled={disabled || starting} onClick={() => void install()}>{labels.installNative} · {bytes}</PrimaryButton>
       )}
-      {(error || statusError || download?.error) && <p role="alert" className="text-rose-600 dark:text-rose-300">{error || statusError || download?.error}</p>}
+      {(error || statusError || download?.error) && <FailureNote failure={error || statusError || failureOf('component', download?.error)} />}
     </div>
   );
 }

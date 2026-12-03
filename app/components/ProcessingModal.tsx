@@ -1,15 +1,24 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { PrimaryButton } from './kit/Buttons';
+import { Dialog } from './kit/Dialog';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import { failureStrings } from '../i18n/failures';
 import { AudioWaveform } from './AudioWaveform';
-import { AudioCompare } from './AudioCompare';
-import { AlertTriangle, Check, FolderOpen, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2, X } from 'lucide-react';
+import { AudioCompare } from './kit/AudioCompare';
+import { AlertTriangle, Check, Loader2, Plus, RefreshCw, Search, SlidersHorizontal, Trash2, Wand2 } from 'lucide-react';
 import { Song } from '../types';
+import { processingUnitStrings } from '../i18n/processing';
 import { useI18n } from '../context/I18nContext';
-import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { apiUrl } from '../services/apiBase';
 import { SELF_READ } from '../services/studioQueries';
 import { activeVersionLabel } from '../services/songDownload';
 import { NumberField } from './NumberField';
+import Combobox from './kit/Combobox';
 import { mapNativeLibrarySong } from '../services/nativeLibrary';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
 
 /**
  * Processing a finished track: noise reduction, the Spectral Lifter, vocal
@@ -47,20 +56,13 @@ interface VstSlot {
   enabled: boolean;
 }
 
-interface LibraryEntry {
-  id: string;
-  title: string;
-  audio_path?: string | null;
-}
-
 const CARD = 'rounded-xl border border-zinc-200 p-3 dark:border-white/10';
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
-const Toggle: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint: string }> = ({ checked, onChange, label, hint }) => (
+const Toggle: React.FC<{ checked: boolean; onChange: (value: boolean) => void; label: string; hint: string; hintMore?: string }> = ({ checked, onChange, label, hint, hintMore }) => (
   <div className="flex items-start justify-between gap-3">
     <div className="min-w-0">
-      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{label}</p>
+      <p className="text-sm font-semibold text-zinc-900 dark:text-white">{label}{hintMore && <>{' '}<Hint text={hintMore} /></>}</p>
       <p className="mt-0.5 text-[11px] leading-4 text-zinc-500">{hint}</p>
     </div>
     <button
@@ -87,7 +89,7 @@ const Slider: React.FC<{ label: string; value: number; min: number; max: number;
 );
 
 export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose, onKept }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const tt = t as unknown as (key: string) => string;
 
   const [denoiseOn, setDenoiseOn] = useState(false);
@@ -112,12 +114,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [sourceDuration, setSourceDuration] = useState(0);
   const [normalizeOn, setNormalizeOn] = useState(false);
   const [peakClip, setPeakClip] = useState(10);
-  const [referenceMode, setReferenceMode] = useState<'library' | 'file'>('library');
-  const [referenceSong, setReferenceSong] = useState<LibraryEntry | null>(null);
-  const [upload, setUpload] = useState<{ upload_id: string; name: string } | null>(null);
-  const [uploading, setUploading] = useState(false);
-  const [library, setLibrary] = useState<LibraryEntry[]>([]);
-  const [query, setQuery] = useState('');
+  const [referencePick, setReferencePick] = useState<SoundPick | null>(null);
 
   const [run, setRun] = useState<Run | null>(null);
   // what the running preview was made with, fixed when it starts
@@ -125,17 +122,6 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [error, setError] = useState<string | null>(null);
   const [keeping, setKeeping] = useState(false);
   const kept = useRef(false);
-  const filePicker = useRef<HTMLInputElement | null>(null);
-
-  useEffect(() => {
-    void fetch('/v1/library/songs')
-      .then(async response => {
-        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        return response.json() as Promise<LibraryEntry[]>;
-      })
-      .then(list => setLibrary(list.filter(entry => entry.audio_path && entry.id !== song.id)))
-      .catch((problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem)));
-  }, [song.id]);
 
   useEffect(() => {
     void fetch('/v1/processing/vst')
@@ -211,15 +197,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     if (!kept.current) void fetch('/v1/processing/discard', { method: 'POST' }).catch(() => undefined);
   }, []);
 
-  const visible = useMemo(() => {
-    const needle = query.trim().toLowerCase();
-    return (needle ? library.filter(entry => entry.title.toLowerCase().includes(needle)) : library).slice(0, 60);
-  }, [library, query]);
-
-  const reference = referenceMode === 'library'
-    ? referenceSong && { type: 'song', song_id: referenceSong.id }
-    : upload && { type: 'upload', upload_id: upload.upload_id };
-  const referenceTitle = referenceMode === 'library' ? referenceSong?.title : upload?.name;
+  const reference = referencePick && { type: 'song', song_id: referencePick.songId };
+  const referenceTitle = referencePick?.title;
   const vstReady = vstChain.some(slot => slot.enabled);
   const nothing = !denoiseOn && !lifterOn && !naturalizeOn && !(vstOn && vstReady) && !masterOn && !normalizeOn;
   const startSeconds = Number(regionStart);
@@ -228,25 +207,6 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     Number.isFinite(endSeconds) && startSeconds >= 0 && endSeconds > startSeconds &&
     (!sourceDuration || endSeconds <= sourceDuration);
   const ready = !nothing && (!masterOn || Boolean(reference)) && (!regionOn || regionValid);
-
-  const uploadReference = async (file: File | undefined) => {
-    if (!file) return;
-    setUploading(true);
-    setError(null);
-    try {
-      const form = new FormData();
-      form.append('audio', file, file.name);
-      const response = await fetch('/v1/processing/reference', { method: 'POST', body: form });
-      const body = await response.json().catch(() => ({}));
-      if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      setUpload(body);
-    } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
-      setUploading(false);
-      if (filePicker.current) filePicker.current.value = '';
-    }
-  };
 
   const start = async () => {
     if (!ready || running) return;
@@ -287,7 +247,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     if (naturalizeOn) parts.push(`${t('processNaturalize')} ${naturalizeAmount.toFixed(2)}`);
     if (vstOn && vstReady) parts.push(`VST (${vstChain.filter(slot => slot.enabled).map(slot => slot.name).join(', ')})`);
     if (masterOn) parts.push(referenceTitle ? `${t('processStage_master')} · ${referenceTitle}` : t('processStage_master'));
-    if (normalizeOn) parts.push(`${t('processStage_normalize')} ${peakClip}`);
+    if (normalizeOn) parts.push(`${t('processStage_normalize')} (${t('peakClipLabel').toLowerCase()} ${peakClip} ${processingUnitStrings[language].perMillion})`);
     // a processed version processed again carries its whole chain
     const earlier = activeVersionLabel(song);
     return [earlier, parts.join(' + ')].filter(Boolean).join(' → ');
@@ -319,17 +279,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const previewUrl = useMemo(() => (preview ? apiUrl(`/v1/processing/preview?t=${Date.now()}`) : ''), [preview]);
 
   return (
-    <div className="fixed inset-0 z-70 flex items-center justify-center bg-black/60 p-4" onClick={onClose}>
-      <div className="flex max-h-[calc(var(--vh)*92)] w-full max-w-lg flex-col overflow-hidden rounded-2xl bg-white shadow-2xl dark:bg-zinc-900" onClick={event => event.stopPropagation()}>
-        <div className="flex items-center justify-between border-b border-zinc-200 px-5 py-4 dark:border-white/10">
-          <h3 className="flex items-center gap-2 text-base font-bold text-zinc-900 dark:text-white">
-            <Wand2 size={17} className="text-pink-500" /> {t('processTitle')}
-          </h3>
-          <button type="button" onClick={onClose} className="text-zinc-400 hover:text-zinc-600 dark:hover:text-zinc-200" aria-label={t('cancel')}>
-            <X size={18} />
-          </button>
-        </div>
-
+    <Dialog title={<><Wand2 size={17} className="text-pink-500" aria-hidden="true" /> {t('processTitle')}</>}
+      closeLabel={t('cancel')} onClose={onClose}>
         <div className="space-y-3 overflow-y-auto p-5">
           <div className="min-w-0">
             <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
@@ -390,7 +341,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 {vstOn && (
                   <div className="mt-3 space-y-2">
                     {!vstAvailable ? (
-                      <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processVstMissing')}</p>
+                      <Notice variant="plain" role={null} text={t('processVstMissing')} />
                     ) : vstPlugins === null ? (
                       <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
                         {scanning ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
@@ -415,12 +366,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                           <p className="text-[11px] text-zinc-500">{t('processVstNone')}</p>
                         ) : (
                           <div className="flex items-center gap-2">
-                            <select value={vstPick} onChange={event => setVstPick(event.target.value)} className={CONTROL} aria-label={t('processVstChoose')}>
-                              <option value="">{t('processVstChoose')}</option>
-                              {vstPlugins.map(plugin => (
-                                <option key={`${plugin.path}-${plugin.name}`} value={plugin.path}>{plugin.vendor ? `${plugin.name} · ${plugin.vendor}` : plugin.name}</option>
-                              ))}
-                            </select>
+                            <Combobox value={vstPick} onChange={setVstPick} className="min-w-0 flex-1" inputClassName={CONTROL} label={t('processVstChoose')}
+                              options={[{ value: '', label: t('processVstChoose') }, ...vstPlugins.map(plugin => ({ value: plugin.path, label: plugin.vendor ? `${plugin.name} · ${plugin.vendor}` : plugin.name }))]} />
                             <button type="button" onClick={addVst} disabled={!vstPick} className="inline-flex shrink-0 items-center gap-1 rounded-lg border border-zinc-200 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-200">
                               <Plus size={13} />{t('processVstAdd')}
                             </button>
@@ -429,7 +376,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                         <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
                           {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{scanning ? t('processVstScanning') : t('processVstRescan')}
                         </button>
-                        {!vstReady && <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processVstEmpty')}</p>}
+                        {!vstReady && <Notice variant="plain" text={t('processVstEmpty')} />}
                       </>
                     )}
                   </div>
@@ -440,56 +387,14 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 <Toggle checked={masterOn} onChange={setMasterOn} label={t('processMaster')} hint={t('processMasterHint')} />
                 {masterOn && (
                   <div className="mt-3 space-y-2">
-                    <div role="tablist" className="flex rounded-lg bg-zinc-100 p-1 dark:bg-white/5">
-                      {(['library', 'file'] as const).map(mode => (
-                        <button
-                          key={mode}
-                          type="button"
-                          role="tab"
-                          aria-selected={referenceMode === mode}
-                          onClick={() => setReferenceMode(mode)}
-                          className={`flex-1 rounded-md py-1 text-xs font-semibold transition-all ${referenceMode === mode ? 'bg-white text-black shadow-xs dark:bg-zinc-800 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'}`}
-                        >
-                          {mode === 'library' ? t('processReferenceLibrary') : t('processReferenceFile')}
-                        </button>
-                      ))}
-                    </div>
-                    {referenceMode === 'library' ? (
-                      <div>
-                        <div className="relative">
-                          <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-                          <input value={query} onChange={event => setQuery(event.target.value)} placeholder={t('processReferenceSearch')} className={`${CONTROL} pl-9`} />
-                        </div>
-                        <div className="mt-2 max-h-40 overflow-y-auto rounded-lg border border-zinc-200 dark:border-white/10">
-                          {visible.map(entry => (
-                            <button
-                              key={entry.id}
-                              type="button"
-                              onClick={() => setReferenceSong(entry)}
-                              className={`flex w-full items-center gap-2 border-b border-zinc-100 px-3 py-1.5 text-left text-sm last:border-b-0 dark:border-white/5 ${referenceSong?.id === entry.id ? 'bg-pink-500/10' : 'hover:bg-zinc-100 dark:hover:bg-white/5'}`}
-                            >
-                              <span className="min-w-0 flex-1 truncate text-zinc-800 dark:text-zinc-200">{entry.title}</span>
-                              {referenceSong?.id === entry.id && <Check size={14} className="shrink-0 text-pink-500" />}
-                            </button>
-                          ))}
-                        </div>
-                      </div>
-                    ) : (
-                      <div className="flex items-center gap-2">
-                        <button type="button" onClick={() => filePicker.current?.click()} disabled={uploading} className="inline-flex shrink-0 items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
-                          {uploading ? <Loader2 size={13} className="animate-spin" /> : <FolderOpen size={13} />}
-                          {t('processReferenceChoose')}
-                        </button>
-                        <span className="min-w-0 truncate text-xs text-zinc-600 dark:text-zinc-300">{upload?.name}</span>
-                        <input ref={filePicker} type="file" accept={AUDIO_ACCEPT} className="hidden" onChange={event => void uploadReference(event.target.files?.[0])} />
-                      </div>
-                    )}
-                    {!reference && <p className="text-[11px] text-amber-600 dark:text-amber-300">{t('processReferenceNone')}</p>}
+                    <SoundSource place="master-reference" label={t('processMaster')} showLabel={false}
+                      sources={['library', 'file']} none={t('processReferenceNone')} value={referencePick}
+                      onChange={setReferencePick} disabled={running} exclude={[song.id]} />
                   </div>
                 )}
               </section>
               <section className={CARD}>
-                <Toggle checked={normalizeOn} onChange={setNormalizeOn} label={t('processNormalize')} hint={t('processNormalizeHint')} />
+                <Toggle checked={normalizeOn} onChange={setNormalizeOn} label={t('processNormalize')} hint={t('processNormalizeHint')} hintMore={t('processNormalizeHintMore')} />
                 {normalizeOn && <Slider label={t('peakClipLabel')} value={peakClip} min={0} max={30} step={1} onChange={setPeakClip} />}
               </section>
             </fieldset>
@@ -512,9 +417,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
           )}
 
           {(error || failed) && (
-            <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-              <AlertTriangle size={14} /> {error || run?.error}
-            </p>
+            <ErrorNote text={failureStrings[language].process} detail={error || run?.error} />
           )}
         </div>
 
@@ -524,9 +427,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
               <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
                 {t('processDiscard')}
               </button>
-              <button type="button" onClick={() => void keep()} disabled={keeping} className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              <PrimaryButton type="button" onClick={() => void keep()} disabled={keeping}>
                 {keeping ? <Loader2 size={14} className="animate-spin" /> : <Check size={14} />} {t('processKeep')}
-              </button>
+              </PrimaryButton>
             </>
           ) : (
             <>
@@ -534,14 +437,13 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
               <button type="button" onClick={onClose} className="rounded-lg px-4 py-2 text-sm font-medium text-zinc-500 hover:text-zinc-800 dark:hover:text-zinc-200">
                 {t('cancel')}
               </button>
-              <button type="button" onClick={() => void start()} disabled={!ready || running} className="inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:opacity-50">
+              <PrimaryButton type="button" onClick={() => void start()} disabled={!ready || running}>
                 {running ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} />} {t('processStart')}
-              </button>
+              </PrimaryButton>
             </>
           )}
         </div>
-      </div>
-    </div>
+    </Dialog>
   );
 };
 

@@ -45,4 +45,18 @@ export const songbookStrings: Record<Language, typeof en> = {
     lyricLanguage: 'Idioma da letra', approximate: 'Alinhamento estimado entre letra e notas',
     unaligned: 'Letra sem alinhamento com as notas', noShape: 'Sem posição compatível para',
   },
+  hu: {
+    title: 'Daloskönyv', transpose: 'Transzponálás (félhang)', capo: 'Capo bundja', instrument: 'Akkordfogások',
+    guitar: 'Gitár', ukulele: 'Ukulele', numbered: 'Számkotta (jianpu)', print: 'Nyomtatás A4-ben',
+    close: 'Daloskönyv bezárása', key: 'Hangnem', unavailable: 'Nem sikerült megnyitni a kottát.',
+    lyricLanguage: 'Dalszöveg nyelve', approximate: 'Dalszöveg közelítő illesztése',
+    unaligned: 'Kottához nem illesztett dalszöveg', noShape: 'Nincs megfelelő fogás ehhez:',
+  },
+  de: {
+    title: 'Liederbuch', transpose: 'Transponieren (Halbtöne)', capo: 'Kapodaster-Bund', instrument: 'Griffbilder',
+    guitar: 'Gitarre', ukulele: 'Ukulele', numbered: 'Ziffernnotation (Jianpu)', print: 'A4 drucken',
+    close: 'Liederbuch schließen', key: 'Tonart', unavailable: 'Diese Partitur konnte nicht geöffnet werden.',
+    lyricLanguage: 'Sprache des Songtexts', approximate: 'Geschätzte Zuordnung von Text zu Noten',
+    unaligned: 'Songtext ohne Zuordnung zu den Noten', noShape: 'Kein unterstütztes Griffbild für',
+  },
 };

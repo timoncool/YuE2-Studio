@@ -42,6 +42,21 @@ pub struct AuthenticatedOpenRouterRequest {
 
 pub type OpenRouterMusicStreamRequest = AuthenticatedOpenRouterRequest;
 
+/// The provider's status, alongside the existing message shown by the service.
+#[derive(Debug)]
+pub(crate) struct HttpFailure {
+    pub(crate) status: reqwest::StatusCode,
+    pub(crate) message: String,
+}
+
+impl std::fmt::Display for HttpFailure {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str(&self.message)
+    }
+}
+
+impl std::error::Error for HttpFailure {}
+
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Base64AudioInput<'a> {
     /// Ask for per-segment and per-word times.

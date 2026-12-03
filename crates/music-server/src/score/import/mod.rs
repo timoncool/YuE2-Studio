@@ -24,11 +24,12 @@ pub mod harmony;
 pub mod karaoke;
 pub mod parts;
 
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 
 use serde::Serialize;
+use serde_json::json;
 
-use super::{abc, rebuild, sections, smf, spelling, Q};
+use super::{abc, export, notation, rebuild, sections, smf, spelling, Q};
 
 const VOICE_WINDOW: (f64, f64) = (60.0, 82.0);
 const INSTRUMENT_WINDOW: (f64, f64) = (60.0, 88.0);
@@ -171,8 +172,11 @@ fn meters(song: &smf::Song) -> Vec<(u64, i64, i64)> {
     rows
 }
 
-/// `(tick, number, numerator, denominator)` for every beat up to the first downbeat at or after `end`.
-fn beats(song: &smf::Song, end: u64) -> Result<Vec<(Q, i64, i64, i64)>, String> {
+/// `(tick, number, numerator, denominator)`.
+type BeatRow = (Q, i64, i64, i64);
+
+/// Every beat up to the first downbeat at or after `end`.
+fn beats(song: &smf::Song, end: u64) -> Result<Vec<BeatRow>, String> {
     let meters = meters(song);
     let mut rows = Vec::new();
     let mut tick = Q::ZERO;
@@ -218,8 +222,12 @@ fn grid_of(notes: &[smf::Note], division: u32) -> u32 {
     16
 }
 
+fn subbeats_of(grid: u32, rows: &[BeatRow]) -> usize {
+    (i64::from(grid) / rows.iter().map(|row| row.3).min().expect("a song has beats")).max(1) as usize
+}
+
 /// The tick of every grid point: `subbeats` equal steps inside each beat, and the last beat.
-fn points_of(rows: &[(Q, i64, i64, i64)], subbeats: i64) -> Vec<Q> {
+fn points_of(rows: &[BeatRow], subbeats: i64) -> Vec<Q> {
     let mut points = Vec::new();
     for pair in rows.windows(2) {
         let step = (pair[1].0 - pair[0].0) / Q::int(subbeats);
@@ -240,6 +248,10 @@ fn snap(points: &[Q], tick: u64) -> usize {
         return points.len() - 1;
     }
     if points[at] - tick < tick - points[at - 1] { at } else { at - 1 }
+}
+
+fn snap_start(points: &[Q], tick: u64) -> usize {
+    snap(points, tick).min(points.len() - 2)
 }
 
 /// Semitones, whole octaves, that bring a middle pitch inside `window`; 0 when it is inside.
@@ -332,7 +344,7 @@ fn signature_name(sharps: i32, minor: bool) -> &'static str {
     (if minor { MINOR_KEYS } else { MAJOR_KEYS })[(sharps + 7) as usize]
 }
 
-fn keys(song: &smf::Song, weights: &[f64; 12]) -> Result<(Vec<(Q, String)>, &'static str), String> {
+fn keys(song: &smf::Song, weights: &[f64; 12], keep_signature: bool) -> Result<(Vec<(Q, String)>, &'static str), String> {
     let mut distinct: Vec<(u64, i32, bool)> = Vec::new();
     for &(tick, sharps, minor) in &song.keys {
         if distinct.last().is_none_or(|last| (last.1, last.2) != (sharps, minor)) {
@@ -346,7 +358,7 @@ fn keys(song: &smf::Song, weights: &[f64; 12]) -> Result<(Vec<(Q, String)>, &'st
     }
     if let Some(&(_, sharps, minor)) = distinct.first() {
         let root = (7 * sharps + if minor { 9 } else { 0 }).rem_euclid(12) as usize;
-        if correlation(weights, if minor { &MINOR_PROFILE } else { &MAJOR_PROFILE }, root) >= best.0 - KEY_SLACK {
+        if keep_signature || correlation(weights, if minor { &MINOR_PROFILE } else { &MAJOR_PROFILE }, root) >= best.0 - KEY_SLACK {
             return Ok((vec![(Q::ZERO, signature_name(sharps, minor).to_string())], "file"));
         }
     }
@@ -387,7 +399,7 @@ fn key_label(name: &str) -> String {
     }
 }
 
-fn bars(rows: &[(Q, i64, i64, i64)]) -> Vec<(Q, Q, i64)> {
+fn bars(rows: &[BeatRow]) -> Vec<(Q, Q, i64)> {
     let downbeats: Vec<(Q, i64)> = rows.iter().filter(|row| row.1 == 1).map(|row| (row.0, row.2)).collect();
     downbeats.windows(2).map(|pair| (pair[0].0, pair[1].0, pair[0].1)).collect()
 }
@@ -407,6 +419,190 @@ fn section_starts(song: &smf::Song, words: Option<&karaoke::Words>, bars: &[(Q, 
         }
     }
     starts
+}
+
+#[derive(Debug, Serialize)]
+#[serde(tag = "code", rename_all = "snake_case")]
+pub enum EditorError {
+    ChordUnreadable { bar: usize, beat: i64, notes: Vec<String> },
+    ChordsOverlap { bar: usize, beat: i64 },
+    SectionsOverlap { bar: usize },
+    TimingUnreadable,
+    ScoreUnwritable,
+}
+
+fn editor_pitch_name(pitch: i32, accidentals: &[i32; 7]) -> String {
+    let class = pitch.rem_euclid(12);
+    for (letter, &accidental) in abc::LETTERS.into_iter().zip(accidentals) {
+        if (abc::natural(letter) + accidental).rem_euclid(12) == class {
+            let suffix = ["bb", "b", "", "#", "##"][(accidental + 2) as usize];
+            return format!("{letter}{suffix}");
+        }
+    }
+    let names = if accidentals.iter().sum::<i32>() < 0 { rebuild::FLAT_NAMES } else { rebuild::SHARP_NAMES };
+    names[class as usize].to_string()
+}
+
+fn editor_chords(
+    chords: BTreeMap<u64, Vec<i32>>,
+    points: &[Q],
+    rows: &[BeatRow],
+    downbeats: &[usize],
+    subbeats: usize,
+    keys: &[(Q, String)],
+) -> Result<Vec<(usize, String)>, EditorError> {
+    let mut previous = None;
+    chords.into_iter().map(|(tick, mut pitches)| {
+        pitches.sort_unstable();
+        pitches.dedup();
+        let start = snap_start(points, tick);
+        let row = start / subbeats;
+        let bar = downbeats.partition_point(|index| *index <= row);
+        let beat = rows[row].1;
+        if previous.replace(start) == Some(start) {
+            return Err(EditorError::ChordsOverlap { bar, beat });
+        }
+        let key = &keys[keys.partition_point(|(tick, _)| *tick <= points[start]) - 1].1;
+        let accidentals = abc::key_accidentals(key).map_err(|_| EditorError::TimingUnreadable)?;
+        let unreadable = || {
+            let notes = pitches.iter().map(|&pitch| {
+                let name = editor_pitch_name(pitch, &accidentals);
+                let letter = name.as_bytes()[0] as char;
+                let alteration = name.matches('#').count() as i32 - name.matches('b').count() as i32;
+                let octave = (pitch - abc::natural(letter) - alteration).div_euclid(12) - 1;
+                format!("{name}{octave}")
+            }).collect();
+            EditorError::ChordUnreadable { bar, beat, notes }
+        };
+        let slash = pitches[0] < export::CHORD_ROOT;
+        let upper = &pitches[usize::from(slash)..];
+        let root = *upper.first().ok_or_else(unreadable)?;
+        if !(export::CHORD_ROOT..export::CHORD_ROOT + 12).contains(&root)
+            || (slash && pitches[0] < export::CHORD_ROOT - 12)
+        {
+            return Err(unreadable());
+        }
+        let quality = export::QUALITY_STEPS.iter().find(|(_, steps)| {
+            upper.iter().map(|pitch| pitch - root).eq(steps.iter().copied())
+        }).map(|(quality, _)| *quality).ok_or_else(unreadable)?;
+        // The pitches encode the named root and slash bass by octave, but not their enharmonic spelling.
+        let mut symbol = format!("{}{quality}", editor_pitch_name(root, &accidentals));
+        if slash {
+            symbol.push('/');
+            symbol.push_str(&editor_pitch_name(pitches[0], &accidentals));
+        }
+        Ok((start, symbol))
+    }).collect()
+}
+
+pub fn convert_editor(song: &smf::Song) -> Result<(Converted, Vec<String>), EditorError> {
+    let (found, chosen, chord_track, unused_tracks) = parts::editor_parts(song);
+    let part_notes = |index: Option<usize>| index.map_or(&[][..], |index| found[index].notes.as_slice());
+    let voice = part_notes(chosen.voice);
+    let instrument = part_notes(chosen.instrument);
+    let chord_notes = part_notes(chord_track);
+    let conductor = song.tracks.first().filter(|track| track.notes.is_empty());
+    let used_tracks = [chosen.voice, chosen.instrument, chord_track].into_iter().flatten();
+    let marker_end = song.markers.iter().map(|(tick, _)| tick.saturating_add(1));
+    let end = conductor.into_iter().map(|track| track.end)
+        .chain(used_tracks.map(|index| song.tracks[found[index].number - 1].end))
+        .chain(voice.iter().chain(instrument).chain(chord_notes).map(|note| note.end))
+        .chain(marker_end)
+        .max().unwrap_or(0);
+    let rows = beats(song, end).map_err(|_| EditorError::TimingUnreadable)?;
+    let line_notes: Vec<_> = voice.iter().chain(instrument).copied().collect();
+    let mut chords = BTreeMap::<u64, Vec<i32>>::new();
+    for note in chord_notes {
+        chords.entry(note.start).or_default().push(i32::from(note.pitch));
+    }
+    let mut grid = grid_of(&line_notes, song.division);
+    let mut subbeats = subbeats_of(grid, &rows);
+    let mut points = points_of(&rows, subbeats as i64);
+    // Keep the note grid unless it merges distinct chord changes.
+    let chord_starts = chords.keys().map(|&tick| snap_start(&points, tick));
+    if grid == 16 && !chord_starts.is_sorted_by(|left, right| left < right) {
+        grid = 32;
+        subbeats = subbeats_of(grid, &rows);
+        points = points_of(&rows, subbeats as i64);
+    }
+    let downbeats: Vec<_> = rows.iter().enumerate().filter_map(|(index, row)| (row.1 == 1).then_some(index)).collect();
+    let last = rows[rows.len() - 1].0;
+    let length = seconds_at(song, last);
+    let per_tick = length / last.to_f64();
+    let at = |tick: Q| tick.to_f64() * per_tick;
+    let bpm = last.to_f64() / song.division as f64 * 60.0 / length;
+    let mut weights = [0.0; 12];
+    for note in voice.iter().chain(instrument).chain(chord_notes) {
+        weights[(note.pitch % 12) as usize] += (note.end - note.start) as f64;
+    }
+    let (key_starts, key_source) = keys(song, &weights, true).map_err(|_| EditorError::TimingUnreadable)?;
+    let chords = editor_chords(chords, &points, &rows, &downbeats, subbeats, &key_starts)?;
+    let key_rows = intervals(&key_starts, last);
+    let built = rebuild::Rows {
+        beats: rows.iter().map(|(tick, number, numerator, denominator)| (at(*tick), *number, *numerator, *denominator)).collect(),
+        keys: key_rows.iter().map(|(start, stop, name)| (at(*start), at(*stop), name.clone())).collect(),
+        ..rebuild::Rows::default()
+    };
+    let empty = rebuild::build(&built, true, subbeats).map_err(|_| EditorError::TimingUnreadable)?;
+    let sheet = notation::read(&empty).map_err(|_| EditorError::TimingUnreadable)?;
+    let mut units = Vec::with_capacity(points.len());
+    for (span, bar) in downbeats.windows(2).zip(&sheet.bars) {
+        let count = (span[1] - span[0]) * subbeats;
+        let step = sheet.unit / (rows[span[0]].3 * subbeats as i64);
+        // Rebuild writes a short first bar as a pickup padded on the left.
+        let padding = if units.is_empty() { bar.length - count as i64 * step } else { 0 };
+        units.extend((0..count).map(|index| bar.start + padding + index as i64 * step));
+    }
+    units.push(sheet.total);
+    let notes = |part: &[smf::Note]| part.iter().map(|note| {
+        let start = snap_start(&points, note.start);
+        let end = snap(&points, note.end).max(start + 1);
+        notation::SheetNote {
+            start: units[start],
+            length: units[end] - units[start],
+            pitch: i64::from(note.pitch),
+        }
+    }).collect::<Vec<_>>();
+    let bar_starts: Vec<_> = downbeats[..downbeats.len() - 1].iter().map(|&index| rows[index].0).collect();
+    let mut marked_bars = BTreeSet::new();
+    let mut markers = Vec::new();
+    for (tick, name) in karaoke::editor_sections(song) {
+        let bar = snap(&bar_starts, tick);
+        if !marked_bars.insert(bar) {
+            return Err(EditorError::SectionsOverlap { bar: bar + 1 });
+        }
+        markers.push(json!({ "bar": bar, "name": name }));
+    }
+    let chords: Vec<_> = chords.into_iter().map(|(start, name)| notation::SheetChord { start: units[start], name }).collect();
+    let abc = notation::write(&empty, &json!({
+        "notes": { "Vocal": notes(voice), "Ins": notes(instrument) },
+        "chords": chords,
+        "sections": markers,
+    })).map_err(|_| EditorError::ScoreUnwritable)?.abc;
+    let mut rows_of_parts = parts::describe(&found, Some(&chosen));
+    if let Some(index) = chord_track {
+        rows_of_parts[index].role = "chords";
+    }
+    let words = karaoke::read(song);
+    let lyrics = match &words {
+        Some(words) => words.lyrics(),
+        None => sections::skeleton(&sections::sections(&abc).map_err(|_| EditorError::ScoreUnwritable)?),
+    };
+    let facts = Facts {
+        bpm: bpm.round_ties_even() as i64,
+        meter: sheet.bars[0].meter.clone(),
+        bars: sheet.bars.len(),
+        seconds: (length * 10.0).round() / 10.0,
+        key: key_starts[0].1.clone(),
+        key_source,
+        grid,
+        voice: chosen.voice.map(|index| found[index].number),
+        instrument: chosen.instrument.map(|index| found[index].number),
+        voice_shift: 0,
+        instrument_shift: 0,
+        karaoke: words.is_some(),
+    };
+    Ok((Converted { abc, lyrics, parts: rows_of_parts, facts, notices: Vec::new() }, unused_tracks))
 }
 
 pub fn convert_with(song: &smf::Song, mode: Mode, vocal: parts::Pick, instrument: parts::Pick, options: Options) -> Result<Converted, String> {
@@ -434,7 +630,7 @@ pub fn convert_with(song: &smf::Song, mode: Mode, vocal: parts::Pick, instrument
     }
     let line_notes: Vec<smf::Note> = lines.iter().flat_map(|(index, _, _, _)| found[*index].notes.iter().copied()).collect();
     let grid = options.grid.unwrap_or_else(|| grid_of(&line_notes, song.division));
-    let subbeats = (grid as i64 / rows.iter().map(|row| row.3).min().expect("a song has beats")).max(1);
+    let subbeats = subbeats_of(grid, &rows) as i64;
     let points = points_of(&rows, subbeats);
     let last = rows[rows.len() - 1].0;
     let length = seconds_at(song, last);
@@ -481,7 +677,7 @@ pub fn convert_with(song: &smf::Song, mode: Mode, vocal: parts::Pick, instrument
             weights[(note.pitch % 12) as usize] += (note.end - note.start) as f64;
         }
     }
-    let (key_starts, key_source) = keys(song, &weights)?;
+    let (key_starts, key_source) = keys(song, &weights, false)?;
     let bars = bars(&rows);
     let starts: Vec<(Q, String)> = section_starts(song, words.as_ref(), &bars).into_iter().filter(|(tick, _)| *tick < last).collect();
     let structure = intervals(&starts, last);
@@ -553,3 +749,39 @@ pub fn convert_with(song: &smf::Song, mode: Mode, vocal: parts::Pick, instrument
 
 #[cfg(test)]
 mod tests;
+
+#[test]
+fn editor_keeps_chord_changes_a_thirty_second_apart_on_a_coarse_melody() {
+    let quarter = u64::from(smf::DIVISION);
+    let chord_change = quarter / 8;
+    let conductor = vec![(0, smf::key(0, false))];
+    let vocal = vec![
+        (0, smf::text(smf::NAME, "Vocal")),
+        (0, smf::note_on(0, 60, 64)),
+        (quarter, smf::note_off(0, 60)),
+    ];
+    let mut chords = vec![(0, smf::text(smf::NAME, "Chords"))];
+    for (start, end, pitches) in [(0, chord_change, [48, 52, 55]), (chord_change, quarter, [50, 53, 57])] {
+        for pitch in pitches {
+            chords.push((start, smf::note_on(2, pitch, 64)));
+            chords.push((end, smf::note_off(2, pitch)));
+        }
+    }
+    let midi = smf::write(&[conductor, vocal, chords], smf::DIVISION, 4 * quarter).unwrap();
+    let mut song = smf::read(&midi).unwrap();
+
+    let (converted, _) = convert_editor(&song).unwrap();
+    let score = abc::parse(&converted.abc).unwrap();
+    assert_eq!(converted.facts.grid, 32);
+    assert_eq!(score.voices[abc::VOCAL].chords, [
+        (Q::ZERO, "C".to_string()),
+        (Q::new(1, 8), "Dm".to_string()),
+    ]);
+
+    for note in &mut song.tracks[2].notes {
+        if note.start == chord_change {
+            note.start = 1;
+        }
+    }
+    assert!(matches!(convert_editor(&song), Err(EditorError::ChordsOverlap { bar: 1, beat: 1 })));
+}

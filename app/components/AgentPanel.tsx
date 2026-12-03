@@ -1,4 +1,6 @@
 import React, { useEffect, useState } from 'react';
+import { Hint } from './kit/Hint';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
@@ -55,22 +57,27 @@ const CopyField: React.FC<{ label: string; value: string; multiline?: boolean }>
 export const AgentPanel: React.FC = () => {
   const { t } = useI18n();
   const [status, setStatus] = useState<McpStatus | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
+  const [failed, setFailed] = useState<Failure | null>(null);
 
   useEffect(() => {
     let alive = true;
-    const load = () =>
-      fetch(apiUrl('/mcp/status'), { headers: SELF_READ })
-        .then(async (response) => {
-          if (!response.ok) throw new Error(`HTTP ${response.status}`);
-          return response.json() as Promise<McpStatus>;
-        })
-        .then((body) => {
-          if (!alive) return;
+    const load = async () => {
+      try {
+        const response = await fetch(apiUrl('/mcp/status'), { headers: SELF_READ });
+        if (!response.ok) {
+          const body = await response.json().catch(() => null);
+          if (alive) setFailed(failureOf('agentStatus', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+          return;
+        }
+        const body = await response.json() as McpStatus;
+        if (alive) {
           setStatus(body);
           setFailed(null);
-        })
-        .catch((error: Error) => alive && setFailed(error.message));
+        }
+      } catch (error) {
+        if (alive) setFailed(failureOf('agentStatus', error));
+      }
+    };
     const stop = poll(load, 3000);
     return () => {
       alive = false;
@@ -84,7 +91,7 @@ export const AgentPanel: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-4">
-      <p className="text-sm leading-6 text-zinc-600 dark:text-zinc-300">{t('agentIntro')}</p>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('agentIntro')}{' '}<Hint text={t('agentIntroMore')} /></p>
 
       <div className="space-y-1.5 rounded-xl border border-zinc-200 p-3 text-xs dark:border-white/10">
         <div className="flex items-center gap-2 text-zinc-700 dark:text-zinc-200">
@@ -103,13 +110,13 @@ export const AgentPanel: React.FC = () => {
             {t('agentRequests')}: {status?.requests_waiting}
           </div>
         )}
-        {failed && <div className="text-red-600 dark:text-red-300">{failed}</div>}
+        {failed && <FailureNote compact failure={failed} />}
       </div>
 
       <CopyField label={t('agentAddress')} value={url} />
       <CopyField label="Claude Code" value={`claude mcp add --transport http ${SERVER_NAME} ${url}`} />
       <CopyField label={t('agentConfig')} value={config} multiline />
-      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('agentAssistantHint')}</p>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('agentAssistantHint')}{' '}<Hint text={t('agentAssistantHintMore')} /></p>
     </div>
   );
 };

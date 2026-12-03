@@ -1,7 +1,10 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { karaokeStatusChanged, useKaraokeStatus } from '../services/studioQueries';
 import { Check, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import Combobox from './kit/Combobox';
 import { loadNativeOpenRouterCatalog, refreshNativeOpenRouterCatalog, type NativeOpenRouterModel } from '../services/nativeOpenRouter';
 
 /**
@@ -17,32 +20,57 @@ import { loadNativeOpenRouterCatalog, refreshNativeOpenRouterCatalog, type Nativ
  */
 
 const INPUT =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-400 dark:border-white/10 dark:bg-black/20 dark:text-white';
+  FIELD_CONTROL;
 
 export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const { t } = useI18n();
 
   const [enabled, setEnabled] = useState(false);
-  const [openRouterModel, setOpenRouterModel] = useState('');
+  const [openRouterModelDraft, setOpenRouterModelDraft] = useState<string | null>(null);
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok'; text: string } | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const catalogRequest = useRef(0);
+  const catalogRefresh = useRef<number | null>(null);
 
   useEffect(() => {
-    void loadNativeOpenRouterCatalog()
-      .then((models) => setCatalog(models.filter((model) => model.capabilities.includes('speech_to_text'))))
-      .catch(() => undefined);
-  }, []);
+    if (engine !== 'open_router') return;
+    const readCatalog = async () => {
+      if (catalogRefresh.current === catalogRequest.current) return;
+      const request = ++catalogRequest.current;
+      try {
+        const models = await loadNativeOpenRouterCatalog();
+        if (request === catalogRequest.current) {
+          setCatalog(models.filter(model => model.capabilities.includes('speech_to_text')));
+        }
+      } catch (reason) {
+        if (request === catalogRequest.current) {
+          setFailure(failureOf('openRouterCatalog', reason));
+        }
+      }
+    };
+    void readCatalog();
+    window.addEventListener('yue:settings-changed', readCatalog);
+    return () => {
+      catalogRequest.current++;
+      window.removeEventListener('yue:settings-changed', readCatalog);
+    };
+  }, [engine]);
 
-  // the form starts from the saved settings once; a later re-read must not
-  // overwrite what is being typed
   const { data: status } = useKaraokeStatus();
-  const seeded = useRef(false);
+  const savedOpenRouterModel = status?.openrouter_model ?? '';
+  const openRouterModel = openRouterModelDraft ?? savedOpenRouterModel;
   useEffect(() => {
-    if (!status || seeded.current) return;
-    seeded.current = true;
+    setOpenRouterModelDraft(draft => draft === savedOpenRouterModel ? null : draft);
+  }, [savedOpenRouterModel]);
+
+  const enabledSeeded = useRef(false);
+  useEffect(() => {
+    if (!status) return;
+    if (enabledSeeded.current) return;
+    enabledSeeded.current = true;
     setEnabled(Boolean(status.enabled));
-    setOpenRouterModel(status.openrouter_model ?? '');
   }, [status]);
 
   /// The recogniser and the device belong to the control above; sending them
@@ -61,33 +89,44 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
   };
 
   const toggle = async (next: boolean) => {
+    enabledSeeded.current = true;
     setEnabled(next);
     setMessage(null);
-    await write({ enabled: next }).catch((reason: Error) => setMessage({ tone: 'error', text: reason.message }));
+    setFailure(null);
+    await write({ enabled: next }).catch((reason: unknown) => setFailure(failureOf('settingsSave', reason)));
   };
 
   const save = async () => {
     setBusy('save');
     setMessage(null);
+    setFailure(null);
     try {
       await write({ openrouter_model: openRouterModel.trim() || null });
       setMessage({ tone: 'ok', text: t('assistantSaved') });
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('settingsSave', reason));
     } finally {
       setBusy(null);
     }
   };
 
   const loadCatalog = async () => {
+    const request = ++catalogRequest.current;
+    catalogRefresh.current = request;
     setBusy('catalog');
     setMessage(null);
+    setFailure(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
-      setCatalog(models.filter((model) => model.capabilities.includes('speech_to_text')));
+      if (request === catalogRequest.current) {
+        setCatalog(models.filter(model => model.capabilities.includes('speech_to_text')));
+      }
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      if (request === catalogRequest.current) {
+        setFailure(failureOf('openRouterCatalog', reason));
+      }
     } finally {
+      catalogRefresh.current = null;
       setBusy(null);
     }
   };
@@ -102,13 +141,14 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
       {engine === 'open_router' && (
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <select value={openRouterModel} onChange={(event) => setOpenRouterModel(event.target.value)} className={INPUT}>
-              <option value="">{t('assistantPickModel')}</option>
-              {openRouterModel && !catalog.some((model) => model.id === openRouterModel) && (
-                <option value={openRouterModel}>{openRouterModel}</option>
-              )}
-              {catalog.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-            </select>
+            <Combobox label={t('assistantModel')} value={openRouterModel}
+              onChange={model => setOpenRouterModelDraft(model === savedOpenRouterModel ? null : model)}
+              className="min-w-0 flex-1" inputClassName={INPUT}
+              options={[
+                { value: '', label: t('assistantPickModel') },
+                ...(openRouterModel && !catalog.some((model) => model.id === openRouterModel) ? [{ value: openRouterModel, label: openRouterModel }] : []),
+                ...catalog.map((model) => ({ value: model.id, label: model.name })),
+              ]} />
             <button
               type="button"
               onClick={() => void loadCatalog()}
@@ -132,10 +172,11 @@ export const KaraokeExtras: React.FC<{ engine: string }> = ({ engine }) => {
       )}
 
       {message && (
-        <span className={`text-xs ${message.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
+        <span className="text-xs text-emerald-600 dark:text-emerald-300">
           {message.text}
         </span>
       )}
+      {failure && <FailureNote compact failure={failure} />}
     </div>
   );
 };

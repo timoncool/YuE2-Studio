@@ -1,30 +1,74 @@
 import React, { useEffect, useId, useMemo, useRef, useState } from 'react';
 import { ArrowDown, ArrowUp, Copy, Plus, RotateCw, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import { songDetailStrings, songPartHints, songTokenStrings, songWritingStrings } from '../i18n/songWriting';
+import { songDetailStrings, songPartHints, songSectionPresetStrings, songTokenProblemStrings, songTokenStrings, songWritingStrings } from '../i18n/songWriting';
+import { createTextStrings } from '../i18n/ruFixCreateText';
 import { cycleSection, editLyricLine, lyricSections, SECTION_PRESETS, sectionText, setStyleRole, STYLE_LANGUAGES, styleRole, toggleLetterCase, type LyricSection } from '../services/songWriting';
 import { styleSuggestions } from '../services/styleSuggestions';
 import { MAIN_STYLES } from '../data/genres';
 import { lyricLineOffsets, songTokens, tokensOnLine, type SongTokens } from '../services/songTokens';
+import { Select } from './kit/Select';
+import Combobox, { type ComboOption } from './kit/Combobox';
+import { ErrorNote } from './kit/ErrorNote';
 
 const control = 'w-full rounded-lg border border-zinc-200 bg-zinc-50 px-2 py-1.5 text-xs outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/25';
 const button = 'rounded-md p-1.5 text-zinc-500 hover:bg-pink-500/10 hover:text-pink-500 disabled:opacity-30';
+
+function StyleSuggestionPicker({ label, placeholder, options, onPick }: {
+  label: string;
+  placeholder: string;
+  options: ComboOption[];
+  onPick: (value: string) => void;
+}) {
+  const [focusSession, setFocusSession] = useState(0);
+  return <div className="min-w-32" onBlur={event => {
+    if (!event.currentTarget.contains(event.relatedTarget)) setFocusSession(session => session + 1);
+  }}>
+    <Combobox key={focusSession} inputClassName={control} label={label}
+      placeholder={placeholder} options={options} value="" onChange={onPick} />
+  </div>;
+}
+
 export function SongTextParts({ value, onChange, kind, style = '', cot = 'full' }: { value: string; onChange: (text: string) => void; kind: 'style' | 'lyrics'; style?: string; cot?: string }) {
   const [open, setOpen] = useState(false);
   const { language } = useI18n();
   const s = { ...songWritingStrings[language], ...songDetailStrings[language], ...songTokenStrings[language], ...songPartHints[language] };
+  const tokenText = songTokenProblemStrings[language];
+  const sectionPresets = songSectionPresetStrings[language];
+  const sectionOptions = Object.entries(SECTION_PRESETS).map(([value, key]) => ({ value, label: sectionPresets[key] }));
   const hint = (text: string) => <span className="mt-0.5 block text-[10px] leading-4 text-zinc-400">{text}</span>;
   const suggestionId = useId();
-  const suggestions = useMemo(() => styleSuggestions(language, MAIN_STYLES), [language]);
+  const suggestions = useMemo(() => {
+    const options = styleSuggestions(language, MAIN_STYLES).map(({ value, label }) => ({ value, label: label ?? value }));
+    const labelCounts = new Map<string, number>();
+    for (const { label } of options) {
+      const key = label.toLocaleLowerCase(language);
+      labelCounts.set(key, (labelCounts.get(key) ?? 0) + 1);
+    }
+    return options.map(option => (labelCounts.get(option.label.toLocaleLowerCase(language)) > 1
+      ? { ...option, hint: option.value }
+      : option));
+  }, [language]);
+  const suggestionLabel = createTextStrings[language].chooseStyleSuggestion;
+  const suggestionPicker = (label: string, onPick: (value: string) => void) => language !== 'en' && (
+    <StyleSuggestionPicker label={`${label}: ${suggestionLabel}`}
+      placeholder={suggestionLabel} options={suggestions} onPick={onPick} />
+  );
   const [newSound, setNewSound] = useState('');
   const [tokens, setTokens] = useState<SongTokens | null>(null);
-  const [tokenProblem, setTokenProblem] = useState('');
+  const [tokenFailure, setTokenFailure] = useState<string | null>(null);
   useEffect(() => {
     setTokens(null);
-    setTokenProblem('');
+    setTokenFailure(null);
     if (!open || kind !== 'lyrics') return;
     const run = new AbortController();
-    const timer = window.setTimeout(() => { void songTokens(style, value, cot, run.signal).then(answer => { if (!run.signal.aborted) { setTokens(answer); setTokenProblem(answer.problem || ''); } }).catch(error => { if (!run.signal.aborted) setTokenProblem(error instanceof Error ? error.message : String(error)); }); }, 300);
+    const timer = window.setTimeout(() => {
+      void songTokens(style, value, cot, run.signal)
+        .then(answer => { if (!run.signal.aborted) setTokens(answer); })
+        .catch(error => {
+          if (!run.signal.aborted) setTokenFailure(error instanceof Error ? error.message : String(error));
+        });
+    }, 300);
     return () => { window.clearTimeout(timer); run.abort(); };
   }, [open, kind, style, value, cot]);
   const lineOffsets = lyricLineOffsets(value);
@@ -53,18 +97,29 @@ export function SongTextParts({ value, onChange, kind, style = '', cot = 'full' 
   return <div className="mt-2">
     <button type="button" className="text-[11px] font-semibold text-pink-600 dark:text-pink-300" onClick={() => setOpen(!open)} aria-expanded={open}>{kind === 'style' ? s.parts : s.sections}</button>
     {open && <div className="mt-2 space-y-2">
-      {kind === 'lyrics' && <p className="text-[11px] text-zinc-500" role="status">{tokens?.available ? `${tokens.tokens} ${s.tokens}` : tokenProblem || s.tokenLoading}</p>}
+      {kind === 'lyrics' && (tokenFailure !== null || tokens?.available === false
+        ? <ErrorNote compact text={tokenText[tokens?.problemCode ?? 'songTokenizeFailed']} detail={tokenFailure ?? tokens?.problem} />
+        : <p className="text-[11px] text-zinc-500" role="status">{tokens?.available ? `${tokens.tokens} ${s.tokens}` : s.tokenLoading}</p>)}
       {kind === 'style' && <div className="space-y-2 rounded-lg border border-zinc-200 p-2 dark:border-white/10">
         <div className="grid grid-cols-2 gap-2">
-          <label className="text-[11px] text-zinc-500">{s.language}<select className={control} value={styleRole(value, 'language')} onChange={event => onChange(setStyleRole(value, 'language', event.target.value))}><option value="">{s.auto}</option>{STYLE_LANGUAGES.map(name => <option key={name}>{name}</option>)}</select>{hint(s.languageHint)}</label>
+          <label className="text-[11px] text-zinc-500">{s.language}<Select<string> label={s.language} inputClassName={control} value={styleRole(value, 'language')} onChange={language => onChange(setStyleRole(value, 'language', language))}
+            options={[{ value: '', label: s.auto }, ...STYLE_LANGUAGES.map(name => ({ value: name, label: name }))]} />{hint(s.languageHint)}</label>
           <label className="text-[11px] text-zinc-500">{s.tempo}<input key={`tempo-${styleRole(value, 'tempo')}`} type="number" min={40} max={200} className={control} defaultValue={styleRole(value, 'tempo')} placeholder={s.auto} onBlur={event => onChange(setStyleRole(value, 'tempo', event.target.value))} /></label>
         </div>
         <div className="flex items-center gap-2"><label className="flex items-center gap-1 text-[11px] text-zinc-500"><input type="checkbox" className="accent-pink-500" checked={Boolean(styleRole(value, 'tempo'))} onChange={event => onChange(setStyleRole(value, 'tempo', event.target.checked ? '88' : ''))} />BPM</label><input type="range" min={40} max={200} step={1} aria-label={s.tempo} className="w-full accent-pink-500 disabled:opacity-30" disabled={!styleRole(value, 'tempo')} value={styleRole(value, 'tempo') || '88'} onChange={event => onChange(setStyleRole(value, 'tempo', event.target.value))} /></div>
         {hint(s.tempoHint)}
-        <label className="block text-[11px] text-zinc-500">{s.voice}<input key={`voice-${styleRole(value, 'voice')}`} className={control} list={suggestionId} defaultValue={styleRole(value, 'voice')} placeholder={s.auto} onBlur={event => onChange(setStyleRole(value, 'voice', event.target.value))} />{hint(s.voiceHint)}</label>
-        <div className="flex gap-1"><input className={control} list={suggestionId} aria-label={s.sound} value={newSound} onChange={event => setNewSound(event.target.value)} placeholder={s.sound} /><button type="button" className={button} title={s.add} disabled={!newSound.trim()} onClick={() => { const tempoAt = parts.findIndex(part => /^\s*(?:\d{2,3}\s*bpm|bpm\s*\d{2,3})\s*$/i.test(part)); const next = [...parts]; next.splice(tempoAt === parts.length - 1 ? tempoAt : parts.length, 0, ` ${newSound.trim()}`); onChange(next.filter(part => part.trim()).join(',')); setNewSound(''); }}><Plus size={13} /></button></div>
+        <div className="flex items-end gap-1">
+          <label className="min-w-0 flex-1 text-[11px] text-zinc-500">{s.voice}<input key={`voice-${styleRole(value, 'voice')}`}
+            className={control} list={language === 'en' ? suggestionId : undefined} defaultValue={styleRole(value, 'voice')}
+            placeholder={s.auto} onBlur={event => onChange(setStyleRole(value, 'voice', event.target.value))} /></label>
+          {suggestionPicker(s.voice, voice => onChange(setStyleRole(value, 'voice', voice)))}
+        </div>
+        {hint(s.voiceHint)}
+        <div className="flex gap-1"><input className={`${control} min-w-0`} list={language === 'en' ? suggestionId : undefined} aria-label={s.sound} value={newSound} onChange={event => setNewSound(event.target.value)} placeholder={s.sound} />
+          {suggestionPicker(s.sound, setNewSound)}
+          <button type="button" className={button} title={s.add} disabled={!newSound.trim()} onClick={() => { const tempoAt = parts.findIndex(part => /^\s*(?:\d{2,3}\s*bpm|bpm\s*\d{2,3})\s*$/i.test(part)); const next = [...parts]; next.splice(tempoAt === parts.length - 1 ? tempoAt : parts.length, 0, ` ${newSound.trim()}`); onChange(next.filter(part => part.trim()).join(',')); setNewSound(''); }}><Plus size={13} /></button></div>
         {hint(s.soundHint)}
-        <datalist id={suggestionId}>{suggestions.map(item => <option key={item.value} value={item.value} label={item.label} />)}</datalist>
+        {language === 'en' && <datalist id={suggestionId}>{suggestions.map(item => <option key={item.value} value={item.value} />)}</datalist>}
       </div>}
       {kind === 'style' ? parts.map((part, index) => <div key={index} className="flex gap-1">
         <input className={control} aria-label={`${s.descriptor} ${index + 1}`} value={part} onChange={event => { const next = [...parts]; next[index] = event.target.value; onChange(next.join(',')); }} />
@@ -80,7 +135,8 @@ export function SongTextParts({ value, onChange, kind, style = '', cot = 'full' 
           <button type="button" className={button} title={s.add} onClick={() => { const next = [...sections]; next.splice(index + 1, 0, { tag: 'Verse', body: '' }); changeSections(next); }}><Plus size={13} /></button>
           <button type="button" className={button} title={s.remove} onClick={() => changeSections(sections.filter((_, i) => i !== index))}><Trash2 size={13} /></button>
         </div>
-        <div className="mb-2 flex gap-1"><select className={control} aria-label={`${s.preset} ${index + 1}`} value={SECTION_PRESETS.includes(section.tag) ? section.tag : ''} onChange={event => { if (event.target.value) patchSection(index, { tag: event.target.value }); }}><option value="">{section.tag || s.preset}</option>{SECTION_PRESETS.map(tag => <option key={tag}>{tag}</option>)}</select><button type="button" className={button} title={s.cycle} onClick={() => patchSection(index, { tag: cycleSection(section.tag) })}><RotateCw size={13} /></button></div>
+        <div className="mb-2 flex gap-1"><Select<string> className="min-w-0 flex-1" inputClassName={control} label={`${s.preset} ${index + 1}`} value={Object.hasOwn(SECTION_PRESETS, section.tag) ? section.tag : ''} onChange={tag => { if (tag) patchSection(index, { tag }); }}
+          options={[{ value: '', label: s.preset }, ...sectionOptions]} /><button type="button" className={button} title={s.cycle} onClick={() => patchSection(index, { tag: cycleSection(section.tag) })}><RotateCw size={13} /></button></div>
         <textarea className={`${control} min-h-20 font-mono`} aria-label={`${s.words} ${index + 1}`} value={section.body} onChange={event => { const next = [...sections]; next[index] = { ...section, body: event.target.value }; changeSections(next); }} />
         <details className="mt-2"><summary className="cursor-pointer text-[11px] text-pink-600 dark:text-pink-300">{s.lineEditor}</summary><p className="my-2 text-[11px] text-zinc-500">{s.caseHint}</p>
           {section.body.split('\n').map((line, lineIndex, lines) => {

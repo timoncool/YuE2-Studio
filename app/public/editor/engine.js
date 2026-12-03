@@ -44,7 +44,7 @@
 					setTimeout(function() { app.fireEvent ('DidDownloadFile'); }, 12);
 					app.stopListeningForName ('RequestCancelModal');
 
-					OneUp ('Canceled Loading', 1350);
+					OneUp (tr ('audioMass.open.canceled'), 1350);
 				});
 
 				app.fireEvent ('RequestZoomUI', 0);
@@ -61,7 +61,7 @@
 			{
 					//  ----------------
 					new PKSimpleModal ({
-						title : 'Open or append',
+						title : tr ('audioMass.open.openOrAppend'),
 						clss  : 'pk_modal_anim pk_fnt10',
 						ondestroy : function ( q ) {
 							app.ui.InteractionHandler.on = false;
@@ -69,7 +69,7 @@
 						},
 						buttons:[
 							{
-								title:'OPEN NEW',
+								title:tr ('audioMass.open.openNew'),
 								callback: function( q ) {
 									wavesurfer.backend._add = 0;
 									func ();
@@ -77,7 +77,7 @@
 								}
 							},
 							{
-								title:'ADD IN EXISTING',
+								title:tr ('audioMass.open.append'),
 								callback: function( q ) {
 									wavesurfer.backend._add = 1;
 									func ();
@@ -85,7 +85,7 @@
 								}
 							}
 						],
-						body    : '<p>Append file to existing track?</p>',
+						body    : '<p>' + tr ('audioMass.open.appendQuestion') + '</p>',
 						setup   : function( q ) {
 							app.ui.InteractionHandler.checkAndSet ('modal');
 							app.ui.KeyHandler.addCallback ('modalTempErr', function ( e ) {
@@ -167,7 +167,7 @@
 										}, 12);
 										app.stopListeningForName ('RequestCancelModal');
 
-										OneUp ('Canceled Loading', 1350);
+										OneUp (tr ('audioMass.open.canceled'), 1350);
 									});
 
 									app.fireEvent ('WillDownloadFile');
@@ -181,7 +181,7 @@
 							{
 									//  ----------------
 									new PKSimpleModal ({
-										title : 'Open or append',
+										title : tr ('audioMass.open.openOrAppend'),
 										clss  : 'pk_modal_anim pk_fnt10',
 										ondestroy : function ( q ) {
 											app.ui.InteractionHandler.on = false;
@@ -189,7 +189,7 @@
 										},
 										buttons:[
 											{
-												title:'OPEN NEW',
+												title:tr ('audioMass.open.openNew'),
 												callback: function( q ) {
 													wavesurfer.backend._add = 0;
 													func ();
@@ -197,7 +197,7 @@
 												}
 											},
 											{
-												title:'ADD IN EXISTING',
+												title:tr ('audioMass.open.append'),
 												callback: function( q ) {
 													wavesurfer.backend._add = 1;
 													func ();
@@ -205,7 +205,7 @@
 												}
 											}
 										],
-										body    : '<p>Append file to existing track?</p>',
+										body    : '<p>' + tr ('audioMass.open.appendQuestion') + '</p>',
 										setup   : function( q ) {
 											app.ui.InteractionHandler.checkAndSet ('modal');
 											app.ui.KeyHandler.addCallback ('modalTempErr', function ( e ) {
@@ -266,7 +266,7 @@
 						setTimeout(function() { app.fireEvent ('DidDownloadFile'); }, 12);
 						app.stopListeningForName ('RequestCancelModal');
 
-						OneUp ('Canceled Loading', 1380);
+						OneUp (tr ('audioMass.open.canceled'), 1380);
 					}
 				});
 
@@ -376,7 +376,7 @@
 						setTimeout(function() { app.fireEvent ('DidDownloadFile'); }, 12);
 						app.stopListeningForName ('RequestCancelModal');
 
-						OneUp ('Canceled Loading', 1350);
+						OneUp (tr ('audioMass.open.canceled'), 1350);
 					}
 				});
 
@@ -432,7 +432,7 @@
 			// loaded successfully
 			app.stopListeningForName ('RequestCancelModal');
 
-			setTimeout(function () {OneUp ('Loaded Successfully')}, 180);
+			setTimeout(function () {OneUp (tr ('audioMass.open.loaded'))}, 180);
 
 			// check if the audio file is mono or stereo and rebuild both UI and audio engine accordingly...
 			if (wavesurfer.backend.buffer.numberOfChannels === 1) {
@@ -965,7 +965,7 @@
 			var end = q.TrimTo ( (region.end - region.start), 3)
 
 			app.fireEvent ('StateRequestPush', {
-				desc : use_clipboard ? 'Cut' : 'Delete',
+				desc : use_clipboard ? tr ('audioMass.edit.cut') : tr ('audioMass.edit.delete'),
 				meta : [ start, end ],
 				data : wavesurfer.backend.buffer
 			});
@@ -987,10 +987,10 @@
 				app.fireEvent ('DidSetClipboard', 1);
 				app.fireEvent ('DidCut', cutbuffer);
 
-				OneUp ('Cut :: ' + q.TrimTo (start, 2) + ' to ' + q.TrimTo (start/1 + end/1, 2), 1100);
+				OneUp (tr ('audioMass.status.cutRange', {start: q.TrimTo (start, 2), end: q.TrimTo (start/1 + end/1, 2)}), 1100);
 			}
 			else {
-				OneUp ('Delete :: ' + q.TrimTo (start, 2) + ' to ' + q.TrimTo (start/1 + end/1, 2), 1100);
+				OneUp (tr ('audioMass.status.deleteRange', {start: q.TrimTo (start, 2), end: q.TrimTo (start/1 + end/1, 2)}), 1100);
 			}
 
 			/*
@@ -1022,7 +1022,7 @@
 			app.fireEvent ('DidSetClipboard', 1);
 			app.fireEvent ('DidCopy', copybuffer);
 
-			OneUp ('Copied range');
+			OneUp (tr ('audioMass.status.copied'));
 		});
 		
 		app.listenFor ('RequestActionSilence', function ( offset, silence_duration ) {
@@ -1037,7 +1037,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Silence',
+					desc : tr ('audioMass.presets.silence'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1062,7 +1062,7 @@
 
 			app.fireEvent ('RequestSeekTo', (dims[0]/wavesurfer.getDuration()));
 			
-			OneUp ('Inserted Silence');
+			OneUp (tr ('audioMass.status.silenceInserted'));
 		});
 
 		app.listenFor ('RequestActionPaste', function () {
@@ -1076,7 +1076,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Paste',
+					desc : tr ('audioMass.edit.paste'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1115,7 +1115,7 @@
 			}
 			app.fireEvent ('RequestSeekTo', new_seek);
 
-			OneUp ('Paste to ' + dims[0].toFixed(2), 982);
+			OneUp (tr ('audioMass.status.pastedAt', {time: dims[0].toFixed(2)}), 982);
 		});
 
 		var _sk = false;
@@ -1163,7 +1163,7 @@
 				// app.fireEvent ('RequestPause');
 				function handleStateInline ( start, end ) {
 					app.fireEvent ('StateRequestPush', {
-						desc : 'Record Audio',
+						desc : tr ('audioMass.edit.recordAudio'),
 						meta : [ start, end ],
 						data : wavesurfer.backend.buffer
 					});
@@ -1188,7 +1188,7 @@
 				});
 
 				app.fireEvent ('RequestSeekTo', (dims[0]/wavesurfer.getDuration()));
-				OneUp ('Recorded Audio ' + dims[0].toFixed(2), 982);
+				OneUp (tr ('audioMass.status.recordedAt', {time: dims[0].toFixed(2)}), 982);
 			}, function () {
 				// on start
 				app.fireEvent ('DidActionRecordStart');
@@ -1239,7 +1239,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Hard Limit (fx)',
+					desc : tr ('audioMass.effects.hardLimiter.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1260,7 +1260,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.HardLimit ( val ) );
 			
-			OneUp ('Applied Hard Limit (fx)');
+			OneUp (tr ('audioMass.effects.hardLimiter.done'));
 		});
 		
 		app.listenFor ('RequestActionFX_PARAMEQ', function ( val ) {
@@ -1273,7 +1273,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Parametric EQ (fx)',
+					desc : tr ('audioMass.effects.paragraphicEq.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1294,7 +1294,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.ParametricEQ ( val ) );
 			
-			OneUp ('Applied Parametric EQ (fx)');
+			OneUp (tr ('audioMass.effects.paragraphicEq.done'));
 		});
 		app.listenFor ('RequestActionFX_PREVIEW_PARAMEQ', function ( val ) {
 			if (!q.is_ready || !val) return ;
@@ -1359,7 +1359,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Distortion (fx)',
+					desc : tr ('audioMass.effects.distortion.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1380,7 +1380,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Distortion ( val ) );
 			
-			OneUp ('Applied Distortion (fx)');
+			OneUp (tr ('audioMass.effects.distortion.done'));
 		});
 
 		app.listenFor ('RequestActionFX_PREVIEW_DELAY', function ( val ) {
@@ -1419,7 +1419,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Delay (fx)',
+					desc : tr ('audioMass.effects.delay.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1440,7 +1440,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Delay ( val ) );
 			
-			OneUp ('Applied Delay (fx)');
+			OneUp (tr ('audioMass.effects.delay.done'));
 		});
 
 		app.listenFor ('RequestActionFX_PREVIEW_REVERB', function ( val ) {
@@ -1479,7 +1479,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Reverb (fx)',
+					desc : tr ('audioMass.effects.reverb.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1500,7 +1500,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Reverb ( val ) );
 			
-			OneUp ('Applied Reverb (fx)');
+			OneUp (tr ('audioMass.effects.reverb.done'));
 		});
 
 		app.listenFor ('RequestActionFX_PREVIEW_COMPRESSOR', function ( val ) {
@@ -1540,7 +1540,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Compressor (fx)',
+					desc : tr ('audioMass.effects.compressor.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1561,7 +1561,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Compressor ( val ) );
 			
-			OneUp ('Applied Compressor (fx)');
+			OneUp (tr ('audioMass.effects.compressor.done'));
 		});
 		app.listenFor ('RequestActionFX_Normalize', function ( val ) {
 			if (!q.is_ready) return ;
@@ -1573,7 +1573,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Normalize ',
+					desc : tr ('audioMass.effects.normalize.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1594,7 +1594,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Normalize ( val ) );
 			
-			OneUp ('Applied Normalize');
+			OneUp (tr ('audioMass.effects.normalize.done'));
 		});
 
 		app.listenFor ('RequestActionFX_Invert', function ( val ) {
@@ -1607,7 +1607,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Invert ',
+					desc : tr ('audioMass.effects.invert.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1628,7 +1628,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Invert() );
 			
-			OneUp ('Applied Invert');
+			OneUp (tr ('audioMass.effects.invert.done'));
 		});
 
 		app.listenFor ('RequestActionFX_RemSil', function ( val ) {
@@ -1641,7 +1641,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Remove Silence ',
+					desc : tr ('audioMass.effects.removeSilence.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1797,7 +1797,7 @@
 				wavesurfer.drawBuffer();
 			},40);
 
-			OneUp ('Applied :: Remove Silence');
+			OneUp (tr ('audioMass.effects.removeSilence.done'));
 		});
 
 
@@ -1835,14 +1835,17 @@
 				});
 			}
 
+			var mode = val;
 			if (val === 'flip')
 			{
-				handleStateInline ( start, end, 'Flip Channels' );
+				mode = tr ('audioMass.effects.channels.flipMode');
+				handleStateInline ( start, end, tr ('audioMass.effects.channels.flip') );
 				AudioUtils.FX ( start, end, AudioUtils.FXBank.Flip ( val ) );
 			}
 			else if (val === 'stereo')
 			{
-				handleStateInline ( start, end, 'Make Stereo', function(){_compute_channels ()});
+				mode = tr ('audioMass.draft.stereo');
+				handleStateInline ( start, end, tr ('audioMass.effects.channels.makeStereo'), function(){_compute_channels ()});
 
 				var originalBuffer = wavesurfer.backend.buffer;
 				var emptySegment   = wavesurfer.backend.ac.createBuffer (
@@ -1874,7 +1877,8 @@
 			}
 			else if (val === 'mono')
 			{
-				handleStateInline ( start, end, 'Make Mono', function(){_compute_channels()} );
+				mode = tr ('audioMass.draft.mono');
+				handleStateInline ( start, end, tr ('audioMass.effects.channels.makeMono'), function(){_compute_channels()} );
 
 				var originalBuffer = wavesurfer.backend.buffer;
 				var emptySegment   = wavesurfer.backend.ac.createBuffer (
@@ -1901,7 +1905,7 @@
 				app.fireEvent ('RequestSeekTo', 0.00);
 			}
 
-			OneUp ('Applied Channel Change: ' + val);
+			OneUp (tr ('audioMass.effects.channels.done', {mode: mode}));
 		});
 
 		app.listenFor ('RequestActionFX_Reverse', function ( val ) {
@@ -1914,7 +1918,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Reverse ',
+					desc : tr ('audioMass.effects.reverse.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -1935,7 +1939,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Reverse() );
 			
-			OneUp ('Applied Reverse');
+			OneUp (tr ('audioMass.effects.reverse.done'));
 		});
 
 		var noisernn_load = !1;
@@ -1950,7 +1954,7 @@
                         k = q.TrimTo(f.end - f.start, 3);
                     f = f.end - f.start;
                     f = q.TrimTo(f, 3);
-                    app.fireEvent("StateRequestPush", { desc: "Apply Noise RNN (fx)", meta: [m, k], data: h.backend.buffer });
+                    app.fireEvent("StateRequestPush", { desc: tr ('audioMass.effects.noiseReduction.history'), meta: [m, k], data: h.backend.buffer });
                     for (var u = AudioUtils.Copy(m, k), w = 0; w < u.numberOfChannels; w++) {
                         var x = u.getChannelData(w),
                             z = wasm_denoise_stream_perf(x);
@@ -1960,7 +1964,7 @@
                     app.fireEvent("RequestSeekTo", m / h.getDuration());
                     wavesurfer.regions.clear();
                     h.regions.add({ start: m, end: m + f, id: "t" });
-                    OneUp("Applied Noise RNN (fx)");
+                    OneUp(tr ('audioMass.effects.noiseReduction.done'));
                 };
                 noisernn_load
                     ? b()
@@ -1980,7 +1984,7 @@
                           }, 100);
                       }),
                       (a.onerror = function () {
-                          alert("Could not download noise Reduction script");
+                          alert(tr ('audioMass.error.noiseReductionDownload'));
                       }),
                       document.head.appendChild(a));
             }
@@ -1996,7 +2000,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Fade In (fx)',
+					desc : tr ('audioMass.effects.fadeIn.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -2017,7 +2021,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.FadeIn() );
 			
-			OneUp ('Applied Fade In (fx)');
+			OneUp (tr ('audioMass.effects.fadeIn.done'));
 		});
 		app.listenFor ('RequestActionFX_FadeOut', function ( val ) {
 			if (!q.is_ready) return ;
@@ -2029,7 +2033,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Fade Out (fx)',
+					desc : tr ('audioMass.effects.fadeOut.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -2050,7 +2054,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.FadeOut() );
 			
-			OneUp ('Applied Fade Out (fx)');
+			OneUp (tr ('audioMass.effects.fadeOut.done'));
 		});
 		
 		
@@ -2115,7 +2119,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Gain (fx)',
+					desc : tr ('audioMass.effects.gain.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -2136,7 +2140,7 @@
 			handleStateInline ( start, end );
 			AudioUtils.FX( start, end, AudioUtils.FXBank.Gain( val ) );
 
-			OneUp ('Applied Gain (fx)');
+			OneUp (tr ('audioMass.effects.gain.done'));
 		});
 
 		app.listenFor ('RequestActionFX_PREVIEW_SPEED', function ( val ) {
@@ -2177,7 +2181,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Rate (fx)',
+					desc : tr ('audioMass.effects.rate.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -2380,7 +2384,7 @@
 
 				app.fireEvent ('RequestSeekTo', (start/wavesurfer.getDuration()));
 
-				OneUp ('Applied Rate (fx)');
+				OneUp (tr ('audioMass.effects.rate.done'));
 
 				if (filter.length > 0) {
 					for (var i = 0; i < filter.length; ++i) filter[i].disconnect ();
@@ -2451,7 +2455,7 @@
 
 			function handleStateInline ( start, end ) {
 				app.fireEvent ('StateRequestPush', {
-					desc : 'Apply Speed (fx)',
+					desc : tr ('audioMass.effects.speed.history'),
 					meta : [ start, end ],
 					data : wavesurfer.backend.buffer
 				});
@@ -2521,7 +2525,7 @@
 
 				app.fireEvent ('RequestSeekTo', (start/wavesurfer.getDuration()));
 
-				OneUp ('Applied Speed (fx)');
+				OneUp (tr ('audioMass.effects.speed.done'));
 
 				if (filter.length > 0) {
 					for (var i = 0; i < filter.length; ++i) filter[i].disconnect ();
@@ -2576,8 +2580,8 @@
 				}
 			}
 			
-			if (undo) OneUp ('Undo ' + state.desc);
-			else OneUp ('Redo ' + state.desc);
+			if (undo) OneUp (tr ('audioMass.status.undo', {action: state.desc}));
+			else OneUp (tr ('audioMass.status.redo', {action: state.desc}));
 		});
 
 

@@ -51,41 +51,16 @@ impl Default for SeparationConfig {
 
 
 
-/// The separation model, and where it comes from.
-///
-/// One file, one download, pinned to the revision it was measured at: audio.cpp's own GGUF of HT-Demucs 6s, f16 as
-/// it is published. Like everything else here it is fetched only when the user asks for it.
-pub const MODEL: Asset = Asset {
-    id: "htdemucs-6s",
-    label: "HT-Demucs 6 stems",
-    kind: AssetKind::Model,
-    url: "https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/462b4cec041e06ffb3d8fcf0d8c655051b1cd9f5/HTDemucs-6stems-GGUF/htdemucs-6stems-f16.gguf",
-    relative_path: "models/htdemucs/htdemucs-6stems-f16.gguf",
-    bytes: 54_919_200,
-    unzip_into: None,
-    marker: "",
-    pick: &[],
-    vram_gb: Some(2),
-    note: "Six stems: drums, bass, other, vocals, guitar, piano. MIT-licensed, runs on audio.cpp's server.",
-};
+pub fn model() -> &'static Asset {
+    crate::components::required("htdemucs-6s")
+}
 
 /// The stems Mel-Band RoFormer leaves: the voice, and the mix without it.
 pub const ROFORMER_STEMS: [&str; 2] = ["vocals", "instrumental"];
 
-/// Mel-Band RoFormer voc_fv6 (GaboxR67) in GGUF Q8_0, as Dub Studio separates with it.
-pub const ROFORMER_MODEL: Asset = Asset {
-    id: "roformer",
-    label: "Mel-Band RoFormer voc_fv6 (Q8_0)",
-    kind: AssetKind::Model,
-    url: "https://huggingface.co/chenmozhijin/BSRoformer-GGUF/resolve/df802a6773d25ba6ef785ff619daa3e510503168/GaboxR67/MelBandRoformers/melbandroformers/vocals/voc_fv6-Q8_0.gguf",
-    relative_path: "models/bsroformer/voc_fv6-Q8_0.gguf",
-    bytes: 251_707_744,
-    unzip_into: None,
-    marker: "",
-    pick: &[],
-    vram_gb: Some(2),
-    note: "The vocals and the rest, cleaner than HT-Demucs: Dub Studio's separator, run by BSRoformer.cpp.",
-};
+pub fn roformer_model() -> &'static Asset {
+    crate::components::required("roformer")
+}
 
 /// The builds of BSRoformer.cpp, as Dub Studio names them.
 pub use dub_sep::asset::Build as RoformerBuild;
@@ -144,8 +119,10 @@ pub fn roformer_build(gpu: bool, card: Option<crate::hardware::CudaBuild>, other
 
 /// The build this machine runs RoFormer on, `gpu` or not.
 pub fn machine_roformer_build(gpu: bool) -> RoformerBuild {
-    let hardware = crate::hardware::hardware();
-    roformer_build(gpu, hardware.card_cuda, hardware.gpu_name.is_some() && !hardware.nvidia)
+    if gpu && let Ok(plan) = crate::cached_tool_gpu() {
+        return roformer_build(true, plan.cuda_build(), plan.resolved_vulkan_gpu.is_some());
+    }
+    RoformerBuild::Cpu
 }
 
 /// The libraries a Windows CUDA build loads from beside it: cuBLAS of its CUDA, and for CUDA 12 its runtime, which
@@ -163,11 +140,15 @@ pub fn roformer_cuda_libraries(build: RoformerBuild) -> &'static [&'static str] 
 /// Owns the separation model's directory and the runs that use it.
 pub struct Separator {
     downloader: Downloader,
+    pub(super) install: super::ToolInstaller<Engine>,
 }
 
 impl Separator {
     pub fn new(data_root: &Path) -> Self {
-        Self { downloader: Downloader::new(data_root.join("separation")) }
+        Self {
+            downloader: Downloader::new(data_root.join("separation")),
+            install: super::ToolInstaller::new("separation", "engine"),
+        }
     }
 
     pub fn downloader(&self) -> &Downloader {
@@ -175,21 +156,21 @@ impl Separator {
     }
 
     pub fn model_path(&self) -> PathBuf {
-        self.downloader.path_of(&MODEL)
+        self.downloader.path_of(model())
     }
 
     pub fn is_installed(&self) -> bool {
-        self.downloader.is_installed(&MODEL)
+        self.downloader.is_installed(model())
     }
 
     /// The BSRoformer.cpp build for the card or the processor, where this platform has one.
     /// Where Apollo's weights for Restore after compression live, beside the separators'.
     pub fn restore_model_path(&self) -> PathBuf {
-        self.downloader.path_of(&crate::restore::MODEL)
+        self.downloader.path_of(crate::restore::model())
     }
 
     pub fn restore_installed(&self) -> bool {
-        self.downloader.is_installed(&crate::restore::MODEL)
+        self.downloader.is_installed(crate::restore::model())
     }
 
     /// The BSRoformer.cpp build for the card or the processor on this machine, where this platform has one.
@@ -198,7 +179,11 @@ impl Separator {
     }
 
     pub fn roformer_cli(&self, gpu: bool) -> Option<PathBuf> {
-        let engine = Self::roformer_engine(gpu)?;
+        self.roformer_cli_for(machine_roformer_build(gpu))
+    }
+
+    fn roformer_cli_for(&self, build: RoformerBuild) -> Option<PathBuf> {
+        let engine = roformer_asset(build)?;
         let name = if cfg!(windows) { "bs_roformer-cli.exe" } else { "bs_roformer-cli" };
         Some(self.downloader.runtime_dir(engine.unzip_into?).join(name))
     }
@@ -206,7 +191,7 @@ impl Separator {
     /// Mel-Band RoFormer can run: its model, the engine build for the card or the processor, and for a CUDA build the
     /// libraries that build loads.
     pub fn roformer_installed(&self, gpu: bool) -> bool {
-        self.downloader.is_installed(&ROFORMER_MODEL) && self.roformer_runtime_installed(gpu)
+        self.downloader.is_installed(roformer_model()) && self.roformer_runtime_installed(gpu)
     }
 
     pub fn roformer_runtime_installed(&self, gpu: bool) -> bool {
@@ -245,19 +230,40 @@ impl Separator {
     }
 
     /// The vocals and the rest of interleaved 44.1 kHz stereo, through Dub Studio's separator.
-    pub fn separate_roformer(&self, samples: &[f32], gpu: bool) -> Result<(Vec<f32>, Vec<f32>)> {
-        let cli = self.roformer_cli(gpu).context("Mel-Band RoFormer has no build for this platform")?;
+    pub fn separate_roformer(
+        &self, samples: &[f32], gpu: bool, stop: &dyn Fn() -> bool,
+    ) -> Result<(Vec<f32>, Vec<f32>)> {
+        let (build, cuda_device) = if gpu {
+            let plan = crate::cached_tool_gpu().map_err(anyhow::Error::msg)?;
+            let build = roformer_build(true, plan.cuda_build(), plan.resolved_vulkan_gpu.is_some());
+            let cuda_device = plan.to_engine(None).cuda_visible_device;
+            (build, cuda_device)
+        } else {
+            (RoformerBuild::Cpu, None)
+        };
+        let cli = self.roformer_cli_for(build).context("Mel-Band RoFormer has no build for this platform")?;
+        let cli = std::path::absolute(cli).context("Resolve the RoFormer engine path")?;
+        let model = std::path::absolute(self.downloader.path_of(roformer_model())).context("Resolve the RoFormer model path")?;
         let work = tempfile::tempdir()?;
-        let mix = work.path().join("mix.wav");
+        let directory = std::path::absolute(work.path()).context("Resolve the RoFormer worker directory")?;
+        let mix = directory.join("mix.wav");
+        let stems = directory.join("stems");
         let stereo = audio_post::Stereo {
             rate: SAMPLE_RATE,
             left: samples.iter().step_by(CHANNELS).copied().collect(),
             right: samples.iter().skip(1).step_by(CHANNELS).copied().collect(),
         };
         crate::audio_pcm::write_wav_f32(&mix, &stereo)?;
-        let separated = dub_sep::separate(&mix, &work.path().join("stems"), &cli, &self.downloader.path_of(&ROFORMER_MODEL))
-            .map_err(|error| anyhow::anyhow!("Mel-Band RoFormer: {error}"))?;
-        Ok((crate::audio_pcm::decode_stereo_44k(&separated.vocals)?, crate::audio_pcm::decode_stereo_44k(&separated.instrumental)?))
+        let mut command = std::process::Command::new(std::env::current_exe()?);
+        command.arg(crate::worker::ROFORMER_FLAG).arg(&directory).arg(cli).arg(model);
+        if matches!(build, RoformerBuild::Cuda13 | RoformerBuild::Cuda12) {
+            command.env("CUDA_VISIBLE_DEVICES", cuda_device.context("No NVIDIA card selected for Mel-Band RoFormer")?);
+        }
+        crate::worker::run(command, &directory.join("worker.log"), stop)?;
+        Ok((
+            crate::audio_pcm::decode_stereo_44k(&stems.join("vocals.wav")).context("Read the RoFormer vocals stem")?,
+            crate::audio_pcm::decode_stereo_44k(&stems.join("instrumental.wav")).context("Read the RoFormer instrumental stem")?,
+        ))
     }
 }
 

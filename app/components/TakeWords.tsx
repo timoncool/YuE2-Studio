@@ -11,6 +11,8 @@ const copy = {
   ja: ['歌詞の一致度を比較', 'カラオケの認識器で両方の音源を処理します。クラウド設定時は両方の録音が送信されます。基準はテイク A の歌詞です。', '認識中のテイク', '歌詞の一致度', '評価なし', 'テイク {side} を優先にする'],
   ko: ['부른 가사 비교', '노래방 인식기로 두 녹음을 처리합니다. 클라우드 인식기는 두 녹음을 서비스에 전송합니다. 기준은 테이크 A의 가사입니다.', '인식 중인 테이크', '가사 일치도', '점수 없음', '테이크 {side}를 기본으로 지정'],
   pt: ['Comparar palavras cantadas', 'O reconhecedor de karaokê processa as duas gravações. Se for usado um serviço na nuvem, ambas serão enviadas ao provedor. A referência é a letra da versão A.', 'Reconhecendo versão', 'Correspondência com a letra', 'Sem pontuação', 'Marcar a versão {side} como preferida'],
+  hu: ['Énekelt szavak összehasonlítása', 'A karaokefelismerő mindkét felvételt feldolgozza. Felhős szolgáltatás esetén mindkettőt elküldi a szolgáltatónak. A viszonyítási alap az A felvétel dalszövege.', 'Felvétel felismerése', 'Egyezés a dalszöveggel', 'Nincs pontszám', '{side} megjelölése elsődleges felvételként'],
+  de: ['Gesungene Wörter vergleichen', 'Nutzt die Karaoke-Erkennung für beide Aufnahmen. Eine Cloud-Erkennung sendet beide Aufnahmen an den Anbieter. Referenz ist der Songtext von Aufnahme A.', 'Aufnahme wird erkannt', 'Wortübereinstimmung', 'Keine Bewertung', 'Aufnahme {side} als bevorzugt markieren'],
 };
 
 export function TakeWords({ left, right, preferredSongId, saving, onChoose }: {

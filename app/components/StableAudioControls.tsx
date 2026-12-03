@@ -1,3 +1,7 @@
+import { Select } from './kit/Select';
+import { createTextStrings } from '../i18n/ruFixCreateText';
+import type { Language } from '../i18n/translations';
+
 export type StableAudioOptions = {
   negative_prompt?: string;
   sampler_mode?: 'pingpong' | 'euler';
@@ -41,6 +45,8 @@ const labels = {
   ja: ['ネガティブプロンプト', 'サンプラー', 'APG スケール', '追加の長さ（秒）', '既定値', '音楽のプロンプトを入力してください。'],
   ko: ['네거티브 프롬프트', '샘플러', 'APG 스케일', '추가 길이(초)', '기본값', '음악 프롬프트를 입력하세요.'],
   pt: ['Prompt negativo', 'Amostrador', 'Escala APG', 'Duração adicional (s)', 'Padrão', 'Digite um prompt musical.'],
+  hu: ['Negatív prompt', 'Mintavételező', 'APG-skála', 'További időtartam (mp)', 'Alapértelmezett', 'Írd le a kívánt zenét.'],
+  de: ['Negativ-Prompt', 'Sampler', 'APG-Skala', 'Längenpuffer (s)', 'Standard', 'Gib einen Musik-Prompt ein.'],
 } as const;
 
 function text(language: string) {
@@ -54,9 +60,10 @@ export function stableAudioPromptRequired(language: string) {
 export function StableAudioControls({value, onChange, language}: {
   value: StableAudioDraft;
   onChange: (draft: StableAudioDraft) => void;
-  language: string;
+  language: Language;
 }) {
   const [negative, sampler, apg, padding, defaultValue] = text(language);
+  const { samplerPingPong, samplerEuler } = createTextStrings[language];
   const input = 'w-full rounded border border-white/10 bg-black/20 px-2 py-1';
   return <div className="grid grid-cols-2 gap-2 text-xs">
     <label className="col-span-2 grid gap-1">{negative}
@@ -64,12 +71,9 @@ export function StableAudioControls({value, onChange, language}: {
         onChange={e => onChange({...value, negative_prompt: e.target.value})} />
     </label>
     <label className="grid gap-1">{sampler}
-      <select className={input} value={value.sampler_mode}
-        onChange={e => onChange({...value, sampler_mode: e.target.value as StableAudioDraft['sampler_mode']})}>
-        <option value="">{defaultValue}</option>
-        <option value="pingpong">Ping-pong</option>
-        <option value="euler">Euler</option>
-      </select>
+      <Select<string> label={sampler} inputClassName={input} value={value.sampler_mode}
+        onChange={mode => onChange({...value, sampler_mode: mode as StableAudioDraft['sampler_mode']})}
+        options={[{ value: '', label: defaultValue }, { value: 'pingpong', label: samplerPingPong }, { value: 'euler', label: samplerEuler }]} />
     </label>
     <label className="grid gap-1">{apg}
       <input type="number" className={input} step="any" placeholder="1" value={value.apg_scale}

@@ -1,12 +1,15 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { SELF_READ, useKaraokeStatus } from '../services/studioQueries';
-import { karaokeReason, recogniseLyrics } from '../services/karaoke';
-import { Check, Copy, Download, FileAudio, KeyboardMusic, Loader2, Music, Play, RefreshCw, Scissors, Search, SlidersHorizontal, Wand2 } from 'lucide-react';
+import { libraryChanged, readNativeSongs, useKaraokeStatus, useLibrarySongs, useOpenRouterSettings } from '../services/studioQueries';
+import { readOk, readStatus, sameFailure, statusFailure } from '../services/toolStatus';
+import { stemNameKey } from '../services/stemName';
+import { karaokeReason, recogniseLyricsFrom, type LyricsHeardFrom } from '../services/karaoke';
+import { AudioWaveform, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, FileAudio, KeyboardMusic, Loader2, Piano, Play, Scissors, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
 import { saveFile } from '../services/saveFile';
 import { tempoAndKey } from '../services/songDownload';
-import { DevicePicker } from './DevicePicker';
+import { ToolDevice } from './ToolDevice';
+import { ToolModelPicker } from './ToolModelPicker';
 import { transcribeWithNativeOpenRouter } from '../services/nativeOpenRouter';
 import { apiUrl } from '../services/apiBase';
 import { openAudioEditor } from '../services/audioEditor';
@@ -15,15 +18,28 @@ import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import type { NativeLibrarySong, YueRequest } from '../types';
 import { ControlFoleyTool } from './ControlFoleyTool';
 import { SoundEffectsTool } from './SoundEffectsTool';
-import type { TranslationKey } from '../i18n/translations';
-import { stemOf } from '../services/songStems';
-import { derivedBy, libraryFailure, restoredOf, shownSongs, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
+import { derivedBy, restoredOf, stemForRestore, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
 import { RestoreTool } from './RestoreTool';
-import { RvcVoiceCatalog } from './RvcVoiceCatalog';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MidiTool } from './midi/MidiTool';
 import { MidiEditor } from './midi/MidiEditor';
 import { WorkProgress } from './WorkProgress';
+import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { CatalogSegments } from './kit/Catalog';
+import { Select } from './kit/Select';
+import Combobox from './kit/Combobox';
+import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
+import { ErrorNote, FailureNote, type Failure } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
+import { ActionReason, ActionRow, ToolCard, ToolState } from './kit/ToolCard';
+import { SoundSource, type SoundPick } from './kit/SoundSource';
+import { soundSourceStrings } from '../i18n/soundSource';
+import { libraryTrackFile } from '../services/libraryFile';
+import { toolsPageStrings } from '../i18n/toolsPage';
+import { musicSourceStrings } from '../i18n/musicSource';
+import { toolResultStrings } from '../i18n/toolResult';
+import { Notice } from './kit/Notice';
+import { formatSize } from '../services/fileSize';
 import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
 /**
@@ -41,18 +57,19 @@ import { ManualRuntimeArchive, type RuntimeArchive } from './ManualDownloads';
 
 
 interface SeparationStatus {
-  model: { label: string; bytes: number; installed: boolean; note: string };
+  model: { id?: string; label: string; bytes: number; installed: boolean; note: string };
   runtime_installed: boolean;
   missing_bytes?: number;
   ready: boolean;
   stems: string[];
-  download: { downloaded_bytes: number; total_bytes: number; done: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
+  download: { asset_id?: string; engine?: 'htdemucs' | 'roformer'; downloaded_bytes: number; total_bytes: number; done: boolean; waiting_for_runtime?: boolean; error?: string | null; manual_archive?: RuntimeArchive | null } | null;
   /** The card audio.cpp separates on: CUDA on an NVIDIA card that runs it, Vulkan on another make, Metal on a Mac. */
   card: 'cuda' | 'vulkan' | 'metal' | null;
   card_runtime_installed: boolean;
   card_missing_bytes: number;
   /** The separator: HT-Demucs for six stems, Mel-Band RoFormer for the vocals and the instrumental. */
   engine?: 'htdemucs' | 'roformer';
+  engines?: Record<string, { ready: boolean }>;
   settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: 'htdemucs' | 'roformer' };
   run: { song_id: string; progress: number; started_ms: number; elapsed_ms?: number; done: boolean; error: string | null; stems: string[] } | null;
 }
@@ -63,82 +80,121 @@ interface CatalogModel {
   capabilities: string[];
 }
 
-const CARD = 'rounded-2xl border border-zinc-200 bg-zinc-50 p-4 dark:border-white/10 dark:bg-white/3';
 const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/30 dark:text-white';
+  FIELD_CONTROL;
 
-const megabytes = (bytes: number) => `${(bytes / 1024 / 1024).toFixed(0)} MB`;
+export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
+export type ToolId = typeof TOOL_IDS[number];
+const TOOL_KEY = 'yue2.tools.tool';
+const transcripts = new Map<string, string>();
+const transcriptSources = new Map<string, LyricsHeardFrom>();
+const recognitionRuns = new Map<string, number>();
 
-export function StudioToolsPanel({ initialSongId, focusRvc, onRvcFocused, onGenerateEffect, generationBusy }: {
+const rememberedTool = (): ToolId => {
+  try {
+    const saved = localStorage.getItem(TOOL_KEY);
+    return (TOOL_IDS as readonly string[]).includes(saved ?? '') ? saved as ToolId : 'stems';
+  } catch {
+    return 'stems';
+  }
+};
+
+export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongChange, onGenerateEffect, generationBusy }: {
   initialSongId?: string | null;
-  focusRvc?: boolean;
-  onRvcFocused?: () => void;
+  /** The tool a menu or the address asked for; without one the list comes first on a phone. */
+  initialTool?: ToolId | null;
+  onRecogniseSongChange?: (songId: string) => void;
   onGenerateEffect?: (request: YueRequest) => void;
   generationBusy?: boolean;
 } = {}): React.ReactElement {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const page = toolsPageStrings[language];
+  const bytesText = (bytes: number) => formatSize(bytes, language);
 
   const [songs, setSongs] = useState<NativeLibrarySong[]>([]);
   const [midiEditorOpen, setMidiEditorOpen] = useState(false);
-  const [songId, setSongId] = useState('');
+  const [songId, setSongId] = useState(initialSongId ?? '');
+  const [trackPick, setTrackPick] = useState<SoundPick | null>(null);
   const [status, setStatus] = useState<SeparationStatus | null>(null);
-  const [stems, setStems] = useState<string[]>([]);
+  const [nativeStems, setNativeStems] = useState<{ songId: string; stems: string[] } | null>(null);
+  const stems = nativeStems?.songId === songId ? nativeStems.stems : [];
   const [busy, setBusy] = useState(false);
-  const rvcSection = useRef<HTMLDivElement>(null);
-  useEffect(() => {
-    if (focusRvc && rvcSection.current) {
-      rvcSection.current.focus();
-      onRvcFocused?.();
-    }
-  }, [focusRvc, onRvcFocused]);
   const settingsRevision = useRef(0);
+  const stemReadRevision = useRef(0);
   // separating again replaces the stems the song has: asked first
-  const [confirmReplace, setConfirmReplace] = useState(false);
-  const [error, setError] = useState<string | null>(null);
+  const [replaceStemsFor, setReplaceStemsFor] = useState<string | null>(null);
+  if (replaceStemsFor !== null && replaceStemsFor !== songId) setReplaceStemsFor(null);
+  const [error, setError] = useState<Failure | null>(null);
+  const [statusError, setStatusError] = useState<Failure | null>(null);
+  const [asrError, setAsrError] = useState<string | null>(null);
+  const [asrCatalogError, setAsrCatalogError] = useState<Failure | null>(null);
+  const [processError, setProcessError] = useState<string | null>(null);
+  const [tool, setTool] = useState<ToolId>(() => initialTool ?? rememberedTool());
+  const [listOnly, setListOnly] = useState(!initialTool);
+  const isRestore = tool === 'restore';
+  const restoreLibrary = useLibrarySongs(isRestore, true);
+  const restoreSongs = useMemo(() => restoreLibrary.data?.filter(song => song.audioUrl && !song.isGenerating), [restoreLibrary.data]);
+  useEffect(() => { if (initialTool) { setTool(initialTool); setListOnly(false); } }, [initialTool]);
+  const choose = (next: ToolId) => {
+    setTool(next);
+    setListOnly(false);
+    try { localStorage.setItem(TOOL_KEY, next); } catch { /* the choice is a convenience */ }
+    window.history.replaceState(window.history.state, '', `/tools/${next}`);
+  };
 
   const [asrModels, setAsrModels] = useState<CatalogModel[]>([]);
   const [asrModel, setAsrModel] = useState('');
-  const [asrFile, setAsrFile] = useState<File | null>(null);
   const [asrLanguage, setAsrLanguage] = useState('');
   const [asrBusy, setAsrBusy] = useState(false);
-  const [asrText, setAsrText] = useState('');
+  const asrText = transcripts.get(songId);
   const { data: karaoke } = useKaraokeStatus();
+  const cloudReady = useOpenRouterSettings<{ configured: boolean }>().data?.configured === true;
   const karaokeRecogniser = Boolean(karaoke?.provider && karaoke.provider !== 'none');
   const [chosenWay, setChosenWay] = useState<'karaoke' | 'openrouter' | null>(null);
   // the karaoke recogniser hears the file on this computer when one is chosen; OpenRouter otherwise
   const asrWay = chosenWay ?? (karaokeRecogniser ? 'karaoke' : 'openrouter');
   const [copied, setCopied] = useState(false);
-  const [query, setQuery] = useState('');
-  const filePicker = useRef<HTMLInputElement | null>(null);
 
   // an empty list before the library has answered is not "no songs"
   const [songsLoaded, setSongsLoaded] = useState(false);
   const [songsError, setSongsError] = useState<string | null>(null);
+  const chooseSongOnOpen = useCallback(async (playable: string[]) => {
+    const runOf = (path: string) => readStatus<{ run: ToolRun | null }>(path).then(body => body.run);
+    const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
+    setSongId(current => current || toolsSongOnOpen(playable, runs));
+  }, []);
   const loadSongs = useCallback(async () => {
     try {
-      const response = await fetch('/v1/library/songs');
-      if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-      const body = await response.json();
-      const list: NativeLibrarySong[] = Array.isArray(body) ? body : body.songs ?? [];
+      const list = await readNativeSongs();
       const playable = list.filter(song => song.audio_path);
       setSongs(playable);
       setSongsError(null);
-      const runOf = (path: string) =>
-        fetch(path, { headers: SELF_READ })
-          .then(response => response.json() as Promise<{ run?: ToolRun | null }>)
-          .then(body => body.run ?? null)
-          .catch((error: unknown) => {
-            console.error(`[ERROR] the run at ${path} was not read:`, error);
-            return null;
-          });
-      const runs = await Promise.all([runOf('/v1/separation/status'), runOf('/v1/midi')]);
-      setSongId(current => current || toolsSongOnOpen(playable.map(song => song.id), runs));
+      await chooseSongOnOpen(playable.map(song => song.id));
     } catch (failure) {
       setSongsError(failure instanceof Error ? failure.message : String(failure));
     } finally {
       setSongsLoaded(true);
     }
-  }, []);
+  }, [chooseSongOnOpen]);
+
+  const restoreOpened = useRef(false);
+  useEffect(() => {
+    if (!isRestore || restoreOpened.current || !restoreSongs || restoreLibrary.isFetching || restoreLibrary.isError) return;
+    restoreOpened.current = true;
+    if (!songId) {
+      void chooseSongOnOpen(restoreSongs.map(song => song.id)).catch((failure: unknown) => {
+        setStatusError(statusFailure('toolStatus', failure));
+      });
+    }
+  }, [isRestore, restoreSongs, restoreLibrary.isFetching, restoreLibrary.isError, songId, chooseSongOnOpen]);
+
+  // a song made while the page is open is chosen in the picker before this list knows it
+  const reloadedFor = useRef('');
+  useEffect(() => {
+    if (isRestore || !songId || !songsLoaded || reloadedFor.current === songId || songs.some(song => song.id === songId)) return;
+    reloadedFor.current = songId;
+    void loadSongs();
+  }, [isRestore, songId, songsLoaded, songs, loadSongs]);
 
   // A track handed over by a menu wins over whatever was chosen here before.
   useEffect(() => {
@@ -146,56 +202,63 @@ export function StudioToolsPanel({ initialSongId, focusRvc, onRvcFocused, onGene
   }, [initialSongId]);
 
   useEffect(() => {
-    void loadSongs();
-    void fetch('/v1/openrouter/catalog')
-      .then(response => response.json())
-      .then((body: { models?: CatalogModel[] }) => {
-        const recognisers = (body.models ?? []).filter(model => model.capabilities.includes('speech_to_text'));
+    if (!isRestore) void loadSongs();
+  }, [isRestore, loadSongs]);
+
+  useEffect(() => {
+    void readStatus<{ models: CatalogModel[] }>('/v1/openrouter/catalog')
+      .then(body => {
+        const recognisers = body.models.filter(model => model.capabilities.includes('speech_to_text'));
         setAsrModels(recognisers);
         setAsrModel(current => current || recognisers[0]?.id || '');
+        setAsrCatalogError(null);
       })
-      .catch(() => undefined);
-  }, [loadSongs]);
+      .catch((problem: unknown) => setAsrCatalogError(statusFailure('openRouterCatalog', problem)));
+  }, []);
 
   // The separation state, and which stems the chosen track already has.
   const refresh = useCallback(async () => {
     const revision = settingsRevision.current;
-    const response = await fetch('/v1/separation/status', { headers: SELF_READ });
-    if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
-    const separation: SeparationStatus = await response.json();
+    const stemRead = ++stemReadRevision.current;
+    const separation = await readStatus<SeparationStatus>('/v1/separation/status');
     if (revision !== settingsRevision.current) return;
     setStatus(separation);
     if (songId) {
-      const body = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { headers: SELF_READ }).then(response => response.json());
-      setStems(body.stems ?? []);
+      const body = await readStatus<{ stems: string[] }>(`/v1/library/songs/${encodeURIComponent(songId)}/stems`);
+      if (revision !== settingsRevision.current || stemRead !== stemReadRevision.current) return;
+      setNativeStems({ songId, stems: body.stems });
     }
   }, [songId]);
 
-  useEffect(() => {
-    return poll(() => refresh().catch(() => undefined), 1000);
+  // a read that fails is shown beside the tool, and the next one that works takes it away
+  const readState = useCallback(async () => {
+    try {
+      await refresh();
+      setStatusError(null);
+    } catch (problem) {
+      setStatusError(previous => sameFailure(previous, statusFailure('toolStatus', problem)));
+    }
   }, [refresh]);
+
+  useEffect(() => poll(readState, 1000), [readState]);
 
   const saveSettings = async (next: SeparationStatus['settings']) => {
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch('/v1/separation/settings', {
+      await readOk(await fetch('/v1/separation/settings', {
         method: 'PUT',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify(next),
-      });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `${t('error')} (${response.status})`);
-      }
+      }));
       settingsRevision.current += 1;
-      setStatus(null);
-      await refresh();
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
+      setError(statusFailure('componentSave', problem));
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
   const changeStemDownload = async (action: 'install' | 'cancel') => {
@@ -203,62 +266,59 @@ export function StudioToolsPanel({ initialSongId, focusRvc, onRvcFocused, onGene
     setError(null);
     try {
       const path = action === 'install' ? '/v1/separation/install' : '/v1/separation/runtime/cancel';
-      const response = await fetch(path, { method: 'POST' });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `${t('error')} (${response.status})`);
-      }
-      await refresh();
+      await readOk(await fetch(path, { method: 'POST' }));
+      settingsRevision.current += 1;
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
+      setError(statusFailure(action === 'install' ? 'component' : 'componentCancel', problem));
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
-  // a stem is a part of a song already: there is nothing in it to separate
-  const chosenIsStem = useMemo(() => {
-    const chosen = songs.find(song => song.id === songId);
-    return chosen ? stemOf(mapNativeLibrarySong(chosen)) !== null : false;
-  }, [songs, songId]);
-
   const separate = async () => {
-    if (!songId) return;
+    if (stemsReason) return;
     setBusy(true);
     setError(null);
     try {
-      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' });
-      if (!response.ok) {
-        const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `Separation could not start (${response.status})`);
-      }
-      await refresh();
+      await readOk(await fetch(`/v1/library/songs/${encodeURIComponent(songId)}/stems`, { method: 'POST' }));
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
-    } finally {
+      setError(statusFailure('separate', problem));
       setBusy(false);
+      return;
     }
+    await readState();
+    setBusy(false);
   };
 
   const transcribe = async () => {
-    if (!asrFile || (asrWay === 'openrouter' && !asrModel)) return;
+    if (!songId) return;
+    if (asrWay === 'openrouter' && !asrModel) return;
+    const run = (recognitionRuns.get(songId) ?? 0) + 1;
+    recognitionRuns.set(songId, run);
     setAsrBusy(true);
-    setError(null);
-    setAsrText('');
+    setAsrError(null);
     try {
-      const language = asrLanguage.trim() || undefined;
-      setAsrText(asrWay === 'karaoke'
-        ? await recogniseLyrics({ file: asrFile }, language)
-        : await transcribeWithNativeOpenRouter(asrModel, asrFile, language));
+      const language = asrLanguage || undefined;
+      const heard = asrWay === 'karaoke'
+        ? await recogniseLyricsFrom({ songId }, language)
+        : { text: await transcribeWithNativeOpenRouter(asrModel, await libraryTrackFile(songId, chosen?.title ?? 'track'), language), source: undefined };
+      if (recognitionRuns.get(songId) === run) {
+        transcripts.set(songId, heard.text);
+        if (heard.source) transcriptSources.set(songId, heard.source);
+        else transcriptSources.delete(songId);
+      }
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
-      setError(karaokeReason(t, message) ?? message);
+      setAsrError(karaokeReason(t, message) ?? message);
     } finally {
       setAsrBusy(false);
     }
   };
 
   const copyText = async () => {
+    if (!asrText) return;
     try {
       await navigator.clipboard.writeText(asrText);
       setCopied(true);
@@ -268,403 +328,356 @@ export function StudioToolsPanel({ initialSongId, focusRvc, onRvcFocused, onGene
     }
   };
 
-  // The list the user actually sees: filtered, and short enough to scan.
-  // A library of five thousand tracks is not a list to scroll: the search
-  // narrows it, and only the first handful of matches are drawn.
-  const needle = query.trim().toLowerCase();
-  const matches = needle ? songs.filter(song => song.title.toLowerCase().includes(needle)) : songs;
-  const visible = shownSongs(matches, songId, 12);
-  const hidden = matches.length - visible.length;
   const settings = status?.settings ?? { stems: status?.stems ?? [], runtime: 'auto' as const };
   // what separating again replaces: the stems it makes that the song has already
   const replacing = stems.filter(stem => settings.stems.includes(stem));
   const run = status?.run?.song_id === songId ? status?.run : null;
   const running = Boolean(run && !run.done);
   const percent = run && run.progress > 0 ? Math.round(run.progress * 100) : null;
-  const download = status?.download;
+  const download = status?.download && !status.download.done ? status.download : null;
+  const downloadEngine = download?.engine;
+  const downloadingSelectedAsset = status && download?.asset_id && !downloadEngine && download.asset_id === status.model.id;
+  const downloadingModel = downloadEngine
+    ? (status?.engine === downloadEngine ? status.model.label : downloadEngine === 'htdemucs' ? 'HT-Demucs 6 stems' : 'Mel-Band RoFormer')
+    : downloadingSelectedAsset ? status.model.label : null;
+  const downloadLabel = download && (download.waiting_for_runtime
+    ? [downloadingModel, t('midiStage_waiting_for_runtime')].filter(Boolean).join(' · ')
+    : downloadingModel
+    ? page.downloading(downloadingModel, bytesText(download.downloaded_bytes), bytesText(download.total_bytes))
+    : `${musicSourceStrings[language].transferStages.downloading} · ${bytesText(download.downloaded_bytes)} / ${bytesText(download.total_bytes)}`);
+  const installFailure = status?.download?.error && status.download.error !== 'cancelled' &&
+    (!status.download.engine || status.download.engine === status.engine) ? status.download : null;
+  const chosen = songs.find(song => song.id === songId);
+  const restoreTrack = restoreSongs?.find(song => song.id === songId);
+  const chosenIsStem = derivedBy(restoreTrack, 'stems') || (!isRestore && derivedBy(chosen, 'stems'));
+  const libraryError = isRestore ? restoreLibrary.error?.message : songsError;
+  const libraryEmpty = isRestore
+    ? restoreLibrary.isSuccess && restoreSongs?.length === 0
+    : songsLoaded && !songsError && songs.length === 0;
+  const facts = [
+    stems.length > 0 && page.hasStems(stems.length),
+    chosenIsStem && page.isStem,
+    derivedBy(isRestore ? restoreTrack : chosen, 'restore') && page.restored,
+  ].filter(Boolean).join(' · ');
+  const stemMissingBytes = status?.missing_bytes;
+  const stemMissingSize = stemMissingBytes && stemMissingBytes > 0 ? bytesText(stemMissingBytes) : undefined;
+  const serverMissing = Boolean(status && status.engine !== 'roformer' && !status.ready &&
+    ((status.model.installed && !stemMissingSize) || (settings.runtime === 'cuda' && status.card === null)));
+  const missingStemTrackReason = songsError ? failureStrings[language].songs : songsLoaded ? t('songNotFound') : t('loadingSong');
+  const stemsReason = !songId ? page.chooseTrack : chosenIsStem ? t('stemOfStem')
+    : !restoreTrack?.metadata && !chosen ? missingStemTrackReason
+    : nativeStems?.songId !== songId ? t('loadingSong')
+    : settings.stems.length === 0 ? page.whichStems : null;
+  const stemLabel = (stem: string) => t(stemNameKey(stem));
+  const openSettings = (detail: string) => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail }));
+  const languages = ['ru', 'en', 'uk', 'be', 'kk', 'zh', 'ja', 'ko', 'pt', 'es', 'de', 'fr', 'it', 'pl', 'cs', 'nl', 'sv', 'fi', 'no', 'da', 'tr', 'el', 'he', 'ar', 'fa', 'hi', 'id', 'vi', 'th', 'hu', 'ro', 'bg', 'sr', 'hr', 'lt', 'lv', 'et'];
+  const languageName = (code: string) => { try { return new Intl.DisplayNames([language], { type: 'language' }).of(code) ?? code; } catch { return code; } };
+  const asrReason = asrWay === 'karaoke' && !karaokeRecogniser ? t('karaokeNoRecogniser')
+    : asrWay === 'openrouter' && !cloudReady ? page.cloudKey
+      : asrWay === 'openrouter' && asrModels.length === 0 ? t('noSpeechModel')
+      : !songId ? page.chooseTrack : null;
 
-  return (
-    <div className="flex-1 overflow-y-auto bg-white px-5 py-6 dark:bg-suno md:px-8">
-      <div className="mx-auto max-w-4xl space-y-6">
-        <div className="flex flex-wrap items-start justify-between gap-4">
-          <div>
-            <p className="text-xs font-semibold uppercase tracking-[0.18em] text-pink-500">{t('studioTools')}</p>
-            <h1 className="mt-1 text-2xl font-bold text-zinc-950 dark:text-white">{t('toolsHeading')}</h1>
-            <p className="mt-2 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{t('toolsIntro')}</p>
-          </div>
-          <button
-            onClick={() => void loadSongs()}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2 text-sm text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200"
-          >
-            <RefreshCw size={15} /> {t('refresh')}
-          </button>
+  const tools: { id: ToolId; group: 'track' | 'new'; icon: React.ReactNode; title: string; hint: string }[] = [
+    { id: 'stems', group: 'track', icon: <Scissors size={16} />, title: t('stemsTitle'), hint: page.navStems },
+    { id: 'midi', group: 'track', icon: <Piano size={16} />, title: t('midiTitle'), hint: page.navMidi },
+    { id: 'restore', group: 'track', icon: <Sparkles size={16} />, title: t('restoreTitle'), hint: page.navRestore },
+    { id: 'recognise', group: 'track', icon: <FileAudio size={16} />, title: page.recognise, hint: page.navRecognise },
+    { id: 'process', group: 'track', icon: <Wand2 size={16} />, title: t('processTitle'), hint: page.navProcess },
+    { id: 'editor', group: 'track', icon: <SlidersHorizontal size={16} />, title: t('audioEditor'), hint: page.navEditor },
+    ...(onGenerateEffect ? [
+      { id: 'effects' as const, group: 'new' as const, icon: <AudioWaveform size={16} />, title: page.effectsTitle, hint: page.navEffects },
+      { id: 'foley' as const, group: 'new' as const, icon: <Clapperboard size={16} />, title: page.foleyTitle, hint: page.navFoley },
+    ] : []),
+    { id: 'midi-editor', group: 'new', icon: <KeyboardMusic size={16} />, title: t('midiEdTitle'), hint: page.navMidiEditor },
+  ];
+  const current = tools.find(entry => entry.id === tool) ?? tools[0];
+  const needsTrack = current.group === 'track';
+
+  const trackBar = (
+    <div className="sticky top-0 z-10 -mx-1 mb-4 rounded-xl border border-zinc-200 bg-white px-3 py-2.5 dark:border-white/10 dark:bg-zinc-950">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1">
+        <div className="min-w-0 flex-1 basis-64">
+          <SoundSource place="tools-track" label={page.track} hint={page.trackHint}
+            value={trackPick?.songId === songId ? trackPick : songId ? { songId, title: (isRestore ? restoreTrack : chosen ?? restoreTrack)?.title ?? '', origin: 'library' } : null}
+            onChange={pick => {
+              setTrackPick(pick);
+              setSongId(pick?.songId ?? '');
+              if (pick) {
+                if (tool === 'recognise') onRecogniseSongChange?.(pick.songId);
+                if (pick.origin !== 'library' && !isRestore) void loadSongs();
+              }
+            }}
+            titleFor={() => `${soundSourceStrings[language].recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`} />
         </div>
+        {facts && <span className="text-xs text-zinc-600 dark:text-zinc-300">{facts}</span>}
+      </div>
+      {libraryError && <div className="mt-2"><ErrorNote compact text={failureStrings[language].songs} detail={libraryError} action={{ label: t('refresh'), run: () => {
+        if (isRestore) void restoreLibrary.refetch();
+        else void loadSongs();
+      } }} /></div>}
+      {libraryEmpty && <p className="mt-2 text-xs text-zinc-500 dark:text-zinc-400">{t('noSongsYet')}</p>}
+    </div>
+  );
 
-        {/* Stems. */}
-        <section className={CARD}>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-            <Scissors size={17} className="text-pink-500" /> {t('stemsTitle')}
+  const pane = (() => {
+    switch (current.id) {
+      case 'stems': return (
+          <ToolCard icon={<Scissors size={17} />} title={t('stemsTitle')}
+          state={status && (downloadingModel ? <ToolState tone="busy">{downloadLabel}</ToolState>
+            : status.ready ? <ToolState tone="ready">{page.ready}</ToolState>
+              : serverMissing ? <ToolState tone="blocked">{page.unavailable}</ToolState>
+                : <ToolState tone="missing">{stemMissingSize ? page.needsDownload(stemMissingSize) : page.needsDownloadShort}</ToolState>)}
+          description={status?.engine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}
+          action={<>
+          {download && downloadLabel && (downloadingModel || !status?.ready) ? (
+            <div className="flex items-end gap-2">
+              <div className="min-w-0 flex-1">
+                <WorkProgress label={downloadLabel}
+                  percent={download.total_bytes > 0 ? Math.round(download.downloaded_bytes / download.total_bytes * 100) : null} />
+              </div>
+              <SecondaryButton disabled={busy} onClick={() => void changeStemDownload('cancel')}>{t('cancelDownload')}</SecondaryButton>
+            </div>
+          ) : status && !status.ready && !serverMissing ? (
+            <ActionRow>
+              <PrimaryButton disabled={busy} onClick={() => void changeStemDownload('install')}>
+                <Download size={14} />{stemMissingSize ? page.download(status.model.label, stemMissingSize) : t('download')}
+              </PrimaryButton>
+            </ActionRow>
+          ) : (
+            <ActionRow>
+              {serverMissing ? <ActionReason>{t('updateWhyAudiocppServer')} ·{' '}
+                <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{t('changeProfileHint')}</button></ActionReason>
+                : stemsReason && !running && <ActionReason>{stemsReason}</ActionReason>}
+              <PrimaryButton onClick={() => (replacing.length > 0 ? setReplaceStemsFor(songId) : void separate())}
+                disabled={!status?.ready || Boolean(stemsReason) || running || busy}>
+                {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
+                {stems.length > 0 ? t('stemsAgain') : t('stemsStart')}
+              </PrimaryButton>
+            </ActionRow>
+          )}
+          {running && <WorkProgress label={t('stemsRunning')} percent={percent} elapsedMs={run?.elapsed_ms} />}
+          </>}
+          result={stems.length > 0 && songId && (
+            <StemMixer
+              // the audio graph is wired once for a set of stems: another set is another mixer
+              key={`${songId}:${stems.join(',')}`}
+              stems={stems}
+              urlFor={stem => apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`)}
+              mixUrl={apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`)}
+              label={stemLabel}
+              onDownload={stem => {
+                const tempoKey = chosen ? tempoAndKey((chosen.generation_settings as Record<string, unknown> | null | undefined)?.abc) : '';
+                void saveFile(`${chosen?.title ?? 'track'} - ${stem}${tempoKey ? ` - ${tempoKey}` : ''}.wav`, { url: apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`) });
+              }}
+              onEdit={stem => void openAudioEditor(apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`))}
+            />
+          )}
+          error={(run?.error || error || statusError || installFailure) && <>
+            {(run?.error || installFailure) && <ErrorNote text={failureStrings[language].separate} detail={run?.error || installFailure?.error} />}
+            {error && <FailureNote failure={error} />}
+            {statusError && <FailureNote compact failure={statusError} />}
+            {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} />}
+          </>}>
+<div className="grid">
+            <ToolModelPicker<'htdemucs' | 'roformer'> tool="stems" value={settings.engine ?? status?.engine ?? 'htdemucs'}
+              onChange={engine => void saveSettings({ ...settings, engine })} disabled={busy || running || !status}
+              models={([
+                { id: 'htdemucs', name: page.sepSix, hint: page.sepSixHint },
+                { id: 'roformer', name: page.sepVocal, hint: page.sepVocalHint },
+              ] as const).map(model => {
+                if (model.id === downloadEngine) return model;
+                if (!status || model.id !== status.engine) {
+                  // HT-Demucs on a card that cannot run it is unavailable here, not a download the person could make
+                  const ready = status?.engines?.[model.id]?.ready;
+                  const unavailableHere = model.id === 'htdemucs' && settings.runtime === 'cuda' && status?.card === null;
+                  return { ...model, installed: ready === false && unavailableHere ? undefined : ready };
+                }
+                if (status.ready) return { ...model, installed: true };
+                if (downloadingSelectedAsset || serverMissing) return model;
+                return { ...model, installed: false, bytes: stemMissingBytes };
+              })}
+              cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
+              onDeviceChange={() => { settingsRevision.current += 1; void readState(); }} />
+{status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
+              <SecondaryButton className="mt-1.5 justify-self-start" onClick={() => openSettings('models')}>
+                {t('separationInstallGpu')}{status?.card_missing_bytes ? ` · ${bytesText(status.card_missing_bytes)}` : ''}
+              </SecondaryButton>
+            )}
           </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{status?.engine === 'roformer' ? t('stemsHintRoformer' as never) : t('stemsHint')}</p>
-
-          {/* A track is picked from a list, not from a native dropdown: a
-              generated title can be a whole paragraph, and an <option> shows
-              all of it, at any width it likes. */}
-          <div className="mt-3">
-            <div className="relative">
-              <Search size={14} className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 text-zinc-400" />
-              <input
-                value={query}
-                onChange={event => setQuery(event.target.value)}
-                placeholder={t('searchYourSongs')}
-                className={`${CONTROL} pl-9`}
-              />
+          <div className="grid">
+            <FieldLabel>{page.whichStems}</FieldLabel>
+            <div className="flex flex-wrap gap-2">
+              {(status?.stems ?? []).map(stem => {
+                const on = settings.stems.includes(stem);
+                return (
+                  <button key={stem} type="button" role="checkbox" aria-checked={on} disabled={busy || running}
+                    onClick={() => void saveSettings({ ...settings, stems: on ? settings.stems.filter(name => name !== stem) : [...settings.stems, stem] })}
+                    className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${on ? 'border-pink-400 bg-pink-500/10 text-zinc-900 dark:text-white' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-300'}`}>
+                    <span className={`grid h-3.5 w-3.5 place-items-center rounded-sm ${on ? 'bg-pink-500 text-white' : 'bg-zinc-200 dark:bg-white/10'}`}>
+                      {on && <Check size={9} strokeWidth={3} />}
+                    </span>
+                    {stemLabel(stem)}
+                  </button>
+                );
+              })}
             </div>
-            <div className="mt-2 max-h-56 overflow-y-auto rounded-lg border border-zinc-200 dark:border-white/10">
-              {!songsLoaded && <Loader2 size={14} className="mx-3 my-3 animate-spin text-zinc-400" />}
-              {songsError && <p className="px-3 py-3 text-xs text-rose-600 dark:text-rose-300">{t('toolsSongsFailed').replace('{error}', songsError)}</p>}
-              {songsLoaded && !songsError && visible.length === 0 && (
-                <p className="px-3 py-3 text-xs text-zinc-500">{t('noSongsYet')}</p>
-              )}
-              {visible.map(song => (
-                <button
-                  key={song.id}
-                  type="button"
-                  onClick={() => setSongId(song.id)}
-                  className={`flex w-full items-center gap-2 border-b border-zinc-100 px-3 py-2 text-left last:border-b-0 dark:border-white/5 ${
-                    song.id === songId ? 'bg-pink-500/10' : 'hover:bg-zinc-100 dark:hover:bg-white/5'
-                  }`}
-                >
-                  <Music size={13} className={song.id === songId ? 'shrink-0 text-pink-500' : 'shrink-0 text-zinc-400'} />
-                  <span className="min-w-0 flex-1 truncate text-sm text-zinc-800 dark:text-zinc-200">{song.title}</span>
-                  {song.id === songId && <Check size={14} className="shrink-0 text-pink-500" />}
-                </button>
-              ))}
-              {hidden > 0 && (
-                <p className="px-3 py-2 text-[11px] text-zinc-500">{t('searchNarrowsMore')} · {hidden}</p>
-              )}
-            </div>
-            {/* What to keep, and how carefully to join the segments. Both are
-                remembered, so the next track starts where this one left off. */}
-            <div className="mt-4">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{t('separationWhichStems')}</p>
-              <div className="mt-2 flex flex-wrap gap-2">
-                {(status?.stems ?? []).map(stem => {
-                  const chosen = settings.stems.includes(stem);
-                  return (
-                    <button
-                      key={stem}
-                      type="button"
-                      disabled={busy || running}
-                      onClick={() => {
-                        const next = chosen ? settings.stems.filter(name => name !== stem) : [...settings.stems, stem];
-                        void saveSettings({ ...settings, stems: next });
-                      }}
-                      className={`inline-flex items-center gap-2 rounded-full border px-3 py-1.5 text-xs font-semibold ${
-                        chosen
-                          ? 'border-pink-400 bg-pink-500/10 text-zinc-900 dark:text-white'
-                          : 'border-zinc-200 text-zinc-500 dark:border-white/10'
-                      }`}
-                    >
-                      <span className={`grid h-3.5 w-3.5 place-items-center rounded-sm ${chosen ? 'bg-pink-500 text-white' : 'bg-zinc-200 dark:bg-white/10'}`}>
-                        {chosen && <Check size={9} strokeWidth={3} />}
-                      </span>
-                      {t(`stem_${stem}` as never) || stem}
-                    </button>
-                  );
-                })}
+          </div>
+          <ConfirmDialog
+            isOpen={replaceStemsFor !== null && replaceStemsFor === songId && !stemsReason}
+            title={t('replaceStemsTitle')}
+            message={t('replaceStemsMessage').replace('{stems}', () => replacing.map(stemLabel).join(', '))}
+            confirmLabel={t('replaceStemsConfirm')}
+            onConfirm={() => { setReplaceStemsFor(null); void separate(); }}
+            onCancel={() => setReplaceStemsFor(null)}
+          />
+        </ToolCard>
+      );
+      case 'midi': return <MidiTool songId={songId} songTitle={chosen?.title ?? ''} recorded={chosen?.metadata?.recorded === true} />;
+      case 'restore': {
+        const { stem, sourceId } = restoreSongs ? stemForRestore(restoreSongs, songId, key => t(key as never))
+          : { stem: null, sourceId: null };
+        const restoredId = restoreSongs ? restoredOf(restoreSongs, songId) : null;
+        let trackUnavailableReason: string | null = null;
+        if (songId) {
+          if (restoreLibrary.isError) trackUnavailableReason = failureStrings[language].songs;
+          else if (restoreLibrary.isPending || restoreLibrary.isFetching) {
+            trackUnavailableReason = t('loadingSong');
+          } else if (!restoreTrack?.metadata) trackUnavailableReason = t('songNotFound');
+        }
+        return <RestoreTool songId={songId} songTitle={restoreTrack?.title ?? ''} restoredId={restoredId}
+          trackUnavailableReason={trackUnavailableReason}
+          chosenIsRestored={derivedBy(restoreTrack, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
+          onDone={libraryChanged} />;
+      }
+      case 'recognise': return (
+          <ToolCard icon={<FileAudio size={17} />} title={page.recognise}
+          description={page.recogniseIntro}
+          action={<>
+            <ActionRow>
+              {asrReason && <ActionReason>{asrReason}{asrWay === 'openrouter' && !cloudReady && <>{' '}
+                <button type="button" onClick={() => openSettings('cloud')} className="underline underline-offset-2">{page.configure}</button></>}
+                {asrWay === 'karaoke' && !karaokeRecogniser && <>{' '}
+                <button type="button" onClick={() => openSettings('models')} className="underline underline-offset-2">{page.configure}</button></>}</ActionReason>}
+              <PrimaryButton onClick={() => void transcribe()} disabled={Boolean(asrReason) || asrBusy}>
+                {asrBusy ? <Loader2 size={14} className="animate-spin" /> : <FileAudio size={14} />} {page.recognise}
+              </PrimaryButton>
+            </ActionRow>
+          </>}
+          result={asrText && (
+            <div className="grid gap-2">
+              {transcriptSources.get(songId) === 'mix' && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
+              <textarea readOnly value={asrText} rows={8} className={`${CONTROL} resize-y font-mono text-[13px] leading-5`} />
+              <div className="flex flex-wrap gap-2">
+                <SecondaryButton onClick={() => window.dispatchEvent(new CustomEvent('yue:use-lyrics', { detail: { songId, text: asrText } }))}>
+                  {toolResultStrings[language].insertLyrics}
+                </SecondaryButton>
+                <SecondaryButton onClick={() => void copyText()}>{copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('copied') : t('copy')}</SecondaryButton>
+                <SecondaryButton onClick={() => void saveFile(`${chosen?.title || 'lyrics'}.txt`, { blob: new Blob([asrText], { type: 'text/plain;charset=utf-8' }) })}>
+                  <Download size={13} /> {page.saveText}</SecondaryButton>
               </div>
             </div>
-
-            {/* Card or processor. The card needs its own build of the runtime,
-                which is listed with the other optional downloads. */}
-            <div className="mt-3">
-              <p className="text-[11px] font-bold uppercase tracking-wide text-zinc-500">{t('separationRuntime')}</p>
-              <fieldset className="mt-2" disabled={busy || running || !status}>
-                <DevicePicker
-                  value={settings.runtime}
-                  onChange={choice => void saveSettings({ ...settings, runtime: choice })}
-                  cardAvailable={Boolean(status?.card && status?.card_runtime_installed)}
-                />
-              </fieldset>
-              {/* Where a capability is installed is one place: the models
-                  panel. This tool used to install the card runtime itself, with
-                  its own button and its own progress, and disagree with it. */}
-              {status?.card && !status?.card_runtime_installed && status?.engine !== 'roformer' && (
-                <p className="mt-2 text-[11px] leading-4 text-amber-600 dark:text-amber-300">
-                  {t('separationInstallGpu')}
-                  {status?.card_missing_bytes ? ` · ${megabytes(status.card_missing_bytes)}` : ''}
-                </p>
-              )}
-            </div>
-
-            <button
-              type="button"
-              onClick={() => (replacing.length > 0 ? setConfirmReplace(true) : void separate())}
-              disabled={!status?.ready || !songId || chosenIsStem || settings.stems.length === 0 || running || busy}
-              className="mt-3 inline-flex items-center justify-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-            >
-              {running ? <Loader2 size={14} className="animate-spin" /> : <Play size={14} />}
-              {stems.length > 0 ? t('stemsAgain') : t('stemsStart')}
-            </button>
-            {chosenIsStem && <p className="mt-2 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('stemOfStem')}</p>}
-            {/* the model is in place and the server it runs in is not (missing or of an earlier release): why Split waits */}
-            {status && status.engine !== 'roformer' && status.model.installed && !status.ready && (
-              <p className="mt-2 text-xs leading-5 text-amber-600 dark:text-amber-300">
-                {t('updateWhyAudiocppServer')} ·{' '}
-                <button type="button" onClick={() => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models' }))} className="underline underline-offset-2">
-                  {t('changeProfileHint')}
-                </button>
-              </p>
-            )}
-            <ConfirmDialog
-              isOpen={confirmReplace}
-              title={t('replaceStemsTitle')}
-              message={t('replaceStemsMessage').replace('{stems}', () => replacing.map(stem => t(`stem_${stem}` as TranslationKey)).join(', '))}
-              confirmLabel={t('replaceStemsConfirm')}
-              onConfirm={() => { setConfirmReplace(false); void separate(); }}
-              onCancel={() => setConfirmReplace(false)}
-            />
+          )}
+          error={(asrError || asrCatalogError) && <>
+            {asrError && <ErrorNote text={failureStrings[language].recognise} detail={asrError} />}
+            {asrCatalogError && <FailureNote compact failure={asrCatalogError} />}
+          </>}>
+          <div className="grid">
+            <FieldLabel hidden>{page.recogniseWay}</FieldLabel>
+            <CatalogSegments<'karaoke' | 'openrouter'> fill label={page.recogniseWay} value={asrWay} onChange={setChosenWay}
+              options={[{ value: 'karaoke', label: page.wayLocal }, { value: 'openrouter', label: page.wayCloud }]} />
+            <p className="mt-1.5 text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{t(asrWay === 'karaoke' ? 'transcribeWayKaraokeHint' : 'transcribeWayOpenRouterHint')}</p>
           </div>
-
-          {status && !status.ready && (
-            <div className="mt-3 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
-              <p className="text-xs leading-5 text-zinc-600 dark:text-zinc-300">
-                {status.model.label} · {megabytes(status.model.bytes)} — {status.model.note}
-              </p>
-              {download?.error && <>
-                <p role="alert" className="mt-2 text-xs text-rose-600">{download.error}</p>
-                <ManualRuntimeArchive archive={download.manual_archive} />
-              </>}
-              {download && !download.done ? (
-                <div className="mt-2">
-                  <div className="h-1.5 overflow-hidden rounded-full bg-zinc-200 dark:bg-black/30">
-                    <div
-                      className="h-full bg-linear-to-r from-orange-500 to-pink-500 transition-[width]"
-                      style={{ width: `${Math.round((download.downloaded_bytes / Math.max(1, download.total_bytes)) * 100)}%` }}
-                    />
-                  </div>
-                  <p className="mt-1 text-[11px] tabular-nums text-zinc-500">
-                    {megabytes(download.downloaded_bytes)} / {megabytes(download.total_bytes)}
-                    <button type="button" disabled={busy} onClick={() => void changeStemDownload('cancel')} className="ml-2 font-semibold text-pink-600 hover:underline disabled:opacity-50">
-                      {t('cancelDownload')}
-                    </button>
-                  </p>
-                </div>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void changeStemDownload('install')}
-                  disabled={busy}
-                  className="mt-2 inline-flex items-center gap-2 rounded-lg bg-zinc-900 px-3 py-1.5 text-xs font-bold text-white disabled:opacity-50 dark:bg-white dark:text-zinc-900"
-                >
-                  <Download size={13} /> {t('download')}{status.missing_bytes ? ` · ${megabytes(status.missing_bytes)}` : ''}
-                </button>
-              )}
+          {asrWay === 'openrouter' && cloudReady && asrModels.length > 0 && (
+            <div className="grid text-xs">
+              <FieldLabel hidden>{page.model}</FieldLabel>
+              <Select label={page.model} value={asrModel} onChange={setAsrModel} inputClassName={CONTROL}
+                options={asrModels.map(model => ({ value: model.id, label: model.name }))} />
             </div>
           )}
-
-          {running && <WorkProgress label={t('stemsRunning')} percent={percent} elapsedMs={run?.elapsed_ms} />}
-
-          {stems.length > 0 && songId && (
-            <div className="mt-3">
-              <StemMixer
-                // the audio graph is wired once for a set of stems: another set is another mixer
-                key={`${songId}:${stems.join(',')}`}
-                stems={stems}
-                urlFor={stem => apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`)}
-                mixUrl={apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`)}
-                label={stem => t(`stem_${stem}` as never) || stem}
-                onDownload={stem => {
-                  const song = songs.find(candidate => candidate.id === songId);
-                  const tempoKey = song ? tempoAndKey((song.generation_settings as Record<string, unknown> | null | undefined)?.abc) : '';
-                  void saveFile(`${song?.title ?? 'track'} - ${stem}${tempoKey ? ` - ${tempoKey}` : ''}.wav`, { url: apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`) });
-                }}
-              />
-            </div>
-          )}
-
-          {run?.error && (
-            <p role="alert" className="mt-3 select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{run.error}</p>
-          )}
-        </section>
-
-        {onGenerateEffect && <ControlFoleyTool card={CARD} control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} />}
-
-        {/* Restore after compression, on the track chosen above or a file. */}
-        <RestoreTool
-          songId={songId}
-          songTitle={songs.find(song => song.id === songId)?.title ?? ''}
-          restoredId={restoredOf(songs, songId)}
-          chosenIsRestored={derivedBy(songs.find(song => song.id === songId), 'restore')}
-          card={CARD}
-          onDone={() => void loadSongs()}
-        />
-
-        <div ref={rvcSection} tabIndex={-1} className="scroll-m-4 rounded-lg focus-visible:outline-2 focus-visible:outline-pink-500">
-          <RvcVoiceCatalog card={CARD} control={CONTROL}
-            song={songId ? { id: songId, title: songs.find(song => song.id === songId)?.title ?? '', stems } : undefined}
-            onSaved={() => void loadSongs()} />
-        </div>
-
-        {onGenerateEffect && <SoundEffectsTool card={CARD} control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} />}
-
-        {/* Audio to MIDI, on the track chosen above. */}
-        <MidiTool songId={songId} songTitle={songs.find(song => song.id === songId)?.title ?? ''} card={CARD} />
-
-        {/* The MIDI editor on a new song: played in, recorded, drawn. */}
-        <section className={CARD}>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-            <KeyboardMusic size={17} className="text-pink-500" /> {t('midiEdTitle')}
+          <div className="grid text-xs">
+            <FieldLabel hidden>{page.language}</FieldLabel>
+            <Combobox label={page.language} value={asrLanguage} onChange={setAsrLanguage} className="max-w-xs" inputClassName={CONTROL}
+              options={[{ value: '', label: page.autoLanguage }, ...languages.map(code => ({ value: code, label: languageName(code) }))]} />
           </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('midiEdIntro')}</p>
-          <button
-            type="button"
-            onClick={() => setMidiEditorOpen(true)}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200"
-          >
-            <KeyboardMusic size={13} /> {t('midiEdOpen')}
-          </button>
-          {midiEditorOpen && <MidiEditor source={{ kind: 'new' }} onClose={() => setMidiEditorOpen(false)} />}
-        </section>
-
-        {/* The audio editor, on the track chosen above or on any stem it produced. */}
-        <section className={CARD}>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-            <SlidersHorizontal size={17} className="text-pink-500" /> {t('audioEditor')}
-          </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('audioEditorIntro')}</p>
-          <div className="mt-3 flex flex-wrap gap-2">
-            <button
-              type="button"
+          {asrWay === 'karaoke' && <ToolDevice tool="recognise" disabled={asrBusy} />}
+        </ToolCard>
+      );
+      case 'process': return (
+        <ToolCard icon={<Wand2 size={17} />} title={t('processTitle')} description={t('processHint')}
+          action={<ActionRow>
+            {!songId && <ActionReason>{page.chooseTrack}</ActionReason>}
+            <PrimaryButton disabled={!songId}
               onClick={() => {
                 if (!songId) return;
-                const url = apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`);
-                void openAudioEditor(url);
-              }}
-              disabled={!songId}
-              className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-            >
-              <SlidersHorizontal size={13} /> {t('openTrackInEditor')}
-            </button>
-            {stems.map(stem => (
-              <button
-                key={stem}
-                type="button"
-                onClick={() => {
-                  const url = apiUrl(`/v1/library/songs/${encodeURIComponent(songId)}/stems/${stem}`);
-                  void openAudioEditor(url);
-                }}
-                className="inline-flex items-center gap-2 rounded-lg border border-zinc-200 px-3 py-2 text-xs font-medium text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-300"
-              >
-                {t(`stem_${stem}` as never) || stem}
-              </button>
-            ))}
-          </div>
-        </section>
+                setProcessError(null);
+                void fetch(`/v1/library/songs/${encodeURIComponent(songId)}`)
+                  .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
+                  .then(body => window.dispatchEvent(new CustomEvent('yue:process-song', { detail: mapNativeLibrarySong(body) })))
+                  .catch(problem => setProcessError(problem instanceof Error ? problem.message : String(problem)));
+              }}>
+              <Wand2 size={14} /> {t('processMenu')}
+            </PrimaryButton>
+          </ActionRow>}
+          error={processError && <ErrorNote text={failureStrings[language].process} detail={processError} />} />
+      );
+      case 'editor': return (
+        <ToolCard icon={<SlidersHorizontal size={17} />} title={t('audioEditor')} description={t('audioEditorIntro')}
+          action={<ActionRow>
+            {!songId ? <ActionReason>{page.chooseTrack}</ActionReason> : stems.length > 0 && <ActionReason>{page.editorStems}</ActionReason>}
+            <PrimaryButton disabled={!songId} onClick={() => { if (songId) void openAudioEditor(apiUrl(`/v1/library/media/${encodeURIComponent(songId)}`)); }}>
+              <SlidersHorizontal size={14} /> {t('openTrackInEditor')}
+            </PrimaryButton>
+          </ActionRow>} />
+      );
+      case 'effects': return onGenerateEffect ? <SoundEffectsTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
+      case 'foley': return onGenerateEffect ? <ControlFoleyTool control={CONTROL} busy={Boolean(generationBusy)} onGenerate={onGenerateEffect} /> : null;
+      case 'midi-editor': return (
+        <ToolCard icon={<KeyboardMusic size={17} />} title={t('midiEdTitle')} description={t('midiEdIntro')} descriptionMore={t('midiEdIntroMore')}
+          action={<ActionRow><PrimaryButton onClick={() => setMidiEditorOpen(true)}><KeyboardMusic size={14} /> {t('midiEdOpen')}</PrimaryButton></ActionRow>} />
+      );
+    }
+  })();
 
-        {/* Processing: the same window the track menu opens, on the track chosen above. */}
-        <section className={CARD}>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-            <Wand2 size={17} className="text-pink-500" /> {t('processTitle')}
-          </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('processHint')}</p>
-          <button
-            type="button"
-            onClick={() => {
-              if (!songId) return;
-              void fetch(`/v1/library/songs/${encodeURIComponent(songId)}`)
-                .then(response => (response.ok ? response.json() : Promise.reject(new Error(`HTTP ${response.status}`))))
-                .then(body => window.dispatchEvent(new CustomEvent('yue:process-song', { detail: mapNativeLibrarySong(body) })))
-                .catch(problem => setError(problem instanceof Error ? problem.message : String(problem)));
-            }}
-            disabled={!songId}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-          >
-            <Wand2 size={13} /> {t('processMenu')}
-          </button>
-        </section>
+  const navItem = (entry: typeof tools[number]) => (
+    <li key={entry.id}>
+      <button type="button" aria-current={entry.id === current.id ? 'page' : undefined} onClick={() => choose(entry.id)}
+        className={`flex w-full items-start gap-2.5 rounded-lg px-2.5 py-2 text-left transition-colors ${entry.id === current.id && !listOnly
+          ? 'bg-pink-500/10 text-zinc-950 dark:text-white' : 'text-zinc-700 hover:bg-zinc-100 dark:text-zinc-300 dark:hover:bg-white/5'}`}>
+        <span className={`mt-0.5 shrink-0 ${entry.id === current.id && !listOnly ? 'text-pink-500' : 'text-zinc-400'}`} aria-hidden>{entry.icon}</span>
+        <span className="min-w-0">
+          <span className={`block text-sm ${entry.id === current.id && !listOnly ? 'font-semibold' : 'font-medium'}`}>{entry.title}</span>
+          <span className="block text-[13px] leading-[18px] text-zinc-600 dark:text-zinc-400">{entry.hint}</span>
+        </span>
+      </button>
+    </li>
+  );
 
-        {/* Transcription. */}
-        <section className={CARD}>
-          <div className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-            <FileAudio size={17} className="text-pink-500" /> {t('transcribeAudio')}
-          </div>
-          <p className="mt-2 text-sm text-zinc-600 dark:text-zinc-300">{t('transcribeIntro')}</p>
-
-          <div role="radiogroup" aria-label={t('transcribeWay')} className="mt-3 inline-flex rounded-lg border border-zinc-200 p-0.5 text-xs font-semibold dark:border-white/10">
-            {(['karaoke', 'openrouter'] as const).map(way => (
-              <button
-                key={way}
-                type="button"
-                role="radio"
-                aria-checked={asrWay === way}
-                onClick={() => setChosenWay(way)}
-                title={t(way === 'karaoke' ? 'transcribeWayKaraokeHint' : 'transcribeWayOpenRouterHint')}
-                className={`rounded-md px-3 py-1.5 ${asrWay === way ? 'bg-pink-600 text-white' : 'text-zinc-600 hover:text-pink-600 dark:text-zinc-300'}`}
-              >
-                {t(way === 'karaoke' ? 'transcribeWayKaraoke' : 'transcribeWayOpenRouter')}
-              </button>
-            ))}
-          </div>
-          {asrWay === 'karaoke' && !karaokeRecogniser && <p className="mt-2 text-xs text-amber-600 dark:text-amber-400">{t('karaokeNoRecogniser')}</p>}
-
-          <div className="mt-3 grid gap-2 md:grid-cols-3">
-            {asrWay === 'openrouter' && (
-              <select value={asrModel} onChange={event => setAsrModel(event.target.value)} className={CONTROL}>
-                {asrModels.length === 0 && <option value="">{t('noSpeechModel')}</option>}
-                {asrModels.map(model => <option key={model.id} value={model.id}>{model.name}</option>)}
-              </select>
-            )}
-            <button
-              type="button"
-              onClick={() => filePicker.current?.click()}
-              className={`${CONTROL} text-left ${asrFile ? '' : 'text-zinc-400'}`}
-            >
-              {asrFile?.name ?? t('chooseAudioFile')}
-            </button>
-            <input
-              value={asrLanguage}
-              onChange={event => setAsrLanguage(event.target.value)}
-              placeholder={t('languageOptional')}
-              className={CONTROL}
-            />
-          </div>
-          <input
-            ref={filePicker}
-            type="file"
-            accept="audio/*"
-            className="hidden"
-            onChange={event => { setAsrFile(event.target.files?.[0] ?? null); event.target.value = ''; }}
-          />
-
-          <button
-            type="button"
-            onClick={() => void transcribe()}
-            disabled={!asrFile || (asrWay === 'openrouter' ? !asrModel : !karaokeRecogniser) || asrBusy}
-            className="mt-3 inline-flex items-center gap-2 rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-sm font-bold text-white disabled:cursor-not-allowed disabled:opacity-50"
-          >
-            {asrBusy ? <Loader2 size={14} className="animate-spin" /> : <FileAudio size={14} />} {t('transcribeAudio')}
-          </button>
-
-          {asrText && (
-            <div className="mt-3">
-              <textarea readOnly value={asrText} rows={8} className={`${CONTROL} resize-y font-mono text-[13px] leading-5`} />
-              <button
-                type="button"
-                onClick={() => void copyText()}
-                className="mt-2 inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/15 dark:text-zinc-200"
-              >
-                {copied ? <Check size={13} /> : <Copy size={13} />} {copied ? t('copied') : t('copy')}
-              </button>
+  return (
+    <div className="flex-1 overflow-y-auto bg-white dark:bg-suno">
+      <div className="mx-auto max-w-6xl px-5 py-6 md:px-8">
+        <header className={`mb-6 ${listOnly ? '' : 'max-md:hidden'}`}>
+          <h1 className="text-2xl leading-8 font-bold text-zinc-950 dark:text-white">{page.title}</h1>
+          <p className="mt-1 max-w-3xl text-sm text-zinc-600 dark:text-zinc-400">{page.intro}</p>
+        </header>
+        <div className="grid gap-6 md:grid-cols-[16rem_1fr]">
+        <nav aria-label={page.title} className={`${listOnly ? '' : 'max-md:hidden'} md:sticky md:top-0 md:self-start`}>
+          {(['track', 'new'] as const).map(group => (
+            <div key={group} className="mb-5 last:mb-0">
+              <h2 className="mb-1.5 px-2.5 text-xs font-semibold uppercase tracking-[0.04em] text-zinc-600 dark:text-zinc-400">{group === 'track' ? page.withTrack : page.createNew}</h2>
+              <ul className="mt-1 space-y-0.5">{tools.filter(entry => entry.group === group).map(navItem)}</ul>
             </div>
-          )}
-        </section>
-
-        {error && (
-          <p role="alert" className="rounded-lg bg-rose-500/10 px-3 py-2 text-sm text-rose-700 dark:text-rose-300">{error}</p>
-        )}
+          ))}
+        </nav>
+        <main aria-label={current.title} className={`min-w-0 ${listOnly ? 'max-md:hidden' : ''}`}>
+          <button type="button" onClick={() => setListOnly(true)} className="mb-3 inline-flex items-center gap-1 text-sm font-semibold text-zinc-600 hover:text-pink-600 md:hidden dark:text-zinc-300">
+            <ChevronLeft size={16} aria-hidden />{page.title}
+          </button>
+          {needsTrack && trackBar}
+          {pane}
+        </main>
+        </div>
       </div>
+      {midiEditorOpen && <MidiEditor source={{ kind: 'new' }} onClose={() => setMidiEditorOpen(false)} />}
     </div>
   );
 }

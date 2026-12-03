@@ -1,11 +1,14 @@
 import React, { useRef, useState } from 'react';
+import { FIELD_CONTROL } from './kit/FieldLabel';
 import { useI18n } from '../context/I18nContext';
 import { preferredTakeStrings } from '../i18n/preferredTake';
 import { selectNativePlaylistPreferredTake } from '../services/nativeLibrary';
 import { updateLibraryPlaylists } from '../services/studioQueries';
 import type { Playlist, Song } from '../types';
 import { TakeWords } from './TakeWords';
-import { AudioCompare } from './AudioCompare';
+import { AudioCompare } from './kit/AudioCompare';
+import Combobox from './kit/Combobox';
+import { relativeMoment } from '../services/dates';
 
 export const PlaylistTakeComparison: React.FC<{
   playlist: Playlist;
@@ -49,15 +52,13 @@ export const PlaylistTakeComparison: React.FC<{
   };
 
   const sideSelect = (side: 'A' | 'B', song: Song, other: Song, choose: (id: string) => void) => (
-    <label className="flex min-w-0 flex-1 items-center gap-2 text-sm">
-      {side}
-      <select aria-label={side} className="min-w-0 flex-1 rounded bg-zinc-800 px-2 py-1" value={song.id}
-        onChange={event => choose(event.target.value)}>
-        {songs.filter(candidate => candidate.id !== other.id).map(candidate => (
-          <option value={candidate.id} key={candidate.id}>{label(candidate)}</option>
-        ))}
-      </select>
-    </label>
+    <div className="flex min-w-0 flex-1 items-center gap-2 text-sm">
+      <span className="font-semibold" aria-hidden>{side}</span>
+      <Combobox className="min-w-0 flex-1" label={side} value={song.id} onChange={choose}
+        inputClassName={`${FIELD_CONTROL} font-semibold`}
+        options={songs.filter(candidate => candidate.id !== other.id).map(candidate => ({ value: candidate.id, label: label(candidate),
+          cover: candidate.coverUrl || null, hint: [candidate.duration, candidate.createdAt && relativeMoment(new Date(candidate.createdAt), language)].filter(Boolean).join(' · ') }))} />
+    </div>
   );
   const toggle = () => {
     if (!open) {

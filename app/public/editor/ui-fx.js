@@ -166,10 +166,10 @@
 
 			var x = new PKAudioFXModal({
 				id: filter_id,
-			    title:'Apply Gain to selected range',
+			    title:tr ('audioMass.effects.gain.title'),
 
 				presets:[
-					{name:'Silence',val:0},
+					{name:tr ('audioMass.presets.silence'),val:0},
 					{name:'-50%',val:0.5},
 					{name:'-25%',val:0.75},
 					{name:'+25%',val:1.25},
@@ -187,7 +187,7 @@
 			},
 			  buttons: [
 				{
-					title:'Apply Gain',
+					title:tr ('audioMass.effects.gain.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var value = getvalue ( q );
@@ -199,7 +199,7 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row" style="border:none"><label>Gain percentage</label>' + 
+			  body:'<div class="pk_row" style="border:none"><label>' + tr ('audioMass.effects.gain.percent') + '</label>' +
 				'<input type="range" class="pk_horiz" min="0.0" max="2.5" step="0.01" value="1.0" />'+
 				'<span class="pk_val">100%</span></div>' +
 				'<div class="pk_row" style="border:none;padding:0">',
@@ -238,12 +238,12 @@
 
 			var x = new PKAudioFXModal({
 				id: filter_id,
-			  title:'Change Speed',
+			  title:tr ('audioMass.effects.speed.title'),
 				presets:[
-					{name:'A lot slower',val:0.65},
-					{name:'Slightly slower',val:0.85},
-					{name:'Slightly faster',val:1.15},
-					{name:'Blazing Fast',val:1.4}
+					{name:tr ('audioMass.presets.aLotSlower'),val:0.65},
+					{name:tr ('audioMass.presets.slightlySlower'),val:0.85},
+					{name:tr ('audioMass.presets.slightlyFaster'),val:1.15},
+					{name:tr ('audioMass.presets.blazingFast'),val:1.4}
 				],
 				custom_pres:custom_presets.Get (filter_id),
 			ondestroy: function ( q ) {
@@ -258,7 +258,7 @@
 
 			  buttons: [
 				{
-					title:'Apply Rate',
+					title:tr ('audioMass.effects.rate.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var input = q.el_body.getElementsByTagName('input')[0];
@@ -271,7 +271,7 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row" style="border:none"><label>Playback Rate</label>' + 
+			  body:'<div class="pk_row" style="border:none"><label>' + tr ('audioMass.effects.rate.label') + '</label>' +
 				'<input type="range" class="pk_horiz" min="0.2" max="2.0" step="0.05" value="1.0" />'+
 				'<span class="pk_val">1.0</span></div>',
 			  setup:function( q ) {
@@ -303,12 +303,12 @@
 
 			var x = new PKAudioFXModal({
 				id: filter_id,
-			  title:'Change Speed',
+			  title:tr ('audioMass.effects.speed.title'),
 				presets:[
 					{name:'-1/4',val:0.25},
 					{name:'-1/2',val:0.5},
-					{name:'Slightly slower',val:0.85},
-					{name:'Slightly faster',val:1.1},
+					{name:tr ('audioMass.presets.slightlySlower'),val:0.85},
+					{name:tr ('audioMass.presets.slightlyFaster'),val:1.1},
 					{name:'+1/4',val:1.25},
 					{name:'+1/2',val:1.5}
 				],
@@ -325,7 +325,7 @@
 
 			  buttons: [
 				{
-					title:'Apply Rate',
+					title:tr ('audioMass.effects.rate.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var input = q.el_body.getElementsByTagName('input')[0];
@@ -338,7 +338,7 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row" style="border:none"><label>Playback Rate</label>' + 
+			  body:'<div class="pk_row" style="border:none"><label>' + tr ('audioMass.effects.rate.label') + '</label>' +
 				'<input type="range" class="pk_horiz" min="0.2" max="2.0" step="0.05" value="1.0" />'+
 				'<span class="pk_val">1.0</span></div>',
 			  setup:function( q ) {
@@ -375,14 +375,14 @@
 
 			var x = new PKAudioFXModal({
 				id: filter_id,
-			  	title:'Channel Info',
+				title:tr ('audioMass.effects.channels.title'),
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback (modal_esc_key);
 			},
 			buttons: [
 				{
-					title:'Apply Changes',
+					title:tr ('audioMass.dialog.applyChanges'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						if (mode === 1)
@@ -424,21 +424,21 @@
 
 					'<div class="pk_row">'+
 					'<input type="checkbox" class="pk_check pk_c_mm" id="xmm" name="makeMono">'+
-					'<label for="xmm">Make Mono</label></div>' + 
+					'<label for="xmm">' + tr ('audioMass.effects.channels.makeMono') + '</label></div>' +
 			  		'<div class="pk_row" style="padding-left:30px">' +
 					'<input type="radio" class="pk_check pk_c_c" id="kf6" name="chnl" value="left">'+
-					'<label class="pk_dis" for="kf6">Left Channel</label>'+
+					'<label class="pk_dis" for="kf6">' + tr ('audioMass.effects.channels.left') + '</label>'+
 					'<input type="radio" class="pk_check pk_c_c" id="kf7" name="chnl" value="right">'+
-					'<label class="pk_dis" for="kf7">Right Channel</label>'+
+					'<label class="pk_dis" for="kf7">' + tr ('audioMass.effects.channels.right') + '</label>'+
 					'</div>'+ 
 
 					'<div class="pk_row"><input type="checkbox" class="pk_check pk_c_fl" id="xfc" name="flipChn">'+
-					'<label for="xfc">Flip Channels</label></div>' + 
+					'<label for="xfc">' + tr ('audioMass.effects.channels.flip') + '</label></div>' +
 					'</div>' +
 
 					'<div class="pk_row pk_ms" style="border:none;display:none">'+
 						'<div class="pk_row"><input type="checkbox" class="pk_check pk_c_ms" id="xms" checked name="makeStereo">'+
-						'<label for="xms">Make Stereo</label></div>' + 
+						'<label for="xms">' + tr ('audioMass.effects.channels.makeStereo') + '</label></div>' +
 					'</div>',
 			  setup:function( q ) {
 			  	  var main = null;
@@ -502,14 +502,14 @@
 
 		app.listenFor ('RequestFXUI_Silence', function () {
 			var x = new PKSimpleModal({
-			  title: 'Insert Silence',
+			  title: tr ('audioMass.edit.insertSilence'),
 			  ondestroy: function( q ) {
 				UI.InteractionHandler.on = false;
 				UI.KeyHandler.removeCallback ('modalTemp');
 			  },
 			  buttons:[
 				{
-					title:'Insert Silence',
+					title:tr ('audioMass.edit.insertSilence'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var input = q.el_body.getElementsByClassName('pk_horiz')[0];
@@ -528,10 +528,12 @@
 				}
 			  ],
 			  body:'<div class="pk_row"><input type="radio" class="pk_check" id="ifeq" name="rdslnc" value="beginning">'+ 
-				'<label  for="ifeq">Insert silence at beginning</label><br/>' +
+				'<label  for="ifeq">' + tr ('audioMass.effects.silence.atStart') + '</label><br/>' +
 				'<input type="radio" class="pk_check"  id="vgdja" name="rdslnc" checked value="cursor">'+
-				'<label for="vgdja">Insert silence at current cursor (<span class="pkcdpk"></span>)</label></div>'+
-				'<div class="pk_row"><label>Silence in seconds</label>'+
+				'<label for="vgdja">' + tr ('audioMass.effects.silence.atCursor', {
+					position: '<span class="pkcdpk"></span>'
+				}) + '</label></div>'+
+				'<div class="pk_row"><label>' + tr ('audioMass.effects.silence.seconds') + '</label>'+
 				'<input type="range" min="0.0" max="30.0" class="pk_horiz" step="0.01" value="5.0" />'+
 				'<span class="pk_val">5s</span></div>',
 			  setup:function( q ) {
@@ -589,17 +591,17 @@
 
 			var x = new PKAudioFXModal({
 			  id    : filter_id,
-			  title : 'Apply Compression to selected range',
+			  title : tr ('audioMass.effects.compressor.title'),
 			  clss  : 'pk_bigger',
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback (modal_esc_key);
 			},
 				presets:[
-					{name:'Classic',val:'-40,5,7,0.002,0.1'},
-					{name:'Light',val:'-6,2,2.5,0.002,0.05'},
-					{name:'Dashed Distortion',val:'-45,26,2.05,0.233,0.0'},
-					{name:'Chaotic Distortion',val:'-60,14,11.07,0.036,0.00'}
+					{name:tr ('audioMass.presets.classic'),val:'-40,5,7,0.002,0.1'},
+					{name:tr ('audioMass.presets.light'),val:'-6,2,2.5,0.002,0.05'},
+					{name:tr ('audioMass.presets.dashedDistortion'),val:'-45,26,2.05,0.233,0.0'},
+					{name:tr ('audioMass.presets.chaoticDistortion'),val:'-60,14,11.07,0.036,0.00'}
 				],
 				custom_pres:custom_presets.Get (filter_id),
 			preview: function ( q ) {
@@ -610,7 +612,7 @@
 
 			  buttons: [
 				{
-					title:'Apply',
+					title:tr ('audioMass.dialog.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {		
 						var inputs = q.el_body.getElementsByTagName('input');
@@ -622,23 +624,23 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row"><label class="pk_line">Threshold</label>' + 
+			  body:'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.compressor.threshold') + '</label>' +
 				'<input class="pk_horiz" type="range" min="-100" max="0" step="0.1" value="-24.0" />'+
 				'<span class="pk_val">-24.0</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Knee</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.compressor.knee') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="40.0" step="0.01" value="30.0" />'+
 				'<span class="pk_val">30.0</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Ratio</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.compressor.ratio') + '</label>' +
 				'<input class="pk_horiz" type="range" min="1.0" max="20.0" step="0.01" value="12.0" />'+
 				'<span class="pk_val">12.0</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Attack</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.compressor.attack') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="1.0" step="0.001" value="0.003" />'+
 				'<span class="pk_val">0.003</span></div>'+
 
-				'<div class="pk_row" style="border:none"><label class="pk_line">Release</label>' + 
+				'<div class="pk_row" style="border:none"><label class="pk_line">' + tr ('audioMass.effects.compressor.release') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="1.0" step="0.001" value="0.25" />'+
 				'<span class="pk_val">0.25</span></div>',
 				//'<a style="float:left;margin:0" class="pk_modal_a_bottom">Volume Graph</a></div>',
@@ -681,14 +683,14 @@
 			app.fireEvent ('RequestSelect', 1);
 
 			var x = new PKSimpleModal({
-			  title: 'Normalize',
+			  title: tr ('audioMass.effects.normalize.label'),
 			  ondestroy: function( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback ('modalTemp');
 			  },
 			  buttons:[
 				{
-					title:'Normalize Audio',
+					title:tr ('audioMass.effects.normalize.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var input = q.el_body.getElementsByClassName('pk_horiz')[0];
@@ -702,8 +704,8 @@
 			  ],
 			  body:'<div class="pk_row">'+
 			    '<input type="checkbox" id="vhcjgs" class="pk_check" name="normEqually">'+
-				'<label for="vhcjgs">Normalize L/R Equally</label></div>' + 
-				'<div class="pk_row" style="border:none"><label>Normalize to</label>'+
+				'<label for="vhcjgs">' + tr ('audioMass.effects.normalize.equal') + '</label></div>' +
+				'<div class="pk_row" style="border:none"><label>' + tr ('audioMass.effects.normalize.target') + '</label>'+
 				'<input type="range" min="0.0" max="2.0" class="pk_horiz" step="0.01" value="1.0" />'+
 				'<span class="pk_val">100%</span></div>',
 			  setup:function( q ) {
@@ -809,9 +811,9 @@
 				'type="range" min="-25.0" max="25.0" step="0.01" value="0.0" />'+
 				'<span class="pk_btm"> >16000hz</span></div>';
 			var presets = [
-				{name:'Reset', val:'0,0,0,0,0,0,0,0,0,0'},
-				{name:'Old Radio', val:'-25,-22,-20,-18,-9,0,8,10,-8,-25'},
-				{name:'Lo Fi', val:'-18,-12,0,2,0,4,4,-1,-6,-8'}
+				{name:tr ('audioMass.effects.reset'), val:'0,0,0,0,0,0,0,0,0,0'},
+				{name:tr ('audioMass.presets.oldRadio'), val:'-25,-22,-20,-18,-9,0,8,10,-8,-25'},
+				{name:tr ('audioMass.presets.loFi'), val:'-18,-12,0,2,0,4,4,-1,-6,-8'}
 			];
 			var band_q = 4.6;
 
@@ -904,7 +906,7 @@
 
 			var x = new PKAudioFXModal({
 			  id: filter_id,
-			  title:'Graphic EQ',
+			  title:tr ('audioMass.effects.graphicEq.label'),
 			  clss: num_of_bands === 20 ? 'pk_dens' : '',
 			  custom_pres:custom_presets.Get (filter_id),
 			ondestroy: function ( q ) {
@@ -920,7 +922,7 @@
 
 			  buttons: [
 				{
-					title:'Apply EQ',
+					title:tr ('audioMass.effects.eq.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						var ranges = q.el_body.getElementsByTagName('input');
@@ -975,14 +977,14 @@
 			app.fireEvent ('RequestSelect', 1);
 
 			var x = new PKAudioFXModal({
-			  title: 'Hard Limiting',
+			  title: tr ('audioMass.effects.hardLimiter.title'),
 			  ondestroy: function( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback ('modalTemp');
 			  },
 			  buttons:[
 				{
-					title:'Hard Limiting',
+					title:tr ('audioMass.effects.hardLimiter.title'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {
 						app.fireEvent ('RequestActionFX_HardLimit', q.updateFilter (q));
@@ -995,17 +997,17 @@
 				},
 			  body:
 				'<div class="pk_row"><input type="checkbox" class="pk_check" id="xighs" name="normEqually">'+
-				'<label for="xighs">Hard Limiting</label></div>' + 
+				'<label for="xighs">' + tr ('audioMass.effects.hardLimiter.title') + '</label></div>' +
 
-				'<div class="pk_row"><label>Limit to</label>'+
+				'<div class="pk_row"><label>' + tr ('audioMass.effects.hardLimiter.target') + '</label>'+
 				'<input type="range" min="0.1" max="1.0" class="pk_horiz pk_w180" step="0.01" value="0.99" />'+
 				'<span class="pk_val">99%</span></div>'+
 
-				'<div class="pk_row"><label>Ratio between lows and highs</label>'+
+				'<div class="pk_row"><label>' + tr ('audioMass.effects.hardLimiter.lowHighRatio') + '</label>'+
 				'<input type="range" min="0.0" max="1.0" class="pk_horiz pk_w180" step="0.01" value="0.0" />'+
-				'<span class="pk_val">Ratio 0%</span></div>'+
+				'<span class="pk_val">' + tr ('audioMass.effects.hardLimiter.ratioValue', {percent: 0}) + '</span></div>'+
 
-				'<div class="pk_row"><label>Look Ahead (ms)</label>'+
+				'<div class="pk_row"><label>' + tr ('audioMass.effects.hardLimiter.lookAhead') + '</label>'+
 				'<input type="range" min="1.0" max="500.0" class="pk_horiz pk_w180" step="0.01" value="10.0" />'+
 				'<span class="pk_val">10 ms</span></div>',
 			  updateFilter : function ( q ) {
@@ -1029,7 +1031,7 @@
 				  };
 				  ranges[1].oninput = function() {
 					var span = this.parentNode.getElementsByTagName('span')[0];
-					span.innerHTML = 'Ratio ' + (((this.value/1)*100) >> 0) + '%';
+					span.innerHTML = tr ('audioMass.effects.hardLimiter.ratioValue', {percent: (((this.value/1)*100) >> 0)});
 					app.fireEvent ('RequestActionFX_UPDATE_PREVIEW', q.updateFilter (q));
 				  };
 				  ranges[2].oninput = function() {
@@ -1078,15 +1080,15 @@
 
 			var x = new PKAudioFXModal({
 			  id    : filter_id,
-			  title : 'Apply Delay to selected range',
+			  title : tr ('audioMass.effects.delay.title'),
 			  clss  : 'pk_bigger',
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback (modal_esc_key);
 			},
 				presets:[
-					{name:'Classic',val:'0.3,0.4,0.4'},
-					{name:'Spacey',val:'3.0,0.6,0.3'}
+					{name:tr ('audioMass.presets.classic'),val:'0.3,0.4,0.4'},
+					{name:tr ('audioMass.presets.spacey'),val:'3.0,0.6,0.3'}
 				],
 				custom_pres:custom_presets.Get (filter_id),
 			preview: function ( q ) {
@@ -1097,7 +1099,7 @@
 
 			  buttons: [
 				{
-					title:'Apply',
+					title:tr ('audioMass.dialog.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {		
 						var val = getvalue (q);
@@ -1108,15 +1110,15 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row"><label class="pk_line">Delay Time</label>' + 
+			  body:'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.delay.time') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="6.0" step="0.01" value="0.28" />'+
 				'<span class="pk_val">0.28</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Feedback</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.delay.feedback') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="1.0" step="0.01" value="0.5" />'+
 				'<span class="pk_val">0.5</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Wet</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.wet') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="1.0" step="0.01" value="0.4" />'+
 				'<span class="pk_val">0.4</span></div>',
 				//'<a style="float:left;margin:0" class="pk_modal_a_bottom">Volume Graph</a></div>',
@@ -1175,7 +1177,7 @@
 
 			var x = new PKAudioFXModal({
 			  id    : filter_id,
-			  title : 'Apply Distortion to selected range',
+			  title : tr ('audioMass.effects.distortion.title'),
 			  clss  : 'pk_bigger',
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
@@ -1188,7 +1190,7 @@
 
 			  buttons: [
 				{
-					title:'Apply',
+					title:tr ('audioMass.dialog.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {		
 						var val = getvalue (q);
@@ -1198,7 +1200,7 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row"><label class="pk_line">Gain</label>' + 
+			  body:'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.gain.label') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="2.0" step="0.01" value="0.5" />'+
 				'<span class="pk_val">0.5</span></div>',
 				// '<a style="float:left;margin:0" class="pk_modal_a_bottom">Volume Graph</a></div>',
@@ -1245,15 +1247,15 @@
 
 			var x = new PKAudioFXModal({
 			  id    : filter_id,
-			  title : 'Apply Reverb to selected range',
+			  title : tr ('audioMass.effects.reverb.title'),
 			  clss  : 'pk_bigger',
 			ondestroy: function ( q ) {
 				app.ui.InteractionHandler.on = false;
 				app.ui.KeyHandler.removeCallback (modal_esc_key);
 			},
 			presets:[
-				{name:'Classic',val:'0.3,0.4,0.4'},
-				{name:'Spacey',val:'3.0,0.6,0.3'}
+				{name:tr ('audioMass.presets.classic'),val:'0.3,0.4,0.4'},
+				{name:tr ('audioMass.presets.spacey'),val:'3.0,0.6,0.3'}
 			],
 			custom_pres:custom_presets.Get (filter_id),
 			preview: function ( q ) {
@@ -1268,7 +1270,7 @@
 
 			  buttons: [
 				{
-					title:'Apply',
+					title:tr ('audioMass.dialog.apply'),
 					clss:'pk_modal_a_accpt',
 					callback: function( q ) {		
 						var inputs = q.el_body.getElementsByTagName('input');
@@ -1284,15 +1286,15 @@
 					}
 				}
 			  ],
-			  body:'<div class="pk_row"><label class="pk_line">Time</label>' + 
+			  body:'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.time') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="3.0" step="0.01" value="0.3" />'+
 				'<span class="pk_val">0.3</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Decay</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.reverb.decay') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="3.0" step="0.01" value="0.05" />'+
 				'<span class="pk_val">0.05</span></div>'+
 
-				'<div class="pk_row"><label class="pk_line">Wet</label>' + 
+				'<div class="pk_row"><label class="pk_line">' + tr ('audioMass.effects.wet') + '</label>' +
 				'<input class="pk_horiz" type="range" min="0.0" max="1.0" step="0.01" value="0.6" />'+
 				'<span class="pk_val">0.6</span></div>',
 			  setup:function( q ) {
@@ -1344,14 +1346,14 @@
 				var render_tags = function ( el, tags ) {
 					var str = '<div style="margin-top:18px">';
 
-					str += '<div><span class="pk_id3ttl">Artist</span><span>' + (tags.artist || '-') + '</span></div>';
-					str += '<div><span class="pk_id3ttl">Title</span><span>' + (tags.title || '-') + '</span></div>';
-					str += '<div><span class="pk_id3ttl">Album</span><span>' + (tags.album || '-') + '</span></div>';
-					str += '<div><span class="pk_id3ttl">Year</span><span>' + (tags.year || '-') + '</span></div>';
-					str += '<div><span class="pk_id3ttl">Genre</span><span>' + (tags.genre || '-') + '</span></div>';
-					str += '<div style="max-width:700px"><span class="pk_id3ttl">Comment</span><span>' + ((tags.comment||{}).text || '-') + '</span></div>';
-					str += '<div><span class="pk_id3ttl">Track</span><span>' + (tags.track || '-') + '</span></div>';
-					str += '<div style="max-width:700px"><span class="pk_id3ttl">Lyrics</span><span>' + ((tags.lyrics||{}).lyrics || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.artist') + '</span><span>' + (tags.artist || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.trackTitle') + '</span><span>' + (tags.title || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.album') + '</span><span>' + (tags.album || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.year') + '</span><span>' + (tags.year || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.genre') + '</span><span>' + (tags.genre || '-') + '</span></div>';
+					str += '<div style="max-width:700px"><span class="pk_id3ttl">' + tr ('audioMass.metadata.comment') + '</span><span>' + ((tags.comment||{}).text || '-') + '</span></div>';
+					str += '<div><span class="pk_id3ttl">' + tr ('audioMass.metadata.track') + '</span><span>' + (tags.track || '-') + '</span></div>';
+					str += '<div style="max-width:700px"><span class="pk_id3ttl">' + tr ('audioMass.metadata.lyrics') + '</span><span>' + ((tags.lyrics||{}).lyrics || '-') + '</span></div>';
 
 					if ('picture' in tags)
 					{
@@ -1361,7 +1363,7 @@
 							base64str += String.fromCharCode (image.data[i]);
 						}
 
-						str += '<div><span style="float:left" class="pk_id3ttl">Cover</span>' +
+						str += '<div><span style="float:left" class="pk_id3ttl">' + tr ('audioMass.metadata.cover') + '</span>' +
 								'<span><img style="max-width:340px" src="data:' + 
 								image.format + ';base64,' + window.btoa(base64str) + '"/></span></div>';
 					}
@@ -1370,7 +1372,7 @@
 				};
 
 				new PKSimpleModal({
-				  title:'ID3 Metatags Explorer',
+				  title:tr ('audioMass.metadata.title'),
 
 				  ondestroy: function( q ) {
 				  	app.ui.InteractionHandler.forceUnset (modal_id);
@@ -1380,7 +1382,7 @@
 				  buttons:[
 				  ],
 				  body:'<input type="file" accept="audio/*" />'+
-				  	'<div class="pk_row pk_ttx">Choose file to view audio metatags!</div>',
+					'<div class="pk_row pk_ttx">' + tr ('audioMass.metadata.chooseFile') + '</div>',
 				  setup:function( q ) {
 				  		var input  = q.el_body.getElementsByTagName ('input')[0];
 				  		var txt_el = q.el_body.getElementsByClassName ('pk_ttx')[0];
@@ -1392,7 +1394,7 @@
 								var tags = PKAudioEditor.engine.ID3 (this.result);
 
 								if (!tags) {
-									txt_el.innerHTML = '<div style="padding:30px 0">No audio metadata found...</div>';
+									txt_el.innerHTML = '<div style="padding:30px 0">' + tr ('audioMass.metadata.empty') + '</div>';
 								} else {
 									render_tags (txt_el, tags);
 								}
@@ -1444,7 +1446,7 @@
 			var inputs = el.querySelectorAll('select, input');
 			var preset_obj = {
 				target:curr_filter_ui.id,
-				name:'My Preset',
+				name:tr ('audioMass.presets.myPreset'),
 				id:curr_filter_ui.id + '_' + ((Math.random() * 99) >> 0),
 				date:Date.now(),
 				val:''
@@ -1485,11 +1487,11 @@
 							default_txt = 'value="' + custom_obj.name + '"';
 
 							btn_delete = {
-									title:'Delete',
+									title:tr ('audioMass.presets.delete'),
 									clss:'pk_modal_a_red',
 									callback: function( q ) {
 
-										OneUp ('Successfully deleted preset!', 1400);
+										OneUp (tr ('audioMass.presets.deleted'), 1400);
 
 										var custom = custom_presets.Del (preset_obj.target, custom_id);
 										app.fireEvent ('DidSetPresets', preset_obj.target, custom);
@@ -1500,7 +1502,7 @@
 							};
 
 							btn_update = {
-									title:'Update',
+									title:tr ('audioMass.presets.update'),
 									callback: function( q ) {
 
 										if (custom_obj)
@@ -1512,7 +1514,7 @@
 
 											if (value.length > 0)
 											{
-												OneUp ('Successfully updated preset!', 1400);
+												OneUp (tr ('audioMass.presets.updated'), 1400);
 
 												// add preset to localStorage
 												custom_obj.name = value;
@@ -1527,7 +1529,7 @@
 											}
 											else
 											{
-												OneUp ('Name is too short...', 1200);
+												OneUp (tr ('audioMass.presets.shortName'), 1200);
 											}
 										}
 										// -
@@ -1535,10 +1537,11 @@
 							};
 					}
 
-					var title = 'Save Custom Preset for filter "' + curr_filter_ui.id + '"';
+					var filter = audioMassLanguage === 'en' ? curr_filter_ui.id : escapeHtml (curr_filter_ui.el_title.firstElementChild.textContent);
+					var title = tr ('audioMass.presets.saveTitle', {filter: filter});
 					if (!is_new) {
 						var cname = custom_obj.name;
-						title = 'Edit Custom Preset "' + cname + '", for filter "' + curr_filter_ui.id + '"';
+						title = tr ('audioMass.presets.editTitle', {name: cname, filter: filter});
 					}
 
 					new PKSimpleModal({
@@ -1553,7 +1556,7 @@
 
 					  buttons:[
 						{
-							title: is_new ? 'Save' : 'Save As New',
+							title: is_new ? tr ('audioMass.dialog.save') : tr ('audioMass.presets.saveAsNew'),
 							clss:'pk_modal_a_accpt',
 							callback: function( q ) {
 								var input = q.el_body.getElementsByTagName ('input')[0];
@@ -1563,7 +1566,7 @@
 
 								if (value.length > 0)
 								{
-									OneUp ('Successfully saved preset!', 1400);
+									OneUp (tr ('audioMass.presets.saved'), 1400);
 
 									// add preset to localStorage
 									preset_obj.name = value;
@@ -1577,7 +1580,7 @@
 								}
 								else
 								{
-									OneUp ('Name is too short...', 1200);
+									OneUp (tr ('audioMass.presets.shortName'), 1200);
 								}
 								// -
 							}
@@ -1586,8 +1589,8 @@
 						btn_update,
 						btn_delete
 					  ],
-					  body:'<label for="k07">Preset Name</label>' + 
-						'<input style="min-width:340px" maxlength="16" placeholder="Please type a name, eg: My Preset" ' + default_txt + ' class="pk_txt" type="text" id="k07" />',
+					  body:'<label for="k07">' + tr ('audioMass.presets.name') + '</label>' +
+						'<input style="min-width:340px" maxlength="16" placeholder="' + tr ('audioMass.presets.placeholder') + '" ' + default_txt + ' class="pk_txt" type="text" id="k07" />',
 					  setup:function( q ) {
 					  	  	// app.fireEvent ('RequestPause');
 
@@ -1650,7 +1653,7 @@
 
 		app.listenFor ('RequestDragI', function ( url ) {
 			if (app.isMobile) {
-				alert ('unsupported on mobile');
+				alert (tr ('audioMass.view.mobileUnsupported'));
 				return ;
 			}
 
@@ -1760,16 +1763,16 @@
 		app.listenFor ('RequestShowFreqAn', function ( url, args_arr ) {
 
 			if (app.isMobile) {
-				alert ('Currently unsupported on mobile');
+				alert (tr ('audioMass.view.mobileCurrentlyUnsupported'));
 				return ;
 			}
 
 			var toggle = args_arr[ 0 ];
 			var type   = args_arr[ 1 ];
-			var title = 'Frequency Analysis';
+			var title = tr ('audioMass.view.frequencyAnalysis');
 			var curr_win = eq_win[ url ];
 
-			if (url === 'sp') title = 'Spectrum Analysis';
+			if (url === 'sp') title = tr ('audioMass.view.spectrumAnalysis');
 
 			var toggled = false;
 			if (curr_win && toggle)
@@ -1827,11 +1830,11 @@
 						extra = ',left=' + dat[0] + ',top=' + dat[1];
 					}
 
-					var wnd = window.open ('/' + url + '.html', title, "directories=no,titlebar=no,toolbar=no,"+
+					var wnd = window.open (url + '.html?lang=' + audioMassLanguage, title, "directories=no,titlebar=no,toolbar=no,"+
 							"location=no,status=no,menubar=no,scrollbars=no,resizable=no,width=600,height=188" + extra);
 
 					if (!wnd) {
-						OneUp ('Please allow pop-ups for AudioMass!', 3600, 'pk_r');
+						OneUp (tr ('audioMass.view.allowPopups'), 3600, 'pk_r');
 						return ;
 					}
 
@@ -1913,7 +1916,7 @@
 						setEvents ( curr_win, url );
 					}
 				};
-				iframe.src = '/' + url + '.html?iframe=1';
+				iframe.src = url + '.html?iframe=1&lang=' + audioMassLanguage;
 			}
 			// ---
 

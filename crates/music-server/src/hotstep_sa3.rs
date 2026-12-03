@@ -73,18 +73,19 @@ pub(super) async fn install(
     downloader.clear_finished(INSTALL_SCOPE).await;
     tokio::spawn(async move {
         let _lease = lease;
+        let request_id = downloader.reserve_attempt();
         let result = async {
             let assets = downloader.clone();
             tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
                 for asset in weights {
-                    let sha = hotstep_sa3_assets::sha256(asset.url)
+                    let sha = crate::pin_sha::sha256(asset.url)
                         .context("Missing Stable Audio 3 checksum")?;
                     audio_cpp_music::repair_managed_file(&assets.path_of(asset), asset, sha)?;
                 }
                 Ok(())
             })
             .await??;
-            downloader.install_all(INSTALL_SCOPE, &missing).await?;
+            downloader.install_all_for_attempt(INSTALL_SCOPE, request_id, &missing, None).await?;
             ensure!(
                 hotstep_sa3_assets::missing(&downloader).is_empty(),
                 "HOT-Step Stable Audio 3 installation is incomplete."
@@ -93,7 +94,7 @@ pub(super) async fn install(
         }
         .await;
         if let Err(error) = result {
-            downloader.fail(INSTALL_SCOPE, format!("{error:#}")).await;
+            downloader.fail_attempt(INSTALL_SCOPE, request_id, format!("{error:#}"));
         }
     });
     Ok(Json(

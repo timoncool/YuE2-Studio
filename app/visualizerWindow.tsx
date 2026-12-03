@@ -4,6 +4,7 @@ import ReactDOM from 'react-dom/client';
 import { getCurrentWindow } from '@tauri-apps/api/window';
 import { I18nProvider, useI18n } from './context/I18nContext';
 import { receiveVisualizerFeed, type ReceivedFeed } from './services/visualizerFeed';
+import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
 import { EngineTabs, VisualizerControls } from './components/player/VisualizerPanel';
 import { X } from 'lucide-react';
@@ -94,7 +95,13 @@ const Window: React.FC = () => {
     else setVisualizer({ place: 'closed' });
   }, []);
 
-  if (problem) return <div className="grid h-full place-items-center p-6 text-center text-sm text-rose-300">{t('vizFailed')}: {problem}</div>;
+  if (problem !== null) return (
+    <div className="grid h-full place-items-center overflow-auto p-6">
+      <div className="w-full min-w-0 max-w-lg rounded-lg bg-[var(--color-surface)]">
+        <ErrorNote compact text={t('vizFailed')} detail={problem} />
+      </div>
+    </div>
+  );
   if (!feed) return <div className="grid h-full place-items-center text-sm text-zinc-400">{t('vizLoading')}</div>;
 
   return (
@@ -125,7 +132,7 @@ const Window: React.FC = () => {
 
 ReactDOM.createRoot(document.getElementById('root') as HTMLElement).render(
   <React.StrictMode>
-    <I18nProvider>
+    <I18nProvider documentTitleKey="vizTitle">
       <Window />
     </I18nProvider>
   </React.StrictMode>,

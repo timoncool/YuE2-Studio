@@ -1,8 +1,27 @@
+import React, { useEffect, useState } from 'react';
+import { Notice } from './kit/Notice';
+import { FieldError } from './kit/FieldLabel';
+import { SoundSource } from './kit/SoundSource';
+import { soundSourceStrings } from '../i18n/soundSource';
+import { Ear, ListChecks, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import { useLibrarySongs } from '../services/studioQueries';
+import { apiUrl } from '../services/apiBase';
+import { CHOICE, CONTROL, Field, LABEL, ditKind } from './AceStudioFields';
+import { splitDit } from './AceDitSwitcher';
+import { Select } from './kit/Select';
+import { SliderField } from './kit/SliderField';
 
-const tasks = ['text2music', 'cover', 'cover-nofsq', 'repaint'] as const;
-type AceTask = typeof tasks[number];
+/**
+ * ACE-Step Studio 4.0.1's source card, carried over: the song a task works on, with a listen and a file upload, the
+ * tasks it can run (cover, cover without FSQ, repaint, add track, extract, complete), their settings and the tracks
+ * the base-model tasks act on, the engine describing the source or handing its audio codes, and the timbre reference.
+ */
+
+const TASKS = ['text2music', 'cover', 'cover-nofsq', 'repaint', 'lego', 'extract', 'complete'] as const;
+type AceTask = typeof TASKS[number];
+const baseOnly = (task: string) => task === 'lego' || task === 'extract' || task === 'complete';
+export const ACE_TRACKS = ['vocals', 'backing_vocals', 'drums', 'bass', 'guitar', 'keyboard', 'percussion', 'strings', 'synth', 'fx', 'brass', 'woodwinds'];
+
 export type AceCreateOptions = {
   task_type?: AceTask;
   source_song_id?: string;
@@ -11,27 +30,19 @@ export type AceCreateOptions = {
   cover_noise_strength?: number;
   repainting_start?: number;
   repainting_end?: number;
+  track?: string;
   guidance_scale?: number;
   adapters?: { name: string; scale: number }[];
 };
 type AceTaskField = 'audio_cover_strength' | 'cover_noise_strength' | 'repainting_start' | 'repainting_end';
-export type AceTaskDraft = { task: string; source: string; reference: string } & Partial<Record<AceTaskField, string>>;
+export type AceTaskDraft = { task: string; source: string; reference: string; tracks?: string[] } & Partial<Record<AceTaskField, string>>;
 export const newAceTask: AceTaskDraft = { task: 'text2music', source: '', reference: '' };
 
 const coverFields = ['audio_cover_strength', 'cover_noise_strength'] as const;
 const repaintFields = ['repainting_start', 'repainting_end'] as const;
 
-const labels = {
-  en: { task: 'ACE-Step task', text2music: 'New song', cover: 'Cover', 'cover-nofsq': 'Cover without FSQ', repaint: 'Repaint', source: 'Source song', reference: 'Timbre reference', choose: 'Choose from the library', audio_cover_strength: 'Cover strength', cover_noise_strength: 'Cover noise', repainting_start: 'Repaint start (seconds)', repainting_end: 'Repaint end (seconds)', end: 'Until the end', unsupported: 'Use the saved replay for this task.', invalid: 'Choose a source and use valid values for the selected task.' },
-  ru: { task: 'Задача ACE-Step', text2music: 'Новая песня', cover: 'Кавер', 'cover-nofsq': 'Кавер без FSQ', repaint: 'Перерисовка', source: 'Исходная песня', reference: 'Референс тембра', choose: 'Выберите из библиотеки', audio_cover_strength: 'Сила кавера', cover_noise_strength: 'Шум кавера', repainting_start: 'Начало перерисовки, с', repainting_end: 'Конец перерисовки, с', end: 'До конца', unsupported: 'Для этой задачи используйте сохранённый повтор.', invalid: 'Выберите источник и заполните допустимые значения для задачи.' },
-  zh: { task: 'ACE-Step 任务', text2music: '新歌曲', cover: '翻唱', 'cover-nofsq': '无 FSQ 翻唱', repaint: '重绘', source: '源歌曲', reference: '音色参考', choose: '从资料库选择', audio_cover_strength: '翻唱强度', cover_noise_strength: '翻唱噪声', repainting_start: '重绘开始（秒）', repainting_end: '重绘结束（秒）', end: '直至结尾', unsupported: '此任务请使用已保存的重放。', invalid: '请选择源歌曲并填写有效的任务参数。' },
-  ja: { task: 'ACE-Step のタスク', text2music: '新しい曲', cover: 'カバー', 'cover-nofsq': 'FSQ なしのカバー', repaint: '部分再生成', source: '元の曲', reference: '音色の参照', choose: 'ライブラリから選択', audio_cover_strength: 'カバーの強さ', cover_noise_strength: 'カバーのノイズ', repainting_start: '再生成の開始（秒）', repainting_end: '再生成の終了（秒）', end: '曲の終わりまで', unsupported: 'このタスクでは保存済みの再生成を使ってください。', invalid: '元の曲と有効なタスク設定を指定してください。' },
-  ko: { task: 'ACE-Step 작업', text2music: '새 곡', cover: '커버', 'cover-nofsq': 'FSQ 없는 커버', repaint: '구간 재생성', source: '원본 곡', reference: '음색 참조', choose: '라이브러리에서 선택', audio_cover_strength: '커버 강도', cover_noise_strength: '커버 노이즈', repainting_start: '재생성 시작(초)', repainting_end: '재생성 끝(초)', end: '곡 끝까지', unsupported: '이 작업은 저장된 재실행을 사용하세요.', invalid: '원본 곡을 선택하고 유효한 작업 값을 입력하세요.' },
-  pt: { task: 'Tarefa do ACE-Step', text2music: 'Nova canção', cover: 'Cover', 'cover-nofsq': 'Cover sem FSQ', repaint: 'Refazer trecho', source: 'Canção de origem', reference: 'Referência de timbre', choose: 'Escolha na biblioteca', audio_cover_strength: 'Intensidade do cover', cover_noise_strength: 'Ruído do cover', repainting_start: 'Início do trecho (segundos)', repainting_end: 'Fim do trecho (segundos)', end: 'Até o fim', unsupported: 'Use a repetição salva para esta tarefa.', invalid: 'Selecione uma origem e use valores válidos para a tarefa.' },
-};
-
 function taskFields(task: string): readonly AceTaskField[] {
-  if (task === 'repaint') return repaintFields;
+  if (task === 'repaint' || task === 'lego') return repaintFields;
   if (task === 'cover' || task === 'cover-nofsq') return coverFields;
   return [];
 }
@@ -40,16 +51,18 @@ export function restoreAceTask(settings: Record<string, unknown>): AceTaskDraft 
   const text = (value: unknown) => typeof value === 'string' ? value : '';
   const parameters = [...coverFields, ...repaintFields].flatMap(key =>
     typeof settings[key] === 'number' ? [[key, key === 'repainting_end' && settings[key] === -1 ? '' : String(settings[key])]] : []);
+  const tracks = text(settings.track).split('|').map(track => track.trim().toLowerCase()).filter(track => ACE_TRACKS.includes(track));
   return {
     task: text(settings.task_type) || 'text2music',
     source: text(settings.source_song_id),
     reference: text(settings.reference_song_id),
+    ...(tracks.length ? { tracks } : {}),
     ...Object.fromEntries(parameters),
   };
 }
 
 export function aceTaskOptions(draft: AceTaskDraft): AceCreateOptions | undefined {
-  const task = tasks.find(value => value === draft.task);
+  const task = TASKS.find(value => value === draft.task);
   if (!task || (task !== 'text2music' && !draft.source)) return undefined;
   const options: AceCreateOptions = {
     ...(task !== 'text2music' ? { task_type: task, source_song_id: draft.source } : {}),
@@ -59,57 +72,137 @@ export function aceTaskOptions(draft: AceTaskDraft): AceCreateOptions | undefine
     const text = draft[key]?.trim();
     if (!text) continue;
     const value = Number(text);
-    if (!Number.isFinite(value) || value < 0 || (task !== 'repaint' && value > 1)) return undefined;
+    if (!Number.isFinite(value) || value < 0 || (!['repaint', 'lego'].includes(task) && value > 1)) return undefined;
     options[key] = value;
   }
   if (options.repainting_end !== undefined && options.repainting_end <= (options.repainting_start ?? 0)) return undefined;
+  if (baseOnly(task)) {
+    const tracks = draft.tracks ?? [];
+    if (!tracks.length) return undefined;
+    // complete names its tracks in capitals, as ACE-Step Studio sent them
+    options.track = tracks.map(track => (task === 'complete' ? track.toUpperCase() : track)).join(' | ');
+  }
   return options;
 }
 
-export function AceTaskControls({ value, onChange, control, profileReady }: {
+const local = {
+  en: { invalid: 'Choose a source and use valid values for the selected task.', installBase: 'This task needs a base DiT. Download one in the DiT list above (Base or Base XL), then pick it here.' },
+  ru: { invalid: 'Выберите источник и заполните допустимые значения для задачи.', installBase: 'Этой задаче нужен base DiT. Скачайте его в списке DiT выше (Base или Base XL), затем выберите здесь.' },
+  zh: { invalid: '请选择源歌曲并填写有效的任务参数。', installBase: '此任务需要基础 DiT。请在上方的 DiT 列表中下载（Base 或 Base XL），然后在此选择。' },
+  ja: { invalid: '元の曲と有効なタスク設定を指定してください。', installBase: 'このタスクには base DiT が必要です。上の DiT 一覧でダウンロードし（Base または Base XL）、ここで選んでください。' },
+  ko: { invalid: '원본 곡을 선택하고 유효한 작업 값을 입력하세요.', installBase: '이 작업에는 base DiT가 필요합니다. 위 DiT 목록에서 내려받은 뒤(Base 또는 Base XL) 여기서 고르세요.' },
+  pt: { invalid: 'Selecione uma origem e use valores válidos para a tarefa.', installBase: 'Esta tarefa precisa de um DiT base. Baixe um na lista de DiT acima (Base ou Base XL) e escolha-o aqui.' },
+  hu: { invalid: 'Válassz forrást, és adj meg érvényes értékeket a feladathoz.', installBase: 'Ehhez a feladathoz Base DiT kell. Tölts le egyet a fenti DiT-listából (Base vagy Base XL), majd válaszd ki itt.' },
+  de: { invalid: 'Wähle eine Quelle und gültige Werte für die gewählte Aufgabe.', installBase: 'Für diese Aufgabe brauchst du ein Base-DiT. Lade eines aus der DiT-Liste oben herunter (Base oder Base XL) und wähle es hier aus.' },
+};
+
+const ACTION = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300';
+
+export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit, listening, onListen, card }: {
   value: AceTaskDraft;
   onChange: (value: AceTaskDraft) => void;
-  control: string;
   profileReady: boolean;
+  /** The DiT the song renders with. */
+  dit?: string;
+  onPickDit: (file: string) => void;
+  listening: 'describe' | 'codes' | null;
+  onListen: (what: 'describe' | 'codes') => void;
+  card: (title: string, body: React.ReactNode, actions?: React.ReactNode) => React.ReactNode;
 }) {
-  const { language } = useI18n();
-  const text = labels[language];
-  const { data } = useLibrarySongs();
-  const songs = (data ?? []).filter(song => song.audioUrl && !song.isGenerating);
-  const known = tasks.some(task => task === value.task);
-  const fields = taskFields(value.task);
-  const sourceMissing = value.task !== 'text2music' && !value.source;
-  const songSelect = (kind: 'source' | 'reference', required: boolean) => <label className="grid gap-1 text-xs">
-    {text[kind]}
-    <select className={control} aria-label={text[kind]} value={value[kind]} required={required}
-      onChange={event => onChange({ ...value, [kind]: event.target.value })}>
-      <option value="">{required ? text.choose : '—'}</option>
-      {value[kind] && !songs.some(song => song.id === value[kind]) && <option value={value[kind]} disabled>{value[kind]}</option>}
-      {songs.map(song => <option key={song.id} value={song.id}>{song.title}</option>)}
-    </select>
-  </label>;
-  return <div className="space-y-2">
-    <label className="grid gap-1 text-xs">
-      {text.task}
-      <select className={control} aria-label={text.task} value={value.task}
-        onChange={event => onChange({ ...value, task: event.target.value })}>
-        {!known && <option value={value.task} disabled>{value.task}</option>}
-        {tasks.map(task => <option key={task} value={task}>{text[task]}</option>)}
-      </select>
-    </label>
-    {known ? <>
-      {value.task !== 'text2music' && songSelect('source', true)}
-      {songSelect('reference', false)}
-      {fields.length > 0 && <div className="grid grid-cols-2 gap-2">
-        {fields.map(key => <label key={key} className="min-w-0 text-xs">
-          {text[key]}
-          <input aria-label={text[key]} className={control} type="number" min={0}
-            max={value.task === 'repaint' ? undefined : 1} step="any"
-            placeholder={key === 'repainting_end' ? text.end : key === 'repainting_start' ? '0' : undefined}
-            value={value[key] ?? ''} onChange={event => onChange({ ...value, [key]: event.target.value })} />
-        </label>)}
-      </div>}
-      {profileReady && !sourceMissing && !aceTaskOptions(value) && <p role="alert" className="text-xs">{text.invalid}</p>}
-    </> : <p role="status" className="text-xs">{text.unsupported}</p>}
-  </div>;
+  const { t, language } = useI18n();
+  const tt = t as unknown as (key: string) => string;
+  const own = local[language];
+  const [baseDits, setBaseDits] = useState<string[] | null>(null);
+  const task = value.task;
+  const kind = ditKind(dit);
+  const needsBase = baseOnly(task) && kind !== 'base';
+
+  useEffect(() => {
+    if (!needsBase) return;
+    void fetch(apiUrl('/v1/ace/dits'))
+      .then(response => response.json() as Promise<{ dits?: { file: string; installed: boolean }[] }>)
+      .then(body => setBaseDits((body.dits ?? []).filter(entry => entry.installed && ditKind(entry.file) === 'base').map(entry => entry.file)))
+      .catch(() => setBaseDits([]));
+  }, [needsBase]);
+
+  const recordingTitle = () => `${soundSourceStrings[language].recordingTitle} · ${new Date().toLocaleString(language, { day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit' })}`;
+  const chooseSource = (id: string) => onChange({ ...value, source: id, task: id ? (task === 'text2music' ? 'cover' : task) : 'text2music' });
+
+  const tracks = value.tracks ?? [];
+  const setTracks = (track: string) => {
+    const on = tracks.includes(track);
+    const next = task === 'complete' ? (on ? tracks.filter(item => item !== track) : [...tracks, track]) : (on ? [] : [track]);
+    onChange({ ...value, tracks: next });
+  };
+  const invalid = profileReady && (task === 'text2music' || value.source) && !aceTaskOptions(value);
+
+  return <>{card(tt('aceSourceSection'), <div className="space-y-3">
+    <SoundSource place="ace-source" label={tt('aceSource')} none={tt('aceChooseTrack')} value={value.source ? { songId: value.source, title: '', origin: 'library' } : null}
+      onChange={pick => chooseSource(pick?.songId ?? '')} titleFor={recordingTitle} />
+    {!value.source ? (
+      <p className="text-[11px] leading-4 text-zinc-500">{tt('aceSourceEmpty')}</p>
+    ) : (
+      <>
+        <div className="grid grid-cols-3 gap-1.5">
+          {TASKS.filter(entry => entry !== 'text2music').map(entry => (
+            <button key={entry} type="button" aria-pressed={task === entry} onClick={() => onChange({ ...value, task: entry })}
+              className={CHOICE(task === entry)} title={tt(`aceTaskHint_${entry}`)}>{tt(`aceTask_${entry}`)}</button>
+          ))}
+        </div>
+        <p className="text-[11px] leading-4 text-zinc-500">{tt(`aceTaskHint_${task}`)}</p>
+        {needsBase && (
+          <Notice role={null} text={baseDits?.length ? tt('aceBaseOnlyPick') : own.installBase}>
+            {baseDits && baseDits.length > 0 && (
+              <Select label={tt('aceChooseBase')} value="" onChange={file => file && onPickDit(file)} className="mt-2" inputClassName={CONTROL}
+                options={[{ value: '', label: tt('aceChooseBase') }, ...baseDits.map(file => ({ value: file, label: `${tt(`aceVariant_${splitDit(file).variant}`)} · ${file.replace(/\.gguf$/, '')}` }))]} />
+            )}
+          </Notice>
+        )}
+        {(task === 'cover' || task === 'cover-nofsq') && (
+          <div className="space-y-3">
+            <SliderField label={tt('aceCoverStrength')} value={value.audio_cover_strength ?? ''} fallback={1} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, audio_cover_strength: next })} />
+            <SliderField label={tt('aceCoverNoise')} value={value.cover_noise_strength ?? ''} fallback={0} min={0} max={1} step={0.05} onChange={next => onChange({ ...value, cover_noise_strength: next })} />
+            <p className="text-[11px] leading-4 text-zinc-500">{tt('aceCoverHint')}</p>
+          </div>
+        )}
+        {(task === 'repaint' || task === 'lego') && (
+          <>
+            <div className="grid grid-cols-2 gap-2">
+              <Field label={tt('aceRepaintStart')}><input value={value.repainting_start ?? ''} onChange={event => onChange({ ...value, repainting_start: event.target.value })} placeholder="0" inputMode="decimal" aria-label={tt('aceRepaintStart')} className={CONTROL} /></Field>
+              <Field label={tt('aceRepaintEnd')}><input value={value.repainting_end ?? ''} onChange={event => onChange({ ...value, repainting_end: event.target.value })} placeholder={tt('aceToTheEnd')} inputMode="decimal" aria-label={tt('aceRepaintEnd')} className={CONTROL} /></Field>
+            </div>
+            <p className="text-[11px] leading-4 text-zinc-500">{tt('aceRepaintHint')}</p>
+          </>
+        )}
+        {baseOnly(task) && (
+          <div>
+            <span className={LABEL}>{task === 'extract' ? tt('aceTrackExtract') : task === 'lego' ? tt('aceTrackAdd') : tt('aceTrackComplete')}</span>
+            <div className="flex flex-wrap gap-1.5">
+              {ACE_TRACKS.map(track => (
+                <button key={track} type="button" aria-pressed={tracks.includes(track)} onClick={() => setTracks(track)}
+                  className={`rounded-full border px-2.5 py-1 text-[11px] ${tracks.includes(track) ? 'border-pink-500 bg-pink-500/10 text-pink-600 dark:text-pink-300' : 'border-zinc-200 text-zinc-600 dark:border-white/10 dark:text-zinc-300'}`}>
+                  {tt(`aceTrack_${track}`)}
+                </button>
+              ))}
+            </div>
+          </div>
+        )}
+        <div className="flex flex-wrap gap-1.5">
+          <button type="button" onClick={() => onListen('describe')} disabled={listening !== null || !profileReady} className={ACTION}>
+            {listening === 'describe' ? <Loader2 size={12} className="animate-spin" /> : <Ear size={12} />}{tt('aceDescribeSource')}
+          </button>
+          <button type="button" onClick={() => onListen('codes')} disabled={listening !== null || !profileReady} className={ACTION}>
+            {listening === 'codes' ? <Loader2 size={12} className="animate-spin" /> : <ListChecks size={12} />}{tt('aceSourceCodes')}
+          </button>
+        </div>
+      </>
+    )}
+    <div className="border-t border-zinc-100 pt-3 dark:border-white/5">
+      <SoundSource place="ace-reference" label={tt('aceReference')} hint={tt('aceReferenceHint')} none={tt('aceNoReference')}
+        value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
+        onChange={pick => onChange({ ...value, reference: pick?.songId ?? '' })} titleFor={recordingTitle} />
+    </div>
+    <div role="status">{baseOnly(task) && value.source && tracks.length === 0 && <Notice variant="plain" role={null} text={tt('aceTrackRequired')} />}</div>
+    {invalid && !(baseOnly(task) && tracks.length === 0) && <FieldError>{own.invalid}</FieldError>}
+  </div>)}</>;
 }

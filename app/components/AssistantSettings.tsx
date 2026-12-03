@@ -1,9 +1,12 @@
-import React, { useEffect, useState } from 'react';
-import { assistantStatusChanged, useAssistantRuntime } from '../services/studioQueries';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { assistantStatusChanged, useAssistantRuntime, useAssistantStatus } from '../services/studioQueries';
 import { Check, Loader2, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { AgentPanel } from './AgentPanel';
 import { CliAgentPanel } from './CliAgentPanel';
+import Combobox from './kit/Combobox';
 import { loadNativeOpenRouterCatalog, refreshNativeOpenRouterCatalog, type NativeOpenRouterModel } from '../services/nativeOpenRouter';
 
 /**
@@ -28,8 +31,16 @@ interface RuntimeStatus {
   active_download?: { error?: string | null } | null;
 }
 
+interface AssistantStatus {
+  local_base_url?: string | null;
+  local_model?: string | null;
+  local_api_key_set?: boolean;
+  openrouter_model?: string | null;
+  managed_path?: string | null;
+}
+
 const INPUT =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-400 dark:border-white/10 dark:bg-black/20 dark:text-white';
+  FIELD_CONTROL;
 
 export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const { t } = useI18n();
@@ -40,34 +51,80 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const [localBusy, setLocalBusy] = useState(false);
   const [localKey, setLocalKey] = useState('');
   const [localKeySet, setLocalKeySet] = useState(false);
-  const [openRouterModel, setOpenRouterModel] = useState('');
+  const [localSavePending, setLocalSavePending] = useState(false);
+  const localSettingsEdited = useRef(false);
+  const [openRouterModelDraft, setOpenRouterModelDraft] = useState<string | null>(null);
   const [managedPath, setManagedPath] = useState('');
   const { data: runtime, refetch: loadRuntime } = useAssistantRuntime<RuntimeStatus>(engine === 'managed');
   const [catalog, setCatalog] = useState<NativeOpenRouterModel[]>([]);
   const [busy, setBusy] = useState<'save' | 'catalog' | null>(null);
-  const [message, setMessage] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [message, setMessage] = useState<{ tone: 'ok'; text: string } | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
+  const catalogRequest = useRef(0);
+  const catalogRefresh = useRef<{ request: number; readSkipped: boolean } | null>(null);
 
-  // The catalog is already there; asking the user to press refresh to see it
-  // is the program making them do its work.
-  useEffect(() => {
-    void loadNativeOpenRouterCatalog()
-      .then((models) => setCatalog(models.filter((model) => model.capabilities.includes('prompt_enhancement'))))
-      .catch(() => undefined);
+  const readCatalog = useCallback(async () => {
+    const request = ++catalogRequest.current;
+    try {
+      const models = await loadNativeOpenRouterCatalog();
+      if (request === catalogRequest.current) {
+        setCatalog(models.filter(model => model.capabilities.includes('prompt_enhancement')));
+      }
+    } catch (reason) {
+      if (request === catalogRequest.current) {
+        setFailure(failureOf('openRouterCatalog', reason));
+      }
+    }
   }, []);
 
   useEffect(() => {
-    void fetch('/v1/assistant/status')
-      .then((response) => (response.ok ? response.json() : null))
-      .then((status: { local_base_url?: string | null; local_model?: string | null; local_api_key_set?: boolean; openrouter_model?: string | null; managed_path?: string | null } | null) => {
-        if (!status) return;
-        setLocalKeySet(Boolean(status.local_api_key_set));
-        setLocalBaseUrl(status.local_base_url ?? '');
-        setLocalModel(status.local_model ?? '');
-        setOpenRouterModel(status.openrouter_model ?? '');
-        setManagedPath(status.managed_path ?? '');
-      })
-      .catch(() => undefined);
-  }, []);
+    if (engine !== 'open_router') return;
+    const onSettingsChanged = () => {
+      const refresh = catalogRefresh.current;
+      if (refresh?.request === catalogRequest.current) {
+        refresh.readSkipped = true;
+        return;
+      }
+      void readCatalog();
+    };
+    void readCatalog();
+    window.addEventListener('yue:settings-changed', onSettingsChanged);
+    return () => {
+      catalogRequest.current++;
+      window.removeEventListener('yue:settings-changed', onSettingsChanged);
+    };
+  }, [engine, readCatalog]);
+
+  const { data: status } = useAssistantStatus<AssistantStatus>();
+  const savedOpenRouterModel = status?.openrouter_model ?? '';
+  const openRouterModel = openRouterModelDraft ?? savedOpenRouterModel;
+  useEffect(() => {
+    setOpenRouterModelDraft(draft => draft === savedOpenRouterModel ? null : draft);
+  }, [savedOpenRouterModel]);
+
+  const seeded = useRef(false);
+  useEffect(() => {
+    if (!status) return;
+    if (!localSettingsEdited.current) {
+      setLocalBaseUrl(status.local_base_url ?? '');
+      setLocalModel(status.local_model ?? '');
+    }
+    if (seeded.current) return;
+    seeded.current = true;
+    setLocalKeySet(Boolean(status.local_api_key_set));
+    setManagedPath(status.managed_path ?? '');
+  }, [status]);
+
+  const editLocalSettings = () => {
+    localSettingsEdited.current = true;
+    setLocalSavePending(true);
+  };
+
+  const changeLocalModel = (model: string) => {
+    if (model === localModel) return;
+    setLocalModel(model);
+    editLocalSettings();
+  };
 
   // The local server's settings save themselves as they change - no button to
   // press, and none to forget. Debounced so a URL is stored once it is typed,
@@ -81,10 +138,13 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
     }).then(assistantStatusChanged, () => undefined);
   }, []);
   useEffect(() => {
-    if (engine !== 'local') return;
-    const timer = window.setTimeout(() => saveLocal(localBaseUrl, localModel), 500);
+    if (engine !== 'local' || !localSavePending) return;
+    const timer = window.setTimeout(() => {
+      saveLocal(localBaseUrl, localModel);
+      setLocalSavePending(false);
+    }, 500);
     return () => window.clearTimeout(timer);
-  }, [engine, localBaseUrl, localModel, saveLocal]);
+  }, [engine, localBaseUrl, localModel, localSavePending, saveLocal]);
 
   // The models the server offers, asked of it through the studio so the browser
   // never has to reach another origin. Typing the name by hand was a typo away
@@ -97,16 +157,15 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       const body = await response.json().catch(() => null);
       if (!response.ok || !Array.isArray(body?.models)) throw new Error(body?.error || `HTTP ${response.status}`);
       setLocalModels(body.models);
-      if (!localModel && body.models.length) setLocalModel(body.models[0]);
     } catch (reason) {
       // a newer address took over; anything else is said where the models are listed
       if (reason instanceof DOMException && reason.name === 'AbortError') return;
       setLocalModels([]);
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('assistantLocalModels', reason));
     } finally {
       setLocalBusy(false);
     }
-  }, [localModel]);
+  }, []);
   // Only when the address changes, not on every model edit, and once it stops
   // changing: a request per keystroke went to every half-typed host, each
   // waiting out its timeout on a connection the save behind it needed.
@@ -118,8 +177,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       window.clearTimeout(timer);
       run.abort();
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [engine, localBaseUrl]);
+  }, [engine, fetchLocalModels, localBaseUrl]);
 
   // The key of a server that asks for one (an OpenAI-compatible proxy, a
   // hosted llama.cpp). Stored by the service like the OpenRouter key and never
@@ -135,10 +193,11 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       if (!response.ok) throw new Error(body?.error || `HTTP ${response.status}`);
       setLocalKeySet(Boolean(body?.local_api_key_set));
       setLocalKey('');
+      setFailure(null);
       setMessage({ tone: 'ok', text: body?.local_api_key_set ? t('assistantKeySaved') : t('assistantKeyCleared') });
       void fetchLocalModels(localBaseUrl);
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('apiKey', reason));
     }
   };
 
@@ -148,14 +207,23 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   };
 
   const loadCatalog = async () => {
+    const refresh = { request: ++catalogRequest.current, readSkipped: false };
+    catalogRefresh.current = refresh;
     setBusy('catalog');
     setMessage(null);
+    setFailure(null);
     try {
       const models = await refreshNativeOpenRouterCatalog();
-      setCatalog(models.filter((model) => model.capabilities.includes('prompt_enhancement')));
+      if (refresh.request === catalogRequest.current) {
+        setCatalog(models.filter(model => model.capabilities.includes('prompt_enhancement')));
+      }
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      if (refresh.request === catalogRequest.current) {
+        setFailure(failureOf('openRouterCatalog', reason));
+        if (refresh.readSkipped) void readCatalog();
+      }
     } finally {
+      catalogRefresh.current = null;
       setBusy(null);
     }
   };
@@ -165,6 +233,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
   const save = async () => {
     setBusy('save');
     setMessage(null);
+    setFailure(null);
     try {
       const response = await fetch('/v1/assistant/status', {
         method: 'PUT',
@@ -203,7 +272,7 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       }
       setMessage({ tone: 'ok', text: t('assistantSaved') });
     } catch (reason) {
-      setMessage({ tone: 'error', text: reason instanceof Error ? reason.message : String(reason) });
+      setFailure(failureOf('settingsSave', reason));
     } finally {
       setBusy(null);
     }
@@ -232,19 +301,20 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
           <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('assistantBaseUrl')}</label>
           <input
             value={localBaseUrl}
-            onChange={(event) => setLocalBaseUrl(event.target.value)}
+            onChange={(event) => {
+              setLocalBaseUrl(event.target.value);
+              editLocalSettings();
+            }}
             placeholder="http://127.0.0.1:1234/v1"
             className={INPUT}
           />
           <label className="block text-xs font-medium text-zinc-500 dark:text-zinc-400">{t('assistantModel')}</label>
           <div className="flex items-center gap-2">
             {localModels.length > 0 ? (
-              <select value={localModel} onChange={(event) => setLocalModel(event.target.value)} className={INPUT}>
-                {localModel && !localModels.includes(localModel) && <option value={localModel}>{localModel}</option>}
-                {localModels.map((id) => <option key={id} value={id}>{id}</option>)}
-              </select>
+              <Combobox label={t('assistantModel')} value={localModel} onChange={changeLocalModel} placeholder={t('assistantPickModel')} className="min-w-0 flex-1" inputClassName={INPUT}
+                options={[...(localModel && !localModels.includes(localModel) ? [{ value: localModel, label: localModel }] : []), ...localModels.map((id) => ({ value: id, label: id }))]} />
             ) : (
-              <input value={localModel} onChange={(event) => setLocalModel(event.target.value)} placeholder="gemma-3-4b-it" className={INPUT} />
+              <input value={localModel} onChange={(event) => changeLocalModel(event.target.value)} placeholder="gemma-3-4b-it" className={INPUT} />
             )}
             <button
               type="button"
@@ -283,13 +353,14 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
       {engine === 'open_router' && (
         <div className="space-y-1">
           <div className="flex items-center gap-2">
-            <select value={openRouterModel} onChange={(event) => setOpenRouterModel(event.target.value)} className={INPUT}>
-              <option value="">{t('assistantPickModel')}</option>
-              {openRouterModel && !catalog.some((model) => model.id === openRouterModel) && (
-                <option value={openRouterModel}>{openRouterModel}</option>
-              )}
-              {catalog.map((model) => <option key={model.id} value={model.id}>{model.name}</option>)}
-            </select>
+            <Combobox label={t('assistantModel')} value={openRouterModel}
+              onChange={model => setOpenRouterModelDraft(model === savedOpenRouterModel ? null : model)}
+              className="min-w-0 flex-1" inputClassName={INPUT}
+              options={[
+                { value: '', label: t('assistantPickModel') },
+                ...(openRouterModel && !catalog.some((model) => model.id === openRouterModel) ? [{ value: openRouterModel, label: openRouterModel }] : []),
+                ...catalog.map((model) => ({ value: model.id, label: model.name })),
+              ]} />
             <button
               type="button"
               onClick={() => void loadCatalog()}
@@ -332,14 +403,15 @@ export const AssistantExtras: React.FC<{ engine: string }> = ({ engine }) => {
           </button>
         )}
         {message && (
-          <span className={`text-xs ${message.tone === 'ok' ? 'text-emerald-600 dark:text-emerald-300' : 'text-red-600 dark:text-red-300'}`}>
+          <span className="text-xs text-emerald-600 dark:text-emerald-300">
             {message.text}
           </span>
         )}
-        {runtime?.active_download?.error && (
-          <span className="text-xs text-red-600 dark:text-red-300">{runtime.active_download.error}</span>
-        )}
       </div>
+      {failure && <div className="mt-2"><FailureNote compact failure={failure} /></div>}
+      {runtime?.active_download?.error && (
+        <div className="mt-2"><FailureNote compact failure={failureOf('component', runtime.active_download.error)} /></div>
+      )}
       {runtime?.llama_note && (
         <p className="px-1 text-[11px] text-zinc-500 dark:text-zinc-400">
           {t('assistantVulkanGlibc').replace('{need}', runtime.llama_note.need).replace('{glibc}', runtime.llama_note.glibc)}

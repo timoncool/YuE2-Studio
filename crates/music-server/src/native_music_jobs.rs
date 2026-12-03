@@ -1,6 +1,35 @@
 use super::*;
 use tokio::sync::{mpsc, oneshot};
 
+#[derive(Deserialize)]
+pub(super) struct PromptCheckRequest {
+    #[serde(default)]
+    caption: String,
+    #[serde(default)]
+    lyrics: String,
+    #[serde(default)]
+    instrumental: bool,
+}
+
+/// What MiniMax Music3 would do with a caption and lyrics before it is asked to sing them: the lyrics lines whose
+/// words it drops, a song that never names its singer's gender, and the prompt against the 5000-token budget. A
+/// running engine counts the tokens itself; without one the count is an estimate and says so.
+pub(super) async fn check_prompt(
+    State(state): State<AppState>,
+    Json(request): Json<PromptCheckRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let (tokens, exact) = match state.minimax.running_client().await {
+        Some(client) => (
+            client.tokenize(&request.caption, &request.lyrics).await
+                .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?,
+            true,
+        ),
+        None => (prompt_check::estimate_tokens(&request.caption, &request.lyrics), false),
+    };
+    let found = prompt_check::check(&request.caption, &request.lyrics, request.instrumental, tokens, exact);
+    Ok(Json(serde_json::to_value(found).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?))
+}
+
 type CancelReply = oneshot::Sender<Result<(), String>>;
 pub(super) type CancelSender = mpsc::Sender<CancelReply>;
 
@@ -54,6 +83,7 @@ pub(super) async fn submit_minimax(
 }
 
 struct Replay {
+    profile: &'static native_minimax::Profile,
     body: Value,
     runtime: Value,
     derived: Value,
@@ -70,15 +100,15 @@ pub(super) async fn replay(
         refuse_trashed(&song)?;
     }
     request.song_id = Some(song.id.clone());
-    let (profile, render, replay) = replay_inputs(&song, request)
+    let (render, replay) = replay_inputs(&song, request)
         .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
-    Ok(submit(state, render, profile, attempt, Some(replay)).await)
+    Ok(submit(state, render, replay.profile.id.to_owned(), attempt, Some(replay)).await)
 }
 
 fn replay_inputs(
     song: &library::Song,
     request: ReplayMusicJobRequest,
-) -> anyhow::Result<(String, CreateMusicJobRequest, Replay)> {
+) -> anyhow::Result<(CreateMusicJobRequest, Replay)> {
     anyhow::ensure!(
         song.engine_id == native_minimax::ENGINE_ID,
         "This song is not a native MiniMax take"
@@ -96,7 +126,7 @@ fn replay_inputs(
         .as_ref()
         .filter(|value| value.is_object())
         .context("The MiniMax song has no stored replay request")?;
-    let profile = native_minimax::saved_profile(song.profile_id.as_deref(), saved)?.to_owned();
+    let (profile, files) = native_minimax::replay_models(song.profile_id.as_deref(), saved)?;
     let codes = saved["audio_codes"]
         .as_str()
         .or_else(|| song.audio_codes.as_ref().and_then(Value::as_str))
@@ -144,6 +174,7 @@ fn replay_inputs(
         .as_f64()
         .or_else(|| song.generation_settings["duration_seconds"].as_f64());
     let mut body = serde_json::json!({"caption":caption,"lyrics":lyrics,"steps":steps,"seed":seed,"audio_codes":codes});
+    native_minimax::write_model_files(&mut body, files);
     if let Some(duration) = duration.filter(|value| *value > 0.0) {
         body["duration"] = Value::from(duration);
     }
@@ -155,7 +186,7 @@ fn replay_inputs(
     let render = CreateMusicJobRequest {
         music_source: Some(MusicSource::Native {
             engine: native_minimax::ENGINE_ID.into(),
-            model: profile.clone(),
+            model: profile.id.to_owned(),
         }),
         client_ref: request.client_ref.clone(),
         title: request
@@ -189,9 +220,9 @@ fn replay_inputs(
         }),
     );
     Ok((
-        profile,
         render,
         Replay {
+            profile,
             body,
             runtime: song.generation_settings["native_runtime"].clone(),
             derived,
@@ -244,16 +275,33 @@ async fn submit(
             "Studio data folder is unavailable.".into(),
         );
     };
-    let (installation, runtime) = match native_minimax::Runtime::resolve_installation(
-        &root,
-        replay.as_ref().map(|replay| &replay.runtime),
-        engine_catalogue::install::Probe::Sha256,
-    )
-    .await
-    {
-        Ok(resolved) => resolved,
-        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")),
+    let profile_model = match &replay {
+        Some(replay) => replay.profile,
+        None => match native_minimax::profile(&profile) {
+            Ok(profile) => profile,
+            Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")),
+        },
     };
+    let body = match &replay {
+        Some(replay) => replay.body.clone(),
+        None => match native_minimax::request_body(profile_model, &native_minimax::SongRequest {
+            caption: &request.style,
+            lyrics: &request.lyrics,
+            duration_seconds: request.duration_seconds,
+            steps: request.steps,
+            seed: request.seed,
+            lm_seed: request.lm_seed,
+            sampling: request.minimax.clone().unwrap_or_default(),
+        }) {
+            Ok(body) => body,
+            Err(error) => return reject(StatusCode::BAD_REQUEST, format!("{error:#}")),
+        },
+    };
+    let files = match native_minimax::model_files(&body) {
+        Ok(files) => files.map(str::to_owned),
+        Err(error) => return reject(StatusCode::BAD_REQUEST, format!("{error:#}")),
+    };
+    let installation = native_minimax::Runtime::resolve_installation(&root);
     let adapters = request
         .minimax
         .as_ref()
@@ -293,26 +341,23 @@ async fn submit(
     evict_kept_models(&state, "before MiniMax generation").await;
     let client = match state
         .minimax
-        .start_selected(&profile, &root, installation)
+        .start_selected(profile_model, &root, installation, replay.as_ref().map(|_| files.clone()))
         .await
     {
         Ok(client) => client,
         Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")),
     };
-    let input = native_minimax::SongRequest {
-        caption: &request.style,
-        lyrics: &request.lyrics,
-        duration_seconds: request.duration_seconds,
-        steps: request.steps,
-        seed: request.seed,
-        lm_seed: request.lm_seed,
-        sampling: request.minimax.clone().unwrap_or_default(),
-    };
-    let submitted = match &replay {
-        Some(replay) => client.submit_replay(&profile, replay.body.clone()).await,
-        None => client.submit(&profile, &input).await,
-    };
-    let remote = match submitted {
+    if replay.is_none() {
+        match client.tokenize(&request.style, &request.lyrics).await {
+            Ok(tokens) if tokens > prompt_check::MAX_PROMPT_TOKENS => {
+                return (StatusCode::BAD_REQUEST, Json(failed_request_job(request.clone(), engine.into(), prompt_check::too_long_message(tokens))));
+            }
+            Ok(_) => {}
+            // the engine enforces the same budget at submit; only the message a person can act on is lost
+            Err(error) => studio_log!("[ERROR] the MiniMax prompt length was not counted before submitting: {error:#}"),
+        }
+    }
+    let remote = match client.submit(&profile, body).await {
         Ok(id) => id,
         Err(error) => return reject(StatusCode::BAD_REQUEST, format!("{error:#}")),
     };
@@ -320,9 +365,6 @@ async fn submit(
         "duration_seconds":request.duration_seconds.unwrap_or(60.0), "seed":request.seed, "lm_seed":request.lm_seed,
         "output_format":format, "fade_in":request.fade_in.unwrap_or(0.0).max(0.0),
         "fade_out":request.fade_out.unwrap_or(0.0).max(0.0)});
-    if let Some(runtime) = runtime {
-        settings["native_runtime"] = serde_json::json!(runtime);
-    }
     if let Some(sampling) = &request.minimax {
         if let Value::Object(parameters) = serde_json::json!(sampling) {
             settings
@@ -331,6 +373,7 @@ async fn submit(
                 .extend(parameters);
         }
     }
+    native_minimax::write_model_files(&mut settings, files.each_ref().map(String::as_str));
     if format == "mp3" {
         settings["mp3_bitrate"] = Value::from(audio_post::encode::mp3_bitrate(
             request.mp3_bitrate.unwrap_or(DEFAULT_MP3_KBPS),
@@ -353,12 +396,7 @@ async fn submit(
         generation_settings: settings,
         song: None,
         songs: vec![],
-        message: if replay.is_some() {
-            "Submitted MiniMax replay with saved audio codes."
-        } else {
-            "Submitted to MiniMax."
-        }
-        .into(),
+        message: String::new(),
         code: None,
         params: None,
         playlist_id: request.playlist_id.clone(),
@@ -465,8 +503,8 @@ async fn watch(
                     "running" => {
                         if let Some(active) = state.jobs.write().await.get_mut(&job.id) {
                             active.status = MusicJobStatus::Running;
-                            active.phase = MusicJobPhase::Running;
-                            active.message = "MiniMax is generating music.".into();
+                            active.phase = MusicJobPhase::Synthesizing;
+                            active.message.clear();
                         }
                     }
                     other => anyhow::bail!("MiniMax job {remote} reported {other}"),
@@ -503,6 +541,7 @@ async fn watch(
         .context("MiniMax result has no audio codes")?
         .clone();
     let mut settings = job.generation_settings.clone();
+    native_minimax::write_model_files(&mut replay, native_minimax::model_files(&settings)?);
     for (key, value) in replay
         .as_object()
         .context("MiniMax replay settings are missing")?
@@ -666,8 +705,8 @@ mod tests {
         })).unwrap();
         let request: ReplayMusicJobRequest =
             serde_json::from_value(serde_json::json!({"song_id":"original"})).unwrap();
-        let (profile, render, original) = replay_inputs(&song, request.clone()).unwrap();
-        let (_, rerender, changed) = replay_inputs(
+        let (render, original) = replay_inputs(&song, request.clone()).unwrap();
+        let (rerender, changed) = replay_inputs(
             &song,
             ReplayMusicJobRequest {
                 seed: Some(43),
@@ -676,7 +715,7 @@ mod tests {
         )
         .unwrap();
 
-        assert_eq!(profile, "minimal");
+        assert_eq!(original.profile.id, "minimal");
         assert_eq!(render.seed, Some(42));
         assert_eq!(rerender.seed, Some(43));
         assert_eq!(original.body["seed"], 42);
@@ -695,6 +734,9 @@ mod tests {
         assert_eq!(rerender.output_format.as_deref(), Some("flac"));
         assert_eq!(rerender.fade_out, Some(0.25));
         assert_eq!(song.replay_request.as_ref().unwrap()["seed"], 42);
+        for field in native_minimax::PROFILE_FILE_FIELDS {
+            assert!(original.body[field].as_str().is_some());
+        }
 
         // Legacy takes may store the step count only in generation_settings.
         song.generation_settings["steps"] = serde_json::json!(12);
@@ -704,10 +746,10 @@ mod tests {
             .as_object_mut()
             .unwrap()
             .remove("steps");
-        let (_, render, replay) = replay_inputs(&song, request.clone()).unwrap();
+        let (render, replay) = replay_inputs(&song, request.clone()).unwrap();
         assert_eq!(render.steps, Some(12));
         assert_eq!(replay.body["steps"], 12);
-        let (_, _, replay) = replay_inputs(
+        let (_, replay) = replay_inputs(
             &song,
             ReplayMusicJobRequest {
                 steps: Some(8),
@@ -716,5 +758,30 @@ mod tests {
         )
         .unwrap();
         assert_eq!(replay.body["steps"], 8);
+    }
+
+    #[test]
+    fn minimax_replay_retains_five_saved_overrides_and_rejects_an_incomplete_set() {
+        let files = native_minimax::ROLES.map(|role| format!("custom-{role}.gguf"));
+        let mut saved = serde_json::json!({"audio_codes":"1,2,3", "seed":42});
+        native_minimax::write_model_files(&mut saved, files.each_ref().map(String::as_str));
+        let mut song: library::Song = serde_json::from_value(serde_json::json!({
+            "id":"original", "title":"Original", "audio_path":"original.wav",
+            "caption":"folk", "lyrics":"verse", "source":"local_generation",
+            "engine_id":native_minimax::ENGINE_ID, "profile_id":"minimal", "metadata":{},
+            "generation_settings":{}, "created_at":"0", "updated_at":"0", "replay_request":saved,
+        })).unwrap();
+        let request: ReplayMusicJobRequest =
+            serde_json::from_value(serde_json::json!({"song_id":"original"})).unwrap();
+        let (_, replay) = replay_inputs(&song, request.clone()).unwrap();
+        assert_eq!(replay.profile.id, "minimal");
+        assert_eq!(native_minimax::model_files(&replay.body).unwrap(), files.each_ref().map(String::as_str));
+
+        let mut unsafe_file = song.replay_request.take().unwrap();
+        unsafe_file["dit_model"] = serde_json::json!("../other.gguf");
+        song.replay_request = Some(unsafe_file);
+        assert!(replay_inputs(&song, request.clone()).err().unwrap().to_string().contains("dit_model"));
+        song.replay_request.as_mut().unwrap().as_object_mut().unwrap().remove("dit_model");
+        assert!(replay_inputs(&song, request).err().unwrap().to_string().contains("dit_model"));
     }
 }

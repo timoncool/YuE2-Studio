@@ -1,4 +1,5 @@
 import React, { useEffect } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Bot, MonitorSpeaker, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import type { TranslationKey } from '../i18n/translations';
@@ -30,12 +31,24 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
 
   // an agent's change in the window's words, never in a tool's name; the words
   // go in as they are, a $ in a title included
+  const known = (key: string) => t(key as TranslationKey) !== key;
+  const unknown = (line: JournalLine) => (line.target ? `${t('journalEventUnknown')}: ${line.target}` : t('journalEventUnknown'));
   const sentence = (line: JournalLine) => {
     if (line.source === 'service') {
+      if (!known(`journalService_${line.verb}`)) return unknown(line);
       return t(`journalService_${line.verb}` as TranslationKey).replace('{name}', () => line.target).replace('{n}', () => line.text);
     }
     if (line.source !== 'agent') return line.text;
-    const verb = t(`journalVerb_${line.verb}` as TranslationKey);
+    if (!known(`journalVerb_${line.verb}`) || !known(`journalKind_${line.kind}`)) return unknown(line);
+    let verb: string;
+    if (line.verb === 'rated') {
+      const level = line.text;
+      verb = typeof level === 'string' && level.length === 1 && /^[1-5]$/.test(level)
+        ? t('journalVerb_rated').replace('{n}', () => Number(level).toLocaleString(language))
+        : t('journalVerb_ratedWithoutLevel');
+    } else {
+      verb = t(`journalVerb_${line.verb}` as TranslationKey).replace('{n}', () => line.text);
+    }
     const kind = t(`journalKind_${line.kind}` as TranslationKey);
     return (line.target ? t('journalLine') : t('journalLineNoName'))
       .replace('{verb}', () => verb)
@@ -74,9 +87,7 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
 
       <div className="min-h-0 flex-1 overflow-y-auto px-3 py-2">
         {journal.isError ? (
-          <p role="alert" className="px-1 py-3 text-xs leading-5 text-rose-500">
-            {t('journalUnreadable').replace('{error}', () => (journal.error instanceof Error ? journal.error.message : String(journal.error)))}
-          </p>
+          <div className="px-1 py-3"><FailureNote compact failure={failureOf('journal', journal.error)} /></div>
         ) : lines.length === 0 ? (
           <p className="px-1 py-3 text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('journalEmpty')}</p>
         ) : (
@@ -103,7 +114,7 @@ export const JournalPanel: React.FC<{ open: boolean; onClose: () => void }> = ({
                     type="button"
                     onClick={() => void removeJournalLine(line.id).catch(report)}
                     {...named(t('journalRemove'))}
-                    className="shrink-0 rounded-md p-1 text-zinc-400 opacity-0 transition-opacity hover:bg-zinc-200 hover:text-black focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-white"
+                    className="inline-flex size-6 shrink-0 items-center justify-center rounded-md text-zinc-400 opacity-0 transition-opacity hover:bg-zinc-200 hover:text-black focus-visible:opacity-100 group-hover:opacity-100 dark:hover:bg-white/10 dark:hover:text-white"
                   >
                     <X size={13} />
                   </button>

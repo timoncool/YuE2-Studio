@@ -700,4 +700,274 @@ const ko: Guide = {
   ],
 };
 
-export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide };
+const hu: Guide = {
+  title: 'Útmutató a LoRA tanításához',
+  intro: 'A LoRA kisméretű modellkiegészítés, amely megtanulja a dalaid hangzását: az előadásmódot, az éneket, a hangszerelést és a produkciót. Az ablakot a címsoránál mozgathatod, a jobb alsó sarkánál átméretezheted.',
+  expandAll: 'Összes kibontása',
+  collapseAll: 'Összes összecsukása',
+  close: 'Bezárás',
+  resize: 'Húzd az átméretezéshez',
+  sections: [
+    {
+      title: 'A munka menete',
+      steps: [
+        'Húzd egy előadó vagy stílus dalainak mappáját a Tanítás oldalra, vagy válassz mappát vagy fájlokat a gombokkal. Az adathalmaz a mappa nevét kapja. A WAV, MP3, FLAC, OGG és M4A használható. A stúdió az egy fájlban lévő albumot .cue alapján felosztja; a dal melletti .txt vagy .lrc szövegét változatlanul átveszi.',
+        '1. lépés · Dalok: az előkészítés magától indul. A stúdió adatbázisokból keresi ki a szöveget; csak az ismeretlen dalok énekét választja le és ismeri fel. Minden dalt meghallgat, és leírja a stílust a mért tempóval. Az egyes dalok mellett saját állapotuk, felül a teljes folyamat látható.',
+        'Minden dal megőrzi, hol tartott. Bezárás vagy összeomlás után a munka onnan folytatódik, az elkészült részek megismétlése nélkül. Hibánál az Újra, félbehagyott dalnál a Dal előkészítésének befejezése csak azon az egy dalon dolgozik.',
+        'Ellenőrizd az eredményt: kattints a dalra a lejátszó, stílus és szöveg megnyitásához. Javítsd, ami szükséges; az Újbóli leírás és az Újbóli keresés csak az adott dalt dolgozza fel.',
+        '2. lépés · Tanítás: LoRA-név, hívószó, készenléti ellenőrzés és Tanítás. A stúdió ritka hívószót készít az adathalmaz nevéből (például a „Нейромонах Феофан” névből nrmnkhffn); átírhatod vagy törölheted. A tanítási fájlok (kb. 8,6 GB, egyszer) itt tölthetők le. Legalább NVIDIA RTX 30-as kártya és kb. 11 GB videomemória kell.',
+        'Nem kell kivárnod: az előkészítés közben jelöld be az „Automatikus tanítás, amint minden dal kész” lehetőséget.',
+        '3. lépés · Eredmény: hallgasd meg a mentett modellállapotokat, és a legjobb alatt válaszd a LoRA-hoz adást. Az eredmény a LoRA oldalon lesz. Tanítás közben a dalkészítés, az asszisztens, a karaoke és a sávszétválasztás nem használható.',
+      ],
+    },
+    {
+      title: 'Dalok automatikus leírása',
+      text: [
+        'Választható, egyszer letöltendő csomag (kb. 10,5 GB) a Dalok lépés automatikus leírás kártyáján. Nélküle a stúdió a dalszöveget továbbra is felismeri, de a stílust neked kell megírnod.',
+        'Egy modellt az egész adathalmazhoz csak egyszer tölt be, és a szakasz végén felszabadítja. A sorrend: dalszöveg-adatbázisok, a hiányzó dalok éneke és felismerése, meghallgatás, majd az asszisztens. Egyszerre egy modell foglalja a kártyát, így ötven dal nem tart ötvenszer tovább egynél.',
+      ],
+      list: [
+        'A MOSS-Music-8B meghallgatja a dalt, és leírja a műfajt, az éneket, a hangszereket, a hangulatot és a produkciót. A HOT-Step tanítómodul szerzője is így dolgozik: a hallás alapján írt leírás sokkal pontosabb, mint a címből készült.',
+        'A Beat This! hálózat a felvétel ütéseit találja meg, amelyekből a stúdió kiszámolja a tempót. Monetochka dalainál 1 BPM-en belül egyezett a Tunebat és a SongBPM értékeivel.',
+        'Az asszisztens ebből egysoros YuE2-stílust készít a mért tempóval a végén. A MOSS saját becslését mindig a mért érték váltja fel. A YuE2 stílusba nem kerül hangnem: a modell kottázáskor választja ki.',
+        'A MOSS legfeljebb 7 percet hall, 11 GB videomemóriától egy percért 18 GB-ig hét percért. Kisebb kártyán a dal közepéből annyit hall, amennyi elfér; 12 GB alatt a kisebb Q4_K_M kiadást használja. 8 GB alatt vagy CUDA 13 nélkül a processzoron fut, dalonként pár percig. RTX 4090-en 6–7 másodperc egy dal. Minden helyben történik, nincs küldés.',
+        'Mindig ellenőrizd az eredményt: előfordulhat, hogy a modell tévesen ad meg műfajt vagy hangszert. A leírást kézzel javíthatod.',
+      ],
+    },
+    {
+      title: 'Milyen dalokat használj?',
+      list: [
+        'Egy előadó vagy egy szűk stílus. Túl változatos válogatásból nem tanul meg semmi konkrétat.',
+        'Általában 5–20 dal. A tanítómodul szerzője nem talált megbízható különbséget 10 és 20 sáv között; a szövegsűrű vagy vegyes stílusú albumok nehezebbek.',
+        'Egységes minőségű stúdiófelvételek, koncertzaj, rádiós szignál és levágott részletek nélkül.',
+        'Teljes dalok: a tanítómodul maga bontja 10 másodperces részletekre.',
+        'Ne add hozzá ugyanazt a dalt kétszer eredetiként és újramaszterelve, mert felé tolja a LoRA-t.',
+      ],
+    },
+    {
+      title: 'Mit írj a stílushoz?',
+      text: [
+        'Egy angol mondat kb. 35–70 szóban, ilyen sorrendben: nyelv → műfaj és korszak → ének → hangszerek → hangulat → produkció → tempó „N BPM” alakban.',
+        'Ne adj meg előadót, címet, hangnemet vagy ütemmutatót, és ne idézd a dalszöveget. Hangszeres dalhoz a nyelv helyére az „instrumental” kerüljön.',
+        'A BPM-et elemzőből vagy daladatbázisból vedd, ne találgasd. A hibás tempó hibás mintát tanít.',
+        'A hívószót ne írd a stílusba: a stúdió hozzáadja.',
+      ],
+      examples: [
+        {
+          label: 'Példa angol bemenetre',
+          body: 'Russian-language 2010s indie pop with bright synth pop touches, young female lead vocal with a playful ironic delivery and light doubled harmonies, analog synths, drum machine and clean electric guitar, carefree yet slightly melancholic mood, crisp modern bedroom-pop production with a warm low end, 120 BPM',
+        },
+      ],
+    },
+    {
+      title: 'Dalszöveg',
+      list: [
+        'Pontosan az énekelt szavak kerüljenek ide, akkord, hivatkozás és megjegyzés nélkül. A webes szöveget mindig ellenőrizd a felvétellel.',
+        'Jelöld a részeket: [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro]. Mindegyik külön sorban legyen.',
+        'A stúdió hozzáadáskor átveszi a hangfájllal azonos nevű .txt vagy .lrc fájlt, a .lrc időbélyegeit eltávolítja.',
+        'Ha nincs szöveg, a stúdió nyílt dalszöveg-adatbázisokban keres (LRCLIB, QQ Music, Kugou) előadó, cím és hossz alapján. A cím és az előadó a fájl címkéiből, nevéből vagy mappáiból jön. Csak akkor választja le az éneket, és ismeri fel a jóval pontatlanabb Whisperrel, ha egyik adatbázis sem ismeri. A forrás a szöveg fölött látható. Mindig ellenőrizd.',
+        'Ha a felismerő nem hall szavakat, a dal hangszeresként lesz megjelölve. Ha téves, vedd ki a Hangszeres jelölést, és válaszd az Újbóli keresést.',
+      ],
+    },
+    {
+      title: 'Amit a stúdió elvégez',
+      list: [
+        'Mindent 48 kHz-es WAV-vá alakít, és 10 másodperces részletekre vág.',
+        'Minden dalhoz kottát készít a SheetSage2-vel.',
+        'A hívószót hozzáadja a tanításhoz, majd a stílushoz, ha ezt a LoRA-t választod.',
+        'Tíz lépésenként és a tanítás végén menti a modellállapotot.',
+        'A Korábbi receptnél leválasztja a szöveges dalok énekét, ahhoz időzíti a szavakat, így a modell megtanulja, mi mikor hangzik el. A KL-mutató alapján elég hasonló LoRA-nál magától leáll.',
+      ],
+    },
+    {
+      title: 'Amit neked kell elvégezned',
+      list: [
+        'Válaszd ki a dalokat, és ellenőrizd a minőségüket.',
+        'Ellenőrizd a stílust és a dalszöveget. A modell és a felismerő tévedhet. Az automatikus leírócsomag nélkül a stílust kézzel írd meg.',
+        'A leírócsomag nélkül keresd ki a tempót (BPM); egyébként a stúdió méri.',
+        'Hallás alapján válassz mentett modellállapotot.',
+      ],
+    },
+    {
+      title: 'A futás beállításai',
+      text: [
+        'Az alapmodellhez igazított recept az alapérték, a HOT-Step tanítómodul szerzőjének fő módszere 2026. szeptember 27. óta. A LoRA a modell műszaki leírása szerinti eredeti tanítási módszert követi. Csak indokolt esetben változtass a beállításokon.',
+      ],
+      list: [
+        'A recept határozza meg a méretet: Gyors – 100 lépés, 4 dal/lépés; Kiegyensúlyozott (alapérték) – 200 lépés, 4 dal/lépés; Alapos – 300 lépés, 8 dal/lépés, körülbelül háromszoros idővel.',
+        'A receptben az AdamW tanulási rátája 1e-4, rövid bemelegítéssel és a végére az érték 10%-ára csökkenve. A kompozíció 0,25 súllyal csak a modell saját kimenetéből tanul. A lépések 10%-a kihagyja a stílust, 10%-a a szöveget, 10%-a mindkettőt. A hanggal foglalkozó modellfél az egész dalt látja. Dalszöveg-időzítés nem kell, így az ének leválasztása és illesztése kimarad, és a hangerő megmarad.',
+        'LoKr 64 / 4-es tényező / 256-os alfa: könnyű adaptáló (kb. 106 MB). Helyette LoRA is választható.',
+        'A Korábbi, KL-alapú recept Prodigyt használ, KL = 1,4-nél áll le (1,25 körül kezd hasonlítani, 1,9 körül romlik), legfeljebb 750 lépést fut, és 50 lépésenként ment. A szöveg időzítéséhez kell az énekleválasztó. A leállítás tanítási ciklusokhoz is köthető.',
+        'A stúdió egy korábbi verziójában indított futás az eredeti recepttel folytatódik.',
+      ],
+    },
+    {
+      title: 'Modellállapot kiválasztása és dalkészítés',
+      list: [
+        'A veszteséggörbe helyett a hangra figyelj: ugyanazt a dalt készítsd el több mentett modellállapottal.',
+        'A kívánt lépésnél válaszd a LoRA-hoz adást. A LoRA oldalon „futás · lépés” néven jelenik meg.',
+        'A Létrehozás oldalon választott LoRA hívószava magától bekerül.',
+        'A LoRA két erőssége a kompozíció (AR) és a hangzás (NAR), alapból mindkettő 1. A szerző hallás alapján nagyjából 2-es NAR értéket talált a legjobbnak.',
+      ],
+    },
+    {
+      title: 'Ha valami nem jó',
+      list: [
+        'Ha a dalok ismétlődnek, nincs befejezésük vagy szétesik az ének, a LoRA túltanult. Válassz korábbi állapotot, vagy csökkentsd az erősséget.',
+        'Ha a LoRA alig változtat valamin, válassz későbbi modellállapotot vagy az Alapos receptet, ellenőrizd a stílust és a szöveget, és adj hozzá dalokat.',
+        'Ha a Korábbi receptnél a szöveg elcsúszik a zenétől, ellenőrizd a dalszöveget. A felvételen nem szereplő sorok és ismétlések elrontják az időzítést.',
+        'Ha a Korábbi recept a szétválasztó hiánya miatt nem indul, telepítsd azt, vagy kapcsold ki a dalszöveg időzítését.',
+      ],
+    },
+    {
+      title: 'Ellenőrzőlista indítás előtt',
+      checklist: [
+        'Egy előadó vagy stílus 5–20 jó minőségű dala.',
+        'Nincs ismétlődő dal vagy dalrészlet.',
+        'Minden dalhoz egymondatos angol stílusleírás tartozik BPM-mel, előadó és cím nélkül.',
+        'A dalszöveg egyezik a felvétellel, és [Verse] / [Chorus] címkéket kapott.',
+        'Csak a hangszeres dalok vannak hangszeresként megjelölve.',
+        'Nincsenek sárga háromszögek.',
+        'Meg van adva ritka hívószó.',
+        'Kb. 11 GB szabad videomemória, és nem fut dalkészítés.',
+      ],
+    },
+  ],
+};
+
+const de: Guide = {
+  title: 'Anleitung zum LoRA-Training',
+  intro: 'Eine LoRA ist ein kleiner Zusatz zum Modell, der lernt, wie deine Songs zu klingen: die Art, der Gesang, die Arrangements, die Produktion. Zieh dieses Fenster an seinem Titel und ändere seine Größe an der rechten unteren Ecke.',
+  expandAll: 'Alle aufklappen',
+  collapseAll: 'Alle zuklappen',
+  close: 'Schließen',
+  resize: 'Ziehen, um die Größe zu ändern',
+  sections: [
+    {
+      title: 'Ablauf',
+      steps: [
+        'Leg einen Ordner mit Songs eines Künstlers oder eines Stils auf der Trainingsseite ab oder wähle einen Ordner oder Dateien über die Knöpfe. Das Studio legt einen Datensatz mit dem Namen des Ordners an. WAV, MP3, FLAC, OGG und M4A funktionieren; ein Album in einer Datei mit .cue wird in seine Songs zerlegt, Songtexte als .txt oder .lrc neben einem Song werden so übernommen, wie sie sind.',
+        'Schritt 1 · Songs: Die Vorbereitung startet von selbst. Das Studio holt die Songtexte aus den Datenbanken, trennt den Gesang und erkennt nur die Songs, die dort unbekannt sind, hört jeden Song an und schreibt seinen Stil mit dem gemessenen Tempo. Jeder Song zeigt seinen eigenen Status, der Gesamtfortschritt steht oben.',
+        'Jeder Song merkt sich, wo er stehen geblieben ist. Wird das Studio während der Vorbereitung geschlossen oder stürzt es ab, geht die Arbeit beim nächsten Start an derselben Stelle von selbst weiter, und nichts Erledigtes wird wiederholt. Ein fehlgeschlagener Song hat einen Knopf „Erneut versuchen“, ein unfertiger „Diesen Song fertigstellen“: Sie erledigen nur diesen einen Song.',
+        'Prüf das Ergebnis: Klick auf einen Song, dann öffnet er sich mit Player, Stil und Songtext. Korrigiere, was nötig ist; „Erneut beschreiben“ und „Erneut suchen“ wiederholen nur diesen Song.',
+        'Schritt 2 · Training: der LoRA-Name, ein Trigger-Wort (das Studio bildet ein seltenes Wort aus dem Datensatznamen, etwa nrmnkhffn für „Нейромонах Феофан“; ändere oder lösche es nach Belieben), die Bereitschaftsprüfung und der Trainieren-Knopf. Die Trainingsdateien (etwa 8,6 GB, einmalig) werden direkt dort heruntergeladen. Nötig sind eine NVIDIA-Karte ab RTX-30-Serie und etwa 11 GB Grafikspeicher.',
+        'Kein Warten nötig: Hak während der Vorbereitung „Training von selbst starten, sobald jeder Song bereit ist“ an.',
+        'Schritt 3 · Ergebnis: Hör dir die Checkpoints an und drück unter dem besten auf „Zur LoRA“; sie erscheint auf der LoRA-Seite. Während das Training läuft, sind Generierung, Assistent, Karaoke und Stem-Trennung nicht verfügbar.',
+      ],
+    },
+    {
+      title: 'Songs automatisch beschreiben',
+      text: [
+        'Ein optionales Paket (etwa 10,5 GB), einmalig heruntergeladen über die Karte „Songs automatisch beschreiben“ im Schritt „Songs“. Ohne es erkennt das Studio trotzdem die Songtexte, und den Stil schreibst du selbst.',
+        'Jedes Modell wird einmal für den ganzen Datensatz geladen und freigegeben, wenn seine Stufe fertig ist: die Songtext-Datenbanken, dann Gesang und Erkennung für das, was dort fehlt, dann das Anhören, dann der Assistent. Die Karte hält immer nur ein Modell. Ein Datensatz mit fünfzig Songs dauert daher nicht fünfzigmal so lang wie einer.',
+      ],
+      list: [
+        'MOSS-Music-8B ist ein Modell, das einen Song anhört und beschreibt, was darin steckt: Genre, Gesang, Instrumente, Stimmung, Produktion. Der Autor des HOT-Step-Trainers macht es genauso: Eine Beschreibung nach Gehör ist weit genauer als eine nach dem Titel.',
+        'Beat This! ist ein Netz, das die Schläge in einer Aufnahme findet; daraus errechnet das Studio das Tempo. Bei den Songs von Monetochka lag es innerhalb von 1 BPM zu Tunebat und SongBPM.',
+        'Der Assistent des Studios macht daraus eine YuE2-Stilzeile und setzt das gemessene Tempo ans Ende. MOSS liegt beim Tempo allein oft daneben, daher wird seine Zahl immer durch die gemessene ersetzt. Die Tonart wird nicht in einen YuE2-Stil geschrieben: Das Modell wählt sie selbst, wenn es die Partitur schreibt.',
+        'MOSS hört bis zu 7 Minuten eines Songs, und je länger es hört, desto mehr Grafikspeicher braucht es: von 11 GB für eine Minute bis 18 GB für sieben. Auf einer kleineren Karte hört es so viel von der Mitte des Songs, wie hineinpasst; auf einer Karte unter 12 GB seinen kleineren Q4_K_M-Build; auf einer Karte unter 8 GB oder ohne CUDA 13 läuft es auf dem Prozessor, ein paar Minuten pro Song. Auf einer RTX 4090 ist ein Song in 6–7 Sekunden beschrieben. Alles läuft auf deinem Computer, nichts wird irgendwohin gesendet.',
+        'Prüf das Ergebnis immer: Das Modell kann Genre oder Instrumente falsch erkennen; korrigier die Zeile von Hand.',
+      ],
+    },
+    {
+      title: 'Welche Songs du nimmst',
+      list: [
+        'Ein Künstler oder ein enger Stil. Eine bunte Mischung bringt nichts Bestimmtes bei.',
+        'Meist 5 bis 20 Songs. Der Autor des Trainers sah keinen verlässlichen Unterschied zwischen 10 und 20 Tracks; textlastige Alben oder Alben mit gemischten Stilen sind schwerer zu lernen.',
+        'Gleichmäßige Aufnahmequalität: Studioversionen, kein Live-Lärm, keine Radio-Jingles oder abgeschnittenen Fragmente.',
+        'Ganze Songs: Der Trainer schneidet sie selbst in 10-Sekunden-Stücke.',
+        'Nimm denselben Song nicht doppelt (Original und Remaster) – das zieht die LoRA zu ihm hin.',
+      ],
+    },
+    {
+      title: 'Stil – was du schreibst',
+      text: [
+        'Ein englischer Satz mit etwa 35–70 Wörtern, in dieser Reihenfolge: Sprache → Genre und Ära → Gesang → Instrumente → Stimmung → Produktion → Tempo als „N BPM“.',
+        'Nenn weder Künstler noch Song, gib weder Tonart noch Taktart an, zitier nicht den Songtext. Bei einem Instrumental schreib „instrumental“ statt der Sprache.',
+        'Nimm die BPM aus einem Analysetool oder einer Track-Datenbank, statt zu raten: Ein falsches Tempo bringt das Falsche bei.',
+        'Schreib das Trigger-Wort nicht in den Stil – das Studio fügt es selbst hinzu.',
+      ],
+      examples: [
+        {
+          label: 'Beispiel',
+          body: 'Russian-language 2010s indie pop with bright synth pop touches, young female lead vocal with a playful ironic delivery and light doubled harmonies, analog synths, drum machine and clean electric guitar, carefree yet slightly melancholic mood, crisp modern bedroom-pop production with a warm low end, 120 BPM',
+        },
+      ],
+    },
+    {
+      title: 'Songtext',
+      list: [
+        'Genau die Wörter, die gesungen werden, ohne Akkorde, Links oder Anmerkungen. Prüf Songtexte von Webseiten immer gegen die Aufnahme.',
+        'Markier die Teile: [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro], jeder Teil in einer neuen Zeile.',
+        'Eine .txt oder .lrc mit demselben Namen wie das Audio wird beim Hinzufügen des Songs übernommen; die Zeitmarken einer .lrc werden entfernt.',
+        'Wo kein Songtext vorliegt, sucht das Studio ihn in offenen Songtext-Datenbanken – LRCLIB, QQ Music, Kugou – nach Künstler, Titel und Länge (Künstler und Titel kommen aus den Tags der Datei oder aus ihrem Namen und Ordnern). Nur wenn keine Datenbank den Song kennt, wird der Gesang getrennt und der Text von Whisper erkannt, was weit ungenauer ist. Über dem Songtext steht, woher er stammt. Prüf das Ergebnis immer.',
+        'Hört die Erkennung keine Wörter, wird der Song als instrumental markiert. Stimmt das nicht, nimm den Haken bei „Instrumental“ weg und drück auf „Erneut suchen“.',
+      ],
+    },
+    {
+      title: 'Was das Studio selbst erledigt',
+      list: [
+        'Wandelt alles in 48-kHz-WAV um und schneidet es in 10-Sekunden-Stücke.',
+        'Erstellt für jeden Song eine Partitur (SheetSage2).',
+        'Bringt das Trigger-Wort ins Training und in den Stil, wenn du diese LoRA für einen Song wählst.',
+        'Speichert alle 10 Schritte und am Ende des Trainings einen Checkpoint.',
+        'Beim Rezept „Wie bisher“ trennt es außerdem den Gesang von Songs mit Text, ordnet die Wörter zeitlich dem Gesang zu (das Modell lernt, wo jedes Wort gesungen wird) und stoppt das Training von selbst, sobald die LoRA nah genug dran ist (nach der KL-Metrik).',
+      ],
+    },
+    {
+      title: 'Was du selbst tun musst',
+      list: [
+        'Die Songs auswählen und ihre Qualität prüfen.',
+        'Die vom Studio geschriebenen Stile und Songtexte prüfen: Modell und Erkennung machen Fehler. Ohne das Paket zur automatischen Beschreibung wird der Stil von Hand geschrieben.',
+        'Ohne das Paket zur automatischen Beschreibung das Tempo (BPM) herausfinden; mit ihm misst das Studio es selbst.',
+        'Einen Checkpoint nach Gehör auswählen.',
+      ],
+    },
+    {
+      title: 'Einstellungen eines Durchlaufs',
+      text: [
+        'Standard ist das an der Basis ausgerichtete Rezept, seit dem 27. September 2026 das Hauptrezept des Autors des HOT-Step-Trainers: Die LoRA lernt so, wie das Basismodell selbst laut seinem technischen Bericht trainiert wurde. Lass die Einstellungen in Ruhe, wenn du keinen Grund hast.',
+      ],
+      list: [
+        'Das Rezept legt die Größe fest: „Schnell“ sind 100 Schritte zu je 4 Songs, „Ausgewogen“ 200 Schritte zu je 4 Songs (Standard), „Gründlich“ 300 Schritte zu je 8 Songs, etwa dreimal so lang wie „Ausgewogen“.',
+        'Im Rezept: AdamW mit 1e-4 und kurzer Aufwärmphase, bis zum Ende auf 10 % der Rate absinkend; die Komposition lernt mit Gewicht 0,25 und nur an dem, was das Modell selbst erzeugt; 10 % der Schritte lassen den Stil weg, 10 % den Songtext, 10 % beides; die Klang-Hälfte sieht den ganzen Song. Songtext-Timing ist nicht nötig, daher entfallen Gesangstrennung und Ausrichtung, und die Aufnahmen behalten ihre Lautheit.',
+        'LoKr 64 / Faktor 4 / Alpha 256 – ein leichter Adapter (etwa 106 MB); stattdessen kann auch LoRA gewählt werden.',
+        '„Wie bisher: Stopp nach KL“ ist das frühere Rezept des Studios: Prodigy, Stopp bei KL = 1,4 (Ähnlichkeit beginnt um 1,25, ab etwa 1,9 wird das Modell schlechter), Obergrenze 750 Schritte, ein Checkpoint alle 50 Schritte, Songtext-Timing (braucht den Gesangsseparator); der Stopp lässt sich auf „nach Epochen“ umstellen.',
+        'Ein Durchlauf, der in einer früheren Version des Studios gestartet wurde, trainiert mit dem Rezept weiter, mit dem er begonnen hat.',
+      ],
+    },
+    {
+      title: 'Checkpoint wählen und generieren',
+      list: [
+        'Wähl nach Gehör, nicht nach der Loss-Kurve: Generiere denselben Song mit verschiedenen Checkpoints.',
+        'Drück unter dem gewünschten Schritt auf „Zur LoRA“ – die LoRA erscheint auf der LoRA-Seite als „Durchlauf · Schritt“.',
+        'Wählst du die LoRA auf der Erstellen-Seite, wird der Trigger von selbst hinzugefügt.',
+        'Die LoRA hat zwei Stärken: Komposition (AR) und Klang (NAR), standardmäßig 1 und 1. Der Autor des Trainers hörte den besten Klang mit NAR um 2.',
+      ],
+    },
+    {
+      title: 'Wenn etwas nicht stimmt',
+      list: [
+        'Songs loopen, haben kein Ende, der Gesang zerfällt – die LoRA ist übertrainiert: Nimm einen früheren Checkpoint oder senk die Stärke.',
+        'Die LoRA ändert kaum etwas – nimm einen späteren Checkpoint oder das Rezept „Gründlich“, prüf Stile und Songtexte, füg Songs hinzu.',
+        'Bei „Wie bisher“ driften die Wörter von der Musik weg – prüf die Songtexte: Zusätzliche Zeilen und Wiederholungen, die nicht in der Aufnahme sind, bringen das Timing durcheinander.',
+        'Training mit „Wie bisher“ startet nicht und meldet einen Fehler zum Separator – installiere den Gesangsseparator oder schalte das Songtext-Timing aus.',
+      ],
+    },
+    {
+      title: 'Checkliste vor einem Durchlauf',
+      checklist: [
+        'Songs eines Künstlers oder Stils, 5–20 Stück, in guter Qualität.',
+        'Keine Duplikate oder Fragmente.',
+        'Jeder Song hat einen englischen Stil in einem Satz mit BPM, ohne Künstler oder Titel.',
+        'Songtexte gegen die Aufnahme geprüft und mit [Verse] / [Chorus] markiert.',
+        'Instrumentals angehakt, Songs mit Gesang nicht.',
+        'Keine gelben Dreiecke.',
+        'Ein seltenes Trigger-Wort ist gesetzt.',
+        'Etwa 11 GB VRAM frei, Generierung gestoppt.',
+      ],
+    },
+  ],
+};
+
+export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide, hu, de };

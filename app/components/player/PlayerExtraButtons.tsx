@@ -2,13 +2,17 @@ import React, { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { AudioLines, Disc3, Disc, ExternalLink, Plus, SlidersVertical } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
+import { djStrings } from '../../i18n/dj';
 import { equalizer, onEqualizer } from '../../services/audioGraph';
 import { equalizerPanelOpen, onEqualizerPanel, onSidebarExtras, setEqualizerPanelOpen, sidebarExtras } from '../../services/playerPanels';
 import { onVisualizer, setVisualizer, visualizer } from '../../services/visualizerState';
 import { addWinampSkin, onWinamp, SCALE_RANGE, setWinampOn, setWinampSettings, SKIN_MUSEUM, winampSettings, winampSkins, type WinampSkin } from '../../services/winamp';
 import { openExternal } from '../../services/externalLinks';
 import { NumberField } from '../NumberField';
+import Combobox from '../kit/Combobox';
+import { SELECT_FIELD } from '../kit/Select';
 import { djModeOn, onDjMode, setDjModeOn } from '../../services/djMode';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
  * The player bar's buttons for the extras: the equalizer, the visualiser, and
@@ -31,7 +35,8 @@ const LOOK: Record<ExtrasLayout, string> = {
 };
 
 export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout = 'bar' }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const dj = djStrings[language];
   const [djOpen, setDjOpen] = useState(djModeOn);
   const [eqOpen, setEqOpen] = useState(equalizerPanelOpen);
   const [eqOn, setEqOn] = useState(() => equalizer().enabled);
@@ -39,7 +44,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
   const [menu, setMenu] = useState(false);
   const [skins, setSkins] = useState<WinampSkin[]>([]);
   const [settings, setSettings] = useState(winampSettings);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const [shown, setShown] = useState(sidebarExtras);
   useEffect(() => onSidebarExtras(setShown), []);
   // the sidebar shows only the ones kept in Settings; the bar has them all
@@ -60,7 +65,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
   useEffect(() => {
     if (!menu) return undefined;
     setProblem(null);
-    winampSkins().then(setSkins).catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
+    winampSkins().then(setSkins).catch((error) => setProblem(failureOf('winampSkins', error)));
     // the menu lives over everything, next to its button: the sidebar would clip it
     const place = opener.current?.getBoundingClientRect();
     if (place) {
@@ -70,7 +75,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
     }
     const close = (event: MouseEvent) => {
       const target = event.target as Node;
-      if (!box.current?.contains(target) && !popover.current?.contains(target)) setMenu(false);
+      if (!box.current?.contains(target) && !popover.current?.contains(target) && !(target as Element).closest?.('[role="listbox"]')) setMenu(false);
     };
     document.addEventListener('mousedown', close);
     return () => document.removeEventListener('mousedown', close);
@@ -83,7 +88,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
       setWinampSettings({ skin: added.name, random: false });
       setSkins(await winampSkins());
     } catch (error) {
-      setProblem(`${t('winampSkinNotKept')}: ${error instanceof Error ? error.message : String(error)}`);
+      setProblem(failureOf('winampSkin', error));
     }
   };
 
@@ -102,13 +107,13 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
         <AudioLines size={layout === 'bar' ? 17 : 20} className="shrink-0" />
         {layout === 'list' && <span className="truncate text-sm font-medium">{t('vizTitle')}</span>}
       </button>}
-      <button type="button" onClick={() => setDjModeOn(!djModeOn())}
-        title="DJ mode · two decks, scratching, stems and mixing"
-        aria-label="DJ mode" aria-pressed={djOpen}
+      {show('dj') && <button type="button" onClick={() => setDjModeOn(!djModeOn())}
+        title={`${dj.mode} · ${dj.subtitle}`}
+        aria-label={dj.mode} aria-pressed={djOpen}
         className={`${LOOK[layout]} ${layout === 'bar' ? 'hidden md:flex' : ''} ${djOpen ? ON : ''}`}>
         <Disc size={layout === 'bar' ? 17 : 20} className="shrink-0" />
-        {layout === 'list' && <span className="truncate text-sm font-medium">DJ mode</span>}
-      </button>
+        {layout === 'list' && <span className="truncate text-sm font-medium">{dj.mode}</span>}
+      </button>}
       {show('winamp') && <div ref={box} className={layout === 'bar' ? 'relative hidden md:block' : 'w-full'}>
         <button
           ref={opener}
@@ -167,14 +172,14 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
               className="mt-1 w-full cursor-pointer accent-pink-500"
             />
             <label className="mt-2 block text-[10px] font-semibold uppercase tracking-wide text-zinc-500">{t('winampSkin')}</label>
-            <select
+            <Combobox
+              label={t('winampSkin')}
               value={settings.random ? '' : settings.skin ?? ''}
-              onChange={(event) => setWinampSettings(event.target.value ? { skin: event.target.value, random: false } : { random: true })}
-              className="mt-1 w-full rounded-lg border border-zinc-200 bg-white px-2 py-1.5 text-xs text-zinc-800 dark:border-white/10 dark:bg-black/30 dark:text-zinc-100"
-            >
-              <option value="">{t('winampRandomSkin')}</option>
-              {skins.map((skin) => <option key={skin.url} value={skin.name}>{skin.name}</option>)}
-            </select>
+              onChange={(skin) => setWinampSettings(skin ? { skin, random: false } : { random: true })}
+              className="mt-1"
+              inputClassName={SELECT_FIELD}
+              options={[{ value: '', label: t('winampRandomSkin') }, ...skins.map((skin) => ({ value: skin.name, label: skin.name }))]}
+            />
             <div className="mt-2 grid grid-cols-2 gap-1.5">
               <button type="button" onClick={() => picker.current?.click()} className="flex items-center justify-center gap-1 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs text-zinc-600 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-300">
                 <Plus size={13} />{t('winampAddSkin')}
@@ -188,7 +193,7 @@ export const PlayerExtraButtons: React.FC<{ layout?: ExtrasLayout }> = ({ layout
               <span>{t('winampSkipMenu')}</span>
             </label>
             <p className="mt-2 text-[10px] leading-snug text-zinc-500">{t('winampSkinsHint')}</p>
-            {problem && <p className="mt-1 text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+            {problem && <div className="mt-1"><FailureNote compact failure={problem} onClose={() => setProblem(null)} /></div>}
             <input
               ref={picker}
               type="file"

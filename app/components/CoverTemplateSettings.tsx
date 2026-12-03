@@ -1,9 +1,16 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { AlertTriangle, Check, Image as ImageIcon, Loader2, Palette, Plus, Sparkles, Trash2 } from 'lucide-react';
+import { Hint } from './kit/Hint';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Check, Loader2, Plus, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { changeCoverLook, type CoverLook, readJson, useCoverLook, useOpenRouterSettings } from '../services/studioQueries';
 import { COVER_PATTERNS, patternArt } from '../services/coverArt';
 import type { CommonsPhoto } from './CoverPicker';
+import { CoverModelChoice } from './ProviderSettings';
+import { ErrorNote, FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
+import { Notice } from './kit/Notice';
+import { CatalogSegments } from './kit/Catalog';
 
 /**
  * How a track without a cover of its own looks - a photograph its style calls
@@ -25,8 +32,7 @@ interface CoverTemplate {
 
 type Mode = 'photo' | 'pattern' | 'ai';
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const PLACEHOLDERS = ['title', 'style', 'lyrics', 'excerpt', 'duration'];
 
@@ -36,13 +42,6 @@ const EXAMPLE_SEED = 'studio';
 /** Styles whose photographs show how a style becomes a picture. */
 const PHOTO_EXAMPLES = ['synthwave', 'melodic death metal', 'lo-fi hip hop'];
 
-const reasonOf = (reason: unknown) => (reason instanceof Error ? reason.message : String(reason));
-
-const Problem: React.FC<{ text: string }> = ({ text }) => (
-  <p role="alert" className="flex items-start gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-    <AlertTriangle size={13} className="mt-0.5 shrink-0" /> {text}
-  </p>
-);
 
 interface ExampleRow {
   style: string;
@@ -55,7 +54,7 @@ interface ExampleRow {
 const PhotoExamples: React.FC = () => {
   const { t } = useI18n();
   const [rows, setRows] = useState<ExampleRow[]>([]);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
 
   useEffect(() => {
     let current = true;
@@ -65,14 +64,14 @@ const PhotoExamples: React.FC = () => {
       return { style, scene: scenes[0], photos: photos.slice(0, 7) };
     }))
       .then(found => { if (current) setRows(found); })
-      .catch(reason => { if (current) setProblem(reasonOf(reason)); });
+      .catch(reason => { if (current) setProblem(failureOf('mediaSearch', reason)); });
     return () => { current = false; };
   }, []);
 
   return (
     <div className="space-y-2">
       <span className="block text-[11px] font-bold uppercase tracking-wide text-zinc-500">{t('coverLookPhotoExamples')}</span>
-      {problem && <Problem text={t('pickerSearchFailed').replace('{reason}', () => problem)} />}
+      {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
       {!problem && rows.length === 0 && <Loader2 size={18} className="animate-spin text-pink-500" />}
       {rows.map(row => (
         <div key={row.style}>
@@ -99,7 +98,7 @@ const TemplateEditor: React.FC<{
   const { t } = useI18n();
   const [editingId, setEditingId] = useState<string | null>(defaultId ?? templates[0]?.id ?? null);
   const [preview, setPreview] = useState('');
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const editing = useMemo(() => templates.find(entry => entry.id === editingId) ?? null, [templates, editingId]);
 
   // What this template becomes for a track, without needing a track open.
@@ -119,11 +118,14 @@ const TemplateEditor: React.FC<{
       })
         .then(async response => {
           const body = await response.json().catch(() => null);
-          if (!response.ok) throw new Error(body?.error || `the template answered ${response.status}`);
+          if (!response.ok) {
+            setProblem(failureOf('coverTemplate', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
+            return;
+          }
           setPreview(typeof body?.prompt === 'string' ? body.prompt : '');
           setProblem(null);
         })
-        .catch(reason => setProblem(reasonOf(reason)));
+        .catch(reason => setProblem(failureOf('coverTemplate', reason)));
     }, 250);
     return () => window.clearTimeout(timer);
   }, [editing, sampleTitle, sampleStyle, sampleLyrics]);
@@ -135,7 +137,7 @@ const TemplateEditor: React.FC<{
 
   return (
     <div className="space-y-3">
-      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverTemplatesHint')}</p>
+      <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverTemplatesHint')}{' '}<Hint text={t('coverTemplatesHintMore')} /></p>
       <div className="flex flex-wrap gap-2">
         {templates.map(entry => (
           <button
@@ -202,7 +204,7 @@ const TemplateEditor: React.FC<{
               {preview}
             </div>
           )}
-          {problem && <Problem text={problem} />}
+          {problem && <FailureNote compact failure={problem} onClose={() => setProblem(null)} />}
 
           <div className="flex flex-wrap gap-2">
             <button
@@ -233,14 +235,14 @@ const TemplateEditor: React.FC<{
 };
 
 export const CoverTemplateSettings: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const { data: look, error: lookError } = useCoverLook(true);
-  const { data: openRouter } = useOpenRouterSettings<{ configured?: boolean }>();
+  const { data: openRouter, error: openRouterError } = useOpenRouterSettings<{ configured: boolean }>();
   const [templates, setTemplates] = useState<CoverTemplate[]>([]);
   const [defaultId, setDefaultId] = useState<string | null>(null);
   // A cover generated as soon as a track is finished, the way karaoke times itself.
   const [auto, setAuto] = useState<boolean | null>(null);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
 
   useEffect(() => {
     readJson<{ templates?: CoverTemplate[]; default_id?: string | null; auto?: boolean }>('/v1/cover-templates')
@@ -249,7 +251,7 @@ export const CoverTemplateSettings: React.FC = () => {
         setAuto(body.auto === true);
         setDefaultId(body.default_id ?? body.templates?.[0]?.id ?? null);
       })
-      .catch(reason => setProblem(reasonOf(reason)));
+      .catch(reason => setProblem(failureOf('settingsRead', reason)));
   }, []);
 
   const save = useCallback(async (next: CoverTemplate[], nextDefault: string | null, nextAuto?: boolean) => {
@@ -264,16 +266,16 @@ export const CoverTemplateSettings: React.FC = () => {
       });
       if (!response.ok) {
         const body = await response.json().catch(() => null);
-        throw new Error(body?.error || `saving the cover settings answered ${response.status}`);
+        setProblem(failureOf('coverTemplatesSave', body?.error || response.statusText, { code: 'httpStatus', status: response.status }));
       }
     } catch (reason) {
-      setProblem(reasonOf(reason));
+      setProblem(failureOf('coverTemplatesSave', reason));
     }
   }, [auto]);
 
   const changeLook = (next: Partial<Pick<CoverLook, 'photo' | 'pattern' | 'unique' | 'keep'>>) => {
     setProblem(null);
-    changeCoverLook(next).catch(reason => setProblem(reasonOf(reason)));
+    changeCoverLook(next).catch(reason => setProblem(failureOf('coverLook', reason)));
   };
 
   // Generating wears a photograph until its cover is there, and when it fails.
@@ -286,9 +288,7 @@ export const CoverTemplateSettings: React.FC = () => {
   };
 
   const mode: Mode | null = !look || auto === null ? null : auto ? 'ai' : look.photo ? 'photo' : 'pattern';
-  const failed = problem ?? (lookError ? lookError.message : null);
-  const option = (active: boolean) =>
-    `inline-flex items-center justify-center gap-1.5 rounded-lg px-3 py-2 text-xs font-bold ${active ? 'bg-pink-500/15 text-pink-600 dark:text-pink-300' : 'bg-zinc-200/70 text-zinc-600 hover:text-zinc-900 dark:bg-white/10 dark:text-zinc-300 dark:hover:text-white'}`;
+  const failed = problem ?? (lookError ? failureOf('settingsRead', lookError) : null);
   const hints: Record<Mode, string> = {
     photo: t('coverLookPhotoHint'),
     pattern: t('coverLookPatternHint'),
@@ -297,6 +297,8 @@ export const CoverTemplateSettings: React.FC = () => {
 
   return (
     <div className="max-w-2xl space-y-3 rounded-xl border border-zinc-200 p-3 dark:border-white/10">
+      <CoverModelChoice cloudReady={openRouter?.configured} />
+      {openRouterError && <FailureNote compact failure={failureOf('settingsRead', openRouterError)} />}
       <div>
         <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverLookTitle')}</span>
         <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookHint')}</span>
@@ -304,18 +306,18 @@ export const CoverTemplateSettings: React.FC = () => {
 
       {look && mode && (
         <>
-          <div className="grid grid-cols-3 gap-2">
-            <button type="button" aria-pressed={mode === 'pattern'} onClick={() => choose('pattern')} className={option(mode === 'pattern')}>
-              <Palette size={13} />{t('coverLookPattern')}
-            </button>
-            <button type="button" aria-pressed={mode === 'photo'} onClick={() => choose('photo')} className={option(mode === 'photo')}>
-              <ImageIcon size={13} />{t('coverLookPhoto')}
-            </button>
-            <button type="button" aria-pressed={mode === 'ai'} onClick={() => choose('ai')} className={option(mode === 'ai')}>
-              <Sparkles size={13} />{t('coverLookAi')}
-            </button>
-          </div>
-          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hints[mode]}</p>
+          <CatalogSegments<Mode>
+            fill
+            label={t('coverLookTitle')}
+            value={mode}
+            onChange={choose}
+            options={[
+              { value: 'pattern', label: t('coverLookPattern') },
+              { value: 'photo', label: t('coverLookPhoto') },
+              { value: 'ai', label: t('coverLookAi') },
+            ]}
+          />
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hints[mode]}{mode === 'ai' && <>{' '}<Hint text={t('coverLookAiHintMore')} /></>}</p>
 
           {mode === 'photo' && <PhotoExamples />}
           {mode === 'pattern' && (
@@ -332,7 +334,7 @@ export const CoverTemplateSettings: React.FC = () => {
                     className={`relative aspect-square overflow-hidden rounded-lg ${look.pattern === pattern ? 'ring-2 ring-pink-500' : 'hover:ring-2 hover:ring-pink-300'}`}
                   >
                     <img src={patternArt(EXAMPLE_SEED, pattern)} alt={pattern} className="h-full w-full object-cover" />
-                    <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-center text-[9px] font-semibold text-white">{pattern}</span>
+                    <span className="absolute inset-x-0 bottom-0 truncate bg-black/55 px-1 py-0.5 text-center text-[10px] font-semibold text-white">{pattern}</span>
                   </button>
                 ))}
               </div>
@@ -345,7 +347,7 @@ export const CoverTemplateSettings: React.FC = () => {
                 />
                 <span className="min-w-0">
                   <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverLookUnique')}</span>
-                  <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookUniqueHint')}</span>
+                  <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverLookUniqueHint')}{' '}<Hint text={t('coverLookUniqueHintMore')} /></span>
                 </span>
               </label>
             </div>
@@ -353,9 +355,7 @@ export const CoverTemplateSettings: React.FC = () => {
           {mode === 'ai' && (
             <>
               {openRouter?.configured === false && (
-                <p className="flex items-start gap-2 text-xs leading-5 text-amber-600 dark:text-amber-300">
-                  <AlertTriangle size={13} className="mt-1 shrink-0" />{t('coverKeyRequired')}
-                </p>
+                <Notice variant="plain" role={null} text={t('coverKeyRequired')} />
               )}
               <TemplateEditor templates={templates} defaultId={defaultId} onSave={(next, nextDefault) => void save(next, nextDefault)} />
             </>
@@ -370,19 +370,16 @@ export const CoverTemplateSettings: React.FC = () => {
             />
             <span className="min-w-0">
               <span className="block text-sm font-medium text-zinc-900 dark:text-white">{t('coverKeep')}</span>
-              <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverKeepHint')}</span>
+              <span className="mt-0.5 block text-xs leading-5 text-zinc-500 dark:text-zinc-400">{t('coverKeepHint')}{' '}<Hint text={t('coverKeepHintMore')} /></span>
             </span>
           </label>
 
           {look.photo && look.problem && (
-            <p className="flex items-start gap-2 text-xs leading-5 text-amber-600 dark:text-amber-300">
-              <AlertTriangle size={13} className="mt-1 shrink-0" />
-              {t('coverLookProblem').replace('{reason}', () => look.problem ?? '')}
-            </p>
+            <ErrorNote compact text={serviceErrorStrings[language].coverLookProblemSummary} detail={look.problem} />
           )}
         </>
       )}
-      {failed && <Problem text={failed} />}
+      {failed && <FailureNote compact failure={failed} onClose={problem ? () => setProblem(null) : undefined} />}
     </div>
   );
 };

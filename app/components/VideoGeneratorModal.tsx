@@ -20,6 +20,7 @@ import { CoverRegenModal } from './CoverRegenModal';
 import type { CommonsPhoto, PickedMedia } from './CoverPicker';
 import { NumberField } from './NumberField';
 import { KaraokeAction } from './KaraokeAction';
+import { Notice } from './kit/Notice';
 import { clampLyricsOffset, LYRICS_OFFSET_LIMIT } from '../services/lyricsOffset';
 
 interface VideoGeneratorModalProps {
@@ -1321,7 +1322,7 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
       '-framerate', String(fps),
       '-i', 'frame%06d.jpg',
       ...(audioSource ? ['-i', `audio.${audioExtension}`] : []),
-      '-c:v', 'libx264', '-preset', 'veryfast', '-pix_fmt', 'yuv420p',
+      '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '18', '-pix_fmt', 'yuv420p',
       ...(audioSource ? ['-c:a', 'aac', '-b:a', audioBitrate, '-shortest'] : []),
       '-movflags', '+faststart',
       'out.mp4',
@@ -2703,10 +2704,9 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
                         {song && lrcLinesRef.current.length === 0 && (
                             <div className="bg-black/20 p-3 rounded-lg border border-white/5 space-y-2">
                                 <label className="text-xs font-bold text-zinc-500 uppercase">{t('lyricsOverlay')}</label>
-                                <p className="text-[11px] leading-4 text-zinc-400">{t('lyricsOverlayNeedsKaraoke')}</p>
+                                <Notice tone="info" variant="plain" text={t('karaokeNone')} />
                                 <KaraokeAction
                                     song={song}
-                                    unavailable={<p className="text-[11px] leading-4 text-zinc-400">{t('lyricsOverlayNeedsSetup')}</p>}
                                     onDone={(lrc) => {
                                         import('../services/lrc-parser').then(({ parseLrc }) => {
                                             lrcLinesRef.current = parseLrc(lrc);

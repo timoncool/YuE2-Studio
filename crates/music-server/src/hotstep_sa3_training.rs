@@ -169,6 +169,7 @@ pub(super) async fn install_assets(
     downloader.clear_finished(scope).await;
     tokio::spawn(async move {
         let _lease = lease;
+        let request_id = downloader.reserve_attempt();
         let outcome = async {
             let repair = downloader.clone();
             let repair_missing = missing.clone();
@@ -177,22 +178,19 @@ pub(super) async fn install_assets(
                     .into_iter()
                     .filter(|item| item.kind == downloads::AssetKind::Model)
                 {
-                    let sha = assets::sha256(item.url)
-                        .or_else(|| hotstep_sa3_assets::sha256(item.url))
-                        .or_else(|| hotstep_heartmula_assets::sha256(item.url))
-                        .or_else(|| hotstep_cover_assets::sha256(item.url))
+                    let sha = crate::pin_sha::sha256(item.url)
                         .context("No pinned HOT-Step training checksum")?;
                     audio_cpp_music::repair_managed_file(&repair.path_of(item), item, sha)?;
                 }
                 Ok(())
             })
             .await??;
-            downloader.install_all(scope, &missing).await?;
+            downloader.install_all_for_attempt(scope, request_id, &missing, None).await?;
             Ok::<(), anyhow::Error>(())
         }
         .await;
         if let Err(error) = outcome {
-            downloader.fail(scope, format!("{error:#}")).await;
+            downloader.fail_attempt(scope, request_id, format!("{error:#}"));
         }
     });
     Ok(Json(serde_json::json!({"started":true,"installing":true})))

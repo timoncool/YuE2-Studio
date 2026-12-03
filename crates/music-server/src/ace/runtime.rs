@@ -26,6 +26,7 @@ pub struct Runtime {
 
 struct Running {
     launch: Launch,
+    device: Device,
     child: Child,
     client: AceClient,
     lease: Weak<()>,
@@ -67,10 +68,26 @@ impl Runtime {
     /// Hold the returned client until the submitted job finishes or is cancelled.
     /// The client keeps the active process from being stopped or changed.
     pub async fn start(&self, launch: Launch) -> Result<AceClient> {
+        self.start_with_device(launch, |launch| {
+            if launch.device.as_deref() == Some("CPU") {
+                return Ok(Device::Default);
+            }
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            Ok(Device::from_plan(&plan))
+        })
+        .await
+    }
+
+    async fn start_with_device(
+        &self,
+        launch: Launch,
+        select_device: impl FnOnce(&Launch) -> Result<Device>,
+    ) -> Result<AceClient> {
         let mut running = self.running.lock().await;
+        let device = select_device(&launch)?;
         if let Some(current) = running.as_mut() {
             if current.child.try_wait()?.is_none() {
-                if current.launch == launch {
+                if current.launch == launch && current.device == device {
                     if current.lease.strong_count() > 0 || current.client.health().await {
                         return Ok(current.client_for_job());
                     }
@@ -80,7 +97,7 @@ impl Runtime {
             current.stop()?;
         }
         *running = None;
-        let mut process = launch.spawn()?;
+        let mut process = launch.spawn(device)?;
         let deadline = Instant::now() + Duration::from_secs(180);
         loop {
             if let Some(status) = process.child.try_wait()? {
@@ -128,8 +145,53 @@ impl Runtime {
     }
 }
 
+#[derive(PartialEq, Eq)]
+enum Device {
+    Cuda(String),
+    Vulkan {
+        index: u32,
+        identity: String,
+    },
+    Default,
+}
+
+impl Device {
+    fn from_plan(plan: &crate::EngineOptions) -> Self {
+        if let Some(card) = &plan.resolved_cuda_gpu {
+            Self::Cuda(card.uuid.clone())
+        } else if let Some(card) = &plan.resolved_vulkan_gpu {
+            Self::Vulkan {
+                index: card.index,
+                identity: card.identity.clone(),
+            }
+        } else {
+            Self::Default
+        }
+    }
+
+    /// Returns whether the child uses the CUDA backend library.
+    fn apply(&self, command: &mut Command) -> bool {
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        match self {
+            Self::Cuda(uuid) => {
+                apply_child_gpu(command, ChildGpu::Cuda(uuid));
+                command.args(["--device", "CUDA0"]);
+                return true;
+            }
+            Self::Vulkan { index, .. } => {
+                apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{index}")));
+            }
+            Self::Default if !cfg!(target_os = "macos") => {
+                command.args(["--device", "CPU"]);
+            }
+            Self::Default => {}
+        }
+        false
+    }
+}
+
 impl Launch {
-    fn spawn(self) -> Result<Running> {
+    fn spawn(self, device: Device) -> Result<Running> {
         let executable = self
             .executable
             .canonicalize()
@@ -173,8 +235,11 @@ impl Launch {
             }
             command.arg("--adapters").arg(adapters);
         }
-        if let Some(device) = &self.device {
-            command.arg("--device").arg(device);
+        let mut cuda_backend = cuda_backend;
+        if self.device.as_deref() == Some("CPU") {
+            command.args(["--device", "CPU"]);
+        } else if !device.apply(&mut command) {
+            cuda_backend = None;
         }
         if let Some(path) = music_core::process::own_libraries_first(&executable) {
             command.env("LD_LIBRARY_PATH", path);
@@ -218,6 +283,7 @@ impl Launch {
         music_core::process::adopt(&child);
         Ok(Running {
             launch: self,
+            device,
             child,
             client: AceClient::new(&format!("http://127.0.0.1:{port}")),
             lease: Weak::new(),
@@ -230,8 +296,30 @@ mod tests {
     use super::*;
     use axum::{routing::get, Router};
 
+    #[test]
+    fn the_engine_gets_the_planned_card_and_only_cuda_keeps_its_backend_library() {
+        use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
+        use std::ffi::OsStr;
+        let mut command = Command::new("ace");
+        assert!(Device::from_plan(&cuda((8, 9), None)).apply(&mut command));
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+        assert_eq!(args(&command), ["--device", "CUDA0"]);
+
+        let mut command = Command::new("ace");
+        assert!(!Device::from_plan(&vulkan()).apply(&mut command));
+        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
+
+        let mut command = Command::new("ace");
+        assert!(!Device::Default.apply(&mut command));
+        assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
+    }
+
     #[tokio::test]
-    async fn same_launch_reuses_process_and_profile_change_waits_for_job() {
+    async fn same_launch_reuses_process_and_device_or_profile_change_waits_for_job() {
+        use crate::gpu_plan_fixtures::cuda;
+
         let listener = tokio::net::TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
             .await
             .unwrap();
@@ -258,8 +346,9 @@ mod tests {
         };
         let child = fixture.spawn().unwrap();
         let pid = child.id();
+        let folder = tempfile::tempdir().unwrap();
         let launch = Launch {
-            executable: PathBuf::new(),
+            executable: folder.path().join("missing-ace"),
             models_root: PathBuf::from("original"),
             adapters_root: None,
             device: None,
@@ -267,28 +356,35 @@ mod tests {
             managed_data_root: None,
             log_path: PathBuf::new(),
         };
+        let plan = cuda((8, 9), None);
+        let mut other_plan = plan.clone();
+        other_plan.resolved_cuda_gpu.as_mut().unwrap().uuid =
+            "GPU-00000000-0000-0000-0000-000000000003".into();
+        let selected = |_: &Launch| Ok(Device::from_plan(&plan));
         let runtime = Runtime {
             running: Mutex::new(Some(Running {
                 launch: launch.clone(),
+                device: Device::from_plan(&plan),
                 child,
                 client: AceClient::new(&format!("http://{address}")),
                 lease: Weak::new(),
             })),
         };
-        let first = runtime.start(launch.clone()).await.unwrap();
-        let retry = runtime.start(launch.clone()).await.unwrap();
+        let first = runtime.start_with_device(launch.clone(), selected).await.unwrap();
+        let retry = runtime.start_with_device(launch.clone(), selected).await.unwrap();
         assert_eq!(first.base_url(), retry.base_url());
         let changed = Launch {
             models_root: PathBuf::from("other"),
-            ..launch
+            ..launch.clone()
         };
-        assert!(runtime
-            .start(changed)
-            .await
-            .err()
-            .unwrap()
-            .to_string()
-            .contains("busy"));
+        for (launch, plan) in [(changed, &plan), (launch.clone(), &other_plan)] {
+            let error = runtime
+                .start_with_device(launch, |_| Ok(Device::from_plan(plan)))
+                .await
+                .err()
+                .unwrap();
+            assert!(error.to_string().contains("busy"));
+        }
         drop(first);
         assert!(runtime
             .stop()
@@ -302,7 +398,13 @@ mod tests {
         );
         drop(retry);
         assert!(runtime.health().await);
-        runtime.stop().await.unwrap();
+        let error = runtime
+            .start_with_device(launch, |_| Ok(Device::from_plan(&other_plan)))
+            .await
+            .err()
+            .unwrap();
+        assert!(error.to_string().contains("locate the ACE-Step executable"));
+        assert!(runtime.running.lock().await.is_none());
         assert!(!runtime.health().await);
         http.abort();
     }

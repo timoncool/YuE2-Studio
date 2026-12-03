@@ -13,7 +13,7 @@ use anyhow::{Context, Result, bail};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::{EngineClient, engine_result, hardware};
+use crate::{EngineClient, engine_result};
 
 pub(crate) const ENGINE_ID: &str = "minimaxmusic-cpp";
 
@@ -21,6 +21,7 @@ pub(crate) const ENGINE_ID: &str = "minimaxmusic-cpp";
 pub(crate) struct Profile {
     pub id: &'static str,
     pub label: &'static str,
+    pub vram_gb: f64,
     pub total_bytes: u64,
     pub requires_cuda13: bool,
     #[serde(skip)]
@@ -38,8 +39,8 @@ pub(crate) struct ProfileStatus {
     pub native_adapters: Vec<crate::adapters::Installed>,
 }
 
-#[cfg(test)]
-const ROLES: [&str; 5] = ["lm", "depth", "cond", "dit", "vae"];
+/// The roles of a MiniMax Music3 set, in the order of `PROFILE_FILE_FIELDS`.
+pub(crate) const ROLES: [&str; 5] = ["lm", "depth", "cond", "dit", "vae"];
 pub(super) const PROFILE_FILE_FIELDS: [&str; 5] = [
     "lm_model",
     "depth_model",
@@ -48,134 +49,107 @@ pub(super) const PROFILE_FILE_FIELDS: [&str; 5] = [
     "vae_model",
 ];
 
-// IDs and filenames match the published MiniMax Studio catalogue.
-pub(crate) const PROFILES: &[Profile] = &[
-    Profile {
-        id: "minimal",
-        label: "Minimal - Q3_K_M / Q4_K_M / Q3_K_M (8 GB cards)",
-        total_bytes: 6540010752,
-        requires_cuda13: false,
-        files: [
-            "mm3-lm-Q3_K_M.gguf",
-            "mm3-depth-Q4_K_M.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "mm3-dit-Q3_K_M.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [4589971808, 404836256, 100672192, 1138427712, 306102784],
-    },
-    Profile {
-        id: "recommended-light",
-        label: "Light - Q4_K_M / Q4_K_M / Q4_K_S (speed / low VRAM)",
-        total_bytes: 7713891584,
-        requires_cuda13: false,
-        files: [
-            "mm3-lm-Q4_K_M.gguf",
-            "mm3-depth-Q4_K_M.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "mm3-dit-Q4_K_S.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [5512456544, 404836256, 100672192, 1389823808, 306102784],
-    },
-    Profile {
-        id: "balanced",
-        label: "Balanced - Q6_K / Q8_0 / Q5_K_M",
-        total_bytes: 9834362240,
-        requires_cuda13: false,
-        files: [
-            "MiniMax-Music3-language_model-Q6_K.gguf",
-            "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "MiniMax-Music3-transformer-Q5_K_M.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [7048279328, 686513600, 100672192, 1692794336, 306102784],
-    },
-    Profile {
-        id: "quality-q8",
-        label: "Recommended - Quality Q8_0",
-        total_bytes: 12822947200,
-        requires_cuda13: false,
-        files: [
-            "MiniMax-Music3-language_model-Q8_0.gguf",
-            "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "MiniMax-Music3-transformer-Q8_0.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [9127257376, 686513600, 100672192, 2602401248, 306102784],
-    },
-    Profile {
-        id: "quality-lm-nvfp4",
-        label: "Quality, LM in NVFP4 - NVFP4 LM, Q8_0 depth decoder and DiT (CUDA 13 build; recommended on an RTX 50, which computes NVFP4 on its tensor cores)",
-        total_bytes: 9351911872,
-        requires_cuda13: true,
-        files: [
-            "mm3-lm-NVFP4.gguf",
-            "MiniMax-Music3-rvq_depth_decoder-Q8_0.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "MiniMax-Music3-transformer-Q8_0.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [5656222048, 686513600, 100672192, 2602401248, 306102784],
-    },
-    Profile {
-        id: "quality-nvfp4",
-        label: "NVFP4 - LM, depth and DiT in NVFP4 (CUDA 13 build; an RTX 50 computes it on its tensor cores)",
-        total_bytes: 7848275200,
-        requires_cuda13: true,
-        files: [
-            "mm3-lm-NVFP4.gguf",
-            "mm3-depth-NVFP4.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "mm3-dit-NVFP4.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [5656222048, 401493920, 100672192, 1383784256, 306102784],
-    },
-    Profile {
-        id: "native",
-        label: "Full native - BF16 / F32 original weights",
-        total_bytes: 28600781952,
-        requires_cuda13: false,
-        files: [
-            "MiniMax-Music3-language_model-BF16.gguf",
-            "MiniMax-Music3-rvq_depth_decoder-BF16.gguf",
-            "MiniMax-Music3-condition_encoder-F32.gguf",
-            "MiniMax-Music3-transformer-F32.gguf",
-            "MiniMax-Music3-vocoder-F32.gguf",
-        ],
-        sizes: [17174297792, 1292053888, 100672192, 9727655296, 306102784],
-    },
-];
+#[derive(Deserialize)]
+pub(crate) struct ComponentQuery {
+    profile: Option<String>,
+}
 
-/// Resolve the original files of a saved take, including older imports
-/// whose profile ID was absent but whose full set of filenames was saved.
-pub(crate) fn saved_profile(id: Option<&str>, replay: &Value) -> Result<&'static str> {
-    if let Some(profile) = PROFILES.iter().find(|profile| Some(profile.id) == id) {
-        for (field, file) in PROFILE_FILE_FIELDS.into_iter().zip(profile.files) {
-            if let Some(saved) = replay.get(field) {
-                if saved.as_str() != Some(file) {
-                    bail!(
-                        "MiniMax replay uses a different {field} from profile {}",
-                        profile.id
-                    );
-                }
-            }
+/// The files of every catalogue set by role, and whether the chosen set's launch root holds each.
+pub(crate) async fn components(
+    axum::extract::Query(query): axum::extract::Query<ComponentQuery>,
+) -> std::result::Result<axum::Json<Value>, (axum::http::StatusCode, axum::Json<crate::ApiError>)> {
+    let root = crate::studio_data_root()
+        .ok_or_else(|| crate::api_error(axum::http::StatusCode::SERVICE_UNAVAILABLE, "Studio data folder is unavailable.".into()))?;
+    let catalogue = profiles().map_err(crate::native_profile_error)?;
+    let launch_profiles = match query.profile {
+        Some(id) => {
+            let profile = catalogue.iter().find(|profile| profile.id == id).ok_or_else(|| {
+                crate::api_error(axum::http::StatusCode::NOT_FOUND, format!("Unknown MiniMax profile {id}."))
+            })?;
+            std::slice::from_ref(profile)
         }
-        return Ok(profile.id);
+        None => catalogue,
+    };
+    let roles = tokio::task::spawn_blocking(move || {
+        Runtime::installation(&root).component_options(catalogue, launch_profiles)
+    }).await.map_err(|error| crate::api_error(axum::http::StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?;
+    Ok(axum::Json(json!({ "roles": roles })))
+}
+
+/// The model sets of the component catalogue in use, built once per catalogue.
+pub(crate) fn profiles() -> Result<&'static [Profile]> {
+    use crate::components::{self, ModelSets};
+    static CACHE: std::sync::Mutex<Option<(ModelSets, &'static [Profile])>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().map_err(|_| anyhow::anyhow!("MiniMax set cache is poisoned"))?;
+    let snapshot = components::model_sets(ENGINE_ID)?;
+    if let Some((seen, list)) = cache.as_ref() {
+        if seen.same_snapshot(&snapshot) {
+            return Ok(*list);
+        }
     }
-    PROFILES
+    let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+    let list = snapshot.sets()?
         .iter()
-        .find(|profile| {
-            PROFILE_FILE_FIELDS
-                .into_iter()
-                .zip(profile.files)
-                .all(|(field, file)| replay[field].as_str() == Some(file))
+        .map(|set| {
+            let label = set.label.get("en").with_context(|| format!("MiniMax set {} has no English name", set.id))?;
+            let [lm, depth, cond, dit, vae] = ROLES.map(|role| snapshot.role_file(set, role));
+            let entries = [lm?, depth?, cond?, dit?, vae?];
+            let files = entries.map(|file| leak(file.path.rsplit('/').next().unwrap_or(&file.path)));
+            let sizes = entries.map(|file| file.bytes);
+            Ok(Profile {
+                id: leak(&set.id),
+                label: leak(label),
+                vram_gb: set.vram_gb,
+                total_bytes: sizes.iter().sum(),
+                requires_cuda13: set.requires.iter().any(|need| need == "cuda13"),
+                files,
+                sizes,
+            })
         })
-        .map(|profile| profile.id)
-        .context("The original MiniMax model files do not match an available profile")
+        .collect::<Result<Vec<_>>>()?;
+    let list: &'static [Profile] = Box::leak(list.into_boxed_slice());
+    *cache = Some((snapshot, list));
+    Ok(list)
+}
+
+pub(super) fn profile(id: &str) -> Result<&'static Profile> {
+    profiles()?.iter().find(|profile| profile.id == id)
+        .with_context(|| format!("unknown MiniMax profile {id}"))
+}
+
+pub(crate) fn saved_profile(id: Option<&str>, replay: &Value) -> Result<&'static str> {
+    replay_models(id, replay).map(|(profile, _)| profile.id)
+}
+
+pub(super) fn replay_models<'a>(id: Option<&str>, replay: &'a Value) -> Result<(&'static Profile, [&'a str; 5])> {
+    let profiles = profiles()?;
+    let declared = profiles.iter().find(|profile| Some(profile.id) == id);
+    if PROFILE_FILE_FIELDS.iter().all(|field| replay.get(*field).is_none()) {
+        let profile = declared.context("The MiniMax replay needs a recorded profile when model files are absent")?;
+        return Ok((profile, profile.files));
+    }
+    let files = model_files(replay)?;
+    let profile = declared.or_else(|| profiles.iter().find(|profile| profile.files == files))
+        .context("The original MiniMax model files do not match an available profile")?;
+    Ok((profile, files))
+}
+
+fn valid_model_file(file: &str) -> bool {
+    file.ends_with(".gguf") && !file.contains(['/', '\\', ':']) && !file.chars().any(char::is_control)
+}
+
+pub(super) fn model_files(body: &Value) -> Result<[&str; 5]> {
+    let [lm, depth, cond, dit, vae] = PROFILE_FILE_FIELDS.map(|field| {
+        body.get(field).and_then(Value::as_str).filter(|file| valid_model_file(file))
+            .with_context(|| format!("MiniMax model field {field} needs a GGUF filename"))
+    });
+    Ok([lm?, depth?, cond?, dit?, vae?])
+}
+
+pub(super) fn write_model_files(body: &mut Value, files: [&str; 5]) {
+    for (field, file) in PROFILE_FILE_FIELDS.into_iter().zip(files) {
+        body[field] = json!(file);
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -208,20 +182,24 @@ impl Profile {
     }
 
     fn missing_at(&self, root: &Path) -> Vec<&'static str> {
+        self.files_at(root).filter_map(|(file, exists)| (!exists).then_some(file)).collect()
+    }
+
+    fn files_at<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = (&'static str, bool)> + 'a {
+        // Downloads verify the digest before publishing; discovering or launching an existing
+        // model set must not reread several gigabytes of weights.
         self.files
             .into_iter()
             .zip(self.sizes)
-            .filter_map(|(file, expected)| {
-                let exists = fs::metadata(root.join(file))
-                    .is_ok_and(|entry| entry.is_file() && entry.len() == expected);
-                (!exists).then_some(file)
+            .map(move |(file, expected)| {
+                let exists = crate::downloads::model_file_matches(expected, None, &root.join(file));
+                (file, exists)
             })
-            .collect()
     }
 }
 
 impl Props {
-    fn profile_status(&self, profile: &'static Profile) -> ProfileStatus {
+    fn missing_files<'a>(&self, files: [&'a str; 5]) -> Vec<&'a str> {
         let buckets = [
             &self.models.lm,
             &self.models.depth,
@@ -229,14 +207,16 @@ impl Props {
             &self.models.dit,
             &self.models.vae,
         ];
-        let missing: Vec<_> = profile
-            .files
-            .iter()
+        files.into_iter()
             .zip(buckets)
-            .filter_map(|(&file, bucket)| {
+            .filter_map(|(file, bucket)| {
                 (!bucket.iter().any(|candidate| candidate == file)).then_some(file)
             })
-            .collect();
+            .collect()
+    }
+
+    fn profile_status(&self, profile: &'static Profile) -> ProfileStatus {
+        let missing = self.missing_files(profile.files);
         ProfileStatus {
             profile,
             native_adapters: Vec::new(),
@@ -257,6 +237,9 @@ pub(crate) struct Sampling {
     pub dit_cfg: Option<f64>,
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub adapters: Vec<AdapterRef>,
+    /// The file of each of the five roles this song loads in place of its set's, by role; all five or none.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    pub components: std::collections::BTreeMap<String, String>,
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
@@ -276,6 +259,14 @@ impl Sampling {
         }
         if self.lm_top_k.is_some_and(|value| value < 1) {
             bail!("MiniMax LM Top-K must be a positive integer");
+        }
+        if !self.components.is_empty() {
+            if self.components.len() != ROLES.len() || !ROLES.iter().all(|role| self.components.contains_key(*role)) {
+                bail!("MiniMax components name all five roles ({}) or none: the engine refuses a partial set", ROLES.join(", "));
+            }
+            if self.components.values().any(|file| !valid_model_file(file)) {
+                bail!("MiniMax components are GGUF file names of the model folder");
+            }
         }
         for adapter in &self.adapters {
             if adapter.name.is_empty() || adapter.name.starts_with('.') || adapter.name.contains(['/', '\\', ':'])
@@ -299,7 +290,7 @@ pub(crate) struct SongRequest<'a> {
     pub sampling: Sampling,
 }
 
-fn request_body(profile: &Profile, request: &SongRequest<'_>) -> Result<Value> {
+pub(super) fn request_body(profile: &Profile, request: &SongRequest<'_>) -> Result<Value> {
     if request.caption.trim().is_empty() || request.lyrics.trim().is_empty() {
         bail!("MiniMax requires both a style description and lyrics");
     }
@@ -316,10 +307,6 @@ fn request_body(profile: &Profile, request: &SongRequest<'_>) -> Result<Value> {
         "lyrics": request.lyrics,
         "duration": duration,
         "steps": steps,
-        "lm_batch_size": 1,
-        "synth_batch_size": 1,
-        // Match the standalone studio: keep unencoded audio for the library importer.
-        "output_format": "wav32",
     });
     if let Some(seed) = request.seed {
         body["seed"] = json!(seed);
@@ -328,11 +315,16 @@ fn request_body(profile: &Profile, request: &SongRequest<'_>) -> Result<Value> {
         body["lm_seed"] = json!(seed);
     }
     request.sampling.validate()?;
-    if let Value::Object(parameters) = serde_json::to_value(&request.sampling)? {
+    if let Value::Object(mut parameters) = serde_json::to_value(&request.sampling)? {
+        // the engine takes the components as its own model fields, set below
+        parameters.remove("components");
         body.as_object_mut().expect("MiniMax request object").extend(parameters);
     }
-    for (field, file) in PROFILE_FILE_FIELDS.into_iter().zip(profile.files) {
-        body[field] = json!(file);
+    write_model_files(&mut body, profile.files);
+    for (field, role) in PROFILE_FILE_FIELDS.into_iter().zip(ROLES) {
+        if let Some(file) = request.sampling.components.get(role) {
+            body[field] = json!(file);
+        }
     }
     Ok(body)
 }
@@ -362,58 +354,28 @@ impl Client {
             .context("MiniMax server did not return its model buckets")
     }
 
+    /// The prompt length of a caption and lyrics, counted by the engine's own tokenizer.
+    pub(crate) async fn tokenize(&self, caption: &str, lyrics: &str) -> Result<u64> {
+        self.0.tokenize(caption, lyrics).await
+    }
+
     pub(crate) async fn profiles(&self) -> Result<Vec<ProfileStatus>> {
         let props = self.props().await?;
-        Ok(PROFILES
+        Ok(profiles()?
             .iter()
             .map(|profile| props.profile_status(profile))
             .collect())
     }
 
-    pub(crate) async fn submit(
-        &self,
-        profile_id: &str,
-        request: &SongRequest<'_>,
-    ) -> Result<String> {
-        let profile = PROFILES
-            .iter()
-            .find(|profile| profile.id == profile_id)
-            .with_context(|| format!("unknown MiniMax profile {profile_id}"))?;
-        self.submit_profile(profile, request_body(profile, request)?)
-            .await
-    }
-
-    /// Render a saved semantic stream. The original profile binds model
-    /// filenames even when a replay originating in an older Studio omitted them.
-    pub(crate) async fn submit_replay(&self, profile_id: &str, mut body: Value) -> Result<String> {
-        let profile = PROFILES
-            .iter()
-            .find(|profile| profile.id == profile_id)
-            .with_context(|| format!("unknown MiniMax profile {profile_id}"))?;
-        anyhow::ensure!(
-            body["audio_codes"]
-                .as_str()
-                .is_some_and(|codes| !codes.trim().is_empty()),
-            "MiniMax replay has no audio codes"
-        );
-        for (field, file) in PROFILE_FILE_FIELDS.into_iter().zip(profile.files) {
-            body[field] = json!(file);
+    pub(super) async fn submit(&self, profile_id: &str, mut body: Value) -> Result<String> {
+        let missing = self.props().await?.missing_files(model_files(&body)?);
+        if !missing.is_empty() {
+            bail!("MiniMax profile {profile_id} is missing {}", missing.join(", "));
         }
         body["lm_batch_size"] = json!(1);
         body["synth_batch_size"] = json!(1);
+        // Keep unencoded audio for the library importer.
         body["output_format"] = json!("wav32");
-        self.submit_profile(profile, body).await
-    }
-
-    async fn submit_profile(&self, profile: &'static Profile, body: Value) -> Result<String> {
-        let status = self.props().await?.profile_status(profile);
-        if !status.ready {
-            bail!(
-                "MiniMax profile {} is missing {}",
-                profile.id,
-                status.missing.join(", ")
-            );
-        }
         let id = self.0.submit(body).await?.id;
         if id.is_empty() {
             bail!("MiniMax server returned an empty job id");
@@ -445,6 +407,47 @@ impl Client {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_engine_gets_the_planned_card_and_its_backend() {
+        use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
+        use crate::hardware::CudaBuild;
+        use std::ffi::OsStr;
+        let folder = tempfile::tempdir().unwrap();
+        let library = if cfg!(windows) { "ggml-cuda.dll" } else { "libggml-cuda.so" };
+        fs::create_dir(folder.path().join("cuda12")).unwrap();
+        fs::write(folder.path().join("cuda12").join(library), b"backend").unwrap();
+
+        let mut command = Command::new("minimax");
+        Device::from_plan(&cuda((8, 9), Some(CudaBuild::Cuda12))).unwrap()
+            .apply(&mut command, folder.path()).unwrap();
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), Some(OsStr::new(UUID)));
+        assert_eq!(env(&command, "CUDA_DEVICE_ORDER"), Some(OsStr::new("PCI_BUS_ID")));
+        assert_eq!(env(&command, "MM3_CUDA_BACKEND"), Some(folder.path().join("cuda12").join(library).as_os_str()));
+        assert_eq!(args(&command), ["--device", "CUDA0"]);
+
+        let mut command = Command::new("minimax");
+        Device::from_plan(&cuda((7, 5), Some(CudaBuild::Cuda12))).unwrap()
+            .apply(&mut command, folder.path()).unwrap();
+        assert_eq!(args(&command), ["--device", "CUDA0", "--clamp-fp16"]);
+
+        let mut command = Command::new("minimax");
+        let error = Device::from_plan(&cuda((8, 9), Some(CudaBuild::Cuda13))).unwrap()
+            .apply(&mut command, folder.path()).unwrap_err();
+        assert!(error.to_string().contains("cuda13 backend is missing"), "{error}");
+        let error = Device::from_plan(&cuda((8, 9), None)).unwrap_err();
+        assert!(error.to_string().contains("no CUDA build"), "{error}");
+
+        let mut command = Command::new("minimax");
+        Device::from_plan(&vulkan()).unwrap().apply(&mut command, folder.path()).unwrap();
+        assert_eq!(args(&command), ["--device", "Vulkan1"]);
+        assert_eq!(env(&command, "CUDA_VISIBLE_DEVICES"), None);
+
+        let mut command = Command::new("minimax");
+        Device::Default.apply(&mut command, folder.path()).unwrap();
+        assert_eq!(args(&command), if cfg!(target_os = "macos") { Vec::<String>::new() } else { vec!["--device".to_owned(), "CPU".to_owned()] });
+    }
+
     use axum::{
         Json, Router,
         extract::Query,
@@ -505,11 +508,11 @@ mod tests {
             runtime_dirs: vec![],
             adapters_root: None,
         };
-        let profile = &PROFILES[0];
+        let profile = &profiles().unwrap()[0];
         assert!(!installation.engine_installed());
         assert!(
             installation
-                .for_profile(profile)
+                .for_profile(profile, None)
                 .unwrap_err()
                 .to_string()
                 .contains("mm-server is missing")
@@ -520,13 +523,95 @@ mod tests {
         fs::write(shown_file, b"GGUF").unwrap();
         installation.executable = Some(executable);
         assert!(installation.engine_installed());
-        assert_eq!(installation.profiles()[0].missing, profile.files);
+        assert_eq!(installation.profiles().unwrap()[0].missing, profile.files);
         assert!(
             installation
-                .for_profile(profile)
+                .for_profile(profile, None)
                 .unwrap_err()
                 .to_string()
                 .contains("profile minimal is incomplete")
+        );
+    }
+
+    #[test]
+    fn native_music_minimax_readiness_requires_a_complete_set_in_one_root() {
+        static PROFILE: Profile = Profile {
+            id: "fixture",
+            label: "Fixture",
+            vram_gb: 0.0,
+            total_bytes: 15,
+            requires_cuda13: false,
+            files: ["lm", "depth", "cond", "dit", "vae"],
+            sizes: [3; 5],
+        };
+        let directory = tempfile::tempdir().unwrap();
+        let preferred = directory.path().join("preferred");
+        let other = directory.path().join("other");
+        for (root, dit) in [(&preferred, &b"xy"[..]), (&other, &b"abc"[..])] {
+            fs::create_dir(root).unwrap();
+            for file in PROFILE.files {
+                fs::write(root.join(file), if file == "dit" { dit } else { b"abc" }).unwrap();
+            }
+        }
+        let invalid = PROFILE.status_on_disk(std::slice::from_ref(&preferred));
+        assert!(!invalid.ready);
+        assert_eq!(invalid.missing, ["dit"]);
+        fs::remove_file(other.join("lm")).unwrap();
+        let roots = [preferred, other];
+        assert!(!PROFILE.status_on_disk(&roots).ready);
+        fs::write(roots[1].join("lm"), b"abc").unwrap();
+        assert!(PROFILE.status_on_disk(&roots).ready);
+    }
+
+    #[test]
+    fn native_minimax_component_overrides_are_listed_for_the_base_sets_launch_root() {
+        static PROFILES: [Profile; 2] = [
+            Profile {
+                id: "base",
+                label: "Base",
+                vram_gb: 0.0,
+                total_bytes: 15,
+                requires_cuda13: false,
+                files: ["base-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
+                sizes: [3; 5],
+            },
+            Profile {
+                id: "other",
+                label: "Other",
+                vram_gb: 0.0,
+                total_bytes: 15,
+                requires_cuda13: false,
+                files: ["other-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
+                sizes: [3; 5],
+            },
+        ];
+        let directory = tempfile::tempdir().unwrap();
+        let roots = vec![directory.path().join("first"), directory.path().join("second")];
+        for (root, profile) in roots.iter().zip(&PROFILES) {
+            fs::create_dir(root).unwrap();
+            for file in profile.files {
+                fs::write(root.join(file), b"abc").unwrap();
+            }
+        }
+        fs::write(roots[1].join("base-lm.gguf"), b"abc").unwrap();
+        let executable = directory.path().join("mm-server");
+        fs::write(&executable, []).unwrap();
+        let first_root = fs::canonicalize(&roots[0]).unwrap();
+        let installation = Installation { executable: Some(executable), roots, runtime_dirs: vec![], adapters_root: None };
+        assert_eq!(installation.for_profile(&PROFILES[0], None).unwrap().models_root, first_root);
+        let base = installation.component_options(&PROFILES, &PROFILES[..1]);
+        assert_eq!(base["lm"][0], json!({"file": "base-lm.gguf", "installed": true}));
+        assert_eq!(base["lm"][1], json!({"file": "other-lm.gguf", "installed": false}));
+        let other = installation.component_options(&PROFILES, &PROFILES[1..]);
+        assert_eq!(other["lm"][1]["installed"], true);
+        let all = installation.component_options(&PROFILES, &PROFILES);
+        assert_eq!(all["lm"][1]["installed"], false);
+
+        fs::remove_file(installation.roots[1].join("base-lm.gguf")).unwrap();
+        let replay_files = PROFILES[1].files.map(str::to_owned);
+        assert_eq!(
+            installation.for_profile(&PROFILES[0], Some(&replay_files)).unwrap().models_root,
+            fs::canonicalize(&installation.roots[1]).unwrap(),
         );
     }
 
@@ -550,7 +635,9 @@ mod tests {
     }
 
     #[tokio::test]
-    async fn minimax_starts_and_stops_an_owned_http_process() {
+    async fn minimax_reuses_an_owned_http_process_only_on_the_same_device() {
+        use crate::{gpu_plan_fixtures::cuda, hardware::CudaBuild};
+
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let mut command = Command::new(env::current_exe().unwrap());
@@ -566,19 +653,40 @@ mod tests {
         drop(listener);
         let mut child = Running::spawn(command, port).unwrap();
         child.wait_ready(Duration::from_secs(10)).await.unwrap();
+
+        let folder = tempfile::tempdir().unwrap();
+        let launch = Launch {
+            executable: folder.path().join("mm-server"),
+            models_root: folder.path().to_owned(),
+            runtime_dirs: Vec::new(),
+            adapters_root: None,
+        };
+        let plan = cuda((8, 9), Some(CudaBuild::Cuda12));
+        let mut other_plan = plan.clone();
+        other_plan.resolved_cuda_gpu.as_mut().unwrap().uuid =
+            "GPU-00000000-0000-0000-0000-000000000003".into();
+        child.launch = Some((launch.clone(), Device::from_plan(&plan).unwrap()));
         let runtime = Runtime::default();
         *runtime.running.lock().await = Some(child);
+
+        runtime.start_with_device(launch.clone(), folder.path(), || Device::from_plan(&plan))
+            .await.unwrap();
         assert!(runtime.healthy().await);
-        runtime.stop().await;
+
+        let error = runtime.start_with_device(launch, folder.path(), || Device::from_plan(&other_plan))
+            .await.err().unwrap();
+        assert!(error.to_string().contains("cuda12 backend is missing"), "{error}");
+        assert!(runtime.running.lock().await.is_none());
         assert!(!runtime.healthy().await);
         assert!(TcpListener::bind((Ipv4Addr::LOCALHOST, port)).is_ok());
     }
 
     #[tokio::test]
     async fn minimax_profile_dispatches_the_five_weight_files_and_returns_native_result() {
-        let profile = &PROFILES[0];
-        let props = json!({"models": ROLES.into_iter().zip(profile.files)
-            .map(|(role, filename)| (role.to_owned(), json!([filename])))
+        let profile = &profiles().unwrap()[0];
+        let overrides = ROLES.map(|role| format!("own-{role}.gguf"));
+        let props = json!({"models": ROLES.into_iter().zip(profile.files).zip(&overrides)
+            .map(|((role, filename), alternative)| (role.to_owned(), json!([filename, alternative])))
             .collect::<serde_json::Map<_, _>>()});
         let seen = Arc::new(Mutex::new(Vec::<Value>::new()));
         let synth = {
@@ -619,24 +727,16 @@ mod tests {
             seed: Some(42),
             ..Default::default()
         };
-        assert!(client.submit("not-a-profile", &request).await.is_err());
+        assert!(super::profile("not-a-profile").is_err());
+        let unavailable = profiles[1].profile;
         assert!(
             client
-                .submit(profiles[1].profile.id, &request)
+                .submit(unavailable.id, request_body(unavailable, &request).unwrap())
                 .await
                 .is_err()
         );
         assert!(
-            client
-                .submit(
-                    profile.id,
-                    &SongRequest {
-                        lyrics: "",
-                        ..request.clone()
-                    }
-                )
-                .await
-                .is_err()
+            request_body(profile, &SongRequest { lyrics: "", ..request.clone() }).is_err()
         );
         let old_body = request_body(profile, &request).unwrap();
         for key in ["lm_cfg", "lm_top_k", "dit_cfg"] {
@@ -644,26 +744,34 @@ mod tests {
         }
         let invalid = SongRequest { sampling: Sampling { lm_top_k: Some(0), ..Default::default() }, ..request.clone() };
         assert!(request_body(profile, &invalid).is_err());
+        let chosen: std::collections::BTreeMap<String, String> = ROLES.iter().map(|role| (role.to_string(), format!("own-{role}.gguf"))).collect();
+        let overridden = request_body(profile, &SongRequest { sampling: Sampling { components: chosen.clone(), ..Default::default() }, ..request.clone() }).unwrap();
+        for (field, role) in PROFILE_FILE_FIELDS.into_iter().zip(ROLES) {
+            assert_eq!(overridden[field], format!("own-{role}.gguf"), "the song loads its own {role}");
+        }
+        assert!(overridden.get("components").is_none(), "the engine gets its model fields, not the form's map");
+        let partial: std::collections::BTreeMap<String, String> = chosen.into_iter().take(4).collect();
+        assert!(request_body(profile, &SongRequest { sampling: Sampling { components: partial, ..Default::default() }, ..request.clone() }).is_err(), "the engine refuses a partial set");
         let request = SongRequest {
             sampling: Sampling { lm_cfg: Some(1.3), lm_top_k: Some(41), dit_cfg: Some(2.2),
-                adapters: vec![AdapterRef { name: "test-dit".into(), lm_scale: 0.0, dit_scale: 0.65 }] },
+                adapters: vec![AdapterRef { name: "test-dit".into(), lm_scale: 0.0, dit_scale: 0.65 }], ..Default::default() },
             ..request
         };
-        let id = client.submit(profile.id, &request).await.unwrap();
+        let id = client.submit(profile.id, request_body(profile, &request).unwrap()).await.unwrap();
         assert_eq!(client.status(&id).await.unwrap(), "done");
         assert_eq!(client.cancel(&id).await.unwrap(), "cancelled");
         let result = client.result(&id).await.unwrap();
         assert_eq!(result[0].audio, b"audio");
         assert_eq!(result[0].replay_request["seed"], 42);
         let codes = "1,2,3,4,5,6,7,8,9,10,11,12,13,14,15,16";
-        for seed in [42, 43] {
-            client
-                .submit_replay(
-                    profile.id,
-                    json!({"caption":"folk","lyrics":"verse","audio_codes":codes,"seed":seed}),
-                )
-                .await
-                .unwrap();
+        let legacy = json!({"caption":"folk","lyrics":"verse","audio_codes":codes,"seed":42});
+        let mut custom = json!({"caption":"folk","lyrics":"verse","audio_codes":codes,"seed":43});
+        write_model_files(&mut custom, overrides.each_ref().map(String::as_str));
+        for mut saved in [legacy, custom] {
+            let (profile, files) = replay_models(Some(profile.id), &saved).unwrap();
+            let files = files.map(str::to_owned);
+            write_model_files(&mut saved, files.each_ref().map(String::as_str));
+            client.submit(profile.id, saved).await.unwrap();
         }
         let requests = seen.lock().unwrap();
         assert_eq!(requests.len(), 3);
@@ -671,15 +779,16 @@ mod tests {
         assert_eq!(requests[2]["audio_codes"], codes);
         assert_eq!(requests[1]["seed"], 42);
         assert_eq!(requests[2]["seed"], 43);
-        assert_eq!(requests[2]["dit_model"], profile.files[3]);
         assert_eq!(requests[2]["output_format"], "wav32");
         assert_eq!(requests[0]["output_format"], "wav32");
         assert_eq!(requests[0]["lm_cfg"], 1.3);
         assert_eq!(requests[0]["lm_top_k"], 41);
         assert_eq!(requests[0]["dit_cfg"], 2.2);
         assert_eq!(requests[0]["adapters"], json!([{"name":"test-dit","lm_scale":0.0,"dit_scale":0.65}]));
-        for (field, file) in PROFILE_FILE_FIELDS.into_iter().zip(profile.files) {
+        for ((field, file), alternative) in PROFILE_FILE_FIELDS.into_iter().zip(profile.files).zip(overrides) {
             assert_eq!(requests[0][field], file);
+            assert_eq!(requests[1][field], file);
+            assert_eq!(requests[2][field], alternative);
         }
         server.abort();
     }
@@ -699,54 +808,43 @@ impl Runtime {
         Installation::discover(data_root)
     }
 
-    pub(crate) async fn resolve_installation(
-        data_root: &Path,
-        replay: Option<&Value>,
-        probe: crate::engine_catalogue::install::Probe,
-    ) -> Result<(
-        Installation,
-        Option<crate::engine_catalogue::install::NativeIdentity>,
-    )> {
-        let mut install = Self::installation(data_root);
-        let explicit = override_path("YUE_MINIMAX_MM_SERVER_BIN", "MINIMAX_MM_SERVER_BIN")
-            .is_some()
-            || env::var_os("MINIMAX_MM_SERVER_ROOT").is_some();
-        let signed = crate::engine_catalogue::install::resolve_native(
-            data_root, ENGINE_ID, explicit, replay, probe,
-        )
-        .await?;
-        let identity = signed.map(|(executable, identity)| {
-            install.executable = Some(executable);
-            identity
-        });
-        Ok((install, identity))
+    pub(crate) fn resolve_installation(data_root: &Path) -> Installation {
+        Self::installation(data_root)
     }
 
     pub(crate) async fn start(&self, profile_id: &str, data_root: &Path) -> Result<Client> {
-        let (install, _) = Self::resolve_installation(
-            data_root,
-            None,
-            crate::engine_catalogue::install::Probe::Sha256,
-        )
-        .await?;
-        self.start_selected(profile_id, data_root, install).await
+        let install = Self::resolve_installation(data_root);
+        self.start_selected(profile(profile_id)?, data_root, install, None).await
     }
 
     pub(crate) async fn start_selected(
         &self,
-        profile_id: &str,
+        profile: &'static Profile,
         data_root: &Path,
         install: Installation,
+        replay_files: Option<[String; 5]>,
     ) -> Result<Client> {
-        let profile = PROFILES
-            .iter()
-            .find(|profile| profile.id == profile_id)
-            .with_context(|| format!("unknown MiniMax profile {profile_id}"))?;
-        let launch = install.for_profile(profile)?;
+        let launch = tokio::task::spawn_blocking(move || install.for_profile(profile, replay_files.as_ref()))
+            .await.context("the MiniMax model check stopped")??;
+        self.start_with_device(launch, data_root, || {
+            let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+            Device::from_plan(&plan)
+        }).await
+    }
 
+    async fn start_with_device(
+        &self,
+        launch: Launch,
+        data_root: &Path,
+        select_device: impl FnOnce() -> Result<Device>,
+    ) -> Result<Client> {
         let mut running = self.running.lock().await;
+        let device = select_device()?;
         if let Some(current) = running.as_mut() {
-            if current.launch.as_ref() == Some(&launch) && current.child.try_wait()?.is_none() {
+            let same_launch = current.launch.as_ref().is_some_and(|(old_launch, old_device)| {
+                old_launch == &launch && old_device == &device
+            });
+            if same_launch && current.child.try_wait()?.is_none() {
                 // A long decode may briefly delay HTTP. Let the caller surface
                 // the health failure; never spawn over an owned live process.
                 if current.client.0.health().await {
@@ -754,6 +852,7 @@ impl Runtime {
                 }
                 bail!("The MiniMax process is running but its health endpoint did not respond");
             }
+            current.stop()?;
             running.take();
         }
 
@@ -762,7 +861,7 @@ impl Runtime {
         let port = listener.local_addr()?.port();
         let log = data_root.join("minimax-engine.log");
         let log_start = fs::metadata(&log).map_or(0, |meta| meta.len());
-        let command = launch.command(port, data_root)?;
+        let command = launch.command(port, data_root, &device)?;
         drop(listener);
         let mut current = Running::spawn(command, port)?;
         if let Err(error) = current.wait_ready(Duration::from_secs(30)).await {
@@ -770,10 +869,17 @@ impl Runtime {
             let context = startup_failure_context(&log, log_start);
             return Err(error).context(context);
         }
-        current.launch = Some(launch);
+        current.launch = Some((launch, device));
         let client = current.client.clone();
         *running = Some(current);
         Ok(client)
+    }
+
+    /// The client of the engine already running and answering, without starting one.
+    pub(crate) async fn running_client(&self) -> Option<Client> {
+        let mut running = self.running.lock().await;
+        let current = running.as_mut()?;
+        (matches!(current.child.try_wait(), Ok(None)) && current.client.0.health().await).then(|| current.client.clone())
     }
 
     /// Only checks the loopback listener of our own child.
@@ -973,15 +1079,15 @@ impl Installation {
         })
     }
 
-    pub(crate) fn profiles(&self) -> Vec<ProfileStatus> {
+    pub(crate) fn profiles(&self) -> Result<Vec<ProfileStatus>> {
         let adapters = self.native_adapters();
-        PROFILES.iter().map(|profile| {
+        Ok(profiles()?.iter().map(|profile| {
             let mut status = profile.status_on_disk(&self.roots);
             if status.ready && self.engine_installed() {
                 status.native_adapters = adapters.clone();
             }
             status
-        }).collect()
+        }).collect())
     }
 
     pub(crate) fn native_adapters(&self) -> Vec<crate::adapters::Installed> {
@@ -989,20 +1095,52 @@ impl Installation {
         native_adapters_at(root)
     }
 
-    fn for_profile(&self, profile: &'static Profile) -> Result<Launch> {
+    fn launch_root(&self, profile: &Profile) -> Option<&Path> {
+        self.roots.iter()
+            .find(|root| profile.files_at(root).all(|(_, exists)| exists))
+            .map(PathBuf::as_path)
+    }
+
+    fn component_options(&self, catalogue: &[Profile], launch_profiles: &[Profile]) -> serde_json::Map<String, Value> {
+        // A caller without a profile can only rely on files shared by every possible launch root.
+        let roots: std::collections::BTreeSet<_> = launch_profiles.iter()
+            .filter_map(|profile| self.launch_root(profile))
+            .collect();
+        ROLES.into_iter().enumerate().map(|(index, role)| {
+            let files: std::collections::BTreeSet<_> = catalogue.iter().map(|profile| profile.files[index]).collect();
+            let rows = files.into_iter().map(|file| {
+                let installed = !roots.is_empty() && roots.iter().all(|root| root.join(file).is_file());
+                json!({ "file": file, "installed": installed })
+            }).collect();
+            (role.into(), Value::Array(rows))
+        }).collect()
+    }
+
+    fn for_profile(&self, profile: &'static Profile, replay_files: Option<&[String; 5]>) -> Result<Launch> {
         let executable = self.executable.as_ref().filter(|file| file.is_file())
             .context("MiniMax mm-server is missing. Install the runtime in Create or set YUE_MINIMAX_MM_SERVER_BIN to its executable.")?;
-        let models_root = self
-            .roots
-            .iter()
-            .find(|root| profile.missing_at(root).is_empty())
-            .with_context(|| {
-                format!(
-                    "MiniMax profile {} is incomplete: {}",
-                    profile.id,
-                    profile.status_on_disk(&self.roots).missing.join(", ")
-                )
-            })?;
+        let models_root = if let Some(files) = replay_files {
+            self.roots.iter().find(|root| {
+                files.iter().zip(profile.files).zip(profile.sizes).all(|((file, default), size)| {
+                    let path = root.join(file);
+                    if file == default {
+                        crate::downloads::model_file_matches(size, None, &path)
+                    } else {
+                        path.is_file()
+                    }
+                })
+            }).map(PathBuf::as_path)
+                .with_context(|| format!("MiniMax replay needs these files together: {}", files.join(", ")))?
+        } else {
+            self.launch_root(profile)
+                .with_context(|| {
+                    format!(
+                        "MiniMax profile {} is incomplete: {}",
+                        profile.id,
+                        profile.status_on_disk(&self.roots).missing.join(", ")
+                    )
+                })?
+        };
         Ok(Launch {
             executable: fs::canonicalize(executable)
                 .context("resolve the installed MiniMax engine")?,
@@ -1032,6 +1170,75 @@ fn override_path(primary: &str, legacy: &str) -> Option<PathBuf> {
 }
 
 #[derive(Debug, PartialEq, Eq)]
+enum Device {
+    Cuda {
+        uuid: String,
+        build: crate::hardware::CudaBuild,
+        clamp_fp16: bool,
+    },
+    Vulkan {
+        index: u32,
+        identity: String,
+    },
+    Default,
+}
+
+impl Device {
+    fn from_plan(plan: &crate::EngineOptions) -> Result<Self> {
+        if let Some(card) = &plan.resolved_cuda_gpu {
+            Ok(Self::Cuda {
+                uuid: card.uuid.clone(),
+                build: card.build.context("MiniMax has no CUDA build for the selected card")?,
+                clamp_fp16: card.compute < (8, 0),
+            })
+        } else if let Some(card) = &plan.resolved_vulkan_gpu {
+            Ok(Self::Vulkan {
+                index: card.index,
+                identity: card.identity.clone(),
+            })
+        } else {
+            Ok(Self::Default)
+        }
+    }
+
+    fn apply(&self, command: &mut Command, folder: &Path) -> Result<()> {
+        use music_engine::yue_server::{ChildGpu, apply_child_gpu};
+        match self {
+            Self::Cuda { uuid, build, clamp_fp16 } => {
+                let library = if cfg!(windows) {
+                    "ggml-cuda.dll"
+                } else {
+                    "libggml-cuda.so"
+                };
+                let backend = folder.join(build.folder()).join(library);
+                if backend.is_file() {
+                    command.env("MM3_CUDA_BACKEND", backend);
+                } else if !folder.join(library).is_file() {
+                    bail!(
+                        "MiniMax {} backend is missing from {}",
+                        build.folder(),
+                        folder.display()
+                    );
+                }
+                apply_child_gpu(command, ChildGpu::Cuda(uuid));
+                command.args(["--device", "CUDA0"]);
+                if *clamp_fp16 {
+                    command.arg("--clamp-fp16");
+                }
+            }
+            Self::Vulkan { index, .. } => {
+                apply_child_gpu(command, ChildGpu::Vulkan(&format!("Vulkan{index}")));
+            }
+            Self::Default if !cfg!(target_os = "macos") => {
+                command.args(["--device", "CPU"]);
+            }
+            Self::Default => {}
+        }
+        Ok(())
+    }
+}
+
+#[derive(Clone, Debug, PartialEq, Eq)]
 struct Launch {
     executable: PathBuf,
     models_root: PathBuf,
@@ -1040,7 +1247,7 @@ struct Launch {
 }
 
 impl Launch {
-    fn command(&self, port: u16, data_root: &Path) -> Result<Command> {
+    fn command(&self, port: u16, data_root: &Path, device: &Device) -> Result<Command> {
         let folder = self
             .executable
             .parent()
@@ -1063,40 +1270,7 @@ impl Launch {
         if let Some(root) = &self.adapters_root {
             command.arg("--adapters").arg(root);
         }
-        let machine = hardware::hardware();
-        if machine.nvidia && !cfg!(target_os = "macos") {
-            let compute = machine
-                .compute_capability
-                .context("Could not read the NVIDIA card for MiniMax")?;
-            let driver = machine
-                .driver_major
-                .context("Could not read the NVIDIA driver for MiniMax")?;
-            let build = hardware::cuda_build(compute, driver).with_context(|| {
-                format!(
-                    "MiniMax CUDA is unavailable: {}",
-                    hardware::cuda_unavailable_reason(&machine)
-                )
-            })?;
-            let library = if cfg!(windows) {
-                "ggml-cuda.dll"
-            } else {
-                "libggml-cuda.so"
-            };
-            let backend = folder.join(build.folder()).join(library);
-            if backend.is_file() {
-                command.env("MM3_CUDA_BACKEND", backend);
-            } else if !folder.join(library).is_file() {
-                bail!(
-                    "MiniMax {} backend is missing from {}",
-                    build.folder(),
-                    folder.display()
-                );
-            }
-            command.args(["--device", "CUDA0"]);
-            if hardware::accumulates_in_fp16() {
-                command.arg("--clamp-fp16");
-            }
-        }
+        device.apply(&mut command, folder)?;
 
         // Use the engine bundle and its installed runtime before inherited
         // search paths, without borrowing the YuE2 AppImage libraries.
@@ -1135,7 +1309,7 @@ impl Launch {
 struct Running {
     child: Child,
     client: Client,
-    launch: Option<Launch>,
+    launch: Option<(Launch, Device)>,
 }
 
 impl Running {
@@ -1170,13 +1344,18 @@ impl Running {
         .await
         .context("waiting for the MiniMax loopback listener timed out")?
     }
+
+    fn stop(&mut self) -> Result<()> {
+        if self.child.try_wait().context("check the MiniMax process")?.is_none() {
+            self.child.kill().context("stop MiniMax")?;
+            self.child.wait().context("wait for MiniMax to stop")?;
+        }
+        Ok(())
+    }
 }
 
 impl Drop for Running {
     fn drop(&mut self) {
-        if matches!(self.child.try_wait(), Ok(None)) {
-            let _ = self.child.kill();
-            let _ = self.child.wait();
-        }
+        let _ = self.stop();
     }
 }

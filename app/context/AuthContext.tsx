@@ -11,6 +11,7 @@ import { LOCAL_USER_ID } from '../services/nativeLibrary';
  */
 export interface StudioProfile {
   id: string;
+  /** The chosen name; empty until the person chooses one. */
   username: string;
 }
 
@@ -21,26 +22,45 @@ interface AuthContextType {
 }
 
 const DISPLAY_NAME_KEY = 'music3.displayName';
-const DEFAULT_DISPLAY_NAME = 'Local Studio';
+/** What earlier versions wrote when no name was chosen; it is not a name the person gave. */
+const LEGACY_DEFAULT_NAME = 'Local Studio';
+/** Set once the legacy default has been cleared, so a person who later chooses that name keeps it. */
+const DISPLAY_NAME_MIGRATED_KEY = 'music3.displayNameMigrated';
 
 const AuthContext = createContext<AuthContextType | undefined>(undefined);
 
+function migrateDisplayName(): void {
+  if (localStorage.getItem(DISPLAY_NAME_MIGRATED_KEY) === '1') return;
+  if (localStorage.getItem(DISPLAY_NAME_KEY)?.trim() === LEGACY_DEFAULT_NAME) localStorage.removeItem(DISPLAY_NAME_KEY);
+  localStorage.setItem(DISPLAY_NAME_MIGRATED_KEY, '1');
+}
+
+/** The name the person chose; empty while they have not, and the window names the profile in its own language. */
 function storedDisplayName(): string {
+  let stored: string;
   try {
-    return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() || DEFAULT_DISPLAY_NAME;
+    stored = localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
   } catch {
-    return DEFAULT_DISPLAY_NAME;
+    return '';
   }
+  try {
+    migrateDisplayName();
+  } catch {
+    return localStorage.getItem(DISPLAY_NAME_MIGRATED_KEY) === '1' || stored !== LEGACY_DEFAULT_NAME ? stored : '';
+  }
+  return localStorage.getItem(DISPLAY_NAME_KEY)?.trim() ?? '';
 }
 
 export function AuthProvider({ children }: { children: ReactNode }): React.ReactElement {
   const [username, setUsername] = useState(storedDisplayName);
 
   const setDisplayName = useCallback((next: string) => {
-    const clean = next.trim() || DEFAULT_DISPLAY_NAME;
+    const clean = next.trim();
     setUsername(clean);
     try {
-      localStorage.setItem(DISPLAY_NAME_KEY, clean);
+      migrateDisplayName();
+      if (clean) localStorage.setItem(DISPLAY_NAME_KEY, clean);
+      else localStorage.removeItem(DISPLAY_NAME_KEY);
     } catch {
       // A blocked storage quota must not break the studio shell.
     }

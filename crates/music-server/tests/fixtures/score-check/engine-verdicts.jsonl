@@ -1,0 +1,31 @@
+{"problem":"","filled":"X:1\nT:\nM:2/4\nL:1/32\nQ:1/4=70\nV: Vocal clef=treble name=\"Vocal Melody\" snm=\"Vocal\"\nV: Ins clef=treble name=\"Ins Melody\" snm=\"Inst.\"\nK:Em\n% intro\nV: Vocal\nz12\"Em\"z4|\"Em\"z16|\"C\"z16|\nV: Ins\nZ|E4B4f2g4d2-|d2B4B2A2G2F2G2|\n% verse\nV: Vocal\n|:\"Em\"e8b8|\"C\"e8a4f4:|[K:G]\"G\"g16|\n","filled_problem":""}
+{"problem":"","filled":"X:1\nM:C\nL:1/8\nK:C\nV:1\nCDEF|GABc|\n","filled_problem":""}
+{"problem":"","filled":"X:1\nM:C|\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"","filled":"X:1\nM:none\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed K:","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:","filled":"X:1\nM:4/4\nL:1/16\nM:4/x\nL:\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"it has no voice with bars","filled":"X:1\nM:4/4\nL:1/8\nK:C\n","filled_problem":"it has no voice with bars"}
+{"problem":"colons stand inside its note runs (3, first in \"CD:E:F|G2A2:B|\")","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\nCD:E:F|G2A2:B|\n","filled_problem":"colons stand inside its note runs (3, first in \"CD:E:F|G2A2:B|\")"}
+{"problem":"it has no voice with bars","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\nCDEF GABc\n","filled_problem":"it has no voice with bars"}
+{"problem":"","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\n|:CDEF:|::GABc|\n","filled_problem":""}
+{"problem":"","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\n\"A:7\"C[K:G]D|\n","filled_problem":""}
+{"problem":"","filled":"X:1\nM: 4/4 \nL:\t1/8\t\nK: C \nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:","filled":"X:1\nM:4/4\nM:4/4x\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:","filled":"X:1\nM:4/4\nM:0/4\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:","filled":"X:1\nM:4/4\nM:4/-4\nL:1/8\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:","filled":"M:4/4\nL:1/16\nK:C\nM:4/4\nL:1/8\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed K:","filled":"X:1\nM:4/4\nL:1/8\nK:\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"colons stand inside its note runs (1, first in \"CD:EF|\")","filled":"X:1\r\nM:4/4\r\nL:1/8\r\nK:C\r\nV:1\r\nCD:EF|\r\n","filled_problem":"colons stand inside its note runs (1, first in \"CD:EF|\")"}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"X:1\nM:4/4\nL:1/16\nK:C\nV: Vocal\nc4d4e4f4|g4a4b4c'4|\nV: Ins\nZ4|\n","filled_problem":""}
+{"problem":"its header has no well-formed K:","filled":"X:1\nM:4/4\nL:1/16\nK:C\nV: Vocal\nc4d4e4f4|\nV: Ins\nZ4|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:","filled":"X:1\nM:4/4\nL:1/16\nK:C\nV: Vocal\nc4d4e4f4|\nV: Ins\nZ4|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"M:4/4\nL:1/16\nK:C\nV: Vocal\nc4d4e4f4|\nV: Ins\nZ4|\n","filled_problem":""}
+{"problem":"its header has no well-formed K:","filled":"X:1\nT:\nM:2/4\nL:1/16\n% verse\nK:C\nV: Vocal\nM:1/4\nA4|\nV: Ins\nM:1/4\nZ|\nV: Vocal\nM:2/4\nB4c3c|d2d2d2c2|B4z4|\nV: Ins\nZ4|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"M:4/4\nL:1/16\nK:C\nV: Vocal\nc4 d4\nV: Ins\nZ\n","filled_problem":"it has no voice with bars"}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"X:1\nM:4/4\nL:1/16\nK:C\nV: Vocal\nc4:d4|\nV: Ins\nZ4|\n","filled_problem":"colons stand inside its note runs (1, first in \"c4:d4|\")"}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"X:1\nM:4/4\nL:1/16\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed K:","filled":"X:1\nM:4/4\nL:1/8\nK:C\nCDEF|\n","filled_problem":"it has no voice with bars"}
+{"problem":"its header has no well-formed L:, K:","filled":"X:1\nL:1/16\nM:4/4\nK:C\nV:1\nCDEF|\n","filled_problem":""}
+{"problem":"its header has no well-formed M:, L:, K:","filled":"M:4/4\nL:1/16\n% only a comment\nK:C\nV:1\n|CDEF|\n","filled_problem":""}
+{"problem":"colons stand inside its note runs (1, first in \"this is a line with a very long run of n...\")","filled":"X:1\nM:4/4\nL:1/8\nK:C\nV:1\nthis is a line with a very long run of notes CDEFGABc:CDEFGABc|\n","filled_problem":"colons stand inside its note runs (1, first in \"this is a line with a very long run of n...\")"}

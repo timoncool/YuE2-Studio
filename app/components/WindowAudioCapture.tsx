@@ -1,8 +1,11 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { invoke, isTauri } from '@tauri-apps/api/core';
 import { AudioLines, Square } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { windowAudioStrings } from '../i18n/windowAudio';
+import Combobox from './kit/Combobox';
+import { SELECT_FIELD } from './kit/Select';
 
 type AudioWindow = { id: string; title: string };
 
@@ -14,7 +17,7 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
   const [loading, setLoading] = useState(false);
   const [recording, setRecording] = useState(false);
   const [stopping, setStopping] = useState(false);
-  const [error, setError] = useState('');
+  const [error, setError] = useState<Failure | null>(null);
   const recordingRun = useRef<AbortController | null>(null);
 
   useEffect(() => () => {
@@ -27,12 +30,12 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
 
   const load = async () => {
     setLoading(true);
-    setError('');
+    setError(null);
     try {
       setWindows(await invoke<AudioWindow[]>('audio_capture_windows'));
       setSelected('');
     } catch (reason) {
-      setError(String(reason));
+      setError(failureOf('windowList', reason));
     } finally {
       setLoading(false);
     }
@@ -44,12 +47,12 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
     const run = new AbortController();
     recordingRun.current = run;
     setRecording(true);
-    setError('');
+    setError(null);
     try {
       const data = await invoke<ArrayBuffer>('record_window_audio', { windowId: target.id });
       if (!run.signal.aborted) onRecording(new File([data], 'window-audio.wav', { type: 'audio/wav' }));
     } catch (reason) {
-      if (!run.signal.aborted) setError(String(reason));
+      if (!run.signal.aborted) setError(failureOf('windowRecord', reason));
     } finally {
       recordingRun.current = null;
       if (!run.signal.aborted) {
@@ -64,7 +67,7 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
     try {
       await invoke('stop_window_audio');
     } catch (reason) {
-      setError(String(reason));
+      setError(failureOf('windowStop', reason));
       setStopping(false);
     }
   };
@@ -80,11 +83,9 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
         <div className="space-y-2">
           <label className="flex flex-col gap-1 text-xs">
             {text.window}
-            <select className="rounded border border-zinc-200 bg-transparent p-1.5 dark:border-white/15"
-              value={selected} onChange={event => setSelected(event.target.value)} disabled={disabled || recording}>
-              <option value="">{text.select}</option>
-              {windows.map(window => <option key={window.id} value={window.id}>{window.title}</option>)}
-            </select>
+            <Combobox label={text.window} inputClassName={SELECT_FIELD}
+              value={selected} onChange={setSelected} disabled={disabled || recording}
+              options={[{ value: '', label: text.select }, ...windows.map(window => ({ value: window.id, label: window.title }))]} />
           </label>
           <p className="text-[11px] text-zinc-500">{text.hint}</p>
           {recording
@@ -92,7 +93,7 @@ export function WindowAudioCapture({ disabled, onRecording }: { disabled: boolea
             : <button type="button" className={button} onClick={() => void record()} disabled={!selected || disabled}>{text.record}</button>}
         </div>
       )}
-      {error && <p role="alert" className="text-xs text-red-600 dark:text-red-400">{error}</p>}
+      {error && <FailureNote compact failure={error} onClose={() => setError(null)} />}
     </div>
   );
 }

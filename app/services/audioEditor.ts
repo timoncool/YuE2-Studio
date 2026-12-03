@@ -13,7 +13,12 @@ import { isDesktop, openExternal } from './externalLinks';
 
 /** Opens the editor on one audio file, given as an absolute URL. */
 export async function openAudioEditor(audioUrl: string): Promise<void> {
-  const url = apiUrl(`/editor/index.html?audioUrl=${encodeURIComponent(audioUrl)}`);
+  const stored = window.localStorage.getItem('language');
+  const browserLanguage = window.navigator.language?.split('-')[0];
+  const inferredLanguage = browserLanguage === 'ru' || browserLanguage === 'pt' ? browserLanguage : '';
+  const language = stored && ['en', 'ru', 'zh', 'ja', 'ko', 'pt'].includes(stored) ? stored : inferredLanguage;
+  const languageQuery = language ? `&lang=${language}` : '';
+  const url = apiUrl(`/editor/index.html?audioUrl=${encodeURIComponent(audioUrl)}${languageQuery}`);
   if (isDesktop()) {
     try {
       await invoke('open_audio_editor_window', { url });

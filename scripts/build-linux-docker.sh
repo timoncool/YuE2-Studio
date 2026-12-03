@@ -8,9 +8,10 @@ set -euo pipefail
 if [ "${1:-}" = "--inside" ]; then
   export DEBIAN_FRONTEND=noninteractive APPIMAGE_EXTRACT_AND_RUN=1 RUSTUP_TOOLCHAIN=stable CARGO_TERM_COLOR=never
   export CARGO_HOME=/cache/cargo RUSTUP_HOME=/cache/rustup npm_config_cache=/cache/npm PATH=/cache/cargo/bin:/cache/node/bin:$PATH
+  export CCACHE_DIR=/cache/ccache CCACHE_MAXSIZE=20G
   echo "[..] packages"
   apt-get update -q >/dev/null
-  apt-get install -y -q --no-install-recommends build-essential pkg-config cmake ninja-build nasm autoconf automake libtool \
+  apt-get install -y -q --no-install-recommends ccache build-essential pkg-config cmake ninja-build nasm autoconf automake libtool \
     curl ca-certificates git unzip xz-utils libssl-dev libasound2-dev libwebkit2gtk-4.1-dev libayatana-appindicator3-dev \
     librsvg2-dev patchelf file libfuse2 gstreamer1.0-plugins-base gstreamer1.0-plugins-good gstreamer1.0-plugins-bad gstreamer1.0-libav libvulkan-dev >/dev/null
   if [ ! -x /cache/node/bin/node ]; then
@@ -75,18 +76,11 @@ if [ "${1:-}" = "--inside" ]; then
   found="$(dpkg-deb -f "$deb" Package)"
   [ "$found" = "$package" ] || { echo "[ERROR] $deb is the package $found, not $package"; exit 1; }
   listing="$(dpkg-deb -c "$deb")"
-  for file in root.json url.txt; do
-    grep -qF "usr/lib/${product}/component-channel/$file" <<< "$listing" || { echo "[ERROR] $deb lacks component-channel/$file"; exit 1; }
-  done
   grep -qF " usr/share/applications/${product}.desktop" <<< "$listing" || { echo "[ERROR] $deb has no ${product}.desktop"; exit 1; }
   grep -qF " usr/lib/${product}/resources/yue2-cpp/yue-server" <<< "$listing" || { echo "[ERROR] $deb carries no YuE2 engine"; exit 1; }
   rm -rf /tmp/appimage-check && mkdir -p /tmp/appimage-check
   # the .desktop at the image's root is a link into usr/share/applications: take the file it points to
   (cd /tmp/appimage-check && env -u APPIMAGE_EXTRACT_AND_RUN "$appimage" --appimage-extract 'usr/share/applications/*.desktop' >/dev/null)
-  (cd /tmp/appimage-check && env -u APPIMAGE_EXTRACT_AND_RUN "$appimage" --appimage-extract 'usr/lib/*/component-channel/*' >/dev/null)
-  for file in root.json url.txt; do
-    cmp "distribution/channels/stable/bootstrap/$file" "/tmp/appimage-check/squashfs-root/usr/lib/$product/component-channel/$file"
-  done
   grep -qx "Name=${product}" /tmp/appimage-check/squashfs-root/usr/share/applications/*.desktop || { echo "[ERROR] $appimage is not ${product}"; exit 1; }
   echo "[OK] packages are ${product}: deb ${found}, AppImage $(basename /tmp/appimage-check/squashfs-root/usr/share/applications/*.desktop)"
   cp "$deb" "/out/YuE2-Studio-${version}-linux-amd64.deb"

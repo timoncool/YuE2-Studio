@@ -1,7 +1,10 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
 import { ExternalLink, Loader2, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useI18n } from '../context/I18nContext';
+import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { issueReportUrl, STUDIO_REPO_URL, type IssueKind, type ReportFacts } from '../services/issueReport';
 
 /** The service's refusal, by kind: each has its own words in the window. */
@@ -36,7 +39,7 @@ export function refusalText(refusal: ProblemRefusal, t: (key: string) => string)
     case 'busy':
       return t('problemErrBusy');
     default:
-      return t('problemErrUnreachable').replace('{detail}', refusal.detail ?? '');
+      return t('problemErrUnreachable');
   }
 }
 
@@ -58,7 +61,10 @@ interface Props {
  */
 export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
   const { t, language } = useI18n();
-  const tt = t as (key: string) => string;
+  const errors = serviceErrorStrings[language];
+  const translate = t as (key: string) => string;
+  const tt = (key: string) => key === 'problemErrUnreachable' ? errors.problemReportReason_unreachable : translate(key);
+  const dialogRef = useRef<HTMLDialogElement>(null);
   const [kind, setKind] = useState<IssueKind>('bug');
   const [what, setWhat] = useState('');
   const [steps, setSteps] = useState('');
@@ -90,7 +96,7 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
       fetch('/v1/problem/preview', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: previewBody, signal: controller.signal })
         .then(async response => {
           const body = await response.json().catch(() => null);
-          if (!response.ok) throw new Error(body ? refusalText(body as ProblemRefusal, tt) : `HTTP ${response.status}`);
+          if (!response.ok) throw new Error(body?.detail || body?.error || `HTTP ${response.status}`);
           setPreview(body as Record<string, unknown>);
         })
         .catch((error: unknown) => {
@@ -104,11 +110,15 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
     };
   }, [previewOpen, previewBody]);
 
-  useEffect(() => {
-    const onKey = (event: KeyboardEvent) => { if (event.key === 'Escape') onClose(); };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [onClose]);
+  useLayoutEffect(() => {
+    const dialog = dialogRef.current!;
+    if (typeof dialog.showModal === 'function') dialog.showModal();
+    else dialog.setAttribute('open', '');
+    return () => {
+      if (typeof dialog.close === 'function') dialog.close();
+      else dialog.removeAttribute('open');
+    };
+  }, []);
 
   const send = async () => {
     setSending(true);
@@ -135,83 +145,92 @@ export const ProblemReportDialog: React.FC<Props> = ({ facts, onClose }) => {
   const tooShort = what.trim().length < MIN_WHAT;
 
   return (
-    <div className="fixed inset-0 z-100 flex items-center justify-center bg-black/60 backdrop-blur-xs" onClick={event => { if (event.target === event.currentTarget) onClose(); }}>
-      <div role="dialog" aria-label={tt('problemTitle')} className="mx-4 max-h-[90vh] w-full max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-6 shadow-2xl dark:border-white/10 dark:bg-zinc-900">
-        <div className="mb-4 flex items-start justify-between gap-3">
-          <h3 className="text-base font-semibold text-zinc-900 dark:text-white">{tt('problemTitle')}</h3>
-          <button type="button" onClick={onClose} aria-label={tt('close')} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>
-        </div>
-        {sent ? (
-          <p className="text-sm text-zinc-700 dark:text-zinc-200">
-            {tt('problemSent').replace('{n}', String(sent.number))}{' '}
-            <a href={sent.url} target="_blank" rel="noopener noreferrer" className="text-pink-600 underline">{sent.url}</a>
-          </p>
-        ) : (
-          <div className="space-y-3">
-            <div role="radiogroup" aria-label={tt('problemKind')} className="flex gap-1">
-              {(['bug', 'idea', 'question'] as const).map(option => (
-                <button key={option} type="button" role="radio" aria-checked={kind === option} onClick={() => choose(option)}
-                        className={`rounded-lg border px-3 py-1 text-xs font-medium ${kind === option ? 'border-pink-500 bg-pink-500 text-white' : 'border-zinc-300 text-zinc-700 dark:border-zinc-600 dark:text-zinc-200'}`}>
-                  {tt(`problemKind_${option}`)}
-                </button>
-              ))}
-            </div>
-            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-              <span className="mb-1 block">{tt(whatLabel)} *</span>
-              <textarea value={what} onChange={event => setWhat(event.target.value)} rows={4} required className={field} />
-              {what.length > 0 && tooShort && <span className="mt-1 block text-amber-600">{tt('problemWhatShort')}</span>}
-            </label>
-            {stepsLabel && (
-              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                <span className="mb-1 block">{tt(stepsLabel)}</span>
-                <textarea value={steps} onChange={event => setSteps(event.target.value)} rows={3} className={field} />
-              </label>
-            )}
-            {expectedLabel && (
-              <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
-                <span className="mb-1 block">{tt(expectedLabel)}</span>
-                <textarea value={expected} onChange={event => setExpected(event.target.value)} rows={2} className={field} />
-              </label>
-            )}
-            {/* the two ways, said before either button: the GitHub form first, the anonymous message as the fallback */}
-            <div className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
-              <p><b className="font-semibold text-zinc-700 dark:text-zinc-200">{tt('problemOwnName')}</b> — {tt('problemOwnLine')}</p>
-              <p><b className="font-semibold text-zinc-700 dark:text-zinc-200">{tt('problemAnonName')}</b> — {tt('problemAnonLine')}</p>
-            </div>
-            <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
-              <input type="checkbox" checked={attachLog} onChange={event => setAttachLog(event.target.checked)} />
-              {tt('problemAttachLog')}
-            </label>
-            <details className="rounded-lg border border-zinc-200 p-2 text-xs dark:border-white/10" onToggle={event => setPreviewOpen((event.target as HTMLDetailsElement).open)}>
-              <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">{tt('problemWillSend')}</summary>
-              {preview ? (
-                <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-zinc-600 dark:text-zinc-300">{sentText(preview)}</pre>
-              ) : (
-                <span className="mt-2 block text-zinc-500">{previewError ?? <Loader2 size={12} className="inline animate-spin" />}</span>
-              )}
-            </details>
-            {refusal && <p role="alert" className="text-xs text-rose-600 dark:text-rose-400">{refusalText(refusal, tt)}</p>}
-          </div>
-        )}
-        {!sent && (
-          <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse sm:justify-start">
-            {/* the main way: the form on GitHub with what is typed here, in a new tab beside the window */}
-            <a
-              href={tooShort ? undefined : githubUrl}
-              target="_blank"
-              rel="noopener noreferrer"
-              aria-disabled={tooShort}
-              className={`${PRIMARY} justify-center whitespace-nowrap ${tooShort ? 'pointer-events-none opacity-40' : ''}`}
-            >
-              <SiGithub size={14} aria-hidden="true" /><span>{tt('problemSendOwn')}</span><ExternalLink size={13} aria-hidden="true" />
-            </a>
-            {/* the fallback: anonymously, through the studio's bot */}
-            <button type="button" onClick={() => void send()} disabled={sending || tooShort} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-700 hover:border-pink-500 hover:text-pink-500 disabled:opacity-40 dark:border-zinc-600 dark:text-zinc-200">
-              {sending && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}<span>{tt('problemSendAnon')}</span>
-            </button>
-          </div>
-        )}
+    <dialog
+      ref={dialogRef}
+      aria-modal="true"
+      aria-label={tt('problemTitle')}
+      className="m-auto max-h-[90vh] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-2xl border border-zinc-200 bg-white p-0 shadow-2xl backdrop:bg-black/60 backdrop:backdrop-blur-xs dark:border-white/10 dark:bg-zinc-900"
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onClick={event => { if (event.target === event.currentTarget) onClose(); }}
+    >
+      <div className="p-6">
+      <div className="mb-4 flex items-start justify-between gap-3">
+        <h3 className="text-base font-semibold text-zinc-900 dark:text-white">{tt('problemTitle')}</h3>
+        <button type="button" onClick={onClose} aria-label={tt('close')} className="text-zinc-400 hover:text-zinc-600"><X size={16} /></button>
       </div>
-    </div>
+      {sent ? (
+        <p className="text-sm text-zinc-700 dark:text-zinc-200">
+          {tt('problemSent').replace('{n}', String(sent.number))}{' '}
+          <a href={sent.url} target="_blank" rel="noopener noreferrer" className="text-pink-600 underline">{sent.url}</a>
+        </p>
+      ) : (
+        <div className="space-y-3">
+          <div role="radiogroup" aria-label={tt('problemKind')} className="flex gap-1">
+            {(['bug', 'idea', 'question'] as const).map(option => (
+              <button key={option} type="button" role="radio" aria-checked={kind === option} onClick={() => choose(option)}
+                      className={`rounded-lg border px-3 py-1 text-xs font-medium ${kind === option ? 'border-pink-500 bg-pink-500 text-white' : 'border-zinc-300 text-zinc-700 dark:border-zinc-600 dark:text-zinc-200'}`}>
+                {tt(`problemKind_${option}`)}
+              </button>
+            ))}
+          </div>
+          <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            <span className="mb-1 block">{tt(whatLabel)} *</span>
+            <textarea value={what} onChange={event => setWhat(event.target.value)} rows={4} required className={field} />
+            {what.length > 0 && tooShort && <span className="mt-1 block"><Notice variant="plain" role={null} text={tt('problemWhatShort')} /></span>}
+          </label>
+          {stepsLabel && (
+            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+              <span className="mb-1 block">{tt(stepsLabel)}</span>
+              <textarea value={steps} onChange={event => setSteps(event.target.value)} rows={3} className={field} />
+            </label>
+          )}
+          {expectedLabel && (
+            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+              <span className="mb-1 block">{tt(expectedLabel)}</span>
+              <textarea value={expected} onChange={event => setExpected(event.target.value)} rows={2} className={field} />
+            </label>
+          )}
+          {/* the two ways, said before either button: the GitHub form first, the anonymous message as the fallback */}
+          <div className="space-y-1 text-xs text-zinc-500 dark:text-zinc-400">
+            <p><b className="font-semibold text-zinc-700 dark:text-zinc-200">{tt('problemOwnName')}</b> — {tt('problemOwnLine')}</p>
+            <p><b className="font-semibold text-zinc-700 dark:text-zinc-200">{tt('problemAnonName')}</b> — {tt('problemAnonLine')}</p>
+          </div>
+          <label className="flex items-center gap-2 text-xs text-zinc-700 dark:text-zinc-200">
+            <input type="checkbox" checked={attachLog} onChange={event => setAttachLog(event.target.checked)} />
+            {tt('problemAttachLog')}
+          </label>
+          <details className="rounded-lg border border-zinc-200 p-2 text-xs dark:border-white/10" onToggle={event => setPreviewOpen((event.target as HTMLDetailsElement).open)}>
+            <summary className="cursor-pointer text-zinc-600 dark:text-zinc-300">{tt('problemWillSend')}</summary>
+            {preview ? (
+              <pre className="mt-2 max-h-48 overflow-auto whitespace-pre-wrap text-[11px] text-zinc-600 dark:text-zinc-300">{sentText(preview)}</pre>
+            ) : (
+              <div className="mt-2 text-zinc-500">{previewError
+                ? <ErrorNote compact text={errors.problemPreviewFailed} detail={previewError} />
+                : <Loader2 size={12} className="inline animate-spin" />}</div>
+            )}
+          </details>
+          {refusal && <ErrorNote compact text={refusalText(refusal, tt)} detail={refusal.detail} />}
+        </div>
+      )}
+      {!sent && (
+        <div className="mt-5 flex flex-col gap-2 sm:flex-row-reverse sm:justify-start">
+          {/* the main way: the form on GitHub with what is typed here, in a new tab beside the window */}
+          <a
+            href={tooShort ? undefined : githubUrl}
+            target="_blank"
+            rel="noopener noreferrer"
+            aria-disabled={tooShort}
+            className={`${PRIMARY} justify-center whitespace-nowrap ${tooShort ? 'pointer-events-none opacity-40' : ''}`}
+          >
+            <SiGithub size={14} aria-hidden="true" /><span>{tt('problemSendOwn')}</span><ExternalLink size={13} aria-hidden="true" />
+          </a>
+          {/* the fallback: anonymously, through the studio's bot */}
+          <button type="button" onClick={() => void send()} disabled={sending || tooShort} className="inline-flex items-center justify-center gap-1.5 whitespace-nowrap rounded-lg border border-zinc-300 px-4 py-2 text-sm font-medium text-zinc-700 hover:border-pink-500 hover:text-pink-500 disabled:opacity-40 dark:border-zinc-600 dark:text-zinc-200">
+            {sending && <Loader2 size={14} className="animate-spin" aria-hidden="true" />}<span>{tt('problemSendAnon')}</span>
+          </button>
+        </div>
+      )}
+      </div>
+    </dialog>
   );
 };

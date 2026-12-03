@@ -1,6 +1,12 @@
 import React, { useEffect, useState } from 'react';
-import { AlertTriangle, Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
+import { SecondaryButton } from './kit/Buttons';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
+import { Check, Eye, EyeOff, Globe, Loader2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { ReasonDetails } from './kit/ReasonDetails';
 
 /**
  * The proxy for everything the studio fetches from the internet.
@@ -28,8 +34,7 @@ interface Probe {
   openrouter_error: string | null;
 }
 
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 const KINDS: { id: Kind; label: string }[] = [
   { id: 'http', label: 'HTTP' },
@@ -47,7 +52,7 @@ export const ProxySettings: React.FC = () => {
   const [reveal, setReveal] = useState(false);
   const [busy, setBusy] = useState<'test' | 'save' | null>(null);
   const [probe, setProbe] = useState<Probe | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<Failure | null>(null);
   const [saved, setSaved] = useState(false);
 
   useEffect(() => {
@@ -59,9 +64,9 @@ export const ProxySettings: React.FC = () => {
         setAddress(body.address ?? '');
         setHuggingfaceMirror(body.huggingface_mirror === true);
         // a saved address the studio cannot read: requests go straight out until it is fixed here
-        if (body.problem) setError(body.problem);
+        if (body.problem) setError(failureOf('proxyRead', body.problem));
       })
-      .catch(reason => setError(reason instanceof Error ? reason.message : String(reason)));
+      .catch(reason => setError(failureOf('proxyRead', reason)));
   }, []);
 
   const form = (): Settings => ({ mode, kind, address: address.trim() || null, huggingface_mirror: huggingfaceMirror });
@@ -85,7 +90,7 @@ export const ProxySettings: React.FC = () => {
     try {
       setProbe(await send('/v1/network/proxy/test', 'POST'));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('proxyTest', reason));
     } finally {
       setBusy(null);
     }
@@ -99,7 +104,7 @@ export const ProxySettings: React.FC = () => {
       await send('/v1/network/proxy', 'PUT');
       setSaved(true);
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : String(reason));
+      setError(failureOf('proxySave', reason));
     } finally {
       setBusy(null);
     }
@@ -117,7 +122,7 @@ export const ProxySettings: React.FC = () => {
       <span className="min-w-0">
         <span className="font-semibold text-zinc-800 dark:text-zinc-100">{name}</span>{' '}
         <span className={ok ? 'text-emerald-600 dark:text-emerald-300' : 'text-rose-600 dark:text-rose-300'}>{ok ? t('proxyReachable') : t('proxyUnreachable')}</span>
-        {!ok && detail && <span className="block wrap-break-word text-[11px] text-zinc-500">{detail}</span>}
+        {!ok && detail && <ReasonDetails text={detail} />}
       </span>
     </div>
   );
@@ -131,17 +136,17 @@ export const ProxySettings: React.FC = () => {
 
       <label className="mt-3 block text-xs font-semibold text-zinc-700 dark:text-zinc-200">
         {t('modelDownloadSource')}
-        <select
+        <Select<string>
+          label={t('modelDownloadSource')}
           value={huggingfaceMirror ? 'mirror' : 'official'}
           disabled={busy !== null}
-          onChange={event => { setHuggingfaceMirror(event.target.value === 'mirror'); setProbe(null); setSaved(false); }}
-          className={`${CONTROL} mt-1`}
-        >
-          <option value="official">{t('modelDownloadOfficial')}</option>
-          <option value="mirror">HF-Mirror · hf-mirror.com</option>
-        </select>
+          onChange={source => { if ((source === 'mirror') === huggingfaceMirror) return; setHuggingfaceMirror(source === 'mirror'); setProbe(null); setSaved(false); }}
+          className="mt-1"
+          inputClassName={CONTROL}
+          options={[{ value: 'official', label: t('modelDownloadOfficial') }, { value: 'mirror', label: 'HF-Mirror · hf-mirror.com' }]}
+        />
       </label>
-      <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('modelDownloadSourceHint')}</p>
+      <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('modelDownloadSourceHint')}{' '}<Hint text={t('modelDownloadSourceHintMore')} /></p>
 
       <div className="mt-3 flex w-fit rounded-lg border border-zinc-200 p-0.5 dark:border-white/10">
         {modes.map(choice => (
@@ -194,28 +199,18 @@ export const ProxySettings: React.FC = () => {
                 {reveal ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
-            <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('proxyAddressHint')}</p>
+            <p className="mt-1 text-[11px] leading-4 text-zinc-500">{t('proxyAddressHint')}{' '}<Hint text={t('proxyAddressHintMore')} /></p>
           </div>
         </div>
       )}
 
       <div className="mt-3 flex flex-wrap items-center gap-2">
-        <button
-          type="button"
-          onClick={() => void check()}
-          disabled={busy !== null}
-          className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-        >
-          {busy === 'test' && <Loader2 size={13} className="animate-spin" />} {t('proxyTest')}
-        </button>
-        <button
-          type="button"
-          onClick={() => void save()}
-          disabled={busy !== null}
-          className="rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-        >
-          {busy === 'save' ? <Loader2 size={14} className="animate-spin" /> : t('proxySave')}
-        </button>
+        <SecondaryButton onClick={() => void check()} disabled={busy !== null}>
+          {busy === 'test' && <Loader2 size={13} className="animate-spin" aria-hidden />}{t('proxyTest')}
+        </SecondaryButton>
+        <SecondaryButton onClick={() => void save()} disabled={busy !== null}>
+          {busy === 'save' ? <Loader2 size={14} className="animate-spin" aria-hidden /> : t('proxySave')}
+        </SecondaryButton>
         {saved && (
           <span className="flex items-center gap-1.5 text-xs text-emerald-600 dark:text-emerald-300">
             <Check size={14} /> {t('proxySaved')}
@@ -230,11 +225,9 @@ export const ProxySettings: React.FC = () => {
         </div>
       )}
       {error && (
-        <p role="alert" className="mt-3 flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-          <AlertTriangle size={14} className="shrink-0" /> {error}
-        </p>
+        <div className="mt-3"><FailureNote compact failure={error} onClose={() => setError(null)} /></div>
       )}
-      <p className="mt-3 text-[11px] leading-4 text-zinc-500">{t('proxyWindowNote')}</p>
+      <p className="mt-3 text-[11px] leading-4 text-zinc-500">{t('proxyWindowNote')}{' '}<Hint text={t('proxyWindowNoteMore')} /></p>
     </section>
   );
 };

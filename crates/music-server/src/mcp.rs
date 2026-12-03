@@ -25,6 +25,9 @@ use tower::ServiceExt;
 /// The studio's API router, set once the service has built it.
 static API: OnceLock<Router> = OnceLock::new();
 
+/// Marks a request the agent makes through a tool, so a route that is the person's alone (the microphone) refuses it.
+pub(crate) const AGENT_HEADER: &str = "x-studio-agent";
+
 pub fn install(api: Router) {
     let _ = API.set(api);
 }
@@ -32,7 +35,15 @@ pub fn install(api: Router) {
 /// The studio's name, as clients show it.
 pub(crate) const STUDIO: &str = "YuE2 Studio";
 /// The skill an agent reads, served as a resource and a prompt.
-const SKILL: &str = include_str!("../../../docs/mcp-skill.md");
+const SKILL: &str = concat!(
+    include_str!("../../../docs/mcp-skill.md"),
+    "\n## Check a score before Create\n\n",
+    "- `score_check` takes `abc` and says whether YuE2 will refuse it and whether the problem can be fixed.\n",
+    "- `score_fix` takes the same `abc` and the problem's `code` when it is fixable, and returns corrected ABC without changing the create form.\n",
+    "\n## The score card of the create form\n\n",
+    "- `score_open_abc` puts an ABC score into the form; `score_compose_another` adds `count` variants beside it; `score_undo` brings the replaced score back; `score_composition_release` lets go of a song's kept composition so the score can change.\n",
+    "- `create_form_get` shows the state under `score`: `can_undo`, `composition_kept`, `busy`, `variants`.\n",
+);
 const SKILL_URI: &str = "studio://skill";
 const GUIDE_URI: &str = "studio://guide/";
 /// Answers longer than this are cut: a library of hundreds of songs is more
@@ -277,6 +288,17 @@ fn rvc_catalog_match(voice: &Value, args: &Value) -> bool {
         && args["has_sample"].as_bool().is_none_or(|requested| requested == voice["sample_audio_url"].is_string())
 }
 
+fn mcp_rating_level(value: &Value) -> Option<u8> {
+    let level = value.as_f64()?;
+    ((1.0..=5.0).contains(&level) && level.fract() == 0.0).then_some(level as u8)
+}
+
+fn min_rating(args: &Value) -> Result<Option<u8>, &'static str> {
+    args.get("min_rating")
+        .map(|value| mcp_rating_level(value).ok_or("min_rating must be an integer from 1 to 5"))
+        .transpose()
+}
+
 /// What an agent is answered: the parts it acts on, unless it asked for
 /// every field with response_format detailed.
 fn shape(name: &str, args: &Value, value: Value) -> Value {
@@ -305,7 +327,10 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
             value
         }
         "karaoke_settings_get" if !detailed => compact_karaoke(&value),
-        "library_liked" if !detailed => json!({ "songs": value.as_array().into_iter().flatten().map(|song| json!({ "id": song["id"], "title": song["title"], "made": song["created_at"], "liked_at": song["metadata"]["liked_at"] })).collect::<Vec<_>>() }),
+        "library_liked" if !detailed => json!({ "songs": value.as_array().into_iter().flatten().map(|song| json!({
+            "id": song["id"], "title": song["title"], "made": song["created_at"],
+            "liked_at": song["metadata"]["liked_at"], "rating": crate::rating_level(&song["metadata"]["rating"]),
+        })).collect::<Vec<_>>() }),
         // any other answer that is a whole library song
         _ if !detailed && value.get("audio_codes").is_some() && value.get("replay_request").is_some() => compact_song(&value),
         "training_checkpoint_install" | "lora_install_hf" | "lora_import_files" if value["slots"].as_array().is_some_and(Vec::is_empty) => {
@@ -315,6 +340,10 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
         }
         "library_songs_list" => {
             let query = args.get("query").and_then(Value::as_str).unwrap_or_default().to_lowercase();
+            let min_rating = match min_rating(args) {
+                Ok(minimum) => minimum,
+                Err(problem) => return json!({ "error": problem }),
+            };
             let bound = |name: &str, end: bool| match args.get(name).and_then(Value::as_str) {
                 Some(text) => moment(text, end).map(Some),
                 None => Ok(None),
@@ -328,13 +357,17 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
                 (query.is_empty() || song["title"].as_str().unwrap_or_default().to_lowercase().contains(&query) || song["caption"].as_str().unwrap_or_default().to_lowercase().contains(&query))
                     && since.is_none_or(|since| made >= since)
                     && until.is_none_or(|until| made <= until)
+                    && min_rating.is_none_or(|minimum| crate::rating_level(&song["metadata"]["rating"]).is_some_and(|level| level >= minimum))
             });
             if detailed {
                 return Value::Array(songs.collect());
             }
             Value::Array(songs.map(|song| {
                 let style: String = song["caption"].as_str().unwrap_or_default().chars().take(90).collect();
-                let mut row = json!({ "id": song["id"], "title": song["title"], "made": song["created_at"], "style": style });
+                let mut row = json!({
+                    "id": song["id"], "title": song["title"], "made": song["created_at"], "style": style,
+                    "rating": crate::rating_level(&song["metadata"]["rating"]),
+                });
                 // a track a tool made names the one it was made from
                 if song["metadata"]["derived"].is_object() {
                     row["made_from"] = song["metadata"]["derived"]["from"].clone();
@@ -453,9 +486,9 @@ fn annotations(name: &str) -> Value {
     // a verb that changes something outweighs a noun that reads
     const CHANGES: &[&str] = &["install", "import", "remove", "delete", "refresh", "create", "update", "start", "cancel", "select", "download", "apply", "restart"];
     // reads whose names the rules above miss: create_form names the create page
-    const READ_NAMES: &[&str] = &["engine_hip_status", "music_package_updates_get", "music_package_progress", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
+    const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "score_check", "score_fix", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
     // writes over what was stored, so the earlier content is gone: a client asks first
-    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
+    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "library_song_lyrics_set", "library_song_rate", "library_song_like", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
     let changes = CHANGES.iter().any(|verb| name.split('_').any(|word| word == *verb));
     let read_only = READ_NAMES.contains(&name) || !changes && (READS.iter().any(|part| name.ends_with(part) || name.contains(&format!("{part}_"))) || name.starts_with("writing_"));
     let destructive = name.ends_with("_delete") || name.ends_with("_remove") || name == "processing_discard" || name.ends_with("_cancel") || name.contains("_cancel_") || OVERWRITES.contains(&name);
@@ -476,6 +509,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("cover_look_set", "updated", "settings"),
     ("midi_set", "updated", "midi"),
     ("library_song_note_set", "updated", "song"),
+    ("library_song_lyrics_set", "updated", "song"),
     ("song_cover_photo_set", "updated", "cover"),
     ("song_cover_pattern_set", "updated", "cover"),
     ("song_job_dismiss", "discarded", "generation"),
@@ -503,6 +537,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("playlist_select_preferred_take", "updated", "playlist"),
     ("playlist_delete", "deleted", "playlist"),
     ("stems_split", "started", "stems"),
+    ("stems_cancel", "cancelled", "stems"),
     ("karaoke_make", "started", "karaoke"),
     ("karaoke_delete", "deleted", "karaoke"),
     ("karaoke_set", "updated", "karaoke"),
@@ -544,6 +579,8 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("hotstep_heartmula_training_start", "started", "training"),
     ("hotstep_heartmula_training_install", "started", "download"),
     ("hotstep_heartmula_install", "started", "download"),
+    ("seed_vc_install", "started", "download"),
+    ("seed_vc_install_cancel", "cancelled", "download"),
     ("training_continue", "started", "training"),
     ("training_checkpoints_listen", "started", "training"),
     ("training_cancel", "cancelled", "training"),
@@ -554,19 +591,18 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("lora_import_files", "installed", "lora"),
     ("rvc_voice_import", "installed", "rvc_voice"),
     ("rvc_voice_remove", "deleted", "rvc_voice"),
-    ("music_package_rollback", "updated", "settings"),
     ("audio_cpp_music_model_install_cancel", "cancelled", "download"),
     ("hotstep_music_model_install_cancel", "cancelled", "download"),
-    ("music_package_cancel", "cancelled", "download"),
-    ("music_model_package_install", "installed", "model"),
-    ("music_engine_package_install", "installed", "music_engine"),
-    ("music_package_update_mode_set", "updated", "settings"),
-    ("music_engine_catalog_refresh", "refreshed", "music_engine_catalog"),
     ("rvc_catalog_refresh", "refreshed", "rvc_catalog"),
     ("rvc_catalog_install", "installed", "rvc_voice"),
     ("rvc_apply_install", "installed", "model"),
+    ("rvc_apply_install_cancel", "cancelled", "download"),
     ("native_music_runtime_install", "started", "download"),
     ("native_music_runtime_cancel", "cancelled", "download"),
+    ("native_music_model_install", "started", "download"),
+    ("native_music_model_cancel", "cancelled", "download"),
+    ("ace_dit_install", "started", "download"),
+    ("ace_dit_install_cancel", "cancelled", "download"),
     ("rvc_native_runtime_install", "started", "download"),
     ("rvc_native_runtime_cancel", "cancelled", "download"),
     ("rvc_apply", "created", "song"),
@@ -574,6 +610,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("rvc_voice_select", "updated", "rvc_voice"),
     ("rvc_quick_start", "started", "processing"),
     ("rvc_quick_cancel", "cancelled", "processing"),
+    ("rvc_preview_cancel", "cancelled", "processing"),
     ("lora_import_folder", "installed", "lora"),
     ("lora_update", "updated", "lora"),
     ("lora_delete", "deleted", "lora"),
@@ -632,6 +669,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("engine_fitted_cache_reset", "updated", "settings"),
     ("karaoke_settings_set", "updated", "settings"),
     ("separator_settings_set", "updated", "settings"),
+    ("tool_device_set", "updated", "settings"),
     ("cover_templates_set", "updated", "settings"),
     ("library_file_tags_set", "updated", "settings"),
     ("assistant_set", "updated", "settings"),
@@ -643,6 +681,13 @@ fn journal_facts(name: &str, args: &Value) -> Option<(&'static str, &'static str
     if name == "library_song_like" {
         let taken_back = args.get("liked").and_then(Value::as_bool) == Some(false);
         return Some((if taken_back { "unliked" } else { "liked" }, "song"));
+    }
+    if name == "library_song_rate" {
+        return match args.get("rating")? {
+            Value::Null => Some(("unrated", "song")),
+            value if mcp_rating_level(value).is_some() => Some(("rated", "song")),
+            _ => None,
+        };
     }
     JOURNAL.iter().find(|(tool, _, _)| *tool == name).map(|(_, verb, kind)| (*verb, *kind))
 }
@@ -736,6 +781,16 @@ fn change_target(kind: &str, args: &Value, before: &str, reply: &str) -> String 
 
 /// Writes an agent's change into the studio's journal, where the person reads it.
 async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
+    if matches!(name, "rvc_apply_install_cancel" | "seed_vc_install_cancel") {
+        match serde_json::from_str::<Value>(reply).map(|result| result["newly_cancelled"].as_bool()) {
+            Ok(Some(true)) => {}
+            Ok(Some(false)) => return,
+            _ => {
+                eprintln!("[ERROR] missing or invalid newly_cancelled in the reply for {name}");
+                return;
+            }
+        }
+    }
     let outcome_field = match name {
         "rvc_voice_remove" => Some("removed"),
         "playlist_select_preferred_take" => Some("changed"),
@@ -750,7 +805,11 @@ async fn journal_change(name: &str, args: &Value, before: &str, reply: &str) {
         "engine_resume" => "YuE2 engine resumed".into(),
         _ => change_target(kind, args, before, reply),
     };
-    let line = json!({ "source": "agent", "verb": verb, "kind": kind, "target": target });
+    let mut line = json!({ "source": "agent", "verb": verb, "kind": kind, "target": target });
+    if verb == "rated" {
+        let level = mcp_rating_level(&args["rating"]).expect("rated journal entries have a valid level");
+        line["text"] = Value::String(level.to_string());
+    }
     let written = match send(Method::POST, "/v1/journal".into(), line) {
         Ok(call) => call_route(call).await,
         Err(problem) => Err(problem),
@@ -1078,6 +1137,18 @@ fn native_music_runtime_route(args: &Value) -> Result<String, String> {
     Ok(format!("/v1/music/native/{engine}/runtime"))
 }
 
+fn native_music_model_schema() -> Value {
+    object(json!({
+        "engine": { "type": "string", "enum": ["acestep-cpp", "minimaxmusic-cpp"] },
+        "profile": { "type": "string" }
+    }), &["engine", "profile"])
+}
+
+fn native_music_model_route(args: &Value) -> Result<String, String> {
+    let runtime = native_music_runtime_route(args)?;
+    Ok(runtime.replace("/runtime", "/profiles/install"))
+}
+
 fn rvc_runtime_schema() -> Value {
     object(json!({ "metal": { "type": "boolean", "description": "Choose the experimental Apple Metal projections runtime." } }), &[])
 }
@@ -1125,7 +1196,9 @@ fn song_create_schema(mut properties: Value) -> Value {
         "description": "After successful generation, save a separate RVC take with this voice and backend. Use rvc_quick_list for progress.",
         "properties": {
             "voice_id": { "type": "string", "description": "An installed RVC voice ID" },
-            "backend": { "type": "string", "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] }
+            "backend": { "type": "string", "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
+            "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch of the new voice, in semitones" },
+            "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the original voice through its retrieval index; 0 for a voice without one" }
         },
         "required": ["voice_id"]
     });
@@ -1488,8 +1561,11 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "ui_navigate",
-                description: "Open a page of the studio: create, library, search, playlist, adapters (LoRA and training), tools, news.",
-                schema: || object(json!({ "view": { "type": "string", "enum": ["create", "library", "search", "playlist", "adapters", "tools", "news"] } }), &["view"]),
+                description: "Open a page of the studio: create, library, search, playlist, adapters (LoRA and training), tools, news. With library, optionally pass song_id to open a song's card.",
+                schema: || object(json!({
+                    "view": { "type": "string", "enum": ["create", "library", "search", "playlist", "adapters", "voices", "tools", "news"] },
+                    "song_id": { "type": "string", "description": "With view library: the song to open (its card on the right)." },
+                }), &["view"]),
                 call: |args| window("navigate", args, 15),
             },
             Tool {
@@ -1541,6 +1617,30 @@ fn tools() -> &'static [Tool] {
                 description: "Press Create on the create page: the song is made from the form as it stands. studio_wait until idle waits for it; create_form_get shows why the form refused, if it did.",
                 schema: || object(json!({ "variations": { "type": "boolean", "description": "Use the local YuE2 score and the same seeds for the alternate performance presets." } }), &[]),
                 call: |args| window("create_submit", args, 15),
+            },
+            Tool {
+                name: "score_open_abc",
+                description: "Put an ABC score into the create form as the score card's \"From an .abc file\" does: the score needs a K: key line; the replaced score can be brought back with score_undo. Refused while the score is a kept composition (score_composition_release first), is being written, or the mode is Without a score. The create page must be open.",
+                schema: || object(json!({ "abc": { "type": "string", "description": "the score in ABC notation, with a K: line" } }), &["abc"]),
+                call: |args| window("score_open_abc", args, 15),
+            },
+            Tool {
+                name: "score_compose_another",
+                description: "Write more scores in the create form, as the score card's \"Compose another\" with its variant count does: count (1 up to the engine's batch, at most 9) variants are added as chips beside the score already there, which stays as the first; nothing is replaced. It starts the work and answers at once; create_form_get shows score.busy and score.variants. Needs the style or the lyrics filled in.",
+                schema: || object(json!({ "count": { "type": "integer", "minimum": 1, "maximum": 9, "description": "how many variants; the form's own count when left out" } }), &[]),
+                call: |args| window("score_compose_another", args, 15),
+            },
+            Tool {
+                name: "score_undo",
+                description: "Bring the previous score back after the create form replaced it (a source from the menu, Continue, Repair, Clear, a kept composition released): the card's \"Return\" button. One step, until the next replacement; create_form_get shows score.can_undo.",
+                schema: nothing,
+                call: |args| window("score_undo", args, 15),
+            },
+            Tool {
+                name: "score_composition_release",
+                description: "Let go of the composition a song's score was taken from (\"Change the melody\" on the score card): the score stays and can be edited and composed on again; score_undo puts the composition back. Refused when the score is not a kept composition (create_form_get shows score.composition_kept).",
+                schema: nothing,
+                call: |args| window("score_composition_release", args, 15),
             },
             // ---------------------------------------------------------------- the player
             Tool {
@@ -1883,6 +1983,48 @@ fn tools() -> &'static [Tool] {
                 call: |args| post("/v1/music/replay".into(), args.clone()),
             },
             Tool {
+                name: "ace_plan",
+                description: "ACE-Step's own language model plans a song without rendering it, on the chosen native set: mode inspire turns a one-line idea (request.caption) into a caption, lyrics and metadata; mode format completes and tidies the metadata of request {caption, lyrics, vocal_language, bpm, keyscale, timesignature, duration}. Returns plan.",
+                schema: || object(json!({ "mode": { "type": "string", "enum": ["inspire", "format"] }, "profile": { "type": "string", "description": "the ACE-Step set id, as ace_music_profiles lists it" }, "request": { "type": "object" } }), &["mode", "profile", "request"]),
+                call: |args| post("/v1/ace/plan".into(), args.clone()),
+            },
+            Tool {
+                name: "ace_understand",
+                description: "ACE-Step listens to a library song on the chosen native set: its caption, lyrics, metadata and the audio codes a new render can follow. Returns request.",
+                schema: || object(json!({ "song_id": { "type": "string" }, "profile": { "type": "string" } }), &["song_id", "profile"]),
+                call: |args| post("/v1/ace/understand".into(), args.clone()),
+            },
+            Tool {
+                name: "song_prompt_check",
+                description: "Check a MiniMax Music3 caption and lyrics before song_create: the prompt length counted by the engine's tokenizer against its 5000 token limit (exact false when the engine is not running and the count is an estimate), lyrics lines whose words follow a section tag on the same line and are never sung, and a caption that does not say who sings.",
+                schema: || object(json!({ "caption": { "type": "string" }, "lyrics": { "type": "string" }, "instrumental": { "type": "boolean" } }), &["caption", "lyrics"]),
+                call: |args| post("/v1/music/prompt-check".into(), args.clone()),
+            },
+            Tool {
+                name: "minimax_components_list",
+                description: "MiniMax Music3's files by role (lm, depth, cond, dit, vae) across the catalogue's sets, and whether each is on disk. create_music with minimax.components {role: file} for all five roles renders one song with them in place of the set's own; the engine refuses a partial set.",
+                schema: || object(json!({}), &[]),
+                call: |_| get("/v1/minimax/components".into()),
+            },
+            Tool {
+                name: "ace_dits_list",
+                description: "Every ACE-Step DiT of the component catalogue (turbo, SFT, base, XL, merges, Regrind, each in its quantisations): file, bytes, whether it is on disk and its download. A song renders with one of them when create_music carries ace.synth_model; the base DiTs are the ones the lego, extract and complete tasks need.",
+                schema: || object(json!({}), &[]),
+                call: |_| get("/v1/ace/dits".into()),
+            },
+            Tool {
+                name: "ace_dit_install",
+                description: "Download one ACE-Step DiT from the component catalogue into the studio's models; ace_dits_list shows the progress.",
+                schema: || object(json!({ "file": { "type": "string", "description": "the file name, as ace_dits_list lists it" } }), &["file"]),
+                call: |args| post("/v1/ace/dits/install".into(), args.clone()),
+            },
+            Tool {
+                name: "ace_dit_install_cancel",
+                description: "Stop downloading an ACE-Step DiT.",
+                schema: || object(json!({ "file": { "type": "string" } }), &["file"]),
+                call: |args| send(Method::DELETE, "/v1/ace/dits/install".into(), args.clone()),
+            },
+            Tool {
                 name: "song_tokenize",
                 description: "Exact checkpoint token IDs, Unicode cut marks and torn characters for style and lyrics in the whole music prompt. Unavailable until a tokenizer-capable music engine is running; never estimates counts.",
                 schema: || object(json!({ "style": { "type": "string" }, "lyrics": { "type": "string" }, "cot": { "type": "string", "enum": ["full", "melody", "off"] } }), &["lyrics"]),
@@ -2005,21 +2147,47 @@ fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- the library
             Tool {
                 name: "library_songs_list",
-                description: "The songs in the library, newest first: id, title, when made (unix seconds), made_from and made_by for a track a tool made from another (stems, processing, replay), and the start of the style. query filters by title or style; since and until (a date or date-time, or today / yesterday, in this computer's time zone) by when it was made. library_liked names the songs the user liked - the best ones; library_song_get gives one song whole. response_format detailed gives every field of every song.",
-                schema: || object(json!({ "query": { "type": "string" }, "since": { "type": "string" }, "until": { "type": "string" }, "response_format": { "type": "string", "enum": ["concise", "detailed"] } }), &[]),
-                call: |_| get("/v1/library/songs".into()),
+                description: "The songs in the library, newest first: id, title, when made (unix seconds), made_from and made_by for a track a tool made from another (stems, processing, replay), the start of the style, and the stored rating (1 to 5 or null). query filters by title or style; since and until (a date or date-time, or today / yesterday, in this computer's time zone) by when it was made. min_rating (1 to 5) excludes songs without a stored rating or below the minimum. library_liked names the songs the user liked; library_song_get gives one song whole. response_format detailed gives every field of every song.",
+                schema: || object(json!({
+                    "query": { "type": "string" },
+                    "since": { "type": "string" },
+                    "until": { "type": "string" },
+                    "min_rating": { "type": "integer", "minimum": 1, "maximum": 5 },
+                    "response_format": { "type": "string", "enum": ["concise", "detailed"] },
+                }), &[]),
+                call: |args| {
+                    min_rating(args)?;
+                    get("/v1/library/songs".into())
+                },
             },
             Tool {
                 name: "library_liked",
-                description: "The songs the user liked (the thumbs-up in the library), the latest like first: the ones they count as the best. With library_songs_list since today it gives today's best. The like is kept with the song, so no window has to be open.",
+                description: "The songs the user liked, the latest like first, with their stored rating (1 to 5 or null). With library_songs_list since today it gives today's best. The like is kept with the song, so no window has to be open.",
                 schema: nothing,
                 call: |_| get("/v1/library/liked".into()),
             },
             Tool {
                 name: "library_song_like",
-                description: "Like a library song (liked true, the default) or take the like back (liked false), as the thumbs-up in the library does.",
+                description: "Like a library song (liked true, the default) without setting a rating. Before calling with liked: false, tell the user that both the like and any saved rating will be removed, and wait for the user's confirmation. Unliking journals unliked.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "liked": { "type": "boolean" } }), &["song_id"]),
                 call: |args| send(Method::PUT, format!("/v1/library/songs/{}/liked", segment(&text(args, "song_id")?)), json!({ "liked": args.get("liked").and_then(Value::as_bool).unwrap_or(true) })),
+            },
+            Tool {
+                name: "library_song_rate",
+                description: "Rate a library song from 1 to 5, also liking it if needed. The journal records rated with the level as text. Explicit rating: null removes only the rating and journals unrated; use library_song_like to remove the like.",
+                schema: || object(json!({
+                    "song_id": { "type": "string" },
+                    "rating": { "type": ["integer", "null"], "minimum": 1, "maximum": 5, "description": "null removes the rating but keeps the like" },
+                }), &["song_id", "rating"]),
+                call: |args| {
+                    let song_id = segment(&text(args, "song_id")?);
+                    let rating = match args.get("rating") {
+                        Some(Value::Null) => None,
+                        Some(value) => Some(mcp_rating_level(value).ok_or("invalid_rating: rating must be an integer from 1 to 5 or null")?),
+                        None => return Err("'rating' is required".into()),
+                    };
+                    send(Method::PUT, format!("/v1/library/songs/{song_id}/rating"), json!({ "rating": rating }))
+                },
             },
             Tool {
                 name: "library_song_get",
@@ -2164,9 +2332,15 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "stems_get",
-                description: "The stems of a library song and the progress of a split.",
+                description: "The stems of a library song and the split at work or the last one (run: stage queued or separating, done, error, code - cancelled, separation_failed or stems_not_in_library).",
                 schema: || id_only("song_id", "library song id"),
                 call: |args| get(format!("/v1/library/songs/{}/stems", segment(&text(args, "song_id")?))),
+            },
+            Tool {
+                name: "stems_cancel",
+                description: "Stop the split of a library song at work (409 no_separation_running when it is not being split). stems_get run then ends with stage stopped and code cancelled.",
+                schema: || id_only("song_id", "library song id"),
+                call: |args| send(Method::DELETE, format!("/v1/library/songs/{}/stems", segment(&text(args, "song_id")?)), json!({})),
             },
             // ---------------------------------------------------------------- restore after compression
             Tool {
@@ -2388,6 +2562,18 @@ fn tools() -> &'static [Tool] {
                 description: "Cancel this native runtime download without removing any installed runtime.",
                 schema: native_music_runtime_schema,
                 call: |args| send(Method::DELETE, native_music_runtime_route(args)?, json!({})),
+            },
+            Tool {
+                name: "native_music_model_install",
+                description: "Download the weights a native ACE-Step or MiniMax model set (profile from ace_music_profiles or minimax_music_profiles) lacks, pinned and checked by SHA-256. Follow the download in the same profiles call.",
+                schema: native_music_model_schema,
+                call: |args| post(native_music_model_route(args)?, json!({"model": text(args, "profile")?})),
+            },
+            Tool {
+                name: "native_music_model_cancel",
+                description: "Cancel this model set download; files already verified stay.",
+                schema: native_music_model_schema,
+                call: |args| send(Method::DELETE, native_music_model_route(args)?, json!({"model": text(args, "profile")?})),
             },
             Tool {
                 name: "sound_effect_model_get",
@@ -2699,6 +2885,21 @@ fn tools() -> &'static [Tool] {
                 call: |args| send(Method::PUT, "/v1/separation/settings".into(), args.clone()),
             },
             Tool {
+                name: "tool_devices_get",
+                description: "Where each tool computes: for stems, midi, restore, recognise (the karaoke recogniser's device), effects, foley and voice its device (auto, cuda for the card of any make, cpu), the audio.cpp build that becomes on this computer (CUDA 13, CUDA 12, Vulkan, Metal, cpu) and the card's build here.",
+                schema: nothing,
+                call: |_| get("/v1/tools/devices".into()),
+            },
+            Tool {
+                name: "tool_device_set",
+                description: "Choose where one tool computes: auto, cuda (the card of any make: CUDA, Vulkan or Metal) or cpu. Audio to MIDI on a non-NVIDIA card computes on the processor. A build not yet installed downloads on the tool's next use or its install action.",
+                schema: || object(json!({
+                    "tool": { "type": "string", "enum": ["stems", "midi", "restore", "recognise", "effects", "foley", "voice"] },
+                    "device": { "type": "string", "enum": ["auto", "cuda", "cpu"] },
+                }), &["tool", "device"]),
+                call: |args| send(Method::PUT, format!("/v1/tools/devices/{}", segment(&text(args, "tool")?)), json!({ "device": text(args, "device")? })),
+            },
+            Tool {
                 name: "library_song_files",
                 description: "Where a library song's files are on this computer: its audio, its cover, each stem and its MIDI; read or open them directly.",
                 schema: || id_only("song_id", "library song id"),
@@ -2862,7 +3063,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "lyrics_recognise",
-                description: "The lyrics a library song or an audio file on this computer sings, heard by the recogniser chosen for karaoke (Settings - Karaoke) and laid out in lines. Give song_id or path.",
+                description: "The lyrics a library song or an audio file on this computer sings, heard by the recogniser chosen for karaoke (Settings - Karaoke) and laid out in lines. Give song_id or path. The answer's source says what was heard: vocals (the song's separated vocal stem), mix (the song has no vocal stem, so the full mix was used) or recording (the file given).",
                 schema: || object(json!({ "song_id": { "type": "string" }, "path": { "type": "string" }, "language": { "type": "string" } }), &[]),
                 call: |args| {
                     use base64::Engine;
@@ -2924,76 +3125,16 @@ fn tools() -> &'static [Tool] {
                 call: |args| get(format!("/v1/rvc/catalog/progress/{}", segment(&text(args, "id")?))),
             },
             Tool {
-                name: "music_package_updates_get",
-                description: "Read the installed packages with independent updates available and the background update policy.",
+                name: "components_status",
+                description: "Read the component catalogue in use: its sequence, publication date, whether it is the built-in or a downloaded copy, and why the last refresh failed, if it did.",
                 schema: nothing,
-                call: |_| get("/v1/components/updates".into()),
+                call: |_| get("/v1/components".into()),
             },
             Tool {
-                name: "music_package_update_mode_set",
-                description: "Set the policy for installed packages. Manual checks on request, notify refreshes the catalogue, auto updates installed packages.",
-                schema: || object(json!({"mode":{"type":"string","enum":["manual","notify","auto"]}}), &["mode"]),
-                call: |args| post("/v1/components/updates/mode".into(), args.clone()),
-            },
-            Tool {
-                name: "music_package_progress",
-                description: "Read the current file, transfer stage, reused and downloaded bytes for one signed package.",
-                schema: || object(json!({"kind":{"type":"string","enum":["music-engines","music-models"]},"id":{"type":"string"}}), &["kind","id"]),
-                call: |args| get(format!("/v1/components/packages/{}/{}/progress", segment(&text(args,"kind")?),segment(&text(args,"id")?))),
-            },
-            Tool {
-                name: "music_installed_package_list",
-                description: "Read installed music packages and their retained generations from local signed metadata, including packages removed from the online catalogue.",
+                name: "components_refresh",
+                description: "Download the published component catalogue, check its signature and use it when it is newer than the one in use.",
                 schema: nothing,
-                call: |_| get("/v1/components/packages/installed".into()),
-            },
-            Tool {
-                name: "music_package_rollback",
-                description: "Restore the previous installed generation after a full offline integrity check. Pass the active and previous generation IDs from package status.",
-                schema: || object(json!({"kind":{"type":"string","enum":["music-engines","music-models"]},"id":{"type":"string"},"from_generation":{"type":"string"},"to_generation":{"type":"string"}}), &["kind","id","from_generation","to_generation"]),
-                call: |args| post(format!("/v1/components/packages/{}/{}/rollback",segment(&text(args,"kind")?),segment(&text(args,"id")?)),args.clone()),
-            },
-            Tool {
-                name: "music_package_cancel",
-                description: "Request cancellation of an active signed package installation.",
-                schema: || object(json!({"kind":{"type":"string","enum":["music-engines","music-models"]},"id":{"type":"string"}}), &["kind","id"]),
-                call: |args| post(format!("/v1/components/packages/{}/{}/cancel", segment(&text(args,"kind")?),segment(&text(args,"id")?)),json!({})),
-            },
-            Tool {
-                name: "music_model_package_install",
-                description: "Install an independently published music model, reusing verified weights already present.",
-                schema: || id_only("id", "model ID in the signed music catalogue"),
-                call: |args| post(format!("/v1/components/music-models/{}/install", segment(&text(args, "id")?)), json!({})),
-            },
-            Tool {
-                name: "music_model_package_status",
-                description: "Verify the installed model and its compatibility with the named engine.",
-                schema: || object(json!({"engine":{"type":"string"},"model":{"type":"string"}}), &["engine","model"]),
-                call: |args| get(format!("/v1/components/music-engines/{}/models/{}/status", segment(&text(args, "engine")?),segment(&text(args, "model")?))),
-            },
-            Tool {
-                name: "music_engine_package_install",
-                description: "Verify and activate the signed engine package for this platform. A failed update preserves the active generation.",
-                schema: || id_only("id", "the engine ID from music_engine_catalog_list"),
-                call: |args| post(format!("/v1/components/music-engines/{}/install", segment(&text(args, "id")?)), json!({})),
-            },
-            Tool {
-                name: "music_engine_package_status",
-                description: "Check the active engine generation, its signature, and the contents of its runtime directory.",
-                schema: || id_only("id", "the installed engine ID"),
-                call: |args| get(format!("/v1/components/music-engines/{}/status", segment(&text(args, "id")?))),
-            },
-            Tool {
-                name: "music_engine_catalog_list",
-                description: "List engine packages in the accepted signed catalogue without network access.",
-                schema: nothing,
-                call: |_| get("/v1/components/music-engines".into()),
-            },
-            Tool {
-                name: "music_engine_catalog_refresh",
-                description: "Refresh signed music engine package manifests. Installed versions remain available.",
-                schema: nothing,
-                call: |_| post("/v1/components/music-engines/refresh".into(), json!({})),
+                call: |_| post("/v1/components/refresh".into(), json!({})),
             },
             Tool {
                 name: "rvc_catalog_refresh",
@@ -3024,6 +3165,12 @@ fn tools() -> &'static [Tool] {
                 description: "Install the audio.cpp conversion runtime and its RVC support weights.",
                 schema: nothing,
                 call: |_| post("/v1/rvc/apply/setup".into(), json!({})),
+            },
+            Tool {
+                name: "rvc_apply_install_cancel",
+                description: "Cancel the active download of the audio.cpp RVC conversion components.",
+                schema: nothing,
+                call: |_| send(Method::DELETE, "/v1/rvc/apply/setup".into(), json!({})),
             },
             Tool {
                 name: "rvc_native_runtime_status",
@@ -3058,17 +3205,36 @@ fn tools() -> &'static [Tool] {
                 call: |args| post("/v1/rvc/preview".into(), args.clone()),
             },
             Tool {
+                name: "processing_reference_from_song",
+                description: "A voice sample from a library song for seed_vc_apply: its vocal stem when it has one, else the song itself, held to its most sounding 25 seconds. Answers upload_id, seconds and from (vocals or track).",
+                schema: || id_only("song_id", "library song id"),
+                call: |args| post("/v1/processing/reference/from-song".into(), json!({ "song_id": text(args, "song_id")? })),
+            },
+            Tool {
                 name: "seed_vc_status",
                 description: "Read Seed-VC model and audio.cpp runtime readiness for singing conversion.",
                 schema: nothing,
                 call: |_| get("/v1/seed-vc".into()),
             },
             Tool {
+                name: "seed_vc_install",
+                description: "Download the Seed-VC weights (or with model soulx_singer_svc the SoulX-Singer weights and libsoxr), and the audio.cpp runtime when it is missing, as one job. Progress is in seed_vc_status; a failure carries a code.",
+                schema: || object(json!({"model": {"type": "string", "enum": ["seed_vc", "soulx_singer_svc"]}}), &[]),
+                call: |args| post("/v1/seed-vc/install".into(), json!({ "model": args.get("model").and_then(Value::as_str).unwrap_or("seed_vc") })),
+            },
+            Tool {
+                name: "seed_vc_install_cancel",
+                description: "Cancel an active Seed-VC or SoulX-Singer installation started through POST /v1/seed-vc/install. For managed audio.cpp model installs, use audio_cpp_music_model_install_cancel instead.",
+                schema: nothing,
+                call: |_| send(Method::DELETE, "/v1/seed-vc/install".into(), json!({})),
+            },
+            Tool {
                 name: "seed_vc_apply",
-                description: "Replace a separated song's vocal timbre with Seed-VC using a 1–25 second voice sample. Upload it with processing_set_reference first and pass its upload_id. The original song stays and the result is a new take.",
-                schema: || object(json!({"song_id":{"type":"string"}, "upload_id":{"type":"string"}}), &["song_id","upload_id"]),
+                description: "Replace a separated song's voice with the voice of a 1–25 second sample, without training: model seed_vc (any voice, speech or singing; the default) or soulx_singer_svc (SoulX-Singer, made for singing: keeps melody and words; English, Chinese, Cantonese; needs libsoxr). Upload the sample with processing_set_reference first and pass its upload_id. Readiness of both is in seed_vc_status (soulx for SoulX-Singer). The original song stays and the result is a new take.",
+                schema: || object(json!({"song_id":{"type":"string"}, "upload_id":{"type":"string"}, "model":{"type":"string","enum":["seed_vc","soulx_singer_svc"]}}), &["song_id","upload_id"]),
                 call: |args| post("/v1/seed-vc".into(), json!({
-                    "song_id": text(args, "song_id")?, "upload_id": text(args, "upload_id")?
+                    "song_id": text(args, "song_id")?, "upload_id": text(args, "upload_id")?,
+                    "model": args.get("model").and_then(Value::as_str).unwrap_or("seed_vc")
                 })),
             },
             Tool {
@@ -3091,26 +3257,48 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "rvc_voice_select",
-                description: "Remember the installed RVC voice and backend used by the quick library action.",
+                description: "Remember the installed RVC voice, backend, pitch and closeness used by the quick library action.",
                 schema: || object(json!({
                     "voice_id": { "type": "string" },
-                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] }
+                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
+                    "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch in semitones." },
+                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice; only voices with an index use it." }
                 }), &["voice_id"]),
                 call: |args| send(Method::PUT, "/v1/rvc/selection".into(), args.clone()),
             },
             Tool {
                 name: "rvc_quick_start",
-                description: "Save a separate RVC take of a library song. Uses the remembered voice by default and separates missing stems. Repeating the same song, voice and backend reuses the job or the saved take.",
+                description: "Queue a vocal replacement of a library song: a separate take, or with kind preview a short before/after fragment that is not saved. Give either voice_id (an installed voice; the remembered voice, pitch and closeness are used unless given) or reference (a voice sample by song_id and bounds, model seed_vc or soulx_singer_svc; separate true takes the sample from that song's vocal stem). Missing stems are separated by the job. Repeating the same parameters reuses the running job or answers existing_take_id. The answer carries status (queued, separating, converting, completed, cancelled, failed, interrupted), waiting while queued (song, score, training, engine, replace, separation), label, code and detail on a refusal or failure, and request. Read it with rvc_quick_get, stop it with rvc_quick_cancel.",
                 schema: || object(json!({
                     "song_id": { "type": "string" },
-                    "voice_id": { "type": "string" },
-                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] }
+                    "kind": { "enum": ["take", "preview"], "description": "take (default) saves a new version; preview prepares before_url and after_url of start_seconds..end_seconds (0.5 to 15 seconds) and saves nothing." },
+                    "voice_id": { "type": "string", "description": "Not together with reference." },
+                    "reference": {
+                        "type": "object",
+                        "description": "A voice sample instead of an installed voice; not for kind preview.",
+                        "properties": {
+                            "song_id": { "type": "string", "description": "The library song the sample is cut from." },
+                            "upload_id": { "type": "string", "description": "A reference from processing_set_reference or processing_reference_from_song, instead of song_id." },
+                            "start_seconds": { "type": "number", "minimum": 0 },
+                            "end_seconds": { "type": "number", "description": "At least 1 second after start_seconds." },
+                            "separate": { "type": "boolean", "description": "Take the sample from the song's vocal stem, separating it first when it has none." },
+                            "title": { "type": "string" },
+                            "model": { "enum": ["seed_vc", "soulx_singer_svc"] }
+                        },
+                        "required": ["model"]
+                    },
+                    "backend": { "enum": ["auto", "vocal-fast-rs", "vocal-fast-metal", "burn-cuda", "audio.cpp"] },
+                    "semitone_shift": { "type": "integer", "minimum": -24, "maximum": 24, "description": "Pitch in semitones for this take." },
+                    "retrieval_blend": { "type": "number", "minimum": 0, "maximum": 1, "description": "Closeness to the voice for this take." },
+                    "start_seconds": { "type": "number", "minimum": 0, "description": "Only for kind preview." },
+                    "end_seconds": { "type": "number", "description": "Only for kind preview; 0.5 to 15 seconds after start_seconds." },
+                    "reseparate": { "type": "boolean", "description": "Separate the song's vocal again instead of taking its saved stems." }
                 }), &["song_id"]),
                 call: |args| post("/v1/rvc/quick".into(), args.clone()),
             },
             Tool {
                 name: "rvc_quick_list",
-                description: "List quick and automatic RVC take jobs, including their current stage and saved take.",
+                description: "List quick and automatic RVC take jobs (not previews), including their current stage, waiting reason and saved take.",
                 schema: nothing,
                 call: |_| get("/v1/rvc/quick".into()),
             },
@@ -3124,6 +3312,18 @@ fn tools() -> &'static [Tool] {
                 name: "rvc_quick_cancel",
                 description: "Stop a queued or active RVC take before it is saved. A completed take stays in the library.",
                 schema: || id_only("id", "the job ID from rvc_quick_start or rvc_quick_list"),
+                call: |args| send(Method::DELETE, format!("/v1/rvc/quick/{}", segment(&text(args, "id")?)), json!({})),
+            },
+            Tool {
+                name: "rvc_preview_get",
+                description: "Read a preview job started with rvc_quick_start kind preview: its stage and, once completed, preview.before_url and preview.after_url. A preview is not in rvc_quick_list; an expired one answers code preview_expired.",
+                schema: || id_only("id", "the job ID from rvc_quick_start with kind preview"),
+                call: |args| get(format!("/v1/rvc/quick/{}", segment(&text(args, "id")?))),
+            },
+            Tool {
+                name: "rvc_preview_cancel",
+                description: "Stop a queued or active preview job. Nothing was saved.",
+                schema: || id_only("id", "the job ID from rvc_quick_start with kind preview"),
                 call: |args| send(Method::DELETE, format!("/v1/rvc/quick/{}", segment(&text(args, "id")?)), json!({})),
             },
             Tool {
@@ -3188,6 +3388,12 @@ fn tools() -> &'static [Tool] {
                 description: "Open a dataset's folder in the file explorer for the user.",
                 schema: || id_only("dataset_id", "dataset id"),
                 call: |args| post(format!("/v1/training/datasets/{}/reveal", segment(&text(args, "dataset_id")?)), json!({})),
+            },
+            Tool {
+                name: "training_own_base_reveal",
+                description: "Open the folder of your own training bases (models/yue2-cpp/own, the base choice's own:<file> entries) in the file explorer for the user, making it first when it is not there.",
+                schema: nothing,
+                call: |_| post("/v1/training/own-base/reveal".into(), json!({})),
             },
             Tool {
                 name: "dataset_song_files",
@@ -3584,10 +3790,28 @@ fn tools() -> &'static [Tool] {
                 call: |args| post("/v1/score/mark".into(), args.clone()),
             },
             Tool {
+                name: "score_check",
+                description: "Check whether YuE2 will refuse an ABC score before creating a song. Returns problem: null or a reason with its code and whether score_fix can repair it.",
+                schema: || object(json!({ "abc": { "type": "string" } }), &["abc"]),
+                call: |args| post("/v1/score/check".into(), args.clone()),
+            },
+            Tool {
+                name: "score_fix",
+                description: "Repair the ABC score's current problem from score_check when fixable. Returns clean ABC and what changed without saving it or changing the create form.",
+                schema: || object(json!({ "abc": { "type": "string" }, "code": { "type": "string", "enum": ["header_missing", "stray_colons"] } }), &["abc", "code"]),
+                call: |args| post("/v1/score/fix".into(), args.clone()),
+            },
+            Tool {
                 name: "library_song_note_set",
                 description: "Write a library song's note (empty clears it), as the note field of its details does; the note goes into its file as the comment.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "note": { "type": "string" } }), &["song_id", "note"]),
                 call: |args| send(Method::PUT, format!("/v1/library/songs/{}/note", segment(&text(args, "song_id")?)), json!({ "note": args.get("note").and_then(Value::as_str).unwrap_or_default() })),
+            },
+            Tool {
+                name: "library_song_lyrics_set",
+                description: "Replace only the words of a library song (the earlier words are gone), as the karaoke and recognised-lyrics actions of the window do; its title, style and the rest stay as they are, including what another edit saved a moment ago.",
+                schema: || object(json!({ "song_id": { "type": "string" }, "lyrics": { "type": "string" } }), &["song_id", "lyrics"]),
+                call: |args| send(Method::PUT, format!("/v1/library/songs/{}/lyrics", segment(&text(args, "song_id")?)), json!({ "lyrics": args.get("lyrics").and_then(Value::as_str).ok_or("'lyrics' is required (an empty string clears the words)")? })),
             },
             Tool {
                 name: "journal_read",
@@ -3681,7 +3905,7 @@ fn tools() -> &'static [Tool] {
 /// it answered, cut to a size an agent reads.
 async fn call_route(call: Call) -> Result<(StatusCode, String), String> {
     let api = API.get().ok_or("the studio is still starting")?.clone();
-    let builder = Request::builder().method(call.method).uri(&call.path);
+    let builder = Request::builder().method(call.method).uri(&call.path).header(AGENT_HEADER, "1");
     let request = match call.payload {
         Payload::None | Payload::Window { .. } => builder.body(Body::empty()),
         Payload::Json(body) => builder.header(header::CONTENT_TYPE, "application/json").body(Body::from(body.to_string())),
@@ -4021,6 +4245,17 @@ pub async fn handle(headers: HeaderMap, body: axum::body::Bytes) -> Response {
                         Ok((status, text)) if status.is_success() => {
                             announce_change(name);
                             journal_change(name, &args, &before, &text).await;
+                            if name == "openrouter_set_key" && args["api_key"].as_str().is_some_and(|key| !key.trim().is_empty()) {
+                                let defaults = Call { method: Method::POST, path: "/v1/openrouter/defaults".into(), payload: Payload::None };
+                                let problem = match call_route(defaults).await {
+                                    Ok((status, _)) if status.is_success() => None,
+                                    Ok((status, body)) => Some(format!("{status}: {body}")),
+                                    Err(problem) => Some(problem),
+                                };
+                                if let Some(problem) = problem {
+                                    return answer(format!("The OpenRouter key was stored, but model defaults could not be filled: {problem}"), true);
+                                }
+                            }
                             match serde_json::from_str::<Value>(&text) {
                                 Ok(value) => tool_json(id, shape(name, &args, value)),
                                 Err(_) => answer(text, false),
@@ -4089,6 +4324,195 @@ const INSTRUCTIONS: &str = "You drive YuE2 Studio on this computer. Every tool r
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn library_rating_and_converter_install_cancel_tools_write_the_journal() {
+        let folder = tempfile::tempdir().unwrap();
+        let library = crate::library::Library::open_at(":memory:".into(), folder.path().join("media")).unwrap();
+        let make_song = |title: &str| library.create_song(serde_json::from_value(json!({
+            "title": title, "engine_id": "test",
+        })).unwrap()).unwrap();
+        let high = make_song("Demo high");
+        let low = make_song("Demo low");
+        let without_rating = make_song("Demo liked");
+        let unrelated = make_song("Other track");
+        library.set_song_liked_at(&without_rating.id, true, Some("100")).unwrap().unwrap();
+        library.set_song_rating(&low.id, Some(3)).unwrap().unwrap();
+        library.set_song_rating(&unrelated.id, Some(5)).unwrap().unwrap();
+        let rvc_installer = std::sync::Arc::new(crate::rvc_apply::Installer::default());
+        let rvc_cancel = {
+            let installer = rvc_installer.clone();
+            let downloader = std::sync::Arc::new(crate::downloads::Downloader::new(folder.path().join("models")));
+            move || {
+                let installer = installer.clone();
+                let downloader = downloader.clone();
+                async move { installer.cancel(&downloader).await }
+            }
+        };
+        let app = Router::new()
+            .route("/v1/library/songs", axum::routing::get(crate::library_songs))
+            .route("/v1/library/songs/{id}", axum::routing::get(crate::library_song))
+            .route("/v1/library/songs/{id}/rating", axum::routing::put(crate::set_library_song_rating))
+            .route("/v1/library/songs/{id}/liked", axum::routing::put(crate::set_library_song_liked))
+            .route("/v1/library/liked", axum::routing::get(crate::library_liked))
+            .route("/v1/rvc/apply/setup", axum::routing::delete(rvc_cancel))
+            .route("/v1/seed-vc/install", axum::routing::delete(crate::seed_vc::cancel_install))
+            .route("/v1/journal", axum::routing::post(crate::write_journal))
+            .with_state(library.clone());
+        assert!(API.set(app.clone()).is_ok(), "the test needs its own studio router");
+
+        let call = |name: &str, arguments: Value| {
+            let body = json!({ "jsonrpc": "2.0", "id": 1, "method": "tools/call", "params": { "name": name, "arguments": arguments } });
+            async move {
+                let response = handle(HeaderMap::new(), axum::body::Bytes::from(body.to_string())).await;
+                let bytes = axum::body::to_bytes(response.into_body(), LIMIT).await.unwrap();
+                serde_json::from_slice::<Value>(&bytes).unwrap()["result"].clone()
+            }
+        };
+        let rate = tools().iter().find(|tool| tool.name == "library_song_rate").unwrap();
+        assert_eq!((rate.schema)()["required"], json!(["song_id", "rating"]));
+        assert_eq!((rate.schema)()["properties"]["rating"]["type"], json!(["integer", "null"]));
+        assert!(rate.description.contains("rating: null") && rate.description.contains("unrated"));
+        assert_eq!(annotations(rate.name)["destructiveHint"], true);
+        let like = tools().iter().find(|tool| tool.name == "library_song_like").unwrap();
+        assert_eq!((like.schema)()["required"], json!(["song_id"]));
+        assert_eq!((like.schema)()["properties"]["liked"]["type"], "boolean");
+        assert!(like.description.contains(concat!(
+            "Before calling with liked: false, tell the user that both the like and any saved rating will be removed, ",
+            "and wait for the user's confirmation."
+        )));
+        assert_eq!(annotations(like.name)["destructiveHint"], true);
+        for hint in ["readOnlyHint", "idempotentHint", "openWorldHint"] {
+            assert_eq!(annotations(rate.name)[hint], annotations(like.name)[hint]);
+        }
+
+        let missing = call(rate.name, json!({ "song_id": high.id })).await;
+        assert_eq!(missing["isError"], true);
+        assert!(missing["content"][0]["text"].as_str().unwrap().contains("'rating' is required"));
+        for rating in [json!(2.5), json!(0.0), json!(6.0), json!("4")] {
+            let invalid = call(rate.name, json!({ "song_id": high.id, "rating": rating })).await;
+            assert_eq!(invalid["isError"], true);
+            assert!(invalid["content"][0]["text"].as_str().unwrap().contains("invalid_rating"));
+        }
+        assert!(library.journal(10).unwrap().is_empty());
+
+        let rated = call(rate.name, json!({ "song_id": high.id, "rating": 4.0 })).await;
+        assert_eq!(rated["isError"], false, "{rated}");
+        assert_eq!(rated["structuredContent"]["metadata"]["rating"], 4);
+        let listed = call("library_songs_list", json!({ "query": "DEMO" })).await;
+        let rows = listed["structuredContent"].as_array().unwrap();
+        assert_eq!(rows.iter().map(|row| row["id"].as_str().unwrap()).collect::<Vec<_>>(), [
+            without_rating.id.as_str(), low.id.as_str(), high.id.as_str(),
+        ]);
+        assert_eq!(rows[0].get("rating"), Some(&Value::Null));
+        assert_eq!(rows[1]["rating"], 3);
+        assert_eq!(rows[2]["rating"], 4);
+
+        let liked = call("library_liked", json!({})).await;
+        let rows = liked["structuredContent"]["songs"].as_array().unwrap();
+        let unrated = rows.last().unwrap();
+        assert_eq!(unrated["id"], without_rating.id);
+        assert_eq!(unrated["liked_at"], "100");
+        assert_eq!(unrated.get("rating"), Some(&Value::Null));
+        assert!(rows.iter().any(|row| row["id"] == high.id && row["rating"] == 4));
+
+        make_song(&format!("Demo {}", "x".repeat(LIMIT)));
+        for response_format in ["concise", "detailed"] {
+            let filtered = call("library_songs_list", json!({ "min_rating": 4.0, "query": "Demo", "response_format": response_format })).await;
+            let rows = filtered["structuredContent"].as_array().unwrap();
+            assert_eq!(rows.len(), 1);
+            assert_eq!(rows[0]["id"], high.id);
+        }
+        let filtered = call("library_songs_list", json!({ "min_rating": 1, "query": "Demo", "until": "2000-01-01" })).await;
+        assert_eq!(filtered["structuredContent"], json!([]));
+        for minimum in [Value::Null, json!("4"), json!(3.5), json!(0), json!(6)] {
+            let response = call("library_songs_list", json!({ "min_rating": minimum })).await;
+            assert_eq!(response["isError"], true);
+            assert!(response["content"][0]["text"].as_str().unwrap().contains("min_rating"));
+        }
+
+        let cleared = call(rate.name, json!({ "song_id": high.id, "rating": null })).await;
+        assert_eq!(cleared["isError"], false, "{cleared}");
+        assert_eq!(cleared["structuredContent"]["metadata"]["liked"], true);
+        assert!(cleared["structuredContent"]["metadata"].get("rating").is_none());
+        let new_like = make_song("New like");
+        let liked = call(like.name, json!({ "song_id": new_like.id })).await;
+        assert_eq!(liked["isError"], false, "{liked}");
+        assert_eq!(liked["structuredContent"]["metadata"]["liked"], true);
+        assert!(liked["structuredContent"]["metadata"].get("rating").is_none());
+        let unliked = call(like.name, json!({ "song_id": low.id, "liked": false })).await;
+        assert_eq!(unliked["isError"], false, "{unliked}");
+        for field in ["liked", "liked_at", "rating"] {
+            assert!(unliked["structuredContent"]["metadata"].get(field).is_none(), "{field}: {unliked}");
+        }
+        let journal = library.journal(10).unwrap();
+        assert_eq!(journal.len(), 4);
+        for (line, (verb, target, text)) in journal.iter().zip([
+            ("unliked", &low.title, ""), ("liked", &new_like.title, ""),
+            ("unrated", &high.title, ""), ("rated", &high.title, "4"),
+        ]) {
+            assert_eq!(line.source, "agent");
+            assert_eq!(line.kind, "song");
+            assert_eq!(&line.target, target);
+            assert_eq!(line.verb, verb);
+            assert_eq!(line.text, text);
+        }
+
+        let _seed_fixture = crate::seed_vc::MOCK_INSTALL_LOCK.lock().await;
+        let check_cancel = |tool, cancelled, newly_cancelled| async move {
+            let reply = call(tool, json!({})).await;
+            assert_eq!(reply["isError"], false, "{tool}: {reply}");
+            assert_eq!(reply["structuredContent"], json!({
+                "cancelled": cancelled, "newly_cancelled": newly_cancelled,
+            }), "{tool}");
+        };
+        for (tool, path) in [
+            ("rvc_apply_install_cancel", "/v1/rvc/apply/setup"),
+            ("seed_vc_install_cancel", "/v1/seed-vc/install"),
+        ] {
+            let rvc_installer = &rvc_installer;
+            let set_installing = |installing: bool| async move {
+                if tool == "rvc_apply_install_cancel" {
+                    rvc_installer.set_mock_install(installing).await;
+                } else {
+                    let attempt = installing.then(|| {
+                        (crate::seed_vc::Converter::SeedVc, tokio::sync::watch::channel(false).0)
+                    });
+                    crate::seed_vc::set_mock_install(attempt).await;
+                }
+            };
+            let before = library.journal(10).unwrap().len();
+            check_cancel(tool, false, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before, "{tool}");
+
+            set_installing(true).await;
+            check_cancel(tool, true, true).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            check_cancel(tool, true, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            set_installing(false).await;
+
+            set_installing(true).await;
+            let request = Request::builder().method(Method::DELETE).uri(path).body(Body::empty()).unwrap();
+            let response = app.clone().oneshot(request).await.unwrap();
+            assert_eq!(response.status(), StatusCode::OK, "{tool}");
+            let bytes = axum::body::to_bytes(response.into_body(), LIMIT).await.unwrap();
+            let reply: Value = serde_json::from_slice(&bytes).unwrap();
+            assert_eq!(reply, json!({"cancelled": true, "newly_cancelled": true}), "{tool}");
+            check_cancel(tool, true, false).await;
+            assert_eq!(library.journal(10).unwrap().len(), before + 1, "{tool}");
+            set_installing(false).await;
+
+            set_installing(true).await;
+            check_cancel(tool, true, true).await;
+            set_installing(false).await;
+            let entries = library.journal(10).unwrap();
+            assert_eq!(entries.len(), before + 2, "{tool}");
+            assert_eq!(entries[0].source, "agent");
+            assert_eq!(entries[0].verb, "cancelled");
+            assert_eq!(entries[0].kind, "download");
+        }
+    }
 
     #[tokio::test]
     async fn long_midi_transcriptions_round_trip_through_structured_and_text_results() {
@@ -4190,7 +4614,7 @@ mod tests {
 
     #[test]
     fn catalog_filters_radio_tapok_before_paging() {
-        let source: Value = serde_json::from_str(include_str!("../../../config/rvc-voice-catalog.json")).unwrap();
+        let source: Value = serde_json::from_str(&crate::components::built_in_voices()).unwrap();
         let args = json!({"query": "Radio Tapok", "vocal_style": "high", "rvc_version": "v2",
             "sample_rate_hz": 40000, "has_index": true});
         let filtered = shape("rvc_catalog_list", &args, source["voices"].clone());
@@ -4303,10 +4727,10 @@ mod tests {
 
     #[test]
     fn a_tool_that_writes_over_what_was_stored_is_destructive() {
-        for name in ["library_song_update", "playlist_update", "stems_split", "karaoke_make", "midi_transcribe", "dataset_prepare", "cover_set_from_file", "library_song_delete"] {
+        for name in ["library_song_update", "library_song_like", "playlist_update", "stems_split", "karaoke_make", "midi_transcribe", "dataset_prepare", "cover_set_from_file", "library_song_delete"] {
             assert_eq!(annotations(name)["destructiveHint"], true, "{name}");
         }
-        for name in ["song_create", "playlist_create", "library_song_like", "library_version_select", "settings_set"] {
+        for name in ["song_create", "playlist_create", "library_version_select", "settings_set"] {
             assert_eq!(annotations(name)["destructiveHint"], false, "{name}");
         }
         assert_eq!(annotations("library_liked")["readOnlyHint"], true, "reading the liked songs changes nothing");
@@ -4321,6 +4745,9 @@ mod tests {
         assert_eq!(journal_facts("song_create", &json!({})), Some(("started", "generation")), "the song is made later: the line says the job started");
         assert_eq!(journal_facts("library_song_like", &json!({ "liked": false })), Some(("unliked", "song")));
         assert_eq!(journal_facts("library_song_like", &json!({})), Some(("liked", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({ "rating": 4 })), Some(("rated", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({ "rating": null })), Some(("unrated", "song")));
+        assert_eq!(journal_facts("library_song_rate", &json!({})), None);
         assert_eq!(journal_facts("library_songs_list", &json!({})), None, "a read leaves no line");
         assert_eq!(journal_facts("ui_click", &json!({})), None, "nor does moving the window around");
         assert_eq!(change_target("song", &json!({ "title": " Night " }), "", "{}"), "Night");
@@ -4347,9 +4774,15 @@ mod tests {
         const UNJOURNALED: &[&str] = &[
             "create_form_set",
             "create_form_submit",
+            // the form's score card, worked through the window like create_form_set
+            "score_open_abc",
+            "score_compose_another",
+            "score_undo",
+            "score_composition_release",
             "dataset_reveal",
             "models_own_reveal",
             "studio_open_data_folder",
+            "training_own_base_reveal",
             "vst_open_editor",
             // answers that store nothing
             "openrouter_complete",
@@ -4361,8 +4794,13 @@ mod tests {
             "assistant_request_answer",
             "library_song_describe_style",
             "recording_describe_style",
+            "ace_plan",
+            "ace_understand",
+            "song_prompt_check",
             // A temporary download is staged without changing the library.
             "song_export_zip",
+            // a voice sample staged for seed_vc_apply, whose take is the journaled change
+            "processing_reference_from_song",
             // the journal itself
             "journal_clear",
             "journal_remove",
@@ -4370,6 +4808,7 @@ mod tests {
             "engine_restart",
             "vst_scan",
             "openrouter_catalog_refresh",
+            "components_refresh",
             "assistant_start",
             "assistant_stop",
             "diagnostics_report",
@@ -4382,7 +4821,10 @@ mod tests {
             .iter()
             .map(|tool| tool.name)
             .filter(|name| annotations(name)["readOnlyHint"] != true && !WINDOW.iter().any(|prefix| name.starts_with(prefix)) && !UNJOURNALED.contains(name))
-            .filter(|name| journal_facts(name, &json!({})).is_none())
+            .filter(|name| {
+                let args = if *name == "library_song_rate" { json!({ "rating": 1 }) } else { json!({}) };
+                journal_facts(name, &args).is_none()
+            })
             .collect();
         assert!(unwritten.is_empty(), "these change something: each goes into JOURNAL, or into this test's list with why it leaves no line: {unwritten:?}");
         for name in UNJOURNALED {
@@ -4458,12 +4900,18 @@ mod tests {
 
     /// Routes an agent is not given, and why.
     const NOT_TOOLS: &[(&str, &str, &str)] = &[
+        ("POST", "/v1/openrouter/defaults", "openrouter_set_key applies these defaults right after storing the key"),
+        ("GET", "/v1/mic", "the person's microphone: an agent never turns it on; a recording reaches it as a library song"),
+        ("POST", "/v1/mic/start", "the person's microphone: an agent never turns it on, and the route refuses one"),
+        ("POST", "/v1/mic/stop", "the person's microphone: an agent never turns it on, and the route refuses one"),
+        ("POST", "/v1/ace/plan/{id}/cancel", "the window cancels its own plan when the person leaves the page (keepalive); an agent's ace_plan call has its own task"),
         ("GET", "/v1/rvc/preview/{id}/{side}", "binary audio from the before_url and after_url answered by rvc_preview"),
         ("GET", "/v1/rvc/catalog/sample/{id}", "binary verified demo audio addressed by sample_audio_url in rvc_catalog_list"),
         ("GET", "/health", "the service's identity for the desktop shell: initialize names the server and its version"),
         ("POST", "/engine/pick-executable", "a file dialog for the person: engine_options_set takes the executable's path"),
         ("POST", "/setup/kv-cache-notice/seen", "the window's note that it told the person: engine_options_get says the cache and why"),
         ("POST", "/v1/diagnostics/report/reveal", "shows a report in the person's file manager: diagnostics_report answers its path"),
+        ("POST", "/v1/diagnostics/player-audio", "the window's note on what its player's audio path does: diagnostics_get carries the latest log lines"),
         ("POST", "/v1/diagnostics/logs/reveal", "shows the log folder in the person's file manager: diagnostics_get carries the latest lines"),
         ("GET", "/v1/engine/progress", "the starting page's progress stream: studio_status and engine_logs"),
         ("GET", "/v1/proxy/image", "pictures from the internet relayed for the page"),
@@ -4587,6 +5035,9 @@ mod tests {
         let mut refused = Vec::new();
         let routes = router_routes();
         assert!(routes.len() > 100, "the router read: {routes:?}");
+        for path in ["/v1/score/check", "/v1/score/fix"] {
+            assert!(routes.iter().any(|(method, route)| method == "POST" && route == path), "missing score route POST {path}");
+        }
         let mut covered = vec![false; routes.len()];
         for tool in tools() {
             for (method, path) in reached_by(tool, &file, &image, &mut refused) {
@@ -4610,6 +5061,66 @@ mod tests {
         assert!(stale.is_empty(), "these routes of NOT_TOOLS are reached by a tool: drop them from NOT_TOOLS: {stale:?}");
         let missing: Vec<String> = routes.iter().zip(&covered).filter(|(_, done)| !**done).map(|((method, path), _)| format!("{method} {path}")).collect();
         assert!(missing.is_empty(), "these routes have no tool: give each one, or put it into NOT_TOOLS with why: {missing:?}");
+    }
+
+    #[test]
+    fn the_score_cards_form_tools_reach_the_window_with_their_arguments_and_the_window_answers_each() {
+        let window = include_str!("../../../app/components/CreatePanel.tsx");
+        for (name, arguments) in [
+            ("score_open_abc", json!({ "abc": "X:1\nK:C\nCDEF|" })),
+            ("score_compose_another", json!({ "count": 3 })),
+            ("score_undo", json!({})),
+            ("score_composition_release", json!({})),
+        ] {
+            let tool = tools().iter().find(|tool| tool.name == name).unwrap_or_else(|| panic!("{name} is a tool"));
+            let call = (tool.call)(&arguments).unwrap();
+            let Payload::Window { command, args, .. } = call.payload else { panic!("{name} works the window") };
+            assert_eq!(command, name);
+            assert_eq!(args, arguments);
+            assert!(window.contains(&format!("useBridgeCommand('{command}'")), "the create page answers {command}");
+            assert_eq!(annotations(name)["readOnlyHint"], false, "{name} changes the form");
+        }
+        let abc = tools().iter().find(|tool| tool.name == "score_open_abc").unwrap();
+        assert_eq!((abc.schema)()["required"], json!(["abc"]));
+        let count = tools().iter().find(|tool| tool.name == "score_compose_another").unwrap();
+        assert_eq!((count.schema)()["properties"]["count"]["maximum"], 9);
+        assert!(SKILL.contains("score_undo") && SKILL.contains("score_composition_release"));
+    }
+
+    #[test]
+    fn converter_install_cancel_tools_map_to_delete_routes() {
+        for (name, path) in [
+            ("rvc_apply_install_cancel", "/v1/rvc/apply/setup"),
+            ("seed_vc_install_cancel", "/v1/seed-vc/install"),
+        ] {
+            let tool = tools().iter().find(|tool| tool.name == name).expect(name);
+            assert_eq!((tool.schema)(), nothing());
+            let call = (tool.call)(&json!({})).unwrap();
+            assert_eq!(call.method, Method::DELETE);
+            assert_eq!(call.path, path);
+        }
+    }
+
+    #[test]
+    fn the_quick_queue_tools_carry_samples_previews_and_reseparation() {
+        let tool = |name: &str| tools().iter().find(|tool| tool.name == name).expect(name);
+        let start = (tool("rvc_quick_start").schema)();
+        for field in ["kind", "voice_id", "reference", "start_seconds", "end_seconds", "reseparate"] {
+            assert!(start["properties"].get(field).is_some(), "{field}");
+        }
+        assert_eq!(start["properties"]["kind"]["enum"], json!(["take", "preview"]));
+        assert_eq!(start["properties"]["reference"]["properties"]["model"]["enum"], json!(["seed_vc", "soulx_singer_svc"]));
+        let args = json!({"song_id": "song", "reference": {"song_id": "sample", "start_seconds": 1, "end_seconds": 9, "separate": true, "model": "seed_vc"}, "reseparate": true});
+        let call = (tool("rvc_quick_start").call)(&args).unwrap();
+        let Payload::Json(sent) = call.payload else { panic!("a JSON body") };
+        assert_eq!((call.method, call.path.as_str(), sent), (Method::POST, "/v1/rvc/quick", args));
+        for (name, method) in [("rvc_preview_get", Method::GET), ("rvc_preview_cancel", Method::DELETE)] {
+            let call = (tool(name).call)(&json!({"id": "job"})).unwrap();
+            assert_eq!((call.method, call.path.as_str()), (method, "/v1/rvc/quick/job"));
+        }
+        let install = (tool("seed_vc_install").call)(&json!({"model": "soulx_singer_svc"})).unwrap();
+        let Payload::Json(sent) = install.payload else { panic!("a JSON body") };
+        assert_eq!(sent, json!({"model": "soulx_singer_svc"}));
     }
 
     #[tokio::test]

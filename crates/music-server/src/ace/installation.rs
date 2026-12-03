@@ -1,65 +1,46 @@
-// The four weights of each set in ACE-Step Studio 318cc0ad (model_manager.rs).
-const DIT_TURBO_Q4: Weight = Weight {
-    name: "acestep-v15-turbo-Q4_K_M.gguf",
-    bytes: 1_445_710_272,
-};
-const LM_0_6B_Q8: Weight = Weight {
-    name: "acestep-5Hz-lm-0.6B-Q8_0.gguf",
-    bytes: 709_846_656,
-};
+// Older songs name one of these two encoders; the sets themselves come from the component catalogue.
 const TE_QWEN3_0_6B_Q8: Weight = Weight {
     name: "Qwen3-Embedding-0.6B-Q8_0.gguf",
     bytes: 784_144_960,
-};
-const VAE_STANDARD_BF16: Weight = Weight {
-    name: "vae-BF16.gguf",
-    bytes: 337_420_928,
-};
-const DIT_XL_TURBO_Q4: Weight = Weight {
-    name: "acestep-v15-xl-turbo-Q4_K_M.gguf",
-    bytes: 2_989_922_688,
-};
-const LM_1_7B_Q8: Weight = Weight {
-    name: "acestep-5Hz-lm-1.7B-Q8_0.gguf",
-    bytes: 1_975_837_568,
-};
-const DIT_XL_TURBO_Q6: Weight = Weight {
-    name: "acestep-v15-xl-turbo-Q6_K.gguf",
-    bytes: 4_098_812_992,
-};
-const DIT_XL_TURBO_MXFP4: Weight = Weight {
-    name: "acestep-v15-xl-turbo-MXFP4.gguf",
-    bytes: 2_660_726_464,
-};
-const DIT_XL_TURBO_Q8: Weight = Weight {
-    name: "acestep-v15-xl-turbo-Q8_0.gguf",
-    bytes: 5_305_828_736,
-};
-const LM_4B_Q8: Weight = Weight {
-    name: "acestep-5Hz-lm-4B-Q8_0.gguf",
-    bytes: 4_457_323_648,
-};
-const DIT_XL_TURBO_BF16: Weight = Weight {
-    name: "acestep-v15-xl-turbo-BF16.gguf",
-    bytes: 9_978_530_816,
-};
-const LM_4B_BF16: Weight = Weight {
-    name: "acestep-5Hz-lm-4B-BF16.gguf",
-    bytes: 8_384_454_592,
+    sha256: None,
 };
 const TE_QWEN3_0_6B_BF16: Weight = Weight {
     name: "Qwen3-Embedding-0.6B-BF16.gguf",
     bytes: 1_196_890_592,
+    sha256: None,
 };
-const PROFILES: &[Profile] = &[
-    Profile { id: "minimal", label: "Minimal - 2B turbo Q4_K_M, LM 0.6B (4 GB cards)", weights: [DIT_TURBO_Q4, LM_0_6B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "recommended-light", label: "Light - XL turbo Q4_K_M, LM 1.7B (8 GB cards)", weights: [DIT_XL_TURBO_Q4, LM_1_7B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "balanced", label: "Balanced - XL turbo Q6_K, LM 1.7B (10 GB cards)", weights: [DIT_XL_TURBO_Q6, LM_1_7B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "balanced-mxfp4", label: "Balanced MXFP4 - XL turbo MXFP4, LM 1.7B (8 GB cards). MXFP4: half the DiT memory of Q8_0; an RTX 50 computes it on its tensor cores directly", weights: [DIT_XL_TURBO_MXFP4, LM_1_7B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "quality-q8", label: "Quality - XL turbo Q8_0, LM 4B Q8_0 (13 GB cards)", weights: [DIT_XL_TURBO_Q8, LM_4B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "quality-mxfp4", label: "Quality MXFP4 - XL turbo MXFP4, LM 4B Q8_0 (13 GB cards). MXFP4: half the DiT memory of Q8_0; an RTX 50 computes it on its tensor cores directly", weights: [DIT_XL_TURBO_MXFP4, LM_4B_Q8, TE_QWEN3_0_6B_Q8, VAE_STANDARD_BF16] },
-    Profile { id: "native", label: "Full native - XL turbo BF16, LM 4B BF16 (24 GB cards)", weights: [DIT_XL_TURBO_BF16, LM_4B_BF16, TE_QWEN3_0_6B_BF16, VAE_STANDARD_BF16] },
-];
+
+/// The roles of an ACE-Step set, in the order the engine's model directory is filled.
+pub(crate) const ROLES: [&str; 4] = ["dit", "lm", "text_encoder", "vae"];
+
+/// The model sets of the component catalogue in use, built once per catalogue.
+fn profiles() -> Result<&'static [Profile]> {
+    use crate::components::{self, ModelSets};
+    static CACHE: std::sync::Mutex<Option<(ModelSets, &'static [Profile])>> = std::sync::Mutex::new(None);
+    let mut cache = CACHE.lock().map_err(|_| anyhow::anyhow!("ACE-Step set cache is poisoned"))?;
+    let snapshot = components::model_sets(ENGINE_ID)?;
+    if let Some((seen, list)) = cache.as_ref() {
+        if seen.same_snapshot(&snapshot) {
+            return Ok(*list);
+        }
+    }
+    let leak = |text: &str| -> &'static str { Box::leak(text.to_owned().into_boxed_str()) };
+    let list = snapshot.sets()?
+        .iter()
+        .map(|set| {
+            let label = set.label.get("en").with_context(|| format!("ACE-Step set {} has no English name", set.id))?;
+            let [dit, lm, encoder, vae] = ROLES.map(|role| snapshot.role_file(set, role));
+            let weights = [dit?, lm?, encoder?, vae?].map(|file| {
+                let name = file.path.rsplit('/').next().unwrap_or(&file.path);
+                Weight { name: leak(name), bytes: file.bytes, sha256: Some(leak(&file.sha256)) }
+            });
+            Ok(Profile { id: leak(&set.id), label: leak(label), vram_gb: set.vram_gb, weights })
+        })
+        .collect::<Result<Vec<_>>>()?;
+    let list: &'static [Profile] = Box::leak(list.into_boxed_slice());
+    *cache = Some((snapshot, list));
+    Ok(list)
+}
 
 use super::Launch;
 use anyhow::{bail, Context, Result};
@@ -74,11 +55,13 @@ pub const ENGINE_ID: &str = "acestep-cpp";
 struct Weight {
     name: &'static str,
     bytes: u64,
+    sha256: Option<&'static str>,
 }
 
 struct Profile {
     id: &'static str,
     label: &'static str,
+    vram_gb: f64,
     weights: [Weight; 4],
 }
 
@@ -86,6 +69,7 @@ struct Profile {
 pub struct InstalledProfile {
     pub id: &'static str,
     pub label: &'static str,
+    pub vram_gb: f64,
     pub total_bytes: u64,
     pub ready: bool,
     pub missing: Vec<&'static str>,
@@ -94,7 +78,6 @@ pub struct InstalledProfile {
 
 pub struct Installation {
     executable: Option<PathBuf>,
-    signed_runtime: bool,
     model_roots: Vec<PathBuf>,
     legacy_adapters: Vec<(PathBuf, PathBuf)>,
     data_root: PathBuf,
@@ -112,27 +95,20 @@ fn installation(data_root: &Path) -> Installation {
     )
 }
 
-pub(crate) async fn resolve_installation(
-    data_root: &Path,
-    replay: Option<&serde_json::Value>,
-    probe: crate::engine_catalogue::install::Probe,
-) -> Result<(
-    Installation,
-    Option<crate::engine_catalogue::install::NativeIdentity>,
-)> {
-    let mut install = installation(data_root);
-    let explicit = std::env::var_os("ACE_ENGINE_BIN").is_some()
-        || std::env::var_os("ACE_ENGINE_ROOT").is_some();
-    let signed = crate::engine_catalogue::install::resolve_native(
-        data_root, ENGINE_ID, explicit, replay, probe,
-    )
-    .await?;
-    let identity = signed.map(|(executable, identity)| {
-        install.executable = Some(executable);
-        install.signed_runtime = true;
-        identity
-    });
-    Ok((install, identity))
+/// The files of a model set and their exact sizes, `None` for an unknown set.
+pub(crate) fn profile_weights(id: &str) -> Result<Option<Vec<(&'static str, u64)>>> {
+    Ok(profiles()?
+        .iter()
+        .find(|profile| profile.id == id)
+        .map(|profile| profile.weights.iter().map(|weight| (weight.name, weight.bytes)).collect()))
+}
+
+pub(crate) fn profile_ids() -> Result<impl Iterator<Item = &'static str>> {
+    Ok(profiles()?.iter().map(|profile| profile.id))
+}
+
+pub(crate) fn resolve_installation(data_root: &Path) -> Installation {
+    installation(data_root)
 }
 
 fn installation_from(
@@ -177,7 +153,6 @@ fn installation_from(
     };
     Installation {
         executable,
-        signed_runtime: false,
         model_roots,
         legacy_adapters,
         data_root: data_root.into(),
@@ -249,8 +224,8 @@ impl Installation {
         })
     }
 
-    pub fn profiles(&self) -> Vec<InstalledProfile> {
-        PROFILES
+    pub fn profiles(&self) -> Result<Vec<InstalledProfile>> {
+        Ok(profiles()?
             .iter()
             .map(|profile| {
                 let (root, mut status) = self.profile_root(profile);
@@ -259,7 +234,7 @@ impl Installation {
                 }
                 status
             })
-            .collect()
+            .collect())
     }
 
     fn profile_adapters(&self, profile: &Profile, root: &Path) -> Vec<crate::adapters::Installed> {
@@ -297,7 +272,7 @@ impl Installation {
     }
 
     pub fn launch(&self, profile_id: &str) -> Result<Launch> {
-        let profile = PROFILES
+        let profile = profiles()?
             .iter()
             .find(|profile| profile.id == profile_id)
             .with_context(|| format!("unknown ACE-Step profile {profile_id}"))?;
@@ -305,7 +280,8 @@ impl Installation {
     }
 
     pub fn launch_replay(&self, profile_id: &str, replay: &serde_json::Value) -> Result<Launch> {
-        let declared = PROFILES.iter().find(|profile| profile.id == profile_id);
+        let profiles = profiles()?;
+        let declared = profiles.iter().find(|profile| profile.id == profile_id);
         let slots = [
             ("synth_model", "dit", 0),
             ("lm_model", "lm", 1),
@@ -324,7 +300,7 @@ impl Installation {
 
         let resolve = |(key, kind, index): (&str, &str, usize)| -> Result<Weight> {
             match replay.get(key).and_then(serde_json::Value::as_str) {
-                Some(name) => released_replay_weight(kind, name)
+                Some(name) => released_replay_weight(profiles, kind, name)
                     .with_context(|| format!("ACE-Step replay model {name} is not in the released {kind} catalogue")),
                 None => declared.map(|profile| profile.weights[index])
                     .with_context(|| format!("ACE-Step replay needs the original {key} filename or a recorded profile")),
@@ -345,6 +321,7 @@ impl Installation {
         let mut profile = Profile {
             id: "legacy-replay",
             label: "ACE-Step replay",
+            vram_gb: 0.0,
             weights: [dit, lm, encoders[0], vae],
         };
         if declared.is_none() && !self.profile_root(&profile).1.ready {
@@ -409,19 +386,12 @@ impl Installation {
         let (source, _) = self.profile_root(profile);
         let adapters_root = self.adapter_root(source, replay)?;
         let models_root = profile.prepare_directory(source)?;
-        let managed = self.signed_runtime || crate::native_music_runtime::installed(&self.data_root, ENGINE_ID)
+        let managed = crate::native_music_runtime::installed(&self.data_root, ENGINE_ID)
             .is_some_and(|path| path == *executable);
         let mut device = std::env::var("ACE_DEVICE").ok().filter(|value| !value.trim().is_empty());
         let mut cuda_backend = std::env::var_os("ACE_CUDA_BACKEND").map(PathBuf::from);
         if managed && cuda_backend.is_none() && device.as_deref().is_none_or(|label| label.starts_with("CUDA")) {
-            cuda_backend = crate::native_music_runtime::cuda_backend(executable).or_else(|| {
-                if !self.signed_runtime || crate::native_music_runtime::cuda_build().is_none() {
-                    return None;
-                }
-                let library = if cfg!(windows) { "ggml-cuda.dll" } else { "libggml-cuda.so" };
-                let path = executable.parent()?.join(library);
-                path.is_file().then_some(path)
-            });
+            cuda_backend = crate::native_music_runtime::cuda_backend(executable);
             if cuda_backend.is_some() && device.is_none() {
                 device = Some("CUDA0".into());
             }
@@ -444,15 +414,14 @@ impl Profile {
             .weights
             .iter()
             .filter_map(|weight| {
-                weight
-                    .metadata(&root.join(weight.name))
-                    .is_none()
+                (!crate::downloads::model_file_matches(weight.bytes, weight.sha256, &root.join(weight.name)))
                     .then_some(weight.name)
             })
             .collect();
         InstalledProfile {
             id: self.id,
             label: self.label,
+            vram_gb: self.vram_gb,
             total_bytes: self.weights.iter().map(|weight| weight.bytes).sum(),
             ready: missing.is_empty(),
             missing,
@@ -556,14 +525,15 @@ mod tests {
 
     #[test]
     fn catalogue_uses_the_release_profile_ids_and_exact_totals() {
-        assert_eq!(PROFILES.len(), 7);
+        let profiles = profiles().unwrap();
+        assert_eq!(profiles.len(), 7);
         let root = Path::new("this-path-does-not-need-to-exist");
-        let minimal = PROFILES[0].status(root);
+        let minimal = profiles[0].status(root);
         assert_eq!(minimal.id, "minimal");
         assert_eq!(minimal.total_bytes, 3_277_122_816);
         assert_eq!(minimal.missing.len(), 4);
         assert!(!minimal.ready);
-        let native = PROFILES[6].status(root);
+        let native = profiles[6].status(root);
         assert_eq!(native.id, "native");
         assert_eq!(native.total_bytes, 19_897_296_928);
     }
@@ -575,22 +545,27 @@ mod tests {
         let profile = Profile {
             id: "test",
             label: "Test",
+            vram_gb: 0.0,
             weights: [
                 Weight {
                     name: "dit.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "lm.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "encoder.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "vae.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
             ],
         };
@@ -630,7 +605,7 @@ mod discovery_tests {
     use studio_hub_client::neighbors::Neighbor;
 
     #[test]
-    fn registered_portable_ace_keeps_weights_beside_their_source_volume() {
+    fn native_music_registered_portable_ace_prefers_a_complete_verified_root() {
         let tempfile = std::env::temp_dir().join(format!("ace-discovery-{}", uuid::Uuid::now_v7()));
         let own = tempfile.join("new/data");
         let portable = tempfile.join("portable");
@@ -654,22 +629,27 @@ mod discovery_tests {
         let profile = Profile {
             id: "portable",
             label: "Portable",
+            vram_gb: 0.0,
             weights: [
                 Weight {
                     name: "dit.gguf",
                     bytes: 3,
+                    sha256: Some("ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"),
                 },
                 Weight {
                     name: "lm.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "encoder.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
                 Weight {
                     name: "vae.gguf",
                     bytes: 3,
+                    sha256: None,
                 },
             ],
         };
@@ -727,6 +707,15 @@ mod discovery_tests {
         for weight in profile.weights {
             fs::write(own_models.join(weight.name), b"xyz").unwrap();
         }
+        let invalid = profile.status(&own_models);
+        assert!(!invalid.ready);
+        assert_eq!(invalid.missing, ["dit.gguf"]);
+        assert_eq!(discover(None, None).profile_root(&profile).0, source);
+        let own_dit = own_models.join("dit.gguf");
+        let invalid_time = fs::metadata(&own_dit).unwrap().modified().unwrap();
+        fs::write(&own_dit, b"abc").unwrap();
+        fs::File::options().write(true).open(&own_dit).unwrap()
+            .set_modified(invalid_time + std::time::Duration::from_secs(5)).unwrap();
         assert_eq!(discover(None, None).profile_root(&profile).0, own_models);
         let explicit_missing = tempfile.join("explicit-missing");
         let explicit = discover(
@@ -742,14 +731,14 @@ mod discovery_tests {
 
 // Additional variants from the released ACE-Step Studio 318cc0ad catalogue.
 // Legacy custom sets store their concrete model filenames in the replay.
-fn released_replay_weight(kind: &str, name: &str) -> Option<Weight> {
+fn released_replay_weight(profiles: &[Profile], kind: &str, name: &str) -> Option<Weight> {
     let index = match kind {
         "dit" => 0,
         "lm" => 1,
         "vae" => 3,
         _ => return None,
     };
-    if let Some(weight) = PROFILES
+    if let Some(weight) = profiles
         .iter()
         .map(|profile| profile.weights[index])
         .find(|weight| weight.name == name)
@@ -932,5 +921,5 @@ fn released_replay_weight(kind: &str, name: &str) -> Option<Weight> {
     extra
         .iter()
         .find(|(filename, _)| *filename == name)
-        .map(|&(name, bytes)| Weight { name, bytes })
+        .map(|&(name, bytes)| Weight { name, bytes, sha256: None })
 }

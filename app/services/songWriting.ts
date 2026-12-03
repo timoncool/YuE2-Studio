@@ -36,7 +36,18 @@ export function styleLint(text: string, hints: Record<StyleRule, string> = style
 }
 
 export type LyricSection = { tag: string; body: string };
-export const SECTION_PRESETS = ['Intro', 'Verse', 'Pre-Chorus', 'Chorus', 'Hook', 'Bridge', 'Refrain', 'Outro', 'Instrumental', 'Interlude'];
+export const SECTION_PRESETS = {
+  Intro: 'section_intro',
+  Verse: 'section_verse',
+  'Pre-Chorus': 'section_preChorus',
+  Chorus: 'section_chorus',
+  Hook: 'section_hook',
+  Bridge: 'section_bridge',
+  Refrain: 'section_refrain',
+  Outro: 'section_outro',
+  Instrumental: 'section_instrumental',
+  Interlude: 'section_interlude',
+} as const;
 const SECTION_CYCLE = ['Verse', 'Pre-Chorus', 'Chorus', 'Bridge', 'Outro', 'Intro'];
 export const STYLE_LANGUAGES = ['English', 'Russian', 'Chinese', 'Mandarin', 'Japanese', 'Korean', 'Spanish', 'French', 'German', 'Italian', 'Portuguese'];
 const TEMPO = /^(?:(\d{2,3})\s*bpm|bpm\s*(\d{2,3}))$/i;

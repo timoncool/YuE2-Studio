@@ -13,8 +13,7 @@
     (GTX 900/1000, Titan X/Xp/V, Tesla M40, P40, P100, V100). CUDA 12 also serves
     supported newer cards with a compatible driver below 580. Both packages include
     native images for 7.5, 8.0, 8.6, 8.9, 9.0 and `sm_120a` for GeForce RTX 50.
-    CUDA 12 adds 5.2, 6.0, 6.1 and 7.0. The [speed and memory figures](benchmarks.md)
-    are from the RTX 4090. [NVIDIA compute capabilities](https://developer.nvidia.com/cuda/gpus)
+    CUDA 12 adds 5.2, 6.0, 6.1 and 7.0. [NVIDIA compute capabilities](https://developer.nvidia.com/cuda/gpus)
   - **AMD or Intel — experimental on Vulkan.** The engine can use the card's own Vulkan
     driver. On Windows x64, compatible AMD cards can also install the optional HIP (ROCm)
     component from **Settings → Local engine**; choose **Install HIP component**, then
@@ -109,6 +108,10 @@ In YuE2 Studio 5.0, open **Library → Import → ACE-Step or MiniMax library**.
 The preview shows the source folder, songs, playlists and space needed on the destination drive. Expand a song to see which files are available and which are missing. Once you have the right library, select **Copy library into YuE2**. The original library stays in place. You can run the import again; the summary distinguishes new songs and playlists from items already imported.
 
 Open an imported song in **Library** to play the original recording. To make a new song with the familiar engine, open **Create** and select the native ACE-Step or MiniMax engine and model.
+
+Keep the old ACE-Step or MiniMax studio with its models, components, LoRA and songs until the import has finished and the songs play in YuE2; remove or uninstall it only after that.
+
+**Which model to start with on a small machine.** On a Mac with an M chip and 16 GB of memory, or a graphics card with 8 GB or less, start with the ACE-Step **light** set; with 24 GB or more on a Mac, or a card with 16 GB or more, YuE2 and MiniMax Music3 run well too. On a MacBook Air with an M3 and 16 GB, a YuE2 light song took 20–30 minutes (sometimes 60–120), an ACE-Step light song 10–20 minutes. This advice comes from [pull request #575](https://github.com/timoncool/YuE2-Studio/pull/575) by john-data-chen.
 
 ### Install Windows runtime archives manually
 

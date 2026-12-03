@@ -8,122 +8,58 @@ use std::path::Path;
 use anyhow::{bail, Result};
 
 const PINNED: &[(&str, &str)] = &[
-    (crate::audio_cpp_soulx::SVS_URL, crate::audio_cpp_soulx::SVS_SHA),
-    (crate::audio_cpp_soulx::SVC_URL, crate::audio_cpp_soulx::SVC_SHA),
     (crate::acpp::SOXR_URL, "1c2177da4871f1713b666f576f83be649980b66d783723d9572a0ffffe67fe26"),
-    ("https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/32c1ce1fea57a513eb9386aa62408d47b1cf7ab2/RVC-GGUF/rvc-f16.gguf", "09bd8f233e7ae82697826513c94d754c3904e58e30ad503b83437defccf99a72"),
-    ("https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip", "d534d98b0b453a98914dbf3adf47d7e84b55037abf02f87466439e1dcef581ed"),
-    ("https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.5.1.27-archive.zip", "c946e1c825e05895747a95ed4fee18030b08052c09783b9b7b19818fd2e31f58"),
     ("https://developer.download.nvidia.com/compute/cuda/redist/libcufft/windows-x86_64/libcufft-windows-x86_64-12.4.0.43-archive.zip", "69d0ad8dc3a1be66f01a748a8206d0ceaafa56939474663fbe790dc3e91d2009"),
     ("https://files.pythonhosted.org/packages/20/e2/fc9a0e985249d873150276d5afb02e39a66817fedbf1a385724393e505ed/nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "623f43027d40d44ceadf0043f002bd25cf353e8f13ce90b9a87057019f560661"),
-    ("https://files.pythonhosted.org/packages/7a/38/bdd540bf511d2c9b6f9efc71a81c60cb88e295be0b9312b61d19bbed2212/nvidia_cublas-13.8.0.4-py3-none-manylinux_2_27_x86_64.whl", "9f17797dfcc048694461f4e47de17d2e3c25adf172ef723d2db0a07cd8744b89"),
     ("https://files.pythonhosted.org/packages/76/bf/3fea3d1c6262bded26ae00e3106432d63235954965d7785f5051ac146651/nvidia_cufft-12.4.0.43-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "0e8385013596b112d29c9ce8c63dc575b308d77636c7169104e18714f03961a8"),
     ("https://files.pythonhosted.org/packages/95/f4/61e6996dd20481ee834f57a8e9dca28b1869366a135e0d42e2aa8493bdd4/nvidia_cufft_cu12-11.4.1.4-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "c67884f2a7d276b4b80eb56a79322a95df592ae5e765cf1243693365ccab4e28"),
-    ("https://files.pythonhosted.org/packages/98/8a/3431271f6344874b8f1ac03f16b3d679c91493f8da63f716160403e6d0a0/nvidia_cuda_runtime-13.4.92-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "9641f797da20ce1dd8e779b6e96d08cf9ba564cec8e8225458811ee26423f3a5"),
-    ("https://files.pythonhosted.org/packages/bc/46/a92db19b8309581092a3add7e6fceb4c301a3fd233969856a8cbf042cd3c/nvidia_cuda_runtime_cu12-12.9.79-py3-none-manylinux2014_x86_64.manylinux_2_17_x86_64.whl", "25bba2dfb01d48a9b59ca474a1ac43c6ebf7011f1b0b8cc44f54eb6ac48a96c3"),
-    ("https://files.pythonhosted.org/packages/cb/c0/0a517bfe63ccd3b92eb254d264e28fca3c7cab75d07daea315250fb1bf73/nvidia_cublas_cu12-12.9.2.10-py3-none-manylinux_2_27_x86_64.whl", "e4f53a8ca8c5d6e8c492d0d0a3d565ecb59a751b19cfdaa4f6da0ab2104c1702"),
     ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-linux-cuda13-x64.tar.gz", "807f59113f17eb706bc7289155bdf507d05ae01650a5c2ccd9685f5574e9cd04"),
     ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-linux-cpu-x64.tar.gz", "65eb3cf26dfed0a23f01906a9f179ae7ab503f2bdac4f411e49ec902a5addafd"),
     ("https://github.com/chenmozhijin/BSRoformer.cpp/releases/download/v0.1.0/BSRoformer-macos-arm64.tar.xz", "d0fc45181d31dcceea99c3828378f4a7376e52e7fdbc43e29a07e806785b4c9a"),
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-cuda13-x64.zip", "c89128404d29c52ac0efed1a1072a76b277ccf13a33247611032746932e8d032"),
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-cpu-x64.zip", "0b212654ea598503992119328daec051bbce5f14b73808c5cc588f278817f908"),
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-cuda12-x64.zip", "72211af3451d9d4266406da8039a3ecdd9eabde1373cd235ff408711af8f7400"),
-    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-windows-vulkan-x64.zip", "fc82682b4071d065e2e3e84998817877a4d936da7fbb3e580799904c54a6a4ab"),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-cuda13-x64.zip", "151d8d38a2159107c17c9b528261a0be89d5f85a73110594056e938697b64d1b"),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-cpu-x64.zip", "d2fa6bbfd7174edb23114f1774aa9039c59207e8163f2af1adb1a0e573e1c2cf"),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-cuda12-x64.zip", "a7df43938ce9aebe6106768214076b4194af40d0ca9dfa98ea70252903ebecc2"),
+    ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.2/BSRoformer-windows-vulkan-x64.zip", "12ca40c094e1feb69b4c9de512c694681ed7bed55260c6d86bd1e6755ae58755"),
     ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-linux-cuda12-x64.tar.gz", "82540c02b5a9730137b0059ffda8c0c79b589a649af554dff1f88867a6c7444d"),
     ("https://github.com/timoncool/BSRoformer.cpp/releases/download/studio-0.1.1/BSRoformer-linux-vulkan-x64.tar.gz", "d0b6acc7b4b05c453bbfe99ea8154251fde4d96b2edd957fdab6e596f7a64927"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b11236/cudart-llama-bin-win-cuda-12.4-x64.zip", "8c79a9b226de4b3cacfd1f83d24f962d0773be79f1e7b75c6af4ded7e32ae1d6"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-bin-win-cuda-13.5-x64.zip", "c2bf4cc202bfbaaa7a0b75f5082457c3811326947bb216059b72839d844e9cba"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-b12556-bin-ubuntu-cuda-12.8-x64.tar.gz", "cd8cd6af77de4137b399da187ff48ae16f6a09c9e14a76832d1f62b430396b42"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/cudart-llama-b12556-bin-ubuntu-cuda-13.5-x64.tar.gz", "0c6e5cc050df6d3860bb41c197c19935596dee03c759c6aab7b6d4dca69cc890"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-macos-arm64.tar.gz", "eb92254d5ada74c6753bd6ef0d23f498ffe2872b7222043eb48743abcaac8333"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-cuda-12.8-x64.tar.gz", "8899c2bf48e50dbd089ce128c51aa7924f7fe204fc479303a1929be2da1bcc26"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-cuda-13.5-x64.tar.gz", "3a0bf2925d2df14161b371663628d208d8ac52538fc43987f89d03c2a289dac4"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-vulkan-x64.tar.gz", "75ea69b93eea3abfb9539cc0bb21701cfa1f7f791e6fc30b290eab4d5dbcee4f"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-ubuntu-x64.tar.gz", "1a573b6089d29c9048eefe8497dd40cac4115400f223d33f2a71e506bf6d5b18"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cpu-x64.zip", "98882a3ca45688ffa585c3adba49213ca90c5b2dbbf1bc2af41ac437a0987d17"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-12.4-x64.zip", "e18df7a7189e1446ca338aa4f04529acb4dce7537164baed2fbc624e48864932"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-cuda-13.5-x64.zip", "dde6d3f922b2225574ba32fe4bad227fb4784a8a5ebabc78c69fb3da7979ae23"),
-    ("https://github.com/ggml-org/llama.cpp/releases/download/b12556/llama-b12556-bin-win-vulkan-x64.zip", "73f3346fbbad14db8f5a5b35c4e9dbae7debf306309bfc77aca4a17096cb2f93"),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-linux-x64-1.31.1.tgz", "c849e36a1ef3e22d4ff217b9d1ce4a3cf5b9467b975610913ae959ad5b16bdc9"),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-osx-arm64-1.31.1.tgz", "2e1344a1926ee50eb25b38153cb6992c3567515aef0e677a1a520a1798896d6f"),
     ("https://github.com/timoncool/onnxruntime/releases/download/v1.31.1/onnxruntime-win-x64-1.31.1.zip", "5869e26bb25314375f2d5ef1877e3ea06b1543d6c710e6e4a1ec2f7177ab4b2c"),
-    ("https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-linux-x64-1.32.0.tgz", "bb169b7e374731730d2ae406fb39de7be4b315f413a9132efe896261c31bb503"),
-    ("https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-osx-arm64-ventura-1.32.0.tgz", "ac878e088ace714688c184d8e3e1030b088af1f02a0abbd756af3e022ed38595"),
-    ("https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip", "aaa1d04fcf86bd31e84b90bc0cbde80e632bd0720dcc5d8ba05c4fe45c09d127"),
-    ("https://github.com/mosynthkey/beat_this_cpp/raw/07ab790a9ec2eda8093d52d249e3ec4f0510ee72/onnx/beat_this.onnx", "c5c1466e08abdb03fdeb50668a06f244b787d564c212490482231a9cfbe9ccbd"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70/ace-caption-windows-x64.zip", "254af78ec1254ad2d141afb12f5dc20014dcbbb2387eed1b63a975d5ee46a52a"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70/hotstep-tools-cuda-windows-x64.zip", "f423135405e51ed861b51ad1fa8dc108d891914951915eb54e18c03b8271331a"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70-xcr0/ace-caption-xcr0-windows-x64.zip", "934bb5841e2deaa12db73e6cd29ac3f205e1a3e10e0a19a9809113fc989dbee5"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-75923e70-xcr0/hotstep-tools-xcr0-cuda-windows-x64.zip", "c7fd3d093a1ed769d7d6159cd4c8fadf70105d360470597cc96067cbcba9893b"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-479cbeb8-xcr0/hotstep-tools-479cbeb8-xcr0-cuda-windows-x64.zip", "892e370c877232edf0bb0228eac3ed54eec8c264d49f2457d3534cca5d2ab0ff"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-479cbeb8-xcr0/ace-caption-479cbeb8-xcr0-windows-x64.zip", "6423f74c630f0e240983748ea16d8670e241bcc834f73d9db9399a45d118b33c"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/hotstep-tools-a67f6cba-xcr0-cuda-windows-x64.zip", "edf74915aab86894388f3cd79c183389e844b4e2480ac44f338747feb2eb8f6c"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/ace-caption-a67f6cba-xcr0-windows-x64.zip", "efa507760b10f9e290244ab23a204636d96224f9ca2f6aaada251a450e878a3f"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/hotstep-tools-a67f6cba-xcr0-cuda-linux-x64.tar.gz", "7c838b478c53e613246d8bfadd649ab428d54de9733bbaa61a369684e9fa9f88"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-a67f6cba-xcr0/hotstep-tools-a67f6cba-xcr0-cuda12-linux-x64.tar.gz", "f80337a81bbd66baf0bc8dadf37bd3e59d19ef615c10e28d7625230cddaea786"),
     ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-trainer-75923e70-cuda12/hotstep-trainer-cuda12-backend-windows-x64.zip", "63bb122cb2634146a578be1635f4456a218679a3b500532a30d0c04d0e54383f"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/LICENSE.md", "42f43bf4dc72ef422f91f6ca143f4514e21a68b353940d99091c1addcd0aee79"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/README.md", "ddc82a301a1b59035eefcc1a8b2ec90d56257104df7365b00493c58135a6b029"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/added_tokens.json", "228ddf33a2c2b94033dc0fad8e7847b554b1c9f7d2054f5455ffd562b6a30dc7"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/config.json", "9d823d0eacddfc5ee920fac73897abfd29fbecac7d9e49b5d8e7f0bd63a56144"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/generation_config.json", "e20fb70a44ce2b3cb3b2bbbea852e064638563b072719640a286d2a6865066e1"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/merges.txt", "2df2990a395e35e8dfbc7511e08c12d56018d8d04691e0133e5d63b21e154dc6"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/model.safetensors", "0121a185b87ada7497f22dfbcd6c86b5f599b69dfcc8676e37f36447caf0b630"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/normalizer.json", "bf1c507dc8724ca9cf9903640dacfb69dae2f00edee4f21ceba106a7392f26dd"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/preprocessor_config.json", "654cf18d3e163b948ceaf9766da56ce0b52de265d58673cf61c9376f126bd499"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/special_tokens_map.json", "baea4ea09372eb4fca86b4e4346139fd73cb807d5087e9de0948e971739c3e74"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/tokenizer.json", "00e6dce8d06acafefaea8d5d1e57e89c69b3237d08ecbe2bf6eb7124e248bcde"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/tokenizer_config.json", "3089ab61ce4745667a41e91620081cd3e7d61a9ae1f79fdf91b1bc8983916f4e"),
-    ("https://huggingface.co/nyralabs/CrisperWhisper2.0_turbo/resolve/de0369c8a68025b7f6e86387b6eb5a3b369787c8/vocab.json", "6788c80b082e9b0d1393147d3a3e62ba19285ac0c82ace8e5ef00f37ead58971"),
-    ("https://huggingface.co/audio-cpp/audio.cpp-gguf/resolve/462b4cec041e06ffb3d8fcf0d8c655051b1cd9f5/HTDemucs-6stems-GGUF/htdemucs-6stems-f16.gguf", "1db9bd58af6995d8caab209c99f5a284212e5bd0654fbfd7e50ce1d5ac140ba9"),
-    ("https://huggingface.co/chenmozhijin/BSRoformer-GGUF/resolve/df802a6773d25ba6ef785ff619daa3e510503168/GaboxR67/MelBandRoformers/melbandroformers/vocals/voc_fv6-Q8_0.gguf", "2cd84c9f24513749b0cb1a6ab3e3be5c5e2f7d0e8533e50512c1f394d2828a73"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-large/resolve/87f4bf981f56f90fb5043153b3f54af3c3053da9/config.json", "16bedd02b18770e43740419b0d5777f231047e96e8987f498e8a1123c39c9852"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-large/resolve/87f4bf981f56f90fb5043153b3f54af3c3053da9/model.safetensors", "ac4eb6ea87dfc26b6ca6b954c6b967ab87ad4c7d08e078b25214f13ed051f397"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-medium/resolve/27246ba68bd4d8f98bdec10a6edf8d7cf42a8826/config.json", "43e13a70fc9ae0af36b7447c06f3eac2282daeb69d79c1ff840ede7fdaa26a3b"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-medium/resolve/27246ba68bd4d8f98bdec10a6edf8d7cf42a8826/model.safetensors", "ac80adbdf85d87231735fd948af7013441c0afced316c4e9067fd5d8a7fb97ec"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-small/resolve/31a8f75d6a8b5383fd71ad1371dc1620389ab722/config.json", "3008fc481e4a1cd978e337eb3759260c270892204db5039235ac939e1f42aeb2"),
-    ("https://huggingface.co/cocktailpeanut/muscriptor-small/resolve/31a8f75d6a8b5383fd71ad1371dc1620389ab722/model.safetensors", "bbd482c786b895cf7d8f44185073d951adae2ebb8a66f82ca84cd1f84569549c"),
-    ("https://huggingface.co/google/gemma-4-12B-it-qat-q4_0-gguf/resolve/29d097773436b69ff9feafd636ab4cf873786537/gemma-4-12b-it-qat-q4_0.gguf", "93567e57a8fe10b23569b9d9ec38cd005deedf71e29477c421a4b83f418a538b"),
-    ("https://huggingface.co/google/gemma-4-E4B-it-qat-q4_0-gguf/resolve/4b4a2c1d584be7264f87aac328a1bc739ce81b6c/gemma-4-E4B_q4_0-it.gguf", "676c35070db6dbe52f93e9c864ee0fba4eddea94b9c875d9cb10daff453fbaee"),
-    ("https://huggingface.co/nerualdreming/MOSS-Music-8B-Instruct-GGUF/resolve/0b4eac01086c26baf93238aa8b142ec07b3ae56d/moss-lm-q4_k_m.gguf", "bc2783b68fee6dac606599c4b8f15bff5e37913b8d10fbfb8c550f5667dee3e8"),
-    ("https://huggingface.co/scragnog/MOSS-Music-8B-Instruct-GGUF/resolve/9fe86435bd542bf29cbf4984e9e0ab0ea8ca7e00/moss-aud-f16.gguf", "014b971719a9b46586ea78ea3d15f39ac0f1932678e30c72fa63222f8aea5f79"),
-    ("https://huggingface.co/scragnog/MOSS-Music-8B-Instruct-GGUF/resolve/9fe86435bd542bf29cbf4984e9e0ab0ea8ca7e00/moss-lm-q8_0.gguf", "482e1e82c66f819401708c82b3eaa1dd6635c68a211f03b645b0055d0b7b031b"),
-    ("https://huggingface.co/scragnog/YuE2-GGUF/resolve/eb7de0903bf4dfbd14a2384ae0c0d14150cfa2c7/checkpoints/yue2_3b_int8_convrot.safetensors", "96fe199377309001ed8cd26a944baeee8cc31a20ba7c36d1d3c0a7e1f4149db6"),
-    ("https://huggingface.co/scragnog/YuE2-GGUF/resolve/eb7de0903bf4dfbd14a2384ae0c0d14150cfa2c7/mms-fa/mms-fa-f32.gguf", "2a7df904c5f7d18f595da03e9636541686dfe41292d983e4dc7bfeb11b71b7c3"),
-    ("https://huggingface.co/scragnog/YuE2-GGUF/resolve/eb7de0903bf4dfbd14a2384ae0c0d14150cfa2c7/sheetsage2-f16.gguf", "6a205c7ca90f60b388d925c0e4aea8f4ed8bb4404520bb49dbd095d1b7320bd1"),
-    ("https://huggingface.co/scragnog/YuE2-GGUF/resolve/eb7de0903bf4dfbd14a2384ae0c0d14150cfa2c7/yue2-tok-f16.gguf", "aaea8c9fb75bf83baf3b99bac27a0eba61029e747df703a11e91a53309695687"),
-    ("https://huggingface.co/scragnog/YuE2-GGUF/resolve/eb7de0903bf4dfbd14a2384ae0c0d14150cfa2c7/yue2-vae-standard-f32.gguf", "c4ffc363b246f404c1d150075da4c41c4a031524036042ce45aeb500d4d5fe71"),
-    ("https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-Q5_K_M.gguf", "32c554c7d1338a23837ae39b3db482213a4a642f96df3b2619f516a2375d16cd"),
-    ("https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-Q6_K.gguf", "6f394336500bb5409bd68c31aa9d75097b5e6104f6cf30c82a09a7b64df41faf"),
-    ("https://huggingface.co/unsloth/gemma-4-12b-it-GGUF/resolve/fc034cfff751157913579611efad8462ac1be606/gemma-4-12b-it-Q8_0.gguf", "f20e7ff1be28c283eeeb18fc895733791c56a5851d5cd3fe9691b7f7d12afa72"),
+    ("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-trainer-a67f6cba-cuda12/hotstep-trainer-cuda12-backend-windows-x64.zip", "90bae10f83535445b14fc09469216f0ff382812ecf9353723f48376d5f223cbd"),
 ];
 
 /// The SHA-256 the pin at `url` names: this table, then the transcribe.cpp builds and models of the shared binding,
 /// then audio.cpp's server archives and the CUDA 12 wheels of the shared client.
 pub fn sha256(url: &str) -> Option<&'static str> {
-    if url == crate::audio_cpp_ace_step::ASSET.url {
-        return Some(crate::audio_cpp_ace_step::SHA256);
-    }
-    if let Some(sha) = crate::audio_cpp_yue2::sha256(url) {
+    #[cfg(test)]
+    if let Some((_, sha)) = TEST_CATALOGUE_PIN.get().filter(|(address, _)| *address == url) {
         return Some(sha);
     }
-    if let Some(sha) = crate::training::base_asset_sha(url)
-        .or_else(|| crate::engine_hip::archive_sha(url))
+    if let Some(sha) = crate::components::sha256(url) {
+        return Some(sha);
+    }
+    if let Some(sha) = crate::engine_hip::archive_sha(url)
         .or_else(|| crate::native_music_runtime::sha256(url))
     {
         return Some(sha);
     }
-    if let Some(sha) = crate::hotstep_cover_assets::sha256(url).or_else(|| crate::hotstep_sa3_assets::sha256(url)).or_else(|| crate::hotstep_sa3_train_assets::sha256(url)).or_else(|| crate::hotstep_heartmula_assets::sha256(url)).or_else(|| crate::hotstep_generation::sha256(url)) { return Some(sha); }
-    if url == crate::audio_cpp_heartmula::ASSET.url {
-        return Some(crate::audio_cpp_heartmula::SHA256);
-    }
-    if url == crate::audio_cpp_stable_audio::ASSET.url {
-        return Some(crate::audio_cpp_stable_audio::SHA256);
-    }
+    if let Some(sha) = crate::hotstep_cover_assets::sha256(url).or_else(|| crate::hotstep_sa3_train_assets::sha256(url)) { return Some(sha); }
     if let Some((_, sha256)) = PINNED.iter().find(|(pinned, _)| *pinned == url) {
         return Some(sha256);
     }
     if let Some(download) = dub_tcpp::Build::ALL.iter().map(|build| build.download()).find(|download| download.url == url) {
         return Some(download.sha256);
-    }
-    if let Some(model) = dub_tcpp::MODELS.iter().find(|model| model.download.url == url) {
-        return Some(model.download.sha256);
     }
     if let Some(sha256) = crate::community::sha256(url) {
         return Some(sha256);
@@ -139,20 +75,31 @@ pub fn sha256(url: &str) -> Option<&'static str> {
         .map(|asset| asset.sha256)
 }
 
+#[cfg(test)]
+thread_local! {
+    pub(crate) static TEST_CATALOGUE_PIN: std::cell::Cell<Option<(&'static str, &'static str)>> = const { std::cell::Cell::new(None) };
+}
+
 /// The SHA-256 of the file downloaded from `url`, checked against the pin: a file that differs is removed and the
 /// download fails with both hashes.
 pub fn check(url: &str, file: &Path) -> Result<String> {
+    check_expected(sha256(url), file)
+}
+
+pub(crate) fn check_expected(expected: Option<&str>, file: &Path) -> Result<String> {
     let got = crate::install_record::sha256_of(file)?;
-    if let Some(pinned) = sha256(url).filter(|pinned| *pinned != got) {
-        let _ = std::fs::remove_file(file);
+    if let Some(pinned) = expected.filter(|pinned| *pinned != got) {
+        use anyhow::Context as _;
+        std::fs::remove_file(file).with_context(|| format!(
+            "{}: its SHA-256 {got} differs from the pinned {pinned}; could not remove the file", file.display()
+        ))?;
         bail!("{}: its SHA-256 {got} differs from the pinned {pinned}; the file is removed, download it again", file.display());
     }
     Ok(got)
 }
 
-/// Whether a neighbour's file staged at `staged` is the pin's: its hash when the pin names one.
-pub fn accepts(url: &str, staged: &Path) -> bool {
-    match sha256(url) {
+pub(crate) fn accepts_expected(expected: Option<&str>, staged: &Path) -> bool {
+    match expected {
         Some(pinned) => crate::install_record::sha256_of(staged).is_ok_and(|got| got == pinned),
         None => true,
     }
@@ -167,30 +114,22 @@ const PICKED: &[(&str, &str, &str)] = &[
     ("https://files.pythonhosted.org/packages/20/ee/29955203338515b940bd4f60ffdbc073428f25ef9bfbce44c9a066aedc5c/nvidia_cufft_cu12-11.4.1.4-py3-none-win_amd64.whl", "cufft64_11.dll", "5b90655ca9cdf5d91cbdf2c72b995ec937eed0aef2d6954370c711b45c929b35"),
     ("https://files.pythonhosted.org/packages/20/e2/fc9a0e985249d873150276d5afb02e39a66817fedbf1a385724393e505ed/nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "cublas64_12.dll", "52ce5ba0ec5327d39be6021f0f9362d2ed4d64d7206f9b5afc06398d827b8e82"),
     ("https://files.pythonhosted.org/packages/20/e2/fc9a0e985249d873150276d5afb02e39a66817fedbf1a385724393e505ed/nvidia_cublas_cu12-12.9.2.10-py3-none-win_amd64.whl", "cublasLt64_12.dll", "71705a7cf0923f4ab034d0d2620bbfc989ff669ac3d79f868b7a7c597ca559c5"),
-    ("https://files.pythonhosted.org/packages/cb/c0/0a517bfe63ccd3b92eb254d264e28fca3c7cab75d07daea315250fb1bf73/nvidia_cublas_cu12-12.9.2.10-py3-none-manylinux_2_27_x86_64.whl", "libcublas.so.12", "5757ab5839fb4f203ca47ecb336110d10f4a5606b1e097f195fbca89774569e2"),
-    ("https://files.pythonhosted.org/packages/cb/c0/0a517bfe63ccd3b92eb254d264e28fca3c7cab75d07daea315250fb1bf73/nvidia_cublas_cu12-12.9.2.10-py3-none-manylinux_2_27_x86_64.whl", "libcublasLt.so.12", "2c9006a75c74b3bea2dc7ae2ec38ab038b0e45ea02cb4b717a915e8a5796acb1"),
 ];
 
 /// The SHA-256 of the file `name` a pick takes out of the package at `url`, when the package lists it.
 pub fn picked(url: &str, name: &str) -> Option<&'static str> {
+    if let Some(list) = crate::components::contents(url) {
+        return list.iter().find(|(file, _)| *file == name).map(|(_, sha256)| *sha256);
+    }
     PICKED.iter().find(|(package, file, _)| *package == url && *file == name).map(|(_, _, sha256)| *sha256)
 }
 
 /// Libraries required to run a fully unpacked archive without downloading it again.
 pub(crate) fn runtime_libraries(url: &str) -> &'static [(&'static str, &'static str)] {
+    if let Some(list) = crate::components::contents(url) {
+        return list;
+    }
     match url {
-        "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-12.9.1.4-archive.zip" => &[
-            ("cublas64_12.dll", "90052a83efd1b57a8e3616a6590b335855f81b814a4f16eecb7b5bf6d1b1d4eb"),
-            ("cublasLt64_12.dll", "c3a05ea244c937314afec09f87b91f814c7e27977681f6c67eb51bb06ced3a4a"),
-        ],
-        "https://developer.download.nvidia.com/compute/cuda/redist/libcublas/windows-x86_64/libcublas-windows-x86_64-13.5.1.27-archive.zip" => &[
-            ("cublas64_13.dll", "f1d500d0cd892f5b8c6b6cdbffd82d0c55d5f5427215668e7ceb55aeeccc1b63"),
-            ("cublasLt64_13.dll", "b592cd016d7673e9cb97716a22b27c4010ee635377a3ba28f37070a9bdb76a68"),
-        ],
-        "https://github.com/timoncool/onnxruntime/releases/download/v1.32.0/onnxruntime-win-x64-1.32.0.zip" => &[
-            ("onnxruntime.dll", "348c3d29d6995eee37e3451825eaddb7ea7400be3afda6ca2286b12bc775f042"),
-            ("onnxruntime_providers_shared.dll", "6caf57ac07c9cf72fb4e73c5bb0fe156f02dd60bbbd7385530c9a5654f10f950"),
-        ],
         "https://github.com/timoncool/transcribe.cpp/releases/download/studio-engine-274d105e/transcribe-windows-cpu-x64.zip" => &[
             ("ggml-cpu-alderlake.dll", "e0cbca54dbbb1ab40336df0ddc3d1d5737b0d77c9ffc725bebb2f0155e65e7b1"),
             ("ggml-cpu-cannonlake.dll", "a4b560a4141c05ea824a3fc679cbb70abe2b3b4d7969107d4056effee0d13bd9"),
@@ -286,7 +225,7 @@ mod tests {
 
     #[test]
     fn every_picked_hash_is_of_a_file_a_download_picks() {
-        let downloads: Vec<&crate::downloads::Asset> = crate::lyrics_sync::ASSETS.iter().chain(crate::engine_runtime::ASSETS).collect();
+        let downloads: Vec<&crate::downloads::Asset> = crate::lyrics_sync::assets().into_iter().chain(crate::engine_runtime::assets()).collect();
         for (url, name, sha256) in PICKED {
             assert_eq!(sha256.len(), 64, "{name}");
             if let Some(asset) = downloads.iter().find(|asset| asset.url == *url) {
@@ -316,10 +255,10 @@ mod tests {
     #[test]
     fn every_download_names_the_sha256_of_its_pin() {
         let mut urls: Vec<&str> = Vec::new();
-        urls.extend(crate::lyrics_sync::ASSETS.iter().map(|asset| asset.url));
-        urls.extend(crate::engine_runtime::ASSETS.iter().map(|asset| asset.url));
-        urls.extend(crate::assistant_runtime::ASSETS.iter().map(|asset| asset.url));
-        urls.extend([crate::separation::MODEL.url, crate::separation::ROFORMER_MODEL.url]);
+        urls.extend(crate::lyrics_sync::assets().into_iter().map(|asset| asset.url));
+        urls.extend(crate::engine_runtime::assets().iter().map(|asset| asset.url));
+        urls.extend(crate::assistant_runtime::assets().into_iter().map(|asset| asset.url));
+        urls.extend([crate::separation::model().url, crate::separation::roformer_model().url]);
         urls.extend(crate::separation::RoformerBuild::ALL.into_iter().filter_map(crate::separation::roformer_asset).map(|asset| asset.url));
         urls.extend(crate::acpp::BUILDS.into_iter().flat_map(crate::acpp::assets).map(|asset| asset.url));
         urls.extend(crate::midi::SIZES.iter().flat_map(crate::midi::weight_assets).map(|asset| asset.url));
@@ -334,11 +273,11 @@ mod tests {
     #[test]
     fn no_download_follows_a_branch() {
         let mut urls: Vec<&str> = Vec::new();
-        urls.extend(crate::lyrics_sync::ASSETS.iter().map(|asset| asset.url));
+        urls.extend(crate::lyrics_sync::assets().into_iter().map(|asset| asset.url));
         urls.extend(crate::acpp::BUILDS.into_iter().flat_map(crate::acpp::assets).map(|asset| asset.url));
-        urls.extend(crate::engine_runtime::ASSETS.iter().map(|asset| asset.url));
-        urls.extend(crate::assistant_runtime::ASSETS.iter().map(|asset| asset.url));
-        urls.extend([crate::separation::MODEL.url, crate::separation::ROFORMER_MODEL.url]);
+        urls.extend(crate::engine_runtime::assets().iter().map(|asset| asset.url));
+        urls.extend(crate::assistant_runtime::assets().into_iter().map(|asset| asset.url));
+        urls.extend([crate::separation::model().url, crate::separation::roformer_model().url]);
         urls.extend(crate::separation::RoformerBuild::ALL.into_iter().filter_map(crate::separation::roformer_asset).map(|asset| asset.url));
         urls.extend(crate::training::pack().iter().map(|asset| asset.url));
         urls.extend(crate::training::listen_pack().iter().map(|asset| asset.url));
@@ -358,7 +297,7 @@ mod tests {
         let error = check(url, &file).unwrap_err().to_string();
         assert!(error.contains("differs from the pinned 9d823d0e"), "{error}");
         assert!(!file.exists());
-        assert!(!accepts(url, &file));
+        assert!(!accepts_expected(sha256(url), &file));
 
         std::fs::write(&file, b"anything").unwrap();
         assert!(check("https://example.invalid/unpinned.bin", &file).is_ok(), "a url without a pin is not refused here");

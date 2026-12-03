@@ -18,6 +18,6 @@ Abra **Biblioteca → Importar → Biblioteca do ACE-Step ou MiniMax**. Selecion
 
 [Como começar](https://timoncool.github.io/YuE2-Studio/pt.html#start) · [O que faz](https://timoncool.github.io/YuE2-Studio/pt.html#features) · [Medições de desempenho](https://timoncool.github.io/YuE2-Studio/pt.html#speed) · [Capturas de ecrã](https://timoncool.github.io/YuE2-Studio/pt.html#screenshots) · [Músicas feitas com ele](https://timoncool.github.io/YuE2-Studio/pt.html#listen)
 
-[Instalação e migração (em inglês)](guides/en/getting-started.md) · [Criação musical (em inglês)](guides/en/creating-music.md) · [Modelos e ambientes de execução (em inglês)](guides/en/models-and-runtimes.md) · [Medições de desempenho (em inglês)](guides/en/benchmarks.md) · [MCP e desenvolvimento (em inglês)](guides/en/automation-and-development.md) · [Capturas e amostras (em inglês)](guides/en/showcase.md) · [Comunidade (em inglês)](guides/en/community.md)
+[Instalação e migração (em inglês)](guides/en/getting-started.md) · [Criação musical (em inglês)](guides/en/creating-music.md) · [Modelos e ambientes de execução (em inglês)](guides/en/models-and-runtimes.md) · [MCP e desenvolvimento (em inglês)](guides/en/automation-and-development.md) · [Capturas e amostras (em inglês)](guides/en/showcase.md) · [Comunidade (em inglês)](guides/en/community.md)
 
 [![Motores YuE2, MiniMax Music3, ACE-Step, HOT-Step e audio.cpp (interface em inglês)](docs/screenshots/en-18-music-engines.webp)](https://timoncool.github.io/YuE2-Studio/pt.html#screenshots)

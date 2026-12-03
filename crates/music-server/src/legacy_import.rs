@@ -14,6 +14,7 @@ use std::{
     collections::{HashMap, HashSet},
     fs, io,
     path::{Path, PathBuf},
+    sync::atomic::{AtomicUsize, Ordering},
 };
 
 #[derive(Deserialize)]
@@ -43,6 +44,21 @@ const SONG_CATEGORIES: [Category; 9] = [Category::Audio, Category::Lyrics, Categ
 
 type Content = HashSet<Category>;
 
+#[derive(Clone, Default, Deserialize, Serialize)]
+struct PendingContent {
+    categories: Content,
+    takes: HashSet<String>,
+    #[serde(default)]
+    legacy_takes: bool,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum StoredPending {
+    Tracked(PendingContent),
+    Categories(Content),
+}
+
 fn file_category(kind: &str) -> Option<Category> {
     Some(match kind {
         "audio" => Category::Audio,
@@ -62,11 +78,40 @@ fn included(kind: &str, exclude: &HashSet<Category>) -> bool {
     })
 }
 
+pub(super) static IMPORTING: ImportActivity = ImportActivity(AtomicUsize::new(0));
+
+pub(super) struct ImportActivity(AtomicUsize);
+
+impl ImportActivity {
+    pub(super) fn load(&self, ordering: Ordering) -> bool {
+        self.0.load(ordering) != 0
+    }
+
+    fn start(&self) -> Running<'_> {
+        self.0.fetch_add(1, Ordering::SeqCst);
+        Running { count: &self.0 }
+    }
+}
+
+struct Running<'a> {
+    count: &'a AtomicUsize,
+}
+
+impl Drop for Running<'_> {
+    fn drop(&mut self) {
+        self.count.fetch_sub(1, Ordering::SeqCst);
+    }
+}
+
 pub(crate) async fn import(
     State(state): State<AppState>,
     Json(request): Json<ImportRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let result = tokio::task::spawn_blocking(move || transfer_selected(&state.library, &request.path, &request.exclude))
+    let running = IMPORTING.start();
+    let result = tokio::task::spawn_blocking(move || {
+        let _running = running;
+        transfer_selected(&state.library, &request.path, &request.exclude)
+    })
         .await
         .map_err(|e| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string()))?
         .map_err(|e| api_error(StatusCode::BAD_REQUEST, format!("{e:#}")))?;
@@ -179,14 +224,24 @@ fn install(source: &Path, target: &Path, staging: &Path) -> Result<bool> {
     Ok(false)
 }
 
-fn pending_content(tx: &Transaction, id: &str) -> Result<Option<Content>> {
+fn pending_content(tx: &Transaction, id: &str) -> Result<Option<PendingContent>> {
     let raw: Option<String> = tx.query_row(
         "SELECT pending FROM legacy_import_content WHERE song_id=?", [id], |row| row.get(0)
     ).optional()?;
-    raw.map(|raw| serde_json::from_str(&raw).context("Read pending legacy content")).transpose()
+    raw.map(|raw| {
+        let stored = serde_json::from_str(&raw).context("Read pending legacy content")?;
+        Ok(match stored {
+            StoredPending::Tracked(pending) => pending,
+            StoredPending::Categories(categories) => PendingContent {
+                legacy_takes: categories.contains(&Category::Takes),
+                categories,
+                takes: HashSet::new(),
+            },
+        })
+    }).transpose()
 }
 
-fn save_pending(tx: &Transaction, song_id: &str, pending: &Content) -> Result<()> {
+fn save_pending(tx: &Transaction, song_id: &str, pending: &PendingContent) -> Result<()> {
     tx.execute("INSERT INTO legacy_import_content(song_id,pending) VALUES(?,?) ON CONFLICT(song_id) DO UPDATE SET pending=excluded.pending",
         params![song_id, serde_json::to_string(pending)?])?;
     Ok(())
@@ -224,9 +279,12 @@ fn source_has(song: &Song, item: &Value, category: Category, include_missing: bo
 // Old imports already selected all optional content. Missing attachments or
 // text can be a later user edit. The original main audio may be supplied for a
 // metadata-only row since there is no command to detach it from an existing song.
-fn old_pending(song: &Song) -> Content {
-    [Category::Audio]
-        .into_iter().filter(|kind| absent(song, *kind)).collect()
+fn old_pending(song: &Song) -> PendingContent {
+    let mut pending = PendingContent::default();
+    if absent(song, Category::Audio) {
+        pending.categories.insert(Category::Audio);
+    }
+    pending
 }
 
 fn merge_content(target: &mut Song, patch: &Song, chosen: &Content) {
@@ -242,11 +300,11 @@ fn merge_content(target: &mut Song, patch: &Song, chosen: &Content) {
                 target.replay_request.clone_from(&patch.replay_request);
                 target.audio_codes.clone_from(&patch.audio_codes);
             }
-            Category::Covers | Category::Karaoke | Category::Takes => {
-                let fields: &[&str] = match category {
-                    Category::Covers => &["cover_filename"],
-                    Category::Karaoke => &["lrc", "karaoke"],
-                    _ => &["audio_versions", "original_audio_path", "active_version"],
+            Category::Covers | Category::Karaoke => {
+                let fields: &[&str] = if category == Category::Covers {
+                    &["cover_filename"]
+                } else {
+                    &["lrc", "karaoke"]
                 };
                 for key in fields {
                     if let (Some(value), Some(metadata)) = (patch.metadata.get(*key), target.metadata.as_object_mut()) {
@@ -257,6 +315,65 @@ fn merge_content(target: &mut Song, patch: &Song, chosen: &Content) {
             _ => {}
         }
     }
+}
+
+fn merge_takes(target: &mut Song, patch: &Song, whole_category: bool) -> Result<bool> {
+    let fill_selection = whole_category && absent(target, Category::Takes);
+    let metadata = target.metadata.as_object_mut().context("Invalid destination song metadata")?;
+    let mut changed = false;
+    if metadata.get("original_audio_path").is_none_or(Value::is_null) {
+        if let Some(original) = patch.metadata.get("original_audio_path").filter(|value| !value.is_null()) {
+            metadata.insert("original_audio_path".to_owned(), original.clone());
+            changed = true;
+        }
+    }
+    if let Some(incoming) = patch.metadata["audio_versions"].as_array().filter(|versions| !versions.is_empty()) {
+        let versions = metadata.entry("audio_versions").or_insert(Value::Null);
+        if versions.is_null() {
+            *versions = json!([]);
+        }
+        let versions = versions.as_array_mut().context("Invalid destination audio versions")?;
+        for take in incoming {
+            let exists = versions.iter().any(|existing| {
+                match (take["id"].as_str(), existing["id"].as_str()) {
+                    (Some(id), Some(existing_id)) => id == existing_id,
+                    _ => take["file"].as_str().is_some_and(|file| existing["file"] == file),
+                }
+            });
+            if !exists {
+                versions.push(take.clone());
+                changed = true;
+            }
+        }
+    }
+    if let Some(active) = patch.metadata.get("active_version").filter(|value| fill_selection && !value.is_null()) {
+        let version = active.as_str().context("Invalid active take ID in source song")?;
+        let file = if version == "original" {
+            metadata.get("original_audio_path").and_then(Value::as_str)
+        } else {
+            metadata.get("audio_versions").and_then(Value::as_array).into_iter().flatten()
+                .find(|take| take["id"].as_str() == Some(version))
+                .and_then(|take| take["file"].as_str())
+        }
+        .with_context(|| format!("No imported audio file for active take {version} of {}", target.title))?;
+        target.audio_path = Some(file.to_owned());
+        metadata.insert("active_version".to_owned(), active.clone());
+        changed = true;
+    } else if metadata.get("active_version").is_none_or(Value::is_null) {
+        if let Some((_, id)) = target.audio_path.as_deref().and_then(|audio| {
+            metadata.get("audio_versions").and_then(Value::as_array)?.iter()
+                .filter_map(|take| Some((take["file"].as_str()?, take["id"].as_str()?)))
+                .find(|(file, _)| *file == base_name(audio))
+        }) {
+            metadata.insert("active_version".to_owned(), json!(id));
+            changed = true;
+        }
+    }
+    Ok(changed)
+}
+
+fn base_name(path: &str) -> &str {
+    path.rsplit(['/', '\\']).next().unwrap_or("")
 }
 
 fn remap_reference(value: &mut Value, pointer: &str, ids: &Ids) -> Result<()> {
@@ -318,9 +435,10 @@ pub(super) fn media_space(
                 continue;
             }
             if let Some(song) = Library::read_song(tx, id)? {
-                let mut categories = pending_content(tx, id)?.unwrap_or_else(|| old_pending(&song));
-                categories.retain(|category| absent(&song, *category));
-                pending.insert(id.as_str(), categories);
+                let mut content = pending_content(tx, id)?.unwrap_or_else(|| old_pending(&song));
+                content.categories.retain(|category| absent(&song, *category)
+                    || (*category == Category::Takes && content.legacy_takes));
+                pending.insert(id.as_str(), content);
             }
         }
         Ok(pending)
@@ -351,9 +469,11 @@ pub(super) fn media_space(
                 space.total_bytes += bytes;
             }
             let needs_copy = mapping.is_none_or(|(id, done)| {
-                let needs_category = file["kind"].as_str().and_then(file_category)
-                    .is_some_and(|category| pending.get(id.as_str()).is_some_and(|set| set.contains(&category)));
-                (!done || needs_category) && !destination.join(&key).is_file()
+                let needed = file["kind"].as_str().and_then(file_category).is_some_and(|category| {
+                    pending.get(id.as_str()).is_some_and(|content| content.categories.contains(&category)
+                        || (category == Category::Takes && content.takes.contains(name)))
+                });
+                (!done || needed) && !destination.join(&key).is_file()
             });
             if needs_copy && required.insert(key) {
                 space.required_bytes += bytes;
@@ -373,19 +493,25 @@ fn prepare_song(
     exclude: &HashSet<Category>,
     errors: &mut Vec<Value>,
     backfill: bool,
+    pending: &mut PendingContent,
 ) -> Result<bool> {
     let id = &ids[&song.id].id;
     let missing = item["missing"]
         .as_array()
         .context("Missing file inventory")?;
-    let start = errors.len();
+    // a file the old studio lost is reported and left out; the song comes over with everything else it has
+    let mut lost = HashSet::new();
     for file in missing {
         errors.push(json!({"song_id": song.id, "title": song.title, "kind": file["kind"],
             "file": file["name"], "code": "missing"}));
+        let name = file["name"].as_str().context("Missing filename")?;
+        lost.insert(name);
+        match file["kind"].as_str().and_then(file_category) {
+            Some(Category::Takes) => { pending.takes.insert(name.to_owned()); }
+            category => pending.categories.extend(category),
+        }
     }
-    if errors.len() != start {
-        return Ok(false);
-    }
+    let start = errors.len();
     let mut names = HashMap::new();
     let mut created = Vec::new();
     for file in item["files"].as_array().context("Missing file inventory")? {
@@ -439,32 +565,53 @@ fn prepare_song(
         song.replay_request = None;
         song.audio_codes = None;
     }
+    let gone = |s: &str| lost.contains(base_name(s));
     let rename = |s: &str| -> Result<String> {
-        let base = s.rsplit(['/', '\\']).next().unwrap_or("");
         names
-            .get(base)
+            .get(base_name(s))
             .cloned()
             .with_context(|| format!("No local file for {s}"))
     };
-    song.audio_path = song.audio_path.as_deref().map(rename).transpose()?;
-    for field in ["cover_filename", "original_audio_path"] {
-        if let Some(value) = song.metadata[field].as_str() {
-            song.metadata[field] = json!(rename(value)?);
-        }
-    }
-    if let Some(versions) = song
-        .metadata
-        .get_mut("audio_versions")
-        .and_then(Value::as_array_mut)
-    {
-        for version in versions {
-            if let Some(file) = version["file"].as_str() {
-                version["file"] = json!(rename(file)?);
+    let renamed = (|| -> Result<()> {
+        if backfill {
+            let active_file = match song.metadata["active_version"].as_str() {
+                Some("original") => song.metadata["original_audio_path"].as_str(),
+                Some(id) => song.metadata["audio_versions"]
+                    .as_array()
+                    .and_then(|versions| versions.iter().find(|version| version["id"].as_str() == Some(id)))
+                    .and_then(|version| version["file"].as_str()),
+                None => None,
+            };
+            // Missing files are already reported above and remain pending for retry.
+            if active_file.is_some_and(gone) {
+                song.metadata.as_object_mut().context("Invalid source song metadata")?
+                    .remove("active_version");
             }
         }
+        song.audio_path = song.audio_path.as_deref().filter(|path| !gone(path)).map(rename).transpose()?;
+        for field in ["cover_filename", "original_audio_path"] {
+            match song.metadata[field].as_str() {
+                Some(value) if gone(value) => { song.metadata.as_object_mut().map(|metadata| metadata.remove(field)); }
+                Some(value) => song.metadata[field] = json!(rename(value)?),
+                None => {}
+            }
+        }
+        if let Some(versions) = song.metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
+            versions.retain(|version| !version["file"].as_str().is_some_and(gone));
+            for version in versions {
+                if let Some(file) = version["file"].as_str() {
+                    version["file"] = json!(rename(file)?);
+                }
+            }
+        }
+        remap_reference(&mut song.metadata, "/derived/from", ids)?;
+        remap_reference(&mut song.metadata, "/deleted_with", ids)
+    })();
+    if let Err(error) = renamed {
+        errors.push(json!({"song_id": song.id, "title": song.title, "kind": "song", "file": song.title,
+            "code": "unreadable", "error": format!("{error:#}")}));
+        return Ok(false);
     }
-    remap_reference(&mut song.metadata, "/derived/from", ids)?;
-    remap_reference(&mut song.metadata, "/deleted_with", ids)?;
     // Only the request fields that identify library tracks are in this namespace.
     for field in [
         "/source_song_id",
@@ -479,9 +626,12 @@ fn prepare_song(
         "/soulx/source_song_id",
         "/magenta/reference_song_id",
     ] {
-        remap_reference(&mut song.generation_settings, field, ids)?;
-        if let Some(req) = &mut song.replay_request {
-            remap_reference(req, field, ids)?;
+        let remapped = remap_reference(&mut song.generation_settings, field, ids)
+            .and_then(|()| song.replay_request.as_mut().map_or(Ok(()), |request| remap_reference(request, field, ids)));
+        if let Err(error) = remapped {
+            errors.push(json!({"song_id": song.id, "title": song.title, "kind": "song", "file": song.title,
+                "code": "unreadable", "error": format!("{error:#}")}));
+            return Ok(false);
         }
     }
     song.id = id.clone();
@@ -577,45 +727,115 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
         let (old_id, mapping) = song_ids.get_key_value(&old_id).context("Missing song ID")?;
         let item = items[old_id.as_str()];
         if !mapping.imported {
+            let mut lost = PendingContent::default();
             if prepare_song(&mut song, item, &song_ids, &source_media,
-                to.media_dir(), &staging, &omitted, &mut errors, false)? {
+                to.media_dir(), &staging, &omitted, &mut errors, false, &mut lost)? {
                 available.insert(old_id.as_str());
-                prepared.push(song);
+                prepared.push((song, lost));
             }
         } else if let Some((current, recorded)) = pending.get(&mapping.id) {
             let mut remaining = recorded.clone().unwrap_or_else(|| old_pending(current));
-            let count = remaining.len();
-            remaining.retain(|kind| omitted.contains(kind) || absent(current, *kind));
-            if remaining.len() != count {
+            let count = remaining.categories.len();
+            if remaining.legacy_takes && !omitted.contains(&Category::Takes) && !absent(current, Category::Takes) {
+                // A file can already exist after an interrupted import without being attached to the song.
+                let attached: HashSet<_> = current.metadata["original_audio_path"].as_str().into_iter()
+                    .chain(current.metadata["audio_versions"].as_array().into_iter().flatten()
+                        .filter_map(|take| take["file"].as_str()))
+                    .map(base_name)
+                    .collect();
+                for key in ["files", "missing"] {
+                    for file in item[key].as_array().context("Missing file inventory")? {
+                        let kind = file["kind"].as_str();
+                        if kind.and_then(file_category) == Some(Category::Takes) {
+                            let name = file["name"].as_str().context("Missing filename")?;
+                            let target = destination_name(old_id, &mapping.id, name, kind)?;
+                            if !attached.contains(target.as_str()) {
+                                remaining.takes.insert(name.to_owned());
+                            }
+                        }
+                    }
+                }
+                remaining.categories.remove(&Category::Takes);
+                remaining.legacy_takes = false;
+            }
+            remaining.categories.retain(|kind| omitted.contains(kind) || absent(current, *kind));
+            if remaining.categories.len() != count {
                 protected.push((current.id.clone(), remaining.clone()));
             }
-            let chosen = remaining.difference(&omitted).copied()
+            let chosen = remaining.categories.difference(&omitted).copied()
                 .filter(|kind| absent(current, *kind) && source_has(&song, item, *kind, recorded.is_some()))
                 .collect::<Content>();
-            if chosen.is_empty() { continue; }
+            let whole_takes = chosen.contains(&Category::Takes);
+            let selected_takes = whole_takes || (!omitted.contains(&Category::Takes) && !remaining.takes.is_empty());
+            if chosen.is_empty() && !selected_takes { continue; }
             let mut skip = SONG_CATEGORIES.into_iter().filter(|kind| !chosen.contains(kind)).collect::<Content>();
             let mut selected_item = item.clone();
-            // A backfill can attach additional takes to an audio file already present.
-            if current.audio_path.is_some() && chosen.contains(&Category::Takes) {
-                skip.remove(&Category::Audio);
-                selected_item["files"].as_array_mut().unwrap().retain(|file| file["kind"] != "audio");
-                selected_item["missing"].as_array_mut().unwrap().retain(|file| file["kind"] != "audio");
-                song.audio_path = None;
+            if selected_takes {
+                skip.remove(&Category::Takes);
+                // The whole category can select a file copied as a take; the main
+                // audio is only copied separately when it was also selected.
+                let skip_audio = skip.remove(&Category::Audio);
+                if skip_audio {
+                    song.audio_path = None;
+                }
+                let tracks = |name: &str| remaining.takes.contains(base_name(name));
+                for key in ["files", "missing"] {
+                    selected_item[key].as_array_mut().context("Missing file inventory")?.retain(|file| {
+                        match file["kind"].as_str().and_then(file_category) {
+                            Some(Category::Audio) => !skip_audio,
+                            Some(Category::Takes) => whole_takes || file["name"].as_str().is_some_and(tracks),
+                            _ => true,
+                        }
+                    });
+                }
+                if !whole_takes {
+                    let metadata = song.metadata.as_object_mut().context("Invalid source song metadata")?;
+                    if !metadata.get("original_audio_path").and_then(Value::as_str).is_some_and(tracks) {
+                        metadata.remove("original_audio_path");
+                    }
+                    if let Some(versions) = metadata.get_mut("audio_versions").and_then(Value::as_array_mut) {
+                        versions.retain(|take| take["file"].as_str().is_some_and(tracks));
+                    }
+                }
             }
             filter_files(&mut selected_item, &skip)?;
+            let mut lost = PendingContent::default();
             if prepare_song(&mut song, &selected_item, &song_ids, &source_media,
-                to.media_dir(), &staging, &skip, &mut errors, true)? {
-                backfills.push((song, chosen, remaining));
+                to.media_dir(), &staging, &skip, &mut errors, true, &mut lost)? {
+                let mut recovered_take = false;
+                let mut sidecars_completed = false;
+                for file in selected_item["files"].as_array().context("Missing file inventory")? {
+                    match file["kind"].as_str().and_then(file_category) {
+                        Some(Category::Takes) => {
+                            let name = file["name"].as_str().context("Missing filename")?;
+                            remaining.takes.remove(name);
+                            recovered_take = true;
+                        }
+                        Some(category @ (Category::Stems | Category::Midi | Category::Latents))
+                            if !lost.categories.contains(&category) =>
+                        {
+                            sidecars_completed |= remaining.categories.remove(&category);
+                        }
+                        _ => {}
+                    }
+                }
+                remaining.takes.extend(lost.takes);
+                if whole_takes {
+                    remaining.categories.remove(&Category::Takes);
+                    remaining.legacy_takes = false;
+                }
+                backfills.push((song, chosen, remaining, recovered_take, sidecars_completed));
             }
         }
     }
     to.legacy_transaction(|tx|{
         let mut added=0;
-        for s in prepared {
+        for (s, mut lost) in prepared {
             if !claim(tx,&s.id)? {continue;}
             tx.execute("INSERT INTO songs(id,title,audio_path,caption,lyrics,metadata_json,generation_settings_json,engine_id,profile_id,replay_request_json,audio_codes_json,source,created_at,updated_at) VALUES(?,?,?,?,?,?,?,?,?,?,?,?,?,?)",
                 params![s.id,s.title,s.audio_path,s.caption,s.lyrics,s.metadata.to_string(),s.generation_settings.to_string(),s.engine_id,s.profile_id,s.replay_request.map(|v|v.to_string()),s.audio_codes.map(|v|v.to_string()),s.source,s.created_at,s.updated_at])?;
-            save_pending(tx, &s.id, &omitted)?;
+            lost.categories.extend(omitted.iter().copied());
+            save_pending(tx, &s.id, &lost)?;
             added+=1;
         }
         let mut updated = 0;
@@ -624,15 +844,23 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
                 save_pending(tx, &id, &remaining)?;
             }
         }
-        for (patch, chosen, remaining) in backfills {
+        for (patch, chosen, mut remaining, recovered_take, sidecars_completed) in backfills {
             if let Some(mut current) = Library::read_song(tx, &patch.id)? {
                 merge_content(&mut current, &patch, &chosen);
-                tx.execute("UPDATE songs SET audio_path=?,lyrics=?,metadata_json=?,generation_settings_json=?,replay_request_json=?,audio_codes_json=? WHERE id=?",
-                    params![current.audio_path,current.lyrics,current.metadata.to_string(),current.generation_settings.to_string(),
-                        current.replay_request.map(|v|v.to_string()),current.audio_codes.map(|v|v.to_string()),current.id])?;
-                let pending = remaining.difference(&chosen).copied().collect();
-                save_pending(tx, &current.id, &pending)?;
-                updated += 1;
+                let takes_changed = recovered_take && merge_takes(&mut current, &patch, chosen.contains(&Category::Takes))?;
+                // a kind the source still lacks stays pending, so its file is filled in once it is back
+                let count = remaining.categories.len();
+                remaining.categories.retain(|kind| !chosen.contains(kind) || absent(&current, *kind));
+                save_pending(tx, &current.id, &remaining)?;
+                let song_changed = takes_changed || remaining.categories.len() != count;
+                if song_changed {
+                    tx.execute("UPDATE songs SET audio_path=?,lyrics=?,metadata_json=?,generation_settings_json=?,replay_request_json=?,audio_codes_json=? WHERE id=?",
+                        params![current.audio_path,current.lyrics,current.metadata.to_string(),current.generation_settings.to_string(),
+                            current.replay_request.map(|v|v.to_string()),current.audio_codes.map(|v|v.to_string()),current.id])?;
+                }
+                if song_changed || sidecars_completed {
+                    updated += 1;
+                }
             }
         }
         let mut added_lists=0;
@@ -683,6 +911,231 @@ fn transfer_selected(to: &Library, folder: &Path, exclude: &HashSet<Category>) -
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn import_status_stays_active_until_both_overlapping_imports_finish() {
+        let activity = ImportActivity(AtomicUsize::new(0));
+        assert!(!activity.load(Ordering::SeqCst));
+
+        let first = activity.start();
+        let second = activity.start();
+        assert!(activity.load(Ordering::SeqCst));
+
+        drop(first);
+        assert!(activity.load(Ordering::SeqCst));
+
+        drop(second);
+        assert!(!activity.load(Ordering::SeqCst));
+    }
+
+    #[test]
+    fn sidecar_backfill_counts_the_song_and_respects_later_removals() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song',NULL,'','','{}','{}','yue2',NULL,NULL,NULL,'native','1','1')", [])?;
+            Ok(())
+        })?;
+        fs::create_dir_all(old.media_dir())?;
+        let suffixes = ["-drums.wav", "-instrumental.wav", ".mid", ".mid.json", ".latent"];
+        for suffix in suffixes {
+            fs::write(old.media_dir().join(format!("old{suffix}")), suffix)?;
+        }
+
+        let excluded = HashSet::from([Category::Stems, Category::Midi, Category::Latents]);
+        assert_eq!(transfer_selected(&new, &source, &excluded)?["added"], 1);
+        let song = new.list_songs()?.remove(0);
+        let pending = || new.legacy_transaction(|tx| pending_content(tx, &song.id))?.context("Missing import receipt");
+        assert!(pending()?.categories == excluded);
+        let target = |suffix| new.media_dir().join(format!("{}{suffix}", song.id));
+        assert!(suffixes.iter().all(|suffix| !target(*suffix).exists()));
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["added"], 0);
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([]));
+        assert!(pending()?.categories.is_empty());
+        for suffix in suffixes {
+            assert_eq!(fs::read(target(suffix))?, suffix.as_bytes());
+            fs::remove_file(target(suffix))?;
+        }
+
+        assert_eq!(super::super::inspect(&source, &new)?["space"]["required_bytes"], 0);
+        let repeat = transfer(&new, &source)?;
+        assert_eq!(repeat["updated"], 0);
+        assert_eq!(repeat["errors"], json!([]));
+        assert!(pending()?.categories.is_empty());
+        assert!(suffixes.iter().all(|suffix| !target(*suffix).exists()));
+        Ok(())
+    }
+
+    #[test]
+    fn each_missing_take_stays_pending_until_it_can_be_merged() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song','ready.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
+                [json!({"audio_versions": [
+                    {"id": "ready", "file": "ready.wav", "label": "Ready"},
+                    {"id": "lost", "file": "lost.wav", "label": "Lost"}
+                ], "active_version": "ready"}).to_string()])?;
+            Ok(())
+        })?;
+        fs::write(old.media_dir().join("ready.wav"), b"ready")?;
+        let first = transfer(&new, &source)?;
+        assert_eq!(first["added"], 1);
+        assert_eq!(first["errors"][0]["file"], "lost.wav");
+        let mut song = new.list_songs()?.remove(0);
+        let pending = || new.legacy_transaction(|tx| pending_content(tx, &song.id))?.context("Missing import receipt");
+        assert!(pending()?.categories.is_empty());
+        assert_eq!(pending()?.takes, HashSet::from(["lost.wav".to_owned()]));
+        assert_eq!(song.metadata["audio_versions"].as_array().unwrap().len(), 1);
+
+        song.metadata["audio_versions"][0]["label"] = json!("Edited");
+        new.legacy_transaction(|tx| {
+            tx.execute("UPDATE songs SET metadata_json=? WHERE id=?", params![song.metadata.to_string(), song.id])?;
+            Ok(())
+        })?;
+        let existing = new.media_dir().join(song.metadata["audio_versions"][0]["file"].as_str().unwrap());
+        fs::write(&existing, b"edited audio")?;
+
+        let still_missing = transfer(&new, &source)?;
+        assert_eq!(still_missing["updated"], 0);
+        assert_eq!(still_missing["errors"][0]["file"], "lost.wav");
+        assert_eq!(pending()?.takes, HashSet::from(["lost.wav".to_owned()]));
+        assert_eq!(new.get_song(&song.id)?.unwrap().metadata, song.metadata);
+
+        new.legacy_transaction(|tx| {
+            tx.execute("UPDATE legacy_import_content SET pending='[\"takes\"]' WHERE song_id=?", [&song.id])?;
+            Ok(())
+        })?;
+        assert_eq!(transfer(&new, &source)?["updated"], 0);
+        assert_eq!(pending()?.takes, HashSet::from(["lost.wav".to_owned()]));
+
+        fs::write(old.media_dir().join("lost.wav"), b"recovered")?;
+        assert_eq!(super::super::inspect(&source, &new)?["space"]["required_bytes"], 9);
+        let repaired = transfer(&new, &source)?;
+        assert_eq!(repaired["updated"], 1);
+        assert_eq!(repaired["errors"], json!([]));
+        let repaired_song = new.get_song(&song.id)?.unwrap();
+        let versions = repaired_song.metadata["audio_versions"].as_array().unwrap();
+        assert_eq!(versions.len(), 2);
+        assert_eq!(versions[0], song.metadata["audio_versions"][0]);
+        assert_eq!(versions[1]["id"], "lost");
+        assert_eq!(repaired_song.metadata["active_version"], "ready");
+        assert_eq!(fs::read(existing)?, b"edited audio");
+        assert_eq!(fs::read(new.media_dir().join(versions[1]["file"].as_str().unwrap()))?, b"recovered");
+        assert!(pending()?.categories.is_empty());
+        assert!(pending()?.takes.is_empty());
+        assert_eq!(transfer(&new, &source)?["updated"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn take_backfill_updates_the_playing_file_before_the_old_take_is_deleted() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        for (file, audio) in [("original.wav", "original"), ("a.wav", "take A"), ("b.wav", "take B")] {
+            fs::write(old.media_dir().join(file), audio)?;
+        }
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song','a.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
+                [json!({"original_audio_path": "original.wav", "active_version": "a", "audio_versions": [
+                    {"id": "a", "file": "a.wav"}, {"id": "b", "file": "b.wav"}
+                ]}).to_string()])?;
+            Ok(())
+        })?;
+
+        let first = transfer_selected(&new, &source, &HashSet::from([Category::Takes]))?;
+        assert_eq!(first["added"], 1);
+        assert_eq!(first["errors"], json!([]));
+        let song = new.list_songs()?.remove(0);
+        assert!(song.metadata.get("active_version").is_none());
+        let take_a = new.media_file(song.audio_path.as_deref().context("Missing initial audio path")?)
+            .context("Missing initially imported take A")?;
+        assert_eq!(fs::read(&take_a)?, b"take A");
+        old.select_song_version("old", "b")?.context("Missing source song")?;
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([]));
+        let song = new.get_song(&song.id)?.context("Missing destination song after backfill")?;
+        assert_eq!(song.metadata["active_version"], "b");
+        let take_b = new.media_path_for_version(&song, "b").context("Missing imported take B")?;
+        let (song, deleted) = new.remove_song_version(&song.id, "a")?.context("Missing destination song")?;
+        assert_eq!(deleted.as_deref(), Some(take_a.as_path()));
+        fs::remove_file(take_a)?;
+        assert_eq!(new.media_path_for_song(&song), Some(take_b.clone()));
+        assert_eq!(fs::read(take_b)?, b"take B");
+        assert_eq!(transfer(&new, &source)?["updated"], 0);
+        Ok(())
+    }
+
+    #[test]
+    fn take_backfill_keeps_playing_audio_when_the_selected_source_take_is_missing() -> Result<()> {
+        let temp = tempfile::tempdir()?;
+        let source = temp.path().join("old");
+        let destination = temp.path().join("new");
+        let old = Library::open_at(source.join("library.sqlite"), source.join("media"))?;
+        let new = Library::open_at(destination.join("library.sqlite"), destination.join("media"))?;
+        fs::create_dir_all(old.media_dir())?;
+        fs::write(old.media_dir().join("a.wav"), b"take A")?;
+        fs::write(old.media_dir().join("original.wav"), b"original")?;
+        old.legacy_transaction(|tx| {
+            tx.execute("INSERT INTO songs VALUES('old','Song','a.wav','','',?,'{}','yue2',NULL,NULL,NULL,'native','1','1')",
+                [json!({"original_audio_path": "original.wav", "active_version": "a", "audio_versions": [
+                    {"id": "a", "file": "a.wav"}, {"id": "b", "file": "b.wav"}
+                ]}).to_string()])?;
+            Ok(())
+        })?;
+        let first = transfer_selected(&new, &source, &HashSet::from([Category::Takes]))?;
+        assert_eq!(first["added"], 1);
+        let before = new.list_songs()?.remove(0);
+        old.legacy_transaction(|tx| {
+            tx.execute("UPDATE songs SET audio_path='b.wav', metadata_json=json_set(metadata_json, '$.active_version', 'b') WHERE id='old'", [])?;
+            tx.execute("INSERT INTO songs VALUES('other','Other',NULL,'','','{}','{}','yue2',NULL,NULL,NULL,'native','2','2')", [])?;
+            Ok(())
+        })?;
+
+        let backfill = transfer(&new, &source)?;
+        assert_eq!(backfill["added"], 1);
+        assert_eq!(backfill["updated"], 1);
+        assert_eq!(backfill["errors"], json!([{"song_id": "old", "title": "Song", "kind": "version", "file": "b.wav", "code": "missing"}]));
+        let song = new.get_song(&before.id)?.context("Missing destination song after backfill")?;
+        assert_eq!(song.audio_path, before.audio_path);
+        assert_eq!(song.metadata["active_version"], "a");
+        assert_eq!(song.metadata["audio_versions"].as_array().unwrap().len(), 1);
+        assert_eq!(song.metadata["audio_versions"][0]["id"], "a");
+        assert!(new.list_songs()?.iter().any(|song| song.title == "Other"));
+
+        fs::write(old.media_dir().join("b.wav"), b"take B")?;
+        let recovered = transfer(&new, &source)?;
+        assert_eq!(recovered["updated"], 1);
+        assert_eq!(recovered["errors"], json!([]));
+        let song = new.get_song(&before.id)?.context("Missing destination song after retry")?;
+        assert_eq!(song.audio_path, before.audio_path);
+        assert_eq!(song.metadata["active_version"], "a");
+        assert_eq!(song.metadata["audio_versions"][1]["id"], "b");
+        let take_a = new.media_path_for_song(&song).context("Missing playing take A")?;
+        let (song, deleted) = new.remove_song_version(&song.id, "a")?.context("Missing destination song")?;
+        let deleted = deleted.context("Missing file to delete for take A")?;
+        assert_eq!(deleted.canonicalize()?, take_a);
+        fs::remove_file(deleted)?;
+        assert_eq!(song.metadata["active_version"], "original");
+        assert_eq!(fs::read(new.media_path_for_song(&song).context("Missing playing original")?)?, b"original");
+        Ok(())
+    }
 
     #[test]
     fn retry_discards_only_the_interrupted_import_staging_files() -> Result<()> {
@@ -842,12 +1295,14 @@ mod tests {
             Category::Stems, Category::Karaoke, Category::Covers, Category::Takes,
         ]);
         let first = transfer_selected(&new, &source, &exclude)?;
-        assert_eq!(first["added"], 1);
+        // b comes over without the audio the old studio lost, and the list with it
+        assert_eq!(first["added"], 2);
         assert_eq!(first["already_imported"], 0);
-        assert_eq!(first["playlists_added"], 0);
-        assert_eq!(first["errors"][0]["file"], "b.wav");
-        assert_eq!(first["errors"][1]["code"], "playlist_incomplete");
-        let song = new.list_songs()?.remove(0);
+        assert_eq!(first["playlists_added"], 1);
+        assert_eq!(first["errors"], json!([{"song_id": "b", "title": "b", "kind": "audio", "file": "b.wav", "code": "missing"}]));
+        let songs = new.list_songs()?;
+        assert!(songs.iter().any(|song| song.title == "b" && song.audio_path.is_none()));
+        let song = songs.into_iter().find(|song| song.title == "a").unwrap();
         assert!(!new.media_dir().join(format!("{}-drums.wav", song.id)).exists());
         assert_eq!(song.lyrics, "source lyrics");
         for key in ["lrc", "cover_filename", "original_audio_path", "audio_versions", "active_version"] {
@@ -855,11 +1310,16 @@ mod tests {
         }
         assert!(song.audio_path.is_some());
         new.rename_song(&song.id, "Edited in YuE2")?;
+        let still_lost = transfer_selected(&new, &source, &exclude)?;
+        assert_eq!(still_lost["updated"], 0, "nothing was filled in while b.wav is still lost");
+        assert_eq!(still_lost["errors"][0]["file"], "b.wav");
         fs::write(old.media_dir().join("b.wav"), b"second")?;
         let repaired = transfer_selected(&new, &source, &exclude)?;
-        assert_eq!(repaired["added"], 1);
-        assert_eq!(repaired["playlists_added"], 1);
+        assert_eq!(repaired["added"], 0);
+        assert_eq!(repaired["updated"], 1, "the audio that appeared fills b in");
+        assert_eq!(repaired["playlists_added"], 0);
         assert_eq!(repaired["errors"], json!([]));
+        assert!(new.list_songs()?.iter().all(|song| song.audio_path.is_some()));
         let playlist = new.list_playlists()?.remove(0);
         assert_eq!(playlist.song_ids[1], song.id);
         assert_eq!(playlist.preferred_song_id.as_deref(), Some(song.id.as_str()));
@@ -924,7 +1384,7 @@ mod tests {
         let (_lock, staging) = lock_staging(new.media_dir())?;
         let mut errors = Vec::new();
         assert!(!prepare_song(&mut original, &song, &ids, old.media_dir(), new.media_dir(),
-            &staging, &HashSet::new(), &mut errors, false)?);
+            &staging, &HashSet::new(), &mut errors, false, &mut PendingContent::default())?);
         assert_eq!(errors[0]["file"], "old.wav");
         assert_eq!(errors[0]["code"], "copy_failed");
         assert_eq!(fs::read(&target)?, b"user edit");

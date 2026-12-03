@@ -1,4 +1,7 @@
 import React, { useRef, useState } from 'react';
+import { ErrorNote } from './kit/ErrorNote';
+import { failureStrings } from '../i18n/failures';
+import { Notice } from './kit/Notice';
 import { FileUp, Loader2, PencilLine } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { karaokeReason } from '../services/karaoke';
@@ -28,19 +31,22 @@ export function karaokeFromRows(rows: Row[]): string {
 
 /** A song's karaoke from the person's own subtitles, or its lines edited by hand. */
 export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }> = ({ song, onDone }) => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
   const picker = useRef<HTMLInputElement | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [badTime, setBadTime] = useState(false);
   const [replacing, setReplacing] = useState<File | null>(null);
   const [rows, setRows] = useState<Row[] | null>(null);
 
   if (!song.audioUrl) return null;
   const hasKaraoke = Boolean(song.lrcContent?.trim());
+  const reasonText = karaokeReason(t, error);
 
   const send = async (body: object) => {
     setBusy(true);
     setError(null);
+    setBadTime(false);
     try {
       const response = await fetch(`/v1/library/songs/${encodeURIComponent(song.id)}/karaoke`, {
         method: 'PUT',
@@ -53,7 +59,7 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
       return true;
     } catch (reason) {
       const message = reason instanceof Error ? reason.message : String(reason);
-      setError(karaokeReason(t, message) ?? message);
+      setError(message);
       return false;
     } finally {
       setBusy(false);
@@ -66,7 +72,7 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
   const save = async () => {
     if (!rows) return;
     if (rows.some(row => !/^\d{2}:\d{2}\.\d{2}$/.test(row.time))) {
-      setError(t('karaokeEditBadTime'));
+      setBadTime(true);
       return;
     }
     if (await send({ lrc: karaokeFromRows(rows) })) setRows(null);
@@ -79,7 +85,7 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
           {busy && !rows ? <Loader2 size={14} className="animate-spin" /> : <FileUp size={14} />} {t('karaokeLoadFile')}
         </button>
         {hasKaraoke && (
-          <button type="button" onClick={() => { setError(null); setRows(rows ? null : karaokeRows(song.lrcContent ?? '')); }} disabled={busy} className={BUTTON} aria-expanded={rows !== null}>
+          <button type="button" onClick={() => { setError(null); setBadTime(false); setRows(rows ? null : karaokeRows(song.lrcContent ?? '')); }} disabled={busy} className={BUTTON} aria-expanded={rows !== null}>
             <PencilLine size={14} /> {t('karaokeEdit')}
           </button>
         )}
@@ -125,7 +131,9 @@ export const KaraokeFile: React.FC<{ song: Song; onDone: (lrc: string) => void }
           </div>
         </div>
       )}
-      {error && <p className="text-[11px] text-red-500">{error}</p>}
+      {badTime && <Notice variant="plain" text={t('karaokeEditBadTime')} />}
+      {error && <ErrorNote compact text={reasonText && reasonText !== error ? reasonText : failureStrings[language].karaokeFile}
+        detail={error} onClose={() => setError(null)} />}
       <ConfirmDialog
         isOpen={replacing !== null}
         title={t('karaokeLoadFile')}

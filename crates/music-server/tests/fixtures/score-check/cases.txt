@@ -1,0 +1,220 @@
+X:1
+T:
+M:2/4
+L:1/32
+Q:1/4=70
+V: Vocal clef=treble name="Vocal Melody" snm="Vocal"
+V: Ins clef=treble name="Ins Melody" snm="Inst."
+K:Em
+% intro
+V: Vocal
+z12"Em"z4|"Em"z16|"C"z16|
+V: Ins
+Z|E4B4f2g4d2-|d2B4B2A2G2F2G2|
+% verse
+V: Vocal
+|:"Em"e8b8|"C"e8a4f4:|[K:G]"G"g16|
+@@@@
+X:1
+M:C
+L:1/8
+K:C
+V:1
+CDEF|GABc|
+@@@@
+X:1
+M:C|
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+M:none
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+M:4/4
+L:1/8
+V:1
+CDEF|
+@@@@
+X:1
+M:4/x
+L:
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+V:1
+CD:E:F|G2A2:B|
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+V:1
+CDEF GABc
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+V:1
+|:CDEF:|::GABc|
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+V:1
+"A:7"C[K:G]D|
+@@@@
+X:1
+M: 4/4<SP>
+L:<TAB>1/8<TAB>
+K: C<SP>
+V:1
+CDEF|
+@@@@
+X:1
+M:4/4x
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+M:0/4
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+X:1
+M:4/-4
+L:1/8
+K:C
+V:1
+CDEF|
+@@@@
+K:C
+M:4/4
+L:1/8
+V:1
+CDEF|
+@@@@
+X:1
+M:4/4
+L:1/8
+K:
+V:1
+CDEF|
+@@@@
+X:1<CR>
+M:4/4<CR>
+L:1/8<CR>
+K:C<CR>
+V:1<CR>
+CD:EF|<CR>
+@@@@
+X:1
+V: Vocal
+c4d4e4f4|g4a4b4c'4|
+V: Ins
+Z4|
+@@@@
+X:1
+M:4/4
+L:1/16
+V: Vocal
+c4d4e4f4|
+V: Ins
+Z4|
+@@@@
+X:1
+K:C
+V: Vocal
+c4d4e4f4|
+V: Ins
+Z4|
+@@@@
+V: Vocal
+c4d4e4f4|
+V: Ins
+Z4|
+@@@@
+X:1
+T:
+M:2/4
+L:1/16
+Qtre Ins2="
+: VocalIns Ins Insadc2|B8|
+% verse
+V: Vocal
+M:1/4
+A4|
+V: Ins
+M:1/4
+Z|
+V: Vocal
+M:2/4
+B4c3c|d2d2d2c2|B4z4|
+V: Ins
+Z4|
+@@@@
+V: Vocal
+c4 d4
+V: Ins
+Z
+@@@@
+X:1
+V: Vocal
+c4:d4|
+V: Ins
+Z4|
+@@@@
+X:1
+V:1
+CDEF|
+@@@@
+X:1
+M:4/4
+L:1/8
+CDEF|
+@@@@
+X:1
+stray words
+M:4/4
+V:1
+CDEF|
+@@@@
+% only a comment
+V:1
+|CDEF|
+@@@@
+X:1
+M:4/4
+L:1/8
+K:C
+V:1
+this is a line with a very long run of notes CDEFGABc:CDEFGABc|
+@@@@

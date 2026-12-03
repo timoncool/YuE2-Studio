@@ -1,9 +1,22 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
-import { openRouterSettingsChanged } from '../services/studioQueries';
-import { AlertTriangle, Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
+import React, { useCallback, useEffect, useState } from 'react';
+import { SecondaryButton } from './kit/Buttons';
+import { FIELD_CONTROL } from './kit/FieldLabel';
+import { Hint } from './kit/Hint';
+import { readJson } from '../services/studioQueries';
+import {
+  initializeCloudModels, loadOpenRouterCatalog, readCoverSelection, saveOpenRouterKey, saveProviderSelection,
+  type CapabilityId, type OpenRouterCatalog, type OpenRouterSettings, type ProviderSelection,
+} from '../services/openRouterKey';
+import { Check, Cloud, Cpu, Eye, EyeOff, Loader2, RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import type { TranslationKey } from '../i18n/translations';
+import { musicSourceStrings } from '../i18n/musicSource';
+import { settingsTails } from '../i18n/settingsTails';
+import { localEngineLabel } from '../i18n/ruFixSettings';
 import { ProxySettings } from './ProxySettings';
+import { Select } from './kit/Select';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
+import { Notice } from './kit/Notice';
+import Combobox from './kit/Combobox';
 
 /**
  * Provider matrix.
@@ -18,15 +31,6 @@ import { ProxySettings } from './ProxySettings';
  *     and the UI only ever learns whether one is configured.
  */
 
-type CapabilityId = 'music_generation' | 'speech_to_text' | 'prompt_enhancement' | 'cover_art';
-
-const CAPABILITY_KEY: Record<CapabilityId, TranslationKey> = {
-  music_generation: 'capabilityMusic',
-  speech_to_text: 'capabilitySpeech',
-  prompt_enhancement: 'capabilityAssistant',
-  cover_art: 'coverArt',
-};
-
 interface EngineDescriptor {
   id: string;
   display_name: string;
@@ -35,165 +39,46 @@ interface EngineDescriptor {
   installed: boolean;
 }
 
-interface ProviderSelection {
-  capability: CapabilityId;
-  mode: 'local' | 'open_router';
-  local_engine: string | null;
-  cloud_model: string | null;
-}
-
-interface CatalogModel {
-  id: string;
-  name: string;
-  capabilities: CapabilityId[];
-  pricing?: { prompt?: string | null; completion?: string | null; image?: string | null; request?: string | null } | null;
-}
-
-interface OpenRouterSettings {
-  configured: boolean;
-  source: 'environment' | 'local_store' | null;
-  environment_variable: string;
-}
-
-const CONTROL =
-  'w-full rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm text-zinc-900 outline-hidden focus:border-pink-500 disabled:opacity-50 dark:border-white/10 dark:bg-black/20 dark:text-white';
+const CONTROL = FIELD_CONTROL;
 
 export const ProviderSettings: React.FC = () => {
   const { t } = useI18n();
-  const [engines, setEngines] = useState<EngineDescriptor[]>([]);
-  const [selections, setSelections] = useState<ProviderSelection[]>([]);
-  const [models, setModels] = useState<CatalogModel[]>([]);
-  // What the studio would use for a capability the user has not chosen for.
-  // The select shows it as the value, so a key is enough to start.
-  const [suggested, setSuggested] = useState<Partial<Record<CapabilityId, string>>>({});
   const [settings, setSettings] = useState<OpenRouterSettings | null>(null);
   const [apiKey, setApiKey] = useState('');
   const [showKey, setShowKey] = useState(false);
-  const [busy, setBusy] = useState<string | null>(null);
-  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState<Failure | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
 
-  const load = useCallback(async () => {
-    setError(null);
-    try {
-      const [capabilities, configuration, openRouter] = await Promise.all([
-        fetch('/v1/capabilities').then(response => response.json()),
-        fetch('/v1/configuration').then(response => response.json()),
-        fetch('/v1/openrouter/settings').then(response => response.json()),
-      ]);
-      setEngines(capabilities.engines ?? []);
-      setSelections(configuration.selections ?? []);
-      setSettings(openRouter);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the studio configuration.');
-    }
+  useEffect(() => {
+    readJson<OpenRouterSettings>('/v1/openrouter/settings')
+      .then(current => {
+        setSettings(current);
+        if (current.configured) {
+          void initializeCloudModels(false, (operation, reason) => setError(failureOf(operation, reason)));
+        }
+      })
+      .catch(reason => setError(failureOf('settingsRead', reason)));
   }, []);
-
-  const loadCatalog = useCallback(async (refresh: boolean) => {
-    setBusy('catalog');
-    setError(null);
-    try {
-      const response = await fetch(refresh ? '/v1/openrouter/catalog/refresh' : '/v1/openrouter/catalog', {
-        method: refresh ? 'POST' : 'GET',
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || `OpenRouter catalog request failed (${response.status})`);
-      setModels(body?.models ?? []);
-      setSuggested(body?.suggested ?? {});
-      if (refresh) setNotice(`${t('refreshCatalog')}: ${(body?.models ?? []).length}`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not read the OpenRouter catalog.');
-    } finally {
-      setBusy(null);
-    }
-  }, []);
-
-  useEffect(() => {
-    void load();
-  }, [load]);
-
-  // The catalogue is OpenRouter's, and reading it needs OpenRouter's key. With
-  // no key stored this used to spin anyway and then report a failure nobody
-  // could act on; most people have no key at all and never will.
-  useEffect(() => {
-    if (settings?.configured) void loadCatalog(false);
-  }, [settings?.configured, loadCatalog]);
-
-  // A suggestion shown in the select is not a choice anyone made: until it is
-  // saved, the capability has no model and the feature refuses to run while the
-  // panel looks configured. Write it down once, so what is shown is what is
-  // used.
-  useEffect(() => {
-    if (selections.length === 0 || Object.keys(suggested).length === 0) return;
-    const filled = selections.map(selection =>
-      selection.mode === 'open_router' && !selection.cloud_model && suggested[selection.capability]
-        ? { ...selection, cloud_model: suggested[selection.capability] as string }
-        : selection,
-    );
-    if (filled.some((selection, index) => selection.cloud_model !== selections[index].cloud_model)) {
-      void persist(filled);
-    }
-  }, [selections, suggested]);
-
-  const localEnginesFor = useCallback(
-    (capability: CapabilityId) =>
-      engines.filter(engine => engine.execution_mode === 'local' && engine.capabilities.includes(capability)),
-    [engines],
-  );
-
-  const cloudModelsFor = useCallback(
-    (capability: CapabilityId) => models.filter(model => model.capabilities.includes(capability)),
-    [models],
-  );
-
-
-  const persist = async (next: ProviderSelection[]) => {
-    setSelections(next);
-    setBusy('configuration');
-    try {
-      const response = await fetch('/v1/configuration', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ selections: next }),
-      });
-      if (!response.ok) throw new Error(`Saving the configuration failed (${response.status})`);
-    } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not save the configuration.');
-      await load();
-    } finally {
-      setBusy(null);
-    }
-  };
-
-  const update = (capability: CapabilityId, patch: Partial<ProviderSelection>) =>
-    void persist(selections.map(selection => (selection.capability === capability ? { ...selection, ...patch } : selection)));
 
   const saveKey = async (value: string | null) => {
-    setBusy('key');
+    setBusy(true);
     setError(null);
     setNotice(null);
     try {
-      const response = await fetch('/v1/openrouter/settings', {
-        method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ api_key: value }),
-      });
-      const body = await response.json().catch(() => null);
-      if (!response.ok) throw new Error(body?.error || `Storing the key failed (${response.status})`);
-      openRouterSettingsChanged();
-      setSettings(body);
-      setApiKey('');
-      setNotice(value ? t('keyStored') : t('keyRemoved'));
-      await loadCatalog(true);
+      await saveOpenRouterKey(value, current => {
+        setSettings(current);
+        setApiKey('');
+        setNotice(value ? t('keyStored') : t('keyRemoved'));
+      }, (operation, reason) => setError(failureOf(operation, reason)));
     } catch (reason) {
-      setError(reason instanceof Error ? reason.message : 'Could not store the API key.');
+      setError(failureOf('apiKey', reason));
     } finally {
-      setBusy(null);
+      setBusy(false);
     }
   };
 
   const cloudReady = settings?.configured === true;
-  const catalogCount = useMemo(() => models.length, [models]);
 
   return (
     <div className="space-y-5">
@@ -204,7 +89,7 @@ export const ProviderSettings: React.FC = () => {
               <Cloud size={16} className="text-pink-500" /> OpenRouter
             </h4>
             <p className="mt-1 text-xs leading-5 text-zinc-500 dark:text-zinc-400">
-              {t('openRouterIntro')}
+              {t('openRouterIntro')}{' '}<Hint text={t('openRouterIntroMore')} />
             </p>
           </div>
           <span className={`shrink-0 rounded-full px-2.5 py-1 text-[10px] font-semibold ${cloudReady ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-300' : 'bg-zinc-500/10 text-zinc-500'}`}>
@@ -233,24 +118,10 @@ export const ProviderSettings: React.FC = () => {
                 {showKey ? <EyeOff size={15} /> : <Eye size={15} />}
               </button>
             </div>
-            <button
-              type="button"
-              disabled={!apiKey.trim() || busy === 'key'}
-              onClick={() => void saveKey(apiKey)}
-              className="rounded-lg bg-linear-to-r from-orange-500 to-pink-600 px-4 py-2 text-xs font-bold text-white disabled:opacity-50"
-            >
-              {busy === 'key' ? <Loader2 size={14} className="animate-spin" /> : t('saveKey')}
-            </button>
-            {cloudReady && (
-              <button
-                type="button"
-                disabled={busy === 'key'}
-                onClick={() => void saveKey(null)}
-                className="rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-600 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-300"
-              >
-                {t('removeKey')}
-              </button>
-            )}
+            <SecondaryButton disabled={!apiKey.trim() || busy} onClick={() => void saveKey(apiKey.trim())}>
+              {busy ? <Loader2 size={14} className="animate-spin" aria-hidden /> : t('saveKey')}
+            </SecondaryButton>
+            {cloudReady && <SecondaryButton disabled={busy} onClick={() => void saveKey(null)}>{t('removeKey')}</SecondaryButton>}
           </div>
         )}
         {settings?.source === 'environment' && (
@@ -258,112 +129,9 @@ export const ProviderSettings: React.FC = () => {
             {settings.environment_variable} is set for this process and takes priority. Unset it to manage the key here.
           </p>
         )}
-
-        <div className="mt-3 flex items-center gap-3">
-          <button
-            type="button"
-            onClick={() => void loadCatalog(true)}
-            disabled={busy === 'catalog'}
-            className="inline-flex items-center gap-2 rounded-lg border border-zinc-300 px-3 py-2 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/15 dark:text-zinc-200"
-          >
-            <RefreshCw size={13} className={busy === 'catalog' ? 'animate-spin' : ''} /> {t('refreshCatalog')}
-          </button>
-          <span className="text-xs text-zinc-500">{catalogCount > 0 ? `${catalogCount}` : t('catalogNotLoaded')}</span>
-        </div>
       </section>
 
       <ProxySettings />
-
-      <section className="space-y-3">
-        <h4 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
-          <Cpu size={16} className="text-pink-500" /> {t('capabilitiesSection')}
-        </h4>
-        {/* The generation editor owns music selection. The models page owns
-            the writing assistant and karaoke recogniser. */}
-        {selections.filter(selection => selection.capability === 'cover_art').map(selection => {
-          const local = localEnginesFor(selection.capability);
-          const cloud = cloudModelsFor(selection.capability);
-          const hasLocal = local.length > 0;
-          return (
-            <div key={selection.capability} className="rounded-xl border border-zinc-200 p-3 dark:border-white/10">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <span className="text-sm font-medium text-zinc-800 dark:text-zinc-100">{t(CAPABILITY_KEY[selection.capability])}</span>
-                <div className="flex rounded-lg border border-zinc-200 p-0.5 dark:border-white/10">
-                  {(['local', 'open_router'] as const).map(mode => {
-                    // Only a capability with no local implementation at all
-                    // stays out of reach; "not installed yet" is a thing to
-                    // fix here, not a reason to lock the button.
-                    const disabled = mode === 'local' ? local.length === 0 : !cloudReady || (selection.capability === 'music_generation' && cloud.length === 0);
-                    return (
-                      <button
-                        key={mode}
-                        type="button"
-                        disabled={disabled || busy === 'configuration'}
-                        title={disabled ? (mode === 'local' ? t('noLocalEngineForCapability') : !cloudReady ? t('configureKeyFirst') : t('noCloudModelForCapability')) : undefined}
-                        onClick={() => update(selection.capability, {
-                          mode,
-                          local_engine: mode === 'local' ? (selection.local_engine ?? local[0]?.id ?? null) : null,
-                          cloud_model: mode === 'open_router' ? selection.cloud_model : null,
-                        })}
-                        className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
-                          selection.mode === mode ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-500'
-                        }`}
-                      >
-                        {mode === 'local' ? t('modeLocal') : 'OpenRouter'}
-                      </button>
-                    );
-                  })}
-                </div>
-              </div>
-
-              <div className="mt-2.5">
-                {/* Installing is not this page's job. A capability was
-                    installable from three places - here, its own settings page
-                    and the download panel - each with its own button, its own
-                    progress and its own idea of what "installed" meant. This
-                    page chooses where a capability runs; the download panel
-                    installs it. */}
-                {selection.mode === 'local' ? (
-                  hasLocal ? (
-                    <select
-                      value={selection.local_engine ?? ''}
-                      disabled={busy === 'configuration'}
-                      onChange={event => update(selection.capability, { local_engine: event.target.value })}
-                      className={CONTROL}
-                    >
-                      {local.map(engine => (
-                        <option key={engine.id} value={engine.id}>
-                          {engine.display_name}{engine.installed ? '' : ` — ${t('notInstalledSuffix')}`}
-                        </option>
-                      ))}
-                    </select>
-                  ) : (
-                    <p className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-300">
-                      <AlertTriangle size={13} /> {t('noLocalEngineForCapability')}
-                    </p>
-                  )
-                ) : cloud.length > 0 ? (
-                  <select
-                    value={selection.cloud_model ?? suggested[selection.capability] ?? ''}
-                    disabled={busy === 'configuration'}
-                    onChange={event => update(selection.capability, { cloud_model: event.target.value || null })}
-                    className={CONTROL}
-                  >
-                    <option value="">{t('chooseCatalogModel')}</option>
-                    {cloud.map(model => (
-                      <option key={model.id} value={model.id}>{model.name}</option>
-                    ))}
-                  </select>
-                ) : (
-                  <p className="flex items-center gap-2 text-xs text-amber-600 dark:text-amber-300">
-                    <AlertTriangle size={13} /> {t('noCatalogModelForCapability')}
-                  </p>
-                )}
-              </div>
-            </div>
-          );
-        })}
-      </section>
 
       {notice && (
         <p className="flex items-center gap-2 rounded-lg bg-emerald-500/10 px-3 py-2 text-xs text-emerald-700 dark:text-emerald-300">
@@ -371,10 +139,178 @@ export const ProviderSettings: React.FC = () => {
         </p>
       )}
       {error && (
-        <p role="alert" className="flex items-center gap-2 rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
-          <AlertTriangle size={14} /> {error}
-        </p>
+        <FailureNote compact failure={error} onClose={() => setError(null)} />
       )}
     </div>
+  );
+};
+
+export const CoverModelChoice: React.FC<{ cloudReady: boolean | undefined }> = ({ cloudReady }) => {
+  const { t, language } = useI18n();
+  const [engines, setEngines] = useState<EngineDescriptor[]>([]);
+  const [selection, setSelection] = useState<ProviderSelection | null>(null);
+  const [catalog, setCatalog] = useState<OpenRouterCatalog | null>(null);
+  const [loadingCatalog, setLoadingCatalog] = useState(true);
+  const [saving, setSaving] = useState(false);
+  const [error, setError] = useState<Failure | null>(null);
+
+  useEffect(() => {
+    void Promise.all([
+      readJson<{ engines: EngineDescriptor[] }>('/v1/capabilities'),
+      readCoverSelection(),
+    ]).then(([capabilities, cover]) => {
+      if (!Array.isArray(capabilities.engines)) {
+        throw new Error('Invalid cover model configuration');
+      }
+      setEngines(capabilities.engines);
+      setSelection(cover);
+    }).catch(reason => setError(failureOf('settingsRead', reason)));
+  }, []);
+
+  const loadCatalog = useCallback(async (refresh: boolean) => {
+    setLoadingCatalog(true);
+    try {
+      const data = await loadOpenRouterCatalog(refresh);
+      setCatalog(data);
+    } catch (reason) {
+      setError(failureOf('openRouterCatalog', reason));
+    } finally {
+      setLoadingCatalog(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    if (cloudReady) void loadCatalog(false);
+  }, [cloudReady, loadCatalog]);
+
+  const persist = useCallback(async (patch: Partial<ProviderSelection>) => {
+    if (!selection) return;
+    const next = { ...selection, ...patch };
+    setSaving(true);
+    setError(null);
+    try {
+      await saveProviderSelection(next);
+      setSelection(next);
+    } catch (reason) {
+      setError(failureOf('settingsSave', reason));
+    } finally {
+      setSaving(false);
+    }
+  }, [selection]);
+
+  const local = engines.filter(engine => engine.execution_mode === 'local' && engine.capabilities.includes('cover_art'));
+  const cloud = catalog ? catalog.models.filter(model => model.capabilities.includes('cover_art')) : [];
+  const suggested = catalog?.suggested.cover_art;
+  const needsSuggestion = cloudReady && selection?.mode === 'open_router' && !selection.cloud_model?.trim();
+
+  // Save the suggested model so the generation service uses what the chooser shows.
+  useEffect(() => {
+    if (!needsSuggestion || !suggested) return;
+    setSaving(true);
+    let operation: Failure['key'] = 'settingsRead';
+    void readCoverSelection().then(async live => {
+      if (live.mode !== 'open_router' || live.cloud_model?.trim()) {
+        setSelection(live);
+        return;
+      }
+      const next = { ...live, cloud_model: suggested };
+      operation = 'settingsSave';
+      await saveProviderSelection(next);
+      setSelection(next);
+    }).catch(reason => setError(failureOf(operation, reason)))
+      .finally(() => setSaving(false));
+  }, [needsSuggestion, suggested]);
+
+  return (
+    <section className="space-y-3">
+      <h4 className="flex items-center gap-2 text-sm font-semibold text-zinc-900 dark:text-white">
+        <Cpu size={16} className="text-pink-500" /> {settingsTails[language].coverModel}
+      </h4>
+      {cloudReady && (
+        <div className="flex items-center gap-3">
+          <SecondaryButton
+            onClick={() => { setError(null); void loadCatalog(true); }}
+            disabled={loadingCatalog}
+          >
+            <RefreshCw size={13} className={loadingCatalog ? 'animate-spin' : ''} /> {t('refreshCatalog')}
+          </SecondaryButton>
+          {catalog && <span className="text-xs text-zinc-500">{catalog.models.length}</span>}
+        </div>
+      )}
+      {selection && (
+        <div>
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <span className="text-sm font-medium text-zinc-800 dark:text-zinc-100">{t('coverArt')}</span>
+            <div className="flex rounded-lg border border-zinc-200 p-0.5 dark:border-white/10">
+              {(['local', 'open_router'] as const).map(mode => {
+                const disabled = mode === 'local' ? local.length === 0 : !cloudReady;
+                return (
+                  <button
+                    key={mode}
+                    type="button"
+                    disabled={disabled || saving}
+                    aria-pressed={selection.mode === mode}
+                    title={disabled ? t(mode === 'local' ? 'noLocalEngineForCapability' : 'configureKeyFirst') : undefined}
+                    onClick={() => void persist({
+                      mode,
+                      local_engine: mode === 'local' ? (selection.local_engine ?? local[0]?.id ?? null) : null,
+                      cloud_model: mode === 'open_router' ? selection.cloud_model : null,
+                    })}
+                    className={`rounded-md px-3 py-1 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
+                      selection.mode === mode ? 'bg-zinc-900 text-white dark:bg-white dark:text-zinc-900' : 'text-zinc-500'
+                    }`}
+                  >
+                    {mode === 'local' ? t('modeLocal') : 'OpenRouter'}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          <div className="mt-2.5">
+            {selection.mode === 'local' ? (
+              local.length > 0 ? (
+                <Select<string>
+                  label={t('coverArt')}
+                  value={selection.local_engine ?? ''}
+                  disabled={saving}
+                  onChange={id => { if (id !== selection.local_engine) void persist({ local_engine: id }); }}
+                  inputClassName={CONTROL}
+                  options={local.map(engine => ({ value: engine.id, label: `${localEngineLabel(language, engine)}${engine.installed ? '' : ` — ${t('notInstalledSuffix')}`}` }))}
+                />
+              ) : (
+                <Notice variant="plain" role={null} text={t('noLocalEngineForCapability')} />
+              )
+            ) : cloudReady === false ? (
+              <Notice
+                variant="plain"
+                role={null}
+                text={settingsTails[language].coverNeedsKey}
+                action={{
+                  label: musicSourceStrings[language].openCloudSettings,
+                  run: () => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'cloud' })),
+                }}
+              />
+            ) : cloudReady && !catalog && loadingCatalog ? (
+              <Notice variant="plain" tone="info" text={settingsTails[language].coverLoading} />
+            ) : cloudReady && cloud.length > 0 ? (
+              <Combobox
+                label={t('coverArt')}
+                value={selection.cloud_model ?? suggested ?? ''}
+                disabled={saving}
+                onChange={id => { if (id !== (selection.cloud_model ?? suggested ?? '')) void persist({ cloud_model: id || null }); }}
+                inputClassName={CONTROL}
+                options={[{ value: '', label: t('chooseCatalogModel') }, ...cloud.map(model => ({ value: model.id, label: model.name }))]}
+              />
+            ) : cloudReady && catalog ? (
+              <Notice variant="plain" role={null} text={t('noCatalogModelForCapability')} />
+            ) : null}
+          </div>
+        </div>
+      )}
+      {error && (
+        <FailureNote compact failure={error} onClose={() => setError(null)} />
+      )}
+    </section>
   );
 };

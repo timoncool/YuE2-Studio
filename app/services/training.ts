@@ -64,6 +64,8 @@ export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupt
 export interface TrainingRun {
   id: string;
   rvc_voice_id?: string;
+  /** The finished voice was trained but not installed: why. */
+  install_error?: { code: string; error: string } | null;
   trainer?: { id: string; version: string; generation: string | null; optimizer_format: string; weights_revision: string };
   training_base?: { id: string; checkpoint_sha256: string; companion_sha256: string };
   rvc_checkpoint_ready?: boolean;
@@ -150,13 +152,15 @@ export interface TrainingState {
 }
 
 import type { RuntimeArchive } from '../components/ManualDownloads';
+import { formatSize } from './fileSize';
+import { ApiError } from './rvcVoices';
 import { SELF_READ } from './studioQueries';
 
 async function call<T>(url: string, init?: RequestInit): Promise<T> {
   const response = await fetch(url, init);
   if (response.status === 204) return undefined as T;
   const body = await response.json().catch(() => null);
-  if (!response.ok) throw new Error(body?.error || `Training: HTTP ${response.status}`);
+  if (!response.ok) throw new ApiError(body?.error || `Training: HTTP ${response.status}`, typeof body?.code === 'string' ? body.code : null, response.status);
   return body as T;
 }
 
@@ -207,8 +211,6 @@ export const installTrainingBase = (baseId: string) =>
   call<{ started: boolean }>(`/v1/training/bases/${encodeURIComponent(baseId)}/install`, { method: 'POST' });
 export const cancelTrainingBase = () =>
   call<{ cancelled: boolean }>('/v1/training/bases/cancel', { method: 'POST' });
-export const installSignedTrainer = (trainerId: string) =>
-  call<unknown>(`/v1/components/music-engines/${encodeURIComponent(trainerId)}/install`, { method: 'POST' });
 export interface RvcBurnStatus {
   ready: boolean; cuda: boolean; missing: string[]; folder: string;
   installable: boolean; missing_bytes: number; install_reason: string | null;
@@ -245,12 +247,7 @@ export const listenCheckpoints = (id: string) =>
 export const installCheckpoint = (id: string, step: number, name?: string) =>
   call<{ id: string }>(`/v1/training/runs/${id}/checkpoints/${step}/install`, json('POST', { name }));
 
-export function downloadSize(bytes: number): string {
-  if (bytes < 1024) return `${bytes} B`;
-  if (bytes < 1024 ** 2) return `${Math.round(bytes / 1024)} KB`;
-  if (bytes < 1024 ** 3) return `${Math.round(bytes / 1024 ** 2)} MB`;
-  return `${(bytes / 1024 ** 3).toFixed(1)} GB`;
-}
+export const downloadSize = formatSize;
 export const clock = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.floor(seconds % 60)).padStart(2, '0')}`;
 
 /** Has the writing assistant write a song's structured caption, for engines that train on one. */

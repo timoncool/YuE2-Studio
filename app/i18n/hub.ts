@@ -144,4 +144,32 @@ const ko: typeof en = {
   hubMidiPurpose: '트랙을 다중 악기 MIDI로 변환',
 };
 
-export const hubStrings = { en, ru, zh, ja, ko };
+const hu: typeof en = {
+  hubRunsTitle: 'Mi hol fut',
+  hubRunsHint: 'A stúdió melyik része használja a videokártyát, és melyik a processzort – kártyatípusonként.',
+  hubColPart: 'Rész',
+  hubColNvidia: 'NVIDIA',
+  hubColOther: 'AMD, Intel',
+  hubColNone: 'Videokártya nélkül',
+  hubOnCpu: 'processzor',
+  hubNotHere: 'nem érhető el',
+  hubPartSongs: 'Dalok készítése',
+  hubPartTraining: 'LoRA tanítása',
+  hubPartListen: 'Stílus hallás alapján',
+  hubPartTempo: 'Tempó',
+  hubPartTempoKey: 'Tempó és hangnem',
+  hubPartStems: 'Stemek',
+  hubPartKaraoke: 'Karaoke időzítés',
+  hubPartAssistant: 'Szövegíró asszisztens',
+  hubPartMidi: 'Audióból MIDI',
+  hubRunsExperimental: 'Az AMD és Intel kártyákhoz készült (Vulkan) mód, valamint a processzoros futtatás kísérleti jellegű: olyan gépekhez készült, amelyeken a stúdió egyébként egyáltalán nem futna. A fő, tesztelt megoldás az NVIDIA videokártya.',
+  hubRunsTraining: 'A tanításhoz legalább {vram} GB videomemóriával rendelkező NVIDIA kártya szükséges: a tanítómodulnak nincs más futtatási módja, processzoron pedig egyetlen tanítás napokig tartana.',
+  hubRunsStems: 'A HT-Demucs az audio.cpp-n végzi a sávszétválasztást: NVIDIA kártyán CUDA-val, AMD és Intel kártyán Vulkannal, egyébként a processzoron.',
+  hubRunsAuto: 'Az eszközválasztónál az „Automatikus” beállítás a videokártyát használja, ha a futtatókörnyezete telepítve van, egyébként a processzort.',
+  hubSetsOneEnough: 'A csomagok egymást helyettesítik: elég egyetlen, a kártyádhoz illő csomag.',
+  hubTrainingPurpose: 'A tanítómodul és a súlyok saját LoRA betanításához',
+  hubListenPurpose: 'Hallás alapján elemzi az adathalmaz dalait: stílus, tempó, hangnem',
+  hubMidiPurpose: 'Többhangszeres MIDI-vé alakítja a számot',
+};
+
+export const hubStrings = { en, ru, zh, ja, ko, hu };

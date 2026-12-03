@@ -14,3 +14,24 @@ export function onDjMode(listener: (value: boolean) => void): () => void {
   listeners.add(listener);
   return () => { listeners.delete(listener); };
 }
+
+export type DjLoad = { songId: string; deck: 'A' | 'B' };
+
+let pendingLoad: DjLoad | undefined;
+const loadListeners = new Set<() => void>();
+
+export function queueDjLoad(songId: string, deck: DjLoad['deck']): void {
+  pendingLoad = { songId, deck };
+  loadListeners.forEach(listener => listener());
+}
+
+export function takeDjLoad(): DjLoad | undefined {
+  const load = pendingLoad;
+  pendingLoad = undefined;
+  return load;
+}
+
+export function onDjLoad(listener: () => void): () => void {
+  loadListeners.add(listener);
+  return () => { loadListeners.delete(listener); };
+}

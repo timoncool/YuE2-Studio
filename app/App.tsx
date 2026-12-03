@@ -1,8 +1,9 @@
 import { RvcQuickJobs } from './components/RvcQuickJobs';
-import React, { Activity, useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import React, { Activity, useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CreatePanel, type CreateRequest } from './components/CreatePanel';
 import { SongList } from './components/SongList';
+import { CompareDialog, type CompareRequest } from './components/CompareDialog';
 import { RightSidebar } from './components/RightSidebar';
 import { Player } from './components/Player';
 import type { LegacySource } from './components/LegacyLibraryPreview';
@@ -16,11 +17,11 @@ import { SongActions, SongActionsProvider } from './context/SongActionsContext';
 import { useBridgeCommand } from './services/mcpBridge';
 import { apiUrl } from './services/apiBase';
 import { QueryClientProvider } from '@tanstack/react-query';
-import { libraryChanged, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
+import { libraryChanged, librarySongsNow, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
 import { preferredTakeStrings } from './i18n/preferredTake';
 import { useGenerations } from './services/generations';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
-import { Song, View, Playlist, type MusicEngine } from './types';
+import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
 import { isMusicEngine, isProfileMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
 import { sendCompletedSongsNotification } from './services/songNotifications';
 // Resizable panel hook
@@ -114,12 +115,16 @@ import { getAudioUrl } from './services/api';
 import { useAuth } from './context/AuthContext';
 import { useResponsive } from './context/ResponsiveContext';
 import { I18nProvider, useI18n } from './context/I18nContext';
-import { List } from 'lucide-react';
+import type { TranslationKey } from './i18n/translations';
+import { List, Menu, X } from 'lucide-react';
+import { SecondaryButton } from './components/kit/Buttons';
 import { PlaylistDetail } from './components/PlaylistDetail';
-import { Toast, ToastType } from './components/Toast';
-import { useSignedUpdateNotice } from './services/signedUpdateNotice';
-import { signedUpdateStrings } from './i18n/signedUpdates';
+import { Toast, ToastType, type ToastAction } from './components/Toast';
+import { MicIndicator } from './components/kit/MicIndicator';
 import { engineUpdateTarget } from './i18n/enginePage';
+import { toolResultStrings } from './i18n/toolResult';
+import { failureStrings } from './i18n/failures';
+import { serviceErrorStrings } from './i18n/ruFixServiceErrors';
 import { FilesPanel } from './components/FilesPanel';
 import { SearchPage } from './components/SearchPage';
 import { NewsPage } from './components/NewsPage';
@@ -129,8 +134,10 @@ import { SetupGate } from './components/SetupGate';
 import { UpdateScreen, readUpdatePlan } from './components/UpdateScreen';
 import { EngineStarting } from './components/EngineStarting';
 import { StudioOffline } from './components/StudioOffline';
-import { StudioToolsPanel } from './components/StudioToolsPanel';
+import { StudioToolsPanel, TOOL_IDS, type ToolId } from './components/StudioToolsPanel';
 import { AdaptersPage } from './components/AdaptersPage';
+import { VoicesPage } from './components/VoicesPage';
+import { voicesPageStrings } from './i18n/voicesPage';
 import { PlayerExtras } from './components/player/PlayerExtras';
 import { registerPlayer } from './services/audioGraph';
 import { loadLibraryTrack, setLibraryPlaybackRate } from './services/playerTempo';
@@ -141,7 +148,8 @@ import { notePlayed } from './services/playHistory';
 import { moveAlbum } from './services/albumOrder';
 import { collectionToastKey } from './services/collectionToasts';
 import { deleteQuestion } from './services/deleteQuestion';
-import { createNativePlaylist, moveStoredLikes, reorderNativeAlbums, restoreTrashedSong, setNativeSongLiked, trashNativeSongs, updateNativePlaylist } from './services/nativeLibrary';
+import { createNativePlaylist, mapNativeLibrarySong, mapNativeSongReaction, moveStoredLikes, NativeReactionConflict, NativeReactionNotFound, reorderNativeAlbums, restoreNativeSongReaction, restoreTrashedSong, setNativeSongLiked, setNativeSongRating, trashNativeSongs, unlikeNativeSong, updateNativePlaylist, type NativeSongReaction } from './services/nativeLibrary';
+import { libraryFailure } from './services/toolsSong';
 import { foldStems } from './services/songStems';
 import { noteStudioMessage } from './services/journal';
 import { JournalPanel } from './components/JournalPanel';
@@ -157,6 +165,237 @@ import { applyUiScale, scaleForKey, setUiScale, storedUiScale, UI_SCALE_EVENT } 
 const STORED_LIKES_KEY = 'yue2-studio-liked-song-ids';
 const NO_SONGS: Song[] = [];
 const NO_PLAYLISTS: Playlist[] = [];
+const librarySongQuery = { queryKey: ['library', 'songs'], exact: true } as const;
+
+type SongReaction = Pick<Song, 'liked' | 'likedAt' | 'likedAtRaw' | 'rating' | 'reactionRevision'>;
+type SongReactionResult<T = unknown> =
+  | { status: 'saved'; value: T }
+  | { status: 'failed'; error: unknown; rollback: SongReaction };
+type SongReactionQueue = {
+  latest: symbol;
+  committed: SongReaction;
+  readVersion: number;
+  pending?: { optimistic: SongReaction; done: Promise<SongReactionResult> };
+};
+
+type SongReactionRestore = {
+  id: string;
+  original: NativeSongReaction;
+  expected: NativeSongReaction;
+  isLatest: () => boolean;
+};
+
+const unlikedReaction: SongReaction = {
+  liked: false, likedAt: undefined, likedAtRaw: undefined, rating: undefined, reactionRevision: undefined,
+};
+
+function songReaction(song?: Song): SongReaction {
+  return {
+    liked: song?.liked, likedAt: song?.likedAt, likedAtRaw: song?.likedAtRaw,
+    rating: song?.rating, reactionRevision: song?.reactionRevision,
+  };
+}
+
+function nativeSongReaction(reaction: SongReaction): NativeSongReaction {
+  return {
+    liked: reaction.liked === true, liked_at: reaction.likedAtRaw ?? null,
+    rating: reaction.rating ?? null, revision: reaction.reactionRevision ?? null,
+  };
+}
+
+function sameSongReaction(left: SongReaction, right: SongReaction): boolean {
+  return left.liked === right.liked && left.rating === right.rating && left.likedAtRaw === right.likedAtRaw
+    && left.reactionRevision === right.reactionRevision
+    && Object.is(left.likedAt?.getTime(), right.likedAt?.getTime());
+}
+
+export function useSongReactions(
+  t: (key: TranslationKey) => string,
+  showToast: (message: string, type?: ToastType, action?: { label: string; onClick: () => void }) => void,
+) {
+  const songReactionQueues = useRef(new Map<string, SongReactionQueue>());
+  const libraryReadVersion = useRef(0);
+  const committedDuringRead = useRef(new Map<string, SongReaction>());
+  useEffect(() => queryClient.getQueryCache().subscribe(event => {
+    if (event.type !== 'updated' || event.query.queryKey.length !== 2
+        || event.query.queryKey[0] !== 'library' || event.query.queryKey[1] !== 'songs') return;
+    let committed: Map<string, SongReaction> | undefined;
+    if (event.action.type === 'error' || (event.action.type === 'success' && !event.action.manual)) {
+      libraryReadVersion.current++;
+      if (committedDuringRead.current.size > 0) {
+        committed = committedDuringRead.current;
+        committedDuringRead.current = new Map();
+        queueMicrotask(() => { void queryClient.invalidateQueries(librarySongQuery); });
+      }
+    }
+    if (event.action.type !== 'success') return;
+
+    const songs = librarySongsNow();
+    if (!songs) return;
+    let changed = false;
+    const next = songs.map(song => {
+      const reaction = songReactionQueues.current.get(song.id)?.pending?.optimistic ?? committed?.get(song.id);
+      if (!reaction || sameSongReaction(song, reaction)) return song;
+      changed = true;
+      return { ...song, ...reaction };
+    });
+    if (changed) updateLibrarySongs(() => next);
+  }), []);
+
+  const songReactionNow = (id: string): SongReaction =>
+    songReactionQueues.current.get(id)?.pending?.optimistic
+      ?? songReaction(librarySongsNow()?.find(song => song.id === id));
+
+  const writeSongReaction = <T extends { song: Song },>(
+    id: string,
+    optimistic: SongReaction,
+    save: () => Promise<T>,
+  ) => {
+    const intent = Symbol();
+    const queue = songReactionQueues.current.get(id) ?? { latest: intent, committed: {}, readVersion: 0 };
+    if (!queue.pending) {
+      queue.committed = songReactionNow(id);
+      queue.readVersion = libraryReadVersion.current;
+    }
+    queue.latest = intent;
+    songReactionQueues.current.set(id, queue);
+    const isLatest = () => queue.latest === intent;
+    const patch = (reaction: SongReaction) => updateLibrarySongs(songs => songs.map(song => (
+      song.id === id ? { ...song, ...reaction } : song
+    )));
+    const done = Promise.resolve(queue.pending?.done).then(async (): Promise<SongReactionResult<T>> => {
+      try {
+        const value = await save();
+        queue.committed = songReaction(value.song);
+        return { status: 'saved', value };
+      } catch (error) {
+        if (error instanceof NativeReactionConflict) queue.committed = mapNativeSongReaction(error.current);
+        return { status: 'failed', error, rollback: queue.committed };
+      } finally {
+        if (isLatest()) {
+          queue.pending = undefined;
+          // An overlapping read and write have no ordering guarantee at the server.
+          const reading = queryClient.isFetching(librarySongQuery) > 0;
+          if (reading) committedDuringRead.current.set(id, queue.committed);
+          patch(queue.committed);
+          if (!reading && queue.readVersion !== libraryReadVersion.current) {
+            void queryClient.invalidateQueries(librarySongQuery);
+          }
+        }
+      }
+    });
+    queue.pending = { optimistic, done };
+    patch(optimistic);
+    return { done, isLatest };
+  };
+
+  const setSongLiked = async (id: string, liked: boolean, retry = false) => {
+    const before = songReactionNow(id);
+    if (!retry && Boolean(before.liked) === liked && !songReactionQueues.current.get(id)?.pending) return;
+    const optimistic = liked
+      ? { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date() }
+      : unlikedReaction;
+    const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+      song: await setNativeSongLiked(id, liked),
+    }));
+    const result = await done;
+    if (result.status === 'failed' && isLatest()) throw result.error;
+  };
+
+  const toggleLike = (songId: string) => {
+    const liked = !songReactionNow(songId).liked;
+    const save = (retry = false) => {
+      void setSongLiked(songId, liked, retry)
+        .catch((error: unknown) => showRatingFailure(error, () => save(true)));
+    };
+    save();
+  };
+
+  const showRatingFailure = (error: unknown, retry?: () => void) => {
+    console.error('Failed to save song rating:', error);
+    showToast(t('ratingSaveFailed'), 'error', retry ? { label: t('ratingRetry'), onClick: retry } : undefined);
+  };
+
+  const setSongRating = (id: string, rating: number | null, expected?: NativeSongReaction): void => {
+    const before = songReactionNow(id);
+    const optimistic = rating === null
+      ? { ...before, rating: undefined }
+      : { ...before, liked: true, likedAt: before.liked ? before.likedAt : new Date(), rating };
+    const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+      song: await setNativeSongRating(id, rating, expected),
+    }));
+    void done.then(result => {
+      if (result.status !== 'failed' || !isLatest()) return;
+      if (result.error instanceof NativeReactionConflict) {
+        const { current } = result.error;
+        if (current.rating !== rating || (rating !== null && !current.liked)) showRatingFailure(result.error);
+        return;
+      }
+      const retryExpected = expected ?? nativeSongReaction(result.rollback);
+      showRatingFailure(result.error, () => {
+        if (isLatest()) setSongRating(id, rating, retryExpected);
+      });
+    });
+  };
+
+  const restoreSongReactions = async (restores: SongReactionRestore[]): Promise<void> => {
+    const outcomes = await Promise.all(restores.filter(restore => restore.isLatest()).map(async restore => {
+      const { id, original, expected } = restore;
+      const optimistic = mapNativeSongReaction({ ...original, revision: expected.revision });
+      const { done, isLatest } = writeSongReaction(id, optimistic, async () => ({
+        song: await restoreNativeSongReaction(id, original, expected),
+      }));
+      const result = await done;
+      return { ...restore, isLatest, result };
+    }));
+    const retryable: SongReactionRestore[] = [];
+    let failed = 0;
+    for (const outcome of outcomes) {
+      const { id, original, result, isLatest } = outcome;
+      if (result.status !== 'failed' || !isLatest()) continue;
+      const { error } = result;
+      if (error instanceof NativeReactionConflict) {
+        const { current } = error;
+        if (current.liked === original.liked && current.liked_at === original.liked_at
+            && current.rating === original.rating) continue;
+      } else if (!(error instanceof NativeReactionNotFound)) {
+        retryable.push(outcome);
+      }
+      failed++;
+      console.error('Failed to restore song reaction:', id, error);
+    }
+    if (failed === 0) return;
+    showToast(t('ratingUndoFailed').replace('{N}', String(failed)), 'error', retryable.length > 0 ? {
+      label: t('ratingRetry'),
+      onClick: () => { void restoreSongReactions(retryable); },
+    } : undefined);
+  };
+
+  const unlikeSongs = (ids: string[]) => {
+    const unlikes = [...new Set(ids)].filter(id => songReactionNow(id).liked).map(async id => {
+      const { done, isLatest } = writeSongReaction(id, unlikedReaction, () => unlikeNativeSong(id));
+      return { id, isLatest, result: await done };
+    });
+    void Promise.all(unlikes).then(outcomes => {
+      const latest = outcomes.filter(outcome => outcome.isLatest());
+      const removed = latest.flatMap(({ id, isLatest, result }) => result.status === 'saved' && result.value.previous.liked
+        ? [{ id, isLatest, original: result.value.previous, expected: nativeSongReaction(result.value.song) }]
+        : []);
+      const failed = latest.some(({ result }) => result.status === 'failed');
+      if (removed.length === 0) {
+        if (failed) showToast(t('ratingUnlikeFailed'), 'error');
+        return;
+      }
+      const count = t('ratingUnliked').replace('{N}', String(removed.length));
+      showToast(failed ? `${count}. ${t('ratingUnlikeFailed')}` : count, failed ? 'error' : 'success', {
+        label: t('ratingUndo'),
+        onClick: () => { void restoreSongReactions(removed); },
+      });
+    });
+  };
+
+  return { setSongLiked, toggleLike, setSongRating, unlikeSongs };
+}
 
 function storedLikes(): string[] {
   try {
@@ -180,6 +419,17 @@ function NativeUnavailableView({ title, detail }: { title: string; detail: strin
   );
 }
 
+
+export function useScoreCompositionQueue(busy: boolean, enabled: boolean) {
+  const queued = useRef<(() => void) | null>(null);
+  useEffect(() => {
+    if (enabled && busy) return;
+    const start = queued.current;
+    queued.current = null;
+    if (enabled) start?.();
+  }, [busy, enabled]);
+  return queued;
+}
 
 function AppContent() {
   // i18n
@@ -224,7 +474,7 @@ function AppContent() {
     let timer: number | undefined;
     const ask = () => {
       readUpdatePlan().then(
-        (update) => { if (!stopped) setUpdateShown(update.plan.show); },
+        (update) => { if (!stopped && update.plan.show) setUpdateShown(true); },
         (problem: unknown) => {
           console.error('the update plan was not read', problem);
           if (!stopped) timer = window.setTimeout(ask, 2000);
@@ -235,14 +485,18 @@ function AppContent() {
     return () => { stopped = true; window.clearTimeout(timer); };
   }, []);
   // A track sent here from a menu's "separate into stems".
-  const [focusRvc, setFocusRvc] = useState(false);
+  const [rvcSongId, setRvcSongId] = useState<string | null>(null);
+  const [displayedRvcJobId, setDisplayedRvcJobId] = useState<string | null>(null);
   const [stemsSongId, setStemsSongId] = useState<string | null>(null);
+  const [toolsTool, setToolsTool] = useState<ToolId | null>(null);
+  const [toolsVisit, setToolsVisit] = useState(0);
+  const [recogniseReturn, setRecogniseReturn] = useState<{ songId: string; used: boolean } | null>(null);
   // Which of the three situations the studio is in. It starts unknown, and
   // unknown must not look like "nothing is installed": showing the download
   // page for a second on every launch is how a ready studio was made to look
   // like a bill.
   const [nativeModels, setNativeModels] = useState<'unknown' | 'missing' | 'installed' | 'offline'>('unknown');
-  const setupQuery = useSetupStatus<{ ready?: boolean; engine_ready?: boolean; engine_paused?: boolean; signed_updates_revision?: string; trash_days?: number; kv_cache_notice?: { need_gib: number | null; free_gib: number | null } | null }>();
+  const setupQuery = useSetupStatus<{ ready?: boolean; engine_ready?: boolean; engine_paused?: boolean; trash_days?: number; kv_cache_notice?: { need_gib: number | null; free_gib: number | null } | null }>();
   useEffect(() => {
     // A service that does not answer is not an engine that is still coming
     // up: the application has been closed, and saying "starting" at a dead
@@ -259,8 +513,19 @@ function AppContent() {
   }, [setupQuery.data, setupQuery.isError]);
   useEffect(() => {
     const open = (event: Event) => {
-      setFocusRvc(event.type === 'yue:open-rvc');
-      setStemsSongId((event as CustomEvent<string>).detail);
+      if (event.type === 'yue:open-rvc') {
+        const songId = (event as CustomEvent<string>).detail;
+        setRvcSongId(songId ?? null);
+        setCurrentView('voices');
+        return;
+      }
+      const ask = (event as CustomEvent<string | { songId: string; tool: ToolId }>).detail;
+      const songId = typeof ask === 'string' ? ask : ask.songId;
+      setRecogniseReturn(null);
+      setStemsSongId(songId);
+      const tool = typeof ask === 'string' ? 'stems' : ask.tool;
+      setToolsTool(tool);
+      window.history.pushState({ toolsSongId: songId }, '', `/tools/${tool}`);
       setCurrentView('tools');
     };
     const openSettings = (event: Event) => {
@@ -306,7 +571,7 @@ function AppContent() {
   useEffect(() => {
     if (!setupQuery.isSuccess) return;
     const controller = new AbortController();
-    void fetch('/v1/library/migration/sources', { signal: controller.signal }).then(async response => {
+    void fetch(apiUrl('/v1/library/migration/sources'), { signal: controller.signal }).then(async response => {
       if (!response.ok) return;
       const { sources } = await response.json();
       if (controller.signal.aborted || !Array.isArray(sources)) return;
@@ -320,6 +585,15 @@ function AppContent() {
     try { localStorage.setItem('studio.legacyLibraryOfferSeen', '1'); } catch { /* Private window. */ }
   };
   const [currentView, setCurrentView] = useState<View>('create');
+  const [searchQuery, setSearchQuery] = useState('');
+  useEffect(() => {
+    if (!recogniseReturn) return;
+    if (currentView === 'tools' && !recogniseReturn.used) {
+      setRecogniseReturn({ ...recogniseReturn, used: true });
+    } else if (currentView !== 'tools' && recogniseReturn.used) {
+      setRecogniseReturn(null);
+    }
+  }, [currentView, recogniseReturn]);
 
   // Content State: the library is the service's, read through the query cache
   // The playlist new songs go into, kept between sessions: the project the
@@ -362,6 +636,7 @@ function AppContent() {
   // Selection State
   const [currentSong, setCurrentSong] = useState<Song | null>(null);
   const [selectedSong, setSelectedSong] = useState<Song | null>(null);
+  const [libraryReveal, setLibraryReveal] = useState<{ songId: string } | null>(null);
   const [selectedPlaylist, setSelectedPlaylist] = useState<Playlist | null>(null);
 
   // Player State
@@ -420,6 +695,7 @@ function AppContent() {
   const [songForReplay, setSongForReplay] = useState<Song | null>(null);
   const [replayRequestRef, setReplayRequestRef] = useState('');
   const [songToProcess, setSongToProcess] = useState<Song | null>(null);
+  const [comparison, setComparison] = useState<{ request: CompareRequest; sequence: number } | null>(null);
   const [songForVideo, setSongForVideo] = useState<Song | null>(null);
 
   // Settings Modal
@@ -439,8 +715,26 @@ function AppContent() {
   const [reuseData, setReuseData] = useState<{ song: Song, timestamp: number } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const pausePlayer = useCallback(() => {
+    audioRef.current?.pause();
+    setIsPlaying(false);
+  }, []);
+  useEffect(() => {
+    const openCompare = (event: Event) => {
+      const request = (event as CustomEvent<CompareRequest>).detail;
+      if (!request?.a || request.a.id === request.b?.id) return;
+      pausePlayer();
+      setComparison(previous => ({ request, sequence: (previous?.sequence ?? 0) + 1 }));
+    };
+    window.addEventListener('yue:compare', openCompare);
+    return () => window.removeEventListener('yue:compare', openCompare);
+  }, [pausePlayer]);
   const selectedSongRef = useRef<Song | null>(null);
-  const currentSongIdRef = useRef<string | null>(null);
+  const loadedTrackRef = useRef<(Pick<Song, 'id' | 'activeVersion'> & {
+    controller: AbortController;
+    recovery: 'available' | 'checking' | 'spent';
+    retryVersion?: string;
+  }) | null>(null);
   const changePlaybackRate = useCallback((rate: number) => {
     if (audioRef.current) setLibraryPlaybackRate(audioRef.current, rate);
     setPlaybackRate(rate);
@@ -452,7 +746,7 @@ function AppContent() {
   const [showMobileDetails, setShowMobileDetails] = useState(false);
 
   // Toast State
-  const [toast, setToast] = useState<{ message: string; type: ToastType; isVisible: boolean; action?: { label: string; onClick: () => void } }>({
+  const [toast, setToast] = useState<{ message: string; type: ToastType; isVisible: boolean; action?: ToastAction }>({
     message: '',
     type: 'success',
     isVisible: false,
@@ -467,21 +761,20 @@ function AppContent() {
 
 
   // a message shown for a moment stays readable in the journal
-  const showToast = (message: string, type: ToastType = 'success', action?: { label: string; onClick: () => void }) => {
+  const showToast = useCallback((message: string, type: ToastType = 'success', action?: ToastAction) => {
     setToast({ message, type, isVisible: true, action });
     noteStudioMessage(message, type);
-  };
+  }, []);
 
-  useSignedUpdateNotice(setupQuery.isSuccess, setupQuery.data?.signed_updates_revision, !toast.isVisible && !showSettingsModal, () => {
-    const text = signedUpdateStrings[language];
-    showToast(text.notice, 'info', {
-      label: text.openUpdates,
-      onClick: () => {
-        setSettingsSection(engineUpdateTarget);
-        setShowSettingsModal(true);
-      },
+  // what did not work in the window's words, the service's own words behind "Technical details"
+  const failureToast = useCallback((headline: string, error: unknown) => {
+    console.error(`[ERROR] ${headline}:`, error);
+    showToast(headline, 'error', {
+      label: serviceErrorStrings[language].failureReason_technical,
+      detail: error instanceof Error ? error.message : String(error),
     });
-  });
+  }, [language, showToast]);
+
 
   const [journalOpen, setJournalOpen] = useState(false);
 
@@ -628,7 +921,7 @@ function AppContent() {
       }
       showToast(t('midiBatchStarted').replace('{count}', String(chosen.length)));
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), 'error');
+      failureToast(failureStrings[language].midiNotes, error);
     }
   };
 
@@ -653,7 +946,8 @@ function AppContent() {
   };
 
   const handleOpenLibraryTake = (song: Song) => {
-    handleBackFromPlaylist();
+    setUpdateShown(false);
+    navigateToLibrary();
     handleShowDetails(song);
   };
 
@@ -668,15 +962,17 @@ function AppContent() {
   };
 
   // Song Update Handler
-  const handleSongUpdate = (updatedSong: Song) => {
-    updateLibrarySongs(songs => songs.map(s => s.id === updatedSong.id ? updatedSong : s));
-    if (currentSong?.id === updatedSong.id) {
-      setCurrentSong(updatedSong);
-    }
-    if (selectedSong?.id === updatedSong.id) {
-      setSelectedSong(updatedSong);
-    }
-  };
+  const handleSongUpdate = useCallback((updatedSong: Song) => {
+    const cached = librarySongsNow()?.find(song => song.id === updatedSong.id);
+    const edited = cached ? { ...updatedSong, ...songReaction(cached) } : updatedSong;
+    updateLibrarySongs(songs => songs.map(song => song.id === edited.id ? edited : song));
+    setCurrentSong(song => song?.id === edited.id ? edited : song);
+    setSelectedSong(song => song?.id === edited.id ? edited : song);
+    const version = edited.activeVersion ?? 'original';
+    setPlayQueue(queue => queue.some(song => song.id === edited.id && (song.activeVersion ?? 'original') !== version)
+      ? queue.map(song => song.id === edited.id ? edited : song)
+      : queue);
+  }, []);
 
   // The interface scale kept from the last session, and Ctrl with plus, minus, nought or the wheel to change it.
   // The Winamp mode zooms the page for its skin and leaves the shortcuts alone while it is open.
@@ -748,6 +1044,20 @@ function AppContent() {
         setCurrentView('search');
       } else if (path === '/news') {
         setCurrentView('news');
+      } else if (path === '/tools' || path.startsWith('/tools/')) {
+        const [, , routeTool] = path.split('/');
+        const tool = TOOL_IDS.find(id => id === routeTool);
+        const state = window.history.state as { toolsSongId?: string; recogniseSongId?: string } | null;
+        const recogniseSongId = state?.recogniseSongId;
+        setRecogniseReturn(tool === 'recognise' && typeof recogniseSongId === 'string'
+          ? { songId: recogniseSongId, used: true }
+          : null);
+        setStemsSongId(typeof state?.toolsSongId === 'string' ? state.toolsSongId : null);
+        setToolsTool(tool ?? null);
+        if (path === '/tools') setToolsVisit(visit => visit + 1);
+        setCurrentView('tools');
+      } else if (path === '/adapters' || path === '/voices') {
+        setCurrentView(path.slice(1) as View);
       }
     };
 
@@ -763,6 +1073,65 @@ function AppContent() {
   const libraryQueue = useMemo(() => foldStems(librarySongs, librarySongs).songs, [librarySongs]);
   const getActiveQueue = () => (playQueue.length > 0 ? playQueue : libraryQueue);
 
+  const handlePlaybackError = useCallback(async (audio: HTMLAudioElement, error: unknown, mayBeMissing: boolean) => {
+    const loaded = loadedTrackRef.current;
+    if (loaded?.recovery === 'checking') return;
+    const unavailable = t('songNotAvailable');
+    if (mayBeMissing && loaded?.recovery === 'available' && loaded.activeVersion && loaded.activeVersion !== 'original') {
+      const source = new URL(audio.src, audio.ownerDocument.baseURI);
+      const songPath = encodeURIComponent(loaded.id);
+      if (source.pathname === `/v1/library/media/${songPath}` && source.searchParams.get('audioVersion') === loaded.activeVersion) {
+        loaded.recovery = 'checking';
+        const { signal } = loaded.controller;
+        // MediaError does not expose the HTTP status. HEAD checks it without downloading the audio again.
+        try {
+          const media = await fetch(source.href, { method: 'HEAD', cache: 'no-store', signal });
+          if (signal.aborted) return;
+          if (media.status === 404) {
+            const response = await fetch(apiUrl(`/v1/library/songs/${songPath}`), { cache: 'no-store', signal });
+            if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
+            const record: NativeLibrarySong = await response.json();
+            if (signal.aborted) return;
+            const refreshed = mapNativeLibrarySong(record);
+            const version = refreshed.activeVersion ?? 'original';
+            if (refreshed.id === loaded.id && refreshed.audioUrl && version !== loaded.activeVersion
+                && !(record.metadata && Object.hasOwn(record.metadata, 'deleted_at'))) {
+              loaded.retryVersion = version;
+              handleSongUpdate(refreshed);
+              return;
+            }
+          }
+        } catch (reason) {
+          if (signal.aborted) return;
+          loaded.recovery = 'spent';
+          setIsPlaying(false);
+          failureToast(unavailable, reason);
+          return;
+        }
+        loaded.recovery = 'spent';
+      }
+    }
+    console.error('Playback failed:', error);
+    showToast(mayBeMissing ? unavailable : t('unableToPlay'), 'error');
+    setIsPlaying(false);
+  }, [failureToast, handleSongUpdate, showToast, t]);
+  const onMediaFailure = useEffectEvent((audio: HTMLAudioElement) => {
+    const error = audio.error;
+    if (error && error.code !== MediaError.MEDIA_ERR_ABORTED) {
+      void handlePlaybackError(audio, error, error.code === MediaError.MEDIA_ERR_NETWORK || error.code === MediaError.MEDIA_ERR_SRC_NOT_SUPPORTED);
+    }
+  });
+  const playAudio = useCallback(async (audio: HTMLAudioElement) => {
+    const loaded = loadedTrackRef.current;
+    try {
+      await audio.play();
+    } catch (err) {
+      if (loaded !== loadedTrackRef.current || loaded?.controller.signal.aborted || (err instanceof Error && err.name === 'AbortError')) return;
+      await handlePlaybackError(audio, err, err instanceof Error && err.name === 'NotSupportedError');
+    }
+  }, [handlePlaybackError]);
+  const playAudioFromEffect = useEffectEvent(playAudio);
+
   const playNext = useCallback(() => {
     if (!currentSong) return;
     const queue = getActiveQueue();
@@ -773,10 +1142,11 @@ function AppContent() {
       : queue.findIndex(s => s.id === currentSong.id);
     if (currentIndex === -1) return;
 
+    const audio = audioRef.current;
     if (repeatMode === 'one') {
-      if (audioRef.current) {
-        audioRef.current.currentTime = 0;
-        audioRef.current.play();
+      if (audio) {
+        audio.currentTime = 0;
+        void playAudio(audio);
       }
       return;
     }
@@ -801,6 +1171,11 @@ function AppContent() {
       const candidate = queue[nextIndex];
       if (candidate.audioUrl && !candidate.isGenerating) {
         setQueueIndex(nextIndex);
+        if (candidate === currentSong && isPlaying && audio) {
+          audio.currentTime = 0;
+          void playAudio(audio);
+          return;
+        }
         setCurrentSong(candidate);
         setIsPlaying(true);
         return;
@@ -809,7 +1184,7 @@ function AppContent() {
 
     // No playable songs found
     setIsPlaying(false);
-  }, [currentSong, queueIndex, isShuffle, repeatMode, playQueue, librarySongs]);
+  }, [currentSong, queueIndex, isPlaying, isShuffle, repeatMode, playQueue, librarySongs, playAudio]);
 
   const playPrevious = useCallback(() => {
     if (!currentSong) return;
@@ -908,17 +1283,7 @@ function AppContent() {
       playNextRef.current();
     };
 
-    const onError = (e: Event) => {
-      if (audio.error && audio.error.code !== 1) {
-        console.error("Audio playback error:", audio.error);
-        if (audio.error.code === 4) {
-          showToast(t('songNotAvailable'), 'error');
-        } else {
-          showToast(t('unableToPlay'), 'error');
-        }
-      }
-      setIsPlaying(false);
-    };
+    const onError = () => onMediaFailure(audio);
 
     audio.addEventListener('timeupdate', onTimeUpdate);
     audio.addEventListener('loadedmetadata', onLoadedMetadata);
@@ -928,6 +1293,8 @@ function AppContent() {
     audio.addEventListener('error', onError);
 
     return () => {
+      loadedTrackRef.current?.controller.abort();
+      loadedTrackRef.current = null;
       audio.pause();
       audio.removeEventListener('timeupdate', onTimeUpdate);
       audio.removeEventListener('loadedmetadata', onLoadedMetadata);
@@ -943,28 +1310,20 @@ function AppContent() {
     const audio = audioRef.current;
     if (!audio || !currentSong?.audioUrl) return;
 
-    const playAudio = async () => {
-      try {
-        await audio.play();
-      } catch (err) {
-        if (err instanceof Error && err.name !== 'AbortError') {
-          console.error("Playback failed:", err);
-          if (err.name === 'NotSupportedError') {
-            showToast(t('songNotAvailable'), 'error');
-          }
-          setIsPlaying(false);
-        }
-      }
-    };
-
-    const loaded = loadLibraryTrack(audio, currentSongIdRef.current, {
-      id: currentSong.id, audioUrl: currentSong.audioUrl,
-    });
+    const loadedTrack = loadedTrackRef.current;
+    const loaded = loadLibraryTrack(audio, loadedTrack?.id ?? null, {
+      id: currentSong.id, audioUrl: currentSong.audioUrl, activeVersion: currentSong.activeVersion,
+    }, loadedTrack?.activeVersion);
     if (loaded) {
-      currentSongIdRef.current = currentSong.id;
+      loadedTrack?.controller.abort();
+      const isRetry = loadedTrack?.id === currentSong.id && loadedTrack.retryVersion === (currentSong.activeVersion ?? 'original');
+      loadedTrackRef.current = {
+        id: currentSong.id, activeVersion: currentSong.activeVersion, controller: new AbortController(),
+        recovery: isRetry ? 'spent' : 'available',
+      };
       setPlaybackRate(1);
     }
-    if (isPlaying) playAudio();
+    if (isPlaying) void playAudioFromEffect(audio);
     else if (!loaded) audio.pause();
   }, [currentSong, isPlaying]);
 
@@ -1082,14 +1441,91 @@ function AppContent() {
     }
   };
 
+  const libraryLookup = useRef(0);
+  const openLibrarySong = async (songId: string): Promise<
+    { status: 'opened' | 'missing' | 'superseded' } | { status: 'binned'; title: string }
+  > => {
+    const lookup = ++libraryLookup.current;
+    try {
+      const response = await fetch(`/v1/library/songs/${encodeURIComponent(songId)}`);
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
+      if (response.status === 404) return { status: 'missing' };
+      if (!response.ok) throw new Error(libraryFailure(response.status, await response.text()));
+      const record: NativeLibrarySong = await response.json();
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
+      if (record.metadata && Object.hasOwn(record.metadata, 'deleted_at')) {
+        return { status: 'binned', title: record.title };
+      }
+      const song = mapNativeLibrarySong(record);
+      if (!librarySongsNow()?.some(entry => entry.id === song.id)) {
+        try {
+          await queryClient.invalidateQueries(librarySongQuery, { throwOnError: true });
+          if (lookup !== libraryLookup.current) return { status: 'superseded' };
+          if (!librarySongsNow()?.some(entry => entry.id === song.id)) return { status: 'missing' };
+        } catch (reason) {
+          if (lookup !== libraryLookup.current) return { status: 'superseded' };
+          failureToast(failureStrings[language].songs, reason);
+        }
+      }
+      handleOpenLibraryTake(song);
+      if (librarySongsNow()?.some(entry => entry.id === song.id)) setLibraryReveal({ songId });
+      return { status: 'opened' };
+    } catch (reason) {
+      if (lookup !== libraryLookup.current) return { status: 'superseded' };
+      throw reason;
+    }
+  };
+
+  const showLibrarySong = useEffectEvent(async (songId: string) => {
+    const strings = toolResultStrings[language];
+    try {
+      const result = await openLibrarySong(songId);
+      if (result.status === 'missing') showToast(strings.songGone, 'info');
+      if (result.status === 'binned') {
+        showToast(t('songDeleted'), 'error', {
+          label: t('trashRestore'),
+          onClick: () => {
+            void restoreTrashedSong(songId).then(() => {
+              libraryChanged();
+              showToast(t('trashRestored').replace('{title}', result.title));
+            }).catch((reason: unknown) => failureToast(failureStrings[language].songRestore, reason));
+          },
+        });
+      }
+    } catch (reason) {
+      failureToast(strings.songOpenFailed, reason);
+    }
+  });
+  useEffect(() => {
+    const show = (event: Event) => {
+      const songId = (event as CustomEvent<{ songId: string }>).detail?.songId;
+      if (typeof songId === 'string') void showLibrarySong(songId);
+    };
+    window.addEventListener('yue:show-song', show);
+    return () => window.removeEventListener('yue:show-song', show);
+  }, []);
+  useEffect(() => {
+    // The library installs its reveal listener when the view mounts.
+    if (libraryReveal) window.dispatchEvent(new CustomEvent('yue:library-reveal', { detail: libraryReveal }));
+  }, [libraryReveal]);
+
   // An agent connected over MCP works this window like a user
-  const VIEWS: View[] = ['create', 'library', 'tools', 'adapters', 'playlist', 'search', 'news'];
+  const VIEWS: View[] = ['create', 'library', 'tools', 'adapters', 'voices', 'playlist', 'search', 'news'];
   const songById = (id: unknown) => {
     const song = librarySongs.find(entry => entry.id === id);
     if (!song) throw new Error(`No song ${String(id)} in the library; library_songs_list gives the ids.`);
     return song;
   };
-  useBridgeCommand('navigate', ({ view }) => {
+  useBridgeCommand('navigate', async ({ view, song_id }) => {
+    if (song_id !== undefined) {
+      if (view !== 'library') throw new Error('song_id is for the library view');
+      if (typeof song_id !== 'string') throw new Error('song_id must be a string');
+      const result = await openLibrarySong(song_id);
+      if (result.status === 'missing') throw new Error(`song not found: ${song_id}`);
+      if (result.status === 'binned') throw new Error(`"${result.title}" is in the library's bin; restore it in Library - Bin to work with it`);
+      if (result.status === 'superseded') return { text: `Opening song ${song_id} was superseded by another lookup.` };
+      return { text: `On library, song ${song_id} open.` };
+    }
     if (!VIEWS.includes(view as View)) throw new Error(`Pages: ${VIEWS.join(', ')}.`);
     setCurrentView(view as View);
     return { text: `On ${String(view)}.` };
@@ -1220,26 +1656,50 @@ function AppContent() {
     setCurrentTime(time);
   };
 
-  /// The thumbs-up is shown at once and kept in the library; when the service
-  /// refuses it, the mark goes back and the window says why.
-  const toggleLike = (songId: string) => {
-    const liked = !likedSongIds.has(songId);
-    const before = librarySongs.find(song => song.id === songId);
-    const mark = (value: boolean, at: Date | undefined) => updateLibrarySongs(songs => songs.map(song => (
-      song.id === songId ? { ...song, liked: value, likedAt: at } : song
-    )));
-    mark(liked, liked ? new Date() : undefined);
-    setNativeSongLiked(songId, liked)
-      .then(stored => updateLibrarySongs(songs => songs.map(song => (song.id === songId ? stored : song))))
-      .catch((error: unknown) => {
-        // the mark goes back to what it was, the moment of the like with it
-        mark(!liked, before?.likedAt);
-        showToast(error instanceof Error ? error.message : String(error), 'error');
-      });
-  };
+  const { setSongLiked, toggleLike, setSongRating, unlikeSongs } = useSongReactions(t, showToast);
 
   const handleDeleteSong = (song: Song) => {
     handleDeleteSongs([song]);
+  };
+
+  const moveSongsToTrash = async (songsToDelete: Song[], fromComparison = false) => {
+    const { removed, restore, failed } = await trashNativeSongs(songsToDelete);
+
+    if (removed.size > 0) {
+      updateLibrarySongs(songs => songs.filter(song => !removed.has(song.id)));
+
+      if (selectedSong?.id && removed.has(selectedSong.id)) {
+        setSelectedSong(null);
+      }
+
+      if (currentSong?.id && removed.has(currentSong.id)) {
+        setCurrentSong(null);
+        pausePlayer();
+        if (audioRef.current) {
+          audioRef.current.src = '';
+          loadedTrackRef.current?.controller.abort();
+          loadedTrackRef.current = null;
+        }
+      }
+
+      setPlayQueue(prev => prev.filter(song => !removed.has(song.id)));
+    }
+
+    // what went to the bin comes back from the message, with its stems
+    const undo = restore.length > 0 ? {
+      label: t('undo'),
+      onClick: () => {
+        void Promise.all(restore.map(id => restoreTrashedSong(id)))
+          .then(() => { libraryChanged(); showToast(t('songsRestored')); })
+          .catch((error: unknown) => failureToast(failureStrings[language].songRestore, error));
+      },
+    } : undefined;
+    if (failed.length > 0) {
+      if (fromComparison) throw new Error(t('compareSaveError'));
+      showToast(t('songsDeletedPartial').replace('{succeeded}', String(songsToDelete.length - failed.length)).replace('{total}', String(songsToDelete.length)), 'error', undo);
+    } else {
+      showToast(t(songsToDelete.length === 1 ? 'songDeleted' : 'songsDeletedSuccess'), 'success', undo);
+    }
   };
 
   const handleDeleteSongs = (songsToDelete: Song[]) => {
@@ -1259,45 +1719,7 @@ function AppContent() {
       message,
       onConfirm: async () => {
         setConfirmDialog(null);
-
-        const { removed, restore, failed } = await trashNativeSongs(songsToDelete);
-
-        if (removed.size > 0) {
-          updateLibrarySongs(songs => songs.filter(song => !removed.has(song.id)));
-
-          if (selectedSong?.id && removed.has(selectedSong.id)) {
-            setSelectedSong(null);
-          }
-
-          if (currentSong?.id && removed.has(currentSong.id)) {
-            setCurrentSong(null);
-            setIsPlaying(false);
-            if (audioRef.current) {
-              audioRef.current.pause();
-              audioRef.current.src = '';
-              currentSongIdRef.current = null;
-            }
-          }
-
-          setPlayQueue(prev => prev.filter(song => !removed.has(song.id)));
-        }
-
-        // what went to the bin comes back from the message, with its stems
-        const undo = restore.length > 0 ? {
-          label: t('undo'),
-          onClick: () => {
-            void Promise.all(restore.map(id => restoreTrashedSong(id)))
-              .then(() => { libraryChanged(); showToast(t('songsRestored')); })
-              .catch((error: unknown) => showToast(error instanceof Error ? error.message : String(error), 'error'));
-          },
-        } : undefined;
-        if (failed.length > 0) {
-          showToast(t('songsDeletedPartial').replace('{succeeded}', String(songsToDelete.length - failed.length)).replace('{total}', String(songsToDelete.length)), 'error', undo);
-        } else if (isSingle) {
-          showToast(t('songDeleted'), 'success', undo);
-        } else {
-          showToast(t('songsDeletedSuccess'), 'success', undo);
-        }
+        await moveSongsToTrash(songsToDelete);
       },
     });
   };
@@ -1353,7 +1775,7 @@ function AppContent() {
         return current.map(item => item.kind === 'album' ? ordered[index++] : item);
       });
     } catch (error) {
-      showToast(error instanceof Error ? error.message : String(error), 'error');
+      failureToast(failureStrings[language].albumReorder, error);
       libraryChanged();
     } finally {
       albumOrderBusy.current = false;
@@ -1397,7 +1819,7 @@ function AppContent() {
 
 
 
-  const handleBackFromPlaylist = () => {
+  const navigateToLibrary = () => {
     setViewingPlaylistId(null);
     setCurrentView('library');
     if (window.location.pathname !== '/library') window.history.pushState({}, '', '/library');
@@ -1420,8 +1842,8 @@ function AppContent() {
   // Background work reports its outcome here once, and the toast goes away.
   useEffect(() => {
     const onToast = (event: Event) => {
-      const { message, type } = (event as CustomEvent<{ message: string; type?: ToastType }>).detail;
-      showToast(message, type ?? 'info');
+      const { message, type, action } = (event as CustomEvent<{ message: string; type?: ToastType; action?: ToastAction }>).detail;
+      showToast(message, type ?? 'info', action);
     };
     window.addEventListener('yue:toast', onToast);
     return () => window.removeEventListener('yue:toast', onToast);
@@ -1441,6 +1863,16 @@ function AppContent() {
         setCreateRequest({ id: Date.now(), kind: 'midi', song: detail.song });
       } else if (event.type === 'yue:resing' && detail?.song) {
         setCreateRequest({ id: Date.now(), kind: 'resing', song: detail.song });
+      } else if (event.type === 'yue:use-lyrics') {
+        if (typeof detail?.text !== 'string') return;
+        if (typeof detail.songId === 'string') {
+          setRecogniseReturn({ songId: detail.songId, used: false });
+          const path = window.location.pathname;
+          if (path === '/tools' || path.startsWith('/tools/')) {
+            window.history.replaceState({ ...window.history.state, recogniseSongId: detail.songId }, '', '/tools/recognise');
+          }
+        }
+        setCreateRequest({ id: Date.now(), kind: 'lyrics', text: detail.text });
       }
       setCurrentView('create');
       if (window.innerWidth < 768) setMobileShowList(false);
@@ -1449,7 +1881,9 @@ function AppContent() {
     window.addEventListener('yue:use-score', open);
     window.addEventListener('yue:cover-midi', open);
     window.addEventListener('yue:resing', open);
+    window.addEventListener('yue:use-lyrics', open);
     return () => {
+      window.removeEventListener('yue:use-lyrics', open);
       window.removeEventListener('yue:resing', open);
       window.removeEventListener('yue:transcribe-song', open);
       window.removeEventListener('yue:use-score', open);
@@ -1462,12 +1896,14 @@ function AppContent() {
   // page shows: leaving it for the library used to throw away the style, the
   // lyrics, the score and every setting typed into it.
   const createKept = nativeModels !== 'offline' && (nativeSetupReady || enteredOtherEditor);
-  const showingCreate = !['tools', 'adapters', 'library', 'playlist', 'search', 'news'].includes(currentView);
+  const queuedScoreComposition = useScoreCompositionQueue(generations.queueBusy, createKept);
+  const showingCreate = !['tools', 'adapters', 'voices', 'library', 'playlist', 'search', 'news'].includes(currentView);
   const pageTitle = {
     create: t('createMusic'),
     library: t('library'),
     tools: t('toolsHeading'),
     adapters: t('adaptersNav'),
+    voices: voicesPageStrings[language].nav,
     playlist: playlists.find(playlist => playlist.id === viewingPlaylistId)?.name ?? t('playlist'),
     search: t('search'),
     news: t('news'),
@@ -1493,6 +1929,8 @@ function AppContent() {
         onSongUpdate={handleSongUpdate}
         isLiked={selectedSong ? likedSongIds.has(selectedSong.id) : false}
         onToggleLike={toggleLike}
+        onUnlike={id => unlikeSongs([id])}
+        onRate={setSongRating}
         onPlay={playSong}
         isPlaying={isPlaying}
         currentSong={currentSong}
@@ -1504,11 +1942,21 @@ function AppContent() {
   const renderContent = (view: typeof currentView = currentView) => {
     switch (view) {
       case 'tools':
-        return <StudioToolsPanel initialSongId={stemsSongId} focusRvc={focusRvc} onRvcFocused={() => setFocusRvc(false)}
+        return <StudioToolsPanel key={toolsVisit} initialSongId={recogniseReturn?.songId ?? stemsSongId} initialTool={recogniseReturn ? 'recognise' : toolsTool}
+          onRecogniseSongChange={songId => {
+            const path = window.location.pathname;
+            if (path !== '/tools' && path !== '/tools/recognise') return;
+            window.history.replaceState({ ...window.history.state, recogniseSongId: songId }, '', '/tools/recognise');
+            setRecogniseReturn({ songId, used: true });
+          }}
           onGenerateEffect={generations.generate} generationBusy={generations.queueBusy} />;
 
       case 'adapters':
         return <AdaptersPage />;
+
+      case 'voices':
+        return <VoicesPage key={rvcSongId ?? ''} initialSongId={rvcSongId ?? undefined} onSaved={libraryChanged} onDisplayedJobChange={setDisplayedRvcJobId}
+          onPlaySong={songId => { const song = librarySongs.find(entry => entry.id === songId); if (song) playSong(song); }} />;
 
       case 'library': {
         return (
@@ -1560,7 +2008,7 @@ function AppContent() {
             <div className="min-w-0 flex-1 overflow-hidden">
               <PlaylistDetail
                 playlistId={viewingPlaylistId}
-                onBack={handleBackFromPlaylist}
+                onBack={navigateToLibrary}
                 onPlaySong={playFromPlaylist(viewingPlaylistId)}
                 onCreateHere={() => {
                   chooseCreatePlaylist(viewingPlaylistId);
@@ -1586,6 +2034,8 @@ function AppContent() {
       case 'search':
         return (
           <SearchPage
+            query={searchQuery}
+            onQueryChange={setSearchQuery}
             songs={librarySongs}
             playlists={playlists}
             onPlaySong={playSong}
@@ -1605,15 +2055,14 @@ function AppContent() {
         // through. They used to be the same page, which made a running studio
         // look like it owed 26 GB.
         if (nativeModels === 'offline') return <StudioOffline />;
-        if (updateShown) return <UpdateScreen onLeave={() => setUpdateShown(false)} />;
         if (!nativeSetupReady && !enteredOtherEditor && setupQuery.data?.engine_paused !== true) {
           // Until the studio has answered, and while the engine is coming up,
           // this is a wait - not a decision. The download page appears only
           // when components are genuinely missing.
           return (
-            <div className="flex h-full min-h-0 flex-col">
+            <div className="flex h-full min-h-0 min-w-0 flex-col">
               {nativeModels !== 'unknown' && (
-                <div className="flex justify-center py-2">
+                <div className="flex flex-wrap justify-center gap-x-1 px-4 py-2">
                   <button type="button" onClick={() => chooseMusicEngine('openrouter')}
                     className="rounded-lg px-3 py-2 text-sm font-medium text-pink-600 hover:underline dark:text-pink-400">
                     {t('lmProvider.useOpenRouter')}
@@ -1635,13 +2084,13 @@ function AppContent() {
           );
         }
         return (
-          <div className="relative flex h-full min-h-0 min-w-0 w-full overflow-hidden">
-            <div ref={setCreateArea} className="flex min-w-0 flex-1">
+          <div className="relative flex min-h-0 min-w-0 flex-1">
+            <div ref={setCreateArea} className="flex min-h-0 min-w-0 flex-1">
             {/* Create Panel */}
             <div
               className={`
-                ${mobileShowList ? 'hidden md:block' : 'w-full'}
-                md:block min-h-0 min-w-0 shrink-0 h-full bg-zinc-50 dark:bg-suno-panel relative z-10 transition-colors duration-300
+                ${mobileShowList ? 'hidden md:flex' : 'flex w-full'}
+                min-h-0 min-w-0 shrink-0 flex-col bg-zinc-50 dark:bg-suno-panel relative z-10 transition-colors duration-300
               `}
               style={window.innerWidth >= 768 ? { width: leftPanel.width, maxWidth: `calc(100% - ${LIST_MIN_WIDTH + PANEL_DIVIDER_WIDTH}px)` } : undefined}
             >
@@ -1657,6 +2106,7 @@ function AppContent() {
                 isGenerating={generations.isGenerating}
                 activeJobCount={generations.activeJobCount}
                 queueBusy={generations.queueBusy}
+                queuedScoreComposition={queuedScoreComposition}
                 initialData={reuseData}
                 request={createRequest}
                 playlists={playlists}
@@ -1706,16 +2156,6 @@ function AppContent() {
             </div>
             {sidePanel}
 
-            {/* Mobile Toggle Button */}
-            <div className="md:hidden absolute top-4 right-4 z-50">
-              <button
-                onClick={() => setMobileShowList(!mobileShowList)}
-                className="bg-zinc-800 text-white px-4 py-2 rounded-full shadow-lg border border-white/10 flex items-center gap-2 text-sm font-bold"
-              >
-                {mobileShowList ? t('createSong') : t('viewList')}
-                <List size={16} />
-              </button>
-            </div>
           </div>
         );
     }
@@ -1732,6 +2172,8 @@ function AppContent() {
     addToAlbum: openAddToAlbumModal,
     remove: handleDeleteSong,
     update: handleSongUpdate,
+    rateSong: setSongRating,
+    unlikeSongs,
     queue: queueFromWindow,
   };
   const songActions = useMemo<SongActions>(() => ({
@@ -1742,42 +2184,64 @@ function AppContent() {
     addToAlbum: song => songActionsLatest.current.addToAlbum(song),
     remove: song => songActionsLatest.current.remove(song),
     update: song => songActionsLatest.current.update(song),
+    rateSong: (id, rating) => songActionsLatest.current.rateSong(id, rating),
+    unlikeSongs: ids => songActionsLatest.current.unlikeSongs(ids),
     queue: (songs, next) => songActionsLatest.current.queue(songs, next),
   }), []);
 
   return (
     <SongActionsProvider value={songActions}>
-    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
-      {migrationOffer && currentView === 'create' && <aside className="flex flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-2 text-sm dark:border-white/15">
-        <span>{t('legacyLibraryFound')} {Array.from(new Set(legacySources.map(source => source.studio))).join(', ')}</span>
-        <button type="button" className="font-semibold underline" onClick={() => {
+    <div className="absolute inset-0 flex min-h-0 min-w-0 flex-col overflow-hidden bg-white dark:bg-suno text-zinc-900 dark:text-white font-sans antialiased selection:bg-pink-500/30 transition-colors duration-300">
+      <div className="flex h-11 shrink-0 items-center gap-1 border-b border-zinc-200 bg-white pr-3 dark:border-white/5 dark:bg-suno-sidebar md:hidden">
+        <button type="button" onClick={() => setShowLeftSidebar(true)} aria-label={t('expandSidebar')} title={t('expandSidebar')}
+          className="inline-flex size-11 shrink-0 items-center justify-center text-zinc-600 hover:text-black dark:text-zinc-300 dark:hover:text-white">
+          <Menu size={20} />
+        </button>
+        <span className="min-w-0 flex-1 truncate text-sm font-semibold text-zinc-900 dark:text-white">{updateShown ? t('updateTitle') : pageTitle}</span>
+        {showingCreate && !updateShown && <button type="button" onClick={() => setMobileShowList(!mobileShowList)}
+          className="relative inline-flex min-h-9 shrink-0 items-center gap-1.5 rounded-full border border-zinc-300 px-3 text-xs font-semibold text-zinc-800 before:absolute before:-inset-y-1 before:inset-x-0 before:content-[''] dark:border-white/15 dark:text-zinc-100">
+          {mobileShowList ? t('createSong') : t('viewList')}
+          <List size={15} aria-hidden />
+        </button>}
+      </div>
+      {migrationOffer && currentView === 'create' && <aside className="flex flex-wrap items-center gap-2 border-b border-[var(--color-border)] px-4 py-2 text-[13px] leading-[18px] text-[var(--color-text)]">
+        <span className="min-w-0 flex-1">{t('legacyLibraryFound')} <span className="font-semibold">{Array.from(new Set(legacySources.map(source => source.studio))).join(', ')}</span></span>
+        <SecondaryButton onClick={() => {
           try { sessionStorage.setItem('studio.library.tab', 'import'); } catch { /* Private window. */ }
           closeMigrationOffer();
           setCurrentView('library');
           window.history.pushState({}, '', '/library');
-        }}>{t('importAudioTab')}</button>
-        <button type="button" className="ml-auto" onClick={closeMigrationOffer}>{t('dismiss')}</button>
+        }}>{t('importAudioTab')}</SecondaryButton>
+        <button type="button" onClick={closeMigrationOffer} aria-label={t('dismiss')} title={t('dismiss')}
+          className="inline-flex size-8 shrink-0 items-center justify-center rounded-lg text-[var(--color-muted)] hover:text-[var(--color-text)]"><X size={16} aria-hidden /></button>
       </aside>}
       <HubBars items={hubItems} elapsed={hubElapsed} view={hubSection} closed={hubClosed} onClosed={closeHubNotice} />
       {hubPopup && <HubPopup item={hubPopup} onClose={() => closeHubNotice(hubPopup.id)} onOpen={openHubTarget} />}
       <ShellPrompts />
-      <RvcQuickJobs songs={librarySongs} />
+      <RvcQuickJobs songs={librarySongs} displayedJobId={displayedRvcJobId} />
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar
           currentView={currentView}
+          updateShown={updateShown}
           onNavigate={(v) => {
-            setCurrentView(v);
+            setUpdateShown(false);
+            if (v === 'library') navigateToLibrary();
+            else setCurrentView(v);
             if (v === 'create') {
               setMobileShowList(false);
               window.history.pushState({}, '', '/');
-            } else if (v === 'library') {
-              window.history.pushState({}, '', '/library');
             } else if (v === 'search') {
               window.history.pushState({}, '', '/search');
             } else if (v === 'news') {
               window.history.pushState({}, '', '/news');
             } else if (v === 'tools') {
+              setToolsTool(null);
+              setStemsSongId(null);
+              setRecogniseReturn(returning => returning?.used ? null : returning);
+              setToolsVisit(visit => visit + 1);
               window.history.pushState({}, '', '/tools');
+            } else if (v === 'adapters' || v === 'voices') {
+              window.history.pushState({}, '', `/${v}`);
             }
             if (isMobile) setShowLeftSidebar(false);
           }}
@@ -1790,16 +2254,27 @@ function AppContent() {
             setShowSettingsModal(true);
             if (isMobile) setShowLeftSidebar(false);
           }}
+          onOpenUpdates={() => {
+            setUpdateShown(true);
+            if (isMobile) setShowLeftSidebar(false);
+          }}
           isOpen={showLeftSidebar}
           onToggle={() => setShowLeftSidebar(!showLeftSidebar)}
           journalOpen={journalOpen}
           onToggleJournal={() => setJournalOpen(open => !open)}
         />
 
-        <main aria-label={pageTitle} className="relative ml-[72px] flex min-h-0 min-w-0 flex-1 overflow-hidden md:ml-0">
-          {createKept && <Activity mode={showingCreate ? 'visible' : 'hidden'}>{renderContent('create')}</Activity>}
-          {!(createKept && showingCreate) && renderContent()}
-        </main>
+        {updateShown && (
+          <main aria-label={t('updateTitle')} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            <UpdateScreen onLeave={() => setUpdateShown(false)} />
+          </main>
+        )}
+        <Activity mode={updateShown ? 'hidden' : 'visible'}>
+          <main aria-label={pageTitle} className="relative flex min-h-0 min-w-0 flex-1 overflow-hidden">
+            {createKept && <Activity mode={showingCreate ? 'visible' : 'hidden'}>{renderContent('create')}</Activity>}
+            {!(createKept && showingCreate) && renderContent()}
+          </main>
+        </Activity>
       </div>
 
       {(currentSong || selectedSong) && <Player
@@ -1821,7 +2296,10 @@ function AppContent() {
         repeatMode={repeatMode}
         onToggleRepeat={() => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none')}
         isLiked={currentSong ? likedSongIds.has(currentSong.id) : false}
+        rating={currentSong ? librarySongs.find(song => song.id === currentSong.id)?.rating : undefined}
         onToggleLike={() => currentSong && toggleLike(currentSong.id)}
+        onUnlike={() => currentSong && unlikeSongs([currentSong.id])}
+        onRate={rating => currentSong && setSongRating(currentSong.id, rating)}
         onPlayFirst={playFirst}
       />}
 
@@ -1836,7 +2314,7 @@ function AppContent() {
         library={librarySongs}
         playlists={playlists}
         sourcePlaylistId={queuePlaylistId}
-        onPause={() => setIsPlaying(false)}
+        onPause={pausePlayer}
         onLeaveWinamp={(exit) => {
           setVolume(exit.volume);
           setIsShuffle(exit.shuffle);
@@ -1891,6 +2369,7 @@ function AppContent() {
         onReorderAlbums={reorderAlbums}
       />
       <FilesPanel />
+      <MicIndicator />
       <Toast
         message={toast.message}
         type={toast.type}
@@ -1907,6 +2386,12 @@ function AppContent() {
         song={songForVideo}
         onClose={() => setSongForVideo(null)}
       />
+      {comparison && (
+        <CompareDialog key={comparison.sequence} request={comparison.request} songs={librarySongs} playlists={playlists}
+          onLike={id => setSongLiked(id, true)} onUnlike={id => unlikeSongs([id])} onRate={setSongRating} onTrash={song => moveSongsToTrash([song], true)}
+          onOpenLibrary={song => { handleOpenLibraryTake(song); setLibraryReveal({ songId: song.id }); }}
+          onClose={() => setComparison(current => current === comparison ? null : current)} />
+      )}
       {songToProcess && (
         <ProcessingModal
           song={songToProcess}
@@ -1951,7 +2436,7 @@ function AppContent() {
       />
 
       {/* Mobile Details Modal */}
-      {showMobileDetails && selectedShown && (
+      {!updateShown && showMobileDetails && selectedShown && (
         <div className={`fixed inset-0 z-60 flex justify-end ${currentView === 'create' || currentView === 'library' || currentView === 'playlist' ? 'xl:hidden' : ''}`}>
           <div
             className="absolute inset-0 bg-black/60 backdrop-blur-xs animate-in fade-in"
@@ -1966,6 +2451,8 @@ function AppContent() {
               onSongUpdate={handleSongUpdate}
               isLiked={selectedSong ? likedSongIds.has(selectedSong.id) : false}
               onToggleLike={toggleLike}
+              onUnlike={id => unlikeSongs([id])}
+              onRate={setSongRating}
               onPlay={playSong}
               isPlaying={isPlaying}
               currentSong={currentSong}

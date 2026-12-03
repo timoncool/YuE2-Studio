@@ -1,5 +1,6 @@
-import React from 'react';
+import React, { useId } from 'react';
 import { useI18n } from '../context/I18nContext';
+import { FIELD_HINT_TEXT } from './kit/FieldLabel';
 
 /**
  * What a local model runs on.
@@ -18,11 +19,18 @@ export const DevicePicker: React.FC<{
   onChange: (value: Device) => void;
   /** The card is not offered when its runtime is not installed. */
   cardAvailable?: boolean;
-}> = ({ value, onChange, cardAvailable = true }) => {
+  /** What a choice becomes on this computer, after its name: `Graphics card · CUDA 13`. */
+  detail?: Partial<Record<Device, string>>;
+  /** Why the card is not offered, in the service's words: the choice's title and a line under the row. */
+  cardReason?: string;
+}> = ({ value, onChange, cardAvailable = true, detail, cardReason }) => {
   const { t } = useI18n();
+  const reasonId = useId();
+  const reasonShown = !cardAvailable && Boolean(cardReason);
   // the card chosen without its runtime runs on the processor, the way auto does
   const shown = value === 'cuda' && !cardAvailable ? 'auto' : value;
   return (
+    <>
     <div className="flex gap-1.5">
       {DEVICES.map(device => (
         <button
@@ -30,6 +38,8 @@ export const DevicePicker: React.FC<{
           type="button"
           onClick={() => onChange(device)}
           disabled={device === 'cuda' && !cardAvailable}
+          title={device === 'cuda' && reasonShown ? cardReason : undefined}
+          aria-describedby={device === 'cuda' && reasonShown ? reasonId : undefined}
           className={`flex-1 cursor-pointer rounded-lg border px-3 py-2 text-xs font-semibold transition-colors disabled:cursor-not-allowed disabled:opacity-40 ${
             shown === device
               ? 'border-pink-400 bg-pink-500/10 text-zinc-900 dark:text-white'
@@ -37,9 +47,12 @@ export const DevicePicker: React.FC<{
           }`}
         >
           {t(device === 'auto' ? 'separationRuntimeAuto' : device === 'cuda' ? 'separationRuntimeGpu' : 'separationRuntimeCpu')}
+          {detail?.[device] && <span className="font-normal opacity-80"> · {detail[device]}</span>}
         </button>
       ))}
     </div>
+    {reasonShown && <p id={reasonId} className={`mt-1.5 ${FIELD_HINT_TEXT}`}>{cardReason}</p>}
+    </>
   );
 };
 

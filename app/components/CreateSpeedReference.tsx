@@ -27,6 +27,8 @@ const strings = {
   ja: { heading: 'RTX 4090 の参考速度 · Windows 11', median: 'ウォーム実行 3 回の中央値', unit: '音声秒/秒' },
   ko: { heading: 'RTX 4090 기준 속도 · Windows 11', median: '웜 실행 3회의 중앙값', unit: '오디오 초/초' },
   pt: { heading: 'Velocidade de referência na RTX 4090 · Windows 11', median: 'Mediana de três execuções aquecidas', unit: 's de áudio/s' },
+  hu: { heading: 'Mért sebesség RTX 4090-en · Windows 11', median: 'Három bemelegített futás mediánja', unit: 'mp hang/mp' },
+  de: { heading: 'Referenztempo auf RTX 4090 · Windows 11', median: 'Median aus drei warmen Durchläufen', unit: 'Audio-s/s' },
 };
 
 export type CreateSpeedProfile = keyof typeof referenceIds;
@@ -41,7 +43,6 @@ export function CreateSpeedReference({ profile, id }: { profile: CreateSpeedProf
   const format = new Intl.NumberFormat(language, { maximumFractionDigits: 2 });
   return <div id={id} className="space-y-0.5 rounded border border-zinc-200 px-2 py-1.5 text-[11px] text-zinc-600 dark:border-white/10 dark:text-zinc-300">
     <p className="font-medium">{labels.heading}</p>
-    <p>{sample.weight_profile} · {sample.workload} · {sample.revision}</p>
     <p>{labels.median} · {rows.map(row => (
       <span key={row.summary_id} className="mr-2 inline-block">{row.backend} {format.format(row.warm_audio_seconds_per_second)} {labels.unit}</span>
     ))}</p>

@@ -1,6 +1,6 @@
 use super::*;
-use crate::rvc_voices::ApiFailure;
 use anyhow::{Context, ensure};
+use axum::extract::rejection::{JsonRejection, PathRejection};
 use music_engine::yue_train::TrainingStage;
 use std::{ffi::OsString, path::Path as FsPath, process::Stdio, time::Duration};
 
@@ -10,6 +10,8 @@ const BASE_G: &str = "f0G48k.pth";
 const BASE_D: &str = "f0D48k.pth";
 pub(super) const STAGE: &str = "rvc-burn";
 pub(super) const CHECKPOINT: &str = "rvc-output/voice.safetensors";
+pub(super) const INSTALL_FAILED: &str = "voice_install_failed";
+pub(super) type Failure = (StatusCode, Json<Value>);
 
 const SAVED_BEST: &str = "rvc-output/studio-checkpoints";
 
@@ -305,6 +307,8 @@ impl Runtime {
         std::fs::create_dir(&output)?;
         let stderr = stage.join("rvc-convert.log");
         let mut command = std::process::Command::new(&self.exe);
+        let plan = crate::cached_engine_gpu().map_err(anyhow::Error::msg)?;
+        music_engine::yue_server::apply_child_gpu(&mut command, music_engine::yue_server::ChildGpu::Cuda(&plan.require_cuda()?.uuid));
         command
             .arg("convert")
             .arg(vocal)
@@ -391,10 +395,26 @@ pub struct Settings {
 impl Default for Settings {
     fn default() -> Self {
         Self {
-            epochs: 5,
+            epochs: 200,
             batch_size: 4,
             learning_rate: 0.0001,
         }
+    }
+}
+
+impl Settings {
+    fn validate(&self) -> Result<(), Failure> {
+        if !(20..=500).contains(&self.epochs)
+            || !(1..=64).contains(&self.batch_size)
+            || !(0.000000001..=0.1).contains(&self.learning_rate)
+        {
+            return Err(coded_error(
+                StatusCode::BAD_REQUEST,
+                "invalid_options",
+                "Invalid RVC epochs, batch size or learning rate.",
+            ));
+        }
+        Ok(())
     }
 }
 
@@ -422,86 +442,93 @@ pub(super) async fn status(State(state): State<AppState>) -> Json<Value> {
 
 pub(super) async fn start(
     State(state): State<AppState>,
-    Json(input): Json<Start>,
-) -> Result<Json<training::Run>, ApiFailure> {
-    let settings = input.settings;
-    if !(1..=1000).contains(&settings.epochs)
-        || !(1..=64).contains(&settings.batch_size)
-        || !(0.000000001..=0.1).contains(&settings.learning_rate)
+    input: Result<Json<Start>, JsonRejection>,
+) -> Result<Json<training::Run>, Failure> {
+    let Json(input) = input.map_err(|error| {
+        coded_error(error.status(), "invalid_options", error.body_text())
+    })?;
+    input.settings.validate()?;
+    let runtime = Runtime::discover_for(&state, true);
+    runtime.ready(true).map_err(|error| {
+        let code = if hardware::hardware().card_cuda.is_some() {
+            "training_components_missing"
+        } else {
+            "voice_needs_nvidia"
+        };
+        coded_error(StatusCode::CONFLICT, code, error.to_string())
+    })?;
+    let lease = state.engine_use.try_write();
+    no_song_rendering(&state).await.map_err(|reason| {
+        coded_error(StatusCode::CONFLICT, "training_song_rendering", reason)
+    })?;
+    if let Some(id) = state.training.active_run().await {
+        return Err(state.training.rvc_burn_already_running(&id));
+    }
+    let _lease = lease.map_err(|_| {
+        coded_error(StatusCode::CONFLICT, "training_engine_busy", "The local music engine is busy.")
+    })?;
+    if state.prepare.lock().unwrap_or_else(|err| err.into_inner())
+        .as_ref().is_some_and(|job| !job.finished)
     {
-        return Err(rvc_voices::invalid(
-            "Invalid RVC epochs, batch size or learning rate.",
+        return Err(coded_error(
+            StatusCode::CONFLICT,
+            "training_preparing",
+            "Wait until dataset preparation ends.",
         ));
     }
-    let outcome = async {
-        let runtime = Runtime::discover_for(&state, true);
-        runtime.ready(true)?;
-        let _lease = state
-            .engine_use
-            .try_write()
-            .context("The local music engine is busy.")?;
-        no_song_rendering(&state)
-            .await
-            .map_err(anyhow::Error::msg)?;
-        ensure!(
-            state.training.active_run().await.is_none(),
-            "A training run is already going."
-        );
-        ensure!(
-            !state
-                .prepare
-                .lock()
-                .unwrap_or_else(|err| err.into_inner())
-                .as_ref()
-                .is_some_and(|job| !job.finished),
-            "Wait until dataset preparation ends."
-        );
-        let sdk_runtime = runtime.clone();
-        tokio::task::spawn_blocking(move || sdk_runtime.prepare_sdk()).await??;
-        state.ace_runtime.stop().await?;
-        state.minimax.stop().await;
-        evict_kept_models(&state, "before RVC Burn training").await;
-        state
-            .training
-            .start_rvc_burn(
-                runtime,
-                &input.dataset_id,
-                &input.name,
-                settings,
-                card_hooks(&state).await,
-            )
-            .await
-    }
-    .await;
-    outcome
+    let sdk_runtime = runtime.clone();
+    tokio::task::spawn_blocking(move || sdk_runtime.prepare_sdk())
+        .await.map_err(training_failed)?.map_err(training_failed)?;
+    state.ace_runtime.stop().await.map_err(training_failed)?;
+    state.minimax.stop().await;
+    evict_kept_models(&state, "before RVC Burn training").await;
+    state.training.start_rvc_burn(
+        runtime,
+        &input.dataset_id,
+        &input.name,
+        input.settings,
+        update_data_root(&state).join("rvc/voices"),
+        card_hooks(&state).await,
+    )
+        .await
         .map(Json)
-        .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))
+}
+
+pub(super) fn training_failed(error: impl std::fmt::Display) -> Failure {
+    coded_error(StatusCode::CONFLICT, "training_failed", format!("{error:#}"))
 }
 
 pub(super) async fn install(
     State(state): State<AppState>,
-    Path(id): Path<String>,
-) -> Result<(StatusCode, Json<rvc_voices::Voice>), ApiFailure> {
-    let run = state.training.run(&id).map_err(rvc_voices::invalid)?;
+    id: Result<Path<String>, PathRejection>,
+) -> Result<(StatusCode, Json<rvc_voices::Voice>), Failure> {
+    let Path(id) = id.map_err(|error| coded_error(error.status(), INSTALL_FAILED, error.body_text()))?;
+    let invalid = |error: anyhow::Error| {
+        coded_error(StatusCode::BAD_REQUEST, INSTALL_FAILED, error.to_string())
+    };
+    let run = state.training.run(&id).map_err(invalid)?;
     if run.engine != STAGE || run.status == training::RunStatus::Running {
-        return Err(rvc_voices::invalid(
+        return Err(coded_error(
+            StatusCode::BAD_REQUEST,
+            INSTALL_FAILED,
             "Choose an ended RVC Burn run with a saved checkpoint.",
         ));
     }
     let checkpoint = state
         .training
         .rvc_burn_checkpoint(&id)
-        .map_err(rvc_voices::invalid)?;
+        .map_err(invalid)?;
     let result = rvc_voices::install_trained_burn(
         update_data_root(&state).join("rvc/voices"),
         checkpoint,
         run.name,
     )
-    .await?;
+    .await
+    .map_err(|(status, Json(error))| coded_error(status, INSTALL_FAILED, error.error))?;
     state
         .training
         .record_rvc_burn_voice(&id, &result.1.id)
-        .map_err(rvc_voices::internal)?;
+        .map_err(|error| coded_error(StatusCode::INTERNAL_SERVER_ERROR, INSTALL_FAILED, error.to_string()))?;
     Ok(result)
 }
 
@@ -542,6 +569,27 @@ fn nvrtc_uses_an_ascii_relative_include_root_for_a_unicode_profile() {
         sdk_environment_path(&sdk, &convert),
         PathBuf::from("./runtime/cuda13/cuda-sdk-pinned")
     );
+}
+
+#[cfg(test)]
+#[test]
+fn rvc_burn_training_defaults_and_epoch_bounds() {
+    for input in [
+        serde_json::json!({"dataset_id": "recordings"}),
+        serde_json::json!({"dataset_id": "recordings", "settings": {}}),
+    ] {
+        let input: Start = serde_json::from_value(input).unwrap();
+        assert_eq!(input.settings.epochs, 200);
+        assert!(input.name.is_empty());
+    }
+    for epochs in [20, 200, 500] {
+        Settings { epochs, ..Settings::default() }.validate().unwrap();
+    }
+    for epochs in [0, 19, 501] {
+        let (status, Json(error)) = Settings { epochs, ..Settings::default() }.validate().unwrap_err();
+        assert_eq!(status, StatusCode::BAD_REQUEST);
+        assert_eq!(error["code"], "invalid_options");
+    }
 }
 
 #[cfg(test)]

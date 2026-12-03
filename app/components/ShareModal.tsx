@@ -4,6 +4,7 @@ import { X, Link, Check } from 'lucide-react';
 import { SongCover } from './AlbumCover';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
+import { ruFixVideoStrings } from '../i18n/ruFixVideo';
 
 interface ShareModalProps {
   isOpen: boolean;
@@ -55,42 +56,43 @@ const EmailIcon = () => (
 );
 
 export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, song }) => {
-  const { t } = useI18n();
+  const { language, t } = useI18n();
   const [copied, setCopied] = useState(false);
 
   if (!isOpen) return null;
 
   const shareUrl = `${window.location.origin}/song/${song.id}`;
-
-  // Platform-specific share text for better engagement
-  const defaultShareText = `🎵 "${song.title}" ${song.style ? `(${song.style})` : ''} - Made with YuE2 Studio`;
-  const twitterText = `🔥 Just created "${song.title}" with YuE2 Studio! ${song.style ? `#${song.style.replace(/\s+/g, '')}` : ''} #AIMusic #YuE2`;
-  const redditTitle = `[AI Music] ${song.title} - ${song.style || 'Original'} | Created with YuE2 Studio`;
-  const whatsAppText = `🎧 Listen to this AI-generated song!\n\n"${song.title}" by ${song.creator || 'Unknown Artist'}\n${song.style ? `Genre: ${song.style}` : ''}\n\nMade with YuE2 Studio.`;
-  const telegramText = `🎵 "${song.title}" by ${song.creator || 'Unknown Artist'}\n${song.style ? `🎸 ${song.style}` : ''}\n\n🤖 Made with YuE2 Studio`;
-  const linkedInText = `Check out this AI-generated music: "${song.title}" - Created with YuE2 Studio. #AIMusic #MusicTech #OpenSource`;
+  const share = ruFixVideoStrings[language];
+  const creator = song.creator || share.shareUnknownArtist;
+  const genreLine = song.style ? `\n${t('genres')}: ${song.style}` : '';
 
   const handleShareX = () => {
+    const styleTag = song.style ? `#${song.style.replace(/\s+/g, '')} ` : '';
+    const twitterText = share.shareText_x(song.title, styleTag);
     const url = `https://twitter.com/intent/tweet?text=${encodeURIComponent(twitterText)}&url=${encodeURIComponent(shareUrl)}`;
     window.open(url, '_blank', 'width=550,height=420');
   };
 
   const handleShareReddit = () => {
+    const redditTitle = share.shareText_reddit(song.title, song.style || share.shareOriginal);
     const url = `https://reddit.com/submit?url=${encodeURIComponent(shareUrl)}&title=${encodeURIComponent(redditTitle)}`;
     window.open(url, '_blank', 'width=800,height=600');
   };
 
   const handleShareFacebook = () => {
+    const defaultShareText = share.shareText_default(song.title, song.style);
     const url = `https://www.facebook.com/sharer/sharer.php?u=${encodeURIComponent(shareUrl)}&quote=${encodeURIComponent(defaultShareText)}`;
     window.open(url, '_blank', 'width=550,height=420');
   };
 
   const handleShareWhatsApp = () => {
+    const whatsAppText = share.shareText_whatsapp(song.title, creator, genreLine);
     const url = `https://wa.me/?text=${encodeURIComponent(`${whatsAppText}\n\n${shareUrl}`)}`;
     window.open(url, '_blank');
   };
 
   const handleShareTelegram = () => {
+    const telegramText = share.shareText_telegram(song.title, creator, genreLine);
     const url = `https://t.me/share/url?url=${encodeURIComponent(shareUrl)}&text=${encodeURIComponent(telegramText)}`;
     window.open(url, '_blank');
   };
@@ -101,13 +103,8 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, song })
   };
 
   const handleShareEmail = () => {
-    const subject = encodeURIComponent(`🎵 ${t('emailSubject')}: ${song.title}`);
-    const bodyText = t('emailBody')
-      .replace('{title}', song.title)
-      .replace('{creator}', song.creator || t('unknown'))
-      .replace('{style}', song.style ? `${t('genres')}: ${song.style}` : '')
-      .replace('{url}', shareUrl);
-    const body = encodeURIComponent(bodyText);
+    const subject = encodeURIComponent(`${share.shareEmailSubject}: ${song.title}`);
+    const body = encodeURIComponent(share.shareEmailBody(song.title, creator, genreLine, shareUrl));
     window.location.href = `mailto:?subject=${subject}&body=${body}`;
   };
 
@@ -207,10 +204,10 @@ export const ShareModal: React.FC<ShareModalProps> = ({ isOpen, onClose, song })
           <button
             onClick={handleShareEmail}
             className="flex flex-col items-center gap-1.5 p-3 rounded-lg bg-zinc-600 dark:bg-zinc-700 text-white hover:bg-zinc-700 dark:hover:bg-zinc-600 transition-colors"
-            title={t('shareViaEmail')}
+            title={share.shareEmailTooltip}
           >
             <EmailIcon />
-            <span className="text-xs font-medium">Email</span>
+            <span className="text-xs font-medium">{share.shareEmail}</span>
           </button>
 
           <button

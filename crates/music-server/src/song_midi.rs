@@ -12,8 +12,9 @@
 //!
 //! A song generated without a score has no score MIDI: none is made up.
 
-use std::path::Path;
+use std::{fs, io::Write, path::Path, sync::RwLock};
 
+use anyhow::Context as _;
 use axum::extract::{Path as UrlPath, State};
 use axum::http::{header, StatusCode};
 use axum::Json;
@@ -22,6 +23,208 @@ use serde_json::{json, Value};
 
 use crate::score::{abc, edits, export, notation};
 use crate::{api_error, ApiError, AppState};
+
+pub(crate) const ORIGIN_HEADER: header::HeaderName = header::HeaderName::from_static("x-midi-origin");
+
+static OWN_MIDI_FILES: RwLock<()> = RwLock::new(());
+
+pub(crate) fn with_own_midi_read<T>(read: impl FnOnce() -> T) -> T {
+    let _read = OWN_MIDI_FILES.read().unwrap_or_else(|error| error.into_inner());
+    read()
+}
+
+pub(crate) fn with_own_midi_write<T>(write: impl FnOnce() -> T) -> T {
+    let _write = OWN_MIDI_FILES.write().unwrap_or_else(|error| error.into_inner());
+    write()
+}
+
+fn stage(path: &Path, bytes: &[u8]) -> anyhow::Result<tempfile::NamedTempFile> {
+    let parent = path.parent().context("MIDI file has no parent directory")?;
+    let mut staged = tempfile::Builder::new().prefix(".studio-midi-").tempfile_in(parent)
+        .with_context(|| format!("stage {}", path.display()))?;
+    staged.write_all(bytes).with_context(|| format!("stage {}", path.display()))?;
+    Ok(staged)
+}
+
+fn replace(staged: tempfile::NamedTempFile, path: &Path) -> anyhow::Result<()> {
+    staged.persist(path).map_err(|error| error.error)
+        .with_context(|| format!("keep {}", path.display()))?;
+    Ok(())
+}
+
+/// What a writer says the track's own MIDI must be for its write to go through.
+#[derive(Debug, PartialEq)]
+pub(crate) enum Precondition {
+    Any,
+    /// `If-Match: *`: some MIDI exists.
+    Exists,
+    /// `If-Match: "<revision>"`: that exact snapshot is still the current one.
+    Match(String),
+    /// `If-None-Match: *`: the track has no MIDI yet.
+    Absent,
+}
+
+#[derive(Debug)]
+pub(crate) struct PreconditionFailed;
+
+impl std::fmt::Display for PreconditionFailed {
+    fn fmt(&self, formatter: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        formatter.write_str("the track's MIDI is not the version the request was made against")
+    }
+}
+
+impl std::error::Error for PreconditionFailed {}
+
+const MAX_VALIDATOR: usize = 128;
+
+fn validators(headers: &axum::http::HeaderMap, name: header::HeaderName) -> Result<Option<String>, (StatusCode, Json<ApiError>)> {
+    let mut values = headers.get_all(&name).iter();
+    let Some(first) = values.next() else { return Ok(None) };
+    let bad = |reason: &str| api_error(StatusCode::BAD_REQUEST, format!("{name}: {reason}"));
+    if values.next().is_some() {
+        return Err(bad("more than one value"));
+    }
+    let text = first.to_str().map_err(|_| bad("not text"))?.trim();
+    if text.len() > MAX_VALIDATOR {
+        return Err(bad("too long"));
+    }
+    let quoted = text.len() >= 2 && text.starts_with('"') && text.ends_with('"') && !text[1..text.len() - 1].contains(['"', ',']);
+    if text == "*" || quoted {
+        Ok(Some(text.to_string()))
+    } else {
+        Err(bad("expected * or one quoted revision"))
+    }
+}
+
+/// The write conditions a request carries; a malformed or contradictory pair is a 400.
+pub(crate) fn preconditions(headers: &axum::http::HeaderMap, creates: bool) -> Result<Precondition, (StatusCode, Json<ApiError>)> {
+    let matched = validators(headers, header::IF_MATCH)?;
+    let none_matched = validators(headers, header::IF_NONE_MATCH)?;
+    match (matched, none_matched) {
+        (None, None) => Ok(Precondition::Any),
+        (Some(_), Some(_)) => Err(api_error(StatusCode::BAD_REQUEST, "If-Match and If-None-Match cannot be sent together".into())),
+        (Some(tag), None) if tag == "*" => Ok(Precondition::Exists),
+        (Some(tag), None) => Ok(Precondition::Match(tag)),
+        (None, Some(tag)) if creates && tag == "*" => Ok(Precondition::Absent),
+        (None, Some(_)) => Err(api_error(StatusCode::BAD_REQUEST, "If-None-Match is only accepted as * when a MIDI file is written".into())),
+    }
+}
+
+/// 412 when the snapshot moved on, 500 for anything the disk refused.
+pub(crate) fn write_error(error: anyhow::Error) -> (StatusCode, Json<ApiError>) {
+    if error.downcast_ref::<PreconditionFailed>().is_some() {
+        return api_error(StatusCode::PRECONDITION_FAILED, "this track's MIDI changed since it was read; reload it before saving again".into());
+    }
+    api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}"))
+}
+
+fn snapshot_validator(revision: Option<uuid::Uuid>, bytes: &[u8]) -> String {
+    use sha2::{Digest, Sha256};
+    let digest = Sha256::digest(bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+    match revision {
+        Some(revision) => format!("{revision}-{digest}"),
+        None => format!("legacy-{digest}"),
+    }
+}
+
+/// The strong validator of the snapshot on disk; the caller holds the lock.
+fn etag(file: &Path, bytes: &[u8]) -> anyhow::Result<String> {
+    let sidecar = crate::midi_sidecar(file);
+    let revision = match fs::read(&sidecar) {
+        Ok(text) => {
+            let metadata: Value = serde_json::from_slice(&text)
+                .with_context(|| format!("parse {}", sidecar.display()))?;
+            let metadata = metadata.as_object()
+                .with_context(|| format!("{} is not a JSON object", sidecar.display()))?;
+            match metadata.get("revision") {
+                None | Some(Value::Null) => None,
+                Some(revision) => Some(serde_json::from_value::<uuid::Uuid>(revision.clone())
+                    .with_context(|| format!("invalid MIDI revision in {}", sidecar.display()))?),
+            }
+        }
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+        Err(error) => return Err(error).with_context(|| format!("read {}", sidecar.display())),
+    };
+    let validator = snapshot_validator(revision, bytes);
+    Ok(format!("\"{validator}\""))
+}
+
+fn current_etag(file: &Path) -> anyhow::Result<Option<String>> {
+    match fs::read(file) {
+        Ok(bytes) => etag(file, &bytes).map(Some),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(None),
+        Err(error) => Err(error).with_context(|| format!("read {}", file.display())),
+    }
+}
+
+fn check(file: &Path, precondition: &Precondition) -> anyhow::Result<()> {
+    if *precondition == Precondition::Any {
+        return Ok(());
+    }
+    let current = current_etag(file)?;
+    let holds = match (precondition, &current) {
+        (Precondition::Exists, Some(_)) | (Precondition::Absent, None) => true,
+        (Precondition::Match(tag), Some(current)) => tag == current,
+        _ => false,
+    };
+    if holds { Ok(()) } else { Err(PreconditionFailed.into()) }
+}
+
+/// Keep the MIDI and the JSON beside it as one snapshot for the studio's readers; the new snapshot's validator.
+pub(crate) fn publish_own_midi(
+    file: &Path, bytes: &[u8], metadata: &[u8], stopped: impl FnOnce() -> bool,
+) -> anyhow::Result<String> {
+    publish_own_midi_if(file, bytes, metadata, &Precondition::Any, stopped)
+}
+
+/// As `publish_own_midi`, once the snapshot on disk is the one `precondition` names, decided under the same lock.
+pub(crate) fn publish_own_midi_if(
+    file: &Path, bytes: &[u8], metadata: &[u8], precondition: &Precondition, stopped: impl FnOnce() -> bool,
+) -> anyhow::Result<String> {
+    let sidecar = crate::midi_sidecar(file);
+    let revision = uuid::Uuid::new_v4();
+    let mut metadata: Value = serde_json::from_slice(metadata).context("the MIDI's metadata is not JSON")?;
+    metadata.as_object_mut().context("the MIDI's metadata is not an object")?.insert("revision".into(), Value::String(revision.to_string()));
+    let staged_midi = stage(file, bytes)?;
+    let staged_sidecar = stage(&sidecar, &serde_json::to_vec(&metadata)?)?;
+    with_own_midi_write(|| {
+        check(file, precondition)?;
+        let previous_sidecar = match fs::read(&sidecar) {
+            Ok(previous) => Some(stage(&sidecar, &previous)?),
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => None,
+            Err(error) => return Err(error).with_context(|| format!("read {}", sidecar.display())),
+        };
+        anyhow::ensure!(!stopped(), "cancelled");
+        replace(staged_sidecar, &sidecar)?;
+        // Until this replacement succeeds the old MIDI is still on disk.
+        if let Err(error) = replace(staged_midi, file) {
+            let restored = match previous_sidecar {
+                Some(previous) => replace(previous, &sidecar),
+                None => fs::remove_file(&sidecar).map_err(anyhow::Error::from),
+            };
+            if let Err(restore) = restored {
+                return Err(error.context(format!("restore {}: {restore:#}", sidecar.display())));
+            }
+            return Err(error);
+        }
+        Ok(snapshot_validator(Some(revision), bytes))
+    })
+}
+
+pub(crate) fn delete_own_midi(file: &Path, precondition: &Precondition) -> anyhow::Result<bool> {
+    with_own_midi_write(|| {
+        check(file, precondition)?;
+        if !file.is_file() {
+            return Ok(false);
+        }
+        fs::remove_file(file).with_context(|| format!("remove {}", file.display()))?;
+        let sidecar = crate::midi_sidecar(file);
+        if sidecar.is_file() {
+            fs::remove_file(&sidecar).with_context(|| format!("remove {}", sidecar.display()))?;
+        }
+        Ok(true)
+    })
+}
 
 /// One file a song's score can be written as: which of the score's lines it keeps.
 pub struct Part {
@@ -116,6 +319,33 @@ pub fn own_midi_origin(sidecar: Option<&Path>) -> &'static str {
     }
 }
 
+/// The bytes, origin and validator of one snapshot, read together under the lock.
+struct OwnFile {
+    bytes: Vec<u8>,
+    origin: &'static str,
+    etag: String,
+}
+
+fn read_own_file(own: &Path) -> anyhow::Result<Option<OwnFile>> {
+    with_own_midi_read(|| {
+        let bytes = match fs::read(own) {
+            Ok(bytes) => bytes,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error).with_context(|| format!("read {}", own.display())),
+        };
+        let etag = etag(own, &bytes)?;
+        Ok(Some(OwnFile { bytes, origin: own_midi_origin(Some(&crate::midi_sidecar(own))), etag }))
+    })
+}
+
+/// A song's own MIDI with its validator, for the file endpoint.
+pub(crate) async fn own_snapshot(file: std::path::PathBuf) -> Result<Option<(Vec<u8>, &'static str, String)>, (StatusCode, Json<ApiError>)> {
+    let read = tokio::task::spawn_blocking(move || read_own_file(&file)).await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
+    Ok(read.map(|own| (own.bytes, own.origin, own.etag)))
+}
+
 fn song_or_404(state: &AppState, id: &str) -> Result<crate::library::Song, (StatusCode, Json<ApiError>)> {
     state
         .library
@@ -141,39 +371,48 @@ pub async fn list(State(state): State<AppState>, UrlPath(id): UrlPath<String>) -
         None => Value::Null,
     };
     let own = crate::midi_path(&state, &id);
-    let own_view = if own.is_file() {
+    let own_view = with_own_midi_read(|| {
+        if !own.is_file() {
+            return Value::Null;
+        }
         let origin = own_midi_origin(Some(&crate::midi_sidecar(&own)));
         let what = if origin == "edited" { "MIDI (edited)" } else { "audio to MIDI (estimated)" };
         json!({ "origin": origin, "file_name": file_name(&song.title, what) })
-    } else {
-        Value::Null
-    };
-    Ok(Json(json!({ "song_id": id, "score": score_view, "own": own_view })))
+    });
+    Ok(Json(json!({ "song_id": id, "title": song.title, "score": score_view, "own": own_view })))
 }
 
-/// One of a song's MIDI files and the name it goes by: a part of its score, or `own` for the track's own MIDI.
-async fn part_file(state: &AppState, id: &str, part: &str) -> Result<(Vec<u8>, String), (StatusCode, Json<ApiError>)> {
+struct MidiFile {
+    bytes: Vec<u8>,
+    name: String,
+    origin: &'static str,
+}
+
+/// One of a song's MIDI files: a part of its score, or `own` for the track's own MIDI.
+async fn part_file(state: &AppState, id: &str, part: &str) -> Result<MidiFile, (StatusCode, Json<ApiError>)> {
     let song = song_or_404(state, id)?;
     if part == "own" {
         let own = crate::midi_path(state, id);
-        let bytes = tokio::fs::read(&own).await.map_err(|_| api_error(StatusCode::NOT_FOUND, "this track has no MIDI of its own".into()))?;
-        let what = if own_midi_origin(Some(&crate::midi_sidecar(&own))) == "edited" { "MIDI (edited)" } else { "audio to MIDI (estimated)" };
-        return Ok((bytes, file_name(&song.title, what)));
+        let (bytes, origin, _) = own_snapshot(own).await?
+            .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "this track has no MIDI of its own".into()))?;
+        let what = if origin == "edited" { "MIDI (edited)" } else { "audio to MIDI (estimated)" };
+        return Ok(MidiFile { bytes, name: file_name(&song.title, what), origin });
     }
     let score = song_score(&song.generation_settings, song.replay_request.as_ref())
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "this song was generated without a score, so it has no score MIDI".into()))?;
     let label = PARTS.iter().find(|candidate| candidate.id == part).map(|candidate| candidate.label).ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("no part {part}")))?;
     let bytes = part_midi(&score, part).map_err(|reason| api_error(StatusCode::UNPROCESSABLE_ENTITY, reason))?;
-    Ok((bytes, file_name(&song.title, &format!("{label} (from score)"))))
+    Ok(MidiFile { bytes, name: file_name(&song.title, &format!("{label} (from score)")), origin: "score" })
 }
 
 /// One of a song's MIDI files, for the window's Save dialog.
 pub async fn file(State(state): State<AppState>, UrlPath((id, part)): UrlPath<(String, String)>) -> Result<axum::response::Response, (StatusCode, Json<ApiError>)> {
-    let (bytes, name) = part_file(&state, &id, &part).await?;
+    let MidiFile { bytes, name, origin } = part_file(&state, &id, &part).await?;
     let disposition = format!("attachment; filename=\"score.mid\"; filename*=UTF-8''{}", crate::mcp::segment(&name));
     axum::response::Response::builder()
         .header(header::CONTENT_TYPE, "audio/midi")
         .header(header::CONTENT_DISPOSITION, disposition)
+        .header(ORIGIN_HEADER, origin)
         .body(axum::body::Body::from(bytes))
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))
 }
@@ -191,7 +430,7 @@ pub async fn write(State(state): State<AppState>, UrlPath((id, part)): UrlPath<(
     if !folder.is_absolute() {
         return Err(api_error(StatusCode::BAD_REQUEST, "folder must be a full path".into()));
     }
-    let (bytes, name) = part_file(&state, &id, &part).await?;
+    let MidiFile { bytes, name, .. } = part_file(&state, &id, &part).await?;
     tokio::fs::create_dir_all(&folder).await.map_err(|error| api_error(StatusCode::BAD_REQUEST, format!("create {}: {error}", folder.display())))?;
     let stem = name.trim_end_matches(".mid");
     let path = std::iter::once(folder.join(&name))
@@ -284,5 +523,230 @@ mod tests {
         assert_eq!(own_midi_origin(Some(&edited)), "edited");
         assert_eq!(own_midi_origin(Some(&heard)), "transcribed");
         std::fs::remove_dir_all(&dir).ok();
+    }
+
+    #[test]
+    fn own_midi_reader_holds_one_snapshot_during_editor_save_and_delete() {
+        for delete in [false, true] {
+            let directory = tempfile::tempdir().unwrap();
+            let file = directory.path().join("track.mid");
+            publish_own_midi(&file, b"edited A", br#"{"size":"edited"}"#, || false).unwrap();
+            std::thread::scope(|scope| {
+                let (read_bytes, reading) = std::sync::mpsc::sync_channel::<()>(0);
+                let (checked_lock, checked) = std::sync::mpsc::sync_channel::<()>(0);
+                let target = &file;
+                let writer = scope.spawn(move || {
+                    reading.recv().unwrap();
+                    assert!(matches!(OWN_MIDI_FILES.try_write(), Err(std::sync::TryLockError::WouldBlock)));
+                    checked_lock.send(()).unwrap();
+                    if delete {
+                        assert!(delete_own_midi(target, &Precondition::Any).unwrap());
+                    } else {
+                        publish_own_midi(target, b"transcribed B", br#"{"size":"base"}"#, || false).unwrap();
+                    }
+                });
+                let snapshot = with_own_midi_read(|| {
+                    let bytes = fs::read(&file).unwrap();
+                    read_bytes.send(()).unwrap();
+                    checked.recv().unwrap();
+                    (bytes, own_midi_origin(Some(&crate::midi_sidecar(&file))))
+                });
+                writer.join().unwrap();
+                assert_eq!(snapshot, (b"edited A".to_vec(), "edited"));
+            });
+            if delete {
+                assert_eq!(pair(&file), None);
+                assert!(!crate::midi_sidecar(&file).exists());
+            } else {
+                assert_eq!(pair(&file), Some((b"transcribed B".to_vec(), "transcribed")));
+            }
+        }
+    }
+
+    #[test]
+    fn own_midi_legacy_bytes_survive_a_failed_sidecar_update() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        fs::write(&file, b"legacy A").unwrap();
+        assert_eq!(pair(&file), Some((b"legacy A".to_vec(), "transcribed")));
+        fs::create_dir(crate::midi_sidecar(&file)).unwrap();
+        assert!(publish_own_midi(&file, b"edited B", br#"{"size":"edited"}"#, || false).is_err());
+        assert_eq!(directory.path().read_dir().unwrap().count(), 2);
+        fs::remove_dir(crate::midi_sidecar(&file)).unwrap();
+        assert_eq!(pair(&file), Some((b"legacy A".to_vec(), "transcribed")));
+    }
+
+    #[test]
+    fn own_midi_failed_replacement_restores_previous_sidecar() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let sidecar = crate::midi_sidecar(&file);
+        let edited = br#"{"size":"edited"}"#;
+        fs::write(&sidecar, edited).unwrap();
+        fs::create_dir(&file).unwrap();
+        let error = publish_own_midi(&file, b"transcribed B", br#"{"size":"base"}"#, || false).unwrap_err();
+        assert!(error.to_string().contains("keep "));
+        assert_eq!(fs::read(&sidecar).unwrap(), edited);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 2);
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn own_midi_windows_open_file_keeps_both_parts_when_replacement_is_refused() {
+        use std::os::windows::fs::OpenOptionsExt as _;
+
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        publish_own_midi(&file, b"edited A", br#"{"size":"edited"}"#, || false).unwrap();
+        // FILE_SHARE_READ allows readers of A, while refusing to replace its path.
+        let reader = fs::OpenOptions::new().read(true).share_mode(1).open(&file).unwrap();
+        assert!(publish_own_midi(&file, b"transcribed B", br#"{"size":"base"}"#, || false).is_err());
+        drop(reader);
+        assert_eq!(pair(&file), Some((b"edited A".to_vec(), "edited")));
+    }
+
+    fn pair(file: &Path) -> Option<(Vec<u8>, &'static str)> {
+        read_own_file(file).unwrap().map(|own| (own.bytes, own.origin))
+    }
+
+    fn etag_of(file: &Path) -> Option<String> {
+        read_own_file(file).unwrap().map(|own| own.etag)
+    }
+
+    fn headers(pairs: &[(&str, &str)]) -> axum::http::HeaderMap {
+        let mut headers = axum::http::HeaderMap::new();
+        for (name, value) in pairs {
+            headers.append(axum::http::HeaderName::from_bytes(name.as_bytes()).unwrap(), value.parse().unwrap());
+        }
+        headers
+    }
+
+    #[test]
+    fn a_stale_revision_is_refused_and_the_snapshot_stays() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let first = publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        assert_eq!(etag_of(&file), Some(format!("\"{first}\"")));
+        // two clients captured the same revision: one wins, the other is refused with the winner's bytes kept
+        let held = Precondition::Match(format!("\"{first}\""));
+        let second = publish_own_midi_if(&file, b"B", br#"{"size":"edited"}"#, &held, || false).unwrap();
+        let refused = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &held, || false).unwrap_err();
+        assert!(refused.downcast_ref::<PreconditionFailed>().is_some());
+        assert_eq!(pair(&file), Some((b"B".to_vec(), "edited")));
+        assert_eq!(etag_of(&file), Some(format!("\"{second}\"")));
+        assert_ne!(first, second);
+        assert_eq!(directory.path().read_dir().unwrap().count(), 2);
+    }
+
+    #[test]
+    fn replacing_only_the_midi_bytes_invalidates_if_match() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        let sidecar = crate::midi_sidecar(&file);
+        let metadata = fs::read(&sidecar).unwrap();
+        let before = etag_of(&file).unwrap();
+
+        fs::write(&file, b"B").unwrap();
+        assert_ne!(etag_of(&file).unwrap(), before);
+        let held = preconditions(&headers(&[("if-match", &before)]), true).unwrap();
+        let refused = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &held, || false).unwrap_err();
+        assert_eq!(write_error(refused).0, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(fs::read(&file).unwrap(), b"B");
+        assert_eq!(fs::read(&sidecar).unwrap(), metadata);
+    }
+
+    #[test]
+    fn a_legacy_snapshot_has_a_stable_validator_until_its_first_write() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        fs::write(&file, b"legacy A").unwrap();
+        fs::write(crate::midi_sidecar(&file), br#"{"size":"base"}"#).unwrap();
+        let legacy = etag_of(&file).unwrap();
+        assert_eq!(etag_of(&file), Some(legacy.clone()), "reading does not change the file");
+        assert_eq!(fs::read(crate::midi_sidecar(&file)).unwrap(), br#"{"size":"base"}"#);
+        publish_own_midi_if(&file, b"edited B", br#"{"size":"edited"}"#, &Precondition::Match(legacy.clone()), || false).unwrap();
+        let stale = publish_own_midi_if(&file, b"edited C", br#"{"size":"edited"}"#, &Precondition::Match(legacy), || false).unwrap_err();
+        assert!(stale.downcast_ref::<PreconditionFailed>().is_some());
+        assert_eq!(pair(&file), Some((b"edited B".to_vec(), "edited")));
+    }
+
+    #[test]
+    fn an_unconditional_writer_advances_the_revision_and_blocks_a_stamped_one() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let first = publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        let stale = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &Precondition::Match(format!("\"{first}\"")), || false).unwrap_err();
+        assert!(stale.downcast_ref::<PreconditionFailed>().is_some());
+        assert_eq!(pair(&file), Some((b"A".to_vec(), "edited")));
+    }
+
+    #[test]
+    fn a_revision_never_recreates_a_deleted_file_and_creation_needs_none() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let created = publish_own_midi_if(&file, b"A", br#"{"size":"edited"}"#, &Precondition::Absent, || false).unwrap();
+        let again = publish_own_midi_if(&file, b"B", br#"{"size":"edited"}"#, &Precondition::Absent, || false).unwrap_err();
+        assert!(again.downcast_ref::<PreconditionFailed>().is_some());
+        let held = Precondition::Match(format!("\"{created}\""));
+        assert!(delete_own_midi(&file, &held).unwrap());
+        let stale = publish_own_midi_if(&file, b"C", br#"{"size":"edited"}"#, &held, || false).unwrap_err();
+        assert!(stale.downcast_ref::<PreconditionFailed>().is_some());
+        assert!(delete_own_midi(&file, &held).unwrap_err().downcast_ref::<PreconditionFailed>().is_some());
+        assert_eq!(pair(&file), None);
+        assert!(!crate::midi_sidecar(&file).exists());
+        assert!(!delete_own_midi(&file, &Precondition::Any).unwrap());
+    }
+
+    #[test]
+    fn a_stale_delete_keeps_the_file() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let first = publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        publish_own_midi(&file, b"B", br#"{"size":"edited"}"#, || false).unwrap();
+        let stale = delete_own_midi(&file, &Precondition::Match(format!("\"{first}\""))).unwrap_err();
+        assert!(stale.downcast_ref::<PreconditionFailed>().is_some());
+        assert_eq!(pair(&file), Some((b"B".to_vec(), "edited")));
+    }
+
+    #[test]
+    fn a_refused_replacement_keeps_the_revision_that_was_read() {
+        let directory = tempfile::tempdir().unwrap();
+        let file = directory.path().join("track.mid");
+        let sidecar = crate::midi_sidecar(&file);
+        publish_own_midi(&file, b"A", br#"{"size":"edited"}"#, || false).unwrap();
+        let before = fs::read(&sidecar).unwrap();
+        fs::remove_file(&file).unwrap();
+        fs::create_dir(&file).unwrap();
+        assert!(publish_own_midi_if(&file, b"B", br#"{"size":"edited"}"#, &Precondition::Any, || false).is_err());
+        assert_eq!(fs::read(&sidecar).unwrap(), before);
+    }
+
+    #[test]
+    fn a_refused_condition_is_a_412_and_a_disk_failure_a_500() {
+        assert_eq!(write_error(PreconditionFailed.into()).0, StatusCode::PRECONDITION_FAILED);
+        assert_eq!(write_error(anyhow::anyhow!("keep track.mid: access denied")).0, StatusCode::INTERNAL_SERVER_ERROR);
+    }
+
+    #[test]
+    fn write_conditions_are_parsed_strictly() {
+        let tag = "\"289565fe-af51-42e3-80da-d49304be8327\"";
+        assert_eq!(preconditions(&headers(&[]), true).unwrap(), Precondition::Any);
+        assert_eq!(preconditions(&headers(&[("if-match", tag)]), true).unwrap(), Precondition::Match(tag.to_string()));
+        assert_eq!(preconditions(&headers(&[("if-match", "*")]), true).unwrap(), Precondition::Exists);
+        assert_eq!(preconditions(&headers(&[("if-none-match", "*")]), true).unwrap(), Precondition::Absent);
+        for bad in [
+            headers(&[("if-match", tag), ("if-match", tag)]),
+            headers(&[("if-match", "unquoted")]),
+            headers(&[("if-match", "W/\"weak\"")]),
+            headers(&[("if-match", "\"a\", \"b\"")]),
+            headers(&[("if-match", &format!("\"{}\"", "x".repeat(200)))]),
+            headers(&[("if-match", tag), ("if-none-match", "*")]),
+            headers(&[("if-none-match", tag)]),
+        ] {
+            assert_eq!(preconditions(&bad, true).unwrap_err().0, StatusCode::BAD_REQUEST);
+        }
+        assert_eq!(preconditions(&headers(&[("if-none-match", "*")]), false).unwrap_err().0, StatusCode::BAD_REQUEST);
     }
 }

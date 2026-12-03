@@ -1,4 +1,4 @@
-import React, { useMemo, useState } from 'react';
+import React, { useId, useMemo, useState } from 'react';
 import { Check, Copy, ListMusic, Music2, Search as SearchIcon, X } from 'lucide-react';
 import { Song, Playlist } from '../types';
 import { useI18n } from '../context/I18nContext';
@@ -18,6 +18,8 @@ import { captionSummary } from '../services/examples';
  */
 
 interface SearchPageProps {
+  query: string;
+  onQueryChange: (query: string) => void;
   songs: Song[];
   playlists: Playlist[];
   onPlaySong?: (song: Song, list?: Song[]) => void;
@@ -34,6 +36,8 @@ const matchesPlaylist = (playlist: Playlist, needle: string) =>
   [playlist.name, playlist.description || ''].some(value => value.toLocaleLowerCase().includes(needle));
 
 export const SearchPage: React.FC<SearchPageProps> = ({
+  query,
+  onQueryChange,
   songs,
   playlists,
   onPlaySong,
@@ -42,7 +46,7 @@ export const SearchPage: React.FC<SearchPageProps> = ({
   onNavigateToPlaylist,
 }) => {
   const { t, language } = useI18n();
-  const [query, setQuery] = useState('');
+  const searchInputId = useId();
   const [copiedTag, setCopiedTag] = useState<string | null>(null);
 
   const needle = query.trim().toLocaleLowerCase();
@@ -74,16 +78,20 @@ export const SearchPage: React.FC<SearchPageProps> = ({
           {t('searchLocalHint') || 'Searches the local library on this machine: titles, captions, lyrics and tags.'}
         </p>
 
-        <div className="relative mt-5">
+        <label htmlFor={searchInputId} className="mt-5 block text-sm font-semibold text-zinc-900 dark:text-white">
+          {t('search')}
+        </label>
+        <div className="relative mt-2">
           <SearchIcon size={18} className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 text-zinc-400" />
           <input
+            id={searchInputId}
             value={query}
-            onChange={event => setQuery(event.target.value)}
+            onChange={event => onQueryChange(event.target.value)}
             placeholder={t('searchPlaceholder') || 'Search your library…'}
             className="w-full rounded-xl border border-zinc-200 bg-zinc-50 py-3 pl-11 pr-10 text-sm text-zinc-900 outline-hidden focus:border-pink-500 dark:border-white/10 dark:bg-black/20 dark:text-white"
           />
           {query && (
-            <button type="button" onClick={() => setQuery('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-pink-500" title={t('clear') || 'Clear'}>
+            <button type="button" onClick={() => onQueryChange('')} className="absolute right-3 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-pink-500" title={t('clear') || 'Clear'}>
               <X size={16} />
             </button>
           )}

@@ -4,9 +4,9 @@ import { parseDuration } from './nativeLibrary';
 import { playedAt } from './playHistory';
 
 /** How a list of songs is read. */
-export type SongOrder = 'newest' | 'oldest' | 'recentlyPlayed' | 'titleAsc' | 'titleDesc' | 'longest' | 'shortest' | 'likedNewest';
+export type SongOrder = 'newest' | 'oldest' | 'recentlyPlayed' | 'titleAsc' | 'titleDesc' | 'longest' | 'shortest' | 'likedNewest' | 'ratingHigh';
 
-export const SONG_ORDERS: SongOrder[] = ['newest', 'oldest', 'recentlyPlayed', 'titleAsc', 'titleDesc', 'longest', 'shortest'];
+export const SONG_ORDERS: SongOrder[] = ['newest', 'oldest', 'recentlyPlayed', 'titleAsc', 'titleDesc', 'longest', 'shortest', 'ratingHigh'];
 
 /** "3:07" as seconds; a song without a length sorts as the shortest. */
 function seconds(duration: string | undefined): number {
@@ -20,6 +20,7 @@ export interface Orderable {
   title: string;
   duration?: string;
   likedAt?: Date;
+  rating?: number;
 }
 
 /** A comparator for the order, titles compared as the window's language sorts them. */
@@ -34,6 +35,7 @@ export function compareBy(order: SongOrder, language: string): (a: Orderable, b:
     case 'shortest': return (a, b) => seconds(a.duration) - seconds(b.duration) || made(b, a);
     case 'recentlyPlayed': return (a, b) => (b.id ? playedAt(b.id) : 0) - (a.id ? playedAt(a.id) : 0) || made(b, a);
     case 'likedNewest': return (a, b) => (b.likedAt?.getTime() ?? 0) - (a.likedAt?.getTime() ?? 0) || made(b, a);
+    case 'ratingHigh': return (a, b) => (b.rating ?? 0) - (a.rating ?? 0) || made(b, a);
     default: return (a, b) => made(b, a);
   }
 }

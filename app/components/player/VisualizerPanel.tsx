@@ -8,6 +8,7 @@ import { ensureAudioGraph, onAudioGraph, type AudioGraph } from '../../services/
 import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerEngine, type VisualizerState } from '../../services/visualizerState';
 import { useFloatable } from '../../services/useFloatable';
 import { VisualizerView } from './VisualizerView';
+import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
  * The visualiser over the studio: a panel that is dragged by its title and
@@ -138,7 +139,7 @@ export const VisualizerPanel: React.FC = () => {
   const [graph, setGraph] = useState<AudioGraph | null>(null);
   const [view, setView] = useState<VisualizerState>(visualizer);
   const [size, setSize] = useState(savedSize);
-  const [problem, setProblem] = useState<string | null>(null);
+  const [problem, setProblem] = useState<Failure | null>(null);
   const body = useRef<HTMLDivElement>(null);
   const resize = useRef<{ x: number; y: number; width: number; height: number } | null>(null);
 
@@ -174,7 +175,7 @@ export const VisualizerPanel: React.FC = () => {
     try {
       await openVisualizerWindow();
     } catch (error) {
-      setProblem(error instanceof Error ? error.message : String(error));
+      setProblem(failureOf('visualizerWindow', error));
     }
   };
 
@@ -242,7 +243,7 @@ export const VisualizerPanel: React.FC = () => {
           )}
           <div onPointerDown={startResize} title={t('vizResize')} className="absolute bottom-0 right-0 z-20 h-4 w-4 cursor-nwse-resize bg-[linear-gradient(135deg,transparent_50%,rgba(255,255,255,0.35)_50%)]" />
         </div>
-        {problem && <p className="px-3 py-2 text-[11px] text-rose-600 dark:text-rose-300">{problem}</p>}
+        {problem && <div className="px-3 py-2"><FailureNote compact failure={problem} onClose={() => setProblem(null)} /></div>}
       </div>
     </div>
   );

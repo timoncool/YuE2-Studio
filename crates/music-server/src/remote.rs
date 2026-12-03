@@ -45,6 +45,10 @@ pub fn current() -> NetworkAccess {
     setting().lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone()
 }
 
+pub(super) fn set(access: NetworkAccess) {
+    *setting().lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = access;
+}
+
 /// Loads the kept setting at the service's start and says which address to
 /// bind: every address when it is on, loopback otherwise. A setting turned on
 /// in the file by hand has no key yet and gets one here; the second value says
@@ -56,7 +60,7 @@ pub fn start(saved: Option<NetworkAccess>) -> ([u8; 4], bool) {
         saved.key = new_key();
     }
     let open = saved.enabled;
-    *setting().lock().unwrap_or_else(|poisoned| poisoned.into_inner()) = saved;
+    set(saved);
     let _ = listening().set(open);
     (if open { [0, 0, 0, 0] } else { [127, 0, 0, 1] }, keyed)
 }
@@ -125,6 +129,7 @@ pub fn cors() -> tower_http::cors::CorsLayer {
         }))
         .allow_methods(Any)
         .allow_headers(Any)
+        .expose_headers([header::ETAG, crate::song_midi::ORIGIN_HEADER])
 }
 
 /// The setting for the page. The key is shown only to this computer.
@@ -149,6 +154,17 @@ pub struct AccessChange {
     new_key: bool,
 }
 
+impl AccessChange {
+    fn apply(self, access: &mut NetworkAccess) {
+        if let Some(enabled) = self.enabled {
+            access.enabled = enabled;
+        }
+        if self.new_key || (access.enabled && access.key.is_empty()) {
+            access.key = new_key();
+        }
+    }
+}
+
 /// Turns access on or off, or makes a new key. Only from this computer.
 pub async fn change(
     axum::extract::State(state): axum::extract::State<crate::AppState>,
@@ -159,16 +175,10 @@ pub async fn change(
     if !from_this_computer(&peer, &headers) {
         return Err(crate::api_error(StatusCode::FORBIDDEN, "access from the network is changed on the studio's own computer".into()));
     }
-    {
-        let mut access = setting().lock().unwrap_or_else(|poisoned| poisoned.into_inner());
-        if let Some(enabled) = change.enabled {
-            access.enabled = enabled;
-        }
-        if change.new_key || (access.enabled && access.key.is_empty()) {
-            access.key = new_key();
-        }
-    }
-    crate::persist_studio_settings(&state).await.map_err(|error| crate::api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?;
+    crate::persist_studio_settings(&state, |settings| {
+        change.apply(settings.network.as_mut().expect("live settings include network access"));
+        Ok(())
+    }).await?;
     Ok(status(ConnectInfo(peer), headers).await)
 }
 
@@ -273,6 +283,64 @@ pub async fn interface(request: Request) -> Response {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_failed_network_save_keeps_access_disabled_and_the_old_key() {
+        for corrupt in [true, false] {
+            let directory = tempfile::tempdir().unwrap();
+            let path = directory.path().join("settings.json");
+            let before = NetworkAccess { enabled: false, key: "original-key".into() };
+            let mut current: crate::PersistedStudioSettings = serde_json::from_value(json!({
+                "configuration": crate::initial_configuration(),
+                "lyrics_sync": crate::lyrics_sync::LyricsSyncConfig::default(),
+                "network": before,
+            })).unwrap();
+            let (problem, code) = if corrupt {
+                std::fs::write(&path, b"{").unwrap();
+                let loaded = crate::load_studio_settings(&path, || panic!("Corrupt settings cannot select a GPU")).unwrap();
+                (loaded.problem, "settings_corrupt")
+            } else {
+                crate::replace_studio_settings_file(&path, &current).unwrap();
+                std::fs::create_dir(path.with_extension("json.part")).unwrap();
+                (None, "settings_save_failed")
+            };
+            let original = std::fs::read(&path).unwrap();
+            let mut staged = current.clone();
+            let access = staged.network.as_mut().unwrap();
+            AccessChange { enabled: Some(true), new_key: true }.apply(access);
+            assert!(access.enabled);
+            assert_ne!(access.key, before.key);
+            let (status, Json(error)) = crate::save_studio_settings_update(&path, problem.as_ref(), staged, |staged| current = staged)
+                .unwrap_err();
+            assert_eq!(status, StatusCode::INTERNAL_SERVER_ERROR);
+            assert_eq!(error.code, Some(code));
+            assert_eq!(current.network, Some(before));
+            assert_eq!(std::fs::read(path).unwrap(), original);
+        }
+    }
+
+    #[tokio::test]
+    async fn cross_origin_loopback_response_exposes_stem_etag_and_midi_origin() {
+        use axum::{Router, body::Body, routing::get};
+        use tower::ServiceExt;
+
+        let origin = "http://tauri.localhost";
+        let response = Router::new()
+            .route("/stem.wav", get(|| async { ([(header::ETAG, "\"stem\"")], "audio") }))
+            .layer(cors())
+            .oneshot(Request::builder()
+                .uri("http://127.0.0.1:8085/stem.wav")
+                .header(header::ORIGIN, origin)
+                .body(Body::empty()).unwrap())
+            .await.unwrap();
+
+        assert_eq!(response.status(), StatusCode::OK);
+        assert_eq!(response.headers()[header::ACCESS_CONTROL_ALLOW_ORIGIN], origin);
+        let exposed = response.headers()[header::ACCESS_CONTROL_EXPOSE_HEADERS].to_str().unwrap();
+        for expected in ["etag", "x-midi-origin"] {
+            assert!(exposed.split(',').any(|name| name.trim().eq_ignore_ascii_case(expected)));
+        }
+    }
 
     #[test]
     fn a_forwarded_request_is_not_this_computer() {

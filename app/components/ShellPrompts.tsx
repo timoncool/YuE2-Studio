@@ -1,4 +1,5 @@
 import React, { useEffect, useState } from 'react';
+import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { AlertTriangle, Download, Loader2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { openExternal } from '../services/externalLinks';
@@ -41,7 +42,7 @@ export const ShellPrompts: React.FC = () => {
   const [quitAsked, setQuitAsked] = useState(false);
   const [update, setUpdate] = useState<UpdateOffer | null>(null);
   const [installing, setInstalling] = useState(false);
-  const [failure, setFailure] = useState<string | null>(null);
+  const [failure, setFailure] = useState<Failure | null>(null);
 
   useEffect(() => {
     const bridge = shell();
@@ -78,7 +79,7 @@ export const ShellPrompts: React.FC = () => {
     try {
       await bridge.invoke('install_update');
     } catch (error) {
-      setFailure(String(error));
+      setFailure(failureOf('appUpdate', error));
       setInstalling(false);
     }
   };
@@ -103,7 +104,7 @@ export const ShellPrompts: React.FC = () => {
         <p className="mt-1 text-sm text-zinc-500 dark:text-zinc-400 leading-relaxed">
           {t(update.portable ? 'shellUpdatePortable' : 'shellUpdateMessage').replace('{version}', update.version)}
         </p>
-        {failure && <p className="mt-2 text-sm text-red-600 dark:text-red-400">{t('shellUpdateFailed').replace('{error}', failure)}</p>}
+        {failure && <div className="mt-2"><FailureNote compact failure={failure} /></div>}
         <div className="flex gap-3 justify-end mt-6">
           <button type="button" onClick={() => setUpdate(null)} disabled={installing} className={SECONDARY}>{t('shellUpdateLater')}</button>
           <button type="button" onClick={() => void install()} disabled={installing}
