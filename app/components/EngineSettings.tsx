@@ -129,6 +129,7 @@ const gpuText = {
   ko: { next: '새 그래픽 카드는 다음 시작부터 적용됩니다', reselect: '그래픽 카드를 다시 선택하세요', running: '사용 중인 GPU', save: '저장' },
   pt: { next: 'A nova placa será usada na próxima inicialização', reselect: 'Escolha a placa de vídeo novamente', running: 'Em execução na placa', save: 'Salvar' },
   hu: { next: 'Az új kártya a következő indításkor lép életbe', reselect: 'Válassz újra videokártyát', running: 'Futtatás ezen a kártyán', save: 'Mentés' },
+  de: { next: 'Die neue Grafikkarte gilt ab dem nächsten Start', reselect: 'Wähle deine Grafikkarte erneut', running: 'Läuft auf', save: 'Speichern' },
 };
 
 type NumberKey = 'max_batch' | 'max_seq' | 'vae_core' | 'vae_halo' | 'chunk_overlap_seconds';

@@ -390,7 +390,7 @@ export const MidiEditor: React.FC<{ source: MidiEditorSource; onClose: () => voi
               <div className="absolute inset-0 flex items-center justify-center gap-2 overflow-auto bg-white text-sm text-zinc-500 dark:bg-zinc-900">
                 {startFailure ? (
                   <div className="m-auto max-w-full p-4">
-                    <ErrorNote compact text={say('midiEdStartTimeout')} detail={startFailure.detail} action={{ label: errorNoteStrings[language].retry, run: retry }} />
+                    <ErrorNote compact text={say('midiEdStartTimeout')} detail={startFailure.detail} action={{ label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry, run: retry }} />
                   </div>
                 ) : <><Loader2 size={16} className="animate-spin text-pink-500" /> {say('midiEdLoading')}</>}
               </div>

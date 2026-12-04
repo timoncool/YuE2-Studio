@@ -88,8 +88,8 @@ export function VoicesPage({ initialSongId, onSaved, onPlaySong, onDisplayedJobC
         {error && <FailureNote compact failure={error} action={!voices ? { label: labels.retry, run: () => setReload(count => count + 1) } : undefined}
           onClose={voices ? () => setError(null) : undefined} />}
 
-        {trainingFailure && <ErrorNote compact text={trainingPanelStrings[language].loadFailed} detail={trainingFailure}
-          action={{ label: trainingPanelStrings[language].retry, run: () => setTrainingReload(count => count + 1) }} />}
+        {trainingFailure && <ErrorNote compact text={(trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en).loadFailed} detail={trainingFailure}
+          action={{ label: (trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en).retry, run: () => setTrainingReload(count => count + 1) }} />}
 
         {tab === 'replace' && <RvcReplace voices={voices} initialSongId={initialSongId} onSaved={onSaved} onPlaySong={onPlaySong}
           initialKind={replaceKind} trainingActive={trainingActive} onOpenPick={() => setTab('pick')} onDisplayedJobChange={onDisplayedJobChange} />}

@@ -563,7 +563,7 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
             {!offline && catalogueWarning && !(refreshUnreachable && componentsFailure) && (
               <Notice tone="warn" text={catalogueWarning} role="status"
                 action={{ label: card.retry, disabled: refreshingCatalogue, run: () => void refreshCatalogue(true) }}>
-                {catalogueDetail && <Disclosure title={errorNoteStrings[language].details}>
+                {catalogueDetail && <Disclosure title={(errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).details}>
                   <p className="mono mt-1 select-text break-words">{catalogueDetail}</p>
                 </Disclosure>}
               </Notice>

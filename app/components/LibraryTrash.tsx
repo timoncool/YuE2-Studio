@@ -73,7 +73,7 @@ export const LibraryTrash: React.FC<{ onToast: (message: string, type?: 'success
       {loadState === 'loading' && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {loadState === 'failed' && (
         <button type="button" onClick={() => void load()} className="mb-2 text-sm font-semibold underline">
-          {errorNoteStrings[language].retry}
+          {(errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry}
         </button>
       )}
       {loadState === 'ready' && songs?.length === 0 && <div className="text-sm text-zinc-500 dark:text-zinc-400">{t('trashNothing')}</div>}
