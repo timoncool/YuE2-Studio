@@ -443,6 +443,33 @@ fn editor_pitch_name(pitch: i32, accidentals: &[i32; 7]) -> String {
     names[class as usize].to_string()
 }
 
+/// Read the export layout first, then recognize exact chords with an octave-doubled bass.
+fn editor_chord_shape(pitches: &[i32]) -> Option<(i32, &'static str, Option<i32>)> {
+    let bass = *pitches.first()?;
+    let slash = bass < export::CHORD_ROOT;
+    let upper = &pitches[usize::from(slash)..];
+    if let Some(&root) = upper.first()
+        && (export::CHORD_ROOT..export::CHORD_ROOT + 12).contains(&root)
+        && (!slash || bass >= export::CHORD_ROOT - 12)
+        && let Some((quality, _)) = export::QUALITY_STEPS.iter().find(|(_, steps)| {
+            upper.iter().map(|pitch| pitch - root).eq(steps.iter().copied())
+        })
+    {
+        return Some((root, *quality, slash.then_some(bass)));
+    }
+
+    let bass_class = bass.rem_euclid(12);
+    if !pitches[1..].iter().any(|pitch| pitch.rem_euclid(12) == bass_class) {
+        return None;
+    }
+    let label = harmony::spelled(pitches)?;
+    let (root_name, descriptor) = label.split_once(':')?;
+    let quality = descriptor.split('/').next()?;
+    let root = rebuild::SHARP_NAMES.iter().position(|name| *name == root_name)? as i32;
+    let (_, text) = rebuild::QUALITY_TEXT.iter().find(|(name, _)| *name == quality)?;
+    Some((root, *text, (bass_class != root).then_some(bass)))
+}
+
 fn editor_chords(
     chords: BTreeMap<u64, Vec<i32>>,
     points: &[Q],
@@ -474,22 +501,11 @@ fn editor_chords(
             }).collect();
             EditorError::ChordUnreadable { bar, beat, notes }
         };
-        let slash = pitches[0] < export::CHORD_ROOT;
-        let upper = &pitches[usize::from(slash)..];
-        let root = *upper.first().ok_or_else(unreadable)?;
-        if !(export::CHORD_ROOT..export::CHORD_ROOT + 12).contains(&root)
-            || (slash && pitches[0] < export::CHORD_ROOT - 12)
-        {
-            return Err(unreadable());
-        }
-        let quality = export::QUALITY_STEPS.iter().find(|(_, steps)| {
-            upper.iter().map(|pitch| pitch - root).eq(steps.iter().copied())
-        }).map(|(quality, _)| *quality).ok_or_else(unreadable)?;
-        // The pitches encode the named root and slash bass by octave, but not their enharmonic spelling.
+        let (root, quality, bass) = editor_chord_shape(&pitches).ok_or_else(unreadable)?;
         let mut symbol = format!("{}{quality}", editor_pitch_name(root, &accidentals));
-        if slash {
+        if let Some(bass) = bass {
             symbol.push('/');
-            symbol.push_str(&editor_pitch_name(pitches[0], &accidentals));
+            symbol.push_str(&editor_pitch_name(bass, &accidentals));
         }
         Ok((start, symbol))
     }).collect()
