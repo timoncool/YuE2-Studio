@@ -359,7 +359,7 @@ export const MidiTool: React.FC<{ songId: string; songTitle: string; recorded?: 
           {statusError && <FailureNote compact failure={statusError} />}
           {removeError && <FailureNote compact failure={removeError} onClose={() => setRemoveError(null)} />}
           {midiReadError && <FailureNote compact failure={midiReadError}
-            action={{ label: errorNoteStrings[language].retry, run: () => void loadSongMidi() }} />}
+            action={{ label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry, run: () => void loadSongMidi() }} />}
           {installFailure && <ManualRuntimeArchive archive={installFailure.manual_archive} retryLabel={installLabel} />}
         </>}>
         <ToolModelPicker<MidiSize['id']> tool="midi" value={chosen} onChange={setSize} disabled={running || busy}

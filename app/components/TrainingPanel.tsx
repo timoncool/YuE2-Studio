@@ -220,7 +220,7 @@ const errorText = (problem: unknown) => (problem instanceof Error ? problem.mess
 /** The pack: what it holds, the requirements, and its download. */
 const PackCard: React.FC<{ state: TrainingState; onError: (message: string) => void; onChanged: () => void }> = ({ state, onError, onChanged }) => {
   const { t, language } = useStrings();
-  const words = trainingPanelStrings[language];
+  const words = trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en;
   const total = state.pack.reduce((sum, file) => sum + file.bytes, 0);
   const missing = state.pack.filter(file => !file.installed).reduce((sum, file) => sum + file.bytes, 0);
   const download = state.download && !state.download.done ? state.download : null;
@@ -514,7 +514,7 @@ const SongsStep: React.FC<{
   const [query, setQuery] = useState('');
   const searchContainer = useRef<HTMLDivElement>(null);
   const { language } = useI18n();
-  const words = trainingPanelStrings[language];
+  const words = trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en;
   const searchTerm = query.trim().toLocaleLowerCase(language);
   const rows = dataset.items.map(item => ({ item, status: songState(item, job, dataset.id, tt) }));
   const matchingRows = searchTerm ? rows.filter(({ item }) =>
@@ -758,7 +758,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
   const { language } = useI18n();
-  const words = trainingPanelStrings[language];
+  const words = trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en;
   const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula'>('yue2');
   const [installingBase, setInstallingBase] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
@@ -1375,7 +1375,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
     }
   };
 
-  const words = trainingPanelStrings[language];
+  const words = trainingPanelStrings[language as keyof typeof trainingPanelStrings] ?? trainingPanelStrings.en;
   const loadError = offline === null ? null : (
     <ErrorNote compact text={words.loadFailed} detail={offline} action={{ label: words.retry, run: () => void refresh() }} />
   );

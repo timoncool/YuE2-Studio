@@ -152,9 +152,9 @@ export const ToolDevice: React.FC<{
       </fieldset>
       {error?.saving && <div className="mt-1.5"><ErrorNote compact text={serviceErrorStrings[language].toolDeviceSaveFailed} detail={error.detail} reason={error.reason} /></div>}
       {error && !error.saving && <div className="mt-1.5"><FailureNote compact failure={error}
-        action={{ label: errorNoteStrings[language].retry, run: () => void load() }} /></div>}
+        action={{ label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry, run: () => void load() }} /></div>}
       {readBackError && <div className="mt-1.5"><FailureNote compact failure={readBackError}
-        action={{ label: errorNoteStrings[language].retry, disabled: saving, run: () => {
+        action={{ label: (errorNoteStrings[language as keyof typeof errorNoteStrings] ?? errorNoteStrings.en).retry, disabled: saving, run: () => {
           if (!readView()?.saving) void readBackDevice();
         } }} /></div>}
       {!error && state?.error && <div className="mt-1.5"><ErrorNote compact text={page.unavailable} detail={state.error} /></div>}
