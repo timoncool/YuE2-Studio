@@ -81,6 +81,31 @@ fn editor_reads_all_exported_chord_shapes_at_their_exact_onsets() {
 }
 
 #[test]
+fn editor_reads_octave_doubled_bass_without_accepting_an_unsupported_chord() {
+    let mut song = smf::read(&export::midi_of(&editor_score()).unwrap()).unwrap();
+    let index = song.tracks.iter().position(|track| track.name == b"Chords").unwrap();
+    let tick = export::tick(Q::int(2));
+    let example = *song.tracks[index].notes.iter().find(|note| note.start == tick).unwrap();
+    for (pitches, wanted) in [
+        ([34, 46, 50, 53], Some("A#")),
+        ([29, 41, 46, 50], Some("A#/F")),
+        ([34, 46, 47, 48], None),
+    ] {
+        let track = &mut song.tracks[index];
+        track.notes.retain(|note| note.start != tick);
+        track.notes.extend(pitches.map(|pitch| smf::Note { pitch, ..example }));
+        match wanted {
+            Some(wanted) => {
+                let (converted, _) = convert_editor(&song).unwrap();
+                let score = abc::parse(&converted.abc).unwrap();
+                assert_eq!(score.voices[abc::VOCAL].chords[1], (Q::int(2), wanted.to_string()));
+            }
+            None => assert!(matches!(convert_editor(&song), Err(EditorError::ChordUnreadable { .. }))),
+        }
+    }
+}
+
+#[test]
 fn editor_applies_chord_changes_and_honors_cleared_lanes() {
     let mut song = smf::read(&export::midi_of(&editor_score()).unwrap()).unwrap();
     let chords = song.tracks.iter_mut().find(|track| track.name == b"Chords").unwrap();
