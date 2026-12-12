@@ -179,6 +179,8 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const [error, setError] = useState<Failure | null>(null);
   const [dismissedDownload, setDismissedDownload] = useState<CatalogueModel['download']>();
   const [cancelling, setCancelling] = useState(false);
+  const flash = model === 'ace_music_flash';
+  const [flashLicenseAccepted, setFlashLicenseAccepted] = useState(false);
   const installed = useRef(onInstalled);
   installed.current = onInstalled;
   const offlineNow = useRef(offline);
@@ -191,7 +193,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const hotstepYue = model === 'hotstep-yue2-q4-k-m';
   const hotstep = model === 'stable-audio-3-medium' || hotstepHeart || hotstepMinimax || hotstepAce || hotstepYue;
   const soulx = model === 'soulx_singer' ? 'SoulX-Singer SVS' : model === 'soulx_singer_svc' ? 'SoulX-Singer SVC' : undefined;
-  const name = target?.label ?? soulx ?? (model === 'ace_step' ? 'ACE-Step 1.5 Turbo (audio.cpp)' : model === 'yue2' ? 'YuE2 (audio.cpp)' : hotstepYue ? 'YuE2 (HOT-Step)' : hotstepAce ? 'ACE-Step 1.5 Turbo (HOT-Step)' : hotstepMinimax ? 'MiniMax Music3 (HOT-Step)' : hotstepHeart ? 'HeartMuLa 3B (HOT-Step)' : hotstep ? 'Stable Audio 3 Medium (HOT-Step)' : model === 'stable_audio' ? 'Stable Audio 3' : 'HeartMuLa');
+  const name = target?.label ?? (flash ? 'ACE Music V1 Flash' : undefined) ?? soulx ?? (model === 'ace_step' ? 'ACE-Step 1.5 Turbo (audio.cpp)' : model === 'yue2' ? 'YuE2 (audio.cpp)' : hotstepYue ? 'YuE2 (HOT-Step)' : hotstepAce ? 'ACE-Step 1.5 Turbo (HOT-Step)' : hotstepMinimax ? 'MiniMax Music3 (HOT-Step)' : hotstepHeart ? 'HeartMuLa 3B (HOT-Step)' : hotstep ? 'Stable Audio 3 Medium (HOT-Step)' : model === 'stable_audio' ? 'Stable Audio 3' : 'HeartMuLa');
   const [install, installing] = (installLabels[language] ?? installLabels.en).map(label => label.replace('HeartMuLa', name));
   const url = target?.catalogue ?? (hotstep ? '/v1/music/native/hotstep/profiles' : '/v1/music/audio-cpp/models');
   const queryKey = ['catalogue', url];
@@ -244,7 +246,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   useEffect(() => { notifyReady(ready); }, [notifyReady, ready]);
 
   async function start() {
-    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || busy) return;
+    if (!canInstall || installDisabled || verifyingDevices.has(url) || offline || busy || (flash && !flashLicenseAccepted)) return;
     const starting: AudioInstallAttempt = { model, url, phase: 'starting' };
     setAttempt(starting);
     setError(null);
@@ -254,7 +256,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
       const result = await fetch(apiUrl(route), {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ model }),
+        body: JSON.stringify({ model, ...(flash ? { accept_license: flashLicenseAccepted } : {}) }),
       });
       const body = await result.json().catch(() => { throw new Error(`HTTP ${result.status}`); });
       if (!result.ok || (body?.installing !== true && body?.ready !== true)) throw new Error(body?.error || `HTTP ${result.status}`);
@@ -303,13 +305,14 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
   const gb = (value: number) => formatGigabytes(value, language);
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
+    {flash && !ready && !busy && <label className="flex items-start gap-2 py-1"><input type="checkbox" checked={flashLicenseAccepted} onChange={event => setFlashLicenseAccepted(event.target.checked)} /><span>I accept the <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE" target="_blank" rel="noreferrer" className="underline">ACE Music V1 Flash Community License</a>. Local use only; hosted music-generation services require separate licensing.</span></label>}
     {ready ? windowRow && <span className="font-semibold text-emerald-700 dark:text-emerald-300">{windowRow.downloadedLabel}</span> : busy ? (
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
     ) : canInstall && (
       secondary
-        ? <SecondaryButton disabled={offline || installDisabled} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
+        ? <SecondaryButton disabled={offline || installDisabled || (flash && !flashLicenseAccepted)} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
           <Download size={13} aria-hidden />{bytes > 0 ? (compact ? sets.downloadSize(gb(bytes)) : sets.download(name, gb(bytes))) : install}</SecondaryButton>
-        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
+        : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled || (flash && !flashLicenseAccepted)} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
     )}
     {busy && canCancel && <SecondaryButton className="mt-2" disabled={offline || cancelling}
       onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}

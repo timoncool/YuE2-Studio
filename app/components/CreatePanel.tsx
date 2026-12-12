@@ -699,6 +699,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const soulx = audioFamily === 'soulx_singer' || soulxConversion;
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
+  const aceFlash = audioFamily === 'ace_music_flash';
   const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -2924,6 +2925,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (vevo2 && (!lyrics.trim() || !vevoReferences.voice_song_id)) field.push({ kind: 'field', text: vevo2SingingStrings[language].required, field: 'voice' });
       if (audioFamily === audioCppMiniMax && (!style.trim() || !lyrics.trim())) field.push({ kind: 'field', text: nativeStrings.styleAndLyricsRequired, field: 'style' });
       if (packedYue && !style.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
+      if (aceFlash && !style.trim()) field.push({ kind: 'field', text: 'ACE Music V1 Flash needs a style description.', field: 'style' });
+      if (aceFlash && native.settings.duration_seconds?.trim() && (!(Number(native.settings.duration_seconds) >= 1) || Number(native.settings.duration_seconds) > 600)) field.push({ kind: 'field', text: 'ACE Music V1 Flash duration must be 1–600 seconds.', field: 'style' });
       if (miniMaxH3 && !style.trim()) field.push({ kind: 'field', text: nativeStrings.h3PromptRequired, field: 'style' });
       if ((stableAudio || hotstepSa3) && !style.trim()) field.push({ kind: 'field', text: stableAudioPromptRequired(language), field: 'style' });
       if (!hotstep && !magenta && !miDasheng && !miniMaxH3 && !mulaCover && !soulx && !style.trim() && !lyrics.trim()) {
@@ -2996,7 +2999,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const trigger = installedNativeAdapters.find(installed => installed.id === adapter.name)?.trigger?.trim();
         return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
       });
-      const settings = nativeGenerationSettings(nativeEngine, (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings);
+      const settings = nativeGenerationSettings(nativeEngine, aceFlash ? { seed: native.settings.seed, duration_seconds: native.settings.duration_seconds, output_format: native.settings.output_format } : (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings);
       generate({
         music_source: nativeEngine === 'audio.cpp'
           ? { kind: 'audio_cpp', model: native.profile.id }
@@ -3844,14 +3847,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
                   </div>}
                   <div className="grid grid-cols-2 gap-2">
-                    {nativeControls.filter(([key]) => (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
+                    {nativeControls.filter(([key]) => aceFlash ? key === 'duration_seconds' || key === 'seed' : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
                       <label key={key} className="space-y-1 text-xs">
                         <span className="flex items-center gap-1">{label}{generationHint(key, language) && <Hint text={generationHint(key, language)!} />}</span>
                         <input type="number" step={key === 'steps' || key === 'seed' || key === 'lm_seed' || key === 'lm_top_k' ? 1 : 'any'}
                           aria-describedby={miDasheng && key === 'duration_seconds' ? durationHintId : undefined}
                           aria-invalid={packedAceInvalid.includes(key) || undefined}
                           min={(audioCppAce ? packedAceRanges[key as keyof typeof packedAceRanges]?.min : undefined) ?? (miniMaxH3 && key === 'duration_seconds' || key === 'lm_top_k' ? 1 : ['lm_cfg', 'dit_cfg', 'fade_in', 'fade_out'].includes(key) ? 0 : undefined)}
-                          max={audioCppAce && key === 'duration_seconds' ? 300 : audioCppAce && key === 'steps' ? 100 : miniMaxH3 && key === 'duration_seconds' ? 20 : undefined}
+                          max={aceFlash && key === 'duration_seconds' ? 600 : audioCppAce && key === 'duration_seconds' ? 300 : audioCppAce && key === 'steps' ? 100 : miniMaxH3 && key === 'duration_seconds' ? 20 : undefined}
                           className={CONTROL} value={native.settings[key] ?? ''}
                           placeholder={miniMaxH3 && key === 'duration_seconds' ? '4'
                             : (key === 'seed' || key === 'lm_seed') && (nativeEngine === 'acestep-cpp' || nativeEngine === 'minimaxmusic-cpp') ? randomSeedPlaceholder[language]
@@ -4634,6 +4637,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
+        {aceFlash && <div className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">Powered by <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer" className="underline">ACE Music</a> · V1 Flash (official local runtime)</div>}
         {yue && <ArtistReferencePanel value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
         {yue && <div className="mb-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">

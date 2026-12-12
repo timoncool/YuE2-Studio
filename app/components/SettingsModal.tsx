@@ -297,6 +297,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button type="button" onClick={() => setReporting(true)} className={ABOUT_LINK}><Bug size={14} aria-hidden="true" />{t('problemTitle')}</button>
                     <a href={STUDIO_REPO_URL} target="_blank" rel="noopener noreferrer" className={ABOUT_LINK}><SiGithub size={14} aria-hidden="true" />GitHub</a>
+                    <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer" className={ABOUT_LINK}>ACE Music</a>
                     {reporting && <ProblemReportDialog facts={reportFacts} onClose={() => setReporting(false)} />}
                   </div>
                 </div>

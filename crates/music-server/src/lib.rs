@@ -28,6 +28,7 @@ mod audio_cpp_midasheng;
 mod audio_cpp_minimax_h3;
 mod audio_cpp_mulacover;
 mod audio_cpp_music;
+mod ace_flash;
 mod audio_cpp_yue2;
 mod audio_cpp_ace_step;
 mod audio_cpp_controlfoley;

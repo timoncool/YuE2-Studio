@@ -7,6 +7,8 @@
 
 # YuE2 Studio
 
+Optional local ACE Music V1 Flash integration: [ACE Music](https://acemusic.ai). Model weights are subject to the [ACE Music V1 Flash Community License](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE), not this application's source-code license.
+
 **Create songs with YuE2, ACE-Step and MiniMax. Bring your tracks into one library and compare takes made with different engines.**
 
 [![Project page](https://img.shields.io/badge/Project_page-timoncool.github.io-7c3aed?style=for-the-badge)](https://timoncool.github.io/YuE2-Studio/)

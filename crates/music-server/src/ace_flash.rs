@@ -1,0 +1,346 @@
+//! Isolated official ACE Music V1 Flash runtime. Never replace the shared
+//! audio.cpp binary or download unverified executable code.
+use super::*;
+use std::{path::{Path, PathBuf}, sync::{Mutex, atomic::{AtomicBool, Ordering}}, time::{Duration, Instant}};
+use serde_json::json;
+
+pub(super) const MODEL: &str = "ace_music_flash";
+pub(super) const NAME: &str = "ACE Music V1 Flash";
+pub(super) const PROFILE: &str = "official-v0.1.1";
+const LICENSE: &str = "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE";
+const VERSION: &str = "v0.1.1";
+const ARCHIVE: &str = "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/download/v0.1.1/acemusic-windows-amd64.zip";
+const ARCHIVE_BYTES: usize = 4_141_684;
+const ARCHIVE_SHA: &str = "1e0a8d0fa4d1ea898d297ab88a7daf48e61bb10fc186f991f806470c2fba3eaa";
+
+#[derive(Default)]
+struct Installation {
+    stop: Option<Arc<AtomicBool>>,
+    error: Option<String>,
+    done: bool,
+}
+static INSTALL: Mutex<Installation> = Mutex::new(Installation { stop: None, error: None, done: false });
+
+fn directory(root: &Path) -> PathBuf { root.join("ace-music-flash").join(VERSION) }
+fn installed(dir: &Path) -> bool {
+    dir.join("acemusic.exe").is_file() && dir.join("setup.ok").is_file()
+        && dir.join("models/dit/model.safetensors").is_file()
+        && dir.join("models/decoder/model.safetensors").is_file()
+        && dir.join("runtime").is_dir()
+}
+
+pub(super) fn catalog(root: Option<&Path>) -> Value {
+    let status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let busy = status.stop.is_some();
+    let supported = cfg!(all(windows, target_arch = "x86_64")) && hardware::hardware().card_cuda.is_some();
+    let ready = supported && !busy && root.is_some_and(|root| installed(&directory(root)));
+    let missing = if !supported { vec!["Windows x64 with NVIDIA CUDA GPU"] }
+        else if ready { vec![] } else { vec!["Official Flash runtime and models"] };
+    json!({
+        "id": MODEL, "name": NAME, "profile_id": PROFILE, "quantization": "Automatic",
+        "ready": ready, "status": "experimental", "missing": missing,
+        "requires": ["style"], "output_formats": ["flac", "mp3", "wav32"],
+        "bytes": 0, "missing_bytes": 0,
+        "installable": supported && root.is_some(), "installing": busy,
+        "install_path": "/v1/music/audio-cpp/models/install",
+        "license_url": LICENSE, "package_url": "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/tag/v0.1.1",
+        "model_directory": "ace-music-flash/v0.1.1/models",
+        "duration_seconds": {"min": 1, "max": 600},
+        "download": if busy || status.done || status.error.is_some() { json!({
+            "asset_id": MODEL, "scope": MODEL, "downloaded_bytes": 0, "total_bytes": 0,
+            "done": status.done, "error": status.error
+        }) } else { Value::Null }
+    })
+}
+
+pub(super) fn cancel_install() -> bool {
+    let status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    status.stop.as_ref().is_some_and(|stop| { stop.store(true, Ordering::SeqCst); true })
+}
+
+pub(super) fn install(accepted: bool) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if !accepted {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Accept the ACE Music V1 Flash Community License before installation.".into()));
+    }
+    if !cfg!(all(windows, target_arch = "x86_64")) || hardware::hardware().card_cuda.is_none() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "This initial Flash integration supports Windows x64 with NVIDIA CUDA.".into()));
+    }
+    let root = studio_data_root().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder unavailable.".into()))?;
+    let dir = directory(&root);
+    let mut status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if status.stop.is_some() { return Ok(Json(json!({"started":false,"installing":true}))); }
+    if installed(&dir) { return Ok(Json(json!({"ready":true,"installing":false}))); }
+    let stop = Arc::new(AtomicBool::new(false));
+    *status = Installation { stop: Some(stop.clone()), error: None, done: false };
+    tokio::spawn(async move {
+        let cancel = stop.clone();
+        let outcome = tokio::task::spawn_blocking(move || platform::setup(&dir, &stop)).await
+            .context("Flash setup task stopped").and_then(|result| result);
+        let mut status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        status.stop = None;
+        status.done = outcome.is_ok();
+        status.error = if cancel.load(Ordering::SeqCst) { Some("cancelled".into()) }
+            else { outcome.err().map(|error| format!("{error:#}")) };
+    });
+    Ok(Json(json!({"started":true,"installing":true})))
+}
+
+fn validate(request: &CreateMusicJobRequest) -> anyhow::Result<i64> {
+    anyhow::ensure!(!request.style.trim().is_empty(), "ACE Music V1 Flash needs a style description.");
+    anyhow::ensure!(request.style.encode_utf16().count() <= 8000 && request.lyrics.len() <= 65536, "Flash prompt or lyrics is too long.");
+    anyhow::ensure!(request.duration_seconds.is_none_or(|v| (1.0..=600.0).contains(&v)), "Flash duration must be 1–600 seconds.");
+    anyhow::ensure!(request.semantic_tokens.is_none() && request.artist_reference.is_none()
+        && request.cover_of.is_none() && request.backing_song_id.is_none()
+        && request.abc.as_deref().is_none_or(|s| s.trim().is_empty()) && !request.abc_continue
+        && request.adapters.is_empty() && request.rvc_after.is_none() && !request.vocals_only
+        && request.steps.is_none() && request.cfg_scale.is_none() && request.lm_seed.is_none()
+        && request.lm_batch_size.is_none_or(|n| n == 1) && request.synth_batch_size.is_none_or(|n| n == 1),
+        "Flash supports one fresh song per request with style, lyrics, duration and seed.");
+    let seed = request.seed.filter(|seed| *seed >= 0).unwrap_or_else(drawn_seed);
+    anyhow::ensure!(seed <= i64::from(u32::MAX), "Flash seed must fit in an unsigned 32-bit integer.");
+    Ok(seed)
+}
+
+pub(super) async fn replay(state: AppState, song: library::Song, options: ReplayMusicJobRequest, attempt: u32)
+    -> Result<(StatusCode, Json<MusicJob>), (StatusCode, Json<ApiError>)> {
+    if options.extend_seconds.is_some() || options.solver.is_some() || options.steps.is_some() || options.synth_batch_size.is_some_and(|n| n != 1) {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Flash replay accepts seed and output overrides only.".into()));
+    }
+    let mut request: CreateMusicJobRequest = serde_json::from_value(song.generation_settings.clone())
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    request.music_source = Some(MusicSource::AudioCpp { model: MODEL.into() });
+    request.style = song.caption.clone();
+    request.lyrics = song.lyrics.clone();
+    request.title = options.title.or_else(|| Some(song.title.clone()));
+    request.client_ref = options.client_ref;
+    request.seed = options.seed.or(request.seed);
+    request.output_format = options.output_format.or(request.output_format);
+    request.mp3_bitrate = options.mp3_bitrate.or(request.mp3_bitrate);
+    Ok(submit(state, request, attempt, Some(derivation(&song, "replay", Value::Null))).await)
+}
+
+pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, attempt: u32, derived: Option<Value>)
+    -> (StatusCode, Json<MusicJob>) {
+    let reject = |status, reason: String| (status, Json(failed_request_job(request.clone(), audio_cpp_music::ENGINE.into(), reason)));
+    let seed = match validate(&request) { Ok(seed) => seed, Err(e) => return reject(StatusCode::BAD_REQUEST, e.to_string()) };
+    let format = request.output_format.as_deref().unwrap_or("flac");
+    if let Err(e) = validate_output_format(format) { return reject(StatusCode::BAD_REQUEST, e); }
+    if let Some(bitrate) = request.mp3_bitrate && let Err(e) = validate_mp3_bitrate(bitrate) {
+        return reject(StatusCode::BAD_REQUEST, e);
+    }
+    let Some(root) = studio_data_root() else { return reject(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder unavailable.".into()); };
+    let dir = directory(&root);
+    if !installed(&dir) || INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stop.is_some() {
+        return reject(StatusCode::SERVICE_UNAVAILABLE, "Install ACE Music V1 Flash before generation.".into());
+    }
+    if !cfg!(all(windows, target_arch = "x86_64")) || hardware::hardware().card_cuda.is_none() {
+        return reject(StatusCode::SERVICE_UNAVAILABLE, "Flash requires Windows x64 with an NVIDIA GPU in this version.".into());
+    }
+    let Ok(lease) = state.engine_use.clone().try_write_owned() else { return reject(StatusCode::CONFLICT, "The local music engine is busy.".into()); };
+    if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
+        return reject(StatusCode::CONFLICT, "Wait for active generation or training to finish.".into());
+    }
+    if let Err(e) = state.ace_runtime.stop().await { return reject(StatusCode::CONFLICT, e.to_string()); }
+    state.minimax.stop().await;
+    evict_native_kept_models(&state, "before ACE Music V1 Flash").await;
+    let bitrate = (format == "mp3").then(|| audio_post::encode::mp3_bitrate(request.mp3_bitrate.unwrap_or(DEFAULT_MP3_KBPS)));
+    let settings = json!({
+        "music_source": {"kind":"audio_cpp","model":MODEL}, "family":MODEL, "profile_id":PROFILE,
+        "backend":"official-flash", "seed":seed, "duration_seconds":request.duration_seconds,
+        "output_format":format, "mp3_bitrate":request.mp3_bitrate,
+        "fade_in":request.fade_in.unwrap_or_default().max(0.0), "fade_out":request.fade_out.unwrap_or_default().max(0.0)
+    });
+    let job = MusicJob {
+        derived,
+        id: format!("audio-cpp-flash-{}", uuid_suffix()), client_ref: request.client_ref.clone(),
+        submitted_at: unix_millis(), engine_id: audio_cpp_music::ENGINE.into(),
+        cover_prompt: None, title: Some(titled(&request, &state.adapters)),
+        status: MusicJobStatus::Running, dispatch: MusicJobDispatch::Local, phase: MusicJobPhase::Preparing,
+        style: request.style.clone(), lyrics: request.lyrics.clone(), duration_seconds: request.duration_seconds.unwrap_or_default(),
+        generation_settings: settings, song: None, songs: vec![],
+        message: "ACE Music V1 Flash: preparing official local runtime.".into(), code: None, params: None,
+        playlist_id: request.playlist_id.clone(), laid: None, card_memory_short: false, tracks_asked: Some(1),
+    };
+    request.seed = Some(seed);
+    if let Err(e) = state.library.save_music_job(&stored_job(&job, json!(request), attempt)) {
+        return (StatusCode::INTERNAL_SERVER_ERROR, Json(failed_request_job(request, audio_cpp_music::ENGINE.into(), e.to_string())));
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    state.audio_cpp_music_stops.write().await.insert(job.id.clone(), stop.clone());
+    state.jobs.write().await.insert(job.id.clone(), job.clone());
+    let accepted = job.clone();
+    let worker_stop = stop.clone();
+    let format = job.generation_settings["output_format"].as_str().unwrap_or("flac").to_owned();
+    let fade = (request.fade_in.unwrap_or_default().max(0.0), request.fade_out.unwrap_or_default().max(0.0));
+    tokio::spawn(async move {
+        let outcome = tokio::task::spawn_blocking(move || {
+            let bytes = platform::generate(&dir, &request, seed, &worker_stop)?;
+            native_music_jobs::shape_output(bytes, &format, bitrate, fade)
+        }).await.context("Flash generation task stopped").and_then(|result| result);
+        audio_cpp_music::complete_flash(&state, &job.id, outcome, &stop).await;
+        state.audio_cpp_music_stops.write().await.remove(&job.id);
+        drop(lease);
+    });
+    (StatusCode::ACCEPTED, Json(accepted))
+}
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+mod platform {
+    use super::*;
+    use std::{fs, io::{Read, Write, Cursor}, process::{Child, Command, Stdio}, os::windows::{process::CommandExt, io::{AsRawHandle, FromRawHandle, OwnedHandle}}};
+    use sha2::{Sha256, Digest};
+    use windows_sys::Win32::System::JobObjects::*;
+
+    // Kill all descendants on cancellation or process exit, including model
+    // workers. No shell is involved and no external service is stopped.
+    struct Process { child: Child, _job: OwnedHandle }
+    impl Process {
+        fn start(mut cmd: Command, log: &Path) -> anyhow::Result<Self> {
+            let out = fs::File::create(log)?;
+            cmd.stdin(Stdio::null()).stdout(Stdio::from(out.try_clone()?)).stderr(Stdio::from(out)).creation_flags(0x08000000);
+            let raw = unsafe { CreateJobObjectW(std::ptr::null(), std::ptr::null()) };
+            anyhow::ensure!(!raw.is_null(), "Could not create Flash process job: {}", std::io::Error::last_os_error());
+            let job = unsafe { OwnedHandle::from_raw_handle(raw) };
+            let mut limits = JOBOBJECT_EXTENDED_LIMIT_INFORMATION::default();
+            limits.BasicLimitInformation.LimitFlags = JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE;
+            let ok = unsafe { SetInformationJobObject(job.as_raw_handle(), JobObjectExtendedLimitInformation,
+                (&limits as *const JOBOBJECT_EXTENDED_LIMIT_INFORMATION).cast(), std::mem::size_of_val(&limits) as u32) };
+            anyhow::ensure!(ok != 0, "Could not configure Flash process job.");
+            let mut child = cmd.spawn()?;
+            if unsafe { AssignProcessToJobObject(job.as_raw_handle(), child.as_raw_handle()) } == 0 {
+                let _ = child.kill(); let _ = child.wait();
+                anyhow::bail!("Could not isolate Flash process tree: {}", std::io::Error::last_os_error());
+            }
+            Ok(Self { child, _job: job })
+        }
+        fn wait(&mut self, stop: &AtomicBool, limit: Duration, log: &Path) -> anyhow::Result<()> {
+            let start = Instant::now();
+            loop {
+                anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+                if let Some(status) = self.child.try_wait()? {
+                    anyhow::ensure!(status.success(), "ACE Music exited with {status}. See {}", log.display());
+                    return Ok(());
+                }
+                anyhow::ensure!(start.elapsed() < limit, "ACE Music timed out. See {}", log.display());
+                std::thread::sleep(Duration::from_millis(250));
+            }
+        }
+    }
+    impl Drop for Process {
+        fn drop(&mut self) {
+            unsafe { TerminateJobObject(self._job.as_raw_handle(), 1); }
+            let _ = self.child.wait();
+        }
+    }
+
+    fn command(dir: &Path) -> Command {
+        let mut cmd = Command::new(dir.join("acemusic.exe"));
+        cmd.current_dir(dir)
+            .env("ACEMUSIC_RUNTIME_DIR", dir.join("runtime"))
+            .env("XDG_CONFIG_HOME", dir.join("config"))
+            .env("XDG_DATA_HOME", dir.join("data"))
+            .env_remove("ACEMUSIC_HOST").env_remove("ACEMUSIC_PYTHON").env_remove("ACEMUSIC_UV")
+            .env_remove("PYTHONPATH").env_remove("PYTHONHOME");
+        cmd
+    }
+
+    pub(super) fn setup(dir: &Path, stop: &AtomicBool) -> anyhow::Result<()> {
+        fs::create_dir_all(dir)?;
+        let _ = fs::remove_file(dir.join("setup.ok"));
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        let response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(180)).build()?
+            .get(ARCHIVE).send()?.error_for_status()?;
+        let mut bytes = Vec::with_capacity(ARCHIVE_BYTES);
+        response.take((ARCHIVE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+        anyhow::ensure!(bytes.len() == ARCHIVE_BYTES && format!("{:x}", Sha256::digest(&bytes)) == ARCHIVE_SHA,
+            "Official Flash executable archive failed size or SHA-256 verification.");
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
+        let mut exe = zip.by_name("acemusic.exe")?;
+        anyhow::ensure!(exe.size() <= 32 * 1024 * 1024, "Unexpected Flash executable size.");
+        let temp = dir.join("acemusic.exe.part");
+        { let mut out = fs::File::create(&temp)?; std::io::copy(&mut exe, &mut out)?; out.flush()?; }
+        let target = dir.join("acemusic.exe");
+        if target.exists() { fs::remove_file(&target)?; }
+        fs::rename(temp, target)?;
+        let mut cmd = command(dir);
+        cmd.args(["setup", "--models"]).arg(dir.join("models")).args(["--source", "huggingface"]);
+        let log = dir.join("setup.log");
+        let mut child = Process::start(cmd, &log)?;
+        child.wait(stop, Duration::from_secs(6 * 3600), &log)?;
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        anyhow::ensure!(dir.join("models/dit/model.safetensors").is_file()
+            && dir.join("models/decoder/model.safetensors").is_file() && dir.join("runtime").is_dir(),
+            "Official setup finished but expected Flash model files are missing. See {}", log.display());
+        fs::write(dir.join("setup.ok"), VERSION)?;
+        Ok(())
+    }
+
+    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        let work = tempfile::tempdir_in(dir)?;
+        let lyrics = work.path().join("lyrics.txt");
+        let audio = work.path().join("song.wav");
+        fs::write(&lyrics, if request.instrumental_only == Some(true) { "" } else { &request.lyrics })?;
+        let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
+        let port = listener.local_addr()?.port();
+        drop(listener);
+        let host = format!("http://127.0.0.1:{port}");
+        let port_arg = port.to_string();
+        let mut cmd = command(dir);
+        cmd.args(["serve", "--port", &port_arg, "--models"]).arg(dir.join("models"))
+            .arg("--out").arg(work.path().join("library"));
+        let service_log = dir.join("generation-service.log");
+        let mut service = Process::start(cmd, &service_log)?;
+        let client = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build()?;
+        let began = Instant::now();
+        loop {
+            anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+            anyhow::ensure!(service.child.try_wait()?.is_none(), "Flash service stopped. See {}", service_log.display());
+            anyhow::ensure!(began.elapsed() < Duration::from_secs(1200), "Flash models did not load. See {}", service_log.display());
+            if let Ok(reply) = client.get(format!("{host}/api/startup")).send() {
+                if let Ok(info) = reply.json::<Value>() {
+                    // Do not send user content to an unrelated service on a reused port.
+                    if info["models_root"].as_str().is_some_and(|p| Path::new(p) == dir.join("models")) {
+                        if info["readiness"] == "ready" { break; }
+                        anyhow::ensure!(info["readiness"] != "failed", "Flash model startup failed. See {}", service_log.display());
+                    }
+                }
+            }
+            std::thread::sleep(Duration::from_millis(500));
+        }
+        let mut cmd = command(dir);
+        cmd.env("ACEMUSIC_HOST", &host).args(["run", "--lyrics-file"]).arg(lyrics)
+            .arg("--output").arg(&audio).args(["--format", "wav", "--seed", &seed.to_string()]);
+        if let Some(duration) = request.duration_seconds { cmd.args(["--duration", &duration.to_string()]); }
+        cmd.arg("--").arg(request.style.trim());
+        let log = dir.join("generation.log");
+        let mut run = Process::start(cmd, &log)?;
+        run.wait(stop, Duration::from_secs(3600), &log)?;
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        let bytes = fs::read(audio)?;
+        anyhow::ensure!(bytes.len() > 44, "Flash returned no song audio.");
+        Ok(bytes)
+    }
+}
+#[cfg(not(all(windows, target_arch = "x86_64")))]
+mod platform {
+    use super::*;
+    pub(super) fn setup(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash setup is Windows x64 only in this integration.") }
+    pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool) -> anyhow::Result<Vec<u8>> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn flash_validates_supported_generation_fields() {
+        let mut request = CreateMusicJobRequest { style: "folk".into(), seed: Some(0), duration_seconds: Some(90.0), ..Default::default() };
+        assert_eq!(validate(&request).unwrap(), 0);
+        request.duration_seconds = Some(601.0);
+        assert!(validate(&request).is_err());
+        request.duration_seconds = None;
+        request.synth_batch_size = Some(2);
+        assert!(validate(&request).is_err());
+    }
+}
