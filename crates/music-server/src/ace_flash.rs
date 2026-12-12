@@ -22,11 +22,27 @@ struct Installation {
 static INSTALL: Mutex<Installation> = Mutex::new(Installation { stop: None, error: None, done: false });
 
 fn directory(root: &Path) -> PathBuf { root.join("ace-music-flash").join(VERSION) }
-fn installed(dir: &Path) -> bool {
-    dir.join("acemusic.exe").is_file() && dir.join("setup.ok").is_file()
-        && dir.join("models/dit/model.safetensors").is_file()
-        && dir.join("models/decoder/model.safetensors").is_file()
+fn has_weights(dir: &Path) -> bool {
+    dir.join("config.json").is_file() && std::fs::read_dir(dir).is_ok_and(|entries| {
+        entries.filter_map(Result::ok).any(|entry| {
+            entry.path().extension().is_some_and(|ext| ext == "safetensors")
+                && entry.metadata().is_ok_and(|meta| meta.is_file() && meta.len() > 1024)
+        })
+    })
+}
+
+fn model_files_present(dir: &Path) -> bool {
+    let models = dir.join("models");
+    has_weights(&models.join("dit")) && has_weights(&models.join("decoder"))
+        && std::fs::read_dir(&models).is_ok_and(|entries| entries.filter_map(Result::ok).any(|entry| {
+            entry.file_name().to_string_lossy().starts_with("lm") && has_weights(&entry.path())
+        }))
         && dir.join("runtime").is_dir()
+}
+
+fn installed(dir: &Path) -> bool {
+    dir.join("acemusic.exe").is_file() && std::fs::read_to_string(dir.join("setup.ok")).is_ok_and(|version| version == VERSION)
+        && model_files_present(dir)
 }
 
 pub(super) fn catalog(root: Option<&Path>) -> Value {
@@ -148,6 +164,7 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         "music_source": {"kind":"audio_cpp","model":MODEL}, "family":MODEL, "profile_id":PROFILE,
         "backend":"official-flash", "seed":seed, "duration_seconds":request.duration_seconds,
         "output_format":format, "mp3_bitrate":request.mp3_bitrate,
+        "instrumental_only":request.instrumental_only,
         "fade_in":request.fade_in.unwrap_or_default().max(0.0), "fade_out":request.fade_out.unwrap_or_default().max(0.0)
     });
     let job = MusicJob {
@@ -229,6 +246,7 @@ mod platform {
     impl Drop for Process {
         fn drop(&mut self) {
             unsafe { TerminateJobObject(self._job.as_raw_handle(), 1); }
+            let _ = self.child.kill();
             let _ = self.child.wait();
         }
     }
@@ -239,6 +257,8 @@ mod platform {
             .env("ACEMUSIC_RUNTIME_DIR", dir.join("runtime"))
             .env("XDG_CONFIG_HOME", dir.join("config"))
             .env("XDG_DATA_HOME", dir.join("data"))
+            .env("UV_CACHE_DIR", dir.join("uv-cache"))
+            .env("HF_HOME", dir.join("hf-cache"))
             .env_remove("ACEMUSIC_HOST").env_remove("ACEMUSIC_PYTHON").env_remove("ACEMUSIC_UV")
             .env_remove("PYTHONPATH").env_remove("PYTHONHOME");
         cmd
@@ -252,7 +272,8 @@ mod platform {
             .get(ARCHIVE).send()?.error_for_status()?;
         let mut bytes = Vec::with_capacity(ARCHIVE_BYTES);
         response.take((ARCHIVE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
-        anyhow::ensure!(bytes.len() == ARCHIVE_BYTES && format!("{:x}", Sha256::digest(&bytes)) == ARCHIVE_SHA,
+        let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+        anyhow::ensure!(bytes.len() == ARCHIVE_BYTES && digest == ARCHIVE_SHA,
             "Official Flash executable archive failed size or SHA-256 verification.");
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         let mut zip = zip::ZipArchive::new(Cursor::new(bytes))?;
@@ -269,8 +290,7 @@ mod platform {
         let mut child = Process::start(cmd, &log)?;
         child.wait(stop, Duration::from_secs(6 * 3600), &log)?;
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
-        anyhow::ensure!(dir.join("models/dit/model.safetensors").is_file()
-            && dir.join("models/decoder/model.safetensors").is_file() && dir.join("runtime").is_dir(),
+        anyhow::ensure!(model_files_present(dir),
             "Official setup finished but expected Flash model files are missing. See {}", log.display());
         fs::write(dir.join("setup.ok"), VERSION)?;
         Ok(())
@@ -287,6 +307,7 @@ mod platform {
         drop(listener);
         let host = format!("http://127.0.0.1:{port}");
         let port_arg = port.to_string();
+        let models = fs::canonicalize(dir.join("models"))?;
         let mut cmd = command(dir);
         cmd.args(["serve", "--port", &port_arg, "--models"]).arg(dir.join("models"))
             .arg("--out").arg(work.path().join("library"));
@@ -301,7 +322,7 @@ mod platform {
             if let Ok(reply) = client.get(format!("{host}/api/startup")).send() {
                 if let Ok(info) = reply.json::<Value>() {
                     // Do not send user content to an unrelated service on a reused port.
-                    if info["models_root"].as_str().is_some_and(|p| Path::new(p) == dir.join("models")) {
+                    if info["models_root"].as_str().and_then(|p| fs::canonicalize(p).ok()).is_some_and(|p| p == models) {
                         if info["readiness"] == "ready" { break; }
                         anyhow::ensure!(info["readiness"] != "failed", "Flash model startup failed. See {}", service_log.display());
                     }
@@ -333,6 +354,26 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_readiness_accepts_official_weight_filenames() {
+        let dir = tempfile::tempdir().unwrap();
+        let root = dir.path();
+        for (folder, file) in [("lm-int4", "model.safetensors"), ("dit", "weights.safetensors"), ("decoder", "decoder.safetensors")] {
+            let path = root.join("models").join(folder);
+            std::fs::create_dir_all(&path).unwrap();
+            std::fs::write(path.join("config.json"), "{}").unwrap();
+            std::fs::write(path.join(file), vec![0; 2048]).unwrap();
+        }
+        std::fs::create_dir_all(root.join("runtime")).unwrap();
+        assert!(model_files_present(root));
+        assert!(!installed(root));
+        std::fs::write(root.join("acemusic.exe"), "test").unwrap();
+        std::fs::write(root.join("setup.ok"), VERSION).unwrap();
+        assert!(installed(root));
+        std::fs::remove_file(root.join("models/decoder/decoder.safetensors")).unwrap();
+        assert!(!installed(root));
+    }
+
     #[test]
     fn flash_validates_supported_generation_fields() {
         let mut request = CreateMusicJobRequest { style: "folk".into(), seed: Some(0), duration_seconds: Some(90.0), ..Default::default() };

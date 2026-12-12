@@ -186,7 +186,7 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
     selectedId: profile?.id ?? remembered,
     error: result?.error === true,
     loading: Boolean(engine && !result),
-    installed: result?.data?.engine_installed === true,
+    installed: result?.data?.engine_installed === true || (engine === 'audio.cpp' && profile?.id === 'ace_music_flash' && profile.ready),
     adapterRuntimeUpdate: result?.data?.adapter_runtime_update === true,
     ready: profile?.ready === true && (result?.data?.engine_installed === true || (engine === 'audio.cpp' && profile.id === 'ace_music_flash')),
     originalModels: pending?.models,

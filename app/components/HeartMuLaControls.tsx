@@ -305,6 +305,7 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
   const gb = (value: number) => formatGigabytes(value, language);
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
+    {flash && !ready && <p className="text-zinc-500 dark:text-zinc-400">Official installer downloads the model weights (about 13 GB) and its GPU-specific inference environment. Setup can take a while; details are in ace-music-flash/v0.1.1/setup.log in Studio data.</p>}
     {flash && !ready && !busy && <label className="flex items-start gap-2 py-1"><input type="checkbox" checked={flashLicenseAccepted} onChange={event => setFlashLicenseAccepted(event.target.checked)} /><span>I accept the <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE" target="_blank" rel="noreferrer" className="underline">ACE Music V1 Flash Community License</a>. Local use only; hosted music-generation services require separate licensing.</span></label>}
     {ready ? windowRow && <span className="font-semibold text-emerald-700 dark:text-emerald-300">{windowRow.downloadedLabel}</span> : busy ? (
       <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
