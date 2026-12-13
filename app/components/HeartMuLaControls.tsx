@@ -8,7 +8,7 @@ import { nativeMusicSourceStrings } from '../i18n/musicSource';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { WorkProgress } from './WorkProgress';
-import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton, CancelWorkButton } from './kit/Buttons';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
 import { Download } from 'lucide-react';
 import type { ToolDeviceSavePhase } from './ToolDevice';
@@ -334,8 +334,8 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
           <Download size={13} aria-hidden />{bytes > 0 ? (compact ? sets.downloadSize(gb(bytes)) : sets.download(name, gb(bytes))) : install}</SecondaryButton>
         : <PrimaryButton className={fit ? '' : 'w-full'} disabled={offline || installDisabled || (flash && !flashLicenseAccepted)} onClick={() => void start()}><Download size={14} aria-hidden />{bytes > 0 ? sets.download(name, gb(bytes)) : install}</PrimaryButton>
     )}
-    {busy && canCancel && <SecondaryButton className="mt-2" disabled={offline || cancelling}
-      onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>}
+    {busy && canCancel && <CancelWorkButton className="mt-2" label={t('cancelDownload')} showLabel disabled={offline || cancelling}
+      onClick={() => void cancel()} />}
     {!offline && !managedByWindow && catalogue.error && !(catalogue.error instanceof TypeError) && <FailureNote compact failure={failureOf('audioCppModels', catalogue.error)} />}
     {installError && <FailureNote compact failure={installError} onClose={() => {
       if (error) setError(null);
