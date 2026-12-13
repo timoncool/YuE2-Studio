@@ -289,6 +289,16 @@ mod platform {
         let log = dir.join("setup.log");
         let mut child = Process::start(cmd, &log)?;
         child.wait(stop, Duration::from_secs(6 * 3600), &log)?;
+        drop(child);
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        // The official CLI separates environment setup from model download.
+        // Download explicitly; existing weights are reused by the official CLI.
+        let mut cmd = command(dir);
+        cmd.args(["download", "--models"]).arg(dir.join("models")).args(["--source", "huggingface"]);
+        let log = dir.join("download.log");
+        let mut child = Process::start(cmd, &log)?;
+        child.wait(stop, Duration::from_secs(6 * 3600), &log)?;
+        drop(child);
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         anyhow::ensure!(model_files_present(dir),
             "Official setup finished but expected Flash model files are missing. See {}", log.display());
