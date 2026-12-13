@@ -52,6 +52,7 @@ pub(super) struct Status {
     // Ready confirms the pair can accept a request. These engines can defer
     // loading their generation weights until Create.
     load_on_create: bool,
+    manually_unloaded: bool,
 }
 
 struct Current {
@@ -157,6 +158,11 @@ impl Lifecycle {
         }
     }
 
+    pub(super) fn manually_unloaded(&self, source: &MusicSource) -> bool {
+        let current = self.read();
+        current.status.manually_unloaded && current.status.requested.as_ref() == Some(source)
+    }
+
     pub(super) fn note_generation(&self, source: MusicSource) {
         self.read().status.active = Some(source);
     }
@@ -198,6 +204,74 @@ pub(super) async fn select(
         tokio::spawn(prepare(state, revision, source));
     }
     Ok(Json(snapshot))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Unload {
+    music_source: MusicSource,
+}
+
+/// Manual unload is separate from selection. Do not interrupt live jobs or
+/// training, or stop an external process. Lazy engines have no persistent
+/// worker of their own; release the shared idle music cache instead.
+pub(super) async fn unload(
+    State(state): State<AppState>,
+    Json(request): Json<Unload>,
+) -> Result<Json<Status>, (StatusCode, Json<ApiError>)> {
+    let source = request.music_source;
+    let busy = || api_error(StatusCode::CONFLICT, "Finish or cancel active generation, training or engine preparation before unloading.".into());
+    let _lease = state.engine_use.try_write().map_err(|_| busy())?;
+    if blocking_job(&state).await.is_some() || state.training.active_run().await.is_some() || score_at_work(&state).await {
+        return Err(busy());
+    }
+    let revision = {
+        let mut current = state.music_pair.read();
+        if current.status.stage.in_progress() {
+            return Err(busy());
+        }
+        current.started = Instant::now();
+        let revision = current.status.revision + 1;
+        current.status = Status {
+            revision,
+            requested: Some(source.clone()),
+            active: current.status.active.clone(),
+            stage: Stage::Unloading,
+            ..Status::default()
+        };
+        revision
+    };
+    let outcome: anyhow::Result<()> = async {
+        match &source {
+            MusicSource::Native { engine, .. } if engine == ace::ENGINE_ID => {
+                state.ace_runtime.stop().await?;
+            }
+            MusicSource::Native { engine, .. } if engine == native_minimax::ENGINE_ID => {
+                state.minimax.stop().await;
+            }
+            MusicSource::AudioCpp { .. } => {
+                state.acpp.evict_idle_card_music();
+            }
+            MusicSource::Native { engine, .. } if engine == hotstep_cover::ENGINE => {
+                state.acpp.evict_idle_card_music();
+            }
+            _ => anyhow::bail!("This engine does not use the native pair unload endpoint."),
+        }
+        Ok(())
+    }.await;
+    state.music_pair.update(revision, |status| match &outcome {
+        Ok(()) => {
+            status.stage = Stage::Idle;
+            status.manually_unloaded = true;
+            if status.active.as_ref() == Some(&source) { status.active = None; }
+        }
+        Err(error) => {
+            status.stage = Stage::Error;
+            status.error = Some(format!("{error:#}"));
+            status.error_code = Some("engine_failed");
+        }
+    });
+    outcome.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
+    Ok(Json(state.music_pair.read().snapshot()))
 }
 
 async fn blocking_job(state: &AppState) -> Option<String> {
@@ -558,6 +632,17 @@ mod tests {
             check_yue2_cuda_runtime(plan, |cuda| (cuda == Some(Cuda12)).then_some(512)),
             Preparation::Missing(Some(512), "yue2_runtime_missing", _)
         ));
+    }
+
+    #[test]
+    fn explicit_load_rearms_an_unloaded_pair() {
+        let source = MusicSource::AudioCpp { model: "ace_music_flash".into() };
+        let mut current = Current::default();
+        current.status.requested = Some(source.clone());
+        current.status.manually_unloaded = true;
+        assert!(current.select(Select { music_source: source, client_id: None, sequence: None }).is_some());
+        assert!(!current.status.manually_unloaded);
+        assert!(current.status.stage == Stage::CheckingFiles);
     }
 
     /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.
