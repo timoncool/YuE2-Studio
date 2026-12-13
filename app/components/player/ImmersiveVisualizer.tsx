@@ -3,7 +3,7 @@ import { CircleStop, Pause, Play, Repeat, Repeat1, Shuffle, SkipBack, SkipForwar
 import { useI18n } from '../../context/I18nContext';
 import { ensureAudioGraph, onAudioGraph, type AudioGraph } from '../../services/audioGraph';
 import { setVisualizer, visualizer } from '../../services/visualizerState';
-import { EngineTabs, VisualizerControls, VisualizerPresetPicker } from './VisualizerPanel';
+import { VisualizerControls, VisualizerPresetPicker } from './VisualizerPanel';
 import { VisualizerView } from './VisualizerView';
 
 export interface ImmersiveTransport {
@@ -88,7 +88,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
         <div className="grid h-full place-items-center text-sm text-zinc-400">{t('vizPressPlay')}</div>}
       <div className={`absolute inset-x-0 top-0 z-30 flex flex-wrap items-center gap-2 bg-black/65 p-3 text-white backdrop-blur-sm transition-opacity ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
         onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
-        <EngineTabs /><VisualizerPresetPicker />
+        <VisualizerPresetPicker />
         <div className="ml-auto flex items-center gap-2">
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
           {button(t('close'), close, <X size={20} />)}
