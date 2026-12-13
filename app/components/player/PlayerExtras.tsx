@@ -15,6 +15,7 @@ import { placePanel } from '../../services/useFloatable';
 import { djModeOn, onDjMode, setDjModeOn } from '../../services/djMode';
 import { DjMode } from './DjMode';
 import { ImmersiveVisualizer, type ImmersiveTransport } from './ImmersiveVisualizer';
+import { useServeVisualizerAudio } from './VisualizerAudioControls';
 import { SHADER_LOOKS, isShaderLook } from '../../services/visualizerShaders';
 
 /**
@@ -73,6 +74,7 @@ function base64(bytes: ArrayBuffer): string {
 }
 
 export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, currentTime, isPlaying, volume, shuffle, repeat, library, playlists, sourcePlaylistId, onPause, onLeaveWinamp, onSavePlaylist }) => {
+  useServeVisualizerAudio(transport);
   const [eqOpen, setEqOpen] = useState(equalizerPanelOpen);
   const [view, setView] = useState<VisualizerState>(visualizer);
   const [immersive, setImmersive] = useState(immersiveVisualizer);
@@ -275,7 +277,7 @@ export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, c
   return (
     <>
       {eqOpen && !winamp && !djMode && <EqualizerPanel onClose={() => setEqualizerPanelOpen(false)} />}
-      {view.place === 'panel' && !winamp && !djMode && (immersive ? <ImmersiveVisualizer transport={transport} /> : <VisualizerPanel />)}
+      {view.place === 'panel' && !winamp && !djMode && (immersive ? <ImmersiveVisualizer transport={transport} /> : <VisualizerPanel audio={transport} />)}
       {winamp && !djMode && start && (
         <WinampMode
           queue={start.queue}
