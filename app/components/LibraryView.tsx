@@ -15,6 +15,7 @@ import { isCard, SongList } from './SongList';
 import { foldStems } from '../services/songStems';
 import { LegacyLibraryPreview, type LegacySource } from './LegacyLibraryPreview';
 import { LibraryTrash } from './LibraryTrash';
+import { AlbumFolderImport } from './AlbumFolderImport';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -467,6 +468,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                  onConfirm={() => deleting && void removePlaylist(deleting)}
                  onCancel={() => setDeleting(null)}
              />
+             {activeTab === 'import' && <div className="mb-6"><AlbumFolderImport onImported={() => setActiveTab('albums')} /></div>}
              {activeTab === 'import' && <LegacyLibraryPreview sources={legacySources} />}
              {activeTab === 'import' && (
                  <div
