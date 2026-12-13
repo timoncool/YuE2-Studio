@@ -290,7 +290,14 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
                     }
                 });
             };
-            let bytes = platform::generate(&dir, &request, seed, &worker_stop, &report)?;
+            let (bytes, score) = platform::generate(&dir, &request, seed, &worker_stop, &report)?;
+            if let Some(score) = score {
+                runtime.block_on(async {
+                    if let Some(job) = jobs.write().await.get_mut(&job_id) {
+                        job.generation_settings["flash_generated_score"] = json!(score);
+                    }
+                });
+            }
             report(MusicJobPhase::Encoding, "Encoding audio and preparing library import.");
             native_music_jobs::shape_output(bytes, &format, bitrate, fade)
         }).await.context("Flash generation task stopped").and_then(|result| result);
@@ -623,13 +630,13 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
+    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<(Vec<u8>, Option<String>)> {
         let _ = fs::write(dir.join("generation.log"), "Studio Flash generation requested.\n");
         let extended = request.flash_extended_text == Some(true)
             && request.style.trim().chars().count() + submitted_lyrics(request).chars().count() > TEXT_LIMIT;
         let mut service = acquire(dir, stop, report, extended)?;
         let mut rejected_input = false;
-        let result = (|| -> anyhow::Result<Vec<u8>> {
+        let result = (|| -> anyhow::Result<(Vec<u8>, Option<String>)> {
             let api = client(15)?;
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
             let mut body = json!({
@@ -649,6 +656,7 @@ mod platform {
             let mut since = 0u64;
             let mut errors = 0;
             let mut last_detail = String::from("Generating music");
+            let mut final_score = None;
             loop {
                 anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
                 anyhow::ensure!(service.process.child.try_wait()?.is_none(), "Flash service stopped during generation");
@@ -672,6 +680,9 @@ mod platform {
                                 let tokens = event["tokens"].as_u64().unwrap_or(0);
                                 last_detail = format!("Flash {stage}: {tokens} tokens");
                             }
+                            Some("abc_final") => {
+                                final_score = event["text"].as_str().filter(|s| !s.trim().is_empty() && s.len() <= 65536).map(str::to_owned);
+                            }
                             Some("audio") => {
                                 let rate = event["sample_rate"].as_f64().filter(|v| *v > 0.0).unwrap_or(48000.0);
                                 last_detail = format!("Flash: {:.1}s of audio rendered", event["end"].as_f64().unwrap_or(0.0) / rate);
@@ -684,6 +695,7 @@ mod platform {
                 let status = page["status"].as_str().unwrap_or("unknown");
                 report(MusicJobPhase::Synthesizing, &format!("{last_detail} · {}s elapsed", began.elapsed().as_secs()));
                 match status {
+                    "complete" if page["events"].as_array().is_some_and(|events| events.len() == 256) => continue,
                     "complete" => break,
                     "stopped" | "failed" | "paused" => anyhow::bail!("Flash song ended with status {status}. See generation-service.log."),
                     _ => {}
@@ -696,7 +708,7 @@ mod platform {
             export.take(300 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
             anyhow::ensure!(bytes.len() > 44 && bytes.len() <= 300 * 1024 * 1024 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "Flash returned invalid WAV audio");
             diagnostic(dir, &format!("Imported {} WAV bytes for session {id}", bytes.len()));
-            Ok(bytes)
+            Ok((bytes, final_score))
         })();
         // A definite input rejection creates no song. Preserve a verified idle
         // service in that case; ambiguous or in-flight failures still unload.
@@ -720,7 +732,7 @@ mod platform {
     pub(super) fn resident() -> bool { false }
     pub(super) fn load(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash load is Windows x64 only in this integration.") }
     pub(super) fn setup(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash setup is Windows x64 only in this integration.") }
-    pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool, _: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
+    pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool, _: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<(Vec<u8>, Option<String>)> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
 }
 
 #[cfg(test)]
@@ -772,6 +784,16 @@ mod tests {
         request.style = "x".repeat(4097);
         assert!(validate(&request).is_err());
         request.style = "  ".into();
+        assert!(validate(&request).is_err());
+    }
+
+    #[test]
+    fn flash_cover_requires_a_score() {
+        let mut request = CreateMusicJobRequest { style: "folk".into(), seed: Some(0), cover_of: Some("source".into()), ..Default::default() };
+        assert!(validate(&request).is_err());
+        request.abc = Some("X:1\nM:4/4\nL:1/8\nK:C\nCDEF GABc|".into());
+        assert!(validate(&request).is_ok());
+        request.abc_continue = true;
         assert!(validate(&request).is_err());
     }
 
