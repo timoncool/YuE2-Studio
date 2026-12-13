@@ -7,7 +7,8 @@ import { useI18n } from '../../context/I18nContext';
 import { ensureAudioGraph, onAudioGraph, type AudioGraph } from '../../services/audioGraph';
 import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerEngine, type VisualizerState } from '../../services/visualizerState';
 import { useFloatable } from '../../services/useFloatable';
-import { VisualizerView } from './VisualizerView';
+import { VisualizerView, milkdropPresetNames } from './VisualizerView';
+import { SHADER_LOOKS, isShaderLook } from '../../services/visualizerShaders';
 import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
@@ -67,7 +68,7 @@ export const EngineTabs: React.FC = () => {
   useEffect(() => onVisualizer((state) => setEngine(state.engine)), []);
   return (
     <div className="flex min-w-0 flex-wrap rounded-md bg-black/5 p-0.5 dark:bg-white/5">
-      {(['milkdrop', 'spectrum', 'blackhole', 'tunnel'] as const).map((id) => (
+      {(['milkdrop', 'spectrum', 'blackhole', 'tunnel', 'shaders'] as const).map((id) => (
         <button
           key={id}
           type="button"
@@ -75,11 +76,40 @@ export const EngineTabs: React.FC = () => {
           onClick={() => setVisualizer({ engine: id })}
           className={`whitespace-nowrap rounded-sm px-2 py-0.5 text-[10px] font-semibold ${engine === id ? 'bg-pink-500 text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
         >
-          {id === 'milkdrop' ? 'MilkDrop' : id === 'spectrum' ? t('vizSpectrum') : id === 'blackhole' ? t('vizBlackHole') : t('vizTunnel')}
+          {id === 'milkdrop' ? 'MilkDrop' : id === 'spectrum' ? t('vizSpectrum') : id === 'blackhole' ? t('vizBlackHole') : id === 'tunnel' ? t('vizTunnel') : 'Shaders'}
         </button>
       ))}
     </div>
   );
+};
+
+/** Direct access to the bundled MilkDrop catalogue or the shader bank. */
+export const VisualizerPresetPicker: React.FC = () => {
+  const [view, setView] = useState(visualizer);
+  const [names, setNames] = useState<string[]>([]);
+  const [search, setSearch] = useState('');
+  const [failure, setFailure] = useState(false);
+  useEffect(() => onVisualizer(setView), []);
+  useEffect(() => {
+    if (view.engine !== 'milkdrop') return;
+    let active = true;
+    milkdropPresetNames().then(list => { if (active) setNames(list); }).catch(() => { if (active) setFailure(true); });
+    return () => { active = false; };
+  }, [view.engine]);
+  if (view.engine === 'shaders') return <select aria-label="Shader preset" className="min-w-0 max-w-48 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white" value={view.shaderLook}
+    onChange={e => { if (isShaderLook(e.target.value)) setVisualizer({ shaderLook: e.target.value }); }}>
+    {SHADER_LOOKS.map(name => <option key={name}>{name}</option>)}
+  </select>;
+  if (view.engine !== 'milkdrop') return null;
+  const filtered = names.filter(name => name.toLowerCase().includes(search.toLowerCase()));
+  if (view.preset && !filtered.includes(view.preset)) filtered.unshift(view.preset);
+  return <div className="flex min-w-0 flex-wrap gap-1">
+    <input aria-label="Find MilkDrop preset" placeholder={failure ? 'Preset loading failed' : 'Find preset…'} value={search} onChange={e => setSearch(e.target.value)} className="w-28 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white" />
+    <select aria-label="MilkDrop preset" title={names.length + ' presets'} value={view.preset ?? ''} onChange={e => setVisualizer({ preset: e.target.value, locked: true })} className="min-w-0 max-w-48 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white">
+      <option value="" disabled>{names.length} presets</option>
+      {filtered.map(name => <option key={name}>{name}</option>)}
+    </select>
+  </div>;
 };
 
 /**
@@ -207,7 +237,7 @@ export const VisualizerPanel: React.FC = () => {
     ? view.preset ?? ''
     : view.engine === 'spectrum'
       ? t(`vizLook_${view.look}` as never)
-      : '';
+      : view.engine === 'shaders' ? view.shaderLook : '';
   const button = 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white';
 
   return (
@@ -219,6 +249,7 @@ export const VisualizerPanel: React.FC = () => {
         >
           <Move size={12} className="shrink-0 text-zinc-400" />
           <EngineTabs />
+          <VisualizerPresetPicker />
           <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500" title={name}>{name}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <VisualizerControls onFullscreen={fullscreen} />
