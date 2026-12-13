@@ -304,11 +304,30 @@ export function AudioCppModelInstall({ model, bytes, licenseUrl, language, onIns
 
   const sets = nativeModelSetStrings[language as keyof typeof nativeModelSetStrings] ?? nativeModelSetStrings.en;
   const gb = (value: number) => formatGigabytes(value, language);
+  const flashStageLabels: Record<string, string> = {
+    archive: 'Downloading official Flash launcher',
+    verify_archive: 'Verifying and extracting launcher',
+    runtime_setup: 'Preparing GPU inference environment',
+    model_download: 'Downloading Flash model weights',
+    verify_models: 'Checking model files',
+  };
+  const flashStage = flash && download?.stage ? flashStageLabels[download.stage] : undefined;
+  const flashElapsed = download?.elapsed_seconds;
+  const flashElapsedLabel = typeof flashElapsed === 'number'
+    ? `${Math.floor(flashElapsed / 60)}m ${flashElapsed % 60}s` : undefined;
   return <div className={`space-y-1 text-xs ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
-    {flash && !ready && <p className="text-zinc-500 dark:text-zinc-400">Official installer downloads the model weights (about 13 GB) and its GPU-specific inference environment. Setup can take a while; details are in ace-music-flash/v0.1.1/setup.log in Studio data.</p>}
+    {flash && !ready && <p className="text-zinc-500 dark:text-zinc-400">Official installer downloads the model weights (about 13 GB) and its GPU-specific inference environment. Setup can take a while; details are in ace-music-flash/v0.1.1/setup.log and download.log in Studio data.</p>}
     {flash && !ready && !busy && <label className="flex items-start gap-2 py-1"><input type="checkbox" checked={flashLicenseAccepted} onChange={event => setFlashLicenseAccepted(event.target.checked)} /><span>I accept the <a href="https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE" target="_blank" rel="noreferrer" className="underline">ACE Music V1 Flash Community License</a>. Local use only; hosted music-generation services require separate licensing.</span></label>}
     {ready ? windowRow && <span className="font-semibold text-emerald-700 dark:text-emerald-300">{windowRow.downloadedLabel}</span> : busy ? (
-      <WorkProgress label={`${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
+      <div className="space-y-1">
+        <WorkProgress label={flashStage ? `${flashStage}${progress ? ` · ${(progress.downloaded_bytes / 1_000_000).toFixed(1)} / ${(progress.total_bytes / 1_000_000).toFixed(1)} MB` : ''}` : `${installing}${progress ? ` · ${sets.of(gb(progress.downloaded_bytes), gb(progress.total_bytes))}` : ''}`} percent={percent} />
+        {flash && download && <div className="space-y-1 text-zinc-500 dark:text-zinc-400" role="status">
+          {flashElapsedLabel && <div>Elapsed: {flashElapsedLabel}</div>}
+          {typeof download.model_bytes_on_disk === 'number' && <div>Model files on disk: {(download.model_bytes_on_disk / 1_000_000_000).toFixed(2)} GB (includes existing files)</div>}
+          {typeof download.log_age_seconds === 'number' && <div>Last installer log update: {download.log_age_seconds}s ago</div>}
+          {download.stage === 'model_download' && <div>Exact model download total is not reported by the installer; disk usage is not a transfer percentage.</div>}
+        </div>}
+      </div>
     ) : canInstall && (
       secondary
         ? <SecondaryButton disabled={offline || installDisabled || (flash && !flashLicenseAccepted)} onClick={() => void start()} aria-label={bytes > 0 ? sets.download(name, gb(bytes)) : install}>
