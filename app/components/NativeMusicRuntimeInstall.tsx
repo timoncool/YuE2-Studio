@@ -24,6 +24,7 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   const { t, language } = useI18n();
   const [status, setStatus] = useState<Status>();
   const [waiting, setWaiting] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
   const notifyInstalled = useRef(onInstalled);
   useEffect(() => { notifyInstalled.current = onInstalled; }, [onInstalled]);
@@ -73,6 +74,8 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   }
 
   async function cancel() {
+    if (cancelling) return;
+    setCancelling(true);
     setError(null);
     try {
       const response = await fetch(url, { method: 'DELETE' });
@@ -82,6 +85,8 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
       }
     } catch (problem) {
       setError(failureOf('componentCancel', problem));
+    } finally {
+      setCancelling(false);
     }
   }
 
@@ -94,7 +99,7 @@ export function NativeMusicRuntimeInstall({ engine, update, onInstalled }: {
   return <div className="space-y-2 text-xs">
     {busy ? <>
       <WorkProgress label={t('downloading')} percent={download?.total_bytes ? Math.min(100, percent) : null} />
-      {download && !download.done && <CancelWorkButton label={t('cancelDownload')} showLabel onClick={() => void cancel()} />}
+      {download && !download.done && <CancelWorkButton label={t('cancelDownload')} showLabel disabled={cancelling} onClick={() => void cancel()} />}
     </> : <SecondaryButton onClick={() => void install()}>
       {update ? <RefreshCw size={13} aria-hidden /> : <Download size={13} aria-hidden />}{size ? `${action} · ${size}` : action}
     </SecondaryButton>}
