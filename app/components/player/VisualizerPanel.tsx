@@ -1,14 +1,14 @@
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../../services/externalLinks';
 import { WebviewWindow } from '@tauri-apps/api/webviewWindow';
-import { ChevronLeft, ChevronRight, ExternalLink, ListOrdered, Lock, LockOpen, Maximize2, Minimize2, Move, Shuffle, X } from 'lucide-react';
+import { Check, ChevronDown, ChevronLeft, ChevronRight, ExternalLink, ListOrdered, Lock, LockOpen, Maximize2, Minimize2, Move, Shuffle, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { ensureAudioGraph, onAudioGraph, type AudioGraph } from '../../services/audioGraph';
-import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerEngine, type VisualizerState } from '../../services/visualizerState';
+import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerState } from '../../services/visualizerState';
 import { useFloatable } from '../../services/useFloatable';
-import { VisualizerView, milkdropPresetNames } from './VisualizerView';
-import { SHADER_LOOKS, isShaderLook } from '../../services/visualizerShaders';
+import { VisualizerView, milkdropPresetNames, SPECTRUM_LOOK_IDS } from './VisualizerView';
+import { SHADER_LOOKS } from '../../services/visualizerShaders';
 import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
@@ -62,53 +62,90 @@ export async function openVisualizerWindow(): Promise<void> {
   });
 }
 
-export const EngineTabs: React.FC = () => {
-  const { t } = useI18n();
-  const [engine, setEngine] = useState<VisualizerEngine>(() => visualizer().engine);
-  useEffect(() => onVisualizer((state) => setEngine(state.engine)), []);
-  return (
-    <div className="flex min-w-0 flex-wrap rounded-md bg-black/5 p-0.5 dark:bg-white/5">
-      {(['milkdrop', 'spectrum', 'blackhole', 'tunnel', 'shaders'] as const).map((id) => (
-        <button
-          key={id}
-          type="button"
-          onPointerDown={(event) => event.stopPropagation()}
-          onClick={() => setVisualizer({ engine: id })}
-          className={`whitespace-nowrap rounded-sm px-2 py-0.5 text-[10px] font-semibold ${engine === id ? 'bg-pink-500 text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-white'}`}
-        >
-          {id === 'milkdrop' ? 'MilkDrop' : id === 'spectrum' ? t('vizSpectrum') : id === 'blackhole' ? t('vizBlackHole') : id === 'tunnel' ? t('vizTunnel') : 'Shaders'}
-        </button>
-      ))}
-    </div>
-  );
-};
-
-/** Direct access to the bundled MilkDrop catalogue or the shader bank. */
+/** One catalogue for every rendering engine. A DOM menu works in small
+ * WebView windows without relying on native select popup placement. */
 export const VisualizerPresetPicker: React.FC = () => {
+  const { t } = useI18n();
   const [view, setView] = useState(visualizer);
   const [names, setNames] = useState<string[]>([]);
-  const [search, setSearch] = useState('');
+  const [loading, setLoading] = useState(false);
   const [failure, setFailure] = useState(false);
+  const [open, setOpen] = useState(false);
+  const [search, setSearch] = useState('');
+  const [bounds, setBounds] = useState({ top: true, height: 240, width: 300, left: 0 });
+  const root = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  const input = useRef<HTMLInputElement>(null);
   useEffect(() => onVisualizer(setView), []);
   useEffect(() => {
-    if (view.engine !== 'milkdrop') return;
+    if (!open || names.length || failure) return;
     let active = true;
-    milkdropPresetNames().then(list => { if (active) setNames(list); }).catch(() => { if (active) setFailure(true); });
+    setLoading(true);
+    milkdropPresetNames().then(list => { if (active) setNames(list); }).catch(() => { if (active) setFailure(true); }).finally(() => { if (active) setLoading(false); });
     return () => { active = false; };
-  }, [view.engine]);
-  if (view.engine === 'shaders') return <select aria-label="Shader preset" className="min-w-0 max-w-48 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white" value={view.shaderLook}
-    onChange={e => { if (isShaderLook(e.target.value)) setVisualizer({ shaderLook: e.target.value }); }}>
-    {SHADER_LOOKS.map(name => <option key={name}>{name}</option>)}
-  </select>;
-  if (view.engine !== 'milkdrop') return null;
-  const filtered = names.filter(name => name.toLowerCase().includes(search.toLowerCase()));
-  if (view.preset && !filtered.includes(view.preset)) filtered.unshift(view.preset);
-  return <div className="flex min-w-0 flex-wrap gap-1">
-    <input aria-label="Find MilkDrop preset" placeholder={failure ? 'Preset loading failed' : 'Find preset…'} value={search} onChange={e => setSearch(e.target.value)} className="w-28 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white" />
-    <select aria-label="MilkDrop preset" title={names.length + ' presets'} value={view.preset ?? ''} onChange={e => setVisualizer({ preset: e.target.value, locked: true })} className="min-w-0 max-w-48 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white">
-      <option value="" disabled>{names.length} presets</option>
-      {filtered.map(name => <option key={name}>{name}</option>)}
-    </select>
+  }, [open, names.length, failure]);
+  useLayoutEffect(() => {
+    if (!open) return;
+    const measure = () => {
+      const rect = trigger.current?.getBoundingClientRect();
+      if (!rect) return;
+      const below = window.innerHeight - rect.bottom - 8;
+      const above = rect.top - 8;
+      const width = Math.min(340, window.innerWidth - 16);
+      const left = Math.min(0, window.innerWidth - rect.left - width - 8);
+      setBounds({ top: below >= Math.min(240, above), height: Math.max(80, Math.min(400, Math.max(below, above) - 42)), width, left });
+    };
+    measure();
+    input.current?.focus({ preventScroll: true });
+    window.addEventListener('resize', measure);
+    const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false); };
+    document.addEventListener('pointerdown', outside);
+    return () => { window.removeEventListener('resize', measure); document.removeEventListener('pointerdown', outside); };
+  }, [open]);
+  const choose = (change: Partial<VisualizerState>) => {
+    setVisualizer(change);
+    setOpen(false);
+    trigger.current?.focus({ preventScroll: true });
+  };
+  const current = view.engine === 'milkdrop' ? view.preset ?? 'MilkDrop'
+    : view.engine === 'spectrum' ? t(`vizLook_${view.look}` as never)
+    : view.engine === 'blackhole' ? t('vizBlackHole')
+    : view.engine === 'tunnel' ? t('vizTunnel') : view.shaderLook;
+  type Entry = { id: string; label: string; active: boolean; change: Partial<VisualizerState> };
+  const groups: { title: string; entries: Entry[] }[] = [
+    { title: 'Visual effects', entries: [
+      { id: 'blackhole', label: t('vizBlackHole'), active: view.engine === 'blackhole', change: { engine: 'blackhole' } },
+      { id: 'tunnel', label: t('vizTunnel'), active: view.engine === 'tunnel', change: { engine: 'tunnel' } },
+      ...SHADER_LOOKS.map(name => ({ id: name, label: name, active: view.engine === 'shaders' && view.shaderLook === name, change: { engine: 'shaders' as const, shaderLook: name } })),
+    ] },
+    { title: t('vizSpectrum'), entries: SPECTRUM_LOOK_IDS.map(id => ({ id, label: t(`vizLook_${id}` as never), active: view.engine === 'spectrum' && view.look === id, change: { engine: 'spectrum', look: id } })) },
+    { title: 'MilkDrop', entries: names.map(name => ({ id: name, label: name, active: view.engine === 'milkdrop' && view.preset === name, change: { engine: 'milkdrop', preset: name, locked: true } })) },
+  ];
+  const query = search.trim().toLowerCase();
+  return <div ref={root} className="relative min-w-0" onPointerDown={event => event.stopPropagation()}
+    onKeyDown={event => { if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
+    <button ref={trigger} type="button" aria-label="Visualizer preset" aria-expanded={open} onClick={() => { setSearch(''); setOpen(value => !value); }}
+      className="flex max-w-[min(220px,50vw)] min-w-0 items-center gap-2 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white">
+      <span className="truncate">{current}</span><ChevronDown size={13} className="shrink-0" />
+    </button>
+    {open && <div className="absolute z-[100] rounded-lg border border-zinc-600 bg-zinc-900 p-1 text-white shadow-2xl"
+      style={{ width: bounds.width, left: bounds.left, ...(bounds.top ? { top: 'calc(100% + 4px)' } : { bottom: 'calc(100% + 4px)' }) }}>
+      <input ref={input} aria-label="Search visualizer presets" placeholder="Find visualizer preset…" value={search} onChange={event => setSearch(event.target.value)}
+        className="mb-1 w-full rounded border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-pink-500" />
+      <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: bounds.height }}>
+        {groups.map(group => {
+          const entries = group.entries.filter(entry => !query || entry.label.toLowerCase().includes(query) || group.title.toLowerCase().includes(query));
+          if (!entries.length) return null;
+          return <div key={group.title}><div className="sticky top-0 bg-zinc-900 px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-zinc-400">{group.title}</div>
+            {entries.map(entry => <button key={entry.id} type="button" onClick={() => choose(entry.change)}
+              className={`flex w-full items-center gap-2 rounded px-2 py-1.5 text-left text-xs hover:bg-white/10 focus-visible:bg-white/10 ${entry.active ? 'text-pink-400' : 'text-zinc-100'}`}>
+              <span className="min-w-0 flex-1 break-words">{entry.label}</span>{entry.active && <Check size={13} className="shrink-0" />}
+            </button>)}</div>;
+        })}
+        {loading && <p className="px-2 py-1 text-xs text-zinc-400">Loading MilkDrop presets…</p>}
+        {failure && <p className="px-2 py-1 text-xs text-rose-300">MilkDrop presets could not be loaded.</p>}
+      </div>
+    </div>}
   </div>;
 };
 
@@ -242,13 +279,11 @@ export const VisualizerPanel: React.FC = () => {
 
   return (
     <div className="fixed z-45" style={{ left: panel.pos.x, top: panel.pos.y, width: size.width }}>
-      <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
+      <div ref={body} className="relative rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
         <div
-          onPointerDown={panel.onDragStart}
-          className={`flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 px-2.5 py-1.5 dark:border-white/10 ${panel.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}
+          className="relative z-30 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 px-2.5 py-1.5 dark:border-white/10"
         >
-          <Move size={12} className="shrink-0 text-zinc-400" />
-          <EngineTabs />
+          <span onPointerDown={panel.onDragStart} className={`shrink-0 p-1 text-zinc-400 ${panel.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}><Move size={14} /></span>
           <VisualizerPresetPicker />
           <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500" title={name}>{name}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
@@ -261,7 +296,7 @@ export const VisualizerPanel: React.FC = () => {
             </button>
           </div>
         </div>
-        <div ref={body} className="relative bg-black" style={{ height: size.height }}>
+        <div className="relative overflow-hidden rounded-b-xl bg-black" style={{ height: view.fullscreen ? 'calc(100dvh - 90px)' : size.height }}>
           {graph ? (
             <VisualizerView
               context={graph.context}
