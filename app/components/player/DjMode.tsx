@@ -13,6 +13,7 @@ import { onDjLoad, takeDjLoad, type DjLoad } from '../../services/djMode';
 import { semitonesFromPlaybackRate } from '../../services/playbackTempo';
 import { DjStemControls, type DjStemError } from './DjStemControls';
 import { DjPitchFader } from './DjPitchFader';
+import { fitDjRack } from '../../services/djRackLayout';
 import { cancelDjSeparation, readDjNativeStems, readDjSeparationStatus, startDjSeparation, installDjSeparationEngine, djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
 import { useI18n } from '../../context/I18nContext';
 import { djStemName, djStrings } from '../../i18n/dj';
@@ -53,13 +54,9 @@ function DjDeckRack({ children }: { children: React.ReactNode }) {
     if (!area || !rack) return;
     const measure = () => {
       if (window.innerWidth < 1024) return;
-      const width = Math.max(1560, area.clientWidth);
-      const naturalHeight = Math.max(1, rack.offsetHeight);
-      const widthScale = Math.min(1, area.clientWidth / width);
-      const desiredHeight = Math.ceil(naturalHeight * widthScale);
-      const scale = Math.min(widthScale, Math.max(1, area.clientHeight) / naturalHeight);
-      setLayout(previous => previous.width === width && previous.height === desiredHeight && Math.abs(previous.scale - scale) < .001
-        ? previous : { width, height: desiredHeight, scale });
+      const fitted = fitDjRack(area.clientWidth, area.clientHeight, rack.offsetHeight);
+      setLayout(previous => previous.width === fitted.width && previous.height === fitted.height && Math.abs(previous.scale - fitted.scale) < .0001
+        ? previous : fitted);
     };
     const observer = new ResizeObserver(measure);
     observer.observe(area);
