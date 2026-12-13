@@ -24,7 +24,7 @@ import { useGenerations } from './services/generations';
 import { observeTrayPlayerActions, publishTrayPlayback } from './services/runtimeTray';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
 import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
-import { isMusicEngine, isProfileMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
+import { isMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
 import { sendCompletedSongsNotification } from './services/songNotifications';
 // Resizable panel hook
 const PANEL_MAX_SHARE = 0.4;
