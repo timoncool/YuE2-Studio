@@ -9,6 +9,7 @@ import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type Visual
 import { useFloatable } from '../../services/useFloatable';
 import { VisualizerView, milkdropPresetNames, SPECTRUM_LOOK_IDS } from './VisualizerView';
 import { SHADER_LOOKS } from '../../services/visualizerShaders';
+import { VisualizerAudioControls, type VisualizerAudioSettings } from './VisualizerAudioControls';
 import { FailureNote, failureOf, type Failure } from '../kit/ErrorNote';
 
 /**
@@ -200,7 +201,7 @@ export const VisualizerControls: React.FC<{ onFullscreen: () => void; tone?: 'pa
   );
 };
 
-export const VisualizerPanel: React.FC = () => {
+export const VisualizerPanel: React.FC<{ audio: VisualizerAudioSettings }> = ({ audio }) => {
   const { t } = useI18n();
   const panel = useFloatable('visualizer', { x: window.innerWidth - 520, y: 72 });
   const [graph, setGraph] = useState<AudioGraph | null>(null);
@@ -296,6 +297,7 @@ export const VisualizerPanel: React.FC = () => {
             </button>
           </div>
         </div>
+        <div className="border-b border-zinc-200 px-2 py-1 dark:border-white/10"><VisualizerAudioControls audio={audio} /></div>
         <div className="relative overflow-hidden rounded-b-xl bg-black" style={{ height: view.fullscreen ? 'calc(100dvh - 90px)' : size.height }}>
           {graph ? (
             <VisualizerView
