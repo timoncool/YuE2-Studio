@@ -5,7 +5,23 @@
  * commands (next, previous) go to whichever window draws.
  */
 
-export type VisualizerEngine = 'milkdrop' | 'spectrum' | 'blackhole' | 'tunnel';
+import { isShaderLook, type ShaderLook } from './visualizerShaders';
+
+export type VisualizerEngine = 'milkdrop' | 'spectrum' | 'blackhole' | 'tunnel' | 'shaders';
+
+const IMMERSIVE_KEY = 'studio:visualizer-immersive';
+const immersiveListeners = new Set<(enabled: boolean) => void>();
+export function immersiveVisualizer(): boolean {
+  try { return localStorage.getItem(IMMERSIVE_KEY) === '1'; } catch { return false; }
+}
+export function setImmersiveVisualizer(enabled: boolean): void {
+  try { localStorage.setItem(IMMERSIVE_KEY, enabled ? '1' : '0'); } catch { /* optional preference */ }
+  immersiveListeners.forEach(listener => listener(enabled));
+}
+export function onImmersiveVisualizer(listener: (enabled: boolean) => void): () => void {
+  immersiveListeners.add(listener);
+  return () => immersiveListeners.delete(listener);
+}
 export type VisualizerPlace = 'closed' | 'panel' | 'window';
 
 export interface VisualizerState {
@@ -15,6 +31,7 @@ export interface VisualizerState {
   preset: string | null;
   /** The spectrum look, by id. */
   look: string;
+  shaderLook: ShaderLook;
   /** MilkDrop stays on the preset. */
   locked: boolean;
   /** MilkDrop moves on at random rather than in order. */
@@ -39,6 +56,7 @@ const DEFAULT: VisualizerState = {
   engine: 'milkdrop',
   preset: null,
   look: 'winamp',
+  shaderLook: 'Matrix rain',
   locked: false,
   random: true,
   showName: true,
@@ -52,6 +70,7 @@ function load(): VisualizerState {
     const saved = JSON.parse(localStorage.getItem(STORE) ?? 'null') as Partial<VisualizerState> | null;
     // where it is shown and fullscreen belong to this run
     const loaded = { ...DEFAULT, ...(saved ?? {}), place: 'closed' as const, fullscreen: false };
+    if (!isShaderLook(loaded.shaderLook)) loaded.shaderLook = DEFAULT.shaderLook;
     const jumpAt = Number(loaded.jumpAt);
     loaded.jumpAt = Number.isFinite(jumpAt) ? Math.min(1, Math.max(0, jumpAt)) : 0.45;
     return loaded;
@@ -67,7 +86,7 @@ const channel = typeof BroadcastChannel === 'undefined' ? null : new BroadcastCh
 
 function publish(next: VisualizerState, share: boolean): void {
   const jumpAt = Number(next.jumpAt);
-  state = { ...next, jumpAt: Number.isFinite(jumpAt) ? Math.min(1, Math.max(0, jumpAt)) : 0.45 };
+  state = { ...next, shaderLook: isShaderLook(next.shaderLook) ? next.shaderLook : DEFAULT.shaderLook, jumpAt: Number.isFinite(jumpAt) ? Math.min(1, Math.max(0, jumpAt)) : 0.45 };
   try {
     localStorage.setItem(STORE, JSON.stringify(state));
   } catch {
