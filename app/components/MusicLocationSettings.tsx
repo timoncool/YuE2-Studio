@@ -2,6 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { FolderOpen, Loader2, RotateCcw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { apiUrl } from '../services/apiBase';
+import { AlbumFolderImport } from './AlbumFolderImport';
 
 interface Location {
   directory: string;
@@ -106,6 +107,7 @@ export const MusicLocationSettings: React.FC = () => {
         </>
       )}
       {error && <p role="alert" className="text-xs text-rose-500">{error}</p>}
+      <AlbumFolderImport initialLocation={location?.directory} />
     </div>
   );
 };
