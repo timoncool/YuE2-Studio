@@ -20,6 +20,8 @@ import { supportsWindowsSongNotifications } from '../services/songNotifications'
 import { NotificationSettings } from './NotificationSettings';
 import { MusicLocationSettings } from './MusicLocationSettings';
 import { RuntimeSettings } from './RuntimeSettings';
+import { Switch } from './kit/Switch';
+import { persistentLibraryStrings, setPersistentFiltersEnabled, usePersistentFilters } from '../services/libraryBrowsePreferences';
 import { HubSettings } from './HubSettings';
 import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/issueReport';
 import { ProblemReportDialog } from './ProblemReportDialog';
@@ -80,6 +82,7 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, onNavigate, onClose, theme, onToggleTheme }) => {
   const { user, setDisplayName } = useAuth();
   const { t, language, setLanguage } = useI18n();
+  const persistentFilters = usePersistentFilters();
   const [requested, focus] = target.split(':');
   // engines live in the models section now; their old addresses still lead there
   const section = requested === 'engines' ? 'models' : requested;
@@ -278,6 +281,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                     onChange={next => { if (next !== theme) onToggleTheme(); }}
                     options={[{ id: 'light', label: t('light') }, { id: 'dark', label: t('dark') }]} />
                 </div>
+
+                <Switch checked={persistentFilters} onChange={setPersistentFiltersEnabled} label={persistentLibraryStrings[language].label} hint={persistentLibraryStrings[language].hint} />
 
                 <UiScaleSetting />
 
