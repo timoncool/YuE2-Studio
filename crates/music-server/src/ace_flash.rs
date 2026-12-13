@@ -161,9 +161,17 @@ pub(super) async fn load(state: &AppState, stop: Arc<AtomicBool>) -> anyhow::Res
         .await.context("Flash load task stopped")?
 }
 
+const TEXT_LIMIT: usize = 4096;
+
+fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
+    if request.instrumental_only == Some(true) { "" } else { request.lyrics.trim() }
+}
+
 fn validate(request: &CreateMusicJobRequest) -> anyhow::Result<i64> {
     anyhow::ensure!(!request.style.trim().is_empty(), "ACE Music V1 Flash needs a style description.");
-    anyhow::ensure!(request.style.encode_utf16().count() <= 8000 && request.lyrics.len() <= 65536, "Flash prompt or lyrics is too long.");
+    let characters = request.style.trim().chars().count() + submitted_lyrics(request).chars().count();
+    anyhow::ensure!(characters <= TEXT_LIMIT,
+        "ACE Music V1 Flash allows 4096 characters for style and lyrics combined. You have {characters}; shorten by {} characters.", characters.saturating_sub(TEXT_LIMIT));
     anyhow::ensure!(request.duration_seconds.is_none_or(|v| (1.0..=600.0).contains(&v)), "Flash duration must be 1–600 seconds.");
     anyhow::ensure!(request.semantic_tokens.is_none() && request.artist_reference.is_none()
         && request.cover_of.is_none() && request.backing_song_id.is_none()
@@ -450,10 +458,11 @@ mod platform {
         Ok(client.get(format!("{host}{route}")).send()?.error_for_status()?.json()?)
     }
 
-    fn post_json(client: &reqwest::blocking::Client, host: &str, route: &str, body: &Value) -> anyhow::Result<Value> {
+    fn post_json(client: &reqwest::blocking::Client, host: &str, route: &str, body: &Value, rejected_input: &mut bool) -> anyhow::Result<Value> {
         let response = client.post(format!("{host}{route}")).json(body).send()?;
         let status = response.status();
         let value: Value = response.json().context("Flash returned a non-JSON API response")?;
+        *rejected_input = status == reqwest::StatusCode::BAD_REQUEST && value["error"].is_string();
         anyhow::ensure!(status.is_success(), "Flash API {route} returned {status}: {}", value["error"].as_str().unwrap_or("unknown error"));
         Ok(value)
     }
@@ -557,17 +566,19 @@ mod platform {
     pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
         let _ = fs::write(dir.join("generation.log"), "Studio Flash generation requested.\n");
         let mut service = acquire(dir, stop, report)?;
+        let mut rejected_input = false;
         let result = (|| -> anyhow::Result<Vec<u8>> {
             let api = client(15)?;
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
             let mut body = json!({
                 "caption": request.style.trim(),
-                "lyrics": if request.instrumental_only == Some(true) { "" } else { &request.lyrics },
+                "lyrics": submitted_lyrics(request),
                 "seed": seed
             });
             if let Some(duration) = request.duration_seconds { body["duration"] = json!(duration); }
             report(MusicJobPhase::Synthesizing, "Flash models ready; submitting song.");
-            let session = post_json(&api, &service.host, "/api/sessions", &body)?;
+            diagnostic(dir, &format!("Submitting {} style + {} lyric characters", request.style.trim().chars().count(), submitted_lyrics(request).chars().count()));
+            let session = post_json(&api, &service.host, "/api/sessions", &body, &mut rejected_input)?;
             let id = session["id"].as_str().context("Flash API did not return a song ID")?;
             anyhow::ensure!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid Flash song ID");
             diagnostic(dir, &format!("Accepted Flash session {id}"));
@@ -624,13 +635,16 @@ mod platform {
             diagnostic(dir, &format!("Imported {} WAV bytes for session {id}", bytes.len()));
             Ok(bytes)
         })();
-        // On error or cancellation terminate the owned service, including any
-        // in-flight song. A successful song leaves the service warm.
-        if result.is_ok() && !stop.load(Ordering::SeqCst) {
+        // A definite input rejection creates no song. Preserve a verified idle
+        // service in that case; ambiguous or in-flight failures still unload.
+        if let Err(error) = &result { diagnostic(dir, &format!("{error:#}")); }
+        let safe_rejection = rejected_input && matches!(service.process.child.try_wait(), Ok(None))
+            && client(5).and_then(|api| get_json(&api, &service.host, "/api/info"))
+                .is_ok_and(|info| info["readiness"] == "ready" && info["busy"] == false);
+        if (result.is_ok() || safe_rejection) && !stop.load(Ordering::SeqCst) {
             keep(service);
         } else {
             RESIDENT.store(false, Ordering::Release);
-            if let Err(error) = &result { diagnostic(dir, &format!("{error:#}")); }
             drop(service);
         }
         result
@@ -677,6 +691,20 @@ mod tests {
         assert!(installed(root));
         std::fs::remove_file(root.join("models/decoder/decoder.safetensors")).unwrap();
         assert!(!installed(root));
+    }
+
+    #[test]
+    fn flash_enforces_combined_text_limit_without_truncation() {
+        let mut request = CreateMusicJobRequest { style: "é".repeat(1024), lyrics: "🎵".repeat(3072), seed: Some(0), ..Default::default() };
+        assert!(validate(&request).is_ok());
+        request.lyrics.push('x');
+        assert!(validate(&request).is_err());
+        request.instrumental_only = Some(true);
+        assert!(validate(&request).is_ok());
+        request.style = "x".repeat(4097);
+        assert!(validate(&request).is_err());
+        request.style = "  ".into();
+        assert!(validate(&request).is_err());
     }
 
     #[test]
