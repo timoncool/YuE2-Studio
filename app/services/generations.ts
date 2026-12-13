@@ -110,8 +110,9 @@ function withJobStatus(entry: Song, job: YueJob): Song {
     if (job.phase === 'synthesizing') stage = 'stageRenderingTrack';
   }
   if (job.status === 'running' && job.phase === 'extracting_vocals') stage = 'stageExtractingVocals';
-  return current.stage === stage && current.stageDetail === undefined && current.progress === undefined
-    ? current : { ...current, stage, stageDetail: undefined, progress: undefined };
+  const stageDetail = job.id.startsWith('audio-cpp-flash-') && job.status === 'running' ? job.message || undefined : undefined;
+  return current.stage === stage && current.stageDetail === stageDetail && current.progress === undefined
+    ? current : { ...current, stage, stageDetail, progress: undefined };
 }
 
 /** The tracks a job makes: its songs times the variations of each. */
