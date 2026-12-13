@@ -6,7 +6,7 @@ import { I18nProvider, useI18n } from './context/I18nContext';
 import { receiveVisualizerFeed, type ReceivedFeed } from './services/visualizerFeed';
 import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
-import { EngineTabs, VisualizerControls, VisualizerPresetPicker } from './components/player/VisualizerPanel';
+import { VisualizerControls, VisualizerPresetPicker } from './components/player/VisualizerPanel';
 import { X } from 'lucide-react';
 import { onVisualizer, setVisualizer, visualizer } from './services/visualizerState';
 
@@ -23,6 +23,8 @@ const Window: React.FC = () => {
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [bar, setBar] = useState(true);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
   const [view, setView] = useState(visualizer);
   useEffect(() => onVisualizer(setView), []);
   const name = view.engine === 'milkdrop'
@@ -107,9 +109,9 @@ const Window: React.FC = () => {
   return (
     <div className="relative h-full w-full">
       <VisualizerView context={feed.context} source={feed.source} onFullscreen={fullscreen} onEscape={escape} />
-      <div className={`absolute left-1/2 top-3 z-20 w-[min(760px,calc(100%-24px))] -translate-x-1/2 transition-opacity ${bar ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
+      <div className={`absolute left-1/2 top-3 z-20 w-[min(760px,calc(100%-24px))] -translate-x-1/2 transition-opacity ${bar || hovered || focused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
-          <EngineTabs />
           <VisualizerPresetPicker />
           <span className="min-w-0 flex-1 truncate text-center text-[11px] text-zinc-200" title={name}>{name}</span>
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
