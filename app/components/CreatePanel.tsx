@@ -532,7 +532,6 @@ const ExpandedTextEditor: React.FC<{
       return Number.isFinite(saved) && saved >= 12 ? clampTextEditorSize(saved) : 18;
     } catch { return 18; }
   });
-  const [wheelZoom, setWheelZoom] = useState(false);
   const changeSize = useCallback((delta: number) => setFontSize(size => clampTextEditorSize(size + delta)), []);
   useEffect(() => {
     try { window.localStorage.setItem(TEXT_EDITOR_ZOOM_KEY, String(fontSize)); } catch { /* preference is optional */ }
@@ -552,14 +551,22 @@ const ExpandedTextEditor: React.FC<{
     const node = dialog.current;
     if (!node) return;
     const onWheel = (event: WheelEvent) => {
-      const overSizeControl = event.target instanceof Element && Boolean(event.target.closest('[data-editor-zoom]'));
-      if (!(event.ctrlKey || event.metaKey || wheelZoom || overSizeControl) || event.deltaY === 0) return;
+      const delta = event.deltaY || event.deltaX;
+      if (!delta) return;
+      if (event.shiftKey) {
+        const target = event.target instanceof Element ? event.target.closest('textarea') : null;
+        if (target) {
+          event.preventDefault();
+          target.scrollTop += delta * (event.deltaMode === 1 ? fontSize * 1.6 : event.deltaMode === 2 ? target.clientHeight : 1);
+        }
+        return;
+      }
       event.preventDefault();
-      changeSize(event.deltaY < 0 ? 2 : -2);
+      changeSize(delta < 0 ? 2 : -2);
     };
     node.addEventListener('wheel', onWheel, { passive: false });
     return () => node.removeEventListener('wheel', onWheel);
-  }, [changeSize, wheelZoom]);
+  }, [changeSize, fontSize]);
 
   return (
     <dialog ref={dialog} role="dialog" aria-modal="true" aria-label={title}
@@ -579,14 +586,10 @@ const ExpandedTextEditor: React.FC<{
             <button type="button" className="min-w-14 rounded px-2 py-1 text-xs tabular-nums hover:bg-zinc-200 dark:hover:bg-white/10" aria-label="Reset text size" title="Reset text size (scroll to zoom)" onClick={() => setFontSize(18)}>{fontSize} px</button>
             <button type="button" className={ICON} aria-label="Increase text size" title="Increase text size" disabled={fontSize >= 48} onClick={() => changeSize(2)}>A+</button>
           </div>
-          <label className="flex items-center gap-2 text-xs text-zinc-600 dark:text-zinc-300">
-            <input type="checkbox" checked={wheelZoom} onChange={event => setWheelZoom(event.target.checked)} className="accent-pink-500" />
-            Wheel zoom
-          </label>
           <button type="button" onClick={onClose} className={ICON} aria-label={closeLabel} title={closeLabel}><X size={20} /></button>
         </header>
         <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-zinc-500 dark:text-zinc-400">
-          <span>Ctrl + mouse wheel to resize text · Esc to close</span>
+          <span>Mouse wheel to resize text · Shift + wheel to scroll · Esc to close</span>
           {status ?? <span className="tabular-nums">{fields.reduce((count, field) => count + Array.from(field.value).length, 0).toLocaleString()} characters</span>}
         </div>
         <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
