@@ -8,6 +8,9 @@ import { RightSidebar } from './components/RightSidebar';
 import { Player } from './components/Player';
 import type { LegacySource } from './components/LegacyLibraryPreview';
 import { LibraryView } from './components/LibraryView';
+import { PlaylistCover, playlistSongs } from './components/PlaylistEditor';
+import { Tabs } from './components/kit/Tabs';
+import { isBrowseString, isCreateBrowserTab, startupBrowserView, useBrowsePreference, usePersistentFilters, writeBrowsePreference, type CreateBrowserTab } from './services/libraryBrowsePreferences';
 import { CreatePlaylistModal, AddToPlaylistModal } from './components/PlaylistModals';
 import { CoverRegenModal } from './components/CoverRegenModal';
 import { ReplayModal } from './components/ReplayModal';
@@ -586,7 +589,13 @@ function AppContent() {
     setMigrationOffer(false);
     try { localStorage.setItem('studio.legacyLibraryOfferSeen', '1'); } catch { /* Private window. */ }
   };
-  const [currentView, setCurrentView] = useState<View>('create');
+  const [currentView, setCurrentView] = useState<View>(() => window.location.pathname === '/library' ? 'library' : window.location.pathname === '/' ? startupBrowserView() : 'create');
+  const persistentFilters = usePersistentFilters();
+  useEffect(() => {
+    if (currentView === 'create' || currentView === 'library') writeBrowsePreference('startup', currentView);
+  }, [currentView, persistentFilters]);
+  const [createBrowserTab, setCreateBrowserTab] = useBrowsePreference<CreateBrowserTab>('create.tab', 'songs', isCreateBrowserTab);
+  const [createBrowserCollectionId, setCreateBrowserCollectionId] = useBrowsePreference('create.collection', '', isBrowseString);
   const [searchQuery, setSearchQuery] = useState('');
   useEffect(() => {
     if (!recogniseReturn) return;
@@ -890,6 +899,13 @@ function AppContent() {
       ? song.playlistId === createScope.id
       : inside.has(song.id)));
   }, [generations.songs, createScope]);
+  const browseCollections = playlists.filter(p => createBrowserTab === 'albums' ? p.kind === 'album' : p.kind !== 'album');
+  const browseCollection = createBrowserTab === 'songs' ? undefined : browseCollections.find(p => p.id === createBrowserCollectionId);
+  const browseSongs = browseCollection ? playlistSongs(browseCollection, librarySongs) : createSongs;
+  const chooseBrowserTab = (tab: CreateBrowserTab) => {
+    setCreateBrowserTab(tab);
+    setCreateBrowserCollectionId('');
+  };
 
   // The library asked for while the service was still starting came back
   // empty; once the service answers again it is read afresh.
@@ -1027,12 +1043,15 @@ function AppContent() {
 
   // URL Routing Effect
   useEffect(() => {
+    let initial = true;
     const handleUrlChange = () => {
       const path = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
+      const restore = initial && path === '/';
+      initial = false;
 
       if (path === '/create' || path === '/') {
-        setCurrentView('create');
+        setCurrentView(restore ? startupBrowserView() : 'create');
         setMobileShowList(false);
       } else if (path === '/library') {
         setCurrentView('library');
@@ -2177,9 +2196,34 @@ function AppContent() {
               ${!mobileShowList ? 'hidden md:flex' : 'flex'}
               min-h-0 min-w-0 flex-1 flex-col h-full overflow-hidden bg-white dark:bg-suno transition-colors duration-300
             `}>
-              <SongList
-                songs={createSongs}
-                scopeName={createScope?.name}
+              <div className="shrink-0 px-4 pt-3 sm:px-6">
+                <Tabs<CreateBrowserTab> value={createBrowserTab} onChange={chooseBrowserTab} label={t('library')} options={[
+                  { value: 'songs', label: t('allSongs') },
+                  { value: 'albums', label: t('albums'), count: playlists.filter(p => p.kind === 'album').length },
+                  { value: 'playlists', label: t('playlists'), count: playlists.filter(p => p.kind !== 'album').length },
+                ]} />
+                {browseCollection && <button type="button" onClick={() => setCreateBrowserCollectionId('')} className="mb-2 text-sm font-semibold text-pink-600 hover:underline dark:text-pink-300">← {createBrowserTab === 'albums' ? t('albums') : t('playlists')}</button>}
+              </div>
+              {createBrowserTab !== 'songs' && !browseCollection ? (
+                <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-24 sm:p-6">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4">
+                    {browseCollections.map(collection => {
+                      const songs = playlistSongs(collection, librarySongs);
+                      return <button type="button" key={collection.id} onClick={() => setCreateBrowserCollectionId(collection.id)}
+                        className="min-w-0 rounded-lg border border-zinc-200 bg-white p-3 text-left transition-colors hover:border-pink-400 dark:border-white/5 dark:bg-zinc-900/40 dark:hover:border-pink-500">
+                        <div className="mb-3 aspect-square overflow-hidden rounded-md"><PlaylistCover playlist={collection} songs={songs} className="h-full w-full" /></div>
+                        <span className="block truncate font-semibold text-zinc-900 dark:text-white">{collection.name}</span>
+                        <span className="block truncate text-xs text-zinc-500">{collection.description || songCount(songs.length)}</span>
+                      </button>;
+                    })}
+                  </div>
+                  {browseCollections.length === 0 && <p className="mt-3 text-sm text-zinc-500">{t('noSongsYet')}</p>}
+                </div>
+              ) : <SongList
+                key={browseCollection ? `create-collection:${browseCollection.id}` : 'create'}
+                orderKey={browseCollection ? `create-collection:${browseCollection.id}` : 'create'}
+                songs={browseSongs}
+                scopeName={browseCollection?.name ?? createScope?.name}
                 loading={libraryRead.isPending}
                 librarySongs={librarySongs}
                 collections={playlists}
@@ -2187,7 +2231,7 @@ function AppContent() {
                 selectedSong={selectedSong}
                 likedSongIds={likedSongIds}
                 isPlaying={isPlaying}
-                onPlay={playSong}
+                onPlay={browseCollection ? playFromPlaylist(browseCollection.id) : playSong}
                 onSelect={(s) => {
                   setSelectedSong(s);
                   setShowRightSidebar(true);
@@ -2210,7 +2254,7 @@ function AppContent() {
                 onCancelAll={() => void generations.cancelAll()}
                 onResetAll={stopEverything}
                 activeJobCount={generations.activeJobCount}
-              />
+              />}
             </div>
 
             </div>
