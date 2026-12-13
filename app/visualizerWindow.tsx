@@ -8,6 +8,7 @@ import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
 import { VisualizerControls, VisualizerPresetPicker } from './components/player/VisualizerPanel';
 import { X } from 'lucide-react';
+import { VisualizerAudioControls, useRemoteVisualizerAudio } from './components/player/VisualizerAudioControls';
 import { onVisualizer, setVisualizer, visualizer } from './services/visualizerState';
 
 /**
@@ -19,6 +20,7 @@ import { onVisualizer, setVisualizer, visualizer } from './services/visualizerSt
 
 const Window: React.FC = () => {
   const { t } = useI18n();
+  const audio = useRemoteVisualizerAudio();
   const [feed, setFeed] = useState<ReceivedFeed | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
@@ -118,6 +120,7 @@ const Window: React.FC = () => {
           <button type="button" onClick={escape} title={t('close')} className="rounded-sm p-1 text-zinc-300 hover:bg-white/10 hover:text-white">
             <X size={15} />
           </button>
+          <VisualizerAudioControls audio={audio} />
         </div>
       </div>
       {waiting && (
