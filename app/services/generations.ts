@@ -36,6 +36,15 @@ const STAGE_LABEL: Record<YueProgress['stage'], string> = {
 type Notify = (message: string, type: 'success' | 'error' | 'info') => void;
 type JobResponse = YueJob & { error?: string };
 
+function notifyJobFailure(job: JobResponse, language: Parameters<typeof songErrorText>[1], fallback: string, notify: Notify) {
+  const message = songErrorText(job, language, fallback);
+  const detail = job.error || job.message;
+  if (detail && detail !== message) {
+    const action: ToastAction = { label: serviceErrorStrings[language].failureReason_technical, detail };
+    window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
+  } else notify(message, 'error');
+}
+
 
 interface GenerationOptions {
   /** The engine is up; before that there are no jobs to follow. */
@@ -338,7 +347,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
     if (made.length === 0) {
       removeCards(finished);
       generationFailed();
-      notify(songErrorText(job, language, t('generationFailed')), 'error');
+      notifyJobFailure(job, language, t('generationFailed'), notify);
       return;
     }
     const note = takePendingNote(finished.id, made, noteError);
@@ -380,7 +389,7 @@ export function useGenerations({ enabled, notify, onFinished, onCompleted }: Gen
         void queryClient.invalidateQueries({ queryKey: endedJobsKey });
         if (job.status === 'failed') {
           generationFailed();
-          notify(songErrorText(job, language, t('generationFailed')), 'error');
+          notifyJobFailure(job, language, t('generationFailed'), notify);
         } else notify(t('generationStopped'), 'info');
       }
       // still queued or running: the list was read before this job was sent
