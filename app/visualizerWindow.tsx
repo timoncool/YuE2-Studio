@@ -6,7 +6,7 @@ import { I18nProvider, useI18n } from './context/I18nContext';
 import { receiveVisualizerFeed, type ReceivedFeed } from './services/visualizerFeed';
 import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
-import { EngineTabs, VisualizerControls } from './components/player/VisualizerPanel';
+import { EngineTabs, VisualizerControls, VisualizerPresetPicker } from './components/player/VisualizerPanel';
 import { X } from 'lucide-react';
 import { onVisualizer, setVisualizer, visualizer } from './services/visualizerState';
 
@@ -31,7 +31,7 @@ const Window: React.FC = () => {
       ? t('vizBlackHole')
       : view.engine === 'tunnel'
         ? t('vizTunnel')
-        : t(`vizLook_${view.look}` as never);
+        : view.engine === 'shaders' ? view.shaderLook : t(`vizLook_${view.look}` as never);
 
   // the page's own menu (save image, inspect) has no place over the picture
   useEffect(() => {
@@ -108,8 +108,9 @@ const Window: React.FC = () => {
     <div className="relative h-full w-full">
       <VisualizerView context={feed.context} source={feed.source} onFullscreen={fullscreen} onEscape={escape} />
       <div className={`absolute left-1/2 top-3 z-20 w-[min(760px,calc(100%-24px))] -translate-x-1/2 transition-opacity ${bar ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-        <div className="flex items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
           <EngineTabs />
+          <VisualizerPresetPicker />
           <span className="min-w-0 flex-1 truncate text-center text-[11px] text-zinc-200" title={name}>{name}</span>
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
           <button type="button" onClick={escape} title={t('close')} className="rounded-sm p-1 text-zinc-300 hover:bg-white/10 hover:text-white">
