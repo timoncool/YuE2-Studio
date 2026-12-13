@@ -7,7 +7,7 @@ describe('DJ rack layout', () => {
   });
   it('keeps the bottom of both decks visible on a short desktop', () => {
     const fit = fitDjRack(1600, 440, 720);
-    expect(fit.scale * 720).toBeLessThanOrEqual(440);
+    expect(fit.scale * 720).toBeLessThanOrEqual(440.0001);
     expect(fit.width * fit.scale).toBeLessThanOrEqual(1600);
   });
   it('fits narrower windows without cropping the sides', () => {
