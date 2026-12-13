@@ -586,7 +586,8 @@ mod platform {
                 update("model_download", bytes);
             }
             update("verify_models", bytes);
-            anyhow::ensure!(bytes == model.bytes && format!("{:x}",hash.finalize()) == model.sha, "GGUF size or SHA-256 mismatch; upstream file may have changed.");
+            let digest = hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect::<String>();
+            anyhow::ensure!(bytes == model.bytes && digest == model.sha, "GGUF size or SHA-256 mismatch; upstream file may have changed.");
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
             file.as_file().sync_all()?;
             file.persist(target).map_err(|e| e.error)?;
