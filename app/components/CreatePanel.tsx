@@ -20,7 +20,7 @@ import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
 import {
   AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Ellipsis, FileAudio, FileMusic, FolderOpen, Loader2,
-  Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
+  Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight, Maximize2,
 } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import type { MusicEngine, Playlist, Song, YueCot, YueHarmony, YueOutputFormat, YueRequest, YueSampling } from '../types';
@@ -498,6 +498,109 @@ const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> &
   return <textarea ref={node} value={value} rows={minRows} {...rest} />;
 };
 
+type ExpandedTextField = {
+  label: string;
+  value: string;
+  onChange: (value: string) => void;
+  placeholder?: string;
+  handlers?: React.TextareaHTMLAttributes<HTMLTextAreaElement>;
+};
+
+const TEXT_EDITOR_ZOOM_KEY = 'yue:create-text-editor-font-size';
+const clampTextEditorSize = (size: number) => Math.max(12, Math.min(48, size));
+
+/** Edit the live Create draft. The modal top layer escapes panel clipping
+ * and prevents keyboard focus from reaching the underlying Create form. */
+const ExpandedTextEditor: React.FC<{
+  title: string;
+  fields: ExpandedTextField[];
+  closeLabel: string;
+  onClose: () => void;
+  status?: React.ReactNode;
+}> = ({ title, fields, closeLabel, onClose, status }) => {
+  const dialog = useRef<HTMLDialogElement>(null);
+  const [fontSize, setFontSize] = useState(() => {
+    try {
+      const saved = Number(window.localStorage.getItem(TEXT_EDITOR_ZOOM_KEY));
+      return Number.isFinite(saved) && saved >= 12 ? clampTextEditorSize(saved) : 18;
+    } catch { return 18; }
+  });
+  const changeSize = useCallback((delta: number) => setFontSize(size => clampTextEditorSize(size + delta)), []);
+  useEffect(() => {
+    try { window.localStorage.setItem(TEXT_EDITOR_ZOOM_KEY, String(fontSize)); } catch { /* preference is optional */ }
+  }, [fontSize]);
+  useLayoutEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    const previous = node.ownerDocument.activeElement;
+    node.showModal();
+    node.querySelector('textarea')?.focus();
+    return () => {
+      if (node.open) node.close();
+      if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
+    };
+  }, []);
+  useEffect(() => {
+    const node = dialog.current;
+    if (!node) return;
+    const onWheel = (event: WheelEvent) => {
+      const delta = event.deltaY || event.deltaX;
+      if (!delta) return;
+      if (event.shiftKey) {
+        const target = event.target instanceof Element ? event.target.closest('textarea') : null;
+        if (target) {
+          event.preventDefault();
+          target.scrollTop += delta * (event.deltaMode === 1 ? fontSize * 1.6 : event.deltaMode === 2 ? target.clientHeight : 1);
+        }
+        return;
+      }
+      event.preventDefault();
+      changeSize(delta < 0 ? 2 : -2);
+    };
+    node.addEventListener('wheel', onWheel, { passive: false });
+    return () => node.removeEventListener('wheel', onWheel);
+  }, [changeSize, fontSize]);
+
+  return (
+    <dialog ref={dialog} role="dialog" aria-modal="true" aria-label={title}
+      onCancel={event => { event.preventDefault(); onClose(); }}
+      onKeyDown={event => {
+        if (event.key === 'Enter' && (event.ctrlKey || event.metaKey)) {
+          event.preventDefault();
+          event.stopPropagation();
+        }
+      }}
+      className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-zinc-50 p-0 text-zinc-900 dark:bg-suno-panel dark:text-white">
+      <div className="flex h-full min-h-0 flex-col">
+        <header className="flex shrink-0 flex-wrap items-center gap-3 border-b border-zinc-200 px-4 py-3 dark:border-white/10">
+          <h2 className="mr-auto text-lg font-semibold">{title}</h2>
+          <div data-editor-zoom className="flex items-center gap-1 rounded-lg border border-zinc-200 p-1 dark:border-white/10">
+            <button type="button" className={ICON} aria-label="Decrease text size" title="Decrease text size" disabled={fontSize <= 12} onClick={() => changeSize(-2)}>A−</button>
+            <button type="button" className="min-w-14 rounded px-2 py-1 text-xs tabular-nums hover:bg-zinc-200 dark:hover:bg-white/10" aria-label="Reset text size" title="Reset text size (scroll to zoom)" onClick={() => setFontSize(18)}>{fontSize} px</button>
+            <button type="button" className={ICON} aria-label="Increase text size" title="Increase text size" disabled={fontSize >= 48} onClick={() => changeSize(2)}>A+</button>
+          </div>
+          <button type="button" onClick={onClose} className={ICON} aria-label={closeLabel} title={closeLabel}><X size={20} /></button>
+        </header>
+        <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 px-4 py-2 text-xs text-zinc-500 dark:text-zinc-400">
+          <span>Mouse wheel to resize text · Shift + wheel to scroll · Esc to close</span>
+          {status ?? <span className="tabular-nums">{fields.reduce((count, field) => count + Array.from(field.value).length, 0).toLocaleString()} characters</span>}
+        </div>
+        <div className="flex min-h-0 flex-1 flex-col gap-3 overflow-y-auto px-4 pb-4">
+          {fields.map(field => (
+            <label key={field.label} className="flex min-h-0 flex-1 flex-col gap-1">
+              {fields.length > 1 && <span className="shrink-0 text-xs font-semibold text-zinc-500">{field.label}</span>}
+              <textarea {...field.handlers} aria-label={field.label} value={field.value} placeholder={field.placeholder}
+                onChange={event => field.onChange(event.target.value)} spellCheck={false}
+                style={{ fontSize, lineHeight: 1.6 }}
+                className={`${CONTROL} min-h-0 flex-1 resize-none overflow-y-auto font-mono custom-scrollbar`} />
+            </label>
+          ))}
+        </div>
+      </div>
+    </dialog>
+  );
+};
+
 /** Seven knobs of one autoregressive stage, each defaulting to the checkpoint. */
 const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; language: keyof typeof createTextStrings; maxTokensCap?: number; minTokensHint?: string }> = ({ value, defaults, onChange, t, language, maxTokensCap, minTokensHint }) => {
   const text = createTextStrings[language];
@@ -866,6 +969,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const styleHintsId = React.useId();
   const magentaReady = magentaReference ? magentaTracks.some(track => track.id === magentaReference) : Boolean(style.trim());
   const [lyrics, setLyricsState] = useState(() => keptText(draft, 'lyrics'));
+  const [expandedText, setExpandedText] = useState<'style' | 'lyrics' | null>(null);
   const setLyrics = useCallback((value: React.SetStateAction<string>) => {
     aceTextEdits.current.lyrics += 1;
     setLyricsState(value);
@@ -3507,11 +3611,24 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     </Card>
   );
 
+  const expandTextButton = (kind: 'style' | 'lyrics') => {
+    const label = kind === 'lyrics' ? t('lyrics') : tt('styleCardTitle');
+    const action = `Open full screen editor — ${label}`;
+    return <button type="button" onClick={() => setExpandedText(kind)} className={ICON} aria-label={action} title={action}><Maximize2 size={14} aria-hidden /></button>;
+  };
+  const expandedTextFields: ExpandedTextField[] = expandedText === 'lyrics'
+    ? [{ label: t('lyrics'), value: lyrics, onChange: setLyrics, placeholder: '[Verse 1]\n…\n\n[Chorus]\n…', handlers: lyricsAltCodeHandlers }]
+    : miniMaxEngine
+      ? ([['globalMetadata', mmText.globalMetadata, mmText.globalMetadataPlaceholder], ['vocalDetails', mmText.vocalDetails, mmText.vocalDetailsPlaceholder],
+          ['arrangement', mmText.arrangementSection, mmText.arrangementPlaceholder]] as const)
+          .map(([key, label, placeholder]) => ({ label, value: mmPanes[key], placeholder, onChange: value => setMmPane(key, value) }))
+      : [{ label: tt('styleCardTitle'), value: style, onChange: setStyle, placeholder: tt('stylePlaceholder') }];
+
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col overscroll-contain bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white [@media(max-height:720px)]:overflow-y-auto custom-scrollbar"
       onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
-        if (newPlaylistOpen || editorOpen || takeChoiceOpen || pendingLyrics !== null) return;
+        if (newPlaylistOpen || editorOpen || expandedText || takeChoiceOpen || pendingLyrics !== null) return;
         if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"], [data-own-enter]')) return;
         event.preventDefault();
         submit();
@@ -3706,7 +3823,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 </div>
                 {issueAt('voice')}
               </Card>}
-              <Card title={miDasheng || vevo2 || soulx || (magenta && magentaReference) ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}>
+              <Card title={miDasheng || vevo2 || soulx || (magenta && magentaReference) ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}
+                actions={!vevo2 && !soulx && !miDasheng && !(magenta && magentaReference) ? expandTextButton('style') : undefined}>
                 <input value={name} onChange={event => typeName(event.target.value)} placeholder={t('untitled')}
                   aria-label={t('untitled')} className={CONTROL + ' mb-2'} />
                 {miniMaxEngine ? <>
@@ -3725,10 +3843,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 {issueAt('style')}
               </Card>
               {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div>{issueAt('scene')}</Card> : hasLyricsField && <Card title={t('lyrics')}
-                actions={miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+                actions={<>{expandTextButton('lyrics')}{miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
-                </span> : undefined}>
+                </span> : null}</>}>
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
                   aria-label={t('lyrics')} data-create-field="lyrics" />
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
@@ -4081,6 +4199,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             icon={<Music2 size={13} />}
             actions={
               <>
+                {expandTextButton('style')}
                 <button type="button" onClick={() => (assistantReady ? void askAssistant('style') : openAssistantSetup())} disabled={assistantReady && (assisting !== null)} className={ICON} title={assistantReady ? tt('writeStyle') : t('setUpAssistant')}>
                   {assisting === 'style' ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} className="text-pink-500" />}
                 </button>
@@ -4169,6 +4288,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             fold="lyrics"
             actions={
               <>
+                {expandTextButton('lyrics')}
                 <button type="button" onClick={() => (assistantReady ? void layOutLyrics() : openAssistantSetup())} disabled={assistantReady && (assisting !== null || !lyrics.trim())} className={ICON} title={assistantReady ? t('formatLyrics') : t('setUpAssistant')}>
                   {assisting === 'sections' ? <Loader2 size={14} className="animate-spin" /> : <Tags size={14} />}
                 </button>
@@ -4644,6 +4764,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             }
           }}
         />
+      )}
+      {expandedText && (
+        <ExpandedTextEditor title={expandedText === 'lyrics' ? t('lyrics') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}
+          fields={expandedTextFields} closeLabel={t('close')} onClose={() => setExpandedText(null)} />
       )}
       {pendingLyrics !== null && (
         <ConfirmDialog
