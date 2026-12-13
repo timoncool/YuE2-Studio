@@ -217,7 +217,7 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         style: request.style.clone(), lyrics: request.lyrics.clone(), duration_seconds: request.duration_seconds.unwrap_or_default(),
         generation_settings: settings, song: None, songs: vec![],
         message: "ACE Music V1 Flash: preparing official local runtime.".into(), code: None, params: None,
-        playlist_id: request.playlist_id.clone(), laid: None, card_memory_short: false, tracks_asked: Some(1),
+        playlist_id: request.playlist_id.clone(), laid: None, card_memory_short: false, tracks_asked: None,
     };
     request.seed = Some(seed);
     if let Err(e) = state.library.save_music_job(&stored_job(&job, json!(request), attempt)) {
@@ -231,8 +231,22 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
     let format = job.generation_settings["output_format"].as_str().unwrap_or("flac").to_owned();
     let fade = (request.fade_in.unwrap_or_default().max(0.0), request.fade_out.unwrap_or_default().max(0.0));
     tokio::spawn(async move {
+        let runtime = tokio::runtime::Handle::current();
+        let jobs = state.jobs.clone();
+        let job_id = job.id.clone();
         let outcome = tokio::task::spawn_blocking(move || {
-            let bytes = platform::generate(&dir, &request, seed, &worker_stop)?;
+            let report = |phase: MusicJobPhase, message: &str| {
+                runtime.block_on(async {
+                    if let Some(job) = jobs.write().await.get_mut(&job_id) {
+                        if matches!(job.status, MusicJobStatus::Running) && !worker_stop.load(Ordering::SeqCst) {
+                            job.phase = phase;
+                            job.message = message.to_owned();
+                        }
+                    }
+                });
+            };
+            let bytes = platform::generate(&dir, &request, seed, &worker_stop, &report)?;
+            report(MusicJobPhase::Encoding, "Encoding audio and preparing library import.");
             native_music_jobs::shape_output(bytes, &format, bitrate, fade)
         }).await.context("Flash generation task stopped").and_then(|result| result);
         audio_cpp_music::complete_flash(&state, &job.id, outcome, &stop).await;
@@ -359,7 +373,7 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool) -> anyhow::Result<Vec<u8>> {
+    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         let work = tempfile::tempdir_in(dir)?;
         let lyrics = work.path().join("lyrics.txt");
@@ -375,6 +389,7 @@ mod platform {
         cmd.args(["serve", "--port", &port_arg, "--models"]).arg(dir.join("models"))
             .arg("--out").arg(work.path().join("library"));
         let service_log = dir.join("generation-service.log");
+        report(MusicJobPhase::Preparing, "Starting Flash service and loading GPU models (generation-service.log).");
         let mut service = Process::start(cmd, &service_log)?;
         let client = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build()?;
         let began = Instant::now();
@@ -399,6 +414,7 @@ mod platform {
         if let Some(duration) = request.duration_seconds { cmd.args(["--duration", &duration.to_string()]); }
         cmd.arg("--").arg(request.style.trim());
         let log = dir.join("generation.log");
+        report(MusicJobPhase::Synthesizing, "Flash models loaded; generating music (generation.log).");
         let mut run = Process::start(cmd, &log)?;
         run.wait(stop, Duration::from_secs(3600), &log)?;
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
@@ -411,7 +427,7 @@ mod platform {
 mod platform {
     use super::*;
     pub(super) fn setup(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash setup is Windows x64 only in this integration.") }
-    pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool) -> anyhow::Result<Vec<u8>> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
+    pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool, _: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
 }
 
 #[cfg(test)]
