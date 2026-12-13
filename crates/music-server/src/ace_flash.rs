@@ -80,6 +80,11 @@ pub(super) fn catalog(root: Option<&Path>) -> Value {
         (status.stop.is_some(), status.stage, status.archive_bytes, status.started.map(|s| s.elapsed().as_secs()), status.done, status.error.clone())
     };
     let observed_bytes = if busy { root.map(|r| model_bytes_on_disk(&directory(r).join("models"))).unwrap_or(0) } else { 0 };
+    let log_age_seconds = if busy {
+        let log = match stage { "runtime_setup" => Some("setup.log"), "model_download" => Some("download.log"), _ => None };
+        root.zip(log).and_then(|(r, log)| std::fs::metadata(directory(r).join(log)).ok())
+            .and_then(|m| m.modified().ok()).and_then(|t| t.elapsed().ok()).map(|d| d.as_secs())
+    } else { None };
     let supported = cfg!(all(windows, target_arch = "x86_64")) && hardware::hardware().card_cuda.is_some();
     let ready = supported && !busy && root.is_some_and(|root| installed(&directory(root)));
     let missing = if !supported { vec!["Windows x64 with NVIDIA CUDA GPU"] }
@@ -99,6 +104,7 @@ pub(super) fn catalog(root: Option<&Path>) -> Value {
             "downloaded_bytes": if stage == "archive" { archive_bytes } else { 0 },
             "total_bytes": if stage == "archive" { ARCHIVE_BYTES as u64 } else { 0 },
             "stage": stage, "elapsed_seconds": elapsed_seconds, "model_bytes_on_disk": observed_bytes,
+            "log_age_seconds": log_age_seconds,
             "done": done, "error": error
         }) } else { Value::Null }
     })
@@ -411,6 +417,16 @@ mod platform {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn model_disk_usage_counts_nested_partial_files() {
+        let dir = tempfile::tempdir().unwrap();
+        assert_eq!(model_bytes_on_disk(&dir.path().join("missing")), 0);
+        std::fs::create_dir(dir.path().join("lm")).unwrap();
+        std::fs::write(dir.path().join("lm/model.part"), vec![0; 4096]).unwrap();
+        std::fs::write(dir.path().join("config.json"), b"{}").unwrap();
+        assert_eq!(model_bytes_on_disk(dir.path()), 4098);
+    }
+
     #[test]
     fn model_readiness_accepts_official_weight_filenames() {
         let dir = tempfile::tempdir().unwrap();
