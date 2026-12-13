@@ -701,6 +701,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const miniMaxH3 = audioFamily === 'minimax_h3';
   const aceFlash = audioFamily === 'ace_music_flash';
   const [flashInstrumental, setFlashInstrumental] = useState(false);
+  const [flashExtendedText, setFlashExtendedText] = useState(false);
   const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -874,8 +875,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const styleHintsId = React.useId();
   const magentaReady = magentaReference ? magentaTracks.some(track => track.id === magentaReference) : Boolean(style.trim());
   const [lyrics, setLyricsState] = useState(() => keptText(draft, 'lyrics'));
-  const flashTextCount = Array.from(style.trim()).length + (flashInstrumental ? 0 : Array.from(lyrics.replace(/\r\n?/g, '\n').trim()).length);
-  const flashTextOver = flashTextCount > 4096;
+  const flashTextCount = Array.from(finishedStyle(style)).length + (flashInstrumental ? 0 : Array.from(lyrics.replace(/\r\n?/g, '\n').trim()).length);
+  const flashTextLimit = flashExtendedText ? 8192 : 4096;
+  const flashTextOver = flashTextCount > flashTextLimit;
   const setLyrics = useCallback((value: React.SetStateAction<string>) => {
     aceTextEdits.current.lyrics += 1;
     setLyricsState(value);
@@ -1892,7 +1894,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           original: typeof settings.cover_of === 'string' ? settings.cover_of : song.derived?.from ?? '',
           abc: typeof settings.abc === 'string' ? settings.abc : '',
         });
-        native.restore(song.ditModel, native.selectedId, settings);
+        if (native.selectedId) native.restore(song.ditModel, native.selectedId, settings);
       } else {
         const model = typeof settings.model === 'string' ? settings.model : '';
         if (model) {
@@ -2982,7 +2984,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (audioFamily === audioCppMiniMax && (!style.trim() || !lyrics.trim())) field.push({ kind: 'field', text: nativeStrings.styleAndLyricsRequired, field: 'style' });
       if (packedYue && !style.trim()) field.push({ kind: 'field', text: tt('styleOrLyricsRequired'), field: 'style' });
       if (aceFlash && !style.trim()) field.push({ kind: 'field', text: 'ACE Music V1 Flash needs a style description.', field: 'style' });
-      if (aceFlash && flashTextOver) field.push({ kind: 'field', text: `Flash allows 4,096 characters for style and lyrics combined. Shorten by ${flashTextCount - 4096} characters.`, field: 'lyrics' });
+      if (aceFlash && flashTextOver) field.push({ kind: 'field', text: `Flash allows ${flashTextLimit.toLocaleString()} characters for style and lyrics combined. Shorten by ${flashTextCount - flashTextLimit} characters.`, field: 'lyrics' });
       if (aceFlash && native.settings.duration_seconds?.trim() && (!(Number(native.settings.duration_seconds) >= 1) || Number(native.settings.duration_seconds) > 600)) field.push({ kind: 'field', text: 'ACE Music V1 Flash duration must be 1–600 seconds.', field: 'style' });
       if (miniMaxH3 && !style.trim()) field.push({ kind: 'field', text: nativeStrings.h3PromptRequired, field: 'style' });
       if ((stableAudio || hotstepSa3) && !style.trim()) field.push({ kind: 'field', text: stableAudioPromptRequired(language), field: 'style' });
@@ -3065,6 +3067,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
         lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx || (aceFlash && flashInstrumental) ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
         ...(aceFlash && flashInstrumental ? { instrumental_only: true } : {}),
+        ...(aceFlash && flashExtendedText ? { flash_extended_text: true } : {}),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
@@ -3870,7 +3873,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
                 </span> : undefined}>
                 {aceFlash && <div className="mb-3 space-y-2"><Switch checked={flashInstrumental} onChange={setFlashInstrumental} label={tt('instrumentalOnly')} />
-                  <div className={`text-xs tabular-nums ${flashTextOver ? 'font-semibold text-rose-600 dark:text-rose-400' : 'text-zinc-500'}`} role="status">Style + lyrics: {flashTextCount.toLocaleString()} / 4,096 characters{flashTextOver ? ` · ${flashTextCount - 4096} over limit` : ` · ${4096 - flashTextCount} remaining`}</div>
+                  <Switch checked={flashExtendedText} onChange={setFlashExtendedText} label="Experimental extended lyrics (8,192 characters)" />
+                  {flashExtendedText && <p className="text-xs text-amber-600 dark:text-amber-400">Unverified long-prompt mode. First extended request patches the private Flash runtime and may reload the engine once. Longer input can exceed model context; no lyrics are truncated.</p>}
+                  <div className={`text-xs tabular-nums ${flashTextOver ? 'font-semibold text-rose-600 dark:text-rose-400' : 'text-zinc-500'}`} role="status">Style + lyrics: {flashTextCount.toLocaleString()} / {flashTextLimit.toLocaleString()} characters{flashTextOver ? ` · ${flashTextCount - flashTextLimit} over limit` : ` · ${flashTextLimit - flashTextCount} remaining`}</div>
                   {flashTextOver && <FieldError>Shorten the style or lyrics before creating. Your text will not be truncated.</FieldError>}
                 </div>}
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
