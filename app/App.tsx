@@ -2410,7 +2410,7 @@ function AppContent() {
       />}
 
       <PlayerExtras
-        transport={{ title: currentSong?.title ?? selectedSong?.title ?? '', playing: isPlaying, shuffle: isShuffle, repeat: repeatMode, onPlay: togglePlay, onPrevious: playPrevious, onNext: playNext, onShuffle: () => setIsShuffle(prev => !prev), onRepeat: () => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none') }}
+        transport={{ volume, rate: playbackRate, onVolume: setVolume, onRate: changePlaybackRate, title: currentSong?.title ?? selectedSong?.title ?? '', playing: isPlaying, shuffle: isShuffle, repeat: repeatMode, onPlay: togglePlay, onPrevious: playPrevious, onNext: playNext, onShuffle: () => setIsShuffle(prev => !prev), onRepeat: () => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none') }}
         queue={playQueue}
         currentSong={currentSong}
         currentTime={currentTime}
