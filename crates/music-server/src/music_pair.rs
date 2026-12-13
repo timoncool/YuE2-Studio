@@ -76,6 +76,10 @@ impl Current {
     fn snapshot(&self) -> Status {
         let mut status = self.status.clone();
         status.instance_id = instance_id().into();
+        if status.stage == Stage::Ready && status.requested.as_ref().is_some_and(is_flash) && !ace_flash::resident() {
+            status.stage = Stage::Idle;
+            status.active = None;
+        }
         if status.stage.in_progress() {
             status.elapsed_ms = self
                 .started
@@ -103,7 +107,8 @@ impl Current {
         if self.status.requested.as_ref() == Some(&request.music_source)
             && (self.status.stage.in_progress()
                 || self.status.stage == Stage::Ready
-                    && self.status.active.as_ref() == Some(&request.music_source))
+                    && self.status.active.as_ref() == Some(&request.music_source)
+                    && (!is_flash(&request.music_source) || ace_flash::resident()))
         {
             return None;
         }
@@ -206,6 +211,10 @@ pub(super) async fn select(
     Ok(Json(snapshot))
 }
 
+fn is_flash(source: &MusicSource) -> bool {
+    matches!(source, MusicSource::AudioCpp { model } if model == ace_flash::MODEL)
+}
+
 #[derive(Deserialize)]
 pub(super) struct Unload {
     music_source: MusicSource,
@@ -248,7 +257,8 @@ pub(super) async fn unload(
             MusicSource::Native { engine, .. } if engine == native_minimax::ENGINE_ID => {
                 state.minimax.stop().await;
             }
-            MusicSource::AudioCpp { .. } => {
+            MusicSource::AudioCpp { model } => {
+                if model == ace_flash::MODEL { ace_flash::unload(); }
                 state.acpp.evict_idle_card_music();
             }
             MusicSource::Native { engine, .. } if engine == hotstep_cover::ENGINE => {
@@ -331,7 +341,10 @@ async fn prepare(state: AppState, revision: u64, source: MusicSource) {
             });
             return;
         }
-        Ok(preparation) => start(&state, revision, preparation).await,
+        Ok(preparation) => {
+            if !is_flash(&source) { ace_flash::unload(); }
+            start(&state, revision, preparation).await
+        }
         Err(error) => Err(error),
     };
     pair.update(revision, |status| match result {
@@ -367,6 +380,7 @@ fn error_code(text: &str) -> &'static str {
 enum Preparation {
     Missing(Option<u64>, &'static str, String),
     Lazy,
+    Flash,
     YuE2(EngineDevicePlan),
     Ace(ace::Launch),
     MiniMax(String),
@@ -470,7 +484,8 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
         }
         MusicSource::AudioCpp { model } => {
             let Json(catalogue) = audio_cpp_music::models(State(state.clone())).await;
-            return catalogue_result(&catalogue["models"], model);
+            let result = catalogue_result(&catalogue["models"], model)?;
+            return Ok(if model == ace_flash::MODEL && matches!(result, Preparation::Lazy) { Preparation::Flash } else { result });
         }
         MusicSource::Signed { .. } => {
             return missing(None, "signed_package_gone", crate::SIGNED_PACKAGES_GONE.into());
@@ -527,6 +542,22 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
     };
     match preparation {
         Preparation::Lazy => Ok(true),
+        Preparation::Flash => {
+            if !stage(Stage::LoadingModel) { return Ok(false); }
+            let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+            let load = ace_flash::load(state, stop.clone());
+            tokio::pin!(load);
+            tokio::select! {
+                biased;
+                _ = pair.superseded(revision) => {
+                    stop.store(true, std::sync::atomic::Ordering::SeqCst);
+                    let _ = load.await;
+                    ace_flash::unload();
+                    Ok(false)
+                }
+                result = &mut load => result.map(|()| false),
+            }
+        }
         Preparation::YuE2(plan) => {
             anyhow::ensure!(!engine_is_paused(state), ENGINE_PAUSED_MESSAGE);
             let selected = state
