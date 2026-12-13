@@ -408,14 +408,26 @@ mod platform {
     static IDLE: Mutex<Option<Service>> = Mutex::new(None);
     static RESIDENT: AtomicBool = AtomicBool::new(false);
 
-    pub(super) fn resident() -> bool { RESIDENT.load(Ordering::Acquire) }
+    pub(super) fn resident() -> bool {
+        let mut idle = IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if idle.as_mut().is_some_and(|s| !matches!(s.process.child.try_wait(), Ok(None))) {
+            RESIDENT.store(false, Ordering::Release);
+            let dead = idle.take();
+            drop(idle);
+            drop(dead);
+            return false;
+        }
+        RESIDENT.load(Ordering::Acquire)
+    }
 
     pub(super) fn unload() {
-        let service = IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
-        if service.is_some() {
-            RESIDENT.store(false, Ordering::Release);
-            drop(service);
-        }
+        let service = {
+            let mut idle = IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+            let service = idle.take();
+            if service.is_some() { RESIDENT.store(false, Ordering::Release); }
+            service
+        };
+        drop(service);
     }
 
     fn take_idle() -> Option<Service> {
@@ -423,7 +435,8 @@ mod platform {
     }
 
     fn keep(service: Service) {
-        *IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(service);
+        let mut idle = IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        *idle = Some(service);
         RESIDENT.store(true, Ordering::Release);
     }
 
@@ -479,7 +492,7 @@ mod platform {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         let client = client(5)?;
         if let Some(mut service) = take_idle() {
-            if service.root == dir && service.process.child.try_wait()?.is_none()
+            if service.root == dir && matches!(service.process.child.try_wait(), Ok(None))
                 && get_json(&client, &service.host, "/api/info").is_ok_and(|info| info["readiness"] == "ready") {
                 return Ok(service);
             }
