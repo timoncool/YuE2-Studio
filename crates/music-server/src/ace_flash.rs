@@ -162,6 +162,7 @@ pub(super) async fn load(state: &AppState, stop: Arc<AtomicBool>) -> anyhow::Res
 }
 
 const TEXT_LIMIT: usize = 4096;
+const EXPERIMENTAL_TEXT_LIMIT: usize = 8192;
 
 fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
     if request.instrumental_only == Some(true) { "" } else { request.lyrics.trim() }
@@ -170,8 +171,9 @@ fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
 fn validate(request: &CreateMusicJobRequest) -> anyhow::Result<i64> {
     anyhow::ensure!(!request.style.trim().is_empty(), "ACE Music V1 Flash needs a style description.");
     let characters = request.style.trim().chars().count() + submitted_lyrics(request).chars().count();
-    anyhow::ensure!(characters <= TEXT_LIMIT,
-        "ACE Music V1 Flash allows 4096 characters for style and lyrics combined. You have {characters}; shorten by {} characters.", characters.saturating_sub(TEXT_LIMIT));
+    let limit = if request.flash_extended_text == Some(true) { EXPERIMENTAL_TEXT_LIMIT } else { TEXT_LIMIT };
+    anyhow::ensure!(characters <= limit,
+        "ACE Music V1 Flash allows {limit} characters for style and lyrics combined in this mode. You have {characters}; shorten by {} characters.", characters.saturating_sub(limit));
     anyhow::ensure!(request.duration_seconds.is_none_or(|v| (1.0..=600.0).contains(&v)), "Flash duration must be 1–600 seconds.");
     anyhow::ensure!(request.semantic_tokens.is_none() && request.artist_reference.is_none()
         && request.cover_of.is_none() && request.backing_song_id.is_none()
@@ -238,6 +240,7 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         "backend":"official-flash", "seed":seed, "duration_seconds":request.duration_seconds,
         "output_format":format, "mp3_bitrate":request.mp3_bitrate,
         "instrumental_only":request.instrumental_only,
+        "flash_extended_text":request.flash_extended_text,
         "fade_in":request.fade_in.unwrap_or_default().max(0.0), "fade_out":request.fade_out.unwrap_or_default().max(0.0)
     });
     let job = MusicJob {
@@ -412,6 +415,7 @@ mod platform {
         host: String,
         root: PathBuf,
         output: tempfile::TempDir,
+        extended_text: bool,
     }
     static IDLE: Mutex<Option<Service>> = Mutex::new(None);
     static RESIDENT: AtomicBool = AtomicBool::new(false);
@@ -497,17 +501,63 @@ mod platform {
             || same_directory(startup["models_root"].as_str(), &models, &service.root)
     }
 
-    fn acquire(dir: &Path, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Service> {
+    // v0.1.1 installs its bundled Python package into revision/venv (uv --no-editable).
+    // Patch only that private managed package, only on explicit opt-in, and
+    // preserve the exact original for recovery. Never patch a global Python.
+    fn prepare_extended_text(dir: &Path) -> anyhow::Result<()> {
+        const ORIGINAL: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 4096:";
+        const PATCHED: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 8192:";
+        const OLD_ERROR: &str = "caption is required and combined text must fit 4096 characters";
+        const NEW_ERROR: &str = "caption is required and combined text must fit 8192 characters";
+        let mut paths = Vec::new();
+        for entry in fs::read_dir(dir.join("runtime"))?.filter_map(Result::ok) {
+            let root = entry.path();
+            if !entry.file_type()?.is_dir() || entry.file_type()?.is_symlink() { continue; }
+            let revision = entry.file_name();
+            if fs::read_to_string(root.join("ready")).ok().as_deref() != revision.to_str() { continue; }
+            let candidate = root.join("venv/Lib/site-packages/acemusic/options.py");
+            if candidate.is_file() { paths.push(candidate); }
+        }
+        anyhow::ensure!(paths.len() == 1, "Experimental Flash text requires exactly one ready managed runtime; found {}. No files changed.", paths.len());
+        let path = &paths[0];
+        let managed_root = fs::canonicalize(dir.join("runtime"))?;
+        anyhow::ensure!(fs::canonicalize(path)?.starts_with(&managed_root), "Flash package is outside its private runtime");
+        let source = fs::read_to_string(path)?;
+        let backup = path.with_extension("py.yue-original");
+        if source.matches(PATCHED).count() == 1 && source.matches(NEW_ERROR).count() == 1 {
+            anyhow::ensure!(backup.is_file(), "Experimental Flash patch has no original backup.");
+            return Ok(());
+        }
+        anyhow::ensure!(source.matches(ORIGINAL).count() == 1 && source.matches(OLD_ERROR).count() == 1,
+            "Flash options.py differs from the expected v0.1.1 text validator; no files changed.");
+        if backup.exists() {
+            anyhow::ensure!(fs::read_to_string(&backup)? == source, "Flash experimental backup does not match original validator.");
+        } else {
+            let mut file = fs::OpenOptions::new().write(true).create_new(true).open(&backup)?;
+            file.write_all(source.as_bytes())?;
+            file.sync_all()?;
+        }
+        let patched = source.replace(ORIGINAL, PATCHED).replace(OLD_ERROR, NEW_ERROR);
+        let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("Flash package parent missing")?)?;
+        temp.write_all(patched.as_bytes())?;
+        temp.as_file().sync_all()?;
+        temp.persist(path).map_err(|error| error.error)?;
+        diagnostic(dir, "Experimental 8192-character validator applied to managed Flash Python package.");
+        Ok(())
+    }
+
+    fn acquire(dir: &Path, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str), extended_text: bool) -> anyhow::Result<Service> {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         let client = client(5)?;
         if let Some(mut service) = take_idle() {
-            if service.root == dir && matches!(service.process.child.try_wait(), Ok(None))
+            if service.root == dir && (!extended_text || service.extended_text) && matches!(service.process.child.try_wait(), Ok(None))
                 && get_json(&client, &service.host, "/api/info").is_ok_and(|info| info["readiness"] == "ready") {
                 return Ok(service);
             }
             drop(service);
         }
         RESIDENT.store(false, Ordering::Release);
+        if extended_text { prepare_extended_text(dir)?; }
         let output = tempfile::tempdir_in(dir)?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
@@ -519,7 +569,7 @@ mod platform {
             .arg("--out").arg(output.path());
         let log = dir.join("generation-service.log");
         report(MusicJobPhase::Preparing, "Starting Flash service and loading GPU models.");
-        let mut service = Service { process: Process::start(cmd, &log)?, host, root: dir.to_path_buf(), output };
+        let mut service = Service { process: Process::start(cmd, &log)?, host, root: dir.to_path_buf(), output, extended_text };
         let began = Instant::now();
         let mut last_report = Instant::now();
         let mut ready_without_owner = 0u32;
@@ -554,7 +604,7 @@ mod platform {
     }
 
     pub(super) fn load(dir: &Path, stop: &AtomicBool) -> anyhow::Result<()> {
-        let service = acquire(dir, stop, &|_, _| {})?;
+        let service = acquire(dir, stop, &|_, _| {}, false)?;
         if stop.load(Ordering::SeqCst) {
             RESIDENT.store(false, Ordering::Release);
             anyhow::bail!("cancelled");
@@ -565,7 +615,9 @@ mod platform {
 
     pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
         let _ = fs::write(dir.join("generation.log"), "Studio Flash generation requested.\n");
-        let mut service = acquire(dir, stop, report)?;
+        let extended = request.flash_extended_text == Some(true)
+            && request.style.trim().chars().count() + submitted_lyrics(request).chars().count() > TEXT_LIMIT;
+        let mut service = acquire(dir, stop, report, extended)?;
         let mut rejected_input = false;
         let result = (|| -> anyhow::Result<Vec<u8>> {
             let api = client(15)?;
@@ -699,6 +751,11 @@ mod tests {
         assert!(validate(&request).is_ok());
         request.lyrics.push('x');
         assert!(validate(&request).is_err());
+        request.flash_extended_text = Some(true);
+        assert!(validate(&request).is_ok());
+        request.lyrics = "x".repeat(8192);
+        assert!(validate(&request).is_err());
+        request.flash_extended_text = None;
         request.instrumental_only = Some(true);
         assert!(validate(&request).is_ok());
         request.style = "x".repeat(4097);
