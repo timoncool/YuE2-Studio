@@ -123,7 +123,7 @@ export type CatalogueModel = {
   install_path?: string | null;
   status?: string;
   installing?: boolean;
-  download?: { done: boolean; downloaded_bytes: number; total_bytes: number; error?: string | null } | null;
+  download?: { done: boolean; downloaded_bytes: number; total_bytes: number; error?: string | null; stage?: string; elapsed_seconds?: number | null; model_bytes_on_disk?: number; log_age_seconds?: number | null } | null;
 };
 
 export function useCatalogue(url: string, { idleMs, enabled = true }: { idleMs?: number; enabled?: boolean }) {
