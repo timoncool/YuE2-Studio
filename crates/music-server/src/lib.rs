@@ -7925,6 +7925,7 @@ async fn restart_idle_engine(state: &AppState) -> Result<bool, String> {
 async fn song_engine_lease(state: &AppState) -> Result<tokio::sync::RwLockReadGuard<'_, ()>, String> {
     use std::sync::atomic::Ordering::Acquire;
     let lease = state.engine_use.read().await;
+    ace_flash::unload();
     if !state.vulkan_song_needs_restart.load(Acquire) {
         return Ok(lease);
     }
@@ -8950,6 +8951,8 @@ async fn models_kept(state: &AppState) -> bool {
 }
 
 async fn evict_kept_models(state: &AppState, before: &str) {
+    // The YuE2 idle timer must not evict a newly loaded Flash service.
+    if !before.starts_with("after ") { ace_flash::unload(); }
     state.acpp.evict_idle_card_music();
     evict_native_kept_models(state, before).await;
 }
@@ -14619,6 +14622,7 @@ fn capability_engines_with(
 /// a draft, and YuE2 needs its own few on top. The assistant starts itself on the next request it
 /// receives, so stopping it here costs a reload later and nothing else.
 async fn free_the_card_for_the_engine(state: &AppState) {
+    ace_flash::unload();
     if state.assistant_runtime.base_url().await.is_some() {
         state.assistant_runtime.stop().await;
     }
@@ -16686,6 +16690,7 @@ async fn score_at_work(state: &AppState) -> bool {
 
 async fn start_score_on_engine(state: &AppState) -> Result<tokio::sync::OwnedRwLockReadGuard<()>, (StatusCode, Json<ApiError>)> {
     let using = state.engine_use.clone().read_owned().await;
+    ace_flash::unload();
     if engine_is_paused(state) {
         return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
     }
