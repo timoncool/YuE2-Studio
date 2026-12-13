@@ -23,6 +23,7 @@ export interface ImmersiveTransport extends VisualizerAudioSettings {
 export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTransport }) {
   const { t } = useI18n();
   const dialog = useRef<HTMLDialogElement>(null);
+  const stage = useRef<HTMLDivElement>(null);
   const [graph, setGraph] = useState<AudioGraph | null>(null);
   const [controls, setControls] = useState(true);
   const [focused, setFocused] = useState(false);
@@ -36,7 +37,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
     node.showModal();
     node.focus();
     return () => {
-      if (document.fullscreenElement === node) void document.exitFullscreen().catch(() => {});
+      if (document.fullscreenElement && node.contains(document.fullscreenElement)) void document.exitFullscreen().catch(() => {});
       if (node.open) node.close();
       if (previous instanceof HTMLElement && previous.isConnected) previous.focus({ preventScroll: true });
     };
@@ -61,17 +62,17 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
   }, []);
   useEffect(() => {
     const changed = () => {
-      if (visualizer().fullscreen !== (document.fullscreenElement === dialog.current)) setVisualizer({ fullscreen: document.fullscreenElement === dialog.current });
+      if (visualizer().fullscreen !== (document.fullscreenElement !== null && document.fullscreenElement === stage.current)) setVisualizer({ fullscreen: document.fullscreenElement !== null && document.fullscreenElement === stage.current });
     };
     document.addEventListener('fullscreenchange', changed);
     return () => document.removeEventListener('fullscreenchange', changed);
   }, []);
   const fullscreen = () => {
-    if (document.fullscreenElement === dialog.current) void document.exitFullscreen().catch(() => {});
-    else void dialog.current?.requestFullscreen().catch(() => {});
+    if (document.fullscreenElement !== null && document.fullscreenElement === stage.current) void document.exitFullscreen().catch(() => {});
+    else void stage.current?.requestFullscreen().catch(() => {});
   };
   const escape = () => {
-    if (document.fullscreenElement === dialog.current) void document.exitFullscreen().catch(() => {});
+    if (document.fullscreenElement !== null && document.fullscreenElement === stage.current) void document.exitFullscreen().catch(() => {});
     else close();
   };
   const visible = controls || focused || hovered;
@@ -82,7 +83,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
   return <dialog ref={dialog} tabIndex={-1} aria-label={t('vizTitle')} aria-modal="true"
     onCancel={event => { event.preventDefault(); escape(); }}
     className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden border-0 bg-black p-0 text-white outline-hidden">
-    <div className="relative h-full w-full" onBlur={event => {
+    <div ref={stage} className="relative h-full w-full bg-black" onBlur={event => {
       if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false);
     }}>
       {graph ? <VisualizerView context={graph.context} source={graph.output} onFullscreen={fullscreen} onEscape={escape} /> :
