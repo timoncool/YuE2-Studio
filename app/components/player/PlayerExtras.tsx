@@ -3,7 +3,7 @@ import { useBridgeCommand } from '../../services/mcpBridge';
 import { EQ_BANDS, EQ_RANGE_DB, equalizer, setEqualizer } from '../../services/audioGraph';
 import { SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
 import { equalizerPanelOpen, onEqualizerPanel, setEqualizerPanelOpen } from '../../services/playerPanels';
-import { onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerState } from '../../services/visualizerState';
+import { immersiveVisualizer, onImmersiveVisualizer, onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerState } from '../../services/visualizerState';
 import { onWinamp, setWinampOn, setWinampSettings, winampControl, winampOn, winampSettings, winampSkins, SKIN_MUSEUM } from '../../services/winamp';
 import { openExternal } from '../../services/externalLinks';
 import type { Playlist, Song } from '../../types';
@@ -14,6 +14,8 @@ import { WinampMode, restoreWindowAfterReload, type WinampExit, type WinampSaveT
 import { placePanel } from '../../services/useFloatable';
 import { djModeOn, onDjMode, setDjModeOn } from '../../services/djMode';
 import { DjMode } from './DjMode';
+import { ImmersiveVisualizer, type ImmersiveTransport } from './ImmersiveVisualizer';
+import { SHADER_LOOKS, isShaderLook } from '../../services/visualizerShaders';
 
 /**
  * The player's extras over the studio - the equalizer panel, the visualiser
@@ -22,6 +24,7 @@ import { DjMode } from './DjMode';
  */
 
 interface Props {
+  transport: ImmersiveTransport;
   queue: Song[];
   currentSong: Song | null;
   currentTime: number;
@@ -69,9 +72,11 @@ function base64(bytes: ArrayBuffer): string {
   return btoa(text);
 }
 
-export const PlayerExtras: React.FC<Props> = ({ queue, currentSong, currentTime, isPlaying, volume, shuffle, repeat, library, playlists, sourcePlaylistId, onPause, onLeaveWinamp, onSavePlaylist }) => {
+export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, currentTime, isPlaying, volume, shuffle, repeat, library, playlists, sourcePlaylistId, onPause, onLeaveWinamp, onSavePlaylist }) => {
   const [eqOpen, setEqOpen] = useState(equalizerPanelOpen);
   const [view, setView] = useState<VisualizerState>(visualizer);
+  const [immersive, setImmersive] = useState(immersiveVisualizer);
+  useEffect(() => onImmersiveVisualizer(setImmersive), []);
   const [winamp, setWinamp] = useState(winampOn);
   const [djMode, setDjMode] = useState(djModeOn);
   const [start, setStart] = useState<{ queue: Song[]; index: number; seconds: number; playing: boolean; volume: number; shuffle: boolean; repeat: boolean; sourcePlaylistId: string | null } | null>(null);
@@ -176,11 +181,11 @@ export const PlayerExtras: React.FC<Props> = ({ queue, currentSong, currentTime,
   });
 
   // ---------------------------------------------------------------- the visualiser
-  const visualizerReport = () => ({ ...visualizer(), looks: SPECTRUM_LOOK_IDS, panel_size: visualizerPanelSize() });
+  const visualizerReport = () => ({ ...visualizer(), looks: SPECTRUM_LOOK_IDS, shader_looks: SHADER_LOOKS, panel_size: visualizerPanelSize() });
   useBridgeCommand('visualizer_get', () => visualizerReport());
   useBridgeCommand('visualizer_set', async (args) => {
     const change: Partial<VisualizerState> = {};
-    if (args.engine === 'milkdrop' || args.engine === 'spectrum' || args.engine === 'blackhole' || args.engine === 'tunnel') change.engine = args.engine;
+    if (args.engine === 'milkdrop' || args.engine === 'spectrum' || args.engine === 'blackhole' || args.engine === 'tunnel' || args.engine === 'shaders') change.engine = args.engine;
     if (typeof args.preset === 'string') {
       const names = await milkdropPresetNames();
       const found = names.find((entry) => entry.toLowerCase() === String(args.preset).toLowerCase())
@@ -188,6 +193,7 @@ export const PlayerExtras: React.FC<Props> = ({ queue, currentSong, currentTime,
       if (!found) throw new Error(`No MilkDrop preset like ${String(args.preset)}; visualizer_presets lists them.`);
       Object.assign(change, { preset: found, engine: 'milkdrop' });
     }
+    if (isShaderLook(args.shader_look)) Object.assign(change, { shaderLook: args.shader_look, engine: 'shaders' });
     if (typeof args.look === 'string') {
       if (!SPECTRUM_LOOK_IDS.includes(args.look)) throw new Error(`No look ${args.look}; the looks are ${SPECTRUM_LOOK_IDS.join(', ')}.`);
       Object.assign(change, { look: args.look, engine: 'spectrum' });
@@ -269,7 +275,7 @@ export const PlayerExtras: React.FC<Props> = ({ queue, currentSong, currentTime,
   return (
     <>
       {eqOpen && !winamp && !djMode && <EqualizerPanel onClose={() => setEqualizerPanelOpen(false)} />}
-      {view.place === 'panel' && !winamp && !djMode && <VisualizerPanel />}
+      {view.place === 'panel' && !winamp && !djMode && (immersive ? <ImmersiveVisualizer transport={transport} /> : <VisualizerPanel />)}
       {winamp && !djMode && start && (
         <WinampMode
           queue={start.queue}
