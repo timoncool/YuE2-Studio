@@ -1800,6 +1800,53 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setFileProblem(null);
     const song = initialData.song;
     const settings = reuseGenerationSettings((song.generationParams ?? {}) as Record<string, unknown>, initialData.seedMode);
+    const savedSource = settings.music_source as YueRequest['music_source'] | undefined;
+    const savedProfile = song.ditModel === 'audio.cpp'
+      ? (savedSource?.kind === 'audio_cpp' ? savedSource.model : undefined)
+      : savedSource?.kind === 'native' && savedSource.engine === song.ditModel ? savedSource.model : song.lmModel;
+    const sameModel = (yue && song.ditModel === 'yue2-cpp')
+      || (cloud && song.ditModel === 'openrouter' && typeof settings.model === 'string' && settings.model === selectedMusicModel?.id)
+      || (nativeEngine === song.ditModel && Boolean(savedProfile) && savedProfile === native.selectedId);
+    setFlashInstrumental(settings.instrumental_only === true);
+    if (!sameModel) {
+      // A different model's tokens, score, adapters and task parameters are not portable.
+      // Transfer text and generic controls only; never select a model or wake its runtime.
+      setStyle(song.style);
+      setLyrics(song.lyrics);
+      setName(song.title || '');
+      setNameFilled(Boolean(song.title?.trim()));
+      resetScoreVariants();
+      setAbc('');
+      setScoreCover(null);
+      setSemanticTokens('');
+      setCompositionTitle('');
+      setArtistReference(null);
+      setScoreOpening(false);
+      setResingFrom(null);
+      setAceTask(newAceTask);
+      setMulaCoverDraft({ original: '', abc: '' });
+      setCoverSongId(null);
+      setCoverSource('');
+      setCoverAudio(null);
+      setCoverFile(null);
+      const seed = pinnedGenerationSeed(settings.seed);
+      const seconds = Number(settings.duration_seconds ?? settings.duration);
+      if (nativeEngine && native.selectedId) {
+        native.restore(nativeEngine, native.selectedId, {
+          ...(seed !== undefined ? { seed } : {}),
+          ...(Number.isFinite(seconds) && seconds > 0 ? { duration_seconds: seconds } : {}),
+          output_format: settings.output_format,
+        });
+      } else if (yue) {
+        setSeed(seed === undefined ? '' : String(seed));
+        setLmSeed('');
+        setRandomizeSeed(seed === undefined);
+        setDuration(durationAfterLoad(seconds, keptCreateDuration(), MAX_DURATION_SECONDS));
+      }
+      setError(null);
+      setMode('studio');
+      return;
+    }
     if (isProfileMusicEngine(song.ditModel) || song.ditModel === 'openrouter') {
       if (isProfileMusicEngine(song.ditModel)) {
         if (song.ditModel === 'acestep-cpp') {
@@ -1845,11 +1892,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           original: typeof settings.cover_of === 'string' ? settings.cover_of : song.derived?.from ?? '',
           abc: typeof settings.abc === 'string' ? settings.abc : '',
         });
-        native.restore(song.ditModel, profile ?? '', settings);
-        if (profile) pair.select();
+        native.restore(song.ditModel, native.selectedId, settings);
       } else {
         const model = typeof settings.model === 'string' ? settings.model : '';
-        changeMusicModel(model);
         if (model) {
           const options = (settings.request as Partial<YueRequest> | undefined)?.openrouter;
           const draft = Object.fromEntries(openRouterMusicParameters.flatMap(key =>
@@ -1865,12 +1910,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setMode('studio');
       return;
     }
-    if (song.ditModel === 'yue2-cpp') pair.select();
     applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '', song.derived?.fromTitle);
     // A song made without LoRA reuses without it, whatever was picked before.
     setAdapters(usesFromSettings(settings));
     setMode('studio');
-  }, [initialData, applyRequest, changeMusicModel, clearPendingSelection, native.restore, pair.select, resetScoreVariants, setAbc, setCot]);
+  }, [initialData, applyRequest, clearPendingSelection, native.restore, native.selectedId, nativeEngine, cloud, yue, selectedMusicModel?.id, resetScoreVariants, setAbc, setCot]);
 
   useEffect(() => {
     setCoverPlaying(false);
