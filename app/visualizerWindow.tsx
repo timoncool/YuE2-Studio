@@ -27,15 +27,6 @@ const Window: React.FC = () => {
   const [bar, setBar] = useState(true);
   const [hovered, setHovered] = useState(false);
   const [focused, setFocused] = useState(false);
-  const [view, setView] = useState(visualizer);
-  useEffect(() => onVisualizer(setView), []);
-  const name = view.engine === 'milkdrop'
-    ? view.preset ?? ''
-    : view.engine === 'blackhole'
-      ? t('vizBlackHole')
-      : view.engine === 'tunnel'
-        ? t('vizTunnel')
-        : view.engine === 'shaders' ? view.shaderLook : t(`vizLook_${view.look}` as never);
 
   // the page's own menu (save image, inspect) has no place over the picture
   useEffect(() => {
@@ -46,14 +37,16 @@ const Window: React.FC = () => {
 
   useEffect(() => {
     let opened: ReceivedFeed | null = null;
+    let cancelled = false;
     receiveVisualizerFeed()
       .then((ready) => {
+        if (cancelled) { ready.close(); return; }
         opened = ready;
         setFeed(ready);
         setWaiting(ready.context.state === 'suspended');
       })
-      .catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
-    return () => opened?.close();
+      .catch((error) => { if (!cancelled) setProblem(error instanceof Error ? error.message : String(error)); });
+    return () => { cancelled = true; opened?.close(); };
   }, []);
 
   // the window follows the shared state: fullscreen, and closing when it is put elsewhere
@@ -115,7 +108,6 @@ const Window: React.FC = () => {
         onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
         <div className="flex flex-wrap items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
           <VisualizerPresetPicker />
-          <span className="min-w-0 flex-1 truncate text-center text-[11px] text-zinc-200" title={name}>{name}</span>
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
           <button type="button" onClick={escape} title={t('close')} className="rounded-sm p-1 text-zinc-300 hover:bg-white/10 hover:text-white">
             <X size={15} />
