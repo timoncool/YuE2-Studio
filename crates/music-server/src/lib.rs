@@ -2246,7 +2246,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/setup/update", get(setup_update))
         .route("/setup/update/apply", post(setup_update_apply))
         .route("/setup/update/seen", post(setup_update_seen))
-        .route("/v1/music/pair", get(music_pair::status).post(music_pair::select))
+        .route("/v1/music/pair", get(music_pair::status).post(music_pair::select).delete(music_pair::unload))
         .route("/v1/local-models/music", get(local_music_model_catalog))
         .route("/v1/music/generation/pause", get(generation_pause_status).post(set_generation_paused))
         .route("/v1/music/jobs", post(create_music_job).get(list_active_music_jobs))
@@ -15033,6 +15033,9 @@ fn music_destination(source: Option<&MusicSource>, config: &StudioConfiguration)
 async fn submit_music_job(state: AppState, request: CreateMusicJobRequest, attempt: u32, retry_engine: Option<&str>) -> (StatusCode, Json<MusicJob>) {
     let rvc_after = request.rvc_after.clone();
     let requested_source = request.music_source.clone();
+    if attempt == 0 && requested_source.as_ref().is_some_and(|source| state.music_pair.manually_unloaded(source)) {
+        return (StatusCode::CONFLICT, Json(failed_request_job(request, "local".into(), "Load the selected engine before generating music.")));
+    }
     let result = dispatch_music_job(state.clone(), request, attempt, retry_engine).await;
     if result.0.is_success() && let Some(source) = requested_source {
         state.music_pair.note_generation(source);
