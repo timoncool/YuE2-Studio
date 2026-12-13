@@ -21,6 +21,7 @@ import { NotificationSettings } from './NotificationSettings';
 import { MusicLocationSettings } from './MusicLocationSettings';
 import { RuntimeSettings } from './RuntimeSettings';
 import { Switch } from './kit/Switch';
+import { immersiveVisualizer, onImmersiveVisualizer, setImmersiveVisualizer } from '../services/visualizerState';
 import { persistentLibraryStrings, setPersistentFiltersEnabled, usePersistentFilters } from '../services/libraryBrowsePreferences';
 import { HubSettings } from './HubSettings';
 import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/issueReport';
@@ -83,6 +84,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
   const { user, setDisplayName } = useAuth();
   const { t, language, setLanguage } = useI18n();
   const persistentFilters = usePersistentFilters();
+  const [immersive, setImmersive] = useState(immersiveVisualizer);
+  useEffect(() => onImmersiveVisualizer(setImmersive), []);
   const [requested, focus] = target.split(':');
   // engines live in the models section now; their old addresses still lead there
   const section = requested === 'engines' ? 'models' : requested;
@@ -283,6 +286,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                 </div>
 
                 <Switch checked={persistentFilters} onChange={setPersistentFiltersEnabled} label={persistentLibraryStrings[language].label} hint={persistentLibraryStrings[language].hint} />
+
+                <Switch checked={immersive} onChange={setImmersiveVisualizer} label="Full-window visualizer" hint="Open the visualizer over the entire Studio window instead of a floating panel. Move the mouse to show playback controls; press Escape to leave." />
 
                 <UiScaleSetting />
 
