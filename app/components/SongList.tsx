@@ -23,7 +23,7 @@ import { onPlayHistory } from '../services/playHistory';
 import { downloadSongAudio } from '../services/songDownload';
 import { saveTrackZip } from '../services/trackZip';
 import { nameMatches, searchWords, songMatches } from '../services/songSearch';
-import { SecondaryButton } from './kit/Buttons';
+import { SecondaryButton, CancelWorkButton } from './kit/Buttons';
 import type { CompareRequest } from './CompareDialog';
 
 interface SongListProps {
@@ -1338,12 +1338,8 @@ export const SongItem: React.FC<SongItemProps> = ({
                         {!song.queuePosition && song.stageDetail && <span className="text-[10px] text-zinc-500">{song.stageDetail}</span>}
                         {song.memoryShort && <span className="text-[10px] text-amber-500" title={t('cardMemoryShortHint')}>{t('cardMemoryShort')}</span>}
                         {onCancelJob && (
-                            <button
-                                onClick={(e) => { e.stopPropagation(); onCancelJob(); }}
-                                className="text-[10px] text-zinc-500 hover:text-red-400 transition-colors font-sans"
-                            >
-                                {t('cancelGeneration')}
-                            </button>
+                            <CancelWorkButton label={t('cancelGeneration')} disabled={song.stage === 'stageStopping'}
+                                onClick={(e) => { e.stopPropagation(); onCancelJob(); }} />
                         )}
                     </div>
                 ) : song.stage === 'failed' && onResetJob ? (
