@@ -25,6 +25,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
   const [graph, setGraph] = useState<AudioGraph | null>(null);
   const [controls, setControls] = useState(true);
   const [focused, setFocused] = useState(false);
+  const [hovered, setHovered] = useState(false);
   const close = () => setVisualizer({ place: 'closed', fullscreen: false });
   useEffect(() => { ensureAudioGraph(); return onAudioGraph(setGraph); }, []);
   useLayoutEffect(() => {
@@ -72,10 +73,10 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
     if (document.fullscreenElement === dialog.current) void document.exitFullscreen().catch(() => {});
     else close();
   };
-  const visible = controls || focused;
-  const base = 'rounded-full p-3 text-white transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-pink-500';
+  const visible = controls || focused || hovered;
+  const base = 'rounded-full p-3 transition-colors hover:bg-white/20 focus-visible:outline-2 focus-visible:outline-pink-500';
   const button = (label: string, handler: () => void, icon: React.ReactNode, active?: boolean) =>
-    <button type="button" aria-label={label} title={label} aria-pressed={active} onClick={handler} className={base + (active ? ' text-pink-400' : '')}>{icon}</button>;
+    <button type="button" aria-label={label} title={label} aria-pressed={active} onClick={handler} className={base + (active ? ' text-pink-400' : ' text-white')}>{icon}</button>;
 
   return <dialog ref={dialog} tabIndex={-1} aria-label={t('vizTitle')} aria-modal="true"
     onCancel={event => { event.preventDefault(); escape(); }}
@@ -86,7 +87,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
       {graph ? <VisualizerView context={graph.context} source={graph.output} onFullscreen={fullscreen} onEscape={escape} /> :
         <div className="grid h-full place-items-center text-sm text-zinc-400">{t('vizPressPlay')}</div>}
       <div className={`absolute inset-x-0 top-0 z-30 flex flex-wrap items-center gap-2 bg-black/65 p-3 text-white backdrop-blur-sm transition-opacity ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-        onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+        onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
         <EngineTabs /><VisualizerPresetPicker />
         <div className="ml-auto flex items-center gap-2">
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
@@ -95,7 +96,7 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
       </div>
       <div className="absolute inset-x-0 bottom-0 z-30 bg-linear-to-t from-black/90 to-transparent px-4 pb-5 pt-12 text-center">
         <div className={`mb-3 flex items-center justify-center gap-3 transition-opacity ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
-          onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+          onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
           {button(t('shuffle'), transport.onShuffle, <Shuffle size={21} />, transport.shuffle)}
           {button(t('previous'), transport.onPrevious, <SkipBack size={25} fill="currentColor" />)}
           {button(transport.playing ? t('pause') : t('play'), transport.onPlay, transport.playing ? <Pause size={30} fill="currentColor" /> : <Play size={30} fill="currentColor" />)}
