@@ -1899,7 +1899,9 @@ function AppContent() {
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (event.type === 'yue:transcribe-song' && detail?.song) {
+      if (event.type === 'yue:cross-model-cover' && detail?.song) {
+        setCreateRequest({ id: Date.now(), kind: 'cross-model-cover', song: detail.song });
+      } else if (event.type === 'yue:transcribe-song' && detail?.song) {
         setCreateRequest({ id: Date.now(), kind: 'transcribe', song: detail.song, melodyOnly: Boolean(detail.melodyOnly) });
       } else if (event.type === 'yue:use-score' && detail?.abc) {
         setCreateRequest({ id: Date.now(), kind: 'score', abc: detail.abc, cot: detail.cot, lyrics: detail.lyrics, title: detail.title, edit: Boolean(detail.edit) });
@@ -1921,6 +1923,7 @@ function AppContent() {
       setCurrentView('create');
       if (window.innerWidth < 768) setMobileShowList(false);
     };
+    window.addEventListener('yue:cross-model-cover', open);
     window.addEventListener('yue:transcribe-song', open);
     window.addEventListener('yue:use-score', open);
     window.addEventListener('yue:cover-midi', open);
@@ -1929,6 +1932,7 @@ function AppContent() {
     return () => {
       window.removeEventListener('yue:use-lyrics', open);
       window.removeEventListener('yue:resing', open);
+      window.removeEventListener('yue:cross-model-cover', open);
       window.removeEventListener('yue:transcribe-song', open);
       window.removeEventListener('yue:use-score', open);
       window.removeEventListener('yue:cover-midi', open);
