@@ -2359,7 +2359,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                 }
                 // A preparation owns the card only while holding the lease. A trainer keeps it after submission.
                 let card_available = state.engine_use.try_write().is_ok();
-                if automatic_engine_start_allowed(ready, running, !card_available || state.training.active_run().await.is_some(), engine_is_paused(&state))
+                if automatic_engine_start_allowed(ready, running, !card_available || ace_flash::resident() || state.training.active_run().await.is_some(), engine_is_paused(&state))
                     && start_backoff.allow(std::time::Instant::now())
                     && !state.music_server.health().await
                 {
@@ -2384,6 +2384,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                     if let Some((_quiet, prepared)) = watchdog_lease_after_runtime(
                         &state.engine_use, prepare_watchdog_runtime(&state), engine_device_plan(&state),
                     ).await
+                        && !ace_flash::resident()
                         && !engine_is_paused(&state)
                         && state.training.active_run().await.is_none()
                         && !state.music_server.health().await && !engine_at_work(&state).await
@@ -2430,6 +2431,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .await;
     let acpp = state.acpp.clone();
     tokio::task::spawn_blocking(move || {
+        ace_flash::unload();
         acpp.stop_music();
         acpp_server::SERVERS.stop_all();
     }).await?;
