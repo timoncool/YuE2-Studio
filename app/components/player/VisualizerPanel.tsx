@@ -94,7 +94,8 @@ export const VisualizerPresetPicker: React.FC = () => {
       const above = rect.top - 8;
       const width = Math.min(340, window.innerWidth - 16);
       const left = Math.min(0, window.innerWidth - rect.left - width - 8);
-      setBounds({ top: below >= Math.min(240, above), height: Math.max(80, Math.min(400, Math.max(below, above) - 42)), width, left });
+      const top = below >= Math.min(240, above);
+      setBounds({ top, height: Math.max(36, Math.min(400, (top ? below : above) - 42)), width, left });
     };
     measure();
     input.current?.focus({ preventScroll: true });
@@ -119,8 +120,8 @@ export const VisualizerPresetPicker: React.FC = () => {
       { id: 'tunnel', label: t('vizTunnel'), active: view.engine === 'tunnel', change: { engine: 'tunnel' } },
       ...SHADER_LOOKS.map(name => ({ id: name, label: name, active: view.engine === 'shaders' && view.shaderLook === name, change: { engine: 'shaders' as const, shaderLook: name } })),
     ] },
-    { title: t('vizSpectrum'), entries: SPECTRUM_LOOK_IDS.map(id => ({ id, label: t(`vizLook_${id}` as never), active: view.engine === 'spectrum' && view.look === id, change: { engine: 'spectrum', look: id } })) },
-    { title: 'MilkDrop', entries: names.map(name => ({ id: name, label: name, active: view.engine === 'milkdrop' && view.preset === name, change: { engine: 'milkdrop', preset: name, locked: true } })) },
+    { title: t('vizSpectrum'), entries: SPECTRUM_LOOK_IDS.map(id => ({ id, label: t(`vizLook_${id}` as never), active: view.engine === 'spectrum' && view.look === id, change: { engine: 'spectrum' as const, look: id } })) },
+    { title: 'MilkDrop', entries: names.map(name => ({ id: name, label: name, active: view.engine === 'milkdrop' && view.preset === name, change: { engine: 'milkdrop' as const, preset: name, locked: true } })) },
   ];
   const query = search.trim().toLowerCase();
   return <div ref={root} className="relative min-w-0" onPointerDown={event => event.stopPropagation()}
@@ -271,22 +272,20 @@ export const VisualizerPanel: React.FC<{ audio: VisualizerAudioSettings }> = ({ 
     window.addEventListener('pointerup', up);
   };
 
-  const name = view.engine === 'milkdrop'
-    ? view.preset ?? ''
-    : view.engine === 'spectrum'
-      ? t(`vizLook_${view.look}` as never)
-      : view.engine === 'shaders' ? view.shaderLook : '';
+  const width = Math.min(size.width, Math.max(240, window.innerWidth - 8));
+  const left = Math.max(4, Math.min(panel.pos.x, window.innerWidth - width - 4));
+  const top = Math.max(4, Math.min(panel.pos.y, window.innerHeight - 180));
+  const height = Math.min(size.height, Math.max(80, window.innerHeight - top - 112));
   const button = 'text-zinc-400 hover:text-zinc-900 dark:hover:text-white';
 
   return (
-    <div className="fixed z-45" style={{ left: panel.pos.x, top: panel.pos.y, width: size.width }}>
-      <div ref={body} className="relative rounded-xl border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card">
+    <div className="fixed z-45" style={{ left, top, width }}>
+      <div ref={body} className={`relative border border-zinc-200 bg-white shadow-2xl dark:border-white/10 dark:bg-suno-card ${view.fullscreen ? 'flex h-full w-full flex-col' : 'rounded-xl'}`}>
         <div
           className="relative z-30 flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-zinc-200 px-2.5 py-1.5 dark:border-white/10"
         >
           <span onPointerDown={panel.onDragStart} className={`shrink-0 p-1 text-zinc-400 ${panel.dragging ? 'cursor-grabbing' : 'cursor-grab'}`}><Move size={14} /></span>
           <VisualizerPresetPicker />
-          <span className="min-w-0 flex-1 truncate text-[11px] text-zinc-500" title={name}>{name}</span>
           <div className="ml-auto flex shrink-0 items-center gap-2">
             <VisualizerControls onFullscreen={fullscreen} />
             <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={() => void popOut()} title={t('vizPopOut')} className={button}>
@@ -298,7 +297,7 @@ export const VisualizerPanel: React.FC<{ audio: VisualizerAudioSettings }> = ({ 
           </div>
         </div>
         <div className="border-b border-zinc-200 px-2 py-1 dark:border-white/10"><VisualizerAudioControls audio={audio} /></div>
-        <div className="relative overflow-hidden rounded-b-xl bg-black" style={{ height: view.fullscreen ? 'calc(100dvh - 90px)' : size.height }}>
+        <div className={`relative overflow-hidden bg-black ${view.fullscreen ? 'min-h-0 flex-1' : 'rounded-b-xl'}`} style={view.fullscreen ? undefined : { height }}>
           {graph ? (
             <VisualizerView
               context={graph.context}
