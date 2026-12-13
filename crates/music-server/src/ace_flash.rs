@@ -521,11 +521,13 @@ mod platform {
     // v0.1.1 installs its bundled Python package into revision/venv (uv --no-editable).
     // Patch only that private managed package, only on explicit opt-in, and
     // preserve the exact original for recovery. Never patch a global Python.
-    fn prepare_extended_text(dir: &Path) -> anyhow::Result<()> {
-        const ORIGINAL: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 4096:";
-        const PATCHED: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 8192:";
-        const OLD_ERROR: &str = "caption is required and combined text must fit 4096 characters";
-        const NEW_ERROR: &str = "caption is required and combined text must fit 8192 characters";
+    const ORIGINAL_TEXT_CHECK: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 4096:";
+    const PATCHED_TEXT_CHECK: &str = "len(out[\"caption\"]) + len(out[\"lyrics\"]) > 8192:";
+    const OLD_TEXT_ERROR: &str = "caption is required and combined text must fit 4096 characters";
+    const NEW_TEXT_ERROR: &str = "caption is required and combined text must fit 8192 characters";
+    const PATCH_MARKER: &str = "\n# YuE2 Studio experimental text budget v1\n";
+
+    fn managed_options(dir: &Path) -> anyhow::Result<PathBuf> {
         let mut paths = Vec::new();
         for entry in fs::read_dir(dir.join("runtime"))?.filter_map(Result::ok) {
             let root = entry.path();
@@ -536,16 +538,30 @@ mod platform {
             if candidate.is_file() { paths.push(candidate); }
         }
         anyhow::ensure!(paths.len() == 1, "Experimental Flash text requires exactly one ready managed runtime; found {}. No files changed.", paths.len());
-        let path = &paths[0];
+        let path = paths.pop().unwrap();
         let managed_root = fs::canonicalize(dir.join("runtime"))?;
-        anyhow::ensure!(fs::canonicalize(path)?.starts_with(&managed_root), "Flash package is outside its private runtime");
-        let source = fs::read_to_string(path)?;
+        anyhow::ensure!(fs::canonicalize(&path)?.starts_with(&managed_root), "Flash package is outside its private runtime");
+        Ok(path)
+    }
+
+    fn patched_source(original: &str) -> String {
+        original.replace(ORIGINAL_TEXT_CHECK, PATCHED_TEXT_CHECK).replace(OLD_TEXT_ERROR, NEW_TEXT_ERROR) + PATCH_MARKER
+    }
+
+    fn extended_text_installed(dir: &Path) -> bool {
+        let Ok(path) = managed_options(dir) else { return false };
+        let Ok(source) = fs::read_to_string(&path) else { return false };
+        let Ok(original) = fs::read_to_string(path.with_extension("py.yue-original")) else { return false };
+        original.matches(ORIGINAL_TEXT_CHECK).count() == 1 && original.matches(OLD_TEXT_ERROR).count() == 1
+            && source == patched_source(&original)
+    }
+
+    fn prepare_extended_text(dir: &Path) -> anyhow::Result<()> {
+        let path = managed_options(dir)?;
+        let source = fs::read_to_string(&path)?;
         let backup = path.with_extension("py.yue-original");
-        if source.matches(PATCHED).count() == 1 && source.matches(NEW_ERROR).count() == 1 {
-            anyhow::ensure!(backup.is_file(), "Experimental Flash patch has no original backup.");
-            return Ok(());
-        }
-        anyhow::ensure!(source.matches(ORIGINAL).count() == 1 && source.matches(OLD_ERROR).count() == 1,
+        if extended_text_installed(dir) { return Ok(()); }
+        anyhow::ensure!(source.matches(ORIGINAL_TEXT_CHECK).count() == 1 && source.matches(OLD_TEXT_ERROR).count() == 1,
             "Flash options.py differs from the expected v0.1.1 text validator; no files changed.");
         if backup.exists() {
             anyhow::ensure!(fs::read_to_string(&backup)? == source, "Flash experimental backup does not match original validator.");
@@ -554,11 +570,11 @@ mod platform {
             file.write_all(source.as_bytes())?;
             file.sync_all()?;
         }
-        let patched = source.replace(ORIGINAL, PATCHED).replace(OLD_ERROR, NEW_ERROR);
+        let patched = patched_source(&source);
         let mut temp = tempfile::NamedTempFile::new_in(path.parent().context("Flash package parent missing")?)?;
         temp.write_all(patched.as_bytes())?;
         temp.as_file().sync_all()?;
-        temp.persist(path).map_err(|error| error.error)?;
+        temp.persist(&path).map_err(|error| error.error)?;
         diagnostic(dir, "Experimental 8192-character validator applied to managed Flash Python package.");
         Ok(())
     }
@@ -575,6 +591,7 @@ mod platform {
         }
         RESIDENT.store(false, Ordering::Release);
         if extended_text { prepare_extended_text(dir)?; }
+        let extended_text = extended_text || extended_text_installed(dir);
         let output = tempfile::tempdir_in(dir)?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
@@ -618,6 +635,28 @@ mod platform {
             }
             std::thread::sleep(Duration::from_millis(500));
         }
+    }
+
+    #[cfg(test)]
+    #[test]
+    fn experimental_patch_is_idempotent_and_retains_original() {
+        let dir = tempfile::tempdir().unwrap();
+        let revision = dir.path().join("runtime/test-revision");
+        let path = revision.join("venv/Lib/site-packages/acemusic/options.py");
+        fs::create_dir_all(path.parent().unwrap()).unwrap();
+        fs::write(revision.join("ready"), "test-revision").unwrap();
+        let original = format!("    if not out[\"caption\"] or {ORIGINAL_TEXT_CHECK}\n        raise ValueError(\"{OLD_TEXT_ERROR}\")\n");
+        fs::write(&path, &original).unwrap();
+        prepare_extended_text(dir.path()).unwrap();
+        assert!(extended_text_installed(dir.path()));
+        assert_eq!(fs::read_to_string(path.with_extension("py.yue-original")).unwrap(), original);
+        let patched = fs::read_to_string(&path).unwrap();
+        assert!(patched.contains(PATCHED_TEXT_CHECK));
+        prepare_extended_text(dir.path()).unwrap();
+        assert_eq!(fs::read_to_string(&path).unwrap(), patched);
+        fs::write(&path, "unexpected version").unwrap();
+        assert!(prepare_extended_text(dir.path()).is_err());
+        assert_eq!(fs::read_to_string(&path).unwrap(), "unexpected version");
     }
 
     pub(super) fn load(dir: &Path, stop: &AtomicBool) -> anyhow::Result<()> {
