@@ -1051,7 +1051,9 @@ function AppContent() {
       initial = false;
 
       if (path === '/create' || path === '/') {
-        setCurrentView(restore ? startupBrowserView() : 'create');
+        const restored = restore ? startupBrowserView() : 'create';
+        setCurrentView(restored);
+        if (restore && restored === 'library') window.history.replaceState(window.history.state, '', '/library');
         setMobileShowList(false);
       } else if (path === '/library') {
         setCurrentView('library');
