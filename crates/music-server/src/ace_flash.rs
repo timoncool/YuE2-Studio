@@ -18,8 +18,37 @@ struct Installation {
     stop: Option<Arc<AtomicBool>>,
     error: Option<String>,
     done: bool,
+    stage: &'static str,
+    archive_bytes: u64,
+    started: Option<Instant>,
 }
-static INSTALL: Mutex<Installation> = Mutex::new(Installation { stop: None, error: None, done: false });
+static INSTALL: Mutex<Installation> = Mutex::new(Installation { stop: None, error: None, done: false, stage: "idle", archive_bytes: 0, started: None });
+
+#[cfg(all(windows, target_arch = "x86_64"))]
+fn install_stage(stage: &'static str) {
+    INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stage = stage;
+}
+
+// Count only regular files, not links or junctions. This is a disk usage
+// observation, not a network transfer count (files may already exist).
+fn model_bytes_on_disk(dir: &Path) -> u64 {
+    let mut bytes = 0u64;
+    let mut pending = vec![dir.to_path_buf()];
+    while let Some(folder) = pending.pop() {
+        if let Ok(entries) = std::fs::read_dir(folder) {
+            for entry in entries.flatten() {
+                let Ok(kind) = entry.file_type() else { continue };
+                if kind.is_symlink() { continue; }
+                if kind.is_dir() { pending.push(entry.path()); }
+                else if kind.is_file() {
+                    if let Ok(meta) = entry.metadata() { bytes = bytes.saturating_add(meta.len()); }
+                }
+            }
+        }
+    }
+    bytes
+}
+
 
 fn directory(root: &Path) -> PathBuf { root.join("ace-music-flash").join(VERSION) }
 fn has_weights(dir: &Path) -> bool {
@@ -46,8 +75,11 @@ fn installed(dir: &Path) -> bool {
 }
 
 pub(super) fn catalog(root: Option<&Path>) -> Value {
-    let status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
-    let busy = status.stop.is_some();
+    let (busy, stage, archive_bytes, elapsed_seconds, done, error) = {
+        let status = INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        (status.stop.is_some(), status.stage, status.archive_bytes, status.started.map(|s| s.elapsed().as_secs()), status.done, status.error.clone())
+    };
+    let observed_bytes = if busy { root.map(|r| model_bytes_on_disk(&directory(r).join("models"))).unwrap_or(0) } else { 0 };
     let supported = cfg!(all(windows, target_arch = "x86_64")) && hardware::hardware().card_cuda.is_some();
     let ready = supported && !busy && root.is_some_and(|root| installed(&directory(root)));
     let missing = if !supported { vec!["Windows x64 with NVIDIA CUDA GPU"] }
@@ -62,9 +94,12 @@ pub(super) fn catalog(root: Option<&Path>) -> Value {
         "license_url": LICENSE, "package_url": "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/tag/v0.1.1",
         "model_directory": "ace-music-flash/v0.1.1/models",
         "duration_seconds": {"min": 1, "max": 600},
-        "download": if busy || status.done || status.error.is_some() { json!({
-            "asset_id": MODEL, "scope": MODEL, "downloaded_bytes": 0, "total_bytes": 0,
-            "done": status.done, "error": status.error
+        "download": if busy || done || error.is_some() { json!({
+            "asset_id": MODEL, "scope": MODEL,
+            "downloaded_bytes": if stage == "archive" { archive_bytes } else { 0 },
+            "total_bytes": if stage == "archive" { ARCHIVE_BYTES as u64 } else { 0 },
+            "stage": stage, "elapsed_seconds": elapsed_seconds, "model_bytes_on_disk": observed_bytes,
+            "done": done, "error": error
         }) } else { Value::Null }
     })
 }
@@ -87,7 +122,7 @@ pub(super) fn install(accepted: bool) -> Result<Json<Value>, (StatusCode, Json<A
     if status.stop.is_some() { return Ok(Json(json!({"started":false,"installing":true}))); }
     if installed(&dir) { return Ok(Json(json!({"ready":true,"installing":false}))); }
     let stop = Arc::new(AtomicBool::new(false));
-    *status = Installation { stop: Some(stop.clone()), error: None, done: false };
+    *status = Installation { stop: Some(stop.clone()), error: None, done: false, stage: "archive", archive_bytes: 0, started: Some(Instant::now()) };
     tokio::spawn(async move {
         let cancel = stop.clone();
         let outcome = tokio::task::spawn_blocking(move || platform::setup(&dir, &stop)).await
@@ -271,7 +306,16 @@ mod platform {
         let response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(180)).build()?
             .get(ARCHIVE).send()?.error_for_status()?;
         let mut bytes = Vec::with_capacity(ARCHIVE_BYTES);
-        response.take((ARCHIVE_BYTES + 1) as u64).read_to_end(&mut bytes)?;
+        let mut response = response.take((ARCHIVE_BYTES + 1) as u64);
+        let mut chunk = [0u8; 64 * 1024];
+        loop {
+            anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+            let n = response.read(&mut chunk)?;
+            if n == 0 { break; }
+            bytes.extend_from_slice(&chunk[..n]);
+            INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).archive_bytes = bytes.len() as u64;
+        }
+        install_stage("verify_archive");
         let digest = Sha256::digest(&bytes).iter().map(|byte| format!("{byte:02x}")).collect::<String>();
         anyhow::ensure!(bytes.len() == ARCHIVE_BYTES && digest == ARCHIVE_SHA,
             "Official Flash executable archive failed size or SHA-256 verification.");
@@ -284,6 +328,7 @@ mod platform {
         let target = dir.join("acemusic.exe");
         if target.exists() { fs::remove_file(&target)?; }
         fs::rename(temp, target)?;
+        install_stage("runtime_setup");
         let mut cmd = command(dir);
         cmd.args(["setup", "--models"]).arg(dir.join("models")).args(["--source", "huggingface"]);
         let log = dir.join("setup.log");
@@ -293,6 +338,7 @@ mod platform {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
         // The official CLI separates environment setup from model download.
         // Download explicitly; existing weights are reused by the official CLI.
+        install_stage("model_download");
         let mut cmd = command(dir);
         cmd.args(["download", "--models"]).arg(dir.join("models")).args(["--source", "huggingface"]);
         let log = dir.join("download.log");
@@ -300,6 +346,7 @@ mod platform {
         child.wait(stop, Duration::from_secs(6 * 3600), &log)?;
         drop(child);
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        install_stage("verify_models");
         anyhow::ensure!(model_files_present(dir),
             "Official setup finished but expected Flash model files are missing. See {}", log.display());
         fs::write(dir.join("setup.ok"), VERSION)?;
