@@ -10,7 +10,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 pub(super) const ENGINE: &str = "audio.cpp";
 
 pub(super) fn family_name(id: &str) -> Option<&'static str> {
-    if id == ace_flash::MODEL { return Some(ace_flash::NAME); }
+    if id == ace_flash::MODEL || ace_flash::gguf(id).is_some() { return Some(ace_flash::NAME); }
     Family::parse(id).map(Family::name)
 }
 const FAMILY: &str = "minimax_music3";
@@ -495,6 +495,7 @@ pub(super) async fn models(State(state): State<AppState>) -> Json<Value> {
         describe_install(&state, model).await;
     }
     models.push(ace_flash::catalog(root.as_deref()));
+    models.extend(ace_flash::gguf_catalog(root.as_deref()));
     Json(serde_json::json!({
         "engine": ENGINE,
         "engine_installed": runtime_ready,
@@ -514,6 +515,7 @@ pub(super) async fn cancel_install(
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     if request.model == ace_flash::MODEL { return Ok(Json(serde_json::json!({"cancelled": ace_flash::cancel_install()}))); }
+    if let Some(model) = ace_flash::gguf(&request.model) { return Ok(Json(serde_json::json!({"cancelled": ace_flash::cancel_gguf(model)}))); }
     let managed = Family::parse(&request.model).and_then(|family| managed_model(family))
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "This audio.cpp music model has no managed installation.".into()))?;
     Ok(Json(serde_json::json!({"cancelled": cancel_acpp_download(&state, managed.scope).await})))
@@ -524,6 +526,7 @@ pub(super) async fn install(
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     if request.model == ace_flash::MODEL { return ace_flash::install(request.accept_license); }
+    if let Some(model) = ace_flash::gguf(&request.model) { return ace_flash::install_gguf(model, request.accept_license); }
     let Some(managed) =
         Family::parse(&request.model).and_then(|family| managed_model(family))
     else {
@@ -838,7 +841,7 @@ pub(super) async fn replay(
     options: ReplayMusicJobRequest,
     attempt: u32,
 ) -> Result<(StatusCode, Json<MusicJob>), (StatusCode, Json<ApiError>)> {
-    if song.generation_settings["family"] == ace_flash::MODEL {
+    if song.generation_settings["family"] == ace_flash::MODEL || song.generation_settings["family"].as_str().and_then(ace_flash::gguf).is_some() {
         return ace_flash::replay(state, song, options, attempt).await;
     }
     let family = song.generation_settings["family"].as_str().and_then(Family::parse)
@@ -854,7 +857,11 @@ pub(super) async fn submit(
     model: String,
     attempt: u32,
 ) -> (StatusCode, Json<MusicJob>) {
-    if model == ace_flash::MODEL { return ace_flash::submit(state, request, attempt, None).await; }
+    if model == ace_flash::MODEL || ace_flash::gguf(&model).is_some() {
+        let mut request = request;
+        request.music_source = Some(MusicSource::AudioCpp { model });
+        return ace_flash::submit(state, request, attempt, None).await;
+    }
     submit_with_source(state, request, model, attempt, None).await
 }
 
@@ -1203,8 +1210,8 @@ pub(super) async fn complete_local(
     complete(state, id, name, profile, LocalRun::HotStep(set, submitted), outcome, None).await;
 }
 
-pub(super) async fn complete_flash(state: &AppState, id: &str, outcome: anyhow::Result<native_music_jobs::ShapedOutput>, stop: &AtomicBool) {
-    complete(state, id, ace_flash::NAME, ace_flash::PROFILE, LocalRun::Flash, outcome, Some(stop)).await;
+pub(super) async fn complete_flash(state: &AppState, id: &str, profile: &str, outcome: anyhow::Result<native_music_jobs::ShapedOutput>, stop: &AtomicBool) {
+    complete(state, id, ace_flash::NAME, profile, LocalRun::Flash, outcome, Some(stop)).await;
 }
 
 async fn complete(
