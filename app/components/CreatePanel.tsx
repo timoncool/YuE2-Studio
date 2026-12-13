@@ -2329,7 +2329,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setTranscribing(song.title);
     try {
       const saved = (song.generationParams ?? {}) as Record<string, unknown>;
-      const storedScore = typeof saved.abc === 'string' ? saved.abc.trim() : '';
+      const storedScore = typeof saved.flash_generated_score === 'string' && saved.flash_generated_score.trim()
+        ? saved.flash_generated_score.trim() : typeof saved.abc === 'string' ? saved.abc.trim() : '';
       const score = target === 'flash' || target === 'yue'
         ? storedScore || await transcribe({ songId: song.id }, false, signal)
         : '';
