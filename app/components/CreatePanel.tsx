@@ -1530,7 +1530,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const nativeUnloaded = Boolean(nativeEngine && pair.matching && pair.status?.manually_unloaded);
   const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
   const nativeOnDemand = nativeEngine === 'audio.cpp' || nativeEngine === 'hotstep';
-  const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready && !nativeUnloaded;
+  const nativeNeedsLoad = Boolean(nativeEngine && onMusicEngineChange && !nativePrepared);
+  const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready && !nativeUnloaded && !nativeNeedsLoad;
   const modelBusy = Boolean(pair.sending || (pair.matching && pair.busy) || native.loading
     || (yue && !serviceDown && (!setup || (setup.ready && !ready && !enginePaused && !setup.engine_error))));
   const modelFailed = Boolean(pair.error || (pair.matching && pair.status?.stage === 'error') || native.error || (yue && (serviceDown || setup?.engine_error)));
@@ -2907,7 +2908,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
     }
     if (nativeEngine) {
-      if (nativeUnloaded) system.push({ kind: 'system', text: engineControl.paused, action: { label: engineControl.resume, run: pair.select } });
+      if (nativeUnloaded || (nativeNeedsLoad && native.ready && !pair.busy && !pair.sending)) system.push({ kind: 'system', text: nativeUnloaded ? engineControl.paused : 'Load the engine before generating.', action: { label: engineControl.resume, run: pair.select } });
       if (!native.ready || !native.profile) system.push({ kind: 'system', text: createText.modelMissing, action: toModel });
       if (mmComponentsPartial) system.push({ kind: 'system', text: createText.mmPartsMissing, action: toModel });
       for (const adapter of enabledNativeAdapters) {
@@ -3644,7 +3645,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {enginePaused ? engineControl.resume : engineControl.pause}
             </SecondaryButton>
           </div>}
-          {nativeEngine && !serviceDown && native.profile?.ready && <div className="flex items-center justify-between gap-2">
+          {onMusicEngineChange && nativeEngine && !serviceDown && native.profile?.ready && <div className="flex items-center justify-between gap-2">
             <span role="status" className="text-xs text-zinc-500">{nativeUnloaded ? engineControl.paused : nativePrepared ? (nativeOnDemand ? 'Ready · loads on Create' : t('engineReady')) : 'Engine not prepared'}</span>
             <SecondaryButton disabled={pair.sending || pair.busy || queueBusy || generationPaused} onClick={() => nativePrepared ? void pair.unload() : pair.select()}>
               {nativePrepared ? engineControl.pause : engineControl.resume}
