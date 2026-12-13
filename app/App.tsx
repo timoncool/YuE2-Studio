@@ -438,7 +438,7 @@ export function useScoreCompositionQueue(busy: boolean, enabled: boolean) {
 
 function AppContent() {
   // i18n
-  const { t, language } = useI18n();
+  const { t, language, songCount } = useI18n();
 
   // Responsive
   const { isMobile, isDesktop, hasSidePanel } = useResponsive();
@@ -2198,7 +2198,7 @@ function AppContent() {
             `}>
               <div className="shrink-0 px-4 pt-3 sm:px-6">
                 <Tabs<CreateBrowserTab> value={createBrowserTab} onChange={chooseBrowserTab} label={t('library')} options={[
-                  { value: 'songs', label: t('allSongs') },
+                  { value: 'songs', label: createScope?.name ?? t('allSongs'), count: generations.activeJobCount || undefined },
                   { value: 'albums', label: t('albums'), count: playlists.filter(p => p.kind === 'album').length },
                   { value: 'playlists', label: t('playlists'), count: playlists.filter(p => p.kind !== 'album').length },
                 ]} />
@@ -2217,7 +2217,7 @@ function AppContent() {
                       </button>;
                     })}
                   </div>
-                  {browseCollections.length === 0 && <p className="mt-3 text-sm text-zinc-500">{t('noSongsYet')}</p>}
+                  {browseCollections.length === 0 && <p className="mt-3 text-sm text-zinc-500">{libraryRead.isPending ? '…' : t('noSongsYet')}</p>}
                 </div>
               ) : <SongList
                 key={browseCollection ? `create-collection:${browseCollection.id}` : 'create'}
