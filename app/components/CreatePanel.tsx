@@ -1528,8 +1528,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       ? [{ value: modelChoice, label: modelChoice.slice('cloud:'.length), group: musicStrings.groupCloud }] : []),
   ];
   const nativeUnloaded = Boolean(nativeEngine && pair.matching && pair.status?.manually_unloaded);
-  const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
-  const nativeOnDemand = nativeEngine === 'audio.cpp' || nativeEngine === 'hotstep';
+  const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (!aceFlash && pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
+  const nativeOnDemand = (nativeEngine === 'audio.cpp' && !aceFlash) || nativeEngine === 'hotstep';
   const nativeNeedsLoad = Boolean(nativeEngine && onMusicEngineChange && !nativePrepared);
   const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready && !nativeUnloaded && !nativeNeedsLoad;
   const modelBusy = Boolean(pair.sending || (pair.matching && pair.busy) || native.loading
@@ -3646,7 +3646,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </SecondaryButton>
           </div>}
           {onMusicEngineChange && nativeEngine && !serviceDown && native.profile?.ready && <div className="flex items-center justify-between gap-2">
-            <span role="status" className="text-xs text-zinc-500">{nativeUnloaded ? engineControl.paused : nativePrepared ? (nativeOnDemand ? 'Ready · loads on Create' : t('engineReady')) : 'Engine not prepared'}</span>
+            <span role="status" className="text-xs text-zinc-500">{nativeUnloaded ? engineControl.paused : nativePrepared ? (nativeOnDemand ? 'Ready · loads on Create' : aceFlash ? 'Engine loaded · ready to generate' : t('engineReady')) : aceFlash && pair.matching && pair.busy ? 'Loading Flash models and warming up…' : 'Engine not prepared'}</span>
             <SecondaryButton disabled={pair.sending || pair.busy || queueBusy || generationPaused} onClick={() => nativePrepared ? void pair.unload() : pair.select()}>
               {nativePrepared ? engineControl.pause : engineControl.resume}
             </SecondaryButton>
