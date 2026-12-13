@@ -61,8 +61,9 @@ void main(){
 }`;
 
 export function createShaderVisualizer(canvas: HTMLCanvasElement) {
-  const gl = canvas.getContext('webgl2', { alpha: false, antialias: false });
-  if (!gl) throw new Error('WebGL2 is unavailable for the shader bank.');
+  const context = canvas.getContext('webgl2', { alpha: false, antialias: false });
+  if (!context) throw new Error('WebGL2 is unavailable for the shader bank.');
+  const gl: WebGL2RenderingContext = context;
   const compile = (kind: number, source: string) => {
     const shader = gl.createShader(kind);
     if (!shader) throw new Error('Could not create visualizer shader.');
