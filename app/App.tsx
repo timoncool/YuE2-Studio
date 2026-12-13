@@ -957,9 +957,7 @@ function AppContent() {
 
   // Reuse Handler
   const handleReuse = (song: Song, seedMode: ReuseSeedMode = 'same') => {
-    if (song.ditModel === 'openrouter') chooseMusicEngine('openrouter');
-    else if (song.ditModel === 'yue2-cpp') chooseMusicEngine('local');
-    else if (isProfileMusicEngine(song.ditModel)) chooseMusicEngine(song.ditModel);
+    // Reuse is an editor operation, not an engine selection.
     setReuseData(previous => ({ song, seedMode, timestamp: Math.max(Date.now(), (previous?.timestamp ?? 0) + 1) }));
     setCurrentView('create');
     setMobileShowList(false);
