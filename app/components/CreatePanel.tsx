@@ -700,7 +700,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const soulx = audioFamily === 'soulx_singer' || soulxConversion;
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
-  const aceFlash = audioFamily === 'ace_music_flash';
+  const officialFlash = audioFamily === 'ace_music_flash';
+  const flashGguf = Boolean(audioFamily?.startsWith('ace_music_flash_'));
+  const aceFlash = officialFlash || flashGguf;
+  const [flashMemorySaver, setFlashMemorySaver] = useState(true);
   const [flashInstrumental, setFlashInstrumental] = useState(false);
   const [flashExtendedText, setFlashExtendedText] = useState(false);
   const [crossCover, setCrossCover] = useState<Song | null>(null);
@@ -797,7 +800,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   useEffect(() => {
     try { localStorage.setItem(linkedMusicPreferences, JSON.stringify(linkedEngines)); } catch { /* Keep the choice in the session. */ }
   }, [linkedEngines]);
-  const modelChoice = linkedFamily ? linkedFamily.id
+  const modelChoice = aceFlash ? 'audio:ace_music_flash' : linkedFamily ? linkedFamily.id
     : audioCpp && native.selectedId ? `audio:${native.selectedId}`
     : nativeEngine === 'hotstep' && native.selectedId && native.hotstepProfiles.some(profile => profile.id === native.selectedId) ? `hotstep:${native.selectedId}`
     : cloud && selectedMusicModel ? `cloud:${selectedMusicModel.id}` : musicEngine;
@@ -882,7 +885,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const magentaReady = magentaReference ? magentaTracks.some(track => track.id === magentaReference) : Boolean(style.trim());
   const [lyrics, setLyricsState] = useState(() => keptText(draft, 'lyrics'));
   const flashTextCount = Array.from(finishedStyle(style)).length + (flashInstrumental ? 0 : Array.from(lyrics.replace(/\r\n?/g, '\n').trim()).length);
-  const flashTextLimit = flashExtendedText ? 8192 : 4096;
+  const flashTextLimit = officialFlash && flashExtendedText ? 8192 : 4096;
   const flashTextOver = flashTextCount > flashTextLimit;
   const setLyrics = useCallback((value: React.SetStateAction<string>) => {
     aceTextEdits.current.lyrics += 1;
@@ -1526,7 +1529,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     ...native.hotstepProfiles.filter(profile => !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
       pair.engine === 'hotstep' && 'profile' in pair && pair.profile === profile.id)))
       .map(profile => ({ value: `hotstep:${profile.id}`, label: profile.label.split(' · ')[0], group: musicStrings.groupLocal, ready: profile.ready, experimental: profile.status === 'experimental' })),
-    ...native.audioProfiles.filter(profile => !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
+    ...native.audioProfiles.filter(profile => !profile.id.startsWith('ace_music_flash_') && !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
       pair.engine === 'audio.cpp' && 'profile' in pair && pair.profile === profile.id)))
       .map(profile => ({ value: `audio:${profile.id}`, label: profile.label.split(' · ')[0], group: musicStrings.groupLocal, ready: profile.ready, experimental: profile.status === 'experimental' })),
     ...(nativeEngine === 'hotstep' && modelChoice === 'hotstep' ? [{ value: 'hotstep', label: 'HOT-Step', group: musicStrings.groupLocal }] : []),
@@ -1538,8 +1541,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       ? [{ value: modelChoice, label: modelChoice.slice('cloud:'.length), group: musicStrings.groupCloud }] : []),
   ];
   const nativeUnloaded = Boolean(nativeEngine && pair.matching && pair.status?.manually_unloaded);
-  const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (!aceFlash && pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
-  const nativeOnDemand = (nativeEngine === 'audio.cpp' && !aceFlash) || nativeEngine === 'hotstep';
+  const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (!officialFlash && pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
+  const nativeOnDemand = (nativeEngine === 'audio.cpp' && !officialFlash) || nativeEngine === 'hotstep';
   const nativeNeedsLoad = Boolean(nativeEngine && onMusicEngineChange && !nativePrepared);
   const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready && !nativeUnloaded && !nativeNeedsLoad;
   const modelBusy = Boolean(pair.sending || (pair.matching && pair.busy) || native.loading
@@ -3061,7 +3064,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
     if (crossCover) return { kind: 'wait', text: 'Choose a cover model or cancel the cover selection.' };
-    if (aceFlash && flashCoverMode && !flashCover) return { kind: 'wait', text: transcribing ? 'Preparing the cover score…' : 'Choose a recording and prepare its score before creating a cover.' };
+    if (officialFlash && flashCoverMode && !flashCover) return { kind: 'wait', text: transcribing ? 'Preparing the cover score…' : 'Choose a recording and prepare its score before creating a cover.' };
     if (yue && generationPaused) return { kind: 'wait', text: t('generationPaused') };
     if (yue && artistReference) {
       if (mode === 'cover' || abc.trim() || semanticTokens.trim() || backingSongId || instrumental || vocalsOnly || rvcAfter || forever)
@@ -3198,8 +3201,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
         lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx || (aceFlash && flashInstrumental) ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
         ...(aceFlash && flashInstrumental ? { instrumental_only: true } : {}),
-        ...(aceFlash && flashExtendedText ? { flash_extended_text: true } : {}),
-        ...(aceFlash && flashCoverMode && flashCover ? { cover_of: flashCover.songId, abc: flashCover.score } : {}),
+        ...(officialFlash && flashExtendedText ? { flash_extended_text: true } : {}),
+        ...(flashGguf ? { flash_memory_saver: flashMemorySaver } : {}),
+        ...(officialFlash && flashCoverMode && flashCover ? { cover_of: flashCover.songId, abc: flashCover.score } : {}),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
@@ -3870,6 +3874,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {pairText.loraKept} {adapters.filter(adapter => !adapter.disabled).map(adapter => adapter.id).join(', ')}
             </p>
           )}
+          {aceFlash && <Card title="Flash model version">
+            <Select<string> label="Model version" value={native.selectedId ?? 'ace_music_flash'} inputClassName={CONTROL}
+              onChange={id => { native.select(id); pair.select(); }}
+              options={native.audioProfiles.filter(p => p.id.startsWith('ace_music_flash')).map(p => ({ value: p.id, label: p.id === 'ace_music_flash' ? 'Official v0.1.1 · Automatic' : p.label.split(' · ')[0].replace('ACE Music V1 Flash ', '') + (p.ready ? ' · Installed' : ' · Download') }))} />
+            {flashGguf && <div className="space-y-2 mt-2"><Switch checked={flashMemorySaver} onChange={setFlashMemorySaver} label="Memory saver" />
+              <p className="text-xs text-zinc-500">Experimental GGUF source build. Weights load on Create and release after each song. Covers and extended lyrics currently require the official version.</p></div>}
+          </Card>}
           {!yue ? (
             <>
               {nativeEngine ? nativeCardNeeded && (
@@ -3968,7 +3979,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     )}
                 {issueAt('cloud-model')}
               </div></Card>}
-              {aceFlash && <>
+              {officialFlash && <>
                 <div className="flex items-center rounded-lg border border-zinc-300 bg-zinc-200 p-1 dark:border-white/5 dark:bg-black/40" role="tablist" aria-label="Flash creation mode">
                   {(['studio', 'cover'] as const).map(value => <button key={value} type="button" role="tab"
                     aria-selected={flashCoverMode === (value === 'cover')}
@@ -4050,8 +4061,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
                 </span> : undefined}>
                 {aceFlash && <div className="mb-3 space-y-2"><Switch checked={flashInstrumental} onChange={setFlashInstrumental} label={tt('instrumentalOnly')} />
-                  <Switch checked={flashExtendedText} onChange={setFlashExtendedText} label="Experimental extended lyrics (8,192 characters)" />
-                  {flashExtendedText && <p className="text-xs text-amber-600 dark:text-amber-400">Unverified long-prompt mode. First extended request patches the private Flash runtime and may reload the engine once. Longer input can exceed model context; no lyrics are truncated.</p>}
+                  {officialFlash && <Switch checked={flashExtendedText} onChange={setFlashExtendedText} label="Experimental extended lyrics (8,192 characters)" />}
+                  {officialFlash && flashExtendedText && <p className="text-xs text-amber-600 dark:text-amber-400">Unverified long-prompt mode. First extended request patches the private Flash runtime and may reload the engine once. Longer input can exceed model context; no lyrics are truncated.</p>}
                   <div className={`text-xs tabular-nums ${flashTextOver ? 'font-semibold text-rose-600 dark:text-rose-400' : 'text-zinc-500'}`} role="status">Style + lyrics: {flashTextCount.toLocaleString()} / {flashTextLimit.toLocaleString()} characters{flashTextOver ? ` · ${flashTextCount - flashTextLimit} over limit` : ` · ${flashTextLimit - flashTextCount} remaining`}</div>
                   {flashTextOver && <FieldError>Shorten the style or lyrics before creating. Your text will not be truncated.</FieldError>}
                 </div>}
@@ -4887,7 +4898,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
-        {aceFlash && <div className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">Powered by <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer" className="underline">ACE Music</a> · V1 Flash (official local runtime)</div>}
+        {aceFlash && <div className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">Powered by <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer" className="underline">ACE Music</a> · V1 Flash ({flashGguf ? 'native GGUF' : 'official local runtime'})</div>}
         {yue && <ArtistReferencePanel value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
         {yue && <div className="mb-2 space-y-2">
           <div className="flex flex-wrap items-center justify-between gap-2">
