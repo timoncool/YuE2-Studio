@@ -268,6 +268,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <button type="button" onClick={onCreatePlaylist} className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 font-medium text-white shadow-lg shadow-zinc-900/10 transition-colors hover:bg-zinc-800 dark:bg-zinc-800 dark:shadow-none dark:hover:bg-zinc-700">
                     <Plus size={18} /><span>{t('newPlaylist')}</span>
                   </button>
+                  {activeTab === 'albums' && <button type="button" onClick={() => setActiveTab('import')} className="rounded-full border border-zinc-300 px-4 py-2 font-medium hover:border-pink-400 dark:border-white/15">Import albums</button>}
                   <button type="button" onClick={onCreateAlbum} className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 font-medium text-white shadow-lg shadow-zinc-900/10 transition-colors hover:bg-zinc-800 dark:bg-zinc-800 dark:shadow-none dark:hover:bg-zinc-700">
                     <Plus size={18} /><span>{t('newAlbum')}</span>
                   </button>
@@ -468,7 +469,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                  onConfirm={() => deleting && void removePlaylist(deleting)}
                  onCancel={() => setDeleting(null)}
              />
-             {activeTab === 'import' && <div className="mb-6"><AlbumFolderImport onImported={() => setActiveTab('albums')} /></div>}
+             {activeTab === 'import' && <div className="mb-6"><AlbumFolderImport /></div>}
              {activeTab === 'import' && <LegacyLibraryPreview sources={legacySources} />}
              {activeTab === 'import' && (
                  <div
