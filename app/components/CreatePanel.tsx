@@ -705,6 +705,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [flashExtendedText, setFlashExtendedText] = useState(false);
   const [crossCover, setCrossCover] = useState<Song | null>(null);
   const [flashCover, setFlashCover] = useState<{ songId: string; title: string; score: string } | null>(null);
+  const [flashCoverMode, setFlashCoverMode] = useState(false);
+  const [flashCoverPick, setFlashCoverPick] = useState<SoundPick | null>(null);
+  const [flashCoverError, setFlashCoverError] = useState<string | null>(null);
   const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -1806,6 +1809,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const song = initialData.song;
     setCrossCover(null);
     setFlashCover(null);
+    setFlashCoverMode(false);
+    setFlashCoverPick(null);
+    setFlashCoverError(null);
     const settings = reuseGenerationSettings((song.generationParams ?? {}) as Record<string, unknown>, initialData.seedMode);
     const savedSource = settings.music_source as YueRequest['music_source'] | undefined;
     const savedProfile = song.ditModel === 'audio.cpp'
@@ -2017,6 +2023,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const clearDraft = () => {
     setCrossCover(null);
     setFlashCover(null);
+    setFlashCoverMode(false);
+    setFlashCoverPick(null);
+    setFlashCoverError(null);
     cancelCoverRead();
     composeRun.current?.abort();
     promptRead.current += 1;
@@ -2318,6 +2327,44 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
   };
 
+  // Flash has its own cover mode: the YuE2 score editor is not part of its
+  // generation request. A recording picker always resolves to a library ID.
+  const clearFlashCover = () => {
+    cancelCoverRead();
+    setFlashCover(null);
+    setFlashCoverPick(null);
+    setFlashCoverError(null);
+  };
+
+  const prepareFlashCover = async (pick: SoundPick) => {
+    const signal = beginCoverRead();
+    setFlashCover(null);
+    setFlashCoverPick(pick);
+    setFlashCoverError(null);
+    setTranscribing(pick.title || 'Cover source');
+    try {
+      const song = pick.song;
+      const saved = (song?.generationParams ?? {}) as Record<string, unknown>;
+      const stored = typeof saved.flash_generated_score === 'string' && saved.flash_generated_score.trim()
+        ? saved.flash_generated_score.trim() : typeof saved.abc === 'string' ? saved.abc.trim() : '';
+      const score = stored || await transcribe({ songId: pick.songId }, false, signal);
+      if (signal.aborted) return;
+      if (!score.trim()) throw new Error('The recording did not produce an ABC score.');
+      const title = pick.title || song?.title || 'Cover source';
+      setFlashCover({ songId: pick.songId, title, score: score.trim() });
+      if (song?.style?.trim()) setStyle(song.style);
+      if (song?.lyrics?.trim()) setLyrics(song.lyrics);
+      setName(title + ' (Cover)');
+      setNameFilled(true);
+      const seconds = song?.durationSeconds ?? pick.seconds;
+      if (typeof seconds === 'number' && seconds >= 1 && seconds <= 600) native.set('duration_seconds', String(seconds));
+    } catch (reason) {
+      if (!signal.aborted) setFlashCoverError(reason instanceof Error ? reason.message : String(reason));
+    } finally {
+      if (!signal.aborted) setTranscribing(null);
+    }
+  };
+
   // Explicit cross-model covers: use actual audio conditioning for ACE-Step,
   // or a saved/transcribed score for Flash and YuE2. Never silently regenerate
   // from only the text. Select the destination only after the score is ready.
@@ -2342,6 +2389,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setName(song.title + ' (Cover)');
       setNameFilled(true);
       setFlashCover(null);
+      setFlashCoverMode(target === 'flash');
+      setFlashCoverPick(null);
+      setFlashCoverError(null);
       setArtistReference(null);
       setSemanticTokens('');
       setScoreOpening(false);
@@ -2352,6 +2402,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setMode('studio');
       if (target === 'flash') {
         setFlashCover({ songId: song.id, title: song.title, score: score.trim() });
+        setFlashCoverPick({ songId: song.id, title: song.title, origin: 'library', song });
         native.restore('audio.cpp', 'ace_music_flash', {
           ...(typeof seconds === 'number' && seconds >= 1 && seconds <= 600 ? { duration_seconds: seconds } : {}),
         });
@@ -3010,6 +3061,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
     if (crossCover) return { kind: 'wait', text: 'Choose a cover model or cancel the cover selection.' };
+    if (aceFlash && flashCoverMode && !flashCover) return { kind: 'wait', text: transcribing ? 'Preparing the cover score…' : 'Choose a recording and prepare its score before creating a cover.' };
     if (yue && generationPaused) return { kind: 'wait', text: t('generationPaused') };
     if (yue && artistReference) {
       if (mode === 'cover' || abc.trim() || semanticTokens.trim() || backingSongId || instrumental || vocalsOnly || rvcAfter || forever)
@@ -3147,7 +3199,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx || (aceFlash && flashInstrumental) ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
         ...(aceFlash && flashInstrumental ? { instrumental_only: true } : {}),
         ...(aceFlash && flashExtendedText ? { flash_extended_text: true } : {}),
-        ...(aceFlash && flashCover ? { cover_of: flashCover.songId, abc: flashCover.score } : {}),
+        ...(aceFlash && flashCoverMode && flashCover ? { cover_of: flashCover.songId, abc: flashCover.score } : {}),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
@@ -3743,13 +3795,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               </div>
             </div>
           </Card>}
-          {aceFlash && flashCover && <Card title="Flash score-based cover">
-            <div className="space-y-2 text-xs">
-              <p>Source: {flashCover.title}</p>
-              <p>Flash follows the original melody and chords via its ABC score. Change the style or lyrics below.</p>
-              <SecondaryButton onClick={() => setFlashCover(null)}>Remove cover source</SecondaryButton>
-            </div>
-          </Card>}
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold max-md:sr-only">{t('createMusic')}</h1>
@@ -3923,6 +3968,37 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     )}
                 {issueAt('cloud-model')}
               </div></Card>}
+              {aceFlash && <>
+                <div className="flex items-center rounded-lg border border-zinc-300 bg-zinc-200 p-1 dark:border-white/5 dark:bg-black/40" role="tablist" aria-label="Flash creation mode">
+                  {(['studio', 'cover'] as const).map(value => <button key={value} type="button" role="tab"
+                    aria-selected={flashCoverMode === (value === 'cover')}
+                    disabled={queueBusy}
+                    onClick={() => { if (value === 'studio') clearFlashCover(); setFlashCoverMode(value === 'cover'); }}
+                    className={`flex-1 rounded-md py-1.5 text-xs font-semibold transition-all ${flashCoverMode === (value === 'cover') ? 'bg-white text-black shadow-xs dark:bg-zinc-800 dark:text-white' : 'text-zinc-500 hover:text-zinc-900 dark:hover:text-zinc-300'}`}>
+                    {value === 'studio' ? t('studioMode') : tt('coverMode')}
+                  </button>)}
+                </div>
+                {flashCoverMode && <Card title={tt('coverTitle')} icon={<AudioLines size={13} />}>
+                  <div className="space-y-3 text-xs" data-create-field="cover">
+                    <p>Choose a recording to cover with Flash. A saved ABC score is used when available; otherwise SheetSage2 transcribes the audio. Transcription may temporarily release Flash's GPU memory, so you may need to load it again.</p>
+                    <SoundSource place="flash-cover" label={tt('coverPickRecording')} value={flashCoverPick}
+                      disabled={queueBusy || Boolean(transcribing)} none="No cover source"
+                      onChange={pick => { if (pick) void prepareFlashCover(pick); else clearFlashCover(); }} />
+                    {transcribing && <div className="flex items-center justify-between gap-2">
+                      <p role="status" className="flex items-center gap-2"><Loader2 size={13} className="animate-spin" />Preparing score…</p>
+                      <SecondaryButton onClick={clearFlashCover}>Cancel</SecondaryButton>
+                    </div>}
+                    {flashCoverError && <ErrorNote text="Could not prepare the Flash cover score" detail={flashCoverError}
+                      action={flashCoverPick ? { label: createText.retry, run: () => { if (flashCoverPick) void prepareFlashCover(flashCoverPick); } } : undefined} />}
+                    {!transcriberReady && !flashCover && <p className="text-zinc-500">For recordings without a saved score, SheetSage2 must be available in the YuE2 model set.</p>}
+                    {flashCover && <>
+                      <p role="status" className="font-medium text-emerald-600 dark:text-emerald-300">Score ready · {flashCover.title}</p>
+                      <p>Edit the style and lyrics below for a new performance.</p>
+                      <SecondaryButton onClick={clearFlashCover}>Remove cover source</SecondaryButton>
+                    </>}
+                  </div>
+                </Card>}
+              </>}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} onCancel={cancelAcePlan} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea, true)}
