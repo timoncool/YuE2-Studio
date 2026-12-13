@@ -73,7 +73,6 @@ export function useMusicPair(source: PairSource | undefined, enabled: boolean, s
       } catch { /* Keep the latest state when a status read is interrupted. */ }
     };
     const stop = poll(read, busy ? 400 : 2000);
-    void read();
     return () => { controller.abort(); stop(); };
   }, [enabled, busy, serviceInstance, observe]);
 
