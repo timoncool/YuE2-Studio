@@ -434,6 +434,8 @@ struct YueArtistReference {
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct CreateMusicJobRequest {
     #[serde(default, skip_serializing_if = "Option::is_none")]
+    flash_extended_text: Option<bool>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
     artist_reference: Option<YueArtistReference>,
     /// Studio already prepared the lyrics and score for Instrumental mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
