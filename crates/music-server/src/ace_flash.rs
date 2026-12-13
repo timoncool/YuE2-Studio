@@ -175,13 +175,15 @@ fn validate(request: &CreateMusicJobRequest) -> anyhow::Result<i64> {
     anyhow::ensure!(characters <= limit,
         "ACE Music V1 Flash allows {limit} characters for style and lyrics combined in this mode. You have {characters}; shorten by {} characters.", characters.saturating_sub(limit));
     anyhow::ensure!(request.duration_seconds.is_none_or(|v| (1.0..=600.0).contains(&v)), "Flash duration must be 1–600 seconds.");
+    let score = request.abc.as_deref().unwrap_or("").trim();
+    anyhow::ensure!(score.len() <= 65536, "Flash cover score is too long.");
+    anyhow::ensure!(request.cover_of.is_none() || !score.is_empty(), "Flash covers need an ABC score from the source song.");
     anyhow::ensure!(request.semantic_tokens.is_none() && request.artist_reference.is_none()
-        && request.cover_of.is_none() && request.backing_song_id.is_none()
-        && request.abc.as_deref().is_none_or(|s| s.trim().is_empty()) && !request.abc_continue
+        && request.backing_song_id.is_none() && !request.abc_continue
         && request.adapters.is_empty() && request.rvc_after.is_none() && !request.vocals_only
         && request.steps.is_none() && request.cfg_scale.is_none() && request.lm_seed.is_none()
         && request.lm_batch_size.is_none_or(|n| n == 1) && request.synth_batch_size.is_none_or(|n| n == 1),
-        "Flash supports one fresh song per request with style, lyrics, duration and seed.");
+        "Flash supports one song per request with style, lyrics, duration, seed and an optional complete ABC score.");
     let seed = request.seed.filter(|seed| *seed >= 0).unwrap_or_else(drawn_seed);
     anyhow::ensure!(seed <= i64::from(u32::MAX), "Flash seed must fit in an unsigned 32-bit integer.");
     Ok(seed)
@@ -212,6 +214,12 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         return reject(StatusCode::CONFLICT, "Load ACE Music V1 Flash before generating.".into());
     }
     let seed = match validate(&request) { Ok(seed) => seed, Err(e) => return reject(StatusCode::BAD_REQUEST, e.to_string()) };
+    let derived = if let Some(id) = request.cover_of.as_deref() {
+        match cover_source(&state.library, id, attempt > 0) {
+            Ok(original) => Some(derivation(&original, "cover", json!({"engine":MODEL,"method":"abc-score"}))),
+            Err((status, reason)) => return reject(status, reason),
+        }
+    } else { derived };
     let format = request.output_format.as_deref().unwrap_or("flac");
     if let Err(e) = validate_output_format(format) { return reject(StatusCode::BAD_REQUEST, e); }
     if let Some(bitrate) = request.mp3_bitrate && let Err(e) = validate_mp3_bitrate(bitrate) {
@@ -241,6 +249,8 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         "output_format":format, "mp3_bitrate":request.mp3_bitrate,
         "instrumental_only":request.instrumental_only,
         "flash_extended_text":request.flash_extended_text,
+        "abc":request.abc,
+        "cover_of":request.cover_of,
         "fade_in":request.fade_in.unwrap_or_default().max(0.0), "fade_out":request.fade_out.unwrap_or_default().max(0.0)
     });
     let job = MusicJob {
@@ -628,6 +638,7 @@ mod platform {
                 "seed": seed
             });
             if let Some(duration) = request.duration_seconds { body["duration"] = json!(duration); }
+            if let Some(score) = request.abc.as_deref().filter(|s| !s.trim().is_empty()) { body["score"] = json!(score.trim()); }
             report(MusicJobPhase::Synthesizing, "Flash models ready; submitting song.");
             diagnostic(dir, &format!("Submitting {} style + {} lyric characters", request.style.trim().chars().count(), submitted_lyrics(request).chars().count()));
             let session = post_json(&api, &service.host, "/api/sessions", &body, &mut rejected_input)?;
