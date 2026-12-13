@@ -11,6 +11,7 @@ const LICENSE: &str = "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/
 const VERSION: &str = "v0.1.1";
 const GGUF_REVISION: &str = "9ab4e8fcc2805b9525dfe24807c79d0b76e9cf58";
 const GGUF_PACKAGE: &str = "https://huggingface.co/audio-cpp/ACE-Music-V1-Flash-GGUF";
+const GGUF_WEIGHT_REVISION: &str = "64e7b49ec800af688b0c7d7670d9274eb51fd8ec";
 #[derive(Clone, Copy)]
 pub(super) struct Gguf {
     pub id: &'static str,
@@ -569,7 +570,7 @@ mod platform {
             let target = dir.join(model.file);
             let _ = fs::remove_file(dir.join(format!("{}.verified",model.file)));
             let mut file = tempfile::NamedTempFile::new_in(dir)?;
-            let url = format!("{GGUF_PACKAGE}/resolve/main/{}", model.file);
+            let url = format!("{GGUF_PACKAGE}/resolve/{GGUF_WEIGHT_REVISION}/{}", model.file);
             let mut response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(6 * 3600)).connect_timeout(Duration::from_secs(30)).build()?
                 .get(url).send()?.error_for_status()?.take(model.bytes + 1);
             let mut hash = Sha256::new();
