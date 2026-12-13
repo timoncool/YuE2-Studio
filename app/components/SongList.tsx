@@ -829,7 +829,7 @@ export const SongList: React.FC<SongListProps> = ({
                                 <>
                                     <p className="font-medium">{t('noSongsMatchFilters')}</p>
                                     <button
-                                        onClick={() => { setActiveFilters(new Set()); setSearchQuery(''); }}
+                                        onClick={clearFilters}
                                         className="text-pink-600 dark:text-pink-500 text-sm font-bold hover:underline"
                                     >
                                         {t('clearFilters')}
