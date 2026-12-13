@@ -156,6 +156,8 @@ export interface YueArtistReference {
 }
 
 export interface YueRequest {
+  /** Opt-in experimental ACE Flash 8192-character request. */
+  flash_extended_text?: boolean;
   /** Experimental native continuation, not a speaker embedding. */
   artist_reference?: YueArtistReference;
   instrumental_only?: boolean;
