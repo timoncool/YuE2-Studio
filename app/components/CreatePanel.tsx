@@ -700,6 +700,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
   const aceFlash = audioFamily === 'ace_music_flash';
+  const [flashInstrumental, setFlashInstrumental] = useState(false);
   const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -1738,6 +1739,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       (request.instrumental_only === undefined && typeof request.lyrics === 'string' &&
         hasOnlySectionTags(request.lyrics) && savedAdapters.some(adapter => adapter.id === INSTRUMENTAL_LORA));
     setInstrumental(keepInstrumental);
+    setFlashInstrumental(request.music_source?.kind === 'audio_cpp' && request.music_source.model === 'ace_music_flash' && request.instrumental_only === true);
     setInstrumentalLoraLoading(false);
     setInstrumentalAdapterPrepared(keepInstrumental);
     if (title !== undefined) { setName(title); setNameFilled(title.trim() !== ''); }
@@ -1981,6 +1983,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     instrumentalRun.current += 1;
     instrumentalChange.current = null;
     setInstrumental(false);
+    setFlashInstrumental(false);
     setInstrumentalLoraLoading(false);
     setInstrumentalAdapterPrepared(false);
     setCoverPrompt('');
@@ -3006,7 +3009,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           : { kind: 'native', engine: nativeEngine, model: native.profile.id },
         style: miDasheng ? scene.caption || scene.music : (vevo2 || soulx) ? '' : [...new Set(aceTriggers), caption].filter(Boolean).join(', ')
           + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
-        lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
+        lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx || (aceFlash && flashInstrumental) ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
+        ...(aceFlash && flashInstrumental ? { instrumental_only: true } : {}),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
@@ -3805,6 +3809,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
                 </span> : undefined}>
+                {aceFlash && <div className="mb-3"><Switch checked={flashInstrumental} onChange={setFlashInstrumental} label={tt('instrumentalOnly')} /></div>}
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
                   aria-label={t('lyrics')} data-create-field="lyrics" />
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
