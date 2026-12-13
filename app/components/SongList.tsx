@@ -1,5 +1,6 @@
 import React, { useState, useMemo, useRef, useEffect, useCallback } from 'react';
 import { SongHeart } from './SongHeart';
+import { isBrowseString, persistentLibraryStrings, useBrowsePreference } from '../services/libraryBrowsePreferences';
 import { Playlist, Song } from '../types';
 import { Play, MoreHorizontal, Heart, ListPlus, Pause, Search, Filter, Check, Loader2, Share2, Video, Info, Clock, Timer, ImagePlus, Pencil, Clapperboard, ListMusic, Trash2, Piano, Download, ListStart, ListEnd, Rows3, Rows4, Sparkles, FileAudio, GitBranch, Mic2, Layers, Disc3 } from 'lucide-react';
 import { useAuth } from '../context/AuthContext';
@@ -88,6 +89,8 @@ interface SongListProps {
 type FilterType = 'liked' | 'rating4' | 'made' | 'imported' | 'derived' | 'karaoke' | 'versions' | 'generating' | 'unassigned';
 /** Where a song came from: these filters add up, the others narrow. */
 const SOURCE_FILTERS: FilterType[] = ['made', 'imported', 'derived'];
+const FILTER_IDS: FilterType[] = ['made', 'imported', 'derived', 'liked', 'rating4', 'karaoke', 'versions', 'generating', 'unassigned'];
+const isFilterList = (value: unknown): value is FilterType[] => Array.isArray(value) && value.every(id => FILTER_IDS.includes(id));
 const isImported = (song: Song) => song.ditModel === 'imported-audio';
 
 /** Rows with their cover, style and actions, or one line each. */
@@ -212,8 +215,10 @@ export const SongList: React.FC<SongListProps> = ({
     // the row a shift-click selects from
     const anchorId = useRef<string | null>(null);
     const [order, setOrder] = useListOrder(orderKey, defaultOrder, orders);
-    const [searchQuery, setSearchQuery] = useState('');
-    const [activeFilters, setActiveFilters] = useState<Set<FilterType>>(new Set());
+    const [searchQuery, setSearchQuery] = useBrowsePreference(`search.${orderKey}`, '', isBrowseString);
+    const [filterIds, setFilterIds] = useBrowsePreference<FilterType[]>(`filters.${orderKey}`, [], isFilterList);
+    const activeFilters = useMemo(() => new Set(filterIds.filter(id => id !== 'unassigned' || Boolean(collections))), [filterIds, collections]);
+    const clearFilters = () => { setFilterIds([]); setSearchQuery(''); };
     const [isFilterOpen, setIsFilterOpen] = useState(false);
     // Selection begins only when a checkbox is clicked (or Select is pressed).
     const [isSelecting, setIsSelecting] = useState(false);
@@ -266,7 +271,7 @@ export const SongList: React.FC<SongListProps> = ({
     }, [songs]);
 
     const toggleFilter = (filterId: FilterType) => {
-        setActiveFilters(prev => {
+        setFilterIds(prev => {
             const newFilters = new Set(prev);
             if (newFilters.has(filterId)) {
                 newFilters.delete(filterId);
@@ -275,7 +280,7 @@ export const SongList: React.FC<SongListProps> = ({
                 if (filterId === 'liked') newFilters.delete('rating4');
                 if (filterId === 'rating4') newFilters.delete('liked');
             }
-            return newFilters;
+            return [...newFilters];
         });
     };
 
@@ -561,6 +566,7 @@ export const SongList: React.FC<SongListProps> = ({
                                     <div className="px-3 py-2 text-[10px] font-bold text-zinc-500 uppercase tracking-wider">
                                         {t('refineBy')}
                                     </div>
+                                    {(activeFilters.size > 0 || searchQuery) && <button type="button" onClick={clearFilters} className="w-full px-4 py-2 text-left text-xs font-semibold text-pink-600 hover:bg-zinc-100 dark:text-pink-300 dark:hover:bg-white/5">{persistentLibraryStrings[language].reset}</button>}
                                     {FILTERS.map(filter => (
                                         <button
                                             key={filter.id}
