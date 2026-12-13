@@ -98,6 +98,17 @@ const local = {
 
 const ACTION = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300';
 
+type SavedVoiceReference = { id: string; name: string; songId: string };
+const VOICE_REFERENCES_KEY = 'studio.aceStepVoiceReferences.v1';
+
+function readVoiceReferences(): SavedVoiceReference[] {
+  try {
+    const raw: unknown = JSON.parse(localStorage.getItem(VOICE_REFERENCES_KEY) || '[]');
+    return Array.isArray(raw) ? raw.filter((entry): entry is SavedVoiceReference =>
+      entry && typeof entry.id === 'string' && typeof entry.name === 'string' && typeof entry.songId === 'string') : [];
+  } catch { return []; }
+}
+
 export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit, listening, onListen, card }: {
   value: AceTaskDraft;
   onChange: (value: AceTaskDraft) => void;
@@ -113,6 +124,25 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
   const tt = t as unknown as (key: string) => string;
   const own = local[language];
   const [baseDits, setBaseDits] = useState<string[] | null>(null);
+  const [voiceReferences, setVoiceReferences] = useState(readVoiceReferences);
+  const [voiceName, setVoiceName] = useState('');
+  const [voiceError, setVoiceError] = useState('');
+  const saveVoiceReferences = (next: SavedVoiceReference[]) => {
+    try {
+      localStorage.setItem(VOICE_REFERENCES_KEY, JSON.stringify(next));
+      setVoiceReferences(next);
+      setVoiceError('');
+    } catch { setVoiceError('Could not save the voice reference in local Studio storage.'); }
+  };
+  const selectedVoice = voiceReferences.find(entry => entry.songId === value.reference);
+  const saveVoice = () => {
+    const name = voiceName.trim();
+    if (!name || !value.reference) return;
+    const existing = voiceReferences.find(entry => entry.name.toLowerCase() === name.toLowerCase());
+    if (existing) { setVoiceError('A saved voice already has this name. Choose another name.'); return; }
+    saveVoiceReferences([...voiceReferences, { id: globalThis.crypto?.randomUUID?.() ?? String(Date.now()), name, songId: value.reference }]);
+    setVoiceName('');
+  };
   const task = value.task;
   const kind = ditKind(dit);
   const needsBase = baseOnly(task) && kind !== 'base';
@@ -198,9 +228,25 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
       </>
     )}
     <div className="border-t border-zinc-100 pt-3 dark:border-white/5">
-      <SoundSource place="ace-reference" label={tt('aceReference')} hint={tt('aceReferenceHint')} none={tt('aceNoReference')}
-        value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
-        onChange={pick => onChange({ ...value, reference: pick?.songId ?? '' })} titleFor={recordingTitle} />
+      <div className="space-y-2">
+        <span className={LABEL}>Saved voices / timbre references (experimental)</span>
+        <p className="text-[11px] leading-4 text-zinc-500">Upload, record or choose a short isolated vocal you have permission to use. ACE-Step conditions on the audio without training; it may change timbre and style, not guarantee an identical singer. Keep the source recording in your library.</p>
+        {voiceReferences.length > 0 && <div className="flex items-end gap-2">
+          <Select<string> label="Saved voice" value={selectedVoice?.id ?? ''} onChange={id => {
+            const picked = voiceReferences.find(entry => entry.id === id);
+            onChange({ ...value, reference: picked?.songId ?? '' });
+          }} options={[{ value: '', label: 'No saved voice selected' }, ...voiceReferences.map(entry => ({ value: entry.id, label: entry.name }))]} />
+          {selectedVoice && <button type="button" className={ACTION} onClick={() => saveVoiceReferences(voiceReferences.filter(entry => entry.id !== selectedVoice.id))}>Remove preset</button>}
+        </div>}
+        <SoundSource place="ace-reference" label={tt('aceReference')} hint={tt('aceReferenceHint')} none={tt('aceNoReference')}
+          value={value.reference ? { songId: value.reference, title: '', origin: 'library' } : null}
+          onChange={pick => { onChange({ ...value, reference: pick?.songId ?? '' }); setVoiceName(pick?.title ?? ''); setVoiceError(''); }} titleFor={recordingTitle} />
+        {value.reference && <div className="flex items-end gap-2">
+          <Field label="Voice name"><input className={CONTROL} maxLength={80} value={voiceName} onChange={event => setVoiceName(event.target.value)} placeholder="My singer" /></Field>
+          <button type="button" className={ACTION} onClick={saveVoice} disabled={!voiceName.trim()}>Save voice</button>
+        </div>}
+        {voiceError && <FieldError>{voiceError}</FieldError>}
+      </div>
     </div>
     <div role="status">{baseOnly(task) && value.source && tracks.length === 0 && <Notice variant="plain" role={null} text={tt('aceTrackRequired')} />}</div>
     {invalid && !(baseOnly(task) && tracks.length === 0) && <FieldError>{own.invalid}</FieldError>}
