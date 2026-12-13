@@ -966,6 +966,7 @@ async fn submit_with_source(
     state.minimax.stop().await;
     let keep_weights = family.supports_weight_residency()
         && matches!(state.engine_options.read().await.keep_loaded, KeepLoaded::Yes);
+    ace_flash::unload();
     evict_native_kept_models(&state, "before audio.cpp music generation").await;
     let mut settings = serde_json::json!({
         "music_source": request.music_source, "family": family.id(), "profile_id": family.profile(),
