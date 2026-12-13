@@ -1738,10 +1738,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     const keepInstrumental = request.instrumental_only === true ||
       (request.instrumental_only === undefined && typeof request.lyrics === 'string' &&
         hasOnlySectionTags(request.lyrics) && savedAdapters.some(adapter => adapter.id === INSTRUMENTAL_LORA));
-    setInstrumental(keepInstrumental);
-    setFlashInstrumental(request.music_source?.kind === 'audio_cpp' && request.music_source.model === 'ace_music_flash' && request.instrumental_only === true);
+    const flashSource = request.music_source as { kind?: unknown; model?: unknown } | null | undefined;
+    const restoringFlash = flashSource?.kind === 'audio_cpp' && flashSource.model === 'ace_music_flash';
+    setInstrumental(!restoringFlash && keepInstrumental);
+    setFlashInstrumental(restoringFlash && request.instrumental_only === true);
     setInstrumentalLoraLoading(false);
-    setInstrumentalAdapterPrepared(keepInstrumental);
+    setInstrumentalAdapterPrepared(!restoringFlash && keepInstrumental);
     if (title !== undefined) { setName(title); setNameFilled(title.trim() !== ''); }
     if (typeof request.style === 'string') setStyle(request.style);
     if (typeof request.lyrics === 'string') setLyrics(request.lyrics);
