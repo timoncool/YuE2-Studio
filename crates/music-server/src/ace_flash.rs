@@ -9,6 +9,97 @@ pub(super) const NAME: &str = "ACE Music V1 Flash";
 pub(super) const PROFILE: &str = "official-v0.1.1";
 const LICENSE: &str = "https://huggingface.co/ACE-Music/ACE-Music-V1-Flash/blob/main/LICENSE";
 const VERSION: &str = "v0.1.1";
+const GGUF_REVISION: &str = "9ab4e8fcc2805b9525dfe24807c79d0b76e9cf58";
+const GGUF_PACKAGE: &str = "https://huggingface.co/audio-cpp/ACE-Music-V1-Flash-GGUF";
+#[derive(Clone, Copy)]
+pub(super) struct Gguf {
+    pub id: &'static str,
+    pub label: &'static str,
+    pub quant: &'static str,
+    file: &'static str,
+    bytes: u64,
+    sha: &'static str,
+}
+const GGUF: [Gguf; 3] = [
+    Gguf { id: "ace_music_flash_q8", label: "GGUF Q8_0", quant: "Q8_0", file: "ace-music-v1-flash-q8_0.gguf", bytes: 6772986560, sha: "ba4214d5165a7868c36971936d96da79d521d120c6bbadaa79bf7952400ea485" },
+    Gguf { id: "ace_music_flash_q4", label: "GGUF Q4_0", quant: "Q4_0", file: "ace-music-v1-flash-q4_0.gguf", bytes: 4889678528, sha: "6c29a9a25f1f4f4d303f36437f0a7055d4ecffcedb7d6a8885d61370fb66b9b3" },
+    Gguf { id: "ace_music_flash_f16", label: "GGUF F16", quant: "F16", file: "ace-music-v1-flash-f16.gguf", bytes: 10301629120, sha: "cc6ab39500275742269dd358fd52e9b02daf8dd08facd5465b8a8ee8ff0efb86" },
+];
+pub(super) fn gguf(id: &str) -> Option<Gguf> { GGUF.iter().copied().find(|v| v.id == id) }
+fn gguf_root(root: &Path) -> PathBuf { root.join("ace-music-flash").join("gguf") }
+fn gguf_exe(dir: &Path) -> PathBuf {
+    dir.join("source/build/windows-cuda-release/bin/audiocpp_cli.exe")
+}
+fn gguf_weights_ready(dir: &Path, model: Gguf) -> bool {
+    std::fs::metadata(dir.join(model.file)).is_ok_and(|m| m.is_file() && m.len() == model.bytes)
+        && std::fs::read_to_string(dir.join(format!("{}.verified", model.file))).is_ok_and(|s| s == model.sha)
+}
+fn gguf_runtime_ready(dir: &Path) -> bool {
+    gguf_exe(dir).is_file() && std::fs::read_to_string(dir.join("build.ok")).is_ok_and(|s| s == GGUF_REVISION)
+}
+static GGUF_INSTALL: Mutex<Option<(&'static str, Installation)>> = Mutex::new(None);
+
+pub(super) fn gguf_catalog(root: Option<&Path>) -> Vec<Value> {
+    let supported = cfg!(all(windows, target_arch = "x86_64")) && hardware::hardware().card_cuda.is_some();
+    let status = GGUF_INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    let other_busy = status.as_ref().is_some_and(|(_, s)| s.stop.is_some());
+    GGUF.iter().copied().map(|model| {
+        let install = status.as_ref().filter(|(id, _)| *id == model.id).map(|(_, s)| s);
+        let busy = install.is_some_and(|s| s.stop.is_some());
+        let weights = root.is_some_and(|r| gguf_weights_ready(&gguf_root(r), model));
+        let runtime = root.is_some_and(|r| gguf_runtime_ready(&gguf_root(r)));
+        let mut missing = Vec::new();
+        if !supported { missing.push("Windows x64 NVIDIA CUDA"); }
+        if !runtime { missing.push("Private audio.cpp source build (Git, CMake, MSVC and CUDA Toolkit required)"); }
+        if !weights { missing.push(model.file); }
+        json!({
+            "id": model.id, "name": format!("{NAME} {}", model.label), "profile_id": model.label, "quantization": model.quant,
+            "ready": supported && runtime && weights && !busy, "status": "experimental", "missing": missing,
+            "requires": ["style"], "output_formats": ["flac","mp3","wav32"], "bytes": model.bytes,
+            "missing_bytes": if weights { 0 } else { model.bytes },
+            "installable": supported && root.is_some() && (!other_busy || busy), "installing": busy,
+            "install_path": "/v1/music/audio-cpp/models/install",
+            "license_url": format!("{GGUF_PACKAGE}/blob/main/LICENSE"), "package_url": GGUF_PACKAGE,
+            "model_directory": "ace-music-flash/gguf", "duration_seconds":{"min":1,"max":600},
+            "download": install.map(|s| json!({"asset_id":model.id,"scope":model.id,
+                "downloaded_bytes": if s.stage == "model_download" { s.archive_bytes } else { 0 },
+                "total_bytes": if s.stage == "model_download" { model.bytes } else { 0 },
+                "stage":s.stage,"elapsed_seconds":s.started.map(|t| t.elapsed().as_secs()),"done":s.done,"error":s.error}))
+        })
+    }).collect()
+}
+pub(super) fn cancel_gguf(model: Gguf) -> bool {
+    GGUF_INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_ref()
+        .filter(|(id, _)| *id == model.id).and_then(|(_, s)| s.stop.as_ref())
+        .is_some_and(|stop| { stop.store(true, Ordering::SeqCst); true })
+}
+pub(super) fn install_gguf(model: Gguf, accepted: bool) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if !accepted { return Err(api_error(StatusCode::BAD_REQUEST, "Accept the ACE Music Community License before downloading.".into())); }
+    if !cfg!(all(windows, target_arch = "x86_64")) || hardware::hardware().card_cuda.is_none() {
+        return Err(api_error(StatusCode::BAD_REQUEST, "Experimental GGUF build requires Windows x64 with NVIDIA CUDA.".into()));
+    }
+    let root = studio_data_root().ok_or_else(|| api_error(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder unavailable.".into()))?;
+    let dir = gguf_root(&root);
+    let mut slot = GGUF_INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+    if let Some((id, s)) = slot.as_ref().filter(|(_, s)| s.stop.is_some()) {
+        if *id == model.id { return Ok(Json(json!({"installing":true}))); }
+        return Err(api_error(StatusCode::CONFLICT, "Finish or cancel the other GGUF install first.".into()));
+    }
+    if gguf_runtime_ready(&dir) && gguf_weights_ready(&dir, model) { return Ok(Json(json!({"ready":true}))); }
+    let stop = Arc::new(AtomicBool::new(false));
+    *slot = Some((model.id, Installation { stop:Some(stop.clone()), error:None, done:false, stage:"runtime_setup", archive_bytes:0, started:Some(Instant::now()) }));
+    tokio::spawn(async move {
+        let cancel = stop.clone();
+        let result = tokio::task::spawn_blocking(move || platform::setup_gguf(&dir, model, &stop)).await.context("GGUF installer stopped").and_then(|r| r);
+        let mut slot = GGUF_INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
+        if let Some((_, s)) = slot.as_mut() {
+            s.stop = None;
+            s.done = result.is_ok();
+            s.error = if cancel.load(Ordering::SeqCst) { Some("cancelled".into()) } else { result.err().map(|e| format!("{e:#}")) };
+        }
+    });
+    Ok(Json(json!({"installing":true,"started":true})))
+}
 const ARCHIVE: &str = "https://github.com/ACE-Music/ACE-Music-V1-Flash/releases/download/v0.1.1/acemusic-windows-amd64.zip";
 const ARCHIVE_BYTES: usize = 4_141_684;
 const ARCHIVE_SHA: &str = "1e0a8d0fa4d1ea898d297ab88a7daf48e61bb10fc186f991f806470c2fba3eaa";
@@ -196,7 +287,8 @@ pub(super) async fn replay(state: AppState, song: library::Song, options: Replay
     }
     let mut request: CreateMusicJobRequest = serde_json::from_value(song.generation_settings.clone())
         .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
-    request.music_source = Some(MusicSource::AudioCpp { model: MODEL.into() });
+    let model = song.generation_settings["family"].as_str().filter(|id| *id == MODEL || gguf(id).is_some()).unwrap_or(MODEL);
+    request.music_source = Some(MusicSource::AudioCpp { model: model.into() });
     request.style = song.caption.clone();
     request.lyrics = song.lyrics.clone();
     request.title = options.title.or_else(|| Some(song.title.clone()));
@@ -210,7 +302,13 @@ pub(super) async fn replay(state: AppState, song: library::Song, options: Replay
 pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, attempt: u32, derived: Option<Value>)
     -> (StatusCode, Json<MusicJob>) {
     let reject = |status, reason: String| (status, Json(failed_request_job(request.clone(), audio_cpp_music::ENGINE.into(), reason)));
-    if attempt == 0 && state.music_pair.manually_unloaded(&MusicSource::AudioCpp { model: MODEL.into() }) {
+    let variant = match request.music_source.as_ref() { Some(MusicSource::AudioCpp { model }) => gguf(model), _ => None };
+    let model = variant.map_or(MODEL, |v| v.id);
+    let profile = variant.map_or(PROFILE, |v| v.label);
+    if variant.is_some() && (request.cover_of.is_some() || request.abc.as_deref().is_some_and(|s| !s.trim().is_empty()) || request.flash_extended_text == Some(true)) {
+        return reject(StatusCode::BAD_REQUEST, "This GGUF source build supports vocal and instrumental generation only. Use official Flash for covers and extended lyrics.".into());
+    }
+    if attempt == 0 && state.music_pair.manually_unloaded(&MusicSource::AudioCpp { model: model.into() }) {
         return reject(StatusCode::CONFLICT, "Load ACE Music V1 Flash before generating.".into());
     }
     let seed = match validate(&request) { Ok(seed) => seed, Err(e) => return reject(StatusCode::BAD_REQUEST, e.to_string()) };
@@ -226,8 +324,13 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         return reject(StatusCode::BAD_REQUEST, e);
     }
     let Some(root) = studio_data_root() else { return reject(StatusCode::SERVICE_UNAVAILABLE, "Studio data folder unavailable.".into()); };
-    let dir = directory(&root);
-    if !installed(&dir) || INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stop.is_some() {
+    let dir = if variant.is_some() { gguf_root(&root) } else { directory(&root) };
+    let available = if let Some(v) = variant {
+        gguf_runtime_ready(&dir) && gguf_weights_ready(&dir, v)
+    } else {
+        installed(&dir) && INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).stop.is_none()
+    };
+    if !available {
         return reject(StatusCode::SERVICE_UNAVAILABLE, "Install ACE Music V1 Flash before generation.".into());
     }
     if !cfg!(all(windows, target_arch = "x86_64")) || hardware::hardware().card_cuda.is_none() {
@@ -239,13 +342,15 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
     }
     if let Err(e) = state.ace_runtime.stop().await { return reject(StatusCode::CONFLICT, e.to_string()); }
     state.minimax.stop().await;
+    if variant.is_some() { unload(); }
     state.acpp.evict_idle_card_music();
     evict_native_kept_models(&state, "before ACE Music V1 Flash").await;
     state.assistant_runtime.stop().await;
     let bitrate = (format == "mp3").then(|| audio_post::encode::mp3_bitrate(request.mp3_bitrate.unwrap_or(DEFAULT_MP3_KBPS)));
     let settings = json!({
-        "music_source": {"kind":"audio_cpp","model":MODEL}, "family":MODEL, "profile_id":PROFILE,
-        "backend":"official-flash", "seed":seed, "duration_seconds":request.duration_seconds,
+        "music_source": {"kind":"audio_cpp","model":model}, "family":model, "profile_id":profile,
+        "backend": if variant.is_some() { "gguf-flash" } else { "official-flash" },
+        "flash_memory_saver":request.flash_memory_saver, "seed":seed, "duration_seconds":request.duration_seconds,
         "output_format":format, "mp3_bitrate":request.mp3_bitrate,
         "instrumental_only":request.instrumental_only,
         "flash_extended_text":request.flash_extended_text,
@@ -261,7 +366,7 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
         status: MusicJobStatus::Running, dispatch: MusicJobDispatch::Local, phase: MusicJobPhase::Preparing,
         style: request.style.clone(), lyrics: request.lyrics.clone(), duration_seconds: request.duration_seconds.unwrap_or_default(),
         generation_settings: settings, song: None, songs: vec![],
-        message: "ACE Music V1 Flash: preparing official local runtime.".into(), code: None, params: None,
+        message: format!("ACE Music V1 Flash: preparing {profile}."), code: None, params: None,
         playlist_id: request.playlist_id.clone(), laid: None, card_memory_short: false, tracks_asked: None,
     };
     request.seed = Some(seed);
@@ -290,7 +395,9 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
                     }
                 });
             };
-            let (bytes, score) = platform::generate(&dir, &request, seed, &worker_stop, &report)?;
+            let (bytes, score) = if let Some(v) = variant {
+                (platform::generate_gguf(&dir, v, &request, seed, &worker_stop, &report)?, None)
+            } else { platform::generate(&dir, &request, seed, &worker_stop, &report)? };
             if let Some(score) = score {
                 runtime.block_on(async {
                     if let Some(job) = jobs.write().await.get_mut(&job_id) {
@@ -301,7 +408,7 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
             report(MusicJobPhase::Encoding, "Encoding audio and preparing library import.");
             native_music_jobs::shape_output(bytes, &format, bitrate, fade)
         }).await.context("Flash generation task stopped").and_then(|result| result);
-        audio_cpp_music::complete_flash(&state, &job.id, outcome, &stop).await;
+        audio_cpp_music::complete_flash(&state, &job.id, profile, outcome, &stop).await;
         state.audio_cpp_music_stops.write().await.remove(&job.id);
         drop(lease);
     });
@@ -423,6 +530,90 @@ mod platform {
             "Official setup finished but expected Flash model files are missing. See {}", log.display());
         fs::write(dir.join("setup.ok"), VERSION)?;
         Ok(())
+    }
+
+    // Isolated source build. Never alter the shared audio.cpp installation.
+    pub(super) fn setup_gguf(dir: &Path, model: Gguf, stop: &AtomicBool) -> anyhow::Result<()> {
+        fs::create_dir_all(dir)?;
+        let update = |stage, bytes| {
+            if let Some((_, s)) = GGUF_INSTALL.lock().unwrap_or_else(std::sync::PoisonError::into_inner).as_mut() {
+                s.stage = stage; s.archive_bytes = bytes;
+            }
+        };
+        if !gguf_runtime_ready(dir) {
+            update("runtime_setup", 0);
+            let src = dir.join("source");
+            fs::create_dir_all(&src)?;
+            let log = dir.join("setup.log");
+            let run = |mut cmd: Command, name: &str| -> anyhow::Result<()> {
+                anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+                cmd.current_dir(&src);
+                let log = dir.join(name);
+                let mut process = Process::start(cmd, &log)?;
+                process.wait(stop, Duration::from_secs(6 * 3600), &log)
+            };
+            let mut cmd = Command::new("git"); cmd.args(["init"]); run(cmd, "git-init.log")?;
+            let mut cmd = Command::new("git"); cmd.args(["fetch", "--depth", "1", "https://github.com/0xShug0/audio.cpp.git", GGUF_REVISION]); run(cmd, "git-fetch.log")?;
+            let mut cmd = Command::new("git"); cmd.args(["checkout", "--detach", GGUF_REVISION]); run(cmd, "git-checkout.log")?;
+            let mut cmd = Command::new("git"); cmd.args(["submodule", "update", "--init", "--recursive", "--depth", "1"]); run(cmd, "git-submodules.log")?;
+            let mut cmd = Command::new("powershell.exe");
+            cmd.args(["-NoProfile","-NonInteractive","-ExecutionPolicy","Bypass","-File"])
+                .arg(src.join("scripts/build_windows.ps1"))
+                .args(["-Preset","windows-cuda-release","-Target","audiocpp_cli","-ModelSet","custom","-Models","ace_music","-DeploymentBuild","-CudaArchitectures","auto"]);
+            run(cmd, "setup.log")?;
+            anyhow::ensure!(gguf_exe(dir).is_file(), "Build did not produce audiocpp_cli.exe. See {}", log.display());
+            fs::write(dir.join("build.ok"), GGUF_REVISION)?;
+        }
+        if !gguf_weights_ready(dir, model) {
+            update("model_download", 0);
+            let target = dir.join(model.file);
+            let _ = fs::remove_file(dir.join(format!("{}.verified",model.file)));
+            let mut file = tempfile::NamedTempFile::new_in(dir)?;
+            let url = format!("{GGUF_PACKAGE}/resolve/main/{}", model.file);
+            let mut response = reqwest::blocking::Client::builder().timeout(Duration::from_secs(6 * 3600)).connect_timeout(Duration::from_secs(30)).build()?
+                .get(url).send()?.error_for_status()?.take(model.bytes + 1);
+            let mut hash = Sha256::new();
+            let mut bytes = 0u64;
+            let mut chunk = [0u8; 128 * 1024];
+            loop {
+                anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+                let n = response.read(&mut chunk)?;
+                if n == 0 { break; }
+                file.write_all(&chunk[..n])?;
+                hash.update(&chunk[..n]);
+                bytes += n as u64;
+                update("model_download", bytes);
+            }
+            update("verify_models", bytes);
+            anyhow::ensure!(bytes == model.bytes && format!("{:x}",hash.finalize()) == model.sha, "GGUF size or SHA-256 mismatch; upstream file may have changed.");
+            anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+            file.as_file().sync_all()?;
+            file.persist(target).map_err(|e| e.error)?;
+            fs::write(dir.join(format!("{}.verified",model.file)), model.sha)?;
+        }
+        Ok(())
+    }
+
+    pub(super) fn generate_gguf(dir: &Path, model: Gguf, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
+        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+        let output = tempfile::tempdir_in(dir)?;
+        let wav = output.path().join("song.wav");
+        let exe = gguf_exe(dir);
+        let mut cmd = Command::new(&exe);
+        cmd.current_dir(exe.parent().context("GGUF executable directory missing")?)
+            .args(["--task","gen","--family","ace_music","--model"]).arg(dir.join(model.file))
+            .args(["--backend","cuda","--threads","8","--text"]).arg(request.style.trim())
+            .arg("--request-option").arg(format!("lyrics={}", submitted_lyrics(request)))
+            .arg("--request-option").arg(format!("duration_sec={}",request.duration_seconds.unwrap_or(30.0)))
+            .arg("--seed").arg(seed.to_string()).arg("--out").arg(&wav).arg("--log");
+        if request.flash_memory_saver == Some(true) { cmd.args(["--session-option","mem_saver=true"]); }
+        let log = dir.join("generation.log");
+        report(MusicJobPhase::Synthesizing, "GGUF: loading model and generating audio (generation.log).");
+        let mut process = Process::start(cmd, &log)?;
+        process.wait(stop, Duration::from_secs(3600), &log)?;
+        let bytes = fs::read(&wav).context("GGUF CLI did not produce a WAV")?;
+        anyhow::ensure!(bytes.len() > 44 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "Invalid GGUF WAV");
+        Ok(bytes)
     }
 
     // The service and its private library outlive individual songs. A Windows
@@ -767,6 +958,8 @@ mod platform {
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 mod platform {
     use super::*;
+    pub(super) fn setup_gguf(_: &Path, _: Gguf, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("GGUF Flash requires Windows x64 CUDA.") }
+    pub(super) fn generate_gguf(_: &Path, _: Gguf, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool, _: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> { anyhow::bail!("GGUF Flash requires Windows x64 CUDA.") }
     pub(super) fn unload() {}
     pub(super) fn resident() -> bool { false }
     pub(super) fn load(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash load is Windows x64 only in this integration.") }
