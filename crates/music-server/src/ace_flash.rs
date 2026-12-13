@@ -610,7 +610,18 @@ mod platform {
         let log = dir.join("generation.log");
         report(MusicJobPhase::Synthesizing, "GGUF: loading model and generating audio (generation.log).");
         let mut process = Process::start(cmd, &log)?;
-        process.wait(stop, Duration::from_secs(3600), &log)?;
+        let began = Instant::now();
+        loop {
+            anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+            if let Some(status) = process.child.try_wait()? {
+                anyhow::ensure!(status.success(), "GGUF generation exited with {status}. See {}", log.display());
+                break;
+            }
+            anyhow::ensure!(began.elapsed() < Duration::from_secs(3600), "GGUF generation timed out");
+            report(MusicJobPhase::Synthesizing, &format!("{} · generating · {}s elapsed (generation.log)", model.label, began.elapsed().as_secs()));
+            std::thread::sleep(Duration::from_secs(1));
+        }
+        anyhow::ensure!(fs::metadata(&wav)?.len() <= 300 * 1024 * 1024, "GGUF WAV exceeds import limit");
         let bytes = fs::read(&wav).context("GGUF CLI did not produce a WAV")?;
         anyhow::ensure!(bytes.len() > 44 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "Invalid GGUF WAV");
         Ok(bytes)
@@ -1017,6 +1028,23 @@ mod tests {
         assert!(validate(&request).is_err());
         request.style = "  ".into();
         assert!(validate(&request).is_err());
+    }
+
+    #[test]
+    fn gguf_catalogue_has_distinct_pinned_variants_and_no_false_readiness() {
+        let dir = tempfile::tempdir().unwrap();
+        let rows = gguf_catalog(Some(dir.path()));
+        assert_eq!(rows.len(), 3);
+        for (row, variant) in rows.iter().zip(GGUF) {
+            assert_eq!(row["id"], variant.id);
+            assert_eq!(row["bytes"], variant.bytes);
+            assert_eq!(row["ready"], false);
+            assert_eq!(variant.sha.len(), 64);
+            assert_eq!(gguf(variant.id).unwrap().file, variant.file);
+            assert!(!gguf_weights_ready(&gguf_root(dir.path()), variant));
+        }
+        assert!(gguf(MODEL).is_none());
+        assert!(gguf("unknown").is_none());
     }
 
     #[test]
