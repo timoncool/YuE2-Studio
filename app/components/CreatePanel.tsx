@@ -128,6 +128,7 @@ import { afterGenerationPause, formatGenerationCountdown, generationPauseMs, typ
  * the app's state, not in a window event, so it still arrives when the form
  * was hidden at the moment it was sent. */
 export type CreateRequest =
+  | { id: number; kind: 'cross-model-cover'; song: Song }
   | { id: number; kind: 'transcribe'; song: Song; melodyOnly: boolean }
   | { id: number; kind: 'midi'; song: Song }
   | { id: number; kind: 'resing'; song: Song }
@@ -702,6 +703,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const aceFlash = audioFamily === 'ace_music_flash';
   const [flashInstrumental, setFlashInstrumental] = useState(false);
   const [flashExtendedText, setFlashExtendedText] = useState(false);
+  const [crossCover, setCrossCover] = useState<Song | null>(null);
+  const [flashCover, setFlashCover] = useState<{ songId: string; title: string; score: string } | null>(null);
   const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -1801,6 +1804,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     cancelCoverRead();
     setFileProblem(null);
     const song = initialData.song;
+    setCrossCover(null);
+    setFlashCover(null);
     const settings = reuseGenerationSettings((song.generationParams ?? {}) as Record<string, unknown>, initialData.seedMode);
     const savedSource = settings.music_source as YueRequest['music_source'] | undefined;
     const savedProfile = song.ditModel === 'audio.cpp'
@@ -1942,6 +1947,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       return;
     }
     setPendingLyrics(null);
+    if (request.kind === 'cross-model-cover') {
+      cancelCoverRead();
+      setCrossCover(request.song);
+      setError(null);
+      return;
+    }
     if (request.kind === 'transcribe') {
       invalidateMelodyPick();
       // a library track to cover: its recording becomes the score, and its own
@@ -2004,6 +2015,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [request, lyricsProfilePending, lyricsProfileMissing]);
 
   const clearDraft = () => {
+    setCrossCover(null);
+    setFlashCover(null);
     cancelCoverRead();
     composeRun.current?.abort();
     promptRead.current += 1;
@@ -2300,6 +2313,70 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (signal.aborted) return;
       if (reason instanceof Error && reason.message === 'score.interrupted') setCoverRetry({ source, melodyOnly, name });
       else setError(failText.transcribe, reason);
+    } finally {
+      if (!signal.aborted) setTranscribing(null);
+    }
+  };
+
+  // Explicit cross-model covers: use actual audio conditioning for ACE-Step,
+  // or a saved/transcribed score for Flash and YuE2. Never silently regenerate
+  // from only the text. Select the destination only after the score is ready.
+  const prepareCrossCover = async (target: 'flash' | 'ace' | 'yue' | 'mula') => {
+    const song = crossCover;
+    if (!song || queueBusy || transcribing) return;
+    setError(null);
+    const signal = beginCoverRead();
+    setTranscribing(song.title);
+    try {
+      const saved = (song.generationParams ?? {}) as Record<string, unknown>;
+      const storedScore = typeof saved.abc === 'string' ? saved.abc.trim() : '';
+      const score = target === 'flash' || target === 'yue'
+        ? storedScore || await transcribe({ songId: song.id }, false, signal)
+        : '';
+      if (signal.aborted) return;
+      if ((target === 'flash' || target === 'yue') && !score.trim()) throw new Error('The cover needs a complete ABC score.');
+      const seconds = song.durationSeconds;
+      setStyle(song.style);
+      setLyrics(song.lyrics);
+      setName(song.title + ' (Cover)');
+      setNameFilled(true);
+      setFlashCover(null);
+      setArtistReference(null);
+      setSemanticTokens('');
+      setScoreOpening(false);
+      setScoreCover(null);
+      setAceTask(newAceTask);
+      setMulaCoverDraft({ original: '', abc: '' });
+      setFlashInstrumental(false);
+      setMode('studio');
+      if (target === 'flash') {
+        setFlashCover({ songId: song.id, title: song.title, score: score.trim() });
+        native.restore('audio.cpp', 'ace_music_flash', {
+          ...(typeof seconds === 'number' && seconds >= 1 && seconds <= 600 ? { duration_seconds: seconds } : {}),
+        });
+        chooseRoute('audio.cpp');
+      } else if (target === 'ace') {
+        setAceTask({ ...newAceTask, task: 'cover', source: song.id });
+        chooseRoute('acestep-cpp');
+      } else if (target === 'mula') {
+        setMulaCoverDraft({ original: song.id, abc: '' });
+        native.select('mulacover', 'audio.cpp');
+        chooseRoute('audio.cpp');
+      } else {
+        setCoverSource(song.title);
+        setCoverSongId(song.id);
+        setCoverAudio(song.audioUrl ?? null);
+        setCoverFile(null);
+        replaceScore(score.trim());
+        setScoreCover({ title: song.title });
+        setCot('full');
+        setMode('cover');
+        if (typeof seconds === 'number' && seconds > 0) setDuration(durationAfterLoad(seconds, keptCreateDuration(), MAX_DURATION_SECONDS));
+        chooseRoute('local');
+      }
+      setCrossCover(null);
+    } catch (reason) {
+      if (!signal.aborted) setError('Could not prepare the cover. A song without a saved score needs the SheetSage2 transcriber installed.', reason);
     } finally {
       if (!signal.aborted) setTranscribing(null);
     }
@@ -2931,6 +3008,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
+    if (crossCover) return { kind: 'wait', text: 'Choose a cover model or cancel the cover selection.' };
     if (yue && generationPaused) return { kind: 'wait', text: t('generationPaused') };
     if (yue && artistReference) {
       if (mode === 'cover' || abc.trim() || semanticTokens.trim() || backingSongId || instrumental || vocalsOnly || rvcAfter || forever)
@@ -3068,6 +3146,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx || (aceFlash && flashInstrumental) ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
         ...(aceFlash && flashInstrumental ? { instrumental_only: true } : {}),
         ...(aceFlash && flashExtendedText ? { flash_extended_text: true } : {}),
+        ...(aceFlash && flashCover ? { cover_of: flashCover.songId, abc: flashCover.score } : {}),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
@@ -3649,6 +3728,27 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar [@media(max-height:720px)]:flex-[1_0_auto] [@media(max-height:720px)]:overflow-visible">
         <div className="space-y-3 p-4 pb-6">
+          {crossCover && <Card title="Cover with another model">
+            <div className="space-y-2 text-xs">
+              <p className="font-medium">{crossCover.title}</p>
+              <p>Choose the engine for the new recording. ACE-Step and MuLaCover use the audio; Flash and YuE2 follow an ABC score (SheetSage2 is needed when no score is saved).</p>
+              {transcribing && <p role="status" className="text-pink-500">Preparing the source score…</p>}
+              <div className="flex flex-wrap gap-2">
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('flash')}>ACE Music V1 Flash</SecondaryButton>
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('ace')}>ACE-Step</SecondaryButton>
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('yue')}>YuE2</SecondaryButton>
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('mula')}>MuLaCover</SecondaryButton>
+                <SecondaryButton onClick={() => { cancelCoverRead(); setCrossCover(null); }}>Cancel</SecondaryButton>
+              </div>
+            </div>
+          </Card>}
+          {aceFlash && flashCover && <Card title="Flash score-based cover">
+            <div className="space-y-2 text-xs">
+              <p>Source: {flashCover.title}</p>
+              <p>Flash follows the original melody and chords via its ABC score. Change the style or lyrics below.</p>
+              <SecondaryButton onClick={() => setFlashCover(null)}>Remove cover source</SecondaryButton>
+            </div>
+          </Card>}
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold max-md:sr-only">{t('createMusic')}</h1>
