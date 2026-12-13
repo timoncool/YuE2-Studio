@@ -142,6 +142,25 @@ pub(super) fn install(accepted: bool) -> Result<Json<Value>, (StatusCode, Json<A
     Ok(Json(json!({"started":true,"installing":true})))
 }
 
+/// Loaded Flash workers belong exclusively to Studio. Only idle workers are
+/// cached, so evicting cannot kill a song that holds the engine-use lease.
+pub(super) fn unload() { platform::unload(); }
+
+pub(super) fn resident() -> bool { platform::resident() }
+
+pub(super) async fn load(state: &AppState, stop: Arc<AtomicBool>) -> anyhow::Result<()> {
+    let root = studio_data_root().context("Studio data folder unavailable")?;
+    let dir = directory(&root);
+    anyhow::ensure!(installed(&dir), "Install ACE Music V1 Flash before loading.");
+    state.ace_runtime.stop().await?;
+    state.minimax.stop().await;
+    state.acpp.evict_idle_card_music();
+    evict_native_kept_models(state, "before ACE Music V1 Flash").await;
+    state.assistant_runtime.stop().await;
+    tokio::task::spawn_blocking(move || platform::load(&dir, &stop))
+        .await.context("Flash load task stopped")?
+}
+
 fn validate(request: &CreateMusicJobRequest) -> anyhow::Result<i64> {
     anyhow::ensure!(!request.style.trim().is_empty(), "ACE Music V1 Flash needs a style description.");
     anyhow::ensure!(request.style.encode_utf16().count() <= 8000 && request.lyrics.len() <= 65536, "Flash prompt or lyrics is too long.");
@@ -179,6 +198,9 @@ pub(super) async fn replay(state: AppState, song: library::Song, options: Replay
 pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, attempt: u32, derived: Option<Value>)
     -> (StatusCode, Json<MusicJob>) {
     let reject = |status, reason: String| (status, Json(failed_request_job(request.clone(), audio_cpp_music::ENGINE.into(), reason)));
+    if attempt == 0 && state.music_pair.manually_unloaded(&MusicSource::AudioCpp { model: MODEL.into() }) {
+        return reject(StatusCode::CONFLICT, "Load ACE Music V1 Flash before generating.".into());
+    }
     let seed = match validate(&request) { Ok(seed) => seed, Err(e) => return reject(StatusCode::BAD_REQUEST, e.to_string()) };
     let format = request.output_format.as_deref().unwrap_or("flac");
     if let Err(e) = validate_output_format(format) { return reject(StatusCode::BAD_REQUEST, e); }
@@ -199,7 +221,9 @@ pub(super) async fn submit(state: AppState, mut request: CreateMusicJobRequest, 
     }
     if let Err(e) = state.ace_runtime.stop().await { return reject(StatusCode::CONFLICT, e.to_string()); }
     state.minimax.stop().await;
+    state.acpp.evict_idle_card_music();
     evict_native_kept_models(&state, "before ACE Music V1 Flash").await;
+    state.assistant_runtime.stop().await;
     let bitrate = (format == "mp3").then(|| audio_post::encode::mp3_bitrate(request.mp3_bitrate.unwrap_or(DEFAULT_MP3_KBPS)));
     let settings = json!({
         "music_source": {"kind":"audio_cpp","model":MODEL}, "family":MODEL, "profile_id":PROFILE,
@@ -373,59 +397,238 @@ mod platform {
         Ok(())
     }
 
-    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
+    // The service and its private library outlive individual songs. A Windows
+    // job object still owns every descendant, including Python GPU workers.
+    struct Service {
+        process: Process,
+        host: String,
+        root: PathBuf,
+        output: tempfile::TempDir,
+    }
+    static IDLE: Mutex<Option<Service>> = Mutex::new(None);
+    static RESIDENT: AtomicBool = AtomicBool::new(false);
+
+    pub(super) fn resident() -> bool { RESIDENT.load(Ordering::Acquire) }
+
+    pub(super) fn unload() {
+        let service = IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take();
+        if service.is_some() {
+            RESIDENT.store(false, Ordering::Release);
+            drop(service);
+        }
+    }
+
+    fn take_idle() -> Option<Service> {
+        IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner).take()
+    }
+
+    fn keep(service: Service) {
+        *IDLE.lock().unwrap_or_else(std::sync::PoisonError::into_inner) = Some(service);
+        RESIDENT.store(true, Ordering::Release);
+    }
+
+    fn client(seconds: u64) -> anyhow::Result<reqwest::blocking::Client> {
+        Ok(reqwest::blocking::Client::builder().no_proxy()
+            .timeout(Duration::from_secs(seconds))
+            .redirect(reqwest::redirect::Policy::none()).build()?)
+    }
+
+    fn get_json(client: &reqwest::blocking::Client, host: &str, route: &str) -> anyhow::Result<Value> {
+        Ok(client.get(format!("{host}{route}")).send()?.error_for_status()?.json()?)
+    }
+
+    fn post_json(client: &reqwest::blocking::Client, host: &str, route: &str, body: &Value) -> anyhow::Result<Value> {
+        let response = client.post(format!("{host}{route}")).json(body).send()?;
+        let status = response.status();
+        let value: Value = response.json().context("Flash returned a non-JSON API response")?;
+        anyhow::ensure!(status.is_success(), "Flash API {route} returned {status}: {}", value["error"].as_str().unwrap_or("unknown error"));
+        Ok(value)
+    }
+
+    fn same_directory(raw: Option<&str>, expected: &Path, base: &Path) -> bool {
+        raw.filter(|s| !s.is_empty()).and_then(|s| {
+            let path = PathBuf::from(s);
+            fs::canonicalize(if path.is_absolute() { path } else { base.join(path) }).ok()
+        }).is_some_and(|p| fs::canonicalize(expected).is_ok_and(|expected| expected == p))
+    }
+
+    fn diagnostic(dir: &Path, message: &str) {
+        if let Ok(mut log) = fs::OpenOptions::new().create(true).append(true).open(dir.join("generation.log")) {
+            let _ = writeln!(log, "{message}");
+        }
+    }
+
+    fn verify_owner(client: &reqwest::blocking::Client, service: &Service, startup: &Value) -> bool {
+        // Identity alone is insufficient: another ACE service could have won
+        // the port race. Match the private per-service output folder or the
+        // configured model directory after normalizing relative Windows paths.
+        let Ok(identity) = get_json(client, &service.host, "/api/identity") else { return false };
+        if identity["service"] != "acemusic" { return false; }
+        let config = get_json(client, &service.host, "/api/service/config").unwrap_or(Value::Null);
+        let settings = get_json(client, &service.host, "/api/settings").unwrap_or(Value::Null);
+        let models = service.root.join("models");
+        let output = service.output.path();
+        same_directory(config["out"].as_str(), output, &service.root)
+            || same_directory(settings["audio"].as_str(), output, &service.root)
+            || same_directory(config["models"].as_str(), &models, &service.root)
+            || same_directory(settings["models"].as_str(), &models, &service.root)
+            || same_directory(startup["models_root"].as_str(), &models, &service.root)
+    }
+
+    fn acquire(dir: &Path, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Service> {
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
-        let work = tempfile::tempdir_in(dir)?;
-        let lyrics = work.path().join("lyrics.txt");
-        let audio = work.path().join("song.wav");
-        fs::write(&lyrics, if request.instrumental_only == Some(true) { "" } else { &request.lyrics })?;
+        let client = client(5)?;
+        if let Some(mut service) = take_idle() {
+            if service.root == dir && service.process.child.try_wait()?.is_none()
+                && get_json(&client, &service.host, "/api/info").is_ok_and(|info| info["readiness"] == "ready") {
+                return Ok(service);
+            }
+            drop(service);
+        }
+        RESIDENT.store(false, Ordering::Release);
+        let output = tempfile::tempdir_in(dir)?;
         let listener = std::net::TcpListener::bind(("127.0.0.1", 0))?;
         let port = listener.local_addr()?.port();
         drop(listener);
         let host = format!("http://127.0.0.1:{port}");
         let port_arg = port.to_string();
-        let models = fs::canonicalize(dir.join("models"))?;
         let mut cmd = command(dir);
         cmd.args(["serve", "--port", &port_arg, "--models"]).arg(dir.join("models"))
-            .arg("--out").arg(work.path().join("library"));
-        let service_log = dir.join("generation-service.log");
-        report(MusicJobPhase::Preparing, "Starting Flash service and loading GPU models (generation-service.log).");
-        let mut service = Process::start(cmd, &service_log)?;
-        let client = reqwest::blocking::Client::builder().no_proxy().timeout(Duration::from_secs(3)).build()?;
+            .arg("--out").arg(output.path());
+        let log = dir.join("generation-service.log");
+        report(MusicJobPhase::Preparing, "Starting Flash service and loading GPU models.");
+        let mut service = Service { process: Process::start(cmd, &log)?, host, root: dir.to_path_buf(), output };
         let began = Instant::now();
+        let mut last_report = Instant::now();
+        let mut ready_without_owner = 0u32;
         loop {
             anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
-            anyhow::ensure!(service.child.try_wait()?.is_none(), "Flash service stopped. See {}", service_log.display());
-            anyhow::ensure!(began.elapsed() < Duration::from_secs(1200), "Flash models did not load. See {}", service_log.display());
-            if let Ok(reply) = client.get(format!("{host}/api/startup")).send() {
-                if let Ok(info) = reply.json::<Value>() {
-                    // Do not send user content to an unrelated service on a reused port.
-                    if info["models_root"].as_str().and_then(|p| fs::canonicalize(p).ok()).is_some_and(|p| p == models) {
-                        if info["readiness"] == "ready" { break; }
-                        anyhow::ensure!(info["readiness"] != "failed", "Flash model startup failed. See {}", service_log.display());
+            anyhow::ensure!(service.process.child.try_wait()?.is_none(), "Flash service stopped. See {}", log.display());
+            anyhow::ensure!(began.elapsed() < Duration::from_secs(1200), "Flash startup timed out. See {} and generation.log", log.display());
+            if let Ok(info) = get_json(&client, &service.host, "/api/info") {
+                let readiness = info["readiness"].as_str().unwrap_or("unknown");
+                if readiness == "ready" || readiness == "failed" {
+                    let startup = get_json(&client, &service.host, "/api/startup").unwrap_or(Value::Null);
+                    if verify_owner(&client, &service, &startup) {
+                        anyhow::ensure!(readiness != "failed", "Flash model startup failed. See {}", log.display());
+                        diagnostic(dir, "Flash API reports ready; verified local service.");
+                        RESIDENT.store(true, Ordering::Release);
+                        return Ok(service);
                     }
+                    ready_without_owner += 1;
+                    diagnostic(dir, &format!("Flash readiness={readiness}, ownership check failed; startup models_root={:?}", startup["models_root"]));
+                    anyhow::ensure!(ready_without_owner < 3, "Flash reports {readiness}, but Studio could not verify its configured model/output folders. See generation.log.");
                 }
+                if last_report.elapsed() >= Duration::from_secs(2) {
+                    report(MusicJobPhase::Preparing, &format!("Flash startup: {readiness} · {}s elapsed", began.elapsed().as_secs()));
+                    last_report = Instant::now();
+                }
+            } else if last_report.elapsed() >= Duration::from_secs(2) {
+                report(MusicJobPhase::Preparing, &format!("Waiting for Flash HTTP service · {}s elapsed", began.elapsed().as_secs()));
+                last_report = Instant::now();
             }
             std::thread::sleep(Duration::from_millis(500));
         }
-        let mut cmd = command(dir);
-        cmd.env("ACEMUSIC_HOST", &host).args(["run", "--lyrics-file"]).arg(lyrics)
-            .arg("--output").arg(&audio).args(["--format", "wav", "--seed", &seed.to_string()]);
-        if let Some(duration) = request.duration_seconds { cmd.args(["--duration", &duration.to_string()]); }
-        cmd.arg("--").arg(request.style.trim());
-        let log = dir.join("generation.log");
-        report(MusicJobPhase::Synthesizing, "Flash models loaded; generating music (generation.log).");
-        let mut run = Process::start(cmd, &log)?;
-        run.wait(stop, Duration::from_secs(3600), &log)?;
-        anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
-        let bytes = fs::read(audio)?;
-        anyhow::ensure!(bytes.len() > 44, "Flash returned no song audio.");
-        Ok(bytes)
+    }
+
+    pub(super) fn load(dir: &Path, stop: &AtomicBool) -> anyhow::Result<()> {
+        let service = acquire(dir, stop, &|_, _| {})?;
+        if stop.load(Ordering::SeqCst) {
+            RESIDENT.store(false, Ordering::Release);
+            anyhow::bail!("cancelled");
+        }
+        keep(service);
+        Ok(())
+    }
+
+    pub(super) fn generate(dir: &Path, request: &CreateMusicJobRequest, seed: i64, stop: &AtomicBool, report: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> {
+        let _ = fs::write(dir.join("generation.log"), "Studio Flash generation requested.\n");
+        let mut service = acquire(dir, stop, report)?;
+        let result = (|| -> anyhow::Result<Vec<u8>> {
+            let api = client(15)?;
+            anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+            let mut body = json!({
+                "caption": request.style.trim(),
+                "lyrics": if request.instrumental_only == Some(true) { "" } else { &request.lyrics },
+                "seed": seed
+            });
+            if let Some(duration) = request.duration_seconds { body["duration"] = json!(duration); }
+            report(MusicJobPhase::Synthesizing, "Flash models ready; submitting song.");
+            let session = post_json(&api, &service.host, "/api/sessions", &body)?;
+            let id = session["id"].as_str().context("Flash API did not return a song ID")?;
+            anyhow::ensure!(id.len() == 32 && id.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid Flash song ID");
+            diagnostic(dir, &format!("Accepted Flash session {id}"));
+            let began = Instant::now();
+            let mut since = 0u64;
+            let mut errors = 0;
+            let mut last_detail = String::from("Generating music");
+            loop {
+                anyhow::ensure!(!stop.load(Ordering::SeqCst), "cancelled");
+                anyhow::ensure!(service.process.child.try_wait()?.is_none(), "Flash service stopped during generation");
+                anyhow::ensure!(began.elapsed() < Duration::from_secs(3600), "Flash generation timed out");
+                let page = match get_json(&api, &service.host, &format!("/api/sessions/{id}/events?since={since}")) {
+                    Ok(page) => { errors = 0; page }
+                    Err(error) => {
+                        errors += 1;
+                        diagnostic(dir, &format!("Flash event poll failed: {error:#}"));
+                        anyhow::ensure!(errors < 5, "Flash event polling repeatedly failed: {error:#}");
+                        std::thread::sleep(Duration::from_secs(1));
+                        continue;
+                    }
+                };
+                if let Some(events) = page["events"].as_array() {
+                    for event in events {
+                        if let Some(seq) = event["seq"].as_u64() { since = since.max(seq); }
+                        match event["event"].as_str() {
+                            Some("lm_progress") => {
+                                let stage = event["stage"].as_str().unwrap_or("music");
+                                let tokens = event["tokens"].as_u64().unwrap_or(0);
+                                last_detail = format!("Flash {stage}: {tokens} tokens");
+                            }
+                            Some("audio") => {
+                                let rate = event["sample_rate"].as_f64().filter(|v| *v > 0.0).unwrap_or(48000.0);
+                                last_detail = format!("Flash: {:.1}s of audio rendered", event["end"].as_f64().unwrap_or(0.0) / rate);
+                            }
+                            Some("error") => anyhow::bail!("Flash generation failed: {}", event["message"].as_str().unwrap_or("unknown error")),
+                            _ => {}
+                        }
+                    }
+                }
+                let status = page["status"].as_str().unwrap_or("unknown");
+                report(MusicJobPhase::Synthesizing, &format!("{last_detail} · {}s elapsed", began.elapsed().as_secs()));
+                match status {
+                    "complete" => break,
+                    "stopped" | "failed" | "paused" => anyhow::bail!("Flash song ended with status {status}. See generation-service.log."),
+                    _ => {}
+                }
+                std::thread::sleep(Duration::from_millis(500));
+            }
+            report(MusicJobPhase::Encoding, "Flash song complete; retrieving WAV audio.");
+            let export = client(120)?.get(format!("{}/api/sessions/{id}/wav", service.host)).send()?.error_for_status()?;
+            let mut bytes = Vec::new();
+            export.take(300 * 1024 * 1024 + 1).read_to_end(&mut bytes)?;
+            anyhow::ensure!(bytes.len() > 44 && bytes.len() <= 300 * 1024 * 1024 && &bytes[..4] == b"RIFF" && &bytes[8..12] == b"WAVE", "Flash returned invalid WAV audio");
+            diagnostic(dir, &format!("Imported {} WAV bytes for session {id}", bytes.len()));
+            Ok(bytes)
+        })();
+        // On error or cancellation terminate the owned service, including any
+        // in-flight song. A successful song leaves the service warm.
+        if result.is_ok() && !stop.load(Ordering::SeqCst) {
+            keep(service);
+        } else {
+            RESIDENT.store(false, Ordering::Release);
+            if let Err(error) = &result { diagnostic(dir, &format!("{error:#}")); }
+            drop(service);
+        }
+        result
     }
 }
 #[cfg(not(all(windows, target_arch = "x86_64")))]
 mod platform {
     use super::*;
+    pub(super) fn unload() {}
+    pub(super) fn resident() -> bool { false }
+    pub(super) fn load(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash load is Windows x64 only in this integration.") }
     pub(super) fn setup(_: &Path, _: &AtomicBool) -> anyhow::Result<()> { anyhow::bail!("Flash setup is Windows x64 only in this integration.") }
     pub(super) fn generate(_: &Path, _: &CreateMusicJobRequest, _: i64, _: &AtomicBool, _: &dyn Fn(MusicJobPhase, &str)) -> anyhow::Result<Vec<u8>> { anyhow::bail!("Flash generation is Windows x64 only in this integration.") }
 }
