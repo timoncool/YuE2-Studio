@@ -357,6 +357,11 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                 </>
             )}
 
+            {song.audioUrl && !song.isGenerating && stemOf(song) === null && <MenuItem
+                icon={<Repeat size={14} />}
+                label="Cover with another model"
+                onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:cross-model-cover', { detail: { song } })))}
+            />}
             {(actions.reusePrompt || (actions.replay && song.nativeReplayAvailable)) && (
                 <>
                     <MenuDivider />
