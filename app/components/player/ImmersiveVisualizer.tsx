@@ -5,8 +5,9 @@ import { ensureAudioGraph, onAudioGraph, type AudioGraph } from '../../services/
 import { setVisualizer, visualizer } from '../../services/visualizerState';
 import { VisualizerControls, VisualizerPresetPicker } from './VisualizerPanel';
 import { VisualizerView } from './VisualizerView';
+import { VisualizerAudioControls, type VisualizerAudioSettings } from './VisualizerAudioControls';
 
-export interface ImmersiveTransport {
+export interface ImmersiveTransport extends VisualizerAudioSettings {
   title: string;
   playing: boolean;
   shuffle: boolean;
@@ -95,13 +96,14 @@ export function ImmersiveVisualizer({ transport }: { transport: ImmersiveTranspo
         </div>
       </div>
       <div className="absolute inset-x-0 bottom-0 z-30 bg-linear-to-t from-black/90 to-transparent px-4 pb-5 pt-12 text-center">
-        <div className={`mb-3 flex items-center justify-center gap-3 transition-opacity ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        <div className={`mb-3 flex flex-wrap items-center justify-center gap-3 transition-opacity ${visible ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
           onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
           {button(t('shuffle'), transport.onShuffle, <Shuffle size={21} />, transport.shuffle)}
           {button(t('previous'), transport.onPrevious, <SkipBack size={25} fill="currentColor" />)}
           {button(transport.playing ? t('pause') : t('play'), transport.onPlay, transport.playing ? <Pause size={30} fill="currentColor" /> : <Play size={30} fill="currentColor" />)}
           {button(t('next'), transport.onNext, <SkipForward size={25} fill="currentColor" />)}
           {button(t(`repeatMode_${transport.repeat}`), transport.onRepeat, transport.repeat === 'one' ? <Repeat1 size={21} /> : transport.repeat === 'stop' ? <CircleStop size={21} /> : <Repeat size={21} />, transport.repeat !== 'none')}
+          <VisualizerAudioControls audio={transport} />
         </div>
         <div className="mx-auto max-w-4xl overflow-hidden text-lg font-semibold text-white" title={transport.title}>
           <span className="block motion-safe:animate-[viz-title-scroll_18s_linear_infinite]">{transport.title}</span>
