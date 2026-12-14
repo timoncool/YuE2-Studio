@@ -42,9 +42,10 @@ if [ "${1:-}" = "--inside" ]; then
   # the CUDA 12 backend's toolkit beside it, from the same repository (the audio.cpp server's CUDA 12 build is 12.9 too)
   apt-get install -y -q --no-install-recommends -o Dir::Cache::Archives=/cache/apt cuda-nvcc-12-9 cuda-cudart-dev-12-9 cuda-nvml-dev-12-9 libcublas-dev-12-9 >/dev/null
   export PATH=/usr/local/cuda-13.3/bin:$PATH CUDA12_ROOT=/usr/local/cuda-12.9
-  echo "[..] source $(git -c safe.directory=/src -C /src rev-parse --short HEAD)"
+  revision=$(git -c safe.directory=/src -C /src rev-parse HEAD)
+  echo "[..] source $revision"
   rm -rf /cache/src && mkdir -p /cache/src
-  git -c safe.directory=/src -C /src archive HEAD | tar -x -C /cache/src
+  git -c safe.directory=/src -C /src archive "$revision" | tar -x -C /cache/src
   cd /cache/src
   if [[ ${2:-studio} == flash ]]; then
     export YUE_ENGINE_BUILD_ROOT=/cache/flash
@@ -56,6 +57,10 @@ if [ "${1:-}" = "--inside" ]; then
     done
     exit 0
   fi
+  # An archive has no .git. Read history from the read-only mount at the
+  # exact revision archived above, writing only inside the build tree.
+  (cd /src && GIT_CONFIG_COUNT=1 GIT_CONFIG_KEY_0=safe.directory GIT_CONFIG_VALUE_0=/src \
+    node /cache/src/scripts/changelog.mjs --revision "$revision")
   export CARGO_TARGET_DIR=/cache/target
   ln -sfn /cache/target desktop/src-tauri/target
   echo "[..] build (log: build.log)"
