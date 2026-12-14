@@ -58,9 +58,9 @@ export const DjStemControls: React.FC<{
             })}
           </div>
           <Switch checked={state.stemMode} label={s.playStems} onChange={checked => deck.setStemMode(checked)} />
-          {state.stemMode && <div className="mt-2 space-y-1.5">
+          {state.stemMode && <div className="mt-2 grid gap-1.5 lg:grid-cols-2">
             {state.stems.map(stem => (
-              <div key={stem.id} role="group" aria-label={djStemName(s, stem.label)} className="flex items-center gap-2">
+              <div key={stem.id} role="group" aria-label={djStemName(s, stem.label)} className="flex min-w-0 items-center gap-1">
                 <div className="min-w-0 flex-1">
                   <SliderField label={djStemName(s, stem.label)} value={String(Math.round(stem.level * 100))}
                     fallback={100} min={0} max={150} step={1} suffix="%"

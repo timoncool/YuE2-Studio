@@ -6,8 +6,9 @@ import { I18nProvider, useI18n } from './context/I18nContext';
 import { receiveVisualizerFeed, type ReceivedFeed } from './services/visualizerFeed';
 import { ErrorNote } from './components/kit/ErrorNote';
 import { VisualizerView } from './components/player/VisualizerView';
-import { EngineTabs, VisualizerControls } from './components/player/VisualizerPanel';
+import { VisualizerControls, VisualizerPresetPicker } from './components/player/VisualizerPanel';
 import { X } from 'lucide-react';
+import { VisualizerAudioControls, useRemoteVisualizerAudio } from './components/player/VisualizerAudioControls';
 import { onVisualizer, setVisualizer, visualizer } from './services/visualizerState';
 
 /**
@@ -19,19 +20,13 @@ import { onVisualizer, setVisualizer, visualizer } from './services/visualizerSt
 
 const Window: React.FC = () => {
   const { t } = useI18n();
+  const audio = useRemoteVisualizerAudio();
   const [feed, setFeed] = useState<ReceivedFeed | null>(null);
   const [waiting, setWaiting] = useState(false);
   const [problem, setProblem] = useState<string | null>(null);
   const [bar, setBar] = useState(true);
-  const [view, setView] = useState(visualizer);
-  useEffect(() => onVisualizer(setView), []);
-  const name = view.engine === 'milkdrop'
-    ? view.preset ?? ''
-    : view.engine === 'blackhole'
-      ? t('vizBlackHole')
-      : view.engine === 'tunnel'
-        ? t('vizTunnel')
-        : t(`vizLook_${view.look}` as never);
+  const [hovered, setHovered] = useState(false);
+  const [focused, setFocused] = useState(false);
 
   // the page's own menu (save image, inspect) has no place over the picture
   useEffect(() => {
@@ -42,14 +37,16 @@ const Window: React.FC = () => {
 
   useEffect(() => {
     let opened: ReceivedFeed | null = null;
+    let cancelled = false;
     receiveVisualizerFeed()
       .then((ready) => {
+        if (cancelled) { ready.close(); return; }
         opened = ready;
         setFeed(ready);
         setWaiting(ready.context.state === 'suspended');
       })
-      .catch((error) => setProblem(error instanceof Error ? error.message : String(error)));
-    return () => opened?.close();
+      .catch((error) => { if (!cancelled) setProblem(error instanceof Error ? error.message : String(error)); });
+    return () => { cancelled = true; opened?.close(); };
   }, []);
 
   // the window follows the shared state: fullscreen, and closing when it is put elsewhere
@@ -107,14 +104,15 @@ const Window: React.FC = () => {
   return (
     <div className="relative h-full w-full">
       <VisualizerView context={feed.context} source={feed.source} onFullscreen={fullscreen} onEscape={escape} />
-      <div className={`absolute left-1/2 top-3 z-20 w-[min(760px,calc(100%-24px))] -translate-x-1/2 transition-opacity ${bar ? 'opacity-100' : 'pointer-events-none opacity-0'}`}>
-        <div className="flex items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
-          <EngineTabs />
-          <span className="min-w-0 flex-1 truncate text-center text-[11px] text-zinc-200" title={name}>{name}</span>
+      <div className={`absolute left-1/2 top-3 z-20 w-[min(760px,calc(100%-24px))] -translate-x-1/2 transition-opacity ${bar || hovered || focused ? 'opacity-100' : 'pointer-events-none opacity-0'}`}
+        onPointerEnter={() => setHovered(true)} onPointerLeave={() => setHovered(false)} onFocus={() => setFocused(true)} onBlur={event => { if (!event.currentTarget.contains(event.relatedTarget)) setFocused(false); }}>
+        <div className="flex flex-wrap items-center gap-2 rounded-lg bg-black/70 px-2 py-1 backdrop-blur-sm">
+          <VisualizerPresetPicker />
           <VisualizerControls onFullscreen={fullscreen} tone="dark" />
           <button type="button" onClick={escape} title={t('close')} className="rounded-sm p-1 text-zinc-300 hover:bg-white/10 hover:text-white">
             <X size={15} />
           </button>
+          <VisualizerAudioControls audio={audio} />
         </div>
       </div>
       {waiting && (
