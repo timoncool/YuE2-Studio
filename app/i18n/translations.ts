@@ -18,6 +18,7 @@ import { shellStrings } from './shell';
 import { exportStrings } from './exportDialog';
 import { stemMixerStrings } from './stemMixer';
 import { modelStorageStrings } from './modelStorage';
+import { rebackStrings } from './reback';
 import { aceStrings } from './ace';
 import { acePt } from './acePt';
 
@@ -35,20 +36,20 @@ export const LANGUAGE_NAMES: Record<Language, string> = {
   de: 'Deutsch',
 };
 
-const enAll = { ...aceStrings.en, ...en, ...yue2.en, ...adapterStrings.en, ...processingStrings.en, ...trainingStrings.en, ...hubStrings.en, ...scoreStrings.en, ...midiEditorStrings.en, ...noticeStrings.en, ...shellStrings.en, ...exportStrings.en, ...stemMixerStrings.en, ...modelStorageStrings.en };
+const enAll = { ...aceStrings.en, ...en, ...yue2.en, ...adapterStrings.en, ...processingStrings.en, ...trainingStrings.en, ...hubStrings.en, ...scoreStrings.en, ...midiEditorStrings.en, ...noticeStrings.en, ...shellStrings.en, ...exportStrings.en, ...stemMixerStrings.en, ...modelStorageStrings.en, ...rebackStrings.en };
 
 export type TranslationKey = keyof typeof enAll;
 
-const huAll = { ...aceStrings.hu, ...hu, ...yue2.hu, ...adapterStrings.hu, ...processingStrings.hu, ...trainingStrings.hu, ...hubStrings.hu, ...scoreStrings.hu, ...midiEditorStrings.hu, ...noticeStrings.hu, ...shellStrings.hu, ...exportStrings.hu, ...stemMixerStrings.hu, ...modelStorageStrings.hu } satisfies Record<TranslationKey, string>;
+const huAll = { ...rebackStrings.hu, ...aceStrings.hu, ...hu, ...yue2.hu, ...adapterStrings.hu, ...processingStrings.hu, ...trainingStrings.hu, ...hubStrings.hu, ...scoreStrings.hu, ...midiEditorStrings.hu, ...noticeStrings.hu, ...shellStrings.hu, ...exportStrings.hu, ...stemMixerStrings.hu, ...modelStorageStrings.hu } satisfies Record<TranslationKey, string>;
 
 export const translations: Record<Language, Partial<Record<TranslationKey, string>>> & { hu: typeof huAll; de: typeof de } = {
   en: enAll,
-  zh: { ...aceStrings.zh, ...zh, ...yue2.zh, ...adapterStrings.zh, ...processingStrings.zh, ...trainingStrings.zh, ...hubStrings.zh, ...scoreStrings.zh, ...midiEditorStrings.zh, ...noticeStrings.zh, ...shellStrings.zh, ...exportStrings.zh, ...stemMixerStrings.zh, ...modelStorageStrings.zh },
-  ja: { ...aceStrings.ja, ...ja, ...yue2.ja, ...adapterStrings.ja, ...processingStrings.ja, ...trainingStrings.ja, ...hubStrings.ja, ...scoreStrings.ja, ...midiEditorStrings.ja, ...noticeStrings.ja, ...shellStrings.ja, ...exportStrings.ja, ...stemMixerStrings.ja, ...modelStorageStrings.ja },
-  ko: { ...aceStrings.ko, ...ko, ...yue2.ko, ...adapterStrings.ko, ...processingStrings.ko, ...trainingStrings.ko, ...hubStrings.ko, ...scoreStrings.ko, ...midiEditorStrings.ko, ...noticeStrings.ko, ...shellStrings.ko, ...exportStrings.ko, ...stemMixerStrings.ko, ...modelStorageStrings.ko },
-  ru: { ...aceStrings.ru, ...ru, ...yue2.ru, ...adapterStrings.ru, ...processingStrings.ru, ...trainingStrings.ru, ...hubStrings.ru, ...scoreStrings.ru, ...midiEditorStrings.ru, ...noticeStrings.ru, ...shellStrings.ru, ...exportStrings.ru, ...stemMixerStrings.ru, ...modelStorageStrings.ru },
+  zh: { ...aceStrings.zh, ...zh, ...yue2.zh, ...adapterStrings.zh, ...processingStrings.zh, ...trainingStrings.zh, ...hubStrings.zh, ...scoreStrings.zh, ...midiEditorStrings.zh, ...noticeStrings.zh, ...shellStrings.zh, ...exportStrings.zh, ...stemMixerStrings.zh, ...modelStorageStrings.zh, ...rebackStrings.zh },
+  ja: { ...aceStrings.ja, ...ja, ...yue2.ja, ...adapterStrings.ja, ...processingStrings.ja, ...trainingStrings.ja, ...hubStrings.ja, ...scoreStrings.ja, ...midiEditorStrings.ja, ...noticeStrings.ja, ...shellStrings.ja, ...exportStrings.ja, ...stemMixerStrings.ja, ...modelStorageStrings.ja, ...rebackStrings.ja },
+  ko: { ...aceStrings.ko, ...ko, ...yue2.ko, ...adapterStrings.ko, ...processingStrings.ko, ...trainingStrings.ko, ...hubStrings.ko, ...scoreStrings.ko, ...midiEditorStrings.ko, ...noticeStrings.ko, ...shellStrings.ko, ...exportStrings.ko, ...stemMixerStrings.ko, ...modelStorageStrings.ko, ...rebackStrings.ko },
+  ru: { ...aceStrings.ru, ...ru, ...yue2.ru, ...adapterStrings.ru, ...processingStrings.ru, ...trainingStrings.ru, ...hubStrings.ru, ...scoreStrings.ru, ...midiEditorStrings.ru, ...noticeStrings.ru, ...shellStrings.ru, ...exportStrings.ru, ...stemMixerStrings.ru, ...modelStorageStrings.ru, ...rebackStrings.ru },
   // one file for the whole language: what it lacks is read in English, never as a bare key
-  pt: { ...enAll, ...acePt, ...pt, ...exportStrings.pt, ...stemMixerStrings.pt, ...modelStorageStrings.pt },
+  pt: { ...enAll, ...acePt, ...pt, ...exportStrings.pt, ...stemMixerStrings.pt, ...modelStorageStrings.pt, ...rebackStrings.pt },
   hu: huAll,
   de,
 };
