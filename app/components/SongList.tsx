@@ -7,6 +7,9 @@ import { useI18n } from '../context/I18nContext';
 import type { Language, TranslationKey } from '../i18n/translations';
 import { songListBadges } from '../i18n/songListBadges';
 import { failureStrings } from '../i18n/failures';
+import { recipeText } from '../i18n/musicRecipes';
+import { songRecipe } from '../services/musicRecipes';
+import { apiUrl } from '../services/apiBase';
 import { serviceErrorStrings } from '../i18n/ruFixServiceErrors';
 import { SongDropdownMenu } from './SongDropdownMenu';
 import { SongCover } from './AlbumCover';
@@ -864,6 +867,46 @@ interface SongItemProps {
     nested?: boolean;
 }
 
+/** Subscribe only after Play. Releasing the element also closes the streaming HTTP response. */
+function JobPreview({ jobId }: { jobId: string }) {
+    const { t, language } = useI18n();
+    const audio = useRef<HTMLAudioElement>(null);
+    const [playing, setPlaying] = useState(false);
+    const label = playing ? t('pause') : recipeText[language].listen;
+    useEffect(() => {
+        const player = audio.current;
+        return () => {
+            if (!player?.hasAttribute('src')) return;
+            player.pause();
+            player.removeAttribute('src');
+            player.load();
+        };
+    }, []);
+    const toggle = () => {
+        const player = audio.current;
+        if (!player) return;
+        if (!player.paused) {
+            player.pause();
+            return;
+        }
+        if (player.error || !player.hasAttribute('src')) player.src = apiUrl(`/v1/music/jobs/${encodeURIComponent(jobId)}/preview`);
+        void player.play().catch(error => {
+            if (error.name !== 'AbortError') window.dispatchEvent(new CustomEvent('yue:toast', {
+                detail: { type: 'error', message: failureStrings[language].playAudio },
+            }));
+        });
+    };
+    return <>
+        <audio ref={audio} preload="none" onPlay={() => setPlaying(true)} onPause={() => setPlaying(false)}
+            onEnded={() => setPlaying(false)} onError={() => setPlaying(false)} />
+        <button type="button" title={label} aria-label={label} aria-pressed={playing}
+            onClick={event => { event.stopPropagation(); toggle(); }}
+            className="absolute inset-0 flex items-center justify-center text-white hover:bg-black/30 focus-visible:outline focus-visible:outline-2 focus-visible:outline-pink-500">
+            {playing ? <Pause size={18} fill="currentColor" /> : <Play size={18} fill="currentColor" />}
+        </button>
+    </>;
+}
+
 export const SongItem: React.FC<SongItemProps> = ({
     song,
     isCurrent,
@@ -895,6 +938,7 @@ export const SongItem: React.FC<SongItemProps> = ({
 }) => {
     const { t, language } = useI18n();
     const stemName = useStemName();
+    const savedRecipe = songRecipe(song);
     const [showDropdown, setShowDropdown] = useState(false);
     // the same menu, opened by a right click where the pointer is
     const [menuAt, setMenuAt] = useState<{ x: number; y: number } | null>(null);
@@ -1009,7 +1053,9 @@ export const SongItem: React.FC<SongItemProps> = ({
                                 </div>
                                 <span className="text-[10px] font-medium text-amber-400 leading-none">#{song.queuePosition}</span>
                             </>
-                        ) : (
+                        ) : song.streaming && song.jobId && song.stage !== 'stageStopping'
+                            ? <JobPreview key={song.jobId} jobId={song.jobId} />
+                            : (
                             /* Generating - Music Waveform Animation */
                             <div className="flex items-end gap-1 h-6">
                                 <div className="w-1 bg-pink-500 rounded-full music-bar-anim" style={{ animationDelay: '0.0s' }}></div>
@@ -1099,7 +1145,7 @@ export const SongItem: React.FC<SongItemProps> = ({
                         )}
                         <span
                           className={`hidden sm:inline-flex shrink-0 items-center justify-center text-[10px] font-bold text-white bg-linear-to-r from-pink-500 to-purple-500 px-1.5 py-0.5 rounded-xs shadow-xs`}
-                          title={song.ditModel === 'openrouter' ? cloudMusicModel(song) || 'OpenRouter' : [
+                          title={savedRecipe ? savedRecipe.label : song.ditModel === 'openrouter' ? cloudMusicModel(song) || 'OpenRouter' : [
                             `DiT: ${song.ditModel || '?'}`,
                             // Only show LM line when a real local model was used
                             // for this track. With run-no-lm.bat or when text was
@@ -1109,7 +1155,7 @@ export const SongItem: React.FC<SongItemProps> = ({
                             song.openrouterModel ? `Text: openrouter (${song.openrouterModel})` : null,
                           ].filter(Boolean).join(' | ')}
                         >
-                            {getProfileBadge(song, language)}
+                            {savedRecipe?.recipe.variant ?? getProfileBadge(song, language)}
                         </span>
                         {!compact && song.generationTime != null && song.generationTime > 0 && (
                             <span className="inline-flex items-center gap-0.5 text-[10px] text-zinc-400 dark:text-zinc-500" title={t('generationTime') || 'Generation time'}>
@@ -1119,7 +1165,7 @@ export const SongItem: React.FC<SongItemProps> = ({
                         )}
                     </div>
                     <div className={`flex items-center gap-2 text-xs text-zinc-500 dark:text-zinc-400 ${compact ? 'hidden' : 'h-5'}`}>
-                        <span className="truncate">{song.ditModel === 'openrouter' ? cloudMusicModelName(song) || 'OpenRouter'
+                        <span className="truncate">{savedRecipe ? savedRecipe.name : song.ditModel === 'openrouter' ? cloudMusicModelName(song) || 'OpenRouter'
                           : song.ditModel === 'imported-audio' ? t('importedAudio') : nativeMusicEngineName(song.ditModel)}</span>
                         {song.nativeReplayAvailable && <span title={t('replayAvailable')} className="rounded-sm bg-zinc-200/70 px-1.5 py-0.5 text-[10px] font-semibold uppercase tracking-wide dark:bg-white/10">{t('derivedTool_replay')}</span>}
                         {song.cutShort && (song.cutShort === 'length' && song.nativeReplayAvailable && songActions.replay ? (

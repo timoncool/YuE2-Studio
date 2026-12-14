@@ -26,6 +26,21 @@ function open(record: NativeLibrarySong) {
 }
 
 describe('saved model requirements in replay', () => {
+  it('takes optional step limits and the runtime label from a saved recipe only', () => {
+    const recipe = { title: 'Night Singer', variant: 'Q4', engine_title: 'Night Runtime', fields: [] };
+    const saved = { recipe, seed: 42, parameters: { steps: 19 } };
+    const basic = open({ ...migrated, engine_id: 'hotstep', generation_settings: saved });
+    expect(basic).toContain('Night Singer · Q4 · Night Runtime');
+    expect(basic).toContain('placeholder="42"');
+    expect(basic).not.toContain('value="19"');
+    expect(basic).not.toContain('+15 s');
+    const steps = open({ ...migrated, engine_id: 'audio.cpp', generation_settings: {
+      ...saved, recipe: { ...recipe, fields: [{ key: 'steps', min: 2, max: 77 }] },
+    } });
+    expect(steps).toContain('value="19"');
+    expect(steps).toContain('max="77"');
+  });
+
   it('shows the archived ACE weights and the saved MiniMax profile', () => {
     const ace = open({
       ...migrated, engine_id: 'acestep-cpp',

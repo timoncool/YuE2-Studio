@@ -94,7 +94,10 @@ export function followsLocalProgress(entry: Song): boolean {
 }
 
 function withJobStatus(entry: Song, job: YueJob): Song {
-  const current = job.engine_id && entry.ditModel !== job.engine_id ? { ...entry, ditModel: job.engine_id } : entry;
+  const needsRecipe = job.generation_settings?.recipe && !entry.generationParams?.recipe;
+  const current = needsRecipe || (job.engine_id && entry.ditModel !== job.engine_id)
+    ? { ...entry, ditModel: job.engine_id || entry.ditModel, ...(needsRecipe ? { generationParams: job.generation_settings } : {}) }
+    : entry;
   if (followsLocalProgress(current)) return current;
   if (job.status !== 'queued' && job.status !== 'running') return current;
   if (current.stage === 'stageStopping') return current;
@@ -107,8 +110,10 @@ function withJobStatus(entry: Song, job: YueJob): Song {
     if (job.phase === 'synthesizing') stage = 'stageRenderingTrack';
   }
   if (job.status === 'running' && job.phase === 'extracting_vocals') stage = 'stageExtractingVocals';
-  return current.stage === stage && current.stageDetail === undefined && current.progress === undefined
-    ? current : { ...current, stage, stageDetail: undefined, progress: undefined };
+  const parameters = job.generation_settings?.parameters as YueRequest['parameters'];
+  const streaming = job.status === 'running' && Boolean(job.generation_settings?.recipe) && parameters?.stream === true;
+  return current.stage === stage && current.stageDetail === undefined && current.progress === undefined && Boolean(current.streaming) === streaming
+    ? current : { ...current, stage, stageDetail: undefined, progress: undefined, streaming };
 }
 
 /** The tracks a job makes: its songs times the variations of each. */

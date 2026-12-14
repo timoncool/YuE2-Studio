@@ -24,7 +24,7 @@ export type ModelVariant = {
 
 export function modelInstallPath(engine: ModelVariant['engine'], path?: string | null) {
   if (engine === 'audio.cpp' && path === '/v1/music/audio-cpp/models/install') return path;
-  if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9-]+\/)?install$/.test(path)) return path;
+  if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9_-]+\/)?install$/.test(path)) return path;
 }
 
 export function ModelRow({ engine, title, description, status, children }: {

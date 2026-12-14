@@ -25,6 +25,8 @@ import { SecondaryButton } from './kit/Buttons';
 import { Disclosure } from './kit/Disclosure';
 import { Switch } from './kit/Switch';
 import { ReasonDetails } from './kit/ReasonDetails';
+import { RecipeAttribution } from './MusicRecipeControls';
+import { recipeEngineName, recipeKey, type MusicRecipe } from '../services/musicRecipes';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import { settingsTails } from '../i18n/settingsTails';
 
@@ -49,7 +51,7 @@ const heading = 'text-sm font-semibold text-zinc-900 dark:text-white';
 const modelGroups = ['vocals', 'instrumental', 'covers'] as const;
 type ModelGroup = typeof modelGroups[number];
 type Family = { name: string; group: ModelGroup; primary: EngineId; ids: readonly string[] };
-type MusicCatalogueModel = CatalogueModel & { description?: string; task?: string; supported?: boolean; installable?: boolean; profile_id?: string; quantization?: string };
+type MusicCatalogueModel = CatalogueModel & { recipe?: MusicRecipe; description?: string; task?: string; supported?: boolean; installable?: boolean; profile_id?: string; quantization?: string };
 
 const families: readonly Family[] = [
   { name: 'YuE2', group: 'vocals', primary: 'local', ids: ['yue2', 'hotstep-yue2-q4-k-m'] },
@@ -322,7 +324,7 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   const inUse = <CatalogBadge tone="accent">{text.inUse}</CatalogBadge>;
   const activePair = pair.data?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind;
-  const variants = new Map<string, { name: string; group: ModelGroup; variants: ModelVariant[] }>();
+  const variants = new Map<string, { name: string; group: ModelGroup; recipe?: MusicRecipe; variants: ModelVariant[] }>();
   const nativeEngines = profileEngines.map((engine, index) => {
     const profileRead = data?.profiles[index];
     const runtimeRead = data?.runtimes[index];
@@ -354,26 +356,29 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
     let unavailableModels = 0;
     for (const model of models) {
       const [catalogueTitle, ...parts] = (model.label ?? model.name ?? model.id).split(' · ');
-      const family = familyOf(model, catalogueTitle);
+      const recipe = model.recipe;
+      const family = recipe ? undefined : familyOf(model, catalogueTitle);
       const focused = focusModel !== undefined && engine === modelFocus && (focusModel === model.id || focusModel === model.profile_id);
       const unsupported = model.supported === false || (!model.ready && !model.installing && (model.installable === false || (engine === 'hotstep' && model.install_path === null)));
       if (unsupported) unavailableModels += 1;
-      if (unsupported && family) unsupportedCount += 1;
-      if (unsupported && !showUnsupported && family && !focused) continue;
-      const name = family?.name ?? catalogueTitle;
+      if (unsupported && (family || recipe)) unsupportedCount += 1;
+      if (unsupported && !showUnsupported && (family || recipe) && !focused) continue;
+      const name = recipe?.title ?? family?.name ?? catalogueTitle;
       const title = model.profile_id?.startsWith('stable_audio_3_small_') && catalogueTitle === name ? `${name} Small` : catalogueTitle;
-      const key = family?.name ?? model.id;
+      const key = recipe ? recipeKey(recipe) : family?.name ?? model.id;
       if (focused) {
         const primary = family?.primary;
         focusedFamily = family?.name;
         modelAnchor = primary === 'local' || profileEngines.some(entry => entry.id === primary) ? primary : key;
       }
-      const entry = variants.get(key) ?? { name, group: family?.group ?? catalogueGroup(model.task), variants: [] };
+      const entry = variants.get(key) ?? { name, recipe, group: family?.group ?? (recipe?.lyrics ? 'vocals' : catalogueGroup(model.task)), variants: [] };
       if (!variants.has(key)) variants.set(key, entry);
       const quant = (parts.filter(part => part !== engineName).join(' · ') || model.quantization || '').replace(/\s*\(experimental\)/i, '')
         .replace(/\b[A-Z][a-z]+\b/g, word => text.words[word] ?? word);
-      entry.variants.push({ engine, engineName, catalogue: path, model, familyId: family?.ids[0], title, quant, unsupported, setPendingInstalls,
-        installPath: modelInstallPath(engine, model.install_path),
+      entry.variants.push({ engine, engineName: recipe ? recipeEngineName(engine, recipe) : engineName,
+        catalogue: path, model, familyId: family?.ids[0], title: recipe?.variant ?? title,
+        quant: recipe ? '' : quant, unsupported, setPendingInstalls,
+        installPath: modelInstallPath(engine, model.install_path ?? (recipe && engine === 'audio.cpp' && model.installable ? '/v1/music/audio-cpp/models/install' : undefined)),
         inUse: (activePair?.kind === 'audio_cpp' && engine === 'audio.cpp' || activePair?.kind === 'native' && activePair.engine === engine)
           && (activePair.model === model.id || activePair.model === model.profile_id),
       });
@@ -494,7 +499,8 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
                     .sort(([a], [b]) => familyOrder(a) - familyOrder(b))
                     .map(([key, entry]) => (
                       <li key={key} data-model={key} className="rounded-xl border border-zinc-200 dark:border-white/10">
-                        {entry.variants.length > 1 && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
+                        {(entry.recipe || entry.variants.length > 1) && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
+                        {entry.recipe?.attribution && <div className="px-3 pt-1"><RecipeAttribution recipe={entry.recipe} /></div>}
                         {rows(entry.name, entry.variants)}
                       </li>
                     ))}

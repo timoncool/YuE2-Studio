@@ -394,15 +394,21 @@ it.each(['acestep-cpp', 'minimaxmusic-cpp'])('updates the %s runtime only from t
 });
 
 it('groups catalogue variants by family and retains unknown models under their task or the default', async () => {
+  const recipe = { family: 'night', title: 'Night Singer', variant: 'Q4', lyrics: true, fields: [],
+    attribution: { name: 'Night', url: 'https://night.test', license: 'https://night.test/license' } };
   const request = vi.fn(async (url: string) => {
     if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
     if (url === '/v1/music/audio-cpp/models') return Response.json({ models: [
       { id: 'stable_audio', name: 'Stable Audio 3 Small', ready: true, description: 'Generate a soundscape' },
       { id: 'new-svc', name: 'New singing voice', ready: false, task: 'voice_conversion', install_path: '/v1/music/audio-cpp/models/install' },
       { id: 'new-sound', name: 'New sound', ready: false },
+      { id: 'night-low', recipe, ready: true },
+      { id: 'night-high', recipe: { ...recipe, variant: 'Q8' }, ready: false },
     ] });
     if (url === '/v1/music/native/hotstep/profiles') return Response.json({ profiles: [
       { id: 'stable-audio-3-medium', label: 'Stable Audio 3 Medium · HOT-Step · BF16', ready: false, install_path: '/v1/music/native/hotstep/stable-audio-3/install' },
+      { id: 'night-native', recipe: { ...recipe, variant: 'BF16', engine_title: 'Night Runtime' },
+        ready: false, install_path: '/v1/music/native/hotstep/night-native/install' },
       { id: 'heartmula-mulacover', label: 'MuLaCover · HOT-Step · BF16', ready: false, install_path: null },
     ] });
     if (url.endsWith('/profiles') || url === '/setup/catalog') return Response.json({ profiles: [] });
@@ -417,6 +423,13 @@ it('groups catalogue variants by family and retains unknown models under their t
     await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
     const instrumental = host.querySelector('section[aria-label="Instrumentals and sound"]')!;
     const covers = host.querySelector('section[aria-label="Covers and voice"]')!;
+    const grouped = host.querySelectorAll('ul[aria-label="Night Singer"]');
+    expect(grouped).toHaveLength(1);
+    expect(grouped[0].children).toHaveLength(3);
+    expect(grouped[0].textContent).toContain('Night Runtime');
+    expect(grouped[0].textContent).toContain('BF16');
+    expect(grouped[0].textContent).toContain('Q8');
+    expect(grouped[0].parentElement?.querySelector('a[href="https://night.test/license"]')).toBeTruthy();
     const family = instrumental.querySelectorAll('ul[aria-label="Stable Audio 3"]');
     expect(family).toHaveLength(1);
     expect(family[0].previousElementSibling?.textContent).toBe('Stable Audio 3');

@@ -27,6 +27,7 @@ const backingTempo = vi.fn();
 const backingHarmony = vi.fn();
 let scoreSeconds = 0;
 let ready = true;
+let panelLanguage = 'en';
 let enginePaused = false;
 let configured = false;
 let assistantAvailable = false;
@@ -35,7 +36,7 @@ let setupExtras: Record<string, unknown> = {};
 let useRealScoreSoundSource = false;
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
+  useI18n: () => ({ language: panelLanguage, t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
     || key === 'scoreVariant' || key === 'scoreStrayColonsFixed' || key === 'scoreHeaderFixedLines' ? yue2.en[key] : key,
     songCount: (count: number) => `${count} songs` }),
 }));
@@ -162,6 +163,7 @@ const smf = (...values: number[]) => new Uint8Array(values).buffer;
 const bytesOf = (buffer: ArrayBuffer | null | undefined) => (buffer ? Array.from(new Uint8Array(buffer)) : null);
 
 beforeEach(() => {
+  panelLanguage = 'en';
   sent.length = 0;
   editorSources.length = 0;
   draftRecord.current = null;
@@ -1871,6 +1873,19 @@ describe('Create score card', () => {
     expect(composeScore).not.toHaveBeenCalled();
   });
 
+  it.each(['styleCardTitle', 'lyrics'])('keeps an edited melody and the resolved seeds after changing %s', async label => {
+    const marked = opening.replace('K:C', '%yue2-words 0123456789abcdef\nK:C');
+    const song = { title: 'Take', style: 'folk', lyrics: 'Words', ditModel: 'yue2-cpp',
+      generationParams: { abc: marked, seed: 0, lm_seed: 4294967295 } } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    type(field(`textarea[aria-label="${label}"]`)!, 'New words');
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)).toMatchObject({
+      abc: marked.replace('0123456789abcdef', '0123456789abcdef keep'), seed: 0, lm_seed: 4294967295,
+    });
+  });
+
   it('sets and removes the keep flag on an edited score without changing its notes', async () => {
     const marked = opening.replace('K:C', '%yue2-words 0123456789abcdef\nK:C');
     const kept = marked.replace('0123456789abcdef', '0123456789abcdef keep');
@@ -2640,6 +2655,167 @@ it('submits the same MuLaCover reference after switching engines in either direc
   await flush();
   click(buttonNamed('create')!);
   expect(sent[3]).toMatchObject({ cover_of: 'second-recording', abc: secondScore });
+});
+
+it('edits the same style and lyrics drafts full screen, remembers zoom and never submits from the editor', async () => {
+  act(() => root.render(panel({ musicEngine: 'local' })));
+  await flush();
+  const expand = (title: string) => click(host.querySelector(`button[aria-label="Open full screen editor — ${title}"]`)!);
+  expand('styleCardTitle');
+  const editor = field('dialog textarea')!;
+  type(editor, 'slow jazz');
+  const wheel = (shiftKey = false) => act(() => {
+    // happy-dom's WheelEvent inherits UIEvent, not MouseEvent, so it drops shiftKey.
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: shiftKey ? 50 : -50 });
+    Object.defineProperty(event, 'shiftKey', { value: shiftKey });
+    editor.dispatchEvent(event);
+  });
+  wheel();
+  expect(editor.style.fontSize).toBe('20px');
+  wheel(true);
+  expect(editor.style.fontSize).toBe('20px');
+  expect(editor.scrollTop).toBe(50);
+  const key = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'Enter' });
+  act(() => { editor.dispatchEvent(key); });
+  expect(key.defaultPrevented).toBe(true);
+  expect(sent).toHaveLength(0);
+  act(() => { host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('slow jazz');
+  expand('lyrics');
+  const lyrics = field('dialog textarea')!;
+  expect(lyrics.style.fontSize).toBe('20px');
+  type(lyrics, 'One\nTwo');
+  click(host.querySelector('dialog [aria-label="Reset text size"]')!);
+  expect(lyrics.style.fontSize).toBe('18px');
+  click(host.querySelector('dialog [aria-label="close"]')!);
+  expect(field('textarea[aria-label="lyrics"]')?.value).toBe('One\nTwo');
+});
+
+it('opens the stored MiniMax Music3 engine in German without a blank screen', async () => {
+  panelLanguage = 'de';
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/native/minimaxmusic-cpp/profiles'
+    ? { engine: 'minimaxmusic-cpp', engine_installed: true, profiles: [{ id: 'quality-q8', label: 'Q8', ready: true, missing: [] }] }
+    : {})));
+  act(() => root.render(panel({ musicEngine: 'minimaxmusic-cpp' })));
+  await flush();
+  expect(host.textContent).toContain('Strukturierte Beschreibung');
+  expect(field('textarea[aria-label="Allgemeine Metadaten"]')).toBeTruthy();
+  click(host.querySelector('button[aria-label="Vollbildeditor öffnen — Strukturierte Beschreibung"]')!);
+  expect(host.querySelectorAll('dialog textarea')).toHaveLength(3);
+  type(field('dialog textarea[aria-label="Gesangsdetails"]')!, 'Duett');
+  click(host.querySelector('dialog [aria-label="close"]')!);
+  expect(field('textarea[aria-label="Gesangsdetails"]')?.value).toBe('Duett');
+});
+
+const nightRecipe = {
+  family: 'night', title: 'Night Singer', variant: 'Q4', lyrics: true, abc: false, adapters: false,
+  min_seconds: 1, max_seconds: 600, default_seconds: 120,
+  attribution: { name: 'Night', url: 'https://night.test', license: 'https://night.test/license' },
+  presets: [{ label: { en: 'Fast' }, parameters: { steps: 12, voice: 'warm' } }],
+  fields: [
+    { key: 'stream', label: { en: 'Stream' }, type: 'boolean', default: true },
+    { key: 'steps', label: { en: 'Denoise' }, type: 'integer', default: 15, min: 1, max: 100 },
+    { key: 'voice', label: { en: 'Voice style' }, type: 'select', default: 'warm', options: ['warm', 'bright'] },
+  ],
+};
+const nightNative = {
+  ...nightRecipe, engine_title: 'Night Runtime', variant: 'BF16', abc: true, adapters: true,
+  presets: [], hf_queries: ['night LoRA'],
+  fields: [
+    { key: 'adapter', type: 'select', default: '', label: { en: 'Adapter' } },
+    { key: 'adapter_scale', type: 'number', default: 1, min: 0, max: 2, label: { en: 'Strength' } },
+  ],
+};
+function nightCatalogues() {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/audio-cpp/models' ? {
+    engine: 'audio.cpp', engine_installed: false, models: [
+      { id: 'night-low', recipe: nightRecipe, ready: false, missing: ['q4'] },
+      { id: 'night-high', recipe: { ...nightRecipe, variant: 'Q8' }, ready: true, missing: [] },
+    ],
+  } : url === '/v1/music/native/hotstep/profiles' ? {
+    engine: 'hotstep', engine_installed: false, profiles: [
+      { id: 'night-custom', label: 'Custom', recipe: nightNative, ready: true, missing: [], adapters: ['soft'], model_directory: '/test/night' },
+    ],
+  } : {})));
+}
+
+it('offers one unknown family across runtimes and quants, and sends only declared fields', async () => {
+  nightCatalogues();
+  librarySongs = [{ id: 'old', title: 'Evening', generationParams: { abc: 'X:1\nK:D\nDEF' } } as Song];
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('local');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  click(modelPill());
+  const entries = [...document.querySelectorAll('[role="menuitemradio"]')].filter(node => node.textContent?.includes('Night Singer'));
+  expect(entries).toHaveLength(1);
+  click(entries[0]);
+  await flush();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('a[href="https://night.test/license"]')).toBeTruthy();
+  const routes = engineRadios();
+  expect(routes.map(radio => radio.textContent)).toEqual(['audio.cpp', 'Night Runtime']);
+  expect(createHeld()).toBe(true);
+  type(field('textarea[data-create-field="style"]')!, 'indie');
+  const steps = field('input[max="100"]')!;
+  click(buttonNamed('Fast')!);
+  expect(steps.value).toBe('12');
+  type(steps, '101');
+  expect(createHeld()).toBe(true);
+  type(steps, '19');
+  chooseOption('Voice style', 'bright');
+  click(host.querySelector('[role="switch"][aria-label="Stream"]')!);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: '', music_source: { kind: 'audio_cpp', model: 'night-high' },
+    parameters: { steps: 19, stream: false, voice: 'bright' },
+  });
+  expect(sent.at(-1)).not.toHaveProperty('steps');
+  expect(sent.at(-1)).not.toHaveProperty('cfg_scale');
+  chooseEngine(routes[1].dataset.value!);
+  await flush();
+  expect(host.querySelector('[role="switch"][aria-label="Stream"]')).toBeNull();
+  expect(field('input[max="2"]')).toBeNull();
+  expect(host.textContent).toContain('/test/night/adapters');
+  expect(host.querySelector('a[href="https://huggingface.co/models?search=night%20LoRA"]')).toBeTruthy();
+  pickSong('Score from the library', 'Evening');
+  chooseOption('Adapter', 'soft');
+  type(field('input[max="2"]')!, '0.25');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: '', music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' },
+    abc: 'X:1\nK:D\nDEF', parameters: { adapter: 'soft', adapter_scale: 0.25 },
+  });
+  expect(sent.at(-1)).not.toHaveProperty('cover_of');
+  chooseEngine(routes[0].dataset.value!);
+  await flush();
+  expect(field('input[max="100"]')?.value).toBe('19');
+  expect(field('input[max="600"]')?.placeholder).toBe('120');
+});
+
+it('restores an unknown native model, its editable ABC, and only the saved controls still in the catalogue', async () => {
+  nightCatalogues();
+  const music_source = { kind: 'native', engine: 'hotstep', model: 'night-custom' };
+  const song = {
+    title: 'Saved take', ditModel: 'hotstep', style: 'jazz', lyrics: 'Misty morning',
+    generationParams: { music_source, recipe: nightNative, duration_seconds: 64, seed: 42, cfg_scale: 7,
+      abc: 'X:1\nK:C\nC', parameters: { adapter: 'soft', adapter_scale: 0.5, retired: 'old' } },
+  } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
+  await flush();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('button[aria-label="scoreMore"]')).toBeTruthy();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    music_source, abc: 'X:1\nK:C\nC', seed: 42, duration_seconds: 64,
+    style: 'jazz', lyrics: 'Misty morning',
+  });
+  expect(sent.at(-1)?.parameters).toEqual({ adapter: 'soft', adapter_scale: 0.5 });
+  expect(sent.at(-1)).not.toHaveProperty('cfg_scale');
+  expect(sent.at(-1)).not.toHaveProperty('cot');
 });
 
 it('keeps focus, the song draft and pair settings when switching the MiniMax Music3 engine', async () => {

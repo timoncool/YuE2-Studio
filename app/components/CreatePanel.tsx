@@ -20,7 +20,7 @@ import { minTokensCutsTheSongOff } from '../services/samplingLimits';
 import { foldedAfter, keepFolded, keptFolded } from '../services/createFold';
 import {
   AlertTriangle, AudioLines, ChevronDown, CircleAlert, Dices, Ear, Ellipsis, FileAudio, FileMusic, FolderOpen, Loader2,
-  Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight,
+  Grid2x2, Guitar, ListChecks, Music2, Pause, Play, Repeat, RotateCcw, Save, Sparkles, Square, Tags, Upload, Wand2, Settings2, X, Check, Download, Mic, ListMusic, Plus, ArrowUpRight, Maximize2,
 } from 'lucide-react';
 import { AudioWaveform } from './AudioWaveform';
 import type { MusicEngine, Playlist, Song, YueCot, YueHarmony, YueOutputFormat, YueRequest, YueSampling } from '../types';
@@ -106,6 +106,12 @@ import { Disclosure } from './kit/Disclosure';
 import Combobox from './kit/Combobox';
 import { WorkProgress } from './WorkProgress';
 import { audioCppMiniMax, isMusicEngine, isProfileMusicEngine, miniMaxOutputFormat, profileMusicEngines, nativeGenerationSettings, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
+import { groupRecipes, recipeKey, preferredVariant, recipeParameters, invalidFields, fieldLabel, type RecipeRoute } from '../services/musicRecipes';
+import { MusicRecipeControls, RecipeAttribution, RecipePicker, RecipeScorePicker } from './MusicRecipeControls';
+import { recipeText } from '../i18n/musicRecipes';
+import { textEditorStrings } from '../i18n/textEditor';
+import { ExpandedTextEditor, type ExpandedTextField } from './ExpandedTextEditor';
+import { modelInstallPath } from './ModelRows';
 import { generationPauseStrings } from '../i18n/generationPause';
 import { afterGenerationPause, formatGenerationCountdown, generationPauseMs, type GenerationPauseMode } from '../services/generationPause';
 
@@ -578,7 +584,7 @@ type CreateAction = { label: string; run: () => void };
 type CreateBlock = { kind: 'system' | 'wait' | 'field'; text: string; action?: CreateAction; second?: CreateAction; field?: string };
 
 /** The folded card each field of `goToField` lives in, opened first so the field is there to go to. */
-const FIELD_CARD: Record<string, string> = { style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
+const FIELD_CARD: Record<string, string> = { parameters: 'native-settings', style: 'style', ace: 'ace-source', lyrics: 'lyrics', score: 'score' };
 
 /** Scrolls to a field of the form marked `data-create-field`, puts the cursor in it and flashes it twice; false when
  * the field is not on the form. */
@@ -662,6 +668,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const nativeAdaptersReady = enabledNativeAdapters.every(adapter =>
     installedNativeAdapters.some(installed => installed.id === adapter.id && !installed.error));
   const audioCpp = nativeEngine === 'audio.cpp';
+  const recipe = native.profile?.recipe;
+  const recipes = groupRecipes(native.audioProfiles, native.hotstepProfiles);
+  const recipeFamily = recipe && recipes.get(recipeKey(recipe));
+  const recipeRoute = recipeFamily?.routes.find(route => route.engine === nativeEngine && route.profiles.some(profile => profile.id === native.selectedId));
+  const parameters = recipe && recipeParameters(recipe, native.settings.parameters);
+  const invalidRecipeFields = recipe ? invalidFields(recipe, parameters, native.profile.adapters ?? []) : [];
+  const recipeInstall = recipe && nativeEngine === 'hotstep' && modelInstallPath(nativeEngine, native.profile.install_path);
   const nativeSets = musicEngine === 'acestep-cpp' || musicEngine === 'minimaxmusic-cpp';
   const audioCppYue = audioCpp && native.profile?.id === audioCppYueProfile;
   const audioCppAce = audioCpp && native.profile?.id === audioCppAceProfile;
@@ -671,7 +684,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const hotstepAce = nativeEngine === 'hotstep' && native.profile?.id === hotStepAceProfile;
   const hotstepYue = nativeEngine === 'hotstep' && native.profile?.id === hotStepYueProfile;
   const packedYue = audioCppYue || hotstepYue;
-  const hotstep = nativeEngine === 'hotstep' && !hotstepSa3 && !hotstepHeart && !hotstepMiniMax && !hotstepAce && !hotstepYue;
+  const hotstep = nativeEngine === 'hotstep' && !recipe && !hotstepSa3 && !hotstepHeart && !hotstepMiniMax && !hotstepAce && !hotstepYue;
   const [hotstepHeartDraft, setHotstepHeartDraft] = useState<HotStepSa3Draft>({});
   const [hotstepSa3Draft, setHotstepSa3Draft] = useState<HotStepSa3Draft>({});
   const [mulaCoverDraft, setMulaCoverDraft] = useState<HotStepCoverDraft>({ original: '', abc: '' });
@@ -693,7 +706,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const soulx = audioFamily === 'soulx_singer' || soulxConversion;
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
-  const hasLyricsField = !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
+  const hasLyricsField = recipe ? recipe.lyrics : !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
   const [vevoReferences, setVevoReferences] = useState<Vevo2References>({ voice_song_id: '' });
@@ -707,7 +720,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     seed: { min: 0, max: Number.MAX_SAFE_INTEGER, integer: true },
     guidance_scale: { min: 0, exclusive: true },
   } as const;
-  const packedAceInvalid = audioCppAce ? Object.entries(packedAceRanges).flatMap(([key, range]) => {
+  const controlRanges = recipe ? {
+    duration_seconds: { min: recipe.min_seconds, max: recipe.max_seconds },
+    seed: { min: -1, max: 0xffffffff, integer: true },
+  } : audioCppAce ? packedAceRanges : {};
+  const invalidControls = Object.entries(controlRanges).flatMap(([key, range]) => {
     const value = native.settings[key as keyof typeof packedAceRanges];
     if (value === undefined || value.trim() === '') return [];
     const number = Number(value);
@@ -716,7 +733,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       && (!('max' in range) || number <= range.max)
       && (!('integer' in range) || Number.isInteger(number));
     return valid ? [] : [key];
-  }) : [];
+  });
   const nativeControls = [
     ['duration_seconds', miDasheng ? miDashengDuration.limit : nativeStrings.duration],
     ['steps', nativeStrings.steps],
@@ -769,20 +786,22 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setMusicModelId(model);
     try { window.localStorage.setItem('yue:openrouter-music-model', model); } catch { /* kept until a reload */ }
   }, []);
-  const [linkedEngines, setLinkedEngines] = useState<Record<string, MusicEngine>>(() => {
+  const [linkedEngines, setLinkedEngines] = useState<Record<string, string>>(() => {
     try {
       const prior = JSON.parse(localStorage.getItem(linkedMusicPreferences) ?? '{}');
       return prior && typeof prior === 'object' ? prior : {};
     } catch { return {}; }
   });
   useEffect(() => {
-    if (!linkedFamily) return;
-    setLinkedEngines(previous => previous[linkedFamily.id] === musicEngine ? previous : { ...previous, [linkedFamily.id]: musicEngine });
-  }, [linkedFamily, musicEngine]);
+    const family = recipeFamily?.value ?? linkedFamily?.id;
+    if (!family) return;
+    const engine = recipeRoute?.key ?? musicEngine;
+    setLinkedEngines(previous => previous[family] === engine ? previous : { ...previous, [family]: engine });
+  }, [linkedFamily, musicEngine, recipeFamily?.value, recipeRoute?.key]);
   useEffect(() => {
     try { localStorage.setItem(linkedMusicPreferences, JSON.stringify(linkedEngines)); } catch { /* Keep the choice in the session. */ }
   }, [linkedEngines]);
-  const modelChoice = linkedFamily ? linkedFamily.id
+  const modelChoice = recipeFamily ? recipeFamily.value : linkedFamily ? linkedFamily.id
     : audioCpp && native.selectedId ? `audio:${native.selectedId}`
     : nativeEngine === 'hotstep' && native.selectedId && native.hotstepProfiles.some(profile => profile.id === native.selectedId) ? `hotstep:${native.selectedId}`
     : cloud && selectedMusicModel ? `cloud:${selectedMusicModel.id}` : musicEngine;
@@ -814,7 +833,20 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if ('profile' in pair) native.select(pair.profile, pair.engine);
     chooseRoute(pair.engine);
   };
+  const chooseRecipe = (route: RecipeRoute, profileId?: string) => {
+    const key = JSON.stringify([route.profiles[0].recipe.family, route.key]);
+    const variant = profileId ?? preferredVariant(route, native.variants[key]).id;
+    native.select(variant, route.engine, key);
+    chooseRoute(route.engine);
+  };
   const chooseModelFamily = (value: string) => {
+    const routes = recipes.get(value)?.routes;
+    if (routes) {
+      chooseRecipe(routes.find(route => route.key === linkedEngines[value])
+        ?? routes.find(route => route.profiles.some(profile => profile.ready))
+        ?? routes[0]);
+      return;
+    }
     const family = linkedMusicFamilies.find(family => family.id === value);
     if (family) {
       chooseLinkedPair(family.pairs.find(pair => pair.engine === linkedEngines[family.id]) ?? family.pairs[0]);
@@ -866,6 +898,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const styleHintsId = React.useId();
   const magentaReady = magentaReference ? magentaTracks.some(track => track.id === magentaReference) : Boolean(style.trim());
   const [lyrics, setLyricsState] = useState(() => keptText(draft, 'lyrics'));
+  const [expandedText, setExpandedText] = useState<'style' | 'lyrics' | null>(null);
   const setLyrics = useCallback((value: React.SetStateAction<string>) => {
     aceTextEdits.current.lyrics += 1;
     setLyricsState(value);
@@ -1000,7 +1033,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [seed, setSeed] = useState(() => keptText(kept, 'seed'));
   const [semanticTokens, setSemanticTokens] = useState('');
   const [compositionTitle, setCompositionTitle] = useState('');
-  const compositionLocked = Boolean(semanticTokens.trim());
+  const compositionLocked = !recipe?.abc && Boolean(semanticTokens.trim());
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
   const [takeChoiceOpen, setTakeChoiceOpen] = useState(false);
   const [abcSampling, setAbcSampling] = useState<SamplingText>(() => keptFields(kept.abcSampling, emptySampling()));
@@ -1449,7 +1482,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setCancellingRecogniser(false);
     }
   };
-  const effectiveCot: YueCot = cot || (defaults.cot as YueCot) || 'full';
+  const effectiveCot: YueCot = recipe?.abc ? 'full' : cot || (defaults.cot as YueCot) || 'full';
   const hasScore = Boolean(abc.trim());
   const scoreDisabled = effectiveCot === 'off';
   const checkScoreEnabled = (yue || packedYue) && !scoreDisabled && hasScore;
@@ -1503,14 +1536,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         && [...native.audioProfiles, ...native.hotstepProfiles].some(profile => profile.id === pair.profile && profile.status === 'experimental'));
       return { value: family.id, label: family.name, group: musicStrings.groupLocal, ready, experimental };
     }),
-    ...native.hotstepProfiles.filter(profile => !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
+    ...Array.from(recipes.values(), ({ value, label, ready, experimental }) => ({ value, label, ready, experimental, group: musicStrings.groupLocal })),
+    ...native.hotstepProfiles.filter(profile => !profile.recipe && !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
       pair.engine === 'hotstep' && 'profile' in pair && pair.profile === profile.id)))
       .map(profile => ({ value: `hotstep:${profile.id}`, label: profile.label.split(' · ')[0], group: musicStrings.groupLocal, ready: profile.ready, experimental: profile.status === 'experimental' })),
-    ...native.audioProfiles.filter(profile => !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
+    ...native.audioProfiles.filter(profile => !profile.recipe && !linkedMusicFamilies.some(family => family.pairs.some((pair: LinkedMusicPair) =>
       pair.engine === 'audio.cpp' && 'profile' in pair && pair.profile === profile.id)))
       .map(profile => ({ value: `audio:${profile.id}`, label: profile.label.split(' · ')[0], group: musicStrings.groupLocal, ready: profile.ready, experimental: profile.status === 'experimental' })),
     ...(nativeEngine === 'hotstep' && modelChoice === 'hotstep' ? [{ value: 'hotstep', label: 'HOT-Step', group: musicStrings.groupLocal }] : []),
-    ...(audioCpp && !linkedFamily && !native.audioProfiles.some(profile => `audio:${profile.id}` === modelChoice)
+    ...(audioCpp && !recipe && !linkedFamily && !native.audioProfiles.some(profile => `audio:${profile.id}` === modelChoice)
       ? [{ value: modelChoice, label: 'audio.cpp', group: musicStrings.groupLocal }] : []),
     { value: 'openrouter', label: 'OpenRouter', group: musicStrings.groupCloud },
     ...musicModels.map(model => ({ value: `cloud:${model.id}`, label: model.name || model.id, group: musicStrings.groupCloud })),
@@ -1531,18 +1565,19 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     : cloud ? <CircleAlert size={14} className="shrink-0 text-[var(--color-warn)]" aria-hidden />
     : <Download size={14} className="shrink-0 text-[var(--color-warn)]" aria-hidden />;
   const nativeQuality = native.profile ? native.profile.labels?.[language] ?? native.profile.labels?.en ?? native.profile.label : undefined;
-  const settingsValue = yue ? profileLabel : nativeSets && nativeQuality ? nativeQuality
+  const settingsValue = recipeRoute ? `${recipe.variant} · ${recipeRoute.label}` : yue ? profileLabel : nativeSets && nativeQuality ? nativeQuality
     : linkedFamily?.pairs.find((entry: LinkedMusicPair) => entry.engine === musicEngine)?.label ?? musicStrings.modelSettings;
   // a model without quality sets shows its engine in this slot, and says so
   const settingsShowsEngine = !yue && !(nativeSets && nativeQuality) && Boolean(linkedFamily?.pairs.some((entry: LinkedMusicPair) => entry.engine === musicEngine));
   const modelHints: Record<string, string> = { ...musicStrings.hintModels, local: musicStrings.hintYue, 'acestep-cpp': musicStrings.hintAce, 'minimaxmusic-cpp': musicStrings.hintMiniMax, openrouter: musicStrings.hintCloud };
-  const modelHasSettings = Boolean(linkedFamily && linkedFamily.pairs.length > 1) || yue || (nativeSets && native.profiles.length > 0);
+  const modelHasSettings = Boolean(recipeRoute) || Boolean(linkedFamily && linkedFamily.pairs.length > 1) || yue || (nativeSets && native.profiles.length > 0);
   // the model card stays in the form only while it asks for something: a download, a choice the settings cannot make
   const nativeCardNeeded = !onMusicEngineChange || native.loading || Boolean(native.error) || !native.ready || Boolean(native.originalModels)
     || Boolean(vevo2 && native.profile?.model_directory) || Boolean(native.installed && native.adapterRuntimeUpdate && nativeSets)
     || (native.profiles.length > 0 && !nativeSets && !audioCpp && nativeEngine !== 'hotstep');
   // the model's own side first (its quality, its synthesis model), how it runs last
   const modelSettings = <>
+    {recipeRoute && <RecipePicker route={recipeRoute} routes={recipeFamily.routes} selected={native.selectedId} onSelect={chooseRecipe} control={CONTROL} />}
     {nativeSets && native.profiles.length > 0 && <NativeModelSetPicker key={`settings-${musicEngine}`} engine={musicEngine} name={profileMusicEngines[musicEngine]}
       profiles={native.profiles} selected={native.profile} engineInstalled={native.installed}
       onSelect={id => { native.select(id); pair.select(); }} onChanged={refreshNativeChoice} onReady={pair.select} />}
@@ -1652,6 +1687,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setPlans(current => current.map((plan, index) => index === selectedPlan ? { ...plan, abc: value, edited: true } : plan));
     }
   };
+
+  // The MIDI mark identifies the style, words and notation mode, not the sound seed.
+  // Keep a tune across edits to those fields without rewriting notes or detaching its MIDI.
+  const priorScore = useRef({ abc, style, lyrics, cot });
+  useLayoutEffect(() => {
+    const prior = priorScore.current;
+    priorScore.current = { abc, style, lyrics, cot };
+    if (prior.abc !== abc || (prior.style === style && prior.lyrics === lyrics && prior.cot === cot)) return;
+    const kept = abc.replace(/^(%yue2-words [a-f0-9]{16})(?=[ \t]*\r?$)/gm, '$1 keep');
+    if (kept !== abc && scoreVersionRef.current.abc === abc) editScore(kept, true);
+  }, [abc, style, lyrics, cot]);
 
   const replaceScore = (value: string, keepOrigin = false, fix?: { removed?: number; added?: string[] }) => {
     setScoreUndo({ abc, opening: scoreOpening, cover: scoreCover, semanticTokens, compositionTitle, plans, selectedPlan, origin: scoreOrigin,
@@ -1799,6 +1845,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const source = settings.music_source as YueRequest['music_source'] | undefined;
         const profile = song.ditModel === 'audio.cpp' ? (source?.kind === 'audio_cpp' ? source.model : audioCppMiniMax)
           : source?.kind === 'native' && source.engine === song.ditModel ? source.model : song.lmModel;
+        if (settings.recipe || settings.parameters) {
+          composeRun.current?.abort();
+          resetScoreVariants();
+          setAbc(typeof settings.abc === 'string' ? settings.abc : '');
+          setScoreOpening(false);
+          setScoreCover(null);
+          setSemanticTokens('');
+        }
         if (profile === audioCppYueProfile || profile === hotStepYueProfile) {
           composeRun.current?.abort();
           resetScoreVariants();
@@ -1823,7 +1877,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         if (profile === 'vevo2') setVevoReferences((settings.vevo2 as YueRequest['vevo2']) ?? { voice_song_id: '' });
         if (profile === hotStepSa3Profile) setHotstepSa3Draft((settings.hotstep_sa3 as YueRequest['hotstep_sa3']) ?? {});
         if (profile === hotStepHeartmulaProfile) setHotstepHeartDraft((settings.hotstep_heartmula as YueRequest['hotstep_heartmula']) ?? {});
-        if (song.ditModel === 'hotstep' && profile !== hotStepSa3Profile && profile !== hotStepHeartmulaProfile && profile !== hotStepMiniMaxProfile && profile !== hotStepAceProfile && profile !== hotStepYueProfile) setMulaCoverDraft({
+        if (song.ditModel === 'hotstep' && !settings.recipe && !settings.parameters && profile !== hotStepSa3Profile && profile !== hotStepHeartmulaProfile && profile !== hotStepMiniMaxProfile && profile !== hotStepAceProfile && profile !== hotStepYueProfile) setMulaCoverDraft({
           original: typeof settings.cover_of === 'string' ? settings.cover_of : song.derived?.from ?? '',
           abc: typeof settings.abc === 'string' ? settings.abc : '',
         });
@@ -1896,6 +1950,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const { song } = request;
       const settings = (song.generationParams ?? {}) as Record<string, unknown>;
       applyRequest({ style: song.style, lyrics: song.lyrics, ...settings }, song.title || '', song.derived?.fromTitle);
+      const source = settings.music_source as YueRequest['music_source'] | undefined;
+      if (source?.kind === 'native' && source.engine === 'hotstep' && (settings.recipe as { abc?: boolean })?.abc) {
+        native.restore(source.engine, source.model, settings);
+        chooseRoute(source.engine);
+      } else if (!yue && !packedYue && !recipe?.abc) {
+        chooseRoute('local');
+      }
       setAdapters(usesFromSettings(settings));
       setSemanticTokens('');
       setMode('studio');
@@ -1931,7 +1992,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setSemanticTokens('');
       setMode('studio');
       if (request.edit) {
-        if (!yue) chooseRoute('local');
+        if (!yue && !recipe?.abc && !packedYue) chooseRoute('local');
         openScoreEditor();
       }
     }
@@ -2841,7 +2902,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           second: { label: createText.disable, run: off } });
       }
       if (acePlanning) wait.push({ kind: 'wait', text: createText.planning });
-      if (packedAceInvalid.length) field.push({ kind: 'field', text: createText.checkFields(packedAceInvalid.join(', ')), field: 'ace' });
+      if (recipe) {
+        if (!style.trim()) field.push({ kind: 'field', text: recipeText[language].prompt, field: 'style' });
+        const invalid = [...invalidControls.map(key => key === 'seed' ? nativeStrings.seed : nativeStrings.duration),
+          ...invalidRecipeFields.map(item => fieldLabel(item, language))];
+        if (invalid.length) field.push({ kind: 'field', text: createText.checkFields(invalid.join(', ')), field: 'parameters' });
+      } else if (invalidControls.length) field.push({ kind: 'field', text: createText.checkFields(invalidControls.join(', ')), field: 'ace' });
       if (aceBaseTask && !effectiveAceDit?.includes('-base-')) {
         field.push({ kind: 'field', text: `${tt('aceBaseOnlyPick')} ${tt('aceVariant_base')} / ${tt('aceVariant_xl-base')}`, field: 'ace' });
       }
@@ -2929,18 +2995,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         const trigger = installedNativeAdapters.find(installed => installed.id === adapter.name)?.trigger?.trim();
         return trigger && !caption.toLowerCase().includes(trigger.toLowerCase()) ? [trigger] : [];
       });
-      const settings = nativeGenerationSettings(nativeEngine, (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings);
+      const settings = nativeGenerationSettings(nativeEngine, recipe ? {
+        duration_seconds: native.settings.duration_seconds, seed: native.settings.seed, output_format: native.settings.output_format,
+      } : (vevo2 || soulx) ? { seed: native.settings.seed, output_format: native.settings.output_format } : miDasheng || magenta ? { ...native.settings, steps: undefined } : native.settings);
       generate({
         music_source: nativeEngine === 'audio.cpp'
           ? { kind: 'audio_cpp', model: native.profile.id }
           : { kind: 'native', engine: nativeEngine, model: native.profile.id },
         style: miDasheng ? scene.caption || scene.music : (vevo2 || soulx) ? '' : [...new Set(aceTriggers), caption].filter(Boolean).join(', ')
           + (aceEngine && aceGenderLine(aceStudio) && !caption.includes(aceGenderLine(aceStudio)) ? `${caption ? '\n' : ''}${aceGenderLine(aceStudio)}` : ''),
-        lyrics: miDasheng ? scene.speech_text.trim() : miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
+        lyrics: miDasheng ? scene.speech_text.trim() : (recipe && !recipe.lyrics) || miniMaxH3 || stableAudio || hotstepSa3 || magenta || soulx ? '' : lyrics.replace(/\r\n?/g, '\n').trim(),
         ...(name.trim() ? { title: name.trim() } : {}),
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
         ...(magenta ? { magenta: magentaOptions } : {}),
+        ...(recipe ? { parameters, ...(recipe.abc && abc.trim() ? { abc: abc.trim() } : {}) } : {}),
         ...(heartMuLa ? { heartmula: heartMuLaOptions(heartSettings) } : {}),
         ...((hotstep || mulaCover) ? { cover_of: mulaCoverDraft.original } : {}),
         ...(hotstep ? { abc: mulaCoverDraft.abc } : {}),
@@ -3212,6 +3281,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       </>}
     >
       <div className="@container">
+        {recipe?.abc ? <>
+          <p className="text-xs text-zinc-600 dark:text-zinc-300">{recipeText[language].score}</p>
+          <RecipeScorePicker control={CONTROL} disabled={scoreEditsDisabled} onPick={(score, song) => {
+            cancelCoverRead();
+            replaceScore(score);
+            setScoreCover({ title: song.title });
+            setScoreOrigin({ words: recipe.lyrics ? song.lyrics?.trim() || undefined : undefined });
+          }} />
+        </> : <>
         <Segments<YueCot> value={effectiveCot} onChange={selectScoreMode} label={tt('cotMode')} options={[
           { value: 'full', label: tt('cotFull'), marked: scoreDisabled && hasScore, disabled: compositionLocked },
           { value: 'melody', label: tt('cotMelody'), marked: scoreDisabled && hasScore, disabled: compositionLocked },
@@ -3220,6 +3298,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         <p className="mt-2 text-[11px] leading-4 text-zinc-500">
           {tt(effectiveCot === 'full' ? 'cotFullHint' : effectiveCot === 'melody' ? 'cotMelodyHint' : 'cotOffHint')}
         </p>
+        </>}
         {scoreDisabled ? hasScore && <p className="mt-2 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreSavedOff')}</p> : (
           <>
             {fileProblem?.field === 'score' && <div className="mt-2">
@@ -3244,11 +3323,11 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <Notice tone="info" text={tt('scoreCompositionKept').replace('{name}', () => compositionTitle || name || t('untitled'))}
                 action={{ label: tt('scoreChangeMelody'), run: () => replaceScore(abc, true) }} />
             </div>}
-            {hasScore && scoreOpening && <div className="mt-3">
+            {!recipe && hasScore && scoreOpening && <div className="mt-3">
               <Notice tone="info" text={tt('scoreOpening')} action={scoreContinueAction} />
             </div>}
             {hasScore && scoreOrigin && <div className="mt-3 space-y-2">
-              <Notice tone="info" text={tt('scoreSourceOpening')} action={scoreContinueAction} />
+              {!recipe && <Notice tone="info" text={tt('scoreSourceOpening')} action={scoreContinueAction} />}
               {scoreOrigin.words && <Notice tone="info" text={tt('scoreTrackHasWords')} action={{ label: tt('scoreTakeWords'), run: () => {
                 if (!scoreOrigin.words) return;
                 if (lyrics.trim() && lyrics !== scoreOrigin.words) setPendingLyrics({ text: scoreOrigin.words, origin: scoreOrigin });
@@ -3315,8 +3394,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   <Notice variant="plain" text={t('assistantNeedsModel')} action={{ label: t('setUpAssistant'), run: openAssistantSetup }} />
                 </div>}
               </div>} />}
-            {(hasScore || editingEmptyAbc) && <Disclosure title={tt('scoreAbcText')} open={editingEmptyAbc ? true : undefined}
-              className={hasScore ? 'mt-3' : '[&>summary]:hidden'}>
+            {(hasScore || editingEmptyAbc || recipe?.abc) && <Disclosure title={tt('scoreAbcText')} open={editingEmptyAbc ? true : undefined}
+              className={hasScore || recipe?.abc ? 'mt-3' : '[&>summary]:hidden'}>
               {scoreDoc.midi && <p className="mb-2 text-xs text-zinc-600 dark:text-zinc-300">{t('midiEdTextDetaches')}</p>}
               <AutoTextarea
                 value={abc}
@@ -3333,7 +3412,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 className={`${CONTROL} resize-none overflow-y-auto font-mono text-[11px] leading-4 custom-scrollbar`}
               />
             </Disclosure>}
-            {/%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
+            {!recipe && /%yue2-words [a-f0-9]{16}/.test(abc) && <label className="mt-2 flex items-start gap-2 text-xs text-zinc-500" title={midiImportOptions[language].keepHint}>
               <input type="checkbox" className="mt-0.5 accent-pink-500" disabled={scoreEditsDisabled}
                 checked={/%yue2-words [a-f0-9]{16} keep/.test(abc)}
                 onChange={event => {
@@ -3342,8 +3421,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 }} />
               {midiImportOptions[language].keep}
             </label>}
-            {!hasScore && !editingEmptyAbc && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreEmptyTitle')}</p>}
+            {!recipe && !hasScore && !editingEmptyAbc && <p className="mt-3 text-xs text-zinc-600 dark:text-zinc-300">{tt('scoreEmptyTitle')}</p>}
             <div className="mt-3 flex flex-col gap-2 @[480px]:flex-row @[480px]:flex-wrap @[480px]:items-center">
+              {!recipe && <>
               <SecondaryButton
                 onClick={() => void runComposition()}
                 disabled={scoreEditsDisabled || !ready}
@@ -3359,6 +3439,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               {hasScore && <SecondaryButton onClick={scoreContinueAction.run} disabled={scoreContinueAction.disabled} title={tt('continueScoreHint')}>
                 {scoreContinueAction.label}
               </SecondaryButton>}
+              </>}
               {scoreEditsDisabled
                 ? <SecondaryButton disabled aria-label={hasScore ? tt('scoreMore') : undefined}>
                   {hasScore ? <Ellipsis size={16} aria-hidden /> : tt('scoreOwnMelodyMenu')}
@@ -3377,10 +3458,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <Notice tone="info" text={tt('composingScore')} action={{ label: tt('scoreStopRecognition'), run: stopComposition }} />
             </div>}
             {compositionStopped && <div className="mt-2"><Notice tone="info" text={tt('scoreComposeStopped')} /></div>}
-            {!ready && <div className="mt-2"><Notice text={unavailableHint} action={scoreEngineAction} /></div>}
-            {hasScore && ready && !composing && !waitingToCompose && !compositionStopped &&
+            {!recipe && !ready && <div className="mt-2"><Notice text={unavailableHint} action={scoreEngineAction} /></div>}
+            {!recipe && hasScore && ready && !composing && !waitingToCompose && !compositionStopped &&
               <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{tt('composeScoreHint')}</p>}
-            {hasScore && continueUnavailable && <div className="mt-2">
+            {!recipe && hasScore && continueUnavailable && <div className="mt-2">
               <Notice text={tt('scoreContinueLocalOnly')} action={{ label: tt('scoreChooseYue'), run: () => chooseRoute('local') }} />
             </div>}
             {melodySourceVisible && <div className="mt-2 space-y-2 rounded-lg border border-zinc-200 p-3 dark:border-white/10">
@@ -3507,11 +3588,28 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     </Card>
   );
 
+  const hasStyleField = !vevo2 && !soulx && !miDasheng && !(magenta && magentaReference);
+  const captionFields = [
+    ['globalMetadata', mmText.globalMetadata, mmText.globalMetadataPlaceholder],
+    ['vocalDetails', mmText.vocalDetails, mmText.vocalDetailsPlaceholder],
+    ['arrangement', mmText.arrangementSection, mmText.arrangementPlaceholder],
+  ] as const;
+  const expandTextButton = (kind: 'style' | 'lyrics') => {
+    const label = kind === 'lyrics' ? t('lyrics') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle');
+    const action = `${textEditorStrings[language].open} — ${label}`;
+    return <button type="button" onClick={() => setExpandedText(kind)} className={ICON} aria-label={action} title={action}><Maximize2 size={14} aria-hidden /></button>;
+  };
+  const expandedTextFields: ExpandedTextField[] = expandedText === 'lyrics'
+    ? [{ label: t('lyrics'), value: lyrics, onChange: setLyrics, placeholder: '[Verse 1]\n…\n\n[Chorus]\n…', handlers: lyricsAltCodeHandlers }]
+    : miniMaxEngine
+      ? captionFields.map(([key, label, placeholder]) => ({ label, value: mmPanes[key], placeholder, onChange: value => setMmPane(key, value) }))
+      : [{ label: tt('styleCardTitle'), value: style, onChange: setStyle, placeholder: tt('stylePlaceholder') }];
+
   return (
     <section className="flex min-h-0 w-full flex-1 flex-col overscroll-contain bg-zinc-50 text-zinc-900 dark:bg-suno-panel dark:text-white [@media(max-height:720px)]:overflow-y-auto custom-scrollbar"
       onKeyDown={event => {
         if (event.key !== 'Enter' || !(event.ctrlKey || event.metaKey) || event.defaultPrevented) return;
-        if (newPlaylistOpen || editorOpen || takeChoiceOpen || pendingLyrics !== null) return;
+        if (newPlaylistOpen || editorOpen || expandedText || takeChoiceOpen || pendingLyrics !== null) return;
         if ((event.target as HTMLElement).closest('[role="dialog"], [role="menu"], [data-own-enter]')) return;
         event.preventDefault();
         submit();
@@ -3610,6 +3708,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {native.profile?.status === 'experimental' && <p className="text-xs">{nativeStrings.experimental}</p>}
                     {native.profile && !native.ready && !nativeSets && !native.profile.installable &&
                       <p role="status" className="text-xs">{nativeStrings.unavailable}</p>}
+                    {recipeInstall && native.profile?.installable && !native.ready &&
+                      <AudioCppModelInstall key={native.profile.id} model={native.profile.id} bytes={native.profile.missing_bytes ?? native.profile.total_bytes}
+                        target={{ catalogue: '/v1/music/native/hotstep/profiles', installPath: recipeInstall, label: `${recipe.title} · ${recipe.variant}` }}
+                        language={language} onInstalled={refreshNativeChoice} />}
                     {hotstepHeart && native.profile?.installable && !native.ready &&
                       <AudioCppModelInstall key={hotStepHeartmulaProfile} model={hotStepHeartmulaProfile} bytes={native.profile.missing_bytes ?? 0}
                         language={language} onInstalled={refreshNativeChoice} />}
@@ -3628,7 +3730,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     {audioFamily && native.profile?.installable && !native.ready &&
                       <AudioCppModelInstall key={audioFamily} model={audioFamily} bytes={native.profile.missing_bytes ?? native.profile.total_bytes}
                         target={{ catalogue: '/v1/music/audio-cpp/models', installPath: '/v1/music/audio-cpp/models/install', label: native.profile.label.split(' · ')[0] }}
-                        licenseUrl={mulaCover ? undefined : native.profile.license_url} language={language} onInstalled={refreshNativeChoice} />}
+                        licenseUrl={mulaCover || recipe ? undefined : native.profile.license_url} language={language} onInstalled={refreshNativeChoice} />}
                     {vevo2 && native.profile?.model_directory && <Vevo2ModelDirectory
                       key={native.profile.configured_directory ?? ''}
                       directory={native.profile.configured_directory ?? ''}
@@ -3679,6 +3781,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                     )}
                 {issueAt('cloud-model')}
               </div></Card>}
+              {recipe && <RecipeAttribution recipe={recipe} />}
               {aceEngine && aceTask.task === 'text2music' && <AceSongIdea idea={aceIdea} onIdea={setAceIdea} planning={acePlanning} ready={native.ready}
                 onPlan={(mode, idea) => void planAce(mode, idea)} onCancel={cancelAcePlan} undo={!acePlanning && aceUndo?.mode === 'inspire'} onUndo={undoAcePlan}
                 onCreate={idea => void planAce('inspire', idea, true)}
@@ -3706,31 +3809,32 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 </div>
                 {issueAt('voice')}
               </Card>}
-              <Card title={miDasheng || vevo2 || soulx || (magenta && magentaReference) ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}>
+              <Card title={!hasStyleField ? t('title') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}
+                actions={hasStyleField ? expandTextButton('style') : undefined}>
                 <input value={name} onChange={event => typeName(event.target.value)} placeholder={t('untitled')}
                   aria-label={t('untitled')} className={CONTROL + ' mb-2'} />
                 {miniMaxEngine ? <>
                   <p className="mb-2 text-[11px] leading-4 text-zinc-500">{mmText.captionStructuredHint}</p>
                   <div className="space-y-2" data-create-field="style">
-                    {([['globalMetadata', mmText.globalMetadata, mmText.globalMetadataPlaceholder], ['vocalDetails', mmText.vocalDetails, mmText.vocalDetailsPlaceholder],
-                      ['arrangement', mmText.arrangementSection, mmText.arrangementPlaceholder]] as const).map(([key, label, placeholder]) => (
+                    {captionFields.map(([key, label, placeholder]) => (
                       <label key={key} className="block">
                         <span className="mb-1 block text-[11px] font-semibold uppercase tracking-wide text-zinc-500 dark:text-zinc-400">{label}</span>
                         <AutoTextarea className={CONTROL} value={mmPanes[key]} onChange={event => setMmPane(key, event.target.value)} placeholder={placeholder} aria-label={label} />
                       </label>
                     ))}
                   </div>
-                </> : !vevo2 && !soulx && !miDasheng && !(magenta && magentaReference) && <AutoTextarea className={CONTROL} value={style} onChange={event => setStyle(event.target.value)}
+                </> : hasStyleField && <AutoTextarea className={CONTROL} value={style} onChange={event => setStyle(event.target.value)}
                   placeholder={tt('stylePlaceholder')} aria-label={tt('styleCardTitle')} data-create-field="style" />}
                 {issueAt('style')}
               </Card>
               {miDasheng ? <Card title={formCardStrings[language].scene}><div data-create-field="scene"><MiDashengFields value={scene} onChange={setScene} controlClassName={CONTROL} /></div>{issueAt('scene')}</Card> : hasLyricsField && <Card title={t('lyrics')}
-                actions={miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+                actions={<>{expandTextButton('lyrics')}{miniMaxEngine ? <span className={`rounded-full px-2 py-0.5 text-[10px] font-semibold tabular-nums ${overBudget ? 'bg-rose-500/10 text-rose-600 dark:text-rose-300' : 'bg-zinc-200/70 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
                   title={promptQuery.error ? `${mmText.promptBudget} — ${promptQuery.error.message}` : promptCheck?.exact === false ? `${mmText.promptBudget} — ${mmText.promptBudgetEstimated}` : mmText.promptBudget}>
                   {mmText.promptBudgetShort} {promptQuery.error ? '!' : promptCheck ? `${promptCheck.exact ? '' : '≈'}${promptCheck.tokens} / ${promptCheck.limit}` : '…'}
-                </span> : undefined}>
+                </span> : null}</>}>
                 <AutoTextarea className={CONTROL} value={lyrics} onChange={event => setLyrics(event.target.value)} {...lyricsAltCodeHandlers}
                   aria-label={t('lyrics')} data-create-field="lyrics" />
+                {recipe && <p className="mt-1 text-xs text-zinc-500 dark:text-zinc-400">{recipeText[language].instrumental}</p>}
                 {overBudget && <FieldError>{mmText.promptTooLong}</FieldError>}
                 {promptCheck?.issues.filter(issue => issue.code !== 'prompt_too_long').map(issue => (
                   <div key={`${issue.code}-${issue.line ?? 0}`} className="mt-1.5"><Notice variant="plain" text={issue.code === 'words_on_tag_line'
@@ -3738,7 +3842,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                       : mmText.captionVocalGenderMissing} /></div>
                 ))}
               </Card>}
-              {packedYue && scoreCard}
+              {(packedYue || recipe?.abc) && scoreCard}
               {aceEngine && <div data-create-field="ace"><AceTaskControls value={aceTask} onChange={setAceTask} profileReady={native.ready} dit={effectiveAceDit}
                 onPickDit={aceDitDownload.select} listening={aceListening} onListen={what => void listenAce(what)}
                 card={(title, body, actions) => <Card title={title} actions={actions} fold="ace-source" foldedByDefault={aceTask.task === 'text2music'}>{body}</Card>} />{issueAt('ace')}</div>}
@@ -3763,24 +3867,29 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 adapters={native.profile?.adapters ?? []} control={CONTROL} language={language} hasSampler={false} />}
               {hotstepSa3 && <HotStepSa3Controls value={hotstepSa3Draft} onChange={setHotstepSa3Draft}
                 adapters={native.profile?.adapters ?? []} control={CONTROL} language={language} />}
-              {(nativeEngine && !packedYue && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
+              {(nativeEngine && !packedYue && !recipe?.abc && abc.trim() || mulaCover && mulaCoverDraft.abc.trim()) && <p role="status" className="text-xs text-zinc-500 dark:text-zinc-400">{nativeStrings.scoreKept}</p>}
               {nativeEngine && (native.profile || native.originalModels) && (
-                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault>
+                <Card title={nativeStrings.settings} fold="native-settings" foldedByDefault={!recipe}>
+                  <div data-create-field="parameters">
+                  {recipe && <MusicRecipeControls recipe={recipe} draft={native.settings.parameters ?? {}} adapters={native.profile.adapters ?? []}
+                    invalid={invalidRecipeFields} onChange={native.setParameters} control={CONTROL}
+                    directory={native.profile.model_directory} onRefresh={native.refresh} />}
                   {(heartMuLa || stableAudio) && <div className="mb-3">
                     {heartMuLa && <HeartMuLaControls values={heartSettings} onChange={setHeartSettings} language={language} />}
                     {stableAudio && <StableAudioControls value={stableSettings} onChange={setStableSettings} language={language} />}
                   </div>}
                   <div className="grid grid-cols-2 gap-2">
-                    {nativeControls.filter(([key]) => (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
+                    {nativeControls.filter(([key]) => recipe ? key === 'duration_seconds' || key === 'seed' : (vevo2 || soulx) ? key === 'seed' : !(miDasheng || magenta) || key !== 'steps').map(([key, label]) => (
                       <label key={key} className="space-y-1 text-xs">
                         <span className="flex items-center gap-1">{label}{generationHint(key, language) && <Hint text={generationHint(key, language)!} />}</span>
                         <input type="number" step={key === 'steps' || key === 'seed' || key === 'lm_seed' || key === 'lm_top_k' ? 1 : 'any'}
                           aria-describedby={miDasheng && key === 'duration_seconds' ? durationHintId : undefined}
-                          aria-invalid={packedAceInvalid.includes(key) || undefined}
-                          min={(audioCppAce ? packedAceRanges[key as keyof typeof packedAceRanges]?.min : undefined) ?? (miniMaxH3 && key === 'duration_seconds' || key === 'lm_top_k' ? 1 : ['lm_cfg', 'dit_cfg', 'fade_in', 'fade_out'].includes(key) ? 0 : undefined)}
-                          max={audioCppAce && key === 'duration_seconds' ? 300 : audioCppAce && key === 'steps' ? 100 : miniMaxH3 && key === 'duration_seconds' ? 20 : undefined}
+                          aria-invalid={invalidControls.includes(key) || undefined}
+                          min={controlRanges[key]?.min ?? (miniMaxH3 && key === 'duration_seconds' || key === 'lm_top_k' ? 1 : ['lm_cfg', 'dit_cfg', 'fade_in', 'fade_out'].includes(key) ? 0 : undefined)}
+                          max={controlRanges[key]?.max ?? (miniMaxH3 && key === 'duration_seconds' ? 20 : undefined)}
                           className={CONTROL} value={native.settings[key] ?? ''}
-                          placeholder={miniMaxH3 && key === 'duration_seconds' ? '4'
+                          placeholder={recipe && key === 'duration_seconds' ? String(recipe.default_seconds) : recipe && key === 'seed' ? randomSeedPlaceholder[language]
+                            : miniMaxH3 && key === 'duration_seconds' ? '4'
                             : (key === 'seed' || key === 'lm_seed') && (nativeEngine === 'acestep-cpp' || nativeEngine === 'minimaxmusic-cpp') ? randomSeedPlaceholder[language]
                             : nativeStrings.default}
                           onChange={event => native.set(key, event.target.value)} />
@@ -3800,6 +3909,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                           options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: createLocale.audioFormatWavFloat32 }]} />
                       </label>
                     )}
+                  </div>
+                  {issueAt('parameters')}
                   </div>
                 </Card>
               )}
@@ -4081,6 +4192,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             icon={<Music2 size={13} />}
             actions={
               <>
+                {expandTextButton('style')}
                 <button type="button" onClick={() => (assistantReady ? void askAssistant('style') : openAssistantSetup())} disabled={assistantReady && (assisting !== null)} className={ICON} title={assistantReady ? tt('writeStyle') : t('setUpAssistant')}>
                   {assisting === 'style' ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} className="text-pink-500" />}
                 </button>
@@ -4169,6 +4281,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             fold="lyrics"
             actions={
               <>
+                {expandTextButton('lyrics')}
                 <button type="button" onClick={() => (assistantReady ? void layOutLyrics() : openAssistantSetup())} disabled={assistantReady && (assisting !== null || !lyrics.trim())} className={ICON} title={assistantReady ? t('formatLyrics') : t('setUpAssistant')}>
                   {assisting === 'sections' ? <Loader2 size={14} className="animate-spin" /> : <Tags size={14} />}
                 </button>
@@ -4588,7 +4701,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         </p>}
         <span className="sr-only" aria-live="polite">{activeJobCount > 0 ? createText.inQueue(activeJobCount) : ''}</span>
       </footer>
-      {(yue || packedYue) && editorOpen && editorBase && !compositionLocked && (
+      {(yue || packedYue || recipe?.abc) && editorOpen && editorBase && !compositionLocked && (
         <MidiEditor
           source={{
             kind: 'score',
@@ -4628,7 +4741,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           }}
         />
       )}
-      {(yue || packedYue) && midiScore && !scoreDisabled && (
+      {(yue || packedYue || recipe?.abc) && midiScore && !scoreDisabled && (
         <MidiImportDialog
           chordsWanted={effectiveCot === 'full'}
           initialFile={midiScore}
@@ -4644,6 +4757,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             }
           }}
         />
+      )}
+      {expandedText && (
+        <ExpandedTextEditor title={expandedText === 'lyrics' ? t('lyrics') : miniMaxEngine ? mmText.captionStructured : tt('styleCardTitle')}
+          fields={expandedTextFields} closeLabel={t('close')} onClose={() => setExpandedText(null)} />
       )}
       {pendingLyrics !== null && (
         <ConfirmDialog

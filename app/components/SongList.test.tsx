@@ -12,6 +12,39 @@ vi.mock('./SongDropdownMenu', () => ({ SongDropdownMenu: () => null }));
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
+it('subscribes to an active job only after Play and releases the preview when the job stops', () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const play = vi.fn();
+  const noop = () => undefined;
+  const render = (stage: string) => {
+    const song = { id: 'track', jobId: 'local-job', title: 'Preview', lyrics: '', style: '', tags: [],
+      createdAt: new Date(), isGenerating: true, streaming: true, stage } as Song;
+    act(() => root.render(<I18nProvider>
+      <SongList songs={[song]} currentSong={null} selectedSong={null} likedSongIds={new Set()}
+        isPlaying={false} onPlay={play} onSelect={noop} onToggleLike={noop} onAddToPlaylist={noop} />
+    </I18nProvider>));
+  };
+  try {
+    render('stageGeneratingTrack');
+    const preview = host.querySelector('audio')!;
+    expect(preview.hasAttribute('src')).toBe(false);
+    const listen = vi.spyOn(preview, 'play').mockResolvedValue(undefined);
+    const pause = vi.spyOn(preview, 'pause').mockImplementation(noop);
+    vi.spyOn(preview, 'load').mockImplementation(noop);
+    act(() => preview.parentElement!.querySelector('button')!.click());
+    expect(listen).toHaveBeenCalledOnce();
+    expect(play).not.toHaveBeenCalled();
+    expect(preview.src).toContain('/v1/music/jobs/local-job/preview');
+    render('stageStopping');
+    expect(pause).toHaveBeenCalled();
+    expect(preview.hasAttribute('src')).toBe(false);
+  } finally {
+    act(() => root.unmount());
+    vi.restoreAllMocks();
+  }
+});
+
 it.each(Object.keys(LANGUAGE_NAMES))('keeps Q8 unchanged and uses localized own labels in %s', language => {
   const previousLanguage = localStorage.getItem('language');
   const previousDocumentLanguage = document.documentElement.lang;

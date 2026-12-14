@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import type { MusicEngine, NativeMusicEngine, ProfileMusicEngine, YueRequest } from '../types';
 import { apiUrl } from './apiBase';
 import type { InstalledAdapter } from './adapters';
+import type { MusicRecipe, RecipeParameters } from './musicRecipes';
 
 export const nativeEngines = { 'minimaxmusic-cpp': 'MiniMax Music3', 'acestep-cpp': 'ACE-Step', hotstep: 'HOT-Step' } as const;
 export const profileMusicEngines = { ...nativeEngines, 'audio.cpp': 'audio.cpp' } as const;
@@ -21,6 +22,8 @@ export interface SetDownload {
 }
 
 export interface NativeProfile {
+  recipe?: MusicRecipe;
+  install_path?: string | null;
   id: string;
   label: string;
   /** The set's name by language code, from the component catalogue. */
@@ -62,16 +65,18 @@ const miniMaxSampling = ['lm_cfg', 'lm_top_k', 'dit_cfg'] as const;
 const miniMaxOutput = ['mp3_bitrate', 'fade_in', 'fade_out'] as const;
 type Control = 'duration_seconds' | 'steps' | 'seed' | 'lm_seed' | 'guidance_scale'
   | typeof miniMaxSampling[number] | typeof miniMaxOutput[number];
-type Settings = Partial<Record<Control | 'output_format', string>>;
+type Settings = Partial<Record<Control | 'output_format', string>> & { parameters?: RecipeParameters };
 type Preferences = {
   selected: Partial<Record<ProfileMusicEngine, string>>;
+  /** Last variant per family + runtime, independent of the last model using that protocol. */
+  variants?: Record<string, string>;
   settings: Record<string, Settings>;
 };
 
 function loadPreferences(): Preferences {
   try {
     const saved = JSON.parse(localStorage.getItem(STORAGE) ?? 'null') as Partial<Preferences> | null;
-    return { selected: saved?.selected ?? {}, settings: saved?.settings ?? {} };
+    return { selected: saved?.selected ?? {}, settings: saved?.settings ?? {}, variants: saved?.variants ?? {} };
   } catch {
     return { selected: {}, settings: {} };
   }
@@ -130,8 +135,9 @@ function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount:
         const body = await reply.json();
         const data: NativeProfiles = engine === 'audio.cpp' && body.engine === engine && Array.isArray(body.models)
           ? { engine, engine_installed: body.engine_installed !== false, profiles: body.models
-              .map((model: { id: string; name?: string; profile_id: string; quantization: string; ready: boolean; missing: string[]; bytes?: number; missing_bytes?: number; status?: string; package_url?: string; model_directory?: string; configured_directory?: string | null; installable?: boolean; license_url?: string }) => ({
-                id: model.id, label: [model.name ?? model.id, model.profile_id, model.quantization].filter(Boolean).join(' · '), total_bytes: model.bytes ?? 0,
+              .map((model: Omit<NativeProfile, 'label' | 'total_bytes'> & { name?: string; profile_id: string; quantization: string; bytes?: number; total_bytes?: number }) => ({
+                id: model.id, label: model.recipe ? [model.recipe.title, model.recipe.variant].join(' · ') : [model.name ?? model.id, model.profile_id, model.quantization].filter(Boolean).join(' · '), total_bytes: model.total_bytes ?? model.bytes ?? 0,
+                recipe: model.recipe, install_path: model.install_path, adapters: model.adapters, recommended: model.recommended,
                 ready: model.ready, missing: model.missing, status: model.status, missing_bytes: model.missing_bytes,
                 package_url: model.package_url, model_directory: model.model_directory,
                 configured_directory: model.configured_directory,
@@ -185,9 +191,10 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
     selectedId: profile?.id ?? remembered,
     error: result?.error === true,
     loading: Boolean(engine && !result),
-    installed: result?.data?.engine_installed === true,
+    installed: profile?.recipe ? profile.ready === true : result?.data?.engine_installed === true,
     adapterRuntimeUpdate: result?.data?.adapter_runtime_update === true,
-    ready: result?.data?.engine_installed === true && profile?.ready === true,
+    ready: profile?.ready === true && (Boolean(profile.recipe) || result?.data?.engine_installed === true),
+    variants: preferences.variants ?? {},
     originalModels: pending?.models,
     settings: pending?.settings ?? (pair ? preferences.settings[pair] ?? {} : {}),
     refresh: () => setRefreshCount(count => count + 1),
@@ -206,6 +213,10 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
       }
       if (source === 'audio.cpp' || source === 'hotstep') {
         number('guidance_scale', saved.guidance_scale ?? saved.cfg_scale);
+        if (saved.parameters && typeof saved.parameters === 'object' && !Array.isArray(saved.parameters)) {
+          controls.parameters = Object.fromEntries(Object.entries(saved.parameters)
+            .filter(([, value]) => ['number', 'boolean', 'string'].includes(typeof value)));
+        }
         controls.output_format = miniMaxOutputFormat(saved.output_format);
       }
       if (source === 'acestep-cpp') {
@@ -219,15 +230,17 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
       }
       setLegacyAce(undefined);
       update({
+        ...preferences,
         selected: { ...preferences.selected, [source]: id },
         settings: id ? { ...preferences.settings, [JSON.stringify([source, id])]: controls } : preferences.settings,
       });
     },
-    select: (id: string, target = engine) => {
+    select: (id: string, target = engine, variantKey?: string) => {
       const legacy = engine === target ? pending : undefined;
       if (!target || (legacy && !id)) return;
       if (legacy) setLegacyAce(undefined);
       update({
+        variants: variantKey ? { ...preferences.variants, [variantKey]: id } : preferences.variants,
         selected: { ...preferences.selected, [target]: id },
         settings: legacy
           ? { ...preferences.settings, [JSON.stringify([target, id])]: legacy.settings }
@@ -244,7 +257,14 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
       delete settings[pair];
       update({ ...preferences, settings });
     },
-    set: (key: keyof Settings, value: string) => {
+    setParameters: (values: RecipeParameters) => {
+      if (!pair) return;
+      const previous = preferences.settings[pair];
+      update({ ...preferences, settings: { ...preferences.settings, [pair]: {
+        ...previous, parameters: { ...previous?.parameters, ...values },
+      } } });
+    },
+    set: (key: Control | 'output_format', value: string) => {
       if (pending) setLegacyAce({ ...pending, settings: { ...pending.settings, [key]: value } });
       else if (pair) update({ ...preferences, settings: { ...preferences.settings, [pair]: { ...preferences.settings[pair], [key]: value } } });
     },

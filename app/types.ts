@@ -20,6 +20,8 @@ export interface Song {
   failureCode?: string;
   /** The engine job a generation's row follows. */
   jobId?: string;
+  /** The active job exposes a live preview; a completed song uses its library audio. */
+  streaming?: boolean;
   /** The playlist the song being made goes into. */
   playlistId?: string;
   /** The job that made a library song; its row becomes this song. */
@@ -150,6 +152,7 @@ export type MusicEngine = 'local' | 'openrouter' | ProfileMusicEngine;
  * own (`Yue2Request` in yue2.cpp); anything left out is the engine default.
  */
 export interface YueRequest {
+  parameters?: import('./services/musicRecipes').RecipeParameters;
   instrumental_only?: boolean;
   rvc_after?: import('./services/rvcQuick').RvcSelection;
   openrouter?: import('./services/nativeOpenRouter').OpenRouterMusicOptions;

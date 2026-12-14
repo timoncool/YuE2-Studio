@@ -206,13 +206,15 @@ it('shows the stages of the polled audio.cpp job on the same card', async () => 
     expect(studio.songs[0]).toMatchObject({
       id: 'restored_audio-cpp-test', isGenerating: true, stage: 'stageStartingTrack',
     });
+    expect(studio.songs[0].streaming).toBeFalsy();
+    job.generation_settings = { recipe: { title: 'Night Singer' }, parameters: { stream: true } };
     for (const [phase, stage] of [['synthesizing', 'stageGeneratingTrack'], ['encoding', 'stageEncodingTrack']]) {
       job.phase = phase;
       await act(async () => {
         await client.refetchQueries({ queryKey: ['music', 'jobs'], exact: true });
         await new Promise(resolve => setTimeout(resolve, 0));
       });
-      expect(studio.songs[0]).toMatchObject({ id: 'restored_audio-cpp-test', isGenerating: true, stage });
+      expect(studio.songs[0]).toMatchObject({ id: 'restored_audio-cpp-test', isGenerating: true, streaming: true, stage });
       expect(studio.songs[0].progress).toBeUndefined();
     }
   } finally {
