@@ -147,12 +147,20 @@ export type NativeMusicEngine = 'minimaxmusic-cpp' | 'acestep-cpp' | 'hotstep';
 export type ProfileMusicEngine = NativeMusicEngine | 'audio.cpp';
 export type MusicEngine = 'local' | 'openrouter' | ProfileMusicEngine;
 
+export interface YueArtistReference {
+  song_id: string;
+  start_seconds: number;
+  length_seconds: number;
+}
+
 /**
  * A YuE2 request as `/v1/music/jobs` accepts it. Field names are the engine's
  * own (`Yue2Request` in yue2.cpp); anything left out is the engine default.
  */
 export interface YueRequest {
   parameters?: import('./services/musicRecipes').RecipeParameters;
+  /** Experimental native continuation, not a speaker embedding. */
+  artist_reference?: YueArtistReference;
   instrumental_only?: boolean;
   rvc_after?: import('./services/rvcQuick').RvcSelection;
   openrouter?: import('./services/nativeOpenRouter').OpenRouterMusicOptions;

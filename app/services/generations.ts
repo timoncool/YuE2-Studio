@@ -22,6 +22,7 @@ const activeJobsKey = ['music', 'jobs'] as const;
 const endedJobsKey = ['music', 'jobs', 'ended'] as const;
 const ENDED_PREFIX = 'ended_';
 const POLL_MS = 1_500;
+const generationPauseKey = ['music', 'generation', 'pause'] as const;
 const NO_SONGS: Song[] = [];
 
 const STAGE_LABEL: Record<YueProgress['stage'], string> = {
@@ -35,6 +36,15 @@ const STAGE_LABEL: Record<YueProgress['stage'], string> = {
 type Notify = (message: string, type: 'success' | 'error' | 'info') => void;
 type JobResponse = YueJob & { error?: string };
 
+function notifyJobFailure(job: JobResponse, language: Parameters<typeof songErrorText>[1], fallback: string, notify: Notify) {
+  const message = songErrorText(job, language, fallback);
+  const detail = job.error || job.message;
+  if (detail && detail !== message) {
+    const action: ToastAction = { label: serviceErrorStrings[language].failureReason_technical, detail };
+    window.dispatchEvent(new CustomEvent('yue:toast', { detail: { message, type: 'error', action } }));
+  } else notify(message, 'error');
+}
+
 
 interface GenerationOptions {
   /** The engine is up; before that there are no jobs to follow. */
@@ -42,6 +52,8 @@ interface GenerationOptions {
   notify: Notify;
   /** A card became the songs its job made, the first of them in its row. */
   onFinished: (cardId: string, songs: Song[]) => void;
+  /** Fired once only after the job completes with songs, not on partial tracks or failures. */
+  onCompleted?: (jobId: string, songs: Song[]) => void;
 }
 
 interface CardFields {
@@ -186,9 +198,20 @@ async function removeEnded(jobId: string): Promise<void> {
   }
 }
 
-export function useGenerations({ enabled, notify, onFinished }: GenerationOptions) {
+export function useGenerations({ enabled, notify, onFinished, onCompleted }: GenerationOptions) {
   const { t, language } = useI18n();
   const [cards, setCards] = useState<Song[]>([]);
+  const [generationPauseBusy, setGenerationPauseBusy] = useState(false);
+  // Only the studio-owned YuE2 process can pause. Native sidecars, cloud jobs
+  // and requests awaiting an id must not show a pause action.
+  const canPauseGeneration = cards.some(followsLocalProgress);
+  const pauseState = useQuery({
+    queryKey: generationPauseKey,
+    queryFn: () => readJson<{ paused: boolean }>('/v1/music/generation/pause'),
+    enabled,
+    refetchInterval: query => canPauseGeneration || query.state.data?.paused ? POLL_MS : false,
+  });
+  const generationPaused = pauseState.data?.paused === true;
   // job -> the rows its cards were drawn in, top to bottom; kept after the cards are gone, so the
   // songs that took the rows keep them
   const [rowsOfJob, setRowsOfJob] = useState<ReadonlyMap<string, string[]>>(() => new Map());
@@ -220,7 +243,9 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
 
   // a card stays until the library holds its song, so its row is never empty
   const waiting = useMemo(() => stillWaiting(cards, madeOf, rowsOfJob), [cards, madeOf, rowsOfJob]);
-  const following = waiting.filter(entry => entry.jobId && entry.isGenerating).length;
+  const following = new Set(cards.filter(entry => entry.jobId && entry.isGenerating).map(entry => entry.jobId)).size;
+  // A batch is one job, not one job per track; pending submissions also occupy a queue slot.
+  const activeJobCount = new Set(cards.filter(entry => entry.isGenerating).map(entry => entry.jobId ?? entry.id)).size;
 
   const noteError = useEffectEvent((message: string) => notify(`${t('songNote')}: ${message}`, 'error'));
   // The service files each take as it imports it, so the library usually
@@ -329,7 +354,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     if (made.length === 0) {
       removeCards(finished);
       generationFailed();
-      notify(songErrorText(job, language, t('generationFailed')), 'error');
+      notifyJobFailure(job, language, t('generationFailed'), notify);
       return;
     }
     const note = takePendingNote(finished.id, made, noteError);
@@ -346,6 +371,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
       playlistsChanged();
     }
     onFinished(finished.id, made);
+    onCompleted?.(job.id, made);
     if (made.length > 1) {
       notify(t(`tracksReady_${new Intl.PluralRules(language).select(made.length)}` as TranslationKey).replace('{count}', String(made.length)), 'success');
     } else if (!wasAnnounced) {
@@ -370,7 +396,7 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
         void queryClient.invalidateQueries({ queryKey: endedJobsKey });
         if (job.status === 'failed') {
           generationFailed();
-          notify(songErrorText(job, language, t('generationFailed')), 'error');
+          notifyJobFailure(job, language, t('generationFailed'), notify);
         } else notify(t('generationStopped'), 'info');
       }
       // still queued or running: the list was read before this job was sent
@@ -546,6 +572,25 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
     finally { stopOnAcceptance.current.delete(id); }
   }, [follow, remove, notify, t, language, cancel, reportRejection]);
 
+  /** Freeze or thaw the owned engine process; the same generation state is retained. */
+  const setPaused = useCallback(async (paused: boolean) => {
+    setGenerationPauseBusy(true);
+    try {
+      const response = await fetch('/v1/music/generation/pause', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ paused }),
+      });
+      const result = (await response.json().catch(() => null)) as { paused?: boolean; error?: string } | null;
+      if (!response.ok || typeof result?.paused !== 'boolean') throw new Error(result?.error || `Could not ${paused ? 'pause' : 'resume'} generation (HTTP ${response.status})`);
+      queryClient.setQueryData(generationPauseKey, { paused: result.paused });
+    } catch (error) {
+      notify(error instanceof Error ? error.message : String(error), 'error');
+    } finally {
+      setGenerationPauseBusy(false);
+    }
+  }, [notify]);
+
   /** A job sent from elsewhere in this window (a re-render) gets its card. */
   const track = useCallback((jobId: string, fields: CardFields) => {
     const id = `replay_${jobId}`;
@@ -636,9 +681,13 @@ export function useGenerations({ enabled, notify, onFinished }: GenerationOption
 
   return {
     songs,
-    activeJobCount: following,
+    activeJobCount,
+    canPauseGeneration,
     queueBusy: cards.some(entry => entry.isGenerating) || (jobs.data?.length ?? 0) > 0,
     isGenerating: waiting.some(entry => entry.isGenerating),
+    generationPaused,
+    generationPauseBusy,
+    setPaused,
     generate,
     track,
     cancel,
