@@ -2,24 +2,29 @@ import { RvcQuickJobs } from './components/RvcQuickJobs';
 import React, { Activity, useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CreatePanel, type CreateRequest } from './components/CreatePanel';
-import { SongList } from './components/SongList';
+import { SongList, isEndedCard } from './components/SongList';
 import { CompareDialog, type CompareRequest } from './components/CompareDialog';
 import { RightSidebar } from './components/RightSidebar';
 import { Player } from './components/Player';
 import type { LegacySource } from './components/LegacyLibraryPreview';
 import { LibraryView } from './components/LibraryView';
+import { PlaylistCover, playlistSongs } from './components/PlaylistEditor';
+import { Tabs } from './components/kit/Tabs';
+import { isBrowseString, isCreateBrowserTab, startupBrowserView, useBrowsePreference, usePersistentFilters, writeBrowsePreference, type CreateBrowserTab } from './services/libraryBrowsePreferences';
 import { CreatePlaylistModal, AddToPlaylistModal } from './components/PlaylistModals';
 import { CoverRegenModal } from './components/CoverRegenModal';
 import { ReplayModal } from './components/ReplayModal';
 import { ProcessingModal } from './components/ProcessingModal';
 import { VideoGeneratorModal } from './components/VideoGeneratorModal';
 import { SongActions, SongActionsProvider } from './context/SongActionsContext';
+import type { ReuseSeedMode } from './services/generationInputs';
 import { useBridgeCommand } from './services/mcpBridge';
 import { apiUrl } from './services/apiBase';
 import { QueryClientProvider } from '@tanstack/react-query';
 import { libraryChanged, librarySongsNow, queryClient, updateLibraryPlaylists, updateLibrarySongs, useLibraryPlaylists, useLibrarySongs, useSetupStatus } from './services/studioQueries';
 import { preferredTakeStrings } from './i18n/preferredTake';
 import { useGenerations } from './services/generations';
+import { observeTrayPlayerActions, publishTrayPlayback } from './services/runtimeTray';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
 import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
 import { isMusicEngine, isProfileMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
@@ -433,7 +438,7 @@ export function useScoreCompositionQueue(busy: boolean, enabled: boolean) {
 
 function AppContent() {
   // i18n
-  const { t, language } = useI18n();
+  const { t, language, songCount } = useI18n();
 
   // Responsive
   const { isMobile, isDesktop, hasSidePanel } = useResponsive();
@@ -584,7 +589,13 @@ function AppContent() {
     setMigrationOffer(false);
     try { localStorage.setItem('studio.legacyLibraryOfferSeen', '1'); } catch { /* Private window. */ }
   };
-  const [currentView, setCurrentView] = useState<View>('create');
+  const [currentView, setCurrentView] = useState<View>(() => window.location.pathname === '/library' ? 'library' : window.location.pathname === '/' ? startupBrowserView() : 'create');
+  const persistentFilters = usePersistentFilters();
+  useEffect(() => {
+    if (currentView === 'create' || currentView === 'library') writeBrowsePreference('startup', currentView);
+  }, [currentView, persistentFilters]);
+  const [createBrowserTab, setCreateBrowserTab] = useBrowsePreference<CreateBrowserTab>('create.tab', 'songs', isCreateBrowserTab);
+  const [createBrowserCollectionId, setCreateBrowserCollectionId] = useBrowsePreference('create.collection', '', isBrowseString);
   const [searchQuery, setSearchQuery] = useState('');
   useEffect(() => {
     if (!recogniseReturn) return;
@@ -712,7 +723,7 @@ function AppContent() {
   const [queuePlaylistId, setQueuePlaylistId] = useState<string | null>(null);
 
   // Reuse State
-  const [reuseData, setReuseData] = useState<{ song: Song, timestamp: number } | null>(null);
+  const [reuseData, setReuseData] = useState<{ song: Song, timestamp: number, seedMode?: ReuseSeedMode } | null>(null);
 
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const pausePlayer = useCallback(() => {
@@ -804,6 +815,8 @@ function AppContent() {
       // a card that was open in the details stays open as the song it became
       setSelectedSong(current => (current?.id === cardId ? made[0] : current));
       if (window.innerWidth < 768) setMobileShowList(true);
+    },
+    onCompleted: (_jobId, made) => {
       // One Windows OS notification per completed job; never for progress, failure or cancellation.
       void sendCompletedSongsNotification(made, {
         single: t('shellSongReadyOne'),
@@ -815,8 +828,8 @@ function AppContent() {
   // Anonymous statistics are on by default: the start screen's checkbox decides on a first run, and an install that
   // updated past that screen keeps the default until it is unchecked in Settings.
   const hub = useHubState(language);
-  // every kind of the hub's notices shows to everyone; the service decides which fit this launch
   const [showPromotions] = useHubPromotions();
+  // The News page is unaffected; only unsolicited bars/popups are suppressed.
   const hubItems = nativeSetupReady && hub.data ? filterHubPromotions(hub.data.items, showPromotions) : [];
   const activity = useActivity();
   // a popup waits until nothing is being made: no song or re-render, no cover or timings in progress
@@ -886,6 +899,13 @@ function AppContent() {
       ? song.playlistId === createScope.id
       : inside.has(song.id)));
   }, [generations.songs, createScope]);
+  const browseCollections = playlists.filter(p => createBrowserTab === 'albums' ? p.kind === 'album' : p.kind !== 'album');
+  const browseCollection = createBrowserTab === 'songs' ? undefined : browseCollections.find(p => p.id === createBrowserCollectionId);
+  const browseSongs = browseCollection ? playlistSongs(browseCollection, librarySongs) : createSongs;
+  const chooseBrowserTab = (tab: CreateBrowserTab) => {
+    setCreateBrowserTab(tab);
+    setCreateBrowserCollectionId('');
+  };
 
   // The library asked for while the service was still starting came back
   // empty; once the service answers again it is read afresh.
@@ -952,11 +972,12 @@ function AppContent() {
   };
 
   // Reuse Handler
-  const handleReuse = (song: Song) => {
+  const handleReuse = (song: Song, seedMode: ReuseSeedMode = 'same') => {
+    // A different engine cannot reproduce the saved score, adapter or seed.
     if (song.ditModel === 'openrouter') chooseMusicEngine('openrouter');
     else if (song.ditModel === 'yue2-cpp') chooseMusicEngine('local');
     else if (isProfileMusicEngine(song.ditModel)) chooseMusicEngine(song.ditModel);
-    setReuseData({ song, timestamp: Date.now() });
+    setReuseData(previous => ({ song, seedMode, timestamp: Math.max(Date.now(), (previous?.timestamp ?? 0) + 1) }));
     setCurrentView('create');
     setMobileShowList(false);
   };
@@ -1025,12 +1046,17 @@ function AppContent() {
 
   // URL Routing Effect
   useEffect(() => {
+    let initial = true;
     const handleUrlChange = () => {
       const path = window.location.pathname;
       const params = new URLSearchParams(window.location.search);
+      const restore = initial && path === '/';
+      initial = false;
 
       if (path === '/create' || path === '/') {
-        setCurrentView('create');
+        const restored = restore ? startupBrowserView() : 'create';
+        setCurrentView(restored);
+        if (restore && restored === 'library') window.history.replaceState(window.history.state, '', '/library');
         setMobileShowList(false);
       } else if (path === '/library') {
         setCurrentView('library');
@@ -1384,6 +1410,37 @@ function AppContent() {
     }
   };
 
+  // The background mini-player never creates another audio stream. Commands
+  // from the Windows tray are forwarded into exactly the same queue/control
+  // functions used by the main player. Keep their latest closures without
+  // resubscribing to a new Tauri event listener on every state change.
+  const trayHandlers = useRef({ next: playNext, previous: playPrevious, toggle: togglePlay });
+  trayHandlers.current = { next: playNext, previous: playPrevious, toggle: togglePlay };
+  useEffect(() => observeTrayPlayerActions(action => {
+    const winamp = winampOn() ? winampControl() : null;
+    if (winamp) {
+      const command = action === 'toggle'
+        ? { action: winamp.state().playing ? 'pause' : 'play' }
+        : { action };
+      void winamp.set(command).catch(error => console.error('[tray player]', error));
+      return;
+    }
+    if (action === 'next') trayHandlers.current.next();
+    else if (action === 'previous') trayHandlers.current.previous();
+    else trayHandlers.current.toggle();
+  }), []);
+
+  // The main audio element stays mounted when Tauri hides the window.
+  // Send metadata only when the song/playing state changes, not on each time tick.
+  useEffect(() => {
+    if (winampOn()) return; // Winamp owns playback while its own player is open.
+    void publishTrayPlayback({
+      title: currentSong?.title ?? null,
+      playing: isPlaying,
+      playable: Boolean(currentSong?.audioUrl) && !currentSong?.isGenerating,
+    });
+  }, [currentSong?.id, currentSong?.title, currentSong?.audioUrl, currentSong?.isGenerating, isPlaying]);
+
   const playSong = (song: Song, list?: Song[]) => {
     const nextQueue = list && list.length > 0
       ? list
@@ -1705,6 +1762,15 @@ function AppContent() {
   const handleDeleteSongs = (songsToDelete: Song[]) => {
     if (songsToDelete.length === 0) return;
 
+    const ended = songsToDelete.filter(isEndedCard);
+    const finished = songsToDelete.filter(song => !isEndedCard(song) && !song.isGenerating);
+    const clearEnded = async () => {
+      const ids = [...new Set(ended.map(song => song.jobId || song.id))];
+      await Promise.all(ids.map(id => generations.reset(id)));
+      if (selectedSong && ended.some(song => song.id === selectedSong.id)) setSelectedSong(null);
+    };
+    // Ended jobs are not library songs and must never be sent to the trash API.
+    if (!finished.length) { void clearEnded(); return; }
     const days = setupQuery.data?.trash_days;
     if (days === undefined) {
       showToast(t('serviceUnavailable'), 'error');
@@ -1712,14 +1778,15 @@ function AppContent() {
     }
     const isSingle = songsToDelete.length === 1;
     const title = isSingle ? t('confirmDeleteTitle') : t('confirmDeleteManyTitle');
-    const message = deleteQuestion(t, songsToDelete, days);
+    const message = deleteQuestion(t, finished, days) + (ended.length ? `\n${t('removeGeneration')}: ${ended.length}` : '');
 
     setConfirmDialog({
       title,
       message,
       onConfirm: async () => {
         setConfirmDialog(null);
-        await moveSongsToTrash(songsToDelete);
+        await clearEnded();
+        await moveSongsToTrash(finished);
       },
     });
   };
@@ -1764,6 +1831,7 @@ function AppContent() {
     const sorted = moveAlbum(playlists, from, to);
     if (sorted === playlists) return;
     albumOrderBusy.current = true;
+    updateLibraryPlaylists(current => moveAlbum(current, from, to));
     try {
       const persisted = await reorderNativeAlbums(sorted.filter(item => item.kind === 'album').map(item => item.id));
       // Only apply order to the current rows; track list edits can arrive during the write.
@@ -1855,8 +1923,10 @@ function AppContent() {
   useEffect(() => {
     const open = (event: Event) => {
       const detail = (event as CustomEvent).detail;
-      if (event.type === 'yue:transcribe-song' && detail?.song) {
-        setCreateRequest({ id: Date.now(), kind: 'transcribe', song: detail.song, melodyOnly: Boolean(detail.melodyOnly) });
+      if (event.type === 'yue:cross-model-cover' && detail?.song) {
+        setCreateRequest({ id: Date.now(), kind: 'cross-model-cover', song: detail.song });
+      } else if (event.type === 'yue:transcribe-song' && detail?.song) {
+        setCreateRequest({ id: Date.now(), kind: 'transcribe', song: detail.song, melodyOnly: Boolean(detail.melodyOnly), instrumental: detail.instrumental === true });
       } else if (event.type === 'yue:use-score' && detail?.abc) {
         setCreateRequest({ id: Date.now(), kind: 'score', abc: detail.abc, cot: detail.cot, lyrics: detail.lyrics, title: detail.title, edit: Boolean(detail.edit) });
       } else if (event.type === 'yue:cover-midi' && detail?.song) {
@@ -1877,6 +1947,7 @@ function AppContent() {
       setCurrentView('create');
       if (window.innerWidth < 768) setMobileShowList(false);
     };
+    window.addEventListener('yue:cross-model-cover', open);
     window.addEventListener('yue:transcribe-song', open);
     window.addEventListener('yue:use-score', open);
     window.addEventListener('yue:cover-midi', open);
@@ -1885,6 +1956,7 @@ function AppContent() {
     return () => {
       window.removeEventListener('yue:use-lyrics', open);
       window.removeEventListener('yue:resing', open);
+      window.removeEventListener('yue:cross-model-cover', open);
       window.removeEventListener('yue:transcribe-song', open);
       window.removeEventListener('yue:use-score', open);
       window.removeEventListener('yue:cover-midi', open);
@@ -1988,6 +2060,7 @@ function AppContent() {
             likedSongIds={likedSongIds}
             onToggleLike={toggleLike}
             onAddToPlaylist={openAddToPlaylistModal}
+            onAddToAlbum={openAddToAlbumModal}
             onDeleteMany={handleDeleteSongs}
             onMidiMany={transcribeManyToMidi}
             selectedSong={selectedSong}
@@ -2015,14 +2088,18 @@ function AppContent() {
                   setCurrentView('create');
                   setMobileShowList(false);
                 }}
-                onReuseHere={song => {
+                onReuseHere={(song, seedMode) => {
                   chooseCreatePlaylist(viewingPlaylistId);
-                  handleReuse(song);
+                  handleReuse(song, seedMode);
                 }}
                 currentSong={currentSong}
                 isPlaying={isPlaying}
                 notify={showToast}
                 onSelect={handleShowDetails}
+                selectedSong={selectedSong}
+                onToggleLike={toggleLike}
+                onOpenCoverRegen={openCoverRegen}
+                onSongUpdate={handleSongUpdate}
                 onOpenLibraryTake={handleOpenLibraryTake}
                 onError={message => showToast(message, 'error')}
               />
@@ -2103,7 +2180,9 @@ function AppContent() {
                 }}
                 onGenerate={generations.generate}
                 onCancelJob={generations.cancel}
+                onCancelAll={() => void generations.cancelAll()}
                 isGenerating={generations.isGenerating}
+                generationPaused={generations.generationPaused}
                 activeJobCount={generations.activeJobCount}
                 queueBusy={generations.queueBusy}
                 queuedScoreComposition={queuedScoreComposition}
@@ -2122,16 +2201,42 @@ function AppContent() {
               ${!mobileShowList ? 'hidden md:flex' : 'flex'}
               min-h-0 min-w-0 flex-1 flex-col h-full overflow-hidden bg-white dark:bg-suno transition-colors duration-300
             `}>
-              <SongList
-                songs={createSongs}
-                scopeName={createScope?.name}
+              <div className="shrink-0 px-4 pt-3 sm:px-6">
+                <Tabs<CreateBrowserTab> value={createBrowserTab} onChange={chooseBrowserTab} label={t('library')} options={[
+                  { value: 'songs', label: createScope?.name ?? t('allSongs'), count: generations.activeJobCount || undefined },
+                  { value: 'albums', label: t('albums'), count: playlists.filter(p => p.kind === 'album').length },
+                  { value: 'playlists', label: t('playlists'), count: playlists.filter(p => p.kind !== 'album').length },
+                ]} />
+                {browseCollection && <button type="button" onClick={() => setCreateBrowserCollectionId('')} className="mb-2 text-sm font-semibold text-pink-600 hover:underline dark:text-pink-300">← {createBrowserTab === 'albums' ? t('albums') : t('playlists')}</button>}
+              </div>
+              {createBrowserTab !== 'songs' && !browseCollection ? (
+                <div className="min-h-0 flex-1 overflow-y-auto p-4 pb-24 sm:p-6">
+                  <div className="grid grid-cols-[repeat(auto-fill,minmax(140px,1fr))] gap-4">
+                    {browseCollections.map(collection => {
+                      const songs = playlistSongs(collection, librarySongs);
+                      return <button type="button" key={collection.id} onClick={() => setCreateBrowserCollectionId(collection.id)}
+                        className="min-w-0 rounded-lg border border-zinc-200 bg-white p-3 text-left transition-colors hover:border-pink-400 dark:border-white/5 dark:bg-zinc-900/40 dark:hover:border-pink-500">
+                        <div className="mb-3 aspect-square overflow-hidden rounded-md"><PlaylistCover playlist={collection} songs={songs} className="h-full w-full" /></div>
+                        <span className="block truncate font-semibold text-zinc-900 dark:text-white">{collection.name}</span>
+                        <span className="block truncate text-xs text-zinc-500">{collection.description || songCount(songs.length)}</span>
+                      </button>;
+                    })}
+                  </div>
+                  {browseCollections.length === 0 && <p className="mt-3 text-sm text-zinc-500">{libraryRead.isPending ? '…' : t('noSongsYet')}</p>}
+                </div>
+              ) : <SongList
+                key={browseCollection ? `create-collection:${browseCollection.id}` : 'create'}
+                orderKey={browseCollection ? `create-collection:${browseCollection.id}` : 'create'}
+                songs={browseSongs}
+                scopeName={browseCollection?.name ?? createScope?.name}
                 loading={libraryRead.isPending}
                 librarySongs={librarySongs}
+                collections={playlists}
                 currentSong={currentSong}
                 selectedSong={selectedSong}
                 likedSongIds={likedSongIds}
                 isPlaying={isPlaying}
-                onPlay={playSong}
+                onPlay={browseCollection ? playFromPlaylist(browseCollection.id) : playSong}
                 onSelect={(s) => {
                   setSelectedSong(s);
                   setShowRightSidebar(true);
@@ -2139,6 +2244,7 @@ function AppContent() {
                 onToggleLike={toggleLike}
                 onAddToPlaylist={openAddToPlaylistModal}
                 onAddManyToPlaylist={openAddToPlaylistModal}
+                onAddManyToAlbum={openAddToAlbumModal}
                 onMidiMany={transcribeManyToMidi}
                 onOpenCoverRegen={openCoverRegen}
                 onShowDetails={handleShowDetails}
@@ -2147,10 +2253,14 @@ function AppContent() {
                 onCancelJob={generations.cancel}
                 onResetJob={generations.reset}
                 onScoreAgain={(id, how) => void generations.scoreAgain(id, how)}
+                onToggleGenerationPause={generations.canPauseGeneration || generations.generationPaused
+                  ? () => void generations.setPaused(!generations.generationPaused) : undefined}
+                generationPaused={generations.generationPaused}
+                generationPauseBusy={generations.generationPauseBusy}
                 onCancelAll={() => void generations.cancelAll()}
                 onResetAll={stopEverything}
                 activeJobCount={generations.activeJobCount}
-              />
+              />}
             </div>
 
             </div>
@@ -2177,7 +2287,7 @@ function AppContent() {
     queue: queueFromWindow,
   };
   const songActions = useMemo<SongActions>(() => ({
-    reusePrompt: song => songActionsLatest.current.reusePrompt(song),
+    reusePrompt: (song, seedMode) => songActionsLatest.current.reusePrompt(song, seedMode),
     replay: song => songActionsLatest.current.replay(song),
     exportVideo: song => songActionsLatest.current.exportVideo(song),
     addToPlaylist: song => songActionsLatest.current.addToPlaylist(song),
@@ -2304,6 +2414,7 @@ function AppContent() {
       />}
 
       <PlayerExtras
+        transport={{ volume, rate: playbackRate, onVolume: setVolume, onRate: changePlaybackRate, title: currentSong?.title ?? selectedSong?.title ?? '', playing: isPlaying, shuffle: isShuffle, repeat: repeatMode, onPlay: togglePlay, onPrevious: playPrevious, onNext: playNext, onShuffle: () => setIsShuffle(prev => !prev), onRepeat: () => setRepeatMode(prev => prev === 'none' ? 'all' : prev === 'all' ? 'one' : prev === 'one' ? 'stop' : 'none') }}
         queue={playQueue}
         currentSong={currentSong}
         currentTime={currentTime}

@@ -97,6 +97,11 @@ import { Switch } from './kit/Switch';
 import { UnitField } from './kit/UnitField';
 import { FIELD_CONTROL, FIELD_HINT_TEXT, FIELD_LABEL, FieldError, FieldLabel } from './kit/FieldLabel';
 import { generationHint, randomSeedPlaceholder } from '../i18n/generationHints';
+import { generationCount, pinnedGenerationSeed, reuseGenerationSettings, type ReuseSeedMode } from '../services/generationInputs';
+import { ArtistReferencePanel } from './ArtistReferencePanel';
+import type { YueArtistReference } from '../types';
+import { reuseSeedStrings } from '../i18n/songMenu';
+import { studioAdditions } from '../i18n/studioAdditions';
 import { SecondaryButton } from './kit/Buttons';
 import { Select } from './kit/Select';
 import { Segments } from './kit/Segments';
@@ -130,7 +135,8 @@ import { afterGenerationPause, formatGenerationCountdown, generationPauseMs, typ
  * the app's state, not in a window event, so it still arrives when the form
  * was hidden at the moment it was sent. */
 export type CreateRequest =
-  | { id: number; kind: 'transcribe'; song: Song; melodyOnly: boolean }
+  | { id: number; kind: 'cross-model-cover'; song: Song }
+  | { id: number; kind: 'transcribe'; song: Song; melodyOnly: boolean; instrumental?: boolean }
   | { id: number; kind: 'midi'; song: Song }
   | { id: number; kind: 'resing'; song: Song }
   | { id: number; kind: 'lyrics'; text: string }
@@ -139,14 +145,16 @@ export type CreateRequest =
 interface CreatePanelProps {
   onGenerate: (request: YueRequest) => void;
   onCancelJob?: (jobId: string) => Promise<void>;
+  onCancelAll?: () => void;
   musicEngine?: MusicEngine;
   onMusicEngineChange?: (engine: MusicEngine) => void;
   onOpenEngines?: (engine: MusicEngine | 'updates') => void;
   isGenerating: boolean;
+  generationPaused?: boolean;
   activeJobCount?: number;
   queueBusy?: boolean;
   queuedScoreComposition: React.RefObject<(() => void) | null>;
-  initialData?: { song: Song; timestamp: number } | null;
+  initialData?: { song: Song; timestamp: number; seedMode?: ReuseSeedMode } | null;
   request?: CreateRequest | null;
   playlists: Playlist[];
   onCreatePlaylist: (name: string, description: string) => Promise<Playlist | null>;
@@ -606,7 +614,7 @@ function goToField(field?: string): boolean {
   return true;
 }
 
-export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
+export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJob, onCancelAll, musicEngine = 'local', onMusicEngineChange, onOpenEngines, isGenerating, generationPaused = false, activeJobCount = 0, queueBusy = isGenerating || activeJobCount > 0, queuedScoreComposition, initialData, request, playlists, onCreatePlaylist, playlistId, onChoosePlaylist }) => {
   const { t, language, songCount } = useI18n();
   const createLocale = createTextStrings[language];
   const cfgScaleLabel = language === 'en' ? t('cfgScale') : createLocale.createCfgScale;
@@ -706,6 +714,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const soulx = audioFamily === 'soulx_singer' || soulxConversion;
   const [soulxInputs, setSoulxInputs] = useState<SoulXInputs>({ reference_song_id: '' });
   const miniMaxH3 = audioFamily === 'minimax_h3';
+  const [crossCover, setCrossCover] = useState<Song | null>(null);
+  const extra = studioAdditions[language];
   const hasLyricsField = recipe ? recipe.lyrics : !miDasheng && !magenta && !miniMaxH3 && !stableAudio && !hotstepSa3 && !soulx;
   const [heartSettings, setHeartSettings] = useState(emptyHeartMuLaDraft);
   const [stableSettings, setStableSettings] = useState(emptyStableAudioDraft);
@@ -1032,6 +1042,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const [lmSeed, setLmSeed] = useState(() => keptText(kept, 'lmSeed'));
   const [seed, setSeed] = useState(() => keptText(kept, 'seed'));
   const [semanticTokens, setSemanticTokens] = useState('');
+  const [artistReference, setArtistReference] = useState<YueArtistReference | null>(null);
+  const artistLibrary = useLibrarySongs(Boolean(yue && artistReference));
   const [compositionTitle, setCompositionTitle] = useState('');
   const compositionLocked = !recipe?.abc && Boolean(semanticTokens.trim());
   const [saveMenuOpen, setSaveMenuOpen] = useState(false);
@@ -1551,11 +1563,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     ...(modelChoice.startsWith('cloud:') && !musicModels.some(model => `cloud:${model.id}` === modelChoice)
       ? [{ value: modelChoice, label: modelChoice.slice('cloud:'.length), group: musicStrings.groupCloud }] : []),
   ];
-  const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready;
+  const nativeUnloaded = Boolean(nativeEngine && pair.matching && pair.status?.manually_unloaded);
+  const nativePrepared = Boolean(nativeEngine && !nativeUnloaded && ((pair.matching && pair.status?.stage === 'ready') || (pairSource && pairKey(pair.status?.active) === pairKey(pairSource))));
+  const nativeOnDemand = nativeEngine === 'audio.cpp' || nativeEngine === 'hotstep';
+  const modelReady = yue ? ready : cloud ? Boolean(configured && selectedMusicModel) : native.ready && !nativeUnloaded;
   const modelBusy = Boolean(pair.sending || (pair.matching && pair.busy) || native.loading
     || (yue && !serviceDown && (!setup || (setup.ready && !ready && !enginePaused && !setup.engine_error))));
   const modelFailed = Boolean(pair.error || (pair.matching && pair.status?.stage === 'error') || native.error || (yue && (serviceDown || setup?.engine_error)));
-  const modelState = modelReady && !modelBusy ? 'ready' : modelFailed ? 'error' : yue && enginePaused ? 'paused' : modelBusy ? 'busy' : 'missing';
+  const modelState = modelReady && !modelBusy ? 'ready' : modelFailed ? 'error' : (yue && enginePaused || nativeUnloaded) ? 'paused' : modelBusy ? 'busy' : 'missing';
   const modelStateText = modelState === 'ready' ? nativeModelSetStrings[language].ready : modelState === 'paused' ? engineControl.paused : modelState === 'busy' ? (setup || !yue ? t('engineStartingTitle') : t('modelLoading'))
     : modelState === 'error' ? (yue ? unavailableTitle : pairText.error) : yue ? unavailableTitle : nativeStrings.unavailable;
   const modelStateMark = modelState === 'ready' ? <Check size={14} className="shrink-0 text-emerald-600 dark:text-emerald-400" aria-hidden />
@@ -1591,8 +1606,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       {speedProfile && <CreateSpeedReference profile={speedProfile} id={speedReferenceId} />}
     </div>}
     <div className="flex flex-wrap items-center gap-3 border-t border-zinc-200 pt-2 dark:border-white/10">
-      {yue && !serviceDown && setup?.ready && <SecondaryButton disabled={engineAction} onClick={() => void changeEnginePause()}>
-        {enginePaused ? engineControl.resume : engineControl.pause}</SecondaryButton>}
       {onOpenEngines && <button type="button" className="min-h-6 text-xs font-medium text-zinc-500 hover:text-pink-600 dark:text-zinc-400"
         onClick={() => onOpenEngines(musicEngine)}>{enginePageStrings[language][0]} ↗</button>}
     </div>
@@ -1764,7 +1777,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   /** Fills the form from a stored request: a reused track, a file, an example. */
-  const applyRequest = useCallback((request: Record<string, unknown>, title?: string, coverTitle?: string) => {
+  const applyRequest = useCallback((request: Record<string, unknown>, title?: string, coverTitle?: string, restoreBatch = false) => {
+    setArtistReference(null);
     cancelCoverRead();
     composeRun.current?.abort();
     setFileProblem(null);
@@ -1787,17 +1801,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       ? coverTitle ? { title: coverTitle } : { songId: request.cover_of } : null);
     setCot(request.cot === 'full' || request.cot === 'melody' || request.cot === 'off' ? request.cot : '');
     setDuration(durationAfterLoad(Number(request.duration ?? request.duration_seconds), keptCreateDuration(), MAX_DURATION_SECONDS));
-    setLmBatch('');
-    setSynthBatch('');
+    // A prompt file restores its batch; reusing a single song still starts at one.
+    setLmBatch(restoreBatch ? asText(request.lm_batch_size) : '');
+    setSynthBatch(restoreBatch ? asText(request.synth_batch_size) : '');
     setSteps(asText(request.steps));
     setSolver(request.solver === 'ab2' || request.solver === 'midpoint' ? request.solver : '');
     setCfgScale(typeof request.cfg_scale === 'number' && request.cfg_scale >= 0 ? String(request.cfg_scale) : '');
-    const safeSeed = (value: unknown) => (typeof value === 'number' && Number.isSafeInteger(value) ? String(value) : '');
-    const storedLmSeed = safeSeed(request.lm_seed);
-    const storedSeed = safeSeed(request.seed);
-    setLmSeed(storedLmSeed === '-1' ? '' : storedLmSeed);
-    setSeed(storedSeed === '-1' ? '' : storedSeed);
-    setRandomizeSeed(!((storedLmSeed && storedLmSeed !== '-1') || (storedSeed && storedSeed !== '-1')));
+    const storedLmSeed = pinnedGenerationSeed(request.lm_seed);
+    const storedSeed = pinnedGenerationSeed(request.seed);
+    setLmSeed(storedLmSeed === undefined ? '' : String(storedLmSeed));
+    setSeed(storedSeed === undefined ? '' : String(storedSeed));
+    setRandomizeSeed(storedLmSeed === undefined && storedSeed === undefined);
     setSemanticTokens(typeof request.semantic_tokens === 'string' ? request.semantic_tokens : '');
     setCompositionTitle(title || '');
     setAbcSampling(samplingText(request.abc_sampling));
@@ -1827,7 +1841,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     cancelCoverRead();
     setFileProblem(null);
     const song = initialData.song;
-    const settings = (song.generationParams ?? {}) as Record<string, unknown>;
+    setCrossCover(null);
+    const settings = reuseGenerationSettings((song.generationParams ?? {}) as Record<string, unknown>, initialData.seedMode);
     if (isProfileMusicEngine(song.ditModel) || song.ditModel === 'openrouter') {
       if (isProfileMusicEngine(song.ditModel)) {
         if (song.ditModel === 'acestep-cpp') {
@@ -1932,6 +1947,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       return;
     }
     setPendingLyrics(null);
+    if (request.kind === 'cross-model-cover') {
+      cancelCoverRead();
+      setCrossCover(request.song);
+      setError(null);
+      return;
+    }
     if (request.kind === 'transcribe') {
       invalidateMelodyPick();
       // a library track to cover: its recording becomes the score, and its own
@@ -1943,6 +1964,21 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setCoverAudio(song.audioUrl ?? null);
       if (song.lyrics?.trim()) setLyrics(current => (current.trim() ? current : song.lyrics));
       setMode('cover');
+      if (request.instrumental) {
+        if (!yue) chooseRoute('local');
+        setArtistReference(null);
+        setSemanticTokens('');
+        if (song.style?.trim()) setStyle(current => current.trim() ? current : song.style);
+        if (!instrumental) void switchInstrumental(true);
+        const score = song.generationParams?.abc;
+        if (typeof score === 'string' && score.trim()) {
+          cancelCoverRead();
+          replaceScore(score.trim());
+          setScoreCover({ title: song.title });
+          setCot('full');
+          return;
+        }
+      }
       void runTranscription({ songId: song.id }, melodyOnly, song.title);
     } else if (request.kind === 'resing') {
       // the song again with other words: its score and seeds stay, its sung take goes, as the take would
@@ -2001,6 +2037,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   }, [request, lyricsProfilePending, lyricsProfileMissing]);
 
   const clearDraft = () => {
+    setCrossCover(null);
     cancelCoverRead();
     composeRun.current?.abort();
     promptRead.current += 1;
@@ -2025,6 +2062,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const resetCreation = () => {
+    setArtistReference(null);
     clearDraft();
     setTakeChoiceOpen(false);
     if (nativeEngine) native.resetSettings();
@@ -2075,6 +2113,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     };
     if (instrumental) request.instrumental_only = true;
     if (!forFile) request.music_source = { kind: 'local' };
+    if (!forFile && yue && artistReference) request.artist_reference = artistReference;
     if (abc.trim() && effectiveCot !== 'off') request.abc = abc.trim();
     if (abc.trim() && effectiveCot !== 'off' && !semanticTokens.trim() && Number(transpose) !== 0) request.transpose = Number(transpose);
     if (abc.trim() && effectiveCot !== 'off' && !lyricTiming) request.lyric_timing = false;
@@ -2087,11 +2126,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (cot) request.cot = cot;
     const durationValue = numberOrUndefined(duration);
     if (durationValue !== undefined) request.duration_seconds = Math.min(Math.max(durationValue, 1), MAX_DURATION_SECONDS);
-    const lmBatchValue = numberOrUndefined(lmBatch);
-    // a count kept from a time the engine took more songs a request is cut to what it takes now
-    if (lmBatchValue !== undefined) request.lm_batch_size = Math.min(lmBatchValue, Math.max(maxBatch, 1));
-    const synthBatchValue = numberOrUndefined(synthBatch);
-    if (synthBatchValue !== undefined) request.synth_batch_size = synthBatchValue;
+    // Keep the submitted count, slider and displayed total in agreement, even
+    // when the configured maximum changes or an imported prompt is out of range.
+    if (lmBatch.trim()) request.lm_batch_size = generationCount(lmBatch, maxBatch);
+    if (synthBatch.trim()) request.synth_batch_size = generationCount(synthBatch, 9);
     const stepsValue = numberOrUndefined(steps);
     if (stepsValue !== undefined) request.steps = stepsValue;
     if (solver) request.solver = solver;
@@ -2101,11 +2139,10 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     // exact track: the engine's own random draw is 64-bit and does not survive
     // a JavaScript number.
     const randomSeed = () => Math.floor(Math.random() * 0x100000000);
-    const lmSeedValue = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
-    const seedValue = randomizeSeed ? undefined : numberOrUndefined(seed);
-    const pinned = (value: number | undefined) => value !== undefined && value >= 0;
-    if (!forFile || pinned(lmSeedValue)) request.lm_seed = pinned(lmSeedValue) ? lmSeedValue : randomSeed();
-    if (!forFile || pinned(seedValue)) request.seed = pinned(seedValue) ? seedValue : randomSeed();
+    const lmSeedValue = randomizeSeed ? undefined : pinnedGenerationSeed(lmSeed);
+    const seedValue = randomizeSeed ? undefined : pinnedGenerationSeed(seed);
+    if (!forFile || lmSeedValue !== undefined) request.lm_seed = lmSeedValue ?? randomSeed();
+    if (!forFile || seedValue !== undefined) request.seed = seedValue ?? randomSeed();
     if (semanticTokens.trim()) request.semantic_tokens = semanticTokens.trim();
     if (!forFile && mode === 'cover' && coverSongId && request.abc) request.cover_of = coverSongId;
     if (musicEngine === 'local' && mode !== 'cover' && backingSongId) request.backing_song_id = backingSongId;
@@ -2139,7 +2176,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       const text = await file.text();
       if (read !== promptRead.current) return;
       const parsed = parseRequestFile(file.name, text);
-      applyRequest(parsed, requestFileTitle(file.name, parsed));
+      applyRequest(parsed, requestFileTitle(file.name, parsed), undefined, true);
       setFileProblem(null);
       setError(null);
     } catch {
@@ -2301,6 +2338,68 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     }
   };
 
+  // Reuse a saved score first. Only switch engines after a transcription succeeds.
+  const prepareCrossCover = async (target: 'ace' | 'yue' | 'mula' | RecipeRoute) => {
+    const song = crossCover;
+    if (!song || queueBusy || transcribing) return;
+    setError(null);
+    const signal = beginCoverRead();
+    setTranscribing(song.title);
+    try {
+      const needsScore = target === 'yue' || typeof target === 'object';
+      const saved = song.generationParams?.abc;
+      const score = needsScore ? (typeof saved === 'string' && saved.trim()
+        ? saved.trim() : (await transcribe({ songId: song.id }, false, signal)).trim()) : '';
+      if (signal.aborted) return;
+      if (needsScore && !score) throw new Error(tt('scoreEmptyTitle'));
+      const seconds = song.durationSeconds;
+      setStyle(song.style);
+      setLyrics(song.lyrics);
+      setName(song.title);
+      setNameFilled(true);
+      setArtistReference(null);
+      setSemanticTokens('');
+      setScoreOpening(false);
+      setScoreCover(null);
+      setAceTask(newAceTask);
+      setMulaCoverDraft({ original: '', abc: '' });
+      setMode('studio');
+      if (typeof target === 'object') {
+        const profile = preferredVariant(target, target.key === recipeRoute?.key ? native.selectedId : undefined);
+        replaceScore(score);
+        setScoreCover({ songId: song.id });
+        native.restore(target.engine, profile.id, {
+          ...(seconds && seconds >= profile.recipe.min_seconds && seconds <= profile.recipe.max_seconds
+            ? { duration_seconds: Math.round(seconds) } : {}),
+        });
+        chooseRoute(target.engine);
+      } else if (target === 'ace') {
+        setAceTask({ ...newAceTask, task: 'cover', source: song.id });
+        chooseRoute('acestep-cpp');
+      } else if (target === 'mula') {
+        setMulaCoverDraft({ original: song.id, abc: '' });
+        native.select('mulacover', 'audio.cpp');
+        chooseRoute('audio.cpp');
+      } else {
+        setCoverSource(song.title);
+        setCoverSongId(song.id);
+        setCoverAudio(song.audioUrl ?? null);
+        setCoverFile(null);
+        replaceScore(score);
+        setScoreCover({ title: song.title });
+        setCot('full');
+        setMode('cover');
+        if (seconds && seconds > 0) setDuration(durationAfterLoad(seconds, keptCreateDuration(), MAX_DURATION_SECONDS));
+        chooseRoute('local');
+      }
+      setCrossCover(null);
+    } catch (reason) {
+      if (!signal.aborted) setError(failText.transcribe, reason);
+    } finally {
+      if (!signal.aborted) setTranscribing(null);
+    }
+  };
+
   /** A library track to cover, chosen in the form: its recording becomes the score, as the song menu's cover does. */
   const coverFromSong = (songId: string, title: string, words?: string) => {
     setCoverSource(title);
@@ -2323,12 +2422,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const writeScoreAlone = (signal: AbortSignal, opening?: string) => {
     if (!ready) throw new Error(unavailableHint);
     if (!style.trim() && !lyrics.trim()) throw new Error(tt('styleOrLyricsRequired'));
-    const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
+    const pinned = randomizeSeed ? undefined : pinnedGenerationSeed(lmSeed);
     return composeScore({
       style: finishedStyle(style),
       lyrics: lyrics.replace(/\r\n?/g, '\n').trim(),
       cot: effectiveCot,
-      lmSeed: pinned !== undefined && pinned >= 0 ? pinned : undefined,
+      lmSeed: pinned,
       abcSampling: samplingFrom(abcSampling),
       harmony: harmonyFrom(harmony, lyrics),
       opening,
@@ -2363,7 +2462,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         replaceScore(completed, true);
         setScoreOpening(false);
       } else {
-        const pinned = randomizeSeed ? undefined : numberOrUndefined(lmSeed);
+        const pinned = randomizeSeed ? undefined : pinnedGenerationSeed(lmSeed);
         const choices = await composePlans({
           style: finishedStyle(style), lyrics: lyrics.replace(/\r\n?/g, '\n').trim(), cot: effectiveCot,
           lmSeed: pinned, abcSampling: samplingFrom(abcSampling), harmony: harmonyFrom(harmony, lyrics), count: count ?? variantCount,
@@ -2596,6 +2695,56 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   };
 
   const [describing, setDescribing] = useState(false);
+  const [describeQuality, setDescribeQuality] = useState<'fast' | 'detailed'>('fast');
+  const [installingFastMoss, setInstallingFastMoss] = useState(false);
+  const [describeRuntimeVersion, setDescribeRuntimeVersion] = useState(0);
+  const [describeElapsed, setDescribeElapsed] = useState(0);
+  const [describeRuntime, setDescribeRuntime] = useState<{
+    device: 'GPU' | 'CPU';
+    seconds: number;
+    reason: string;
+    model: string;
+    quality: 'fast' | 'detailed';
+    fast_model_installed: boolean;
+    installed: boolean;
+    gpu_name: string | null;
+    driver_major: number | null;
+  } | null>(null);
+  useEffect(() => {
+    if (mode !== 'cover' || (!coverSongId && !coverFile)) {
+      setDescribeRuntime(null);
+      return;
+    }
+    const controller = new AbortController();
+    void fetch(`/v1/describe-style/runtime?quality=${describeQuality}`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(`HTTP ${response.status}`);
+        return response.json();
+      })
+      .then(runtime => { if (!controller.signal.aborted && typeof runtime?.model === 'string') setDescribeRuntime(runtime); })
+      .catch(() => { if (!controller.signal.aborted) setDescribeRuntime(null); });
+    return () => controller.abort();
+  }, [mode, coverSongId, coverFile, describeQuality, describeRuntimeVersion]);
+  const installFastMoss = async () => {
+    setInstallingFastMoss(true);
+    setError(null);
+    try {
+      const response = await fetch('/v1/describe-style/fast-model', { method: 'POST' });
+      const result = await response.json().catch(() => null);
+      if (!response.ok) throw new Error(result?.error || `HTTP ${response.status}`);
+      setDescribeRuntimeVersion(version => version + 1);
+    } catch (reason) {
+      setError(failText.describeByEar, reason);
+    } finally {
+      setInstallingFastMoss(false);
+    }
+  };
+  useEffect(() => {
+    if (!describing) return;
+    const started = Date.now();
+    const timer = window.setInterval(() => setDescribeElapsed(Math.floor((Date.now() - started) / 1000)), 1000);
+    return () => window.clearInterval(timer);
+  }, [describing]);
   const descriptionRun = useRef<AbortController | null>(null);
   React.useLayoutEffect(() => {
     setDescribing(false);
@@ -2603,22 +2752,23 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       descriptionRun.current?.abort();
       descriptionRun.current = null;
     };
-  }, [coverSongId, coverFile, mode, lyrics, style]);
+  }, [coverSongId, coverFile, mode, lyrics, style, describeQuality]);
   const describeByEar = async () => {
     if (descriptionRun.current || (!coverSongId && !coverFile)) return;
     const run = new AbortController();
     descriptionRun.current = run;
+    setDescribeElapsed(0);
     setDescribing(true);
     setError(null);
     try {
       let response: Response;
       if (coverSongId) {
-        response = await fetch(`/v1/library/songs/${encodeURIComponent(coverSongId)}/describe-style`, { method: 'POST', signal: run.signal });
+        response = await fetch(`/v1/library/songs/${encodeURIComponent(coverSongId)}/describe-style?quality=${describeQuality}`, { method: 'POST', signal: run.signal });
       } else {
         const form = new FormData();
         form.append('audio', coverFile!, coverFile!.name);
         form.append('lyrics', lyrics);
-        response = await fetch('/v1/describe-style', { method: 'POST', body: form, signal: run.signal });
+        response = await fetch(`/v1/describe-style?quality=${describeQuality}`, { method: 'POST', body: form, signal: run.signal });
       }
       const body = await response.json().catch(() => null);
       if (run.signal.aborted) return;
@@ -2779,7 +2929,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     if (nameFilled) { setName(''); setNameFilled(false); }
   };
   const repeat = useEffectEvent((snapshot: YueRequest) => {
-    if (foreverRequest.current !== snapshot || pairKey(snapshot.music_source) !== currentPairKey) return;
+    if (foreverRequest.current !== snapshot || pairKey(snapshot.music_source) !== currentPairKey || generationPaused || (yue && enginePaused)) return;
     const randomSeed = () => Math.floor(Math.random() * 0x100000000);
     onGenerate({
       ...snapshot,
@@ -2790,14 +2940,14 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   const repeatWaitingForIdle = !yue && queueBusy;
   useEffect(() => {
     const snapshot = foreverRequest.current;
-    if (!forever || cloud || !modelReady || !snapshot || pauseMode !== 'none' || activeJobCount >= 2 || repeatWaitingForIdle) return;
+    if (!forever || cloud || !modelReady || !snapshot || generationPaused || (yue && enginePaused) || pauseMode !== 'none' || activeJobCount >= 2 || repeatWaitingForIdle) return;
     repeat(snapshot);
-  }, [forever, activeJobCount, modelReady, cloud, pauseMode, repeatWaitingForIdle]);
+  }, [forever, activeJobCount, modelReady, cloud, pauseMode, repeatWaitingForIdle, generationPaused, yue, enginePaused]);
 
   const nextPause = useEffectEvent(() => generationPauseMs(pauseMode, pauseStart, pauseEnd));
   useEffect(() => {
     const snapshot = foreverRequest.current;
-    if (!forever || cloud || !modelReady || !snapshot || pauseMode === 'none' || queueBusy) return;
+    if (!forever || cloud || !modelReady || !snapshot || generationPaused || (yue && enginePaused) || pauseMode === 'none' || queueBusy) return;
     const wait = nextPause();
     if (wait === null) return;
     const cancel = afterGenerationPause(wait, () => {
@@ -2810,7 +2960,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       if (cancelPause.current === cancel) cancelPause.current = null;
       setPauseSeconds(null);
     };
-  }, [forever, foreverStarted, modelReady, cloud, queueBusy, pauseMode]);
+  }, [forever, foreverStarted, modelReady, cloud, queueBusy, pauseMode, generationPaused, yue, enginePaused]);
 
   /** An instrumental: the score - the form's, or one written now - with its voice moved to the
    *  instrument, and the lyrics' section tags without their words, so nothing is left to sing. */
@@ -2850,7 +3000,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
 
   const variationChoices = Object.entries(samplingPresets.semantic_sampling).filter(([, knobs]) =>
     !presetFields.every(key => numberOrUndefined(semanticSampling[key]) === knobs[key]));
-  const canVary = yue && ready && !pair.blocked && !queueBusy && !forever && !composing && !instrumental
+  const canVary = yue && ready && !artistReference && !pair.blocked && !queueBusy && !forever && !composing && !instrumental
     && Boolean(abc.trim()) && effectiveCot !== 'off' && !semanticTokens.trim() && Boolean(style.trim() || lyrics.trim());
   const createVariations = () => {
     if (!canVary) return;
@@ -2876,6 +3026,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
   /** Why Create cannot start a song now, the one reason shown under the button: what the system lacks first, then
    * what it is waiting for, then a field the person still has to fill. `submit` asks the same function. */
   const createBlock = (): CreateBlock | null => {
+    if (crossCover) return { kind: 'wait', text: extra.chooseCover };
+    if (yue && generationPaused) return { kind: 'wait', text: t('generationPaused') };
+    if (yue && artistReference) {
+      if (artistLibrary.data && !artistLibrary.data.some(song => song.id === artistReference.song_id && song.nativeReplayAvailable && song.ditModel === 'yue2-cpp'))
+        return { kind: 'system', text: formCardStrings[language].missingSong, action: { label: t('remove'), run: () => setArtistReference(null) } };
+      if (mode === 'cover' || abc.trim() || semanticTokens.trim() || backingSongId || instrumental || vocalsOnly || rvcAfter || forever)
+        return { kind: 'system', text: extra.artistPrompt };
+      if (generationCount(lmBatch, maxBatch) !== 1 || generationCount(synthBatch, 9) !== 1)
+        return { kind: 'system', text: extra.artistSingle };
+      if (numberOrUndefined(duration) !== undefined && Number(duration) <= artistReference.length_seconds + 5)
+        return { kind: 'system', text: extra.artistDuration };
+    }
     if (scoreProblemText) return { kind: 'system', text: scoreProblemText, action: { label: tt('scoreGoTo'), run: () => goToField('score') } };
     const system: CreateBlock[] = [];
     const wait: CreateBlock[] = [];
@@ -2892,6 +3054,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }
     }
     if (nativeEngine) {
+      if (nativeUnloaded) system.push({ kind: 'system', text: engineControl.paused, action: { label: engineControl.resume, run: pair.select } });
       if (!native.ready || !native.profile) system.push({ kind: 'system', text: createText.modelMissing, action: toModel });
       if (mmComponentsPartial) system.push({ kind: 'system', text: createText.mmPartsMissing, action: toModel });
       for (const adapter of enabledNativeAdapters) {
@@ -3009,7 +3172,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         ...(chosenPlaylist ? { playlist_id: chosenPlaylist } : {}),
         ...(miDasheng ? { midasheng: scene } : {}),
         ...(magenta ? { magenta: magentaOptions } : {}),
-        ...(recipe ? { parameters, ...(recipe.abc && abc.trim() ? { abc: abc.trim() } : {}) } : {}),
+        ...(recipe ? { parameters, ...(recipe.abc && abc.trim() ? {
+          abc: abc.trim(), ...(scoreCover && 'songId' in scoreCover ? { cover_of: scoreCover.songId } : {}),
+        } : {}) } : {}),
         ...(heartMuLa ? { heartmula: heartMuLaOptions(heartSettings) } : {}),
         ...((hotstep || mulaCover) ? { cover_of: mulaCoverDraft.original } : {}),
         ...(hotstep ? { abc: mulaCoverDraft.abc } : {}),
@@ -3205,8 +3370,8 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     return { text: 'Pressed Create. studio_status shows the new job; if the form refused, create_form_get says why under error.' };
   });
 
-  const songs = numberOrUndefined(lmBatch) ?? 1;
-  const variations = numberOrUndefined(synthBatch) ?? 1;
+  const songs = generationCount(lmBatch, maxBatch);
+  const variations = generationCount(synthBatch, 9);
   const totalTracks = songs * variations;
   const durationFallback = Number(defaults.duration ?? DEFAULT_AUTO_DURATION_SECONDS);
   const formatDuration = (seconds: number) => `${Math.floor(seconds / 60)}:${String(Math.round(seconds % 60)).padStart(2, '0')}`;
@@ -3616,6 +3781,25 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       }}>
       <div className="min-h-0 flex-1 overflow-y-auto overscroll-contain custom-scrollbar [@media(max-height:720px)]:flex-[1_0_auto] [@media(max-height:720px)]:overflow-visible">
         <div className="space-y-3 p-4 pb-6">
+          {crossCover && <Card title={extra.cover}>
+            <div className="space-y-2 text-xs">
+              <p className="font-medium">{crossCover.title}</p>
+              <p>{extra.coverHint}</p>
+              {transcribing && <p role="status" className="text-pink-500">{tt('scoreListeningTrack').replace('{name}', () => crossCover.title)}</p>}
+              <div className="flex flex-wrap gap-2">
+                {[...recipes.values()].flatMap(family => family.routes.map(route => {
+                  const profiles = route.profiles.filter(profile => profile.recipe.abc);
+                  if (!profiles.length) return null;
+                  return <SecondaryButton key={family.value + route.key} disabled={queueBusy || Boolean(transcribing)}
+                    onClick={() => void prepareCrossCover({ ...route, profiles })}>{family.label} · {route.label}</SecondaryButton>;
+                }))}
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('ace')}>ACE-Step</SecondaryButton>
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('yue')}>YuE2</SecondaryButton>
+                <SecondaryButton disabled={queueBusy || Boolean(transcribing)} onClick={() => void prepareCrossCover('mula')}>MuLaCover</SecondaryButton>
+                <SecondaryButton onClick={() => { cancelCoverRead(); setCrossCover(null); }}>{t('cancel')}</SecondaryButton>
+              </div>
+            </div>
+          </Card>}
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
               <h1 className="truncate text-base font-bold max-md:sr-only">{t('createMusic')}</h1>
@@ -3656,6 +3840,18 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </PickerPill>}
           </div>}
 
+          {yue && !serviceDown && setup?.ready && <div className="flex items-center justify-between gap-2">
+            <span className="text-xs text-zinc-500">{enginePaused ? engineControl.paused : ready ? t('engineReady') : unavailableTitle}</span>
+            <SecondaryButton disabled={engineAction || (!enginePaused && (generationPaused || queueBusy))} onClick={() => void changeEnginePause()}>
+              {enginePaused ? engineControl.resume : engineControl.pause}
+            </SecondaryButton>
+          </div>}
+          {onMusicEngineChange && nativeEngine && !serviceDown && native.profile?.ready && <div className="flex items-center justify-between gap-2">
+            <span role="status" className="text-xs text-zinc-500">{nativeUnloaded ? engineControl.paused : nativePrepared ? (nativeOnDemand ? extra.readyOnDemand : t('engineReady')) : nativeStrings.loading}</span>
+            <SecondaryButton disabled={pair.sending || pair.busy || queueBusy || generationPaused} onClick={() => nativePrepared ? void pair.unload() : pair.select()}>
+              {nativePrepared ? engineControl.pause : engineControl.resume}
+            </SecondaryButton>
+          </div>}
           {onMusicEngineChange && !(yue && setup?.engine_error) && (pair.sending || pair.error || (pair.matching && pair.status
             && (pair.busy || pair.status.stage === 'error' || (pair.status.stage === 'needs_install' && !native.profile?.installable && !yue)))) && (
             <div className="space-y-2 text-xs">
@@ -3993,7 +4189,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               <input
                 ref={audioFile}
                 type="file"
-                accept=".mid,.midi"
+                accept={MIDI_EXTENSIONS.join(',') + ',audio/midi,audio/x-midi'}
                 className="hidden"
                 onChange={event => {
                   const file = event.target.files?.[0];
@@ -4025,7 +4221,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                   run: () => void runTranscription(coverRetry.source, coverRetry.melodyOnly, coverRetry.name), disabled: !transcriberReady }} />
               </div>}
               <div className="mt-2 flex flex-wrap items-center gap-2">
-                <SecondaryButton onClick={() => audioFile.current?.click()} disabled={!transcriberReady || transcribing !== null}>
+                <SecondaryButton onClick={() => audioFile.current?.click()} disabled={transcribing !== null}>
                   <Upload size={13} aria-hidden />{tt('coverPickMidi')}
                 </SecondaryButton>
                 <WindowAudioCapture disabled={!transcriberReady || transcribing !== null} onRecording={readCoverRecording} />
@@ -4270,9 +4466,56 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </details>}
             <SongTextParts kind="style" value={style} onChange={setStyle} />
             {mode === 'cover' && (coverSongId || coverFile) && (
-              <button type="button" onClick={() => void describeByEar()} disabled={describing} className="mt-2 inline-flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300" title={tt('describeByEarHint')}>
-                {describing ? <Loader2 size={12} className="animate-spin" /> : <Ear size={12} />}{tt('describeByEar')}
-              </button>
+              <div className="mt-2 space-y-2">
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => void describeByEar()} disabled={describing || installingFastMoss || describeRuntime?.installed === false} className="inline-flex items-center gap-1.5 rounded-md border border-zinc-200 px-2 py-1 text-[11px] font-medium text-zinc-600 transition-colors hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300" title={tt('describeByEarHint')}>
+                    {describing ? <Loader2 size={12} className="animate-spin" /> : <Ear size={12} />}
+                    {tt('describeByEar')}
+                  </button>
+                  <label className="inline-flex cursor-pointer items-center gap-1.5 text-[11px] text-zinc-500">
+                    <input type="checkbox" aria-label={tt('describeByEarDetailed')} checked={describeQuality === 'detailed'}
+                      disabled={describing || installingFastMoss} onChange={event => setDescribeQuality(event.target.checked ? 'detailed' : 'fast')}
+                      className="h-3.5 w-3.5 accent-pink-500" />
+                    {tt('describeByEarDetailed')}
+                  </label>
+                </div>
+                {describeRuntime && (
+                  <div className="space-y-1 text-[11px] text-zinc-500" role="status">
+                    <p>{tt('describeByEarDevice').replace('{device}', describeRuntime.device).replace('{seconds}', String(Math.round(describeRuntime.seconds)))}
+                      {' · '}{describeRuntime.model.includes('q4') ? 'Q4' : 'Q8'}
+                    </p>
+                    {describeQuality === 'fast' && !describeRuntime.fast_model_installed && describeRuntime.installed && (
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span>{tt('describeByEarQ4Fallback')}</span>
+                        <button type="button" disabled={installingFastMoss || describing} onClick={() => void installFastMoss()}
+                          className="rounded border border-zinc-500/30 px-2 py-1 font-medium hover:text-pink-500 disabled:opacity-50">
+                          {installingFastMoss ? tt('describeByEarQ4Installing') : tt('describeByEarQ4Install')}
+                        </button>
+                      </div>
+                    )}
+                    {describeQuality === 'fast' && <p>{tt('describeByEarFastHint')}</p>}
+                    {describeRuntime.reason === 'cuda13_unavailable' && (
+                      <span className="mt-1 block text-amber-600 dark:text-amber-300">
+                        {tt('describeByEarCudaWarning')}
+                      </span>
+                    )}
+                    {describeRuntime.reason === 'processor_selected' && (
+                      <span className="mt-1 block text-amber-600 dark:text-amber-300">{tt('describeByEarCpuSelected')}</span>
+                    )}
+                    {describeRuntime.reason === 'gpu_memory_or_backend' && (
+                      <span className="mt-1 block text-amber-600 dark:text-amber-300">{tt('describeByEarCpuFallback')}</span>
+                    )}
+                    {!describeRuntime.installed && (
+                      <span className="mt-1 block text-amber-600 dark:text-amber-300">{tt('describeByEarNotInstalled')}</span>
+                    )}
+                  </div>
+                )}
+                {describing && (
+                  <p role="status" className="text-[11px] text-zinc-500">
+                    {tt('describeByEarWorking').replace('{seconds}', String(describeElapsed))}
+                  </p>
+                )}
+              </div>
             )}
           </Card>
 
@@ -4403,7 +4646,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             <div className="mt-4 space-y-3 border-t border-zinc-100 pt-4 dark:border-white/5">
               <SliderField
                 label={tt('songsPerRequest')}
-                value={lmBatch}
+                value={lmBatch.trim() ? String(songs) : ''}
                 fallback={1}
                 min={1}
                 max={Math.max(maxBatch, 1)}
@@ -4412,27 +4655,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
                 disabled={maxBatch <= 1}
               />
               <p className="text-[11px] leading-4 text-zinc-500">{tt('songsPerRequestExplain')}{maxBatch <= 1 && ` ${tt('songsPerRequestHint')}`}</p>
-              <SliderField
-                label={t('variationsBatch')}
-                value={synthBatch}
-                fallback={1}
-                min={1}
-                max={9}
-                step={1}
-                onChange={setSynthBatch}
-              />
-              <p className="text-[11px] leading-4 text-zinc-500">{tt('variationsExplain')}</p>
-              <Switch checked={randomizeSeed} onChange={setRandomizeSeed} label={t('randomizeSeed')} />
-              {!randomizeSeed && (
-                <div className="grid grid-cols-2 gap-2">
-                  <Field label={tt('lmSeedYue')}>
-                    <input value={lmSeed} onChange={event => setLmSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} />
-                  </Field>
-                  <Field label={tt('noiseSeed')}>
-                    <input value={seed} onChange={event => setSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} />
-                  </Field>
-                </div>
-              )}
               {totalTracks > 1 && (
                 <p className="text-[11px] text-zinc-500">{t('renderCountPrefix')} <b className="text-zinc-700 dark:text-zinc-200">{totalTracks}</b></p>
               )}
@@ -4443,11 +4665,17 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             <SamplingSelector stage="abc_sampling" value={abcSampling} onChange={setAbcSampling} strings={yueSamplingStrings[language]} />
             <SamplingSelector stage="semantic_sampling" value={semanticSampling} onChange={setSemanticSampling} strings={yueSamplingStrings[language]} />
           </div>
-          <div>
-            <button type="button" className={CHIP} disabled={!canVary} onClick={createVariations}>
-              {yueSamplingStrings[language].batch} ({variationChoices.length})
-            </button>
-            <p className="mt-1 text-[11px] text-zinc-500">{yueSamplingStrings[language].hint}</p>
+          <div className="rounded-xl border border-zinc-200 bg-white p-3 dark:border-white/5 dark:bg-suno-card">
+              <SliderField
+                label={t('variationsBatch')}
+                value={synthBatch.trim() ? String(variations) : ''}
+                fallback={1}
+                min={1}
+                max={9}
+                step={1}
+                onChange={setSynthBatch}
+              />
+              <p className="text-[11px] leading-4 text-zinc-500">{tt('variationsExplain')}</p>
           </div>
 
           <div className="overflow-hidden rounded-xl border border-zinc-200 bg-white dark:border-white/5 dark:bg-suno-card">
@@ -4462,6 +4690,12 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             </button>
             {showAdvanced && (
               <div className="space-y-4 border-t border-zinc-100 p-3 dark:border-white/5">
+          <div>
+            <button type="button" className={CHIP} disabled={!canVary} onClick={createVariations}>
+              {yueSamplingStrings[language].batch} ({variationChoices.length})
+            </button>
+            <p className="mt-1 text-[11px] text-zinc-500">{yueSamplingStrings[language].hint}</p>
+          </div>
                 <Stage title={tt('stageScoreSampling')} hint={tt('stageScoreSamplingHint')}>
                   <div className="mb-3">
                     <SliderField label={engineParityLabels[language].transpose} value={transpose} fallback={0} min={-24} max={24} step={1}
@@ -4636,11 +4870,26 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
           onClose={() => setNewPlaylistOpen(false)}
           onCreate={(name, description) => void onCreatePlaylist(name, description).then(playlist => { if (playlist) choosePlaylist(playlist.id); })}
         />
-        {forever && foreverStarted && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
+        {yue && <ArtistReferencePanel value={artistReference} onChange={setArtistReference} controlClassName={CONTROL} />}
+        {yue && <div className="mb-2 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <Switch checked={randomizeSeed} onChange={setRandomizeSeed} label={t('randomizeSeed')} />
+            <span className="text-xs tabular-nums text-zinc-500">{t('renderCountPrefix')} {totalTracks}</span>
+            {totalTracks > 1 && <SecondaryButton onClick={() => { setLmBatch(''); setSynthBatch(''); }}>{reuseSeedStrings[language].single}</SecondaryButton>}
+          </div>
+          {!randomizeSeed && <div className="grid grid-cols-2 gap-2">
+            <Field label={tt('lmSeedYue')}><input aria-label={tt('lmSeedYue')} value={lmSeed} onChange={event => setLmSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
+            <Field label={tt('noiseSeed')}><input aria-label={tt('noiseSeed')} value={seed} onChange={event => setSeed(event.target.value)} placeholder="-1" inputMode="numeric" className={CONTROL} /></Field>
+          </div>}
+        </div>}
+        {forever && <div role="status" className="mb-2 flex items-center gap-2 rounded-lg border border-pink-300/50 bg-pink-500/5 px-3 py-1.5 text-xs dark:border-pink-500/25">
           {queueBusy ? <Loader2 size={13} className="shrink-0 animate-spin text-pink-500" aria-hidden /> : <Repeat size={13} className="shrink-0 text-pink-500" aria-hidden />}
-          <span className="min-w-0 flex-1 truncate font-medium">{pauseText.foreverShort}{pauseSeconds !== null && !queueBusy
+          <span className="min-w-0 flex-1 truncate font-medium">{foreverStarted ? pauseText.foreverShort : reuseSeedStrings[language].armed}{pauseSeconds !== null && !queueBusy
             && <> · <span role="timer" className="tabular-nums">{pauseText.countdown.replace('{time}', formatGenerationCountdown(pauseSeconds))}</span></>}</span>
           <SecondaryButton onClick={() => stopForever()}>{pauseText.stop}</SecondaryButton>
+        </div>}
+        {queueBusy && onCancelAll && <div className="mb-2 flex justify-end">
+          <SecondaryButton onClick={() => { stopForever(); onCancelAll(); }}>{t('cancelAll')}</SecondaryButton>
         </div>}
         <PickerPill className="mb-2" align="left" label={createText.intoPlaylist}
           status={<ListMusic size={15} className={`shrink-0 ${chosenPlaylistName ? 'text-pink-500' : 'text-zinc-500'}`} aria-hidden />}
@@ -4660,7 +4909,7 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
         <button
           type="button"
           onClick={submit}
-          disabled={Boolean(scoreProblem)}
+          disabled={Boolean(scoreProblem) || (yue && generationPaused)}
           aria-disabled={unavailable ? true : undefined}
           aria-describedby={scoreProblem ? createScoreReasonId : undefined}
           data-create-block={block?.kind}

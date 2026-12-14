@@ -116,8 +116,10 @@ vi.mock('./MidiImportDialog', () => ({
     </div>,
 }));
 vi.mock('./kit/SoundSource', async original => {
-  const { SoundSource } = await original<typeof import('./kit/SoundSource')>();
+  const actual = await original<typeof import('./kit/SoundSource')>();
+  const { SoundSource } = actual;
   return {
+    ...actual,
     SoundSource: (props: React.ComponentProps<typeof SoundSource>) => {
       if (useRealScoreSoundSource || (props.place !== 'score-mic' && props.place !== 'score-track')) return <SoundSource {...props} />;
       return <div data-sound-sources={props.sources?.join(',')}>
@@ -203,7 +205,7 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: { song: Song; timestamp: number } | null; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
+type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
 function ScoreQueueTestPanel(props: PanelProps) {
   const queueBusy = props.queueBusy ?? Boolean(props.activeJobCount);
   const queuedScoreComposition = useScoreCompositionQueue(queueBusy, true);
@@ -630,6 +632,8 @@ it('queues the other five readings with exactly one score and one pair of seeds'
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc, lyrics: 'one line' } })));
   await flush();
   chooseOption('Performance', 'Tight');
+  const existing = buttonNamed('Create variations (5)');
+  if (!existing) click(buttonNamed('advanced')!);
   const button = buttonNamed('Create variations (5)')!;
   expect(button.disabled).toBe(false);
   click(button);
@@ -646,20 +650,19 @@ it('queues the other five readings with exactly one score and one pair of seeds'
 it('uses explicit controls for the YuE2 engine and follows the shared paused state', async () => {
   act(() => root.render(panel({ onMusicEngineChange: vi.fn() })));
   await flush();
-  openModelSettings();
-  click(buttonNamed('Pause YuE2 engine')!);
+  click(buttonNamed('Unload engine')!);
   await flush();
   expect(fetch).toHaveBeenCalledWith('/engine/pause', { method: 'POST' });
 
   enginePaused = true;
   act(() => root.render(panel({})));
-  expect(host.textContent).toContain('YuE2 engine paused');
-  click(buttonNamed('Resume YuE2 engine')!);
+  expect(host.textContent).toContain('Engine unloaded');
+  click(buttonNamed('Load engine')!);
   await flush();
   expect(fetch).toHaveBeenCalledWith('/engine/resume', { method: 'POST' });
 
   act(() => root.render(panel({ musicEngine: 'openrouter' })));
-  expect(buttonNamed('Resume YuE2 engine')).toBeUndefined();
+  expect(buttonNamed('Load engine')).toBeUndefined();
 });
 
 it.each([null, 'singer.index'])('snapshots the automatic voice replacement with index %s', async indexName => {
@@ -811,12 +814,13 @@ describe('pauses between repeated generations (#261)', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('hides the pause while the mode is off and shows the run only after Create', () => {
+  it('hides the pause while the mode is off and shows an armed state before Create', () => {
     click(foreverSwitch());
     expect(document.querySelector('[role="group"][aria-label="Pause"]')).toBeNull();
     click(foreverSwitch());
     expect(document.querySelector('[role="group"][aria-label="Pause"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('Without stopping');
+    expect(host.textContent).toContain('Continuous generation armed');
+    expect(buttonNamed('Stop')).toBeDefined();
     click(buttonNamed('create')!);
     expect(host.textContent).toContain('Without stopping');
   });
@@ -1161,6 +1165,17 @@ describe('ACE source analysis', () => {
     const codes = [...host.querySelectorAll('label')].find(label => label.firstElementChild?.textContent === 'aceCodes');
     expect(codes?.querySelector('textarea')?.value).toBe('3,4');
   });
+});
+
+it('lets a MIDI file supply a cover score before installing the audio transcriber', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: false } })));
+  act(() => root.render(panel({})));
+  await flush();
+  click(buttonNamed('coverMode')!);
+  await flush();
+  expect(buttonNamed('coverPickMidi')?.disabled).toBe(false);
+  expect(buttonNamed('Finish fixture recording')?.disabled).toBe(true);
+  expect(host.textContent).toContain('transcriberMissing');
 });
 
 it('reads a captured window WAV through the existing cover transcription and score form', async () => {
@@ -2740,6 +2755,69 @@ function nightCatalogues() {
   } : {})));
 }
 
+it('opens the Re-back source in YuE2 instrumental mode with its existing score, without auto-generating', async () => {
+  const song = { id: 'old', title: 'Old track', style: 'vintage band', lyrics: 'Words',
+    generationParams: { abc: 'X:1\nM:4/4\nK:D\nDEF' } } as Song;
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('audio.cpp');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine,
+      request: { kind: 'transcribe', id: 1, song, melodyOnly: false, instrumental: true } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  expect(instrumentalSwitch()?.getAttribute('aria-checked')).toBe('true');
+  expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('vintage band');
+  expect(field('textarea[aria-label="scoreCardTitle"]')?.value).toContain('DEF');
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+});
+
+it('sends a local excerpt as a continuation without leaking its saved name or id', async () => {
+  librarySongs = [{
+    id: 'clip-source', title: 'First take', audioUrl: '/test.wav', durationSeconds: 12,
+    ditModel: 'yue2-cpp', nativeReplayAvailable: true,
+  } as Song];
+  act(() => root.render(panel({})));
+  await flush();
+  type(field('textarea[aria-label="styleCardTitle"]')!, 'indie');
+  type(field('textarea[aria-label="lyrics"]')!, 'Swallow the sun');
+  const section = [...host.querySelectorAll('details')].find(el => el.textContent?.includes('Continue a YuE2 excerpt'))!;
+  click(section.querySelector('summary')!);
+  type(section.querySelector('input[maxlength="100"]')!, 'My local name');
+  pickSong('YuE2 song with replay data', 'First take');
+  const save = [...section.querySelectorAll('button')].find(button => button.textContent === 'save')!;
+  const start = section.querySelector<HTMLInputElement>('input[max="360"]')!;
+  type(start, '3');
+  expect(save.disabled).toBe(true);
+  type(start, '2');
+  expect(save.disabled).toBe(false);
+  click(save);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)?.artist_reference).toEqual({ song_id: 'clip-source', start_seconds: 2, length_seconds: 10 });
+});
+
+it('prepares an editable cross-model cover from saved ABC without transcribing the recording', async () => {
+  nightCatalogues();
+  const song = { id: 'old', title: 'Evening', style: 'indie', lyrics: 'Light',
+    generationParams: { abc: 'X:1\nK:D\nDEF' }, durationSeconds: 91 } as Song;
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('local');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, request: { kind: 'cross-model-cover', song, id: 13 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  click(buttonNamed('Night Singer · Night Runtime')!);
+  await flush();
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('button[aria-label="scoreMore"]')).toBeTruthy();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: 'Light', abc: 'X:1\nK:D\nDEF', duration_seconds: 91, cover_of: 'old',
+    music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' },
+  });
+});
+
 it('offers one unknown family across runtimes and quants, and sends only declared fields', async () => {
   nightCatalogues();
   librarySongs = [{ id: 'old', title: 'Evening', generationParams: { abc: 'X:1\nK:D\nDEF' } } as Song];
@@ -3252,7 +3330,7 @@ describe('selecting a second cover source', () => {
     const replies: ((response: Response) => void)[] = [];
     const signals: AbortSignal[] = [];
     vi.mocked(fetch).mockImplementation(async (url, options) => {
-      if (!String(url).endsWith('/describe-style')) return Response.json({});
+      if (!String(url).split('?')[0].endsWith('/describe-style')) return Response.json({});
       signals.push(options!.signal!);
       return new Promise(resolve => replies.push(resolve));
     });
@@ -3991,6 +4069,41 @@ describe('Reuse prompt (#216)', () => {
     act(() => root.render(panel({ initialData: { song, timestamp: 2 } })));
     await flush();
     expect(lyrics()?.value).toContain('first words');
+  });
+});
+
+describe('Describe by ear quality', () => {
+  it('uses Fast for cover songs by default and switches to Detailed only when requested', async () => {
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (resource: string, options?: RequestInit) => {
+      const uri = String(resource);
+      requests.push(uri);
+      if (uri.includes('/describe-style/runtime')) {
+        return new Response(JSON.stringify({
+          device: 'GPU', reason: 'gpu', seconds: uri.includes('detailed') ? 60 : 20,
+          model: 'moss-lm-q8_0.gguf', quality: uri.includes('detailed') ? 'detailed' : 'fast',
+          installed: true, fast_model_installed: false,
+        }), { status: 200 });
+      }
+      if (uri.includes('/describe-style')) {
+        expect(options?.method).toBe('POST');
+        return new Response(JSON.stringify({ style: 'heard style' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }));
+    const song = { id: 'song-1', title: 'A song', style: '', lyrics: '', audioUrl: '/media/song-1' } as unknown as Song;
+    act(() => root.render(panel({ request: { id: 2, kind: 'midi', song } })));
+    await flush();
+    expect(host.querySelector('input[aria-label="describeByEarDetailed"]')).not.toBeNull();
+    click(buttonNamed('describeByEar')!);
+    await flush();
+    expect(requests).toContain('/v1/library/songs/song-1/describe-style?quality=fast');
+
+    click(host.querySelector('input[aria-label="describeByEarDetailed"]')!);
+    await flush();
+    click(buttonNamed('describeByEar')!);
+    await flush();
+    expect(requests).toContain('/v1/library/songs/song-1/describe-style?quality=detailed');
   });
 });
 
@@ -4839,4 +4952,24 @@ describe('the Create button', () => {
       .find(button => button.textContent?.includes('Into playlist'));
     expect(picker?.textContent).toContain('Don’t add');
   });
+});
+
+it('makes the random seed choice visible and reuses either saved or fresh seeds', async () => {
+  const song = { id: 'seed-test', title: 'Seed test', ditModel: 'yue2-cpp', style: 'folk', lyrics: '', generationParams: { seed: 0, lm_seed: 42, abc: 'X:1\nK:C\nCDEF|', cot: 'melody' } } as Song;
+  act(() => root.render(panel({ initialData: { song, timestamp: 1, seedMode: 'same' } })));
+  await flush();
+  const random = () => host.querySelector('[role="switch"][aria-label="randomizeSeed"]');
+  expect(random()?.getAttribute('aria-checked')).toBe('false');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ seed: 0, lm_seed: 42 });
+  act(() => root.render(panel({ initialData: { song, timestamp: 2, seedMode: 'random' } })));
+  await flush();
+  expect(random()?.getAttribute('aria-checked')).toBe('true');
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  try {
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)).toMatchObject({ seed: 0x80000000, lm_seed: 0x80000000 });
+    expect(sent.at(-1)).not.toHaveProperty('abc');
+    expect(sent.at(-1)).not.toHaveProperty('semantic_tokens');
+  } finally { vi.restoreAllMocks(); }
 });

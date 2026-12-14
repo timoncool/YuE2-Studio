@@ -6,6 +6,7 @@ import { useKaraokeStatus } from '../services/studioQueries';
 import { hasSungLines, karaokeReason } from '../services/karaoke';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
+import { studioAdditions } from '../i18n/studioAdditions';
 import { openAudioEditor } from '../services/audioEditor';
 import { downloadSongAudio } from '../services/songDownload';
 import { useLastRvcVoice, useRvcVoiceName, RVC_QUICK_EVENT } from '../services/rvcQuick';
@@ -25,6 +26,7 @@ import {
     Layers,
     Repeat,
     ListPlus,
+    ListMinus,
     ListStart,
     ListEnd,
     Download,
@@ -40,7 +42,7 @@ import {
     Disc3,
 } from 'lucide-react';
 import { openExport } from './ExportDialog';
-import { songMenuStrings } from '../i18n/songMenu';
+import { songMenuStrings, reuseSeedStrings } from '../i18n/songMenu';
 
 /** The one menu of a song. Its actions come from the app through
  *  SongActionsContext, so every place that opens it offers the same items. */
@@ -51,6 +53,8 @@ interface SongDropdownMenuProps {
     playlistId?: string;
     /** Opened by a right click: the menu stands at the pointer, kept inside the window. */
     at?: { x: number; y: number };
+    onRemoveFromCollection?: () => void;
+    removeFromCollectionLabel?: string;
     /** The reaction to show when the song object is not the latest one. */
     liked?: boolean;
     rating?: number;
@@ -109,6 +113,8 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
     onClose,
     playlistId,
     at,
+    onRemoveFromCollection,
+    removeFromCollectionLabel,
     liked = song.liked,
     rating = song.rating,
     onOpenChange,
@@ -352,17 +358,29 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                 </>
             )}
 
+            {song.audioUrl && !song.isGenerating && stemOf(song) === null && <MenuItem
+                icon={<Repeat size={14} />}
+                label={studioAdditions[language].cover}
+                onClick={() => handleAction(() => window.dispatchEvent(new CustomEvent('yue:cross-model-cover', { detail: { song } })))}
+            />}
             {(actions.reusePrompt || (actions.replay && song.nativeReplayAvailable)) && (
                 <>
                     <MenuDivider />
                     <div role="group" aria-label={menuText.again}>
                         <MenuHeading>{menuText.again}</MenuHeading>
                         {actions.reusePrompt && (
-                            <MenuItem
-                                icon={<Repeat size={14} />}
-                                label={t('reusePrompt')}
-                                onClick={() => handleAction(() => actions.reusePrompt?.(song))}
-                            />
+                            <>
+                                <MenuItem
+                                    icon={<Repeat size={14} />}
+                                    label={reuseSeedStrings[language].same}
+                                    onClick={() => handleAction(() => actions.reusePrompt?.(song, 'same'))}
+                                />
+                                <MenuItem
+                                    icon={<Repeat size={14} />}
+                                    label={reuseSeedStrings[language].random}
+                                    onClick={() => handleAction(() => actions.reusePrompt?.(song, 'random'))}
+                                />
+                            </>
                         )}
                         {actions.reusePrompt && typeof (song.generationParams as Record<string, unknown> | undefined)?.abc === 'string' && (
                             <MenuItem
@@ -379,6 +397,17 @@ export const SongDropdownMenu: React.FC<SongDropdownMenuProps> = ({
                             />
                         )}
                     </div>
+                </>
+            )}
+
+            {onRemoveFromCollection && (
+                <>
+                    <MenuDivider />
+                    <MenuItem
+                        icon={<ListMinus size={14} />}
+                        label={removeFromCollectionLabel || t('removeFromPlaylist')}
+                        onClick={() => handleAction(onRemoveFromCollection)}
+                    />
                 </>
             )}
 
