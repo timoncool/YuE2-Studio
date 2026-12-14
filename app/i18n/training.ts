@@ -1418,6 +1418,19 @@ const hu: TrainingStrings = {
 export const trainingStrings = { en, ru, zh, ja, ko, hu };
 
 export const trainingPanelStrings = {
+  de: {
+    loadFailed: 'Training konnte nicht geöffnet werden.',
+    searchRecordings: 'Aufnahmen durchsuchen',
+    clearSearch: 'Suche löschen',
+    noSearchResults: 'Keine Ergebnisse gefunden',
+    retry: 'Erneut versuchen',
+    downloadCancelled: 'Download abgebrochen.',
+    ownBase: 'Eigenes Basismodell',
+    openFolder: 'Ordner öffnen',
+    revealFailed: 'Ordner konnte nicht geöffnet werden.',
+    needsDriver: 'Für das Training ist NVIDIA-Treiber {driver} oder neuer erforderlich.',
+    downloadDriver: 'Treiber herunterladen',
+  },
   en: {
     loadFailed: 'Could not open training.',
     searchRecordings: 'Search recordings',

@@ -1,4 +1,5 @@
 export const errorNoteStrings = {
+  de: { whatToDo: 'Kopiere den Text, prüfe die Diagnose oder melde das Problem.', copy: 'Kopieren', copied: 'Kopiert', diagnostics: 'Diagnose', close: 'Schließen', details: 'Details', hideDetails: 'Details ausblenden', retry: 'Erneut versuchen' },
   en: { whatToDo: 'What to do: copy the text, look at the diagnostics or report the problem.', copy: 'Copy', copied: 'Copied', diagnostics: 'Diagnostics', close: 'Close', details: 'Details', hideDetails: 'Hide details', retry: 'Retry' },
   ru: { whatToDo: 'Что делать: скопируйте текст, посмотрите диагностику или сообщите о проблеме.', copy: 'Скопировать', copied: 'Скопировано', diagnostics: 'Диагностика', close: 'Закрыть', details: 'Подробнее', hideDetails: 'Скрыть подробности', retry: 'Повторить' },
   zh: { whatToDo: '怎么办：复制文本、查看诊断或报告问题。', copy: '复制', copied: '已复制', diagnostics: '诊断', close: '关闭', details: '详情', hideDetails: '收起详情', retry: '重试' },

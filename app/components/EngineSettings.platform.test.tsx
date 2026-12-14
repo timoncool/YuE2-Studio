@@ -3,11 +3,29 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { EngineSettings } from './EngineSettings';
 
+let settingsLanguage = 'en';
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({
   t: (key: string) => key === 'hubRunsTraining' ? 'Training from {vram} GB' : key === 'gpuChoiceMissing' || key === 'gpuChoiceGone' ? `${key} {index}` : key,
-  language: 'en',
+  language: settingsLanguage,
 }) }));
 vi.mock('../services/studioQueries', () => ({ useSetupStatus: () => ({}), SELF_READ: {} }));
+
+it('shows the active GPU in German when Performance opens', async () => {
+  settingsLanguage = 'de';
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', async (url: string) => Response.json(url === '/engine/options'
+    ? { options: { backend: 'vulkan' }, platform: 'windows', running_gpu_name: 'Radeon' } : { cards: [] }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    expect(host.textContent).toContain('Läuft auf: Radeon');
+  } finally {
+    settingsLanguage = 'en';
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it('lists even one Vulkan card after a backend switch and drops a late CUDA response', async () => {
   let replyCuda!: (response: Response) => void;

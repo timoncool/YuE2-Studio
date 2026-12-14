@@ -1,5 +1,25 @@
 /** The structured caption of MiniMax Music3 Studio 4.0.2 and its prompt check, in its own words. */
 export const minimaxCaptionStrings = {
+  de: {
+    captionStructured: 'Strukturierte Beschreibung',
+    captionStructuredHint: 'MiniMax Music 3 liest die Beschreibung als Dokument mit beschrifteten Abschnitten, nicht als einzeiligen Prompt. Insgesamt etwa 250–400 Wörter.',
+    globalMetadata: 'Allgemeine Metadaten',
+    globalMetadataPlaceholder: 'Basic Attributes: bpm is 96. key is A, and scale is minor. Synth-Pop. Global Emotional Progression: … Application Scenarios & Imagery: … Sonics & Production Profile: …',
+    vocalDetails: 'Gesangsdetails',
+    vocalDetailsPlaceholder: 'Vocal Gender & Timbre: Singer A (Female), warmes mittleres Register. Vocal Style: … Harmony/Backing Vocals: … Vocal FX: …',
+    arrangementSection: 'Arrangement',
+    arrangementPlaceholder: 'Instrument Lifecycle Description (Primary/Secondary Layering): Primary: … Secondary: … Groove & Foundation Progression: … Embellishments, Textures & Spatial FX: …',
+    promptBudget: 'Tokenlimit',
+    promptBudgetShort: 'Beschreibung + Liedtext',
+    promptTooLong: 'Beschreibung und Liedtext überschreiten das Limit von 5000 Tokens. Bitte kürzen.',
+    promptBudgetEstimated: 'Schätzung anhand der Textlänge, da die Engine nicht läuft.',
+    lyricsWordsOnTagLine: 'Zeile {line}: Die Wörter nach dem Tag werden nicht gesungen: „{text}“. Verschiebe sie in die nächste Zeile.',
+    captionVocalGenderMissing: 'In den Gesangsdetails fehlt die Angabe, wer singt (Mann, Frau oder Stimmtyp). Die Stimme wird zufällig gewählt.',
+    componentOverride: 'Komponenten für diese Anfrage',
+    componentOverrideHint: 'Die Engine kann für jede Rolle ein installiertes GGUF laden. Behalte die Auswahl des Sets bei oder ersetze alle fünf Komponenten nur für diese Generierung.',
+    profileDefault: 'Aus dem Set',
+    componentOverridePartial: 'Wähle alle fünf Rollen aus. Die Engine akzeptiert keine unvollständigen Sets.',
+  },
   en: {
     captionStructured: 'Structured caption',
     captionStructuredHint: 'MiniMax Music 3 reads the description as a labelled document, not a one-line prompt. Roughly 250-400 words in total.',
