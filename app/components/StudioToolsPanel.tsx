@@ -20,6 +20,7 @@ import { ControlFoleyTool } from './ControlFoleyTool';
 import { SoundEffectsTool } from './SoundEffectsTool';
 import { derivedBy, restoredOf, stemForRestore, toolsSongOnOpen, type ToolRun } from '../services/toolsSong';
 import { RestoreTool } from './RestoreTool';
+import { RebackTool } from './RebackTool';
 import { ConfirmDialog } from './ConfirmDialog';
 import { MidiTool } from './midi/MidiTool';
 import { MidiEditor } from './midi/MidiEditor';
@@ -83,7 +84,7 @@ interface CatalogModel {
 const CONTROL =
   FIELD_CONTROL;
 
-export const TOOL_IDS = ['stems', 'midi', 'restore', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
+export const TOOL_IDS = ['stems', 'midi', 'restore', 'reback', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
 export type ToolId = typeof TOOL_IDS[number];
 const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
@@ -381,6 +382,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     { id: 'stems', group: 'track', icon: <Scissors size={16} />, title: t('stemsTitle'), hint: page.navStems },
     { id: 'midi', group: 'track', icon: <Piano size={16} />, title: t('midiTitle'), hint: page.navMidi },
     { id: 'restore', group: 'track', icon: <Sparkles size={16} />, title: t('restoreTitle'), hint: page.navRestore },
+    { id: 'reback', group: 'track', icon: <AudioWaveform size={16} />, title: t('rebackTitle'), hint: t('rebackHint') },
     { id: 'recognise', group: 'track', icon: <FileAudio size={16} />, title: page.recognise, hint: page.navRecognise },
     { id: 'process', group: 'track', icon: <Wand2 size={16} />, title: t('processTitle'), hint: page.navProcess },
     { id: 'editor', group: 'track', icon: <SlidersHorizontal size={16} />, title: t('audioEditor'), hint: page.navEditor },
@@ -549,6 +551,10 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
           chosenIsRestored={derivedBy(restoreTrack, 'restore')} chosenStem={stem} stemSourceId={sourceId} onChooseSong={setSongId}
           onDone={libraryChanged} />;
       }
+      case 'reback': return <RebackTool songId={songId} songTitle={chosen?.title ?? ''} songs={songs}
+        hasVocals={stems.includes('vocals')}
+        card="rounded-xl border border-zinc-200 bg-white p-4 dark:border-white/10 dark:bg-zinc-950 space-y-4"
+        onDone={() => { libraryChanged(); void loadSongs(); }} />;
       case 'recognise': return (
           <ToolCard icon={<FileAudio size={17} />} title={page.recognise}
           description={page.recogniseIntro}
