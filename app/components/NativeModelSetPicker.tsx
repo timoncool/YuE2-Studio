@@ -9,7 +9,7 @@ import { poll } from '../services/poll';
 import { useStudioConnection } from '../services/studioQueries';
 import type { NativeProfile, SetDownload } from '../services/nativeMusicProfiles';
 import { WorkProgress } from './WorkProgress';
-import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton, CancelWorkButton } from './kit/Buttons';
 import { CatalogBadge } from './kit/Catalog';
 import { Disclosure } from './kit/Disclosure';
 import { FieldLabel } from './kit/FieldLabel';
@@ -269,7 +269,7 @@ export function NativeModelSetPicker({ engine, name, profiles, selected, customS
       ) : selected && (busy ? (
         <div>
           <WorkProgress label={`${phase === 'engine' ? text.engineStage : text.modelStage}${download?.total_bytes ? ` · ${text.of(gb(download.downloaded_bytes), gb(download.total_bytes))}` : ''}`} percent={percent} />
-          <SecondaryButton className="mt-2" disabled={starting} onClick={() => void cancel()}>{text.cancel}</SecondaryButton>
+          <CancelWorkButton className="mt-2" label={text.cancel} showLabel disabled={starting} onClick={() => void cancel()} />
         </div>
       ) : (
         <PrimaryButton className={settings ? undefined : 'w-full'} onClick={() => void begin()}>

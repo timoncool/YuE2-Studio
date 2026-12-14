@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { formatSize } from '../services/fileSize';
 import { SELF_READ, assistantStatusChanged, queryClient, useStudioConnection } from '../services/studioQueries';
 import { saveOpenRouterKey } from '../services/openRouterKey';
-import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { settingsTails } from '../i18n/settingsTails';
@@ -18,7 +18,7 @@ import { KaraokeExtras } from './KaraokeSettings';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
-import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton, CancelWorkButton } from './kit/Buttons';
 import { CatalogBadge } from './kit/Catalog';
 import { FieldLabel } from './kit/FieldLabel';
 import { modelPageLabels } from '../i18n/enginePage';
@@ -601,14 +601,7 @@ export const OptionalGroup: React.FC<{
                   <>
                     <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-pink-500">{percent}%</span>
                     {cancelUrl && (
-                      <SideButton
-                        type="button"
-                        onClick={() => void cancelDownload()}
-                        title={t('cancelDownload')}
-                        className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"}
-                      >
-                        <Square size={13} />
-                      </SideButton>
+                      <CancelWorkButton label={t('cancelDownload')} onClick={() => void cancelDownload()} />
                     )}
                   </>
                 ) : (
@@ -735,10 +728,7 @@ export const OptionalGroup: React.FC<{
                   </SideButton>
                 )}
                 {active && cancelUrl && (
-                  <SideButton type="button" onClick={() => void cancelDownload()} title={t('cancelDownload')} aria-label={t('cancelDownload')}
-                    className={modelPage ? undefined : "rounded-md border border-zinc-300 p-1.5 text-zinc-500 hover:text-rose-600 dark:border-white/15"}>
-                    <Square size={13} />
-                  </SideButton>
+                  <CancelWorkButton label={t('cancelDownload')} onClick={() => void cancelDownload()} />
                 )}
               </div>
             </div>
@@ -1349,7 +1339,7 @@ export const SetupGate: React.FC<{
         profileId: active.profile_id,
         controls: <div className="space-y-2">
           <WorkProgress label={`${t('downloading')} · ${bytes(active.downloaded_bytes)} / ${bytes(active.total_bytes)}`} percent={progress} />
-          <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>
+          <CancelWorkButton label={t('cancelDownload')} showLabel onClick={() => void cancel()} />
         </div>,
       } : undefined,
       storage: <ModelStorageCard modelsPage offline={offline} dataDirectory={status?.data_directory} portable={status?.portable}
@@ -1532,9 +1522,7 @@ export const SetupGate: React.FC<{
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
           {active?.status === 'downloading' ? (
-            <button type="button" onClick={() => void cancel()} className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-700 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-200">
-              <Square size={15} />{t('cancelDownload')}
-            </button>
+            <CancelWorkButton label={t('cancelDownload')} showLabel onClick={() => void cancel()} />
           ) : (
             <button
               type="button"

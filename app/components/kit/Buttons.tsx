@@ -1,4 +1,5 @@
 import React from 'react';
+import { X } from 'lucide-react';
 
 /** The studio's main action: one per card, the step the person came for. */
 export const PRIMARY_BUTTON =
@@ -16,4 +17,11 @@ export function PrimaryButton({ className = '', type = 'button', ...props }: But
 
 export function SecondaryButton({ className = '', type = 'button', ...props }: ButtonProps) {
   return <button type={type} className={`${SECONDARY_BUTTON} ${className}`.trim()} {...props} />;
+}
+
+/** Prominent destructive action for cancelling running work, not deleting data. */
+export function CancelWorkButton({ label, showLabel = false, className = '', type = 'button', ...props }: Omit<ButtonProps, 'children'> & { label: string; showLabel?: boolean }) {
+  return <button {...props} type={type} aria-label={label} title={label} className={`inline-flex min-h-11 min-w-11 shrink-0 items-center justify-center gap-2 rounded-lg bg-red-700 px-2.5 text-sm font-semibold text-white hover:bg-red-600 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-red-500 disabled:cursor-not-allowed disabled:opacity-50 ${className}`}>
+    <X size={24} strokeWidth={2.5} aria-hidden="true" />{showLabel && label}
+  </button>;
 }
