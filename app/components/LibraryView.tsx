@@ -3,6 +3,7 @@ import { PrimaryButton } from './kit/Buttons';
 import { Song, Playlist } from '../types';
 import { Heart, Plus, Play, Upload, Loader2, MoreHorizontal, ListMusic, Disc3, GripVertical, ArrowLeft, ArrowRight, Mic } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { studioAdditions } from '../i18n/studioAdditions';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { AUDIO_ACCEPT } from '../services/audioFiles';
 import { useSongActions } from '../context/SongActionsContext';
@@ -15,26 +16,20 @@ import { isCard, SongList } from './SongList';
 import { foldStems } from '../services/songStems';
 import { LegacyLibraryPreview, type LegacySource } from './LegacyLibraryPreview';
 import { LibraryTrash } from './LibraryTrash';
+import { AlbumFolderImport } from './AlbumFolderImport';
 import { SONG_ORDERS, type SongOrder } from '../services/songOrder';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { SoundSource } from './kit/SoundSource';
 import { Tabs } from './kit/Tabs';
+import { useBrowsePreference, writeBrowsePreference } from '../services/libraryBrowsePreferences';
 
 /** The liked songs are read from the latest like first. */
 const LIKED_ORDERS: SongOrder[] = ['likedNewest', ...SONG_ORDERS];
 
 type LibraryTab = 'all' | 'playlists' | 'albums' | 'liked' | 'recordings' | 'import' | 'trash';
-const TAB_KEY = 'studio.library.tab';
-/** The tab last open: coming back from a playlist lands on the playlists. */
-function readTab(): LibraryTab {
-  try {
-    const kept = window.sessionStorage.getItem(TAB_KEY);
-    return kept === 'playlists' || kept === 'albums' || kept === 'liked' || kept === 'recordings' || kept === 'import' || kept === 'trash' ? kept : 'all';
-  } catch {
-    return 'all';
-  }
-}
+const isLibraryTab = (value: unknown): value is LibraryTab =>
+  value === 'all' || value === 'playlists' || value === 'albums' || value === 'liked' || value === 'recordings' || value === 'import' || value === 'trash';
 
 function shuffled<T>(items: T[]): T[] {
   const copy = [...items];
@@ -68,6 +63,7 @@ interface LibraryViewProps {
   likedSongIds: Set<string>;
   onToggleLike: (songId: string) => void;
   onAddToPlaylist: (songs: Song | Song[]) => void;
+  onAddToAlbum?: (songs: Song[]) => void;
   onDeleteMany: (songs: Song[]) => void;
   onMidiMany: (songs: Song[]) => void;
   /** The song the details show; a row click chooses it without playing it. */
@@ -98,6 +94,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     likedSongIds,
     onToggleLike,
     onAddToPlaylist,
+    onAddToAlbum,
     onDeleteMany,
     onMidiMany,
     selectedSong,
@@ -109,12 +106,11 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     const { t, songCount, language } = useI18n();
     const strings = soundSourceStrings[language];
     const songActions = useSongActions();
-    const [activeTab, setTab] = useState<LibraryTab>(readTab);
+    const [activeTab] = useBrowsePreference<LibraryTab>('library.tab', 'all', isLibraryTab);
     const tabNow = useRef(activeTab);
     tabNow.current = activeTab;
     const setActiveTab = useCallback((tab: LibraryTab) => {
-        setTab(tab);
-        try { window.sessionStorage.setItem(TAB_KEY, tab); } catch (error) { console.error('The library tab could not be kept:', error); }
+        writeBrowsePreference('library.tab', tab);
     }, []);
     const libraryRef = useRef<HTMLDivElement>(null);
     const [reveal, setReveal] = useState<{ songId: string; listReset?: boolean } | null>(null);
@@ -181,7 +177,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
     // the list of a tab: the same rows, search, filters and selection as the create page's
     const songList = (songs: Song[], orderKey: string, orders: SongOrder[], defaultOrder: SongOrder, emptyMessage?: string) => (
         <SongList
-            key={listRevision}
+            key={`${orderKey}:${listRevision}`}
             embedded
             songs={songs}
             librarySongs={allSongs}
@@ -195,6 +191,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
             onToggleLike={onToggleLike}
             onAddToPlaylist={song => onAddToPlaylist(song)}
             onAddManyToPlaylist={chosen => onAddToPlaylist(chosen)}
+            onAddManyToAlbum={onAddToAlbum}
             onShowDetails={onShowDetails}
             onOpenCoverRegen={onOpenCoverRegen}
             detailsSongId={detailsSongId}
@@ -253,7 +250,10 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
         }
 
         if (!reveal.listReset) {
-            // SongList owns the search and filter state; a fresh list starts unfiltered.
+            // Explicitly clear the saved filters so a revealed song cannot remain hidden.
+            const scope = activeTab === 'all' ? 'library' : activeTab;
+            writeBrowsePreference(`filters.${scope}`, []);
+            writeBrowsePreference(`search.${scope}`, '');
             setListRevision(revision => revision + 1);
             setReveal({ songId, listReset: true });
         }
@@ -269,6 +269,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                   <button type="button" onClick={onCreatePlaylist} className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 font-medium text-white shadow-lg shadow-zinc-900/10 transition-colors hover:bg-zinc-800 dark:bg-zinc-800 dark:shadow-none dark:hover:bg-zinc-700">
                     <Plus size={18} /><span>{t('newPlaylist')}</span>
                   </button>
+                  {activeTab === 'albums' && <button type="button" onClick={() => setActiveTab('import')} className="rounded-full border border-zinc-300 px-4 py-2 font-medium hover:border-pink-400 dark:border-white/15">{studioAdditions[language].importAlbums}</button>}
                   <button type="button" onClick={onCreateAlbum} className="flex items-center gap-2 rounded-full bg-zinc-900 px-4 py-2 font-medium text-white shadow-lg shadow-zinc-900/10 transition-colors hover:bg-zinc-800 dark:bg-zinc-800 dark:shadow-none dark:hover:bg-zinc-700">
                     <Plus size={18} /><span>{t('newAlbum')}</span>
                   </button>
@@ -469,6 +470,7 @@ export const LibraryView: React.FC<LibraryViewProps> = ({
                  onConfirm={() => deleting && void removePlaylist(deleting)}
                  onCancel={() => setDeleting(null)}
              />
+             {activeTab === 'import' && <div className="mb-6"><AlbumFolderImport /></div>}
              {activeTab === 'import' && <LegacyLibraryPreview sources={legacySources} />}
              {activeTab === 'import' && (
                  <div

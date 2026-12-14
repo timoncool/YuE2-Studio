@@ -4,13 +4,14 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { SongActionsProvider } from '../context/SongActionsContext';
 import type { Song } from '../types';
+import { recipeText } from '../i18n/musicRecipes';
 
 const queries = new QueryClient();
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: String }) }));
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 
-const { SongItem } = await import('./SongList');
+const { SongItem, SongList } = await import('./SongList');
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 let root: Root;
@@ -61,6 +62,29 @@ it.each([
   act(() => root.render(item(false, false, vi.fn(), { ...song, ditModel, lmModel: 'balanced' })));
   expect(host.textContent).toContain(label);
   expect(host.textContent).not.toContain('YuE2');
+});
+
+it('opens the recipe preview only on Play and releases the HTTP audio source on completion', async () => {
+  const onPlay = vi.fn();
+  act(() => root.render(item(false, false, onPlay, {
+    ...song, ditModel: 'audio.cpp', audioUrl: undefined, isGenerating: true, stage: 'stageGeneratingTrack',
+    streaming: true, jobId: 'night 7',
+    generationParams: { recipe: { title: 'Night Singer', variant: 'Q8', fields: [] } },
+  })));
+  const audio = host.querySelector('audio')!;
+  expect(audio.getAttribute('src')).toBeNull();
+  const play = vi.spyOn(audio, 'play').mockResolvedValue();
+  const pause = vi.spyOn(audio, 'pause').mockImplementation(() => {});
+  const load = vi.spyOn(audio, 'load').mockImplementation(() => {});
+  expect(host.textContent).toContain('Night Singer');
+  await act(async () => host.querySelector<HTMLButtonElement>(`button[aria-label="${recipeText.en.listen}"]`)!.click());
+  expect(play).toHaveBeenCalledOnce();
+  expect(audio.getAttribute('src')).toContain('/v1/music/jobs/night%207/preview');
+  expect(onPlay).not.toHaveBeenCalled();
+  act(() => root.render(item(false, false, onPlay)));
+  expect(audio.hasAttribute('src')).toBe(false);
+  expect(pause).toHaveBeenCalledOnce();
+  expect(load).toHaveBeenCalledOnce();
 });
 
 it('shows audio.cpp on a Music3 card while the song is being generated', () => {
@@ -229,5 +253,61 @@ describe('the heart of a song row and the rating in the song menu (YuE2 Studio #
       expect(entry.disabled).toBe(true);
       expect(entry.textContent).toContain('compareSongGenerating');
     }
+  });
+});
+
+describe('Suno-style multi-selection never steals the song details click', () => {
+  it('opens details from a row but only selects from its checkbox', () => {
+    const onSelect = vi.fn();
+    const onToggleSelect = vi.fn();
+    const noop = () => undefined;
+    act(() => root.render(
+      <QueryClientProvider client={queries}>
+        <SongItem song={song} isCurrent={false} isSelected={false} isSelectionMode={true}
+          isChecked={false} isLiked={false} isPlaying={false} isOwner={false}
+          onPlay={noop} onSelect={onSelect} onToggleSelect={onToggleSelect}
+          onToggleLike={noop} onAddToPlaylist={noop} />
+      </QueryClientProvider>
+    ));
+    const row = host.querySelector<HTMLElement>('[data-mcp-context^="song "]');
+    expect(row).not.toBeNull();
+    act(() => row!.click());
+    expect(onSelect).toHaveBeenCalledTimes(1);
+    expect(onToggleSelect).not.toHaveBeenCalled();
+
+    const checkbox = host.querySelector<HTMLButtonElement>('button[aria-label="Select Neon nights"]');
+    expect(checkbox).not.toBeNull();
+    act(() => checkbox!.click());
+    expect(onToggleSelect).toHaveBeenCalledTimes(1);
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+});
+
+
+describe('bulk collection selection', () => {
+  it('sends all selected songs to the album action without invoking the playlist action', () => {
+    const second = { ...song, id: 's2', title: 'Second song' };
+    const songs = [song, second];
+    const onAddManyToAlbum = vi.fn();
+    const onAddManyToPlaylist = vi.fn();
+    const noop = () => undefined;
+    act(() => root.render(
+      <QueryClientProvider client={queries}>
+        <SongList songs={songs} currentSong={null} selectedSong={null} likedSongIds={new Set()}
+          isPlaying={false} onPlay={noop} onSelect={noop} onToggleLike={noop} onAddToPlaylist={noop}
+          onAddManyToPlaylist={onAddManyToPlaylist} onAddManyToAlbum={onAddManyToAlbum} />
+      </QueryClientProvider>
+    ));
+    const button = (label: string) => Array.from(host.querySelectorAll<HTMLButtonElement>('button')).find(el => el.textContent?.trim() === label)!;
+    expect(button('addToAlbum')).toBeUndefined();
+    act(() => button('select').click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Select Neon nights"]')!.click());
+    act(() => host.querySelector<HTMLButtonElement>('button[aria-label="Select Second song"]')!.click());
+    act(() => button('addToAlbum').click());
+    expect(onAddManyToAlbum).toHaveBeenCalledTimes(1);
+    expect(onAddManyToAlbum.mock.calls[0][0].map((entry: Song) => entry.id).sort()).toEqual(['s1', 's2']);
+    expect(onAddManyToPlaylist).not.toHaveBeenCalled();
+    act(() => button('addToPlaylist').click());
+    expect(onAddManyToPlaylist).toHaveBeenCalledWith(onAddManyToAlbum.mock.calls[0][0]);
   });
 });

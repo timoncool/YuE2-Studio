@@ -37,6 +37,7 @@ let root: Root;
 beforeEach(() => {
   language = 'en';
   sessionStorage.removeItem(tabKey);
+  sessionStorage.removeItem('studio.browse.library.tab');
   localStorage.removeItem(tabKey);
   host = document.createElement('div');
   document.body.append(host);
@@ -47,6 +48,7 @@ afterEach(() => {
   act(() => root.unmount());
   host.remove();
   sessionStorage.removeItem(tabKey);
+  sessionStorage.removeItem('studio.browse.library.tab');
   localStorage.removeItem(tabKey);
   vi.unstubAllGlobals();
 });
