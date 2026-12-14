@@ -9,11 +9,13 @@
 pub mod denoise;
 pub mod dither;
 pub mod encode;
+pub mod harmony;
 pub mod lifter;
 pub mod loudness;
 pub mod mastering;
 pub mod naturalize;
 pub mod quality;
+pub mod reback;
 
 mod convolve;
 pub mod limiter;
@@ -60,8 +62,10 @@ impl Stereo {
     pub fn keep_below(&mut self, ceiling: f32) {
         let peak = self.peak();
         if peak > ceiling {
-            let gain = ceiling / peak;
-            self.left.iter_mut().chain(self.right.iter_mut()).for_each(|sample| *sample *= gain);
+            let gain = f64::from(ceiling) / f64::from(peak);
+            self.left.iter_mut().chain(self.right.iter_mut()).for_each(|sample| {
+                *sample = ((f64::from(*sample) * gain) as f32).clamp(-ceiling, ceiling);
+            });
         }
     }
 }
