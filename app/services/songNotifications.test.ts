@@ -5,6 +5,7 @@ beforeEach(() => {
   vi.spyOn(navigator, 'platform', 'get').mockReturnValue('Win32');
 });
 afterEach(() => {
+  localStorage.removeItem('studio.notifications.songReady');
   vi.unstubAllGlobals();
   vi.restoreAllMocks();
 });
@@ -23,6 +24,16 @@ function nativeDesktop(enabled: boolean, notification: () => Promise<boolean> = 
 }
 
 describe('native Windows song completion alerts', () => {
+  it('keeps an existing fork opt-out during the move to native preferences', async () => {
+    localStorage.setItem('studio.notifications.songReady', '0');
+    const invoke = nativeDesktop(false);
+    expect(await sendWindowsSongNotification('Do not show')).toBe(false);
+    expect(invoke.mock.calls).toEqual([
+      ['set_song_notification_preference', { enabled: false }],
+      ['song_notification_preference'],
+    ]);
+    expect(localStorage.getItem('studio.notifications.songReady')).toBeNull();
+  });
   it('sends one alert containing the actual song title', async () => {
     const invoke = nativeDesktop(true);
     expect(await sendCompletedSongsNotification([{ title: 'Lofi Rainy Days' }], messages)).toBe(true);
