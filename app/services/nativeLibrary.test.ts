@@ -443,6 +443,20 @@ describe('mapNativeLibrarySong', () => {
     expect(mapNativeLibrarySong({ ...nativeSong, metadata: null }).rating).toBeUndefined();
   });
 
+  it('recovers resolved seeds and score for legacy YuE2 songs without replaying the old voice', () => {
+    const record = { ...nativeSong, engine_id: 'yue2-cpp',
+      generation_settings: { seed: -1, lm_seed: null, abc: '', steps: 17 },
+      replay_request: { seed: '0', abc: 'X:1\nK:C\nCDE', semantic_tokens: 'do not restore' },
+      metadata: { lm_seed: 4294967295 },
+    };
+    expect(mapNativeLibrarySong(record).generationParams).toEqual({
+      seed: 0, lm_seed: 4294967295, abc: record.replay_request.abc, steps: 17,
+    });
+    const settings = { seed: 22, lm_seed: 42, abc: 'Edited' };
+    expect(mapNativeLibrarySong({ ...record, generation_settings: settings }).generationParams).toEqual(settings);
+    expect(mapNativeLibrarySong({ ...record, engine_id: 'audio.cpp' }).generationParams).toEqual(record.generation_settings);
+  });
+
   it('uses the native media route only when the library record has audio', () => {
     const withAudio = mapNativeLibrarySong({
       id: 'song id/with space',

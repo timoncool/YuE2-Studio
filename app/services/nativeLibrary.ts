@@ -112,6 +112,29 @@ export function cloudMusicModelName(song: Song): string | undefined {
   return typeof name === 'string' && name.trim() ? name : cloudMusicModel(song);
 }
 
+/** Old YuE2 records may keep a random placeholder in the submitted settings. Only
+ * recover the rendered score and sound/LM seeds, never the old performance tokens. */
+function savedParameters(song: NativeLibrarySong) {
+  const settings = song.generation_settings ?? undefined;
+  if (song.engine_id !== 'yue2-cpp') return settings;
+  const replay = song.replay_request as Record<string, unknown> | undefined;
+  const sources = [settings, replay, song.metadata];
+  const resolved: Record<string, unknown> = {};
+  for (const key of ['seed', 'lm_seed']) {
+    for (const source of sources) {
+      const raw = source?.[key];
+      const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
+      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
+        resolved[key] = value;
+        break;
+      }
+    }
+  }
+  const abc = sources.map(source => source?.abc).find(value => typeof value === 'string' && value.trim());
+  if (abc) resolved.abc = abc;
+  return Object.keys(resolved).length ? { ...settings, ...resolved } : settings;
+}
+
 export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
   const metadata = song.metadata ?? {};
   const tags = Array.isArray(metadata.tags) ? metadata.tags.filter((tag): tag is string => typeof tag === 'string') : [];
@@ -162,7 +185,7 @@ export function mapNativeLibrarySong(song: NativeLibrarySong): Song {
     bpm: numberMetadata(metadata, 'bpm'),
     keyScale: stringMetadata(metadata, 'key_scale') ?? stringMetadata(metadata, 'keyScale'),
     timeSignature: stringMetadata(metadata, 'time_signature') ?? stringMetadata(metadata, 'timeSignature'),
-    generationParams: song.generation_settings ?? undefined,
+    generationParams: savedParameters(song),
     nativeReplayAvailable: song.replay_available ?? Boolean(song.replay_request && song.audio_codes),
     replayModelFiles: song.replay_model_files,
     cutShort: song.cut_short,
