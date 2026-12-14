@@ -1,9 +1,10 @@
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ChoiceTabs } from './DevicePicker';
-import { BarChart3, Bell, Boxes, Bug, Cloud, Gauge, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
+import { BarChart3, Bell, Boxes, Bug, Cloud, Gauge, FolderOpen, Headphones, Image as ImageIcon, Info, Monitor, Plug, User as UserIcon, X } from 'lucide-react';
 import { SiGithub } from '@icons-pack/react-simple-icons';
 import { useAuth } from '../context/AuthContext';
 import { useI18n } from '../context/I18nContext';
+import { studioAdditions } from '../i18n/studioAdditions';
 import { LANGUAGE_NAMES, type Language } from '../i18n/translations';
 import { ProviderSettings } from './ProviderSettings';
 import { Select } from './kit/Select';
@@ -18,6 +19,11 @@ import { AgentPanel } from './AgentPanel';
 import { FileTagSettings } from './FileTagSettings';
 import { supportsWindowsSongNotifications } from '../services/songNotifications';
 import { NotificationSettings } from './NotificationSettings';
+import { MusicLocationSettings } from './MusicLocationSettings';
+import { RuntimeSettings } from './RuntimeSettings';
+import { Switch } from './kit/Switch';
+import { immersiveVisualizer, onImmersiveVisualizer, setImmersiveVisualizer } from '../services/visualizerState';
+import { persistentLibraryStrings, setPersistentFiltersEnabled, usePersistentFilters } from '../services/libraryBrowsePreferences';
 import { HubSettings } from './HubSettings';
 import { STUDIO_REPO_URL, STUDIO_SITE_URL, type ReportFacts } from '../services/issueReport';
 import { ProblemReportDialog } from './ProblemReportDialog';
@@ -45,7 +51,7 @@ import { setUiScale, storedUiScale, UI_SCALE_EVENT, UI_SCALE_MAX, UI_SCALE_MIN, 
 /// The assistant and the karaoke recogniser are not sections of their own: they
 /// are set up where they are installed, on the models page. Having both was one
 /// capability drawn twice, and the two drawings disagreed.
-const sectionIds = ['account', 'models', 'engines', 'engine', 'cloud', 'agent', 'covers', 'interface', 'privacy', 'notifications', 'about'] as const;
+const sectionIds = ['account', 'models', 'engines', 'engine', 'cloud', 'agent', 'covers', 'interface', 'privacy', 'notifications', 'runtime', 'music', 'about'] as const;
 type SectionId = typeof sectionIds[number];
 
 export function isSettingsTarget(value: unknown): value is string {
@@ -78,6 +84,9 @@ interface SettingsModalProps {
 export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, onNavigate, onClose, theme, onToggleTheme }) => {
   const { user, setDisplayName } = useAuth();
   const { t, language, setLanguage } = useI18n();
+  const persistentFilters = usePersistentFilters();
+  const [immersive, setImmersive] = useState(immersiveVisualizer);
+  useEffect(() => onImmersiveVisualizer(setImmersive), []);
   const [requested, focus] = target.split(':');
   // engines live in the models section now; their old addresses still lead there
   const section = requested === 'engines' ? 'models' : requested;
@@ -133,6 +142,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
     { id: 'interface', label: t('appearance'), hint: t('interfaceSectionHint'), icon: <Monitor size={16} /> },
     { id: 'privacy', label: t('privacySection'), hint: t('privacySectionHint'), icon: <BarChart3 size={16} /> },
     ...(supportsWindowsSongNotifications() ? [{ id: 'notifications' as const, label: t('shellNotificationsSection'), hint: t('shellNotificationsSectionHint'), icon: <Bell size={16} /> }] : []),
+    { id: 'runtime', label: t('shellRuntimeSection'), hint: t('shellRuntimeSectionHint'), icon: <Headphones size={16} /> },
+    { id: 'music', label: t('musicLocationTitle'), hint: t('musicLocationSectionHint'), icon: <FolderOpen size={16} /> },
     { id: 'about', label: t('about'), hint: t('aboutSectionHint'), icon: <Info size={16} /> },
   ];
 
@@ -238,6 +249,8 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             {section === 'agent' && <AgentPanel />}
             {section === 'privacy' && <div className="space-y-8"><HubSettings /><FileTagSettings /></div>}
             {section === 'notifications' && <NotificationSettings />}
+            {section === 'runtime' && <RuntimeSettings />}
+            {section === 'music' && <MusicLocationSettings />}
 
             {section === 'interface' && (
               <div className="max-w-lg space-y-6">
@@ -273,6 +286,10 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                     options={[{ id: 'light', label: t('light') }, { id: 'dark', label: t('dark') }]} />
                 </div>
 
+                <Switch checked={persistentFilters} onChange={setPersistentFiltersEnabled} label={persistentLibraryStrings[language].label} hint={persistentLibraryStrings[language].hint} />
+
+                <Switch checked={immersive} onChange={setImmersiveVisualizer} label={studioAdditions[language].fullVisualizer} />
+
                 <UiScaleSetting />
 
                 <SidebarExtrasSetting />
@@ -291,6 +308,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button type="button" onClick={() => setReporting(true)} className={ABOUT_LINK}><Bug size={14} aria-hidden="true" />{t('problemTitle')}</button>
                     <a href={STUDIO_REPO_URL} target="_blank" rel="noopener noreferrer" className={ABOUT_LINK}><SiGithub size={14} aria-hidden="true" />GitHub</a>
+                    <a href="https://acemusic.ai" target="_blank" rel="noopener noreferrer" className={ABOUT_LINK}>ACE Music</a>
                     {reporting && <ProblemReportDialog facts={reportFacts} onClose={() => setReporting(false)} />}
                   </div>
                 </div>
