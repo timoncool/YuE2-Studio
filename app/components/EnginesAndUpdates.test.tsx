@@ -457,6 +457,54 @@ it('groups catalogue variants by family and retains unknown models under their t
   }
 });
 
+it.each(['audio.cpp', 'hotstep'])('installs a recipe from the %s catalogue and cancels the selected download', async engine => {
+  const native = engine === 'hotstep';
+  const path = native ? '/v1/music/native/hotstep/night-high/install' : '/v1/music/audio-cpp/models/install';
+  const cancel = native ? '/v1/music/native/hotstep/install' : path;
+  const operations: [string, string, string][] = [];
+  let installing = false;
+  const profile = () => ({
+    id: 'night-high', label: 'Night Singer · Runtime · Q8', labels: { en: 'Night Singer' }, roles: { model: 'night_model' },
+    recipe: { family: 'night', title: 'Night Singer', variant: 'Q8', engine_title: 'Runtime', lyrics: true, fields: [] },
+    ready: false, total_bytes: 1000, missing_bytes: 1000, installable: true, install_path: path, adapters: [],
+    installing, download: installing ? { downloaded_bytes: 450, total_bytes: 1000, done: false } : null,
+  });
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if ((url === path || url === cancel) && options?.method) {
+      const { model } = JSON.parse(String(options.body));
+      operations.push([url, options.method, model]);
+      installing = options.method === 'POST';
+      return Response.json({ installing, cancelled: !installing });
+    }
+    if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ engine_installed: false, models: native ? [] : [profile()] });
+    if (url === '/v1/music/native/hotstep/profiles') return Response.json({ engine_installed: false, profiles: native ? [profile()] : [] });
+    if (url.endsWith('/profiles') || url === '/setup/catalog') return Response.json({ profiles: [] });
+    return Response.json({});
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  const settle = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await settle();
+    const row = host.querySelector('ul[aria-label="Night Singer"]')!;
+    expect(row.textContent).toContain('Q8');
+    await act(async () => row.querySelector<HTMLButtonElement>('button')!.click());
+    await settle();
+    expect(operations).toEqual([[path, 'POST', 'night-high']]);
+    expect(row.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('45');
+    await act(async () => row.querySelector<HTMLButtonElement>('button[aria-label="cancelDownload"]')!.click());
+    await settle();
+    expect(operations.at(-1)).toEqual([cancel, 'DELETE', 'night-high']);
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
+
 it('opens the engine targeted by Settings and keeps the same RVC install control in both tabs', async () => {
   vi.stubGlobal('fetch', vi.fn(async (url: string) => {
     if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
