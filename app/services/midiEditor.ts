@@ -33,7 +33,7 @@ export class MidiEditorLink {
   listen(): () => void {
     const onMessage = (event: MessageEvent) => {
       const data = event.data;
-      if (event.source !== this.frame.contentWindow || event.origin !== window.location.origin || data?.signal !== true) return;
+      if (!event.source || event.source !== this.frame.contentWindow || event.origin !== window.location.origin || data?.signal !== true) return;
       if (data.type === 'ready' || data.type === 'dirty') {
         this.onEvent(data as EditorEvent);
         return;
