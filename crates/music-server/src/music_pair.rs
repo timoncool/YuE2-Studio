@@ -454,7 +454,7 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
             refresh_engine_gpu_cache(state).await.map_err(anyhow::Error::msg)?;
             let plan = engine_device_plan(state).await.map_err(anyhow::Error::msg)?;
             if plan.options.backend == music_engine::yue_server::ComputeBackend::Hip {
-                let status = state.engine_hip.status().await;
+                let status = state.engine_hip.status(crate::planned_hip_card(state).await).await;
                 if let Some(reason) = status.reason {
                     anyhow::bail!("{reason}");
                 }
