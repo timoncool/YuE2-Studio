@@ -35,6 +35,16 @@ Windows build.
 - **Ask the score editor to change only the pitches** ([#659](https://github.com/timoncool/YuE2-Studio/issues/659)): select **Change note pitches only** next to Revise. If the revision also changes note lengths, barlines, voices, lyrics or line breaks, the editor keeps your original score.
 - **Start Studio on another port** ([#688](https://github.com/timoncool/YuE2-Studio/issues/688)): when Windows has reserved port 8791, quit Studio and set `YUE_STUDIO_PORT` to a free port before reopening it. The desktop connects to the service on that port. Update the address in any external MCP client that uses a fixed port. Reported by sulfatchlorid.
 
+- **Save ACE-Step references by name**: select a recording, give it a name and choose it again under Saved references. Studio remembers the link to the recording on this device. This is a timbre reference, not a trained voice. From [pull request #701](https://github.com/timoncool/YuE2-Studio/pull/701) by Code-Explode-Studios.
+- **Add several songs to an album at once**: select the songs in Library and choose an album for the selection rather than opening each song's menu separately.
+- **Copy a song ID for an MCP request** ([#674](https://github.com/timoncool/YuE2-Studio/issues/674)): select a saved track and copy its ID from the details panel. The ID follows the selection even when you filter the library. An unfinished generation has no saved song ID yet.
+- **Describe nine more Chinese instruments in Style** ([#694](https://github.com/timoncool/YuE2-Studio/issues/694)): the suggestions now include erhu, guqin, guzheng, dizi, xiao, sheng, suona, hulusi and yangqin. These are hints to the model, not isolated instrument tracks.
+
+- **Try eight Ruach Studio sound adapters for YuE2**: [goldhub's collection](https://huggingface.co/goldhub/Ruach_Studio_LoRAs) adds shofar, duduk and six Russian voice timbres: three contraltos, two baritenors and one bass. Start Style with `shofar` or `duduk` for the instruments and use AR at 0.5 or lower with ABC. The voices need no trigger. The author lists YuE2 3B, IRA and IRAE, not Flash. Compatibility in Studio is unverified. Non-commercial use only (CC BY-NC 4.0).
+
+- **Train a Flash sound adapter separately from the composer**: on a compatible HOT-Step Flash profile, choose DiT rather than LM. The trainer needs the matching DiT model and generated training data with audio latents. Switching targets changes the default window from 512 to 768 and asks you to confirm the new setup.
+- **Choose how closely to describe a reference by ear** ([#689](https://github.com/timoncool/YuE2-Studio/issues/689)): in Cover, try Fast first or select Detailed. The control checks which files are installed for your choice and offers the fast model when it is missing. You can start with a library song or an audio file.
+
 ### Changed
 
 - **YuE2 Studio is now Ultimate Music Studio (UMS)**: the project stays at the same GitHub address. The installer and update files still use the YuE2 Studio name, so you can update your existing installation.
@@ -52,6 +62,22 @@ Windows build.
 - **Stop a VST3 scan without losing the plug-ins you already found** ([#693](https://github.com/timoncool/YuE2-Studio/issues/693), [#706](https://github.com/timoncool/YuE2-Studio/issues/706)): cancelling the system scan keeps the previous list and the folders you added yourself. You can add a folder directly instead of waiting for a full scan. Reported by warningholger-maker and turchidag.
 - **See which part of a batch finished** ([#639](https://github.com/timoncool/YuE2-Studio/issues/639)): the notification accounts for how many takes you requested and how many finished. A failure to start HOT-Step for MiniMax Music3 is reported separately. Reported by Vebdigo.
 - **See where a request to the writing assistant stopped** ([#627](https://github.com/timoncool/YuE2-Studio/issues/627)): Studio distinguishes a local assistant that exited from one that is running but not responding, and reports when its address has changed. Reported by xiayefu.
+
+- **Choose a Flash memory mode without guessing what it turns off**: Serveurperso stages the work in Low VRAM mode and lets you set the decoder tile size. HOT-Step renders the whole song without a live preview in Low VRAM mode or with a Flash adapter. On audio.cpp, memory saving keeps streaming available, moves text encoding to the CPU and uses 64-frame decoder tiles.
+- **Check what an update will install**: the update screen shows the release highlights in your interface language and names the engines in the download list. You can close it if there is nothing to install or Studio could not retrieve the plan.
+- **Cancel a download in progress**: supported model and engine downloads, including HeartMuLa, now offer a Cancel button while files are arriving. You no longer have to quit Studio to stop the transfer.
+- **Clear finished saves without interrupting a file being written**: successful saves disappear from the Files panel after two seconds. Closing the panel clears finished items and errors, not active writes.
+- **Locate a quiet vocal in a Seed-VC mix** ([#673](https://github.com/timoncool/YuE2-Studio/issues/673)): the local log now shows levels for the isolated input, the converted voice and the vocal added to the mix. Look for `[Seed-VC] vocal mix` in `yue2-studio.log` before sharing any audio.
+- **Identify the actual RVC training error** ([#696](https://github.com/timoncool/YuE2-Studio/issues/696)): the failure report separates a trainer exit from the optional ONNX CUDA provider warning. Feature extraction can run on the CPU while the trainer uses a different backend.
+- **Give longer arrangements room to finish** ([#654](https://github.com/timoncool/YuE2-Studio/issues/654), [#657](https://github.com/timoncool/YuE2-Studio/issues/657), [#664](https://github.com/timoncool/YuE2-Studio/issues/664)): the automatic ABC limit now accounts for the source duration both when composing a score separately and when making a song. A 269.6-second source gets 5,400 tokens rather than 4,096. A limit you set manually still takes precedence.
+
+- **See when an engine will load on demand**: Create distinguishes a ready installation that loads when you start a song from an engine you unloaded manually. Use Resume to bring the latter back.
+- **Update ACE-Step and MiniMax Music3 on Windows from the catalogue**: the catalogue now lists the universal x64 runtime packages for both engines separately from their model files.
+- **Update the local writing assistant**: Windows CUDA 12.4 and 13.5 packages move from llama.cpp b12887 to b13269. The assistant model is a separate download.
+
+- **Start local karaoke with CrisperWhisper**: the recogniser list offers it first. You can still choose another recogniser for your language. If recognition fails, the message follows the song and recogniser you actually tried.
+- **Choose a GPU by device rather than list position**: Vulkan uses the device index even when the list is reordered. If CUDA is hidden by an environment setting, the diagnostic distinguishes that from a missing driver.
+- **See how far MIDI transcription got before you stopped it**: the job keeps the elapsed time and progress reached at cancellation instead of counting an interrupted file as complete.
 
 ### Fixed
 
@@ -80,6 +106,26 @@ Windows build.
 - **Use the duration you chose for MuLaCover** ([#641](https://github.com/timoncool/YuE2-Studio/issues/641)): a 40-second selection now reaches audio.cpp as 40 seconds instead of the 20-second default. Reported by chenqiang958-max.
 - **Retry a stalled update** ([#699](https://github.com/timoncool/YuE2-Studio/issues/699)): the downloader stops waiting after a minute with no incoming data. A slow download can still take longer than a minute as long as data keeps arriving.
 - **Download NVIDIA libraries when the server refuses partial requests** ([#705](https://github.com/timoncool/YuE2-Studio/issues/705)): Studio retries the file in a single transfer from the same official source. Reported by Spectr-20.
+
+- **Reopen Stable Audio Small after restarting Studio** ([#662](https://github.com/timoncool/YuE2-Studio/issues/662)): the saved audio.cpp selection no longer switches through MiniMax. Stable Audio Medium for HOT-Step is a separate package.
+- **Use an imported RVC checkpoint that specifies its sample rate in Hz** ([#675](https://github.com/timoncool/YuE2-Studio/issues/675)): an older native worker could interpret 40,000 Hz as 40,000 kHz. For this exact thousandfold mismatch, Auto can retry with an installed audio.cpp backend. Studio leaves the checkpoint and any explicit backend choice untouched.
+- **Keep a GPU visible when the system also lists a DLA accelerator** ([#702](https://github.com/timoncool/YuE2-Studio/issues/702)): Studio skips the non-graphics entry without changing the GPU indices used for memory readings. This does not add CUDA support for Windows on Arm.
+- **Use the right memory reading when deciding whether to keep a model loaded** ([#633](https://github.com/timoncool/YuE2-Studio/issues/633)): Studio recognises HIP as GPU execution. Auto no longer bases that decision on free memory from a different Vulkan adapter.
+- **See what the writing assistant can edit** ([#709](https://github.com/timoncool/YuE2-Studio/issues/709)): the assistant card and the hint in Simple mode now describe work on style and lyrics. For changes to the notes, use Revise in the score editor.
+- **Keep the selected tracks when opening imported MIDI in the editor**: Studio passes the result of your track and grid choices to the editor rather than reopening all the tracks in the original file.
+- **Keep the first ACE-Step error when switching engines** ([#678](https://github.com/timoncool/YuE2-Studio/issues/678)): if the process exits during the switch, its error is no longer overwritten by a later startup failure.
+- **Keep deck A playing when changing deck B** ([#632](https://github.com/timoncool/YuE2-Studio/issues/632)): reordering the list or finishing a late load on the second deck no longer resets the first deck's track and position.
+
+- **Keep tempo changes when importing MIDI into Create** ([#257](https://github.com/timoncool/YuE2-Studio/issues/257)): the editor can use the imported tempo map instead of applying the first tempo to the entire file. This does not guarantee alignment to a live recording without a tempo map.
+- **Avoid accepting a save from an old MIDI editor window** ([#667](https://github.com/timoncool/YuE2-Studio/issues/667)): Studio ignores messages from a detached editor. We did not reproduce the separately reported loss of MIDI meta events in a two-track export.
+
+- **Keep a completed recording when Windows briefly locks the destination**: Studio retries the final file operation rather than generating the music again. It leaves an existing file alone.
+- **Resume an interrupted music library move**: Studio checks the files already copied, reuses matching ones and copies missing media. It refuses to overwrite a different catalogue or changed recordings.
+- **Keep a training run from losing the GPU to a queued song** ([#655](https://github.com/timoncool/YuE2-Studio/issues/655), [#707](https://github.com/timoncool/YuE2-Studio/issues/707)): Studio checks whether training owns the card before other work starts. Wait for training to finish or stop it before retrying a render or separation.
+- **Keep karaoke highlighting on the sung words**: a missing first word no longer pushes highlighting past the next word, and an unsung outro does not borrow the timing of the last chorus.
+- **Match repeated lyrics to their own sections**: a numbered chorus keeps its words after an instrumental intro. Reimporting a score preserves repeated vocal section tags instead of treating an instrumental section as a place for lyrics.
+- **Retry a damaged engine installation**: Studio checks the installed runtime files against the catalogue even when a damaged file has the expected size. Cancelling a replacement keeps the previous installation.
+- **Keep adapter searches separate for ACE-Step and MiniMax**: the search checks the selected family and declared base instead of inferring compatibility from generic file keys. Full models are not offered as adapters.
 
 ## 2026-12-02 — 5.5.0
 
