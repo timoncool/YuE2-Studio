@@ -7,15 +7,19 @@ on:
   push:
     branches: [macos-window-check]
 
+permissions:
+  contents: read
+  actions: read
+
 jobs:
   check:
     runs-on: macos-15
     timeout-minutes: 20
     env:
-      VERSION: "5.5.0"
+      VERSION: "6.0.0"
       APP: "YuE2 Studio"
-      DMG: "YuE2-Studio-5.5.0-macos-arm64.dmg"
-      BUILD_RUN: "46981564576"
+      DMG: "YuE2-Studio-6.0.0-macos-arm64.dmg"
+      BUILD_RUN: "49526385235"
       PORT: "8791"
       GH_TOKEN: ${{ github.token }}
     steps:
@@ -70,6 +74,16 @@ jobs:
           lines=$(wc -l < page.txt); echo "first screen: $lines lines"; head -12 page.txt
           [ "$lines" -gt 5 ] || { echo "[ERROR] the first screen read back empty"; exit 1; }
           echo "[OK] $APP $VERSION: window open, first screen read through the MCP"
+          for view in create library adapters tools news; do
+            call ui_navigate "{\"view\":\"$view\"}" >nav.json
+            node -e "const r=require('./nav.json'); if(!r.result||r.result.isError) process.exit(1)"
+            sleep 2
+            call ui_read_page '{}' | text > "$view.txt"
+            grep -q '^Page:' "$view.txt"
+            test "$(wc -l < "$view.txt")" -gt 5
+            echo "[$view]"; head -4 "$view.txt"
+          done
+          test -s "$RUNNER_TEMP/shot-$VERSION.png"
       - name: Without a window, and stopped by --stop
         run: |
           bin="$(ls "$RUNNER_TEMP/$APP.app/Contents/MacOS" | grep -i studio | head -1)"
