@@ -203,8 +203,19 @@ fn shown_alone(device: &HipDevice, shown: &[HipDevice]) -> Result<(), String> {
 /// own, then confirmed by a second probe that sees only that device, as the engine will.
 #[cfg(windows)]
 pub(super) fn match_card(engine: &Path, address: PciAddress) -> Result<HipDevice, String> {
-    let device = device_at(address, &probe_devices(engine, None)?)?.clone();
-    shown_alone(&device, &probe_devices(engine, Some(device.ordinal))?)?;
+    match_listed(address, |visible| probe_devices(engine, visible))
+}
+
+/// The device at `address` in `probe(None)`, every device HIP lists, confirmed by `probe(Some(ordinal))`, the list
+/// with only that device shown. Each probe is a process of its own, so the machine may change between them: the
+/// match holds only while the second one still shows that device alone.
+#[cfg_attr(not(windows), allow(dead_code))]
+pub(super) fn match_listed(
+    address: PciAddress,
+    mut probe: impl FnMut(Option<u32>) -> Result<Vec<HipDevice>, String>,
+) -> Result<HipDevice, String> {
+    let device = device_at(address, &probe(None)?)?.clone();
+    shown_alone(&device, &probe(Some(device.ordinal))?)?;
     Ok(device)
 }
 

@@ -23452,6 +23452,111 @@ mod tests {
         assert_eq!(listed(Cpu, Some(&cards[0])), None);
     }
 
+    /// Every order Vulkan and HIP may list a machine's cards in, and a machine HIP numbers anew between the two
+    /// probes: the card matched for HIP is the chosen card itself, or there is no match. Never another card.
+    #[test]
+    fn hip_matches_the_chosen_card_in_every_order_or_not_at_all() {
+        use music_engine::yue_server::HipDevice;
+        fn orders(items: &[usize]) -> Vec<Vec<usize>> {
+            if items.len() <= 1 {
+                return vec![items.to_vec()];
+            }
+            (0..items.len()).flat_map(|first| {
+                let mut rest = items.to_vec();
+                let first = rest.remove(first);
+                orders(&rest).into_iter().map(move |mut order| { order.insert(0, first); order })
+            }).collect()
+        }
+        // The physical cards machines are made of: name, vendor, PCI device id, memory in GiB and PCI bus.
+        let pool: [(&str, u32, u32, u64, u8); 5] = [
+            ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x03),
+            ("AMD Radeon(TM) Graphics", 0x1002, 0x164E, 2, 0x0f),
+            ("AMD Radeon RX 7900 XT", 0x1002, 0x7448, 20, 0x08),
+            ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x0c), // the first one's twin, in another slot
+            ("NVIDIA GeForce RTX 4090", 0x10de, 0x2684, 24, 0x01),
+        ];
+        let at = |bus: u8| format!("0000:{bus:02x}:00.0");
+        // HIP's list in `order`, and what a probe shows of it: all of it, or with HIP_VISIBLE_DEVICES the one device.
+        let hip_list = |order: &[usize]| -> Vec<HipDevice> {
+            order.iter().enumerate().map(|(ordinal, card)| {
+                let (name, _, _, gib, bus) = pool[*card];
+                HipDevice { ordinal: ordinal as u32, pci: at(bus), name: name.into(), memory_bytes: gib << 30 }
+            }).collect()
+        };
+        let shown = |list: &[HipDevice], visible: Option<u32>| -> Vec<HipDevice> {
+            match visible {
+                None => list.to_vec(),
+                Some(ordinal) => list.get(ordinal as usize).map(|device| vec![HipDevice { ordinal: 0, ..device.clone() }]).unwrap_or_default(),
+            }
+        };
+        let packaged = |card: &VulkanGpu, pci: &HashMap<String, VulkanPci>| {
+            card.vendor == 0x1002 && engine_hip::has_package(pci[&card.identity].device_id)
+        };
+        let (mut matched, mut refused) = (0, 0);
+        for machine in (1u32..1 << pool.len()).filter(|machine| machine.count_ones() <= 4) {
+            let present: Vec<usize> = (0..pool.len()).filter(|card| machine & 1 << card != 0).collect();
+            // HIP lists every AMD card, with a package or without; it never lists the NVIDIA card.
+            let amd: Vec<usize> = present.iter().copied().filter(|card| pool[*card].1 == 0x1002).collect();
+            let hip_orders = orders(&amd);
+            for vulkan_order in orders(&present) {
+                let cards: Vec<VulkanGpu> = vulkan_order.iter().enumerate().map(|(index, card)| {
+                    let (name, vendor, _, gib, bus) = pool[*card];
+                    test_vulkan_gpu(index as u32, &format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), vendor, name, gib)
+                }).collect();
+                let pci: HashMap<String, VulkanPci> = vulkan_order.iter().map(|card| {
+                    let (_, _, device_id, _, bus) = pool[*card];
+                    (format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), VulkanPci { device_id, address: Some(engine_hip::PciAddress { bus, device: 0, function: 0 }) })
+                }).collect();
+                let choices = std::iter::once(None).chain(cards.iter().map(|card| Some(hardware::GpuChoice::Uuid(card.identity.clone()))));
+                for choice in choices {
+                    let Some(card) = hip_choice(&cards, &pci, choice.as_ref()).unwrap() else {
+                        assert!(choice.is_none() && !cards.iter().any(|card| packaged(card, &pci)), "Auto takes a card whenever one has a package");
+                        continue;
+                    };
+                    let Some(hip) = hip_card(card, &pci) else {
+                        assert_eq!(card.vendor, 0x10de, "only a card that is not AMD's has no HIP view");
+                        continue;
+                    };
+                    if choice.is_none() {
+                        // Auto: the largest AMD card with a package, the first of equals in Vulkan's order.
+                        let largest = cards.iter().filter(|other| packaged(other, &pci)).map(|other| other.memory_bytes).max().unwrap();
+                        let first = cards.iter().find(|other| packaged(other, &pci) && other.memory_bytes == largest).unwrap();
+                        assert_eq!(card.index, first.index);
+                    }
+                    // A chosen card without a package is matched here too; the package check refuses it later.
+                    let address = hip.address.unwrap();
+                    let card_at = at(address.bus);
+                    for hip_order in &hip_orders {
+                        let listed = hip_list(hip_order);
+                        // A machine that stays as it is: always the chosen card itself.
+                        let device = engine_hip::match_listed(address, |visible| Ok(shown(&listed, visible))).unwrap();
+                        assert_eq!((device.pci.as_str(), device.name.as_str()), (card_at.as_str(), card.name.as_str()));
+                        assert_eq!(listed[device.ordinal as usize].pci, card_at);
+                        // HIP numbers the cards anew between the two probes: a match only while that ordinal still
+                        // shows the chosen card, which the engine started with it will then see.
+                        for later in &hip_orders {
+                            let renumbered = hip_list(later);
+                            let outcome = engine_hip::match_listed(address, |visible| {
+                                Ok(if visible.is_none() { shown(&listed, None) } else { shown(&renumbered, visible) })
+                            });
+                            assert_eq!(outcome.is_ok(), renumbered[device.ordinal as usize].pci == card_at);
+                            if let Ok(device) = outcome {
+                                assert_eq!(renumbered[device.ordinal as usize].pci, card_at);
+                                matched += 1;
+                            } else {
+                                refused += 1;
+                            }
+                        }
+                        // The card gone before the first probe: no match, and so no other card.
+                        let without: Vec<HipDevice> = listed.iter().filter(|device| device.pci != card_at).cloned().collect();
+                        assert!(engine_hip::match_listed(address, |visible| Ok(shown(&without, visible))).is_err());
+                    }
+                }
+            }
+        }
+        assert!(matched > 0 && refused > 0, "{matched} renumbered machines matched, {refused} refused");
+    }
+
     #[test]
     fn hip_keeps_a_chosen_vulkan_identity_and_resolves_its_card() {
         use hardware::GpuChoice;
