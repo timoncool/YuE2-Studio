@@ -42,9 +42,9 @@ export const SAMPLES = [
 export const STRINGS = {
   hu: {
     label: 'Magyar',
-    title: 'Ultimate Music Studio — zenekészítés YuE2, ACE-Step és MiniMax modellekkel',
-    description: 'Készíts dalokat YuE2, ACE-Step és MiniMax modellekkel egy stúdióban. Hozd egy könyvtárba a sávokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj másik hangot az RVC-vel.',
-    heroTitle: 'YuE2, ACE-Step és MiniMax egyetlen zenei stúdióban',
+    title: 'Ultimate Music Studio — zenekészítés YuE2, ACE Music V1 Flash, ACE-Step és MiniMax modellekkel',
+    description: 'Készíts dalokat YuE2, ACE Music V1 Flash, ACE-Step és MiniMax modellekkel egy stúdióban. Hozd egy könyvtárba a sávokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj másik hangot az RVC-vel.',
+    heroTitle: 'YuE2, ACE Music V1 Flash, ACE-Step és MiniMax egyetlen zenei stúdióban',
     heroLead: 'Dalkészítéskor válassz modellt és motort. A YuE2 kottája szerkeszthető, és új felvétel készíthető belőle. Hozd át a dalokat és a lejátszási listákat az ACE-Step Studióból vagy a MiniMax Music3 Studióból, hallgasd meg az eredetit, és hasonlítsd össze az új felvételekkel. A helyi motorok a gépeden futnak. Az OpenRouter zenei modelljei is elérhetők.',
     ctaDownload: 'Letöltés Windowsra',
     ctaSource: 'Forráskód a GitHubon',
@@ -159,9 +159,9 @@ export const STRINGS = {
 
   en: {
     label: 'English',
-    title: 'Ultimate Music Studio — make music with YuE2, ACE-Step and MiniMax',
-    description: 'Make songs with YuE2, ACE-Step and MiniMax in one studio. Bring your tracks and playlists into a shared library, compare takes and try another voice with RVC.',
-    heroTitle: 'YuE2, ACE-Step and MiniMax in one music studio',
+    title: 'Ultimate Music Studio — make music with YuE2, ACE Music V1 Flash, ACE-Step and MiniMax',
+    description: 'Make songs with YuE2, ACE Music V1 Flash, ACE-Step and MiniMax in one studio. Bring your tracks and playlists into a shared library, compare takes and try another voice with RVC.',
+    heroTitle: 'YuE2, ACE Music V1 Flash, ACE-Step and MiniMax in one music studio',
     heroLead: 'Choose a model and engine when you create a song. With YuE2 you can edit the score and render another take. Bring in songs and playlists from ACE-Step Studio or MiniMax Music3 Studio, play the originals and compare them with new takes. Local engines run on your computer. OpenRouter music models are also available.',
     ctaDownload: 'Download for Windows',
     ctaSource: 'Source on GitHub',
@@ -277,9 +277,9 @@ export const STRINGS = {
 
   ru: {
     label: 'Русский',
-    title: 'Ultimate Music Studio — создание музыки с YuE2, ACE-Step и MiniMax',
-    description: 'YuE2, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC.',
-    heroTitle: 'YuE2, ACE-Step и MiniMax в одной музыкальной студии',
+    title: 'Ultimate Music Studio — создание музыки с YuE2, ACE Music V1 Flash, ACE-Step и MiniMax',
+    description: 'YuE2, ACE Music V1 Flash, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC.',
+    heroTitle: 'YuE2, ACE Music V1 Flash, ACE-Step и MiniMax в одной музыкальной студии',
     heroLead: 'Выберите модель и движок при создании песни. В YuE2 можно поправить ноты и записать новый дубль по той же партитуре. Перенесите песни и плейлисты из ACE-Step Studio или MiniMax Music3 Studio, чтобы слушать оригиналы и сравнивать дубли в одной библиотеке. Локальные движки работают на вашем компьютере. Также доступны музыкальные модели OpenRouter.',
     ctaDownload: 'Скачать для Windows',
     ctaSource: 'Исходники на GitHub',
@@ -395,9 +395,9 @@ export const STRINGS = {
 
   zh: {
     label: '中文',
-    title: 'Ultimate Music Studio — 使用 YuE2、ACE-Step 和 MiniMax 创作音乐',
-    description: '在同一款音乐工作室中使用 YuE2、ACE-Step 和 MiniMax。导入曲目和播放列表，比较不同版本，并通过 RVC 尝试其他音色。',
-    heroTitle: '一个音乐工作室，支持 YuE2、ACE-Step 和 MiniMax',
+    title: 'Ultimate Music Studio — 使用 YuE2、ACE Music V1 Flash、ACE-Step 和 MiniMax 创作音乐',
+    description: '在同一款音乐工作室中使用 YuE2、ACE Music V1 Flash、ACE-Step 和 MiniMax。导入曲目和播放列表，比较不同版本，并通过 RVC 尝试其他音色。',
+    heroTitle: '一个音乐工作室，支持 YuE2、ACE Music V1 Flash、ACE-Step 和 MiniMax',
     heroLead: '创作歌曲时可以选择模型和引擎。使用 YuE2 时，可以编辑乐谱，再按同一份乐谱生成新版本。从 ACE-Step Studio 或 MiniMax Music3 Studio 导入歌曲和播放列表，在同一个音乐库中播放原曲并比较不同版本。本地引擎在你的电脑上运行，也可以选择 OpenRouter 的音乐模型。',
     ctaDownload: '下载 Windows 版',
     ctaSource: 'GitHub 源代码',
@@ -513,9 +513,9 @@ export const STRINGS = {
 
   ja: {
     label: '日本語',
-    title: 'Ultimate Music Studio — YuE2、ACE-Step、MiniMax で音楽制作',
-    description: 'YuE2、ACE-Step、MiniMax をひとつの音楽スタジオで。曲とプレイリストを取り込み、テイクを聴き比べ、RVC で別の歌声を試せます。',
-    heroTitle: 'YuE2、ACE-Step、MiniMax をひとつの音楽スタジオで',
+    title: 'Ultimate Music Studio — YuE2、ACE Music V1 Flash、ACE-Step、MiniMax で音楽制作',
+    description: 'YuE2、ACE Music V1 Flash、ACE-Step、MiniMax をひとつの音楽スタジオで。曲とプレイリストを取り込み、テイクを聴き比べ、RVC で別の歌声を試せます。',
+    heroTitle: 'YuE2、ACE Music V1 Flash、ACE-Step、MiniMax をひとつの音楽スタジオで',
     heroLead: '曲を作るときにモデルとエンジンを選べます。YuE2 では楽譜を編集して、同じ譜面から別のテイクを作れます。ACE-Step Studio や MiniMax Music3 Studio の曲とプレイリストを取り込むと、元の曲と新しいテイクを同じライブラリで聴き比べられます。ローカルエンジンはお使いのパソコンで動作し、OpenRouter の音楽モデルも選べます。',
     ctaDownload: 'Windows 版をダウンロード',
     ctaSource: 'GitHub のソース',
@@ -631,9 +631,9 @@ export const STRINGS = {
 
   ko: {
     label: '한국어',
-    title: 'Ultimate Music Studio — YuE2, ACE-Step, MiniMax로 음악 만들기',
-    description: 'YuE2, ACE-Step, MiniMax로 한 스튜디오에서 음악을 만드세요. 곡과 플레이리스트를 가져오고, 테이크를 비교하고, RVC로 다른 목소리를 들어 볼 수 있습니다.',
-    heroTitle: '한 음악 스튜디오에서 만나는 YuE2, ACE-Step, MiniMax',
+    title: 'Ultimate Music Studio — YuE2, ACE Music V1 Flash, ACE-Step, MiniMax로 음악 만들기',
+    description: 'YuE2, ACE Music V1 Flash, ACE-Step, MiniMax로 한 스튜디오에서 음악을 만드세요. 곡과 플레이리스트를 가져오고, 테이크를 비교하고, RVC로 다른 목소리를 들어 볼 수 있습니다.',
+    heroTitle: '한 음악 스튜디오에서 만나는 YuE2, ACE Music V1 Flash, ACE-Step, MiniMax',
     heroLead: '곡을 만들 때 모델과 엔진을 선택하세요. YuE2에서는 악보를 수정한 다음 같은 악보로 새 테이크를 만들 수 있습니다. ACE-Step Studio나 MiniMax Music3 Studio에서 곡과 플레이리스트를 가져와 한 라이브러리에서 원곡과 새 테이크를 비교하세요. 로컬 엔진은 내 컴퓨터에서 실행되며 OpenRouter 음악 모델도 선택할 수 있습니다.',
     ctaDownload: 'Windows용 다운로드',
     ctaSource: 'GitHub 소스',
@@ -748,9 +748,9 @@ export const STRINGS = {
   },
   pt: {
     label: 'Português',
-    title: 'Ultimate Music Studio — crie música com YuE2, ACE-Step e MiniMax',
-    description: 'Crie músicas com YuE2, ACE-Step e MiniMax num único estúdio. Importe faixas e listas de reprodução, compare versões e experimente outras vozes com RVC.',
-    heroTitle: 'YuE2, ACE-Step e MiniMax num único estúdio de música',
+    title: 'Ultimate Music Studio — crie música com YuE2, ACE Music V1 Flash, ACE-Step e MiniMax',
+    description: 'Crie músicas com YuE2, ACE Music V1 Flash, ACE-Step e MiniMax num único estúdio. Importe faixas e listas de reprodução, compare versões e experimente outras vozes com RVC.',
+    heroTitle: 'YuE2, ACE Music V1 Flash, ACE-Step e MiniMax num único estúdio de música',
     heroLead: 'Escolha o modelo e o motor ao criar uma música. Com o YuE2, pode editar a partitura e gerar outra versão. Importe músicas e listas de reprodução do ACE-Step Studio ou do MiniMax Music3 Studio para ouvir as gravações originais e comparar versões na mesma biblioteca. Os motores locais funcionam no seu computador. Também pode escolher modelos de música do OpenRouter.',
     ctaDownload: 'Descarregar para Windows',
     ctaSource: 'Código no GitHub',

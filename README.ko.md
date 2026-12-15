@@ -4,13 +4,15 @@
 
 *All models. All engines. One studio.* · **ex YuE2 Studio**
 
-[English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · **한국어** · [Português](README.pt.md)
+[English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · **한국어** · [Português](README.pt.md) · [Magyar](README.hu.md)
 
-YuE2, ACE-Step, MiniMax로 한 스튜디오에서 음악을 만드세요. 곡과 플레이리스트를 가져오고, 테이크를 비교하고, RVC로 다른 목소리를 들어 볼 수 있습니다.
+YuE2, ACE Music V1 Flash, ACE-Step, MiniMax로 한 스튜디오에서 음악을 만드세요. 곡과 플레이리스트를 가져오고, 테이크를 비교하고, RVC로 다른 목소리를 들어 볼 수 있습니다.
 
 [Ultimate Music Studio 다운로드](https://github.com/timoncool/YuE2-Studio/releases/latest) · [프로젝트 사이트](https://timoncool.github.io/YuE2-Studio/ko.html) · [프로젝트 후원](DONATE.ko.md)
 
 ## 첫 곡 만들기
+
+Windows x64용 설치 프로그램과 포터블 ZIP, Linux x86-64용 DEB와 AppImage, Apple Silicon Mac용 DMG를 제공합니다. 처음 실행할 때 선택한 모델에 필요한 구성 요소와 가중치를 설치하세요.
 
 ### 6.0 · ACE Music V1 Flash
 
@@ -22,9 +24,7 @@ ABC를 켜면 악보부터 만들고 끄면 곧바로 음악을 생성합니다.
 
 6.0에는 YuE2용 Ruach FTW 4.6B v1과 v2, 전체 화면 가사 편집, 다이내믹스와 주파수 균형, 스테레오 폭의 로컬 분석도 추가되었습니다. [Flash 가이드(영어)](guides/en/creating-music.md#ace-music-v1-flash)
 
-Windows x64용 설치 프로그램과 포터블 ZIP, Linux x86-64용 DEB와 AppImage, Apple Silicon Mac용 DMG를 제공합니다. 처음 실행할 때 선택한 모델에 필요한 구성 요소와 가중치를 설치하세요.
-
-**생성** 화면에서 YuE2와 설치된 모델 프로필을 선택하세요. 스타일과 가사를 입력하거나 예제를 불러오세요. **생성**을 누른 뒤 **라이브러리**에서 완성된 곡을 재생할 수 있습니다.
+**생성** 화면에서 ACE Music V1 Flash와 설치된 모델 프로필을 선택하세요. 스타일과 가사를 입력하거나 예제를 불러오세요. **생성**을 누른 뒤 **라이브러리**에서 완성된 곡을 재생할 수 있습니다.
 
 ## 라이브러리 이전
 
