@@ -775,6 +775,20 @@ mod tests {
     }
 
     #[test]
+    fn matching_adds_no_device_id_to_the_packages() {
+        // The match tells which ROCm device a card is; a device id alone does not make another architecture
+        // HIP's. Of every PCI device id, exactly the ones 6.0 published take a package.
+        let packaged: Vec<_> = (0..=u32::from(u16::MAX))
+            .filter(|id| has_package(*id))
+            .map(|id| (id, gfx_of(&format!("{id:04X}")).expect("a packaged id names its gfx")))
+            .collect();
+        assert_eq!(packaged, [
+            (0x13C0, Gfx::Gfx1036),
+            (0x7448, Gfx::Gfx1100), (0x7449, Gfx::Gfx1100), (0x744A, Gfx::Gfx1100), (0x744C, Gfx::Gfx1100), (0x745E, Gfx::Gfx1100),
+        ]);
+    }
+
+    #[test]
     fn hip_pci_addresses_read_only_in_domain_zero() {
         assert_eq!(PciAddress::from_hip("0000:03:00.0"), Some(xtx_address()));
         assert_eq!(PciAddress::from_hip("0000:0F:00.0"), Some(PciAddress { bus: 15, device: 0, function: 0 }));
