@@ -1,11 +1,13 @@
 <div align="center">
 
 <!-- studio family tabs -->
-[![YuE2 Studio](https://img.shields.io/badge/YuE2_Studio-songs_with_a_score-ec4899?style=for-the-badge)](https://github.com/timoncool/YuE2-Studio) [![MiniMax Music3 Studio](https://img.shields.io/badge/MiniMax_Music3_Studio-full--length_tracks-3f3f46?style=for-the-badge)](https://github.com/timoncool/MiniMax-Music3-Studio) [![ACE-Step Studio](https://img.shields.io/badge/ACE--Step_Studio-Suno_at_home-3f3f46?style=for-the-badge)](https://github.com/timoncool/ACE-Step-Studio)
+[![Ultimate Music Studio](https://img.shields.io/badge/Ultimate_Music_Studio-UMS-ec4899?style=for-the-badge)](https://github.com/timoncool/YuE2-Studio) [![MiniMax Music3 Studio](https://img.shields.io/badge/MiniMax_Music3_Studio-full--length_tracks-3f3f46?style=for-the-badge)](https://github.com/timoncool/MiniMax-Music3-Studio) [![ACE-Step Studio](https://img.shields.io/badge/ACE--Step_Studio-Suno_at_home-3f3f46?style=for-the-badge)](https://github.com/timoncool/ACE-Step-Studio)
 
 <img src="docs/logo.png" alt="" width="112" height="112" />
 
-# YuE2 Studio
+# Ultimate Music Studio (UMS)
+
+*All models. All engines. One studio.* · **ex YuE2 Studio**
 
 **Create songs with YuE2, ACE-Step and MiniMax. Bring your tracks into one library and compare takes made with different engines.**
 
@@ -20,7 +22,7 @@
 
 **English** · [Русский](https://timoncool.github.io/YuE2-Studio/ru.html) · [中文](https://timoncool.github.io/YuE2-Studio/zh.html) · [日本語](https://timoncool.github.io/YuE2-Studio/ja.html) · [한국어](https://timoncool.github.io/YuE2-Studio/ko.html) · [Português](https://timoncool.github.io/YuE2-Studio/pt.html) · [Magyar](https://timoncool.github.io/YuE2-Studio/hu.html) ([README](README.hu.md))
 
-![YuE2 Studio](docs/screenshots/en-01-create.png)
+![Ultimate Music Studio](docs/screenshots/en-01-create.png)
 
 </div>
 
@@ -202,13 +204,23 @@ Which card runs which part, Linux and AMD details: [Get started](guides/en/getti
 
 ## Quick start
 
+### 6.0 · ACE Music V1 Flash
+
+Choose ACE Music V1 Flash in Create. Start with Serveurperso and Low VRAM on Auto. Install one preset, not all ten. HOT-Step and audio.cpp are alternatives.
+
+Try 30 seconds. In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
+
+Enable ABC to compose a score first, or turn it off to go straight to audio. Use Serveurperso for your own ABC. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
+
+Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and local analysis of dynamics, frequency balance and stereo width. [Flash guide](guides/en/creating-music.md#ace-music-v1-flash)
+
 1. **Install** — run `YuE2.Studio_x.y.z_x64-setup.exe` from the
    [latest release](https://github.com/timoncool/YuE2-Studio/releases/latest), or unzip the
    portable archive anywhere and run `YuE2-Studio.exe`.
 2. **Choose a model set** — the first screen preselects the set your card can run. Press
    download; it fetches only what is missing and resumes if interrupted.
 3. **Create** — write a style and lyrics, or load one of the examples, and press Create.
-   The engine starts by itself and the song lands in your library with its score.
+   The engine starts automatically and saves the song to your library.
 
 Everything the studio owns stays in its own folder beside `YuE2-Studio.exe`; deleting the folder
 removes the studio. The installed version updates itself. When the installer stops on WebView2,
@@ -239,6 +251,21 @@ On our RTX 4090 with the models loaded:
 - **ACE-Step 1.5 Turbo** — 30 seconds of music in under half a second.
 - **MiniMax Music 3**, Minimal set — about three times faster than real time.
 - **RVC** — a new voice for a 30-second vocal in under 0.3 seconds.
+
+### ACE Music V1 Flash · RTX 4090 · Windows · CUDA 13.5
+
+Median time from launch to WAV (s) and increase in VRAM (GiB) across three 120-second requests. ABC writes the score before rendering. Low VRAM was off.
+
+| Engine | With ABC | Without ABC |
+| --- | ---: | ---: |
+| Serveurperso BF16 | 47.00 / 11.79 | 36.82 / 11.74 |
+| Serveurperso Q8_0 | 34.00 / 7.98 | 26.15 / 7.94 |
+| HOT-Step BF16 | 52.12 / 11.99 | 43.81 / 12.04 |
+| HOT-Step Q8_0 | 44.24 / 8.71 | 35.12 / 8.73 |
+| audio.cpp F16 | 54.79 / 11.64 | 43.29 / 11.45 |
+| audio.cpp Q8_0 | 44.41 / 8.23 | 33.88 / 8.08 |
+
+[Listen to all 36 recordings](https://timoncool.github.io/ACE-Music-Flash-Benchmark/)
 
 ## Models
 

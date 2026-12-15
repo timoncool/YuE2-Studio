@@ -3,6 +3,7 @@ import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Playlist, Song } from '../types';
 import { PlaylistDetail } from './PlaylistDetail';
+import { getNativePlaylist, updateNativePlaylist } from '../services/nativeLibrary';
 
 const song: Song = {
     id: 'collection-song',
@@ -51,6 +52,7 @@ vi.mock('../services/studioQueries', () => ({
     updateLibraryPlaylists: vi.fn(),
 }));
 vi.mock('../services/nativeLibrary', () => ({
+    getNativePlaylist: vi.fn(),
     parseDuration: () => 213,
     updateNativePlaylist: vi.fn(),
     deleteNativePlaylist: vi.fn(),
@@ -87,6 +89,41 @@ afterEach(() => {
 });
 
 describe('collection song details', () => {
+    it('pauses and resumes the current song without replacing the queue', () => {
+        const toggle = vi.fn();
+        const play = vi.fn();
+        host = document.body.appendChild(document.createElement('div'));
+        root = createRoot(host);
+        for (const playing of [true, false]) {
+            act(() => root?.render(<PlaylistDetail playlistId={collection.id} onBack={vi.fn()}
+                onPlaySong={play} onTogglePlayback={toggle} onSelect={vi.fn()} onCreateHere={vi.fn()}
+                onReuseHere={vi.fn()} onOpenLibraryTake={vi.fn()} currentSong={song}
+                isPlaying={playing} notify={vi.fn()} onError={vi.fn()} />));
+            const button = host.querySelector<HTMLButtonElement>(playing ? 'button[aria-label="pause"]' : 'button[aria-label="play"]');
+            act(() => button!.click());
+        }
+        expect(toggle).toHaveBeenCalledTimes(2);
+        expect(play).not.toHaveBeenCalled();
+    });
+    it.each(['playlist', 'album'] as const)('undo in a %s preserves subsequent edits', async kind => {
+        collection.kind = kind;
+        const latest = { ...collection, name: 'Renamed', songIds: ['added-later'] };
+        vi.mocked(getNativePlaylist).mockResolvedValue(latest);
+        vi.mocked(updateNativePlaylist).mockImplementation(async (_, entry, songIds) => ({ ...entry, songIds }));
+        const notify = vi.fn();
+        host = document.createElement('div');
+        document.body.append(host);
+        root = createRoot(host);
+        act(() => root?.render(<PlaylistDetail playlistId={collection.id} onBack={vi.fn()}
+            onPlaySong={vi.fn()} onSelect={vi.fn()} onCreateHere={vi.fn()} onReuseHere={vi.fn()}
+            onOpenLibraryTake={vi.fn()} currentSong={null} isPlaying={false} notify={notify} onError={vi.fn()} />));
+        const remove = Array.from(host.querySelectorAll('button')).find(b => b.textContent === 'Remove from collection');
+        await act(async () => { remove!.click(); });
+        expect(updateNativePlaylist).toHaveBeenLastCalledWith(collection.id, collection, []);
+        await act(async () => { await notify.mock.calls[0][2].onClick(); });
+        expect(updateNativePlaylist).toHaveBeenLastCalledWith(collection.id, latest, [song.id, 'added-later']);
+    });
+
     it.each(['playlist', 'album'] as const)('opens song details from a %s without playing it', kind => {
         collection.kind = kind;
         const onSelect = vi.fn();

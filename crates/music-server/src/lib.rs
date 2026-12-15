@@ -50,6 +50,7 @@ mod audio_cpp_vevo2;
 mod audio_cpp_soulx;
 mod native_music_jobs;
 mod music_pair;
+mod music_recipes;
 mod native_ace_jobs;
 mod assistant;
 mod song_tokenizer;
@@ -94,6 +95,7 @@ mod separation;
 mod worker;
 pub use worker::run_worker;
 mod restore;
+mod reback;
 mod rvc_voices;
 mod rvc_catalog;
 mod rvc_apply;
@@ -117,11 +119,15 @@ mod ableton;
 mod ableton_project;
 mod track_zip;
 mod model_storage;
+mod music_storage;
+pub use music_storage::migration_active;
 mod skins;
 pub use saving::{set_save_dialog, SaveDialog};
 mod skill;
 mod legacy_library;
 mod library;
+mod analysis_tools;
+mod sound_analysis;
 mod ace;
 mod engine_result;
 mod progress;
@@ -135,7 +141,7 @@ mod agent_use;
 
 use song_errors::SongError;
 
-use std::{collections::HashMap, env, fs, net::SocketAddr, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
+use std::{collections::{HashMap, HashSet}, env, fs, net::SocketAddr, path::PathBuf, sync::{Arc, atomic::{AtomicBool, Ordering}}};
 use anyhow::Context;
 use futures_util::StreamExt;
 
@@ -180,12 +186,14 @@ struct AppState {
     minimax: Arc<native_minimax::Runtime>,
     minimax_cancellations: Arc<RwLock<HashMap<String, native_music_jobs::CancelSender>>>,
     hotstep_cover: Arc<downloads::Downloader>,
+    analysis_downloads: Arc<downloads::Downloader>,
     hotstep_sa3_install: Arc<tokio::sync::Mutex<()>>,
     hotstep_minimax_install: Arc<tokio::sync::Mutex<()>>,
     hotstep_ace_install: Arc<tokio::sync::Mutex<()>>,
     hotstep_yue_install: Arc<tokio::sync::Mutex<()>>,
     hotstep_sa3_train_install: Arc<tokio::sync::Mutex<()>>,
     audio_cpp_music_stops: Arc<RwLock<HashMap<String, Arc<std::sync::atomic::AtomicBool>>>>,
+    paid_audio: Arc<PaidAudioJobs>,
     openrouter_music_stops: Arc<RwLock<HashMap<String, Arc<tokio::sync::Notify>>>>,
     music_server: EngineClient,
     /// The engine's log, followed for the service's life: its recent lines and
@@ -306,6 +314,9 @@ struct AppState {
     /// Restoring a compressed track with Apollo: the run at work or the last one, and its stop signal.
     restore_run: Arc<RwLock<Option<RestoreRun>>>,
     restore_stop: Arc<std::sync::atomic::AtomicBool>,
+    /// Re-back: the run at work or the last one, and its stop signal.
+    reback_run: Arc<RwLock<Option<reback::RebackRun>>>,
+    reback_stop: Arc<std::sync::atomic::AtomicBool>,
     /// LoRA adapters for the local engine, and the example catalogue.
     adapters: Arc<adapters::AdapterLibrary>,
     /// The processing run in progress or the last one, with its preview.
@@ -414,10 +425,24 @@ impl SamplingPreset {
     }
 }
 
+/// A reference to an already generated native YuE2 song. The engine uses
+/// this section as a continuation prefix, not as an independent speaker embedding.
+#[derive(Debug, Clone, Deserialize, Serialize)]
+struct YueArtistReference {
+    song_id: String,
+    start_seconds: u32,
+    length_seconds: u32,
+}
+
 /// A YuE2 generation request, in the engine's own vocabulary. Fields left
 /// out are the engine's protocol defaults.
 #[derive(Debug, Clone, Default, Deserialize, Serialize)]
 struct CreateMusicJobRequest {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    artist_reference: Option<YueArtistReference>,
+    /// Only fields declared in the selected signed recipe are accepted.
+    #[serde(default, skip_serializing_if = "std::collections::BTreeMap::is_empty")]
+    parameters: std::collections::BTreeMap<String, Value>,
     /// Studio already prepared the lyrics and score for Instrumental mode.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     instrumental_only: Option<bool>,
@@ -766,6 +791,38 @@ const TRACKS_RESERVE_GIB: f64 = 1.0;
 /// the engine has started, and a card filled to the brim computes through the system's memory, many times slower.
 const KEEP_HEADROOM_GIB: f64 = 2.5;
 
+/// A native adapter can lose the race to a trainer after the queue's initial
+/// check. Its 409 may predate the structured error code.
+async fn training_deferred_resume(training: &training::Training, status: StatusCode, code: Option<&str>) -> bool {
+    status == StatusCode::CONFLICT
+        && (matches!(code, Some("card_busy_training" | "training_on_card")) || training.active_run().await.is_some())
+}
+
+/// Native adapters use try_write_owned for the entire render. A second
+/// restored request can therefore be refused even when no trainer is running.
+/// Only retry the adapters' local pre-submit refusals, never a provider error.
+async fn native_engine_deferred_resume(
+    engine_use: &RwLock<()>,
+    jobs: &RwLock<HashMap<String, MusicJob>>,
+    status: StatusCode,
+    message: &str,
+) -> bool {
+    if status != StatusCode::CONFLICT || !matches!(message,
+        "The local music engine is busy."
+        | "Wait for the active generation or training run to finish."
+        | "Wait for active generation or training to finish."
+    ) {
+        return false;
+    }
+    // Wait for the previous native task without holding any locks needed
+    // by its completion. YuE2 can outlive its submission lease in the queue.
+    drop(engine_use.write().await);
+    while jobs.read().await.values().any(song_in_engine) {
+        tokio::time::sleep(std::time::Duration::from_millis(500)).await;
+    }
+    true
+}
+
 /// Songs the studio was closed on are started again, oldest first. The old
 /// job stays as `cancelled`, its message naming the job that took its place.
 async fn resume_unfinished_jobs(state: AppState) {
@@ -794,11 +851,19 @@ async fn resume_unfinished_jobs(state: AppState) {
     let mut cut_off = cut_off;
     cut_off.sort_by_key(|job| job.engine_id == PRIMARY_MUSIC_ENGINE_ID);
     let mut yue_ready = None;
-    for old in cut_off {
+    let mut pending = std::collections::VecDeque::from(cut_off);
+    while let Some(old) = pending.front() {
+        // Neither a wait nor a training conflict spends a recovery attempt. Keep
+        // this row at the head and in the database until a definitive outcome.
+        if state.training.active_run().await.is_some() {
+            state.training.wait_for_card().await;
+            yue_ready = None;
+        }
         if old.engine_id == PRIMARY_MUSIC_ENGINE_ID {
             if yue_ready.is_none() {
                 let mut ready = false;
                 for _ in 0..90 {
+                    state.training.wait_for_card().await;
                     if state.music_server.props().await.is_ok() {
                         ready = true;
                         break;
@@ -828,8 +893,13 @@ async fn resume_unfinished_jobs(state: AppState) {
                 Err(error) => (None, format!("Cut off when the studio closed; its request could not be read to start it again: {error}")),
                 Ok(mut request) => {
                     request.client_ref = None;
-                    match submit_replay_job(state.clone(), request, old.attempt + 1).await {
-                        Ok((_, Json(job))) => (Some(job.id.clone()), format!("Cut off when the studio closed; started again as {}.", job.id)),
+                    match accepted_replay(submit_replay_job(state.clone(), request, old.attempt + 1).await) {
+                        Ok(job) => (Some(job.id.clone()), format!("Cut off when the studio closed; started again as {}.", job.id)),
+                        Err((status, Json(error))) if training_deferred_resume(&state.training, status, error.code).await
+                            || native_engine_deferred_resume(&state.engine_use, &state.jobs, status, &error.error).await => {
+                            yue_ready = None;
+                            continue;
+                        }
                         Err((_, Json(error))) => (None, format!("Cut off when the studio closed; it could not be started again: {}", error.error)),
                     }
                 }
@@ -842,12 +912,17 @@ async fn resume_unfinished_jobs(state: AppState) {
                     let (status, Json(job)) = submit_music_job(state.clone(), request, old.attempt + 1, Some(&old.engine_id)).await;
                     if status == StatusCode::ACCEPTED {
                         (Some(job.id.clone()), format!("Cut off when the studio closed; started again as {}.", job.id))
+                    } else if training_deferred_resume(&state.training, status, job.code).await
+                        || native_engine_deferred_resume(&state.engine_use, &state.jobs, status, &job.message).await {
+                        yue_ready = None;
+                        continue;
                     } else {
                         (None, format!("Cut off when the studio closed; it could not be started again: {}", job.message))
                     }
                 }
             }
         };
+        let old = pending.pop_front().expect("the interrupted job is still at the head of the queue");
         if let (Some(again), Ok(kept)) = (&resumed_as, &kept) {
             if *kept > 0 {
                 state.tracks_kept.write().await.insert(again.clone(), *kept);
@@ -1339,6 +1414,11 @@ impl EngineOptions {
         if let Some(card) = self.resolved_cuda_gpu.as_ref().filter(|_| self.cuda_build().is_some()) {
             return card.free_mib.map(|mib| mib as f64 / 1024.0);
         }
+        // Vulkan and ROCm device indices are not interchangeable, even on
+        // one machine. A Vulkan tools selection is not a HIP memory probe.
+        if !self.uses_vulkan() {
+            return None;
+        }
         self.resolved_vulkan_gpu.as_ref()?.free_memory_bytes.map(|bytes| bytes as f64 / (1u64 << 30) as f64)
     }
 
@@ -1448,7 +1528,9 @@ impl EngineOptions {
         let name = backbone.and_then(|backbone| backbone.file_name()).map(|name| name.to_string_lossy().to_ascii_uppercase()).unwrap_or_default();
         let resident = SET_RESIDENT_GIB.iter().find(|(set, kept, _)| name.contains(set) && *kept).map(|(_, _, gib)| *gib);
         let kv = f64::from(self.effective_max_seq(backbone).unwrap_or(MODEL_CONTEXT)) * KV_BYTES_PER_TOKEN / GIB;
-        keep_decision(self.keep_loaded, on_card || self.resolved_vulkan_gpu.is_some(), resident, kv, self.effective_max_batch(), free_gib)
+        let gpu = on_card || self.backend == music_engine::yue_server::ComputeBackend::Hip
+            || (self.uses_vulkan() && self.resolved_vulkan_gpu.is_some());
+        keep_decision(self.keep_loaded, gpu, resident, kv, self.effective_max_batch(), free_gib)
     }
 
     /// The KV cache of a start: Q8 or F16 as chosen, Q8 only on a card with flash attention; Auto, F16 while the set, a
@@ -1730,6 +1812,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     }
     net::set(proxy);
     let model_manager = ModelManager::from_environment()?;
+    let generation_models = model_manager.models_directory().to_owned();
     let community_downloads = Arc::new(downloads::Downloader::new(model_manager.models_directory().join("own")));
     let persisted_components = persisted
         .as_ref()
@@ -1762,12 +1845,14 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         minimax: Arc::default(),
         minimax_cancellations: Arc::default(),
         hotstep_cover: Arc::new(downloads::Downloader::new(studio_data_root().unwrap_or_else(|| PathBuf::from(".")).join("hotstep"))),
+        analysis_downloads: Arc::new(downloads::Downloader::new(studio_data_root().unwrap_or_else(|| PathBuf::from(".")).join("analysis-tools"))),
         hotstep_sa3_install: Arc::default(),
         hotstep_minimax_install: Arc::default(),
         hotstep_ace_install: Arc::default(),
         hotstep_yue_install: Arc::default(),
         hotstep_sa3_train_install: Arc::default(),
         audio_cpp_music_stops: Arc::default(),
+        paid_audio: Arc::default(),
         openrouter_music_stops: Arc::new(RwLock::new(HashMap::new())),
         music_server,
         engine_log,
@@ -1827,6 +1912,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         midi_stop: Arc::new((Arc::new(AtomicBool::new(false)), Notify::new())),
         restore_run: Arc::new(RwLock::new(None)),
         restore_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
+        reback_run: Arc::new(RwLock::new(None)),
+        reback_stop: Arc::new(std::sync::atomic::AtomicBool::new(false)),
         adapters: Arc::new(adapters::AdapterLibrary::new(
             &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")),
             PRIMARY_MUSIC_ENGINE_ID,
@@ -1839,7 +1926,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         training: Arc::new(training::Training::new(
             &studio_data_root().unwrap_or_else(|| std::path::PathBuf::from(".")),
             PRIMARY_MUSIC_ENGINE_ID,
-        )),
+        ).with_generation_models(generation_models)),
         model_selection: Arc::new(RwLock::new(ModelSelection {
             profile_id: selected_profile_id,
             component_ids: selected_component_ids,
@@ -1917,6 +2004,15 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
             Err(error) => studio_log!("[ERROR] could not register MIDI model {}: {error:#}", size.id),
         }
     }
+    match state.library.pending_paid(&paid_root(&state)) {
+        Ok(rows) => {
+            let mut jobs = state.jobs.write().await;
+            for row in rows {
+                jobs.insert(row.job_id.clone(), pending_card(row));
+            }
+        }
+        Err(error) => studio_log!("[ERROR] Could not list pending OpenRouter audio: {error:#}"),
+    }
     prepare::resume(&state);
     tokio::spawn(resume_unfinished_jobs(state.clone()));
     tokio::spawn(crate::components::watch());
@@ -1972,6 +2068,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/rvc/voices/{id}", axum::routing::delete(rvc_voices::remove))
         .route("/v1/components", get(components::status))
         .route("/v1/components/refresh", post(components::refresh_now))
+        .route("/v1/components/apply/{sequence}", post(components::apply_pending))
         .route("/v1/rvc/catalog", get(rvc_catalog::list))
         .route("/v1/rvc/catalog/sample/{id}", get(rvc_catalog::sample))
         .route("/v1/rvc/catalog/refresh", post(rvc_catalog::refresh))
@@ -2055,6 +2152,9 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/restore/remove", post(remove_restore_model))
         .route("/v1/restore/cancel", post(cancel_restore))
         .route("/v1/restore/start", post(start_restore))
+        .route("/v1/reback", get(reback::status))
+        .route("/v1/reback/start", post(reback::start))
+        .route("/v1/reback/cancel", post(reback::cancel))
         .route("/v1/adapters", get(list_adapters))
         .route("/v1/adapters/import", post(import_adapter))
         .route("/v1/adapters/import-folder", post(import_adapter_folder))
@@ -2065,11 +2165,14 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/adapters/hub/install", post(install_hub_adapters))
         .route("/v1/adapters/{id}", axum::routing::patch(update_adapter).delete(delete_adapter))
         .route("/v1/library/songs/{id}/process", post(start_processing))
+        .route("/v1/library/songs/{id}/sound-analysis", post(sound_analysis::analyze))
+        .route("/v1/sound-tools", get(sound_analysis::status).post(sound_analysis::install).delete(sound_analysis::cancel))
         .route("/v1/library/songs/{id}/version", axum::routing::put(select_song_version))
         .route("/v1/library/songs/{id}/versions/{version}", axum::routing::delete(remove_song_version))
         .route("/v1/processing", get(read_processing))
         .route("/v1/processing/vst", get(read_vst))
         .route("/v1/processing/vst/scan", post(scan_vst))
+        .route("/v1/processing/vst/folders", post(pick_vst_folder).delete(clear_vst_folders))
         .route("/v1/processing/vst/editor", post(open_vst_editor))
         .route("/v1/processing/preview", get(processing_preview))
         .route("/v1/processing/keep", post(keep_processing))
@@ -2104,6 +2207,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/training/bases/{id}/install", post(install_training_base))
         .route("/v1/training/bases/cancel", post(cancel_training_base))
         .route("/v1/training/listen/runtime", get(listen_pack_runtime))
+        .route("/v1/describe-style/runtime", get(prepare::describe_style_runtime_for_quality))
+        .route("/v1/describe-style/fast-model", post(prepare::install_fast_describe_model))
         .route("/v1/midi/notes", get(midi_live_notes))
         .route("/v1/midi/install", post(install_midi))
         .route("/v1/midi/remove", post(remove_midi_model))
@@ -2143,6 +2248,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/training/rvc-burn/{id}/install", post(rvc_burn::install))
         .route("/v1/training/rvc-burn/setup", post(rvc_burn_install::start).delete(rvc_burn_install::cancel))
         .route("/v1/training/hotstep-sa3", get(hotstep_sa3_training::status).post(hotstep_sa3_training::start))
+        .route("/v1/training/hotstep-flash", post(training::flash::start))
+        .route("/v1/training/hotstep-flash/install", post(install_flash_training))
         .route("/v1/training/hotstep-sa3/install", post(hotstep_sa3_training::install))
         .route("/v1/training/hotstep-heartmula", get(hotstep_sa3_training::heartmula_status).post(hotstep_sa3_training::heartmula_start))
         .route("/v1/training/hotstep-heartmula/install", post(hotstep_sa3_training::heartmula_install))
@@ -2157,6 +2264,8 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/activity", get(read_activity))
         .route("/v1/cover-templates", get(read_cover_templates).put(write_cover_templates))
         .route("/v1/library/file-tags", get(read_file_tags).put(write_file_tags))
+        .route("/v1/library/location", get(music_storage::status).put(music_storage::change))
+        .route("/v1/library/location/pick", post(music_storage::pick))
         .route("/v1/storage", get(model_storage::status).put(model_storage::change))
         .route("/v1/storage/pick", post(model_storage::pick))
         .route("/v1/storage/cancel", post(model_storage::cancel))
@@ -2219,15 +2328,22 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/setup/update", get(setup_update))
         .route("/setup/update/apply", post(setup_update_apply))
         .route("/setup/update/seen", post(setup_update_seen))
-        .route("/v1/music/pair", get(music_pair::status).post(music_pair::select))
+        .route("/v1/music/pair", get(music_pair::status).post(music_pair::select).delete(music_pair::unload))
         .route("/v1/local-models/music", get(local_music_model_catalog))
+        .route("/v1/music/generation/pause", get(generation_pause_status).post(set_generation_paused))
         .route("/v1/music/jobs", post(create_music_job).get(list_active_music_jobs))
         .route("/v1/music/audio-cpp/models", get(audio_cpp_music::models))
         .route("/v1/tools/controlfoley/model", get(audio_cpp_music::controlfoley_model))
         .route("/v1/tools/sound-effects/model", get(audio_cpp_music::sound_effect_model))
         .route("/v1/music/audio-cpp/vevo2/model-directory", post(audio_cpp_vevo2::set_directory))
         .route("/v1/music/native/hotstep/profiles", get(hotstep_cover::profiles))
+        .route("/v1/music/recipes", get(music_recipes::index))
+        .route("/v1/music/recipes/{engine}/profiles/{model}", get(music_recipes::describe))
+        .route("/v1/music/recipes/{engine}/profiles", get(music_recipes::native_profiles))
+        .route("/v1/music/recipes/{engine}/install", post(music_recipes::install_native).delete(music_recipes::cancel_native))
         .route("/v1/music/native/hotstep/install", post(hotstep_cover::install).delete(hotstep_cover::cancel_install))
+        .route("/v1/music/native/hotstep/{model}/install", post(music_recipes::install_hotstep))
+        .route("/v1/music/native/hotstep/recipes/install", post(music_recipes::install_named))
         .route("/v1/music/native/hotstep/stable-audio-3/install", post(hotstep_sa3::install))
         .route("/v1/music/native/hotstep/heartmula/install", post(hotstep_heartmula::install))
         .route("/v1/music/native/hotstep/minimax-music3/install", post(hotstep_generation::install))
@@ -2246,6 +2362,9 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/scores", post(compose_score))
         .route("/v1/scores/{job_id}", get(score_job_status).post(cancel_score_job))
         .route("/v1/music/jobs/ended", get(list_ended_music_jobs))
+        .route("/v1/music/jobs/{job_id}/recover", post(recover_paid_job))
+        .route("/v1/music/jobs/{job_id}/saved-audio", get(saved_paid_audio))
+        .route("/v1/music/jobs/{job_id}/preview", get(music_recipes::preview))
         .route("/v1/music/jobs/{job_id}/score-strength", post(make_again_at_score_strength))
         .route("/v1/music/jobs/{job_id}/again", post(make_again))
         .route(
@@ -2329,7 +2448,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
                 }
                 // A preparation owns the card only while holding the lease. A trainer keeps it after submission.
                 let card_available = state.engine_use.try_write().is_ok();
-                if ready && !running && card_available && state.training.active_run().await.is_none() && !engine_is_paused(&state)
+                if automatic_engine_start_allowed(ready, running, !card_available || state.training.active_run().await.is_some(), engine_is_paused(&state))
                     && start_backoff.allow(std::time::Instant::now())
                     && !state.music_server.health().await
                 {
@@ -2434,12 +2553,40 @@ fn listed_song(song: &library::Song) -> serde_json::Result<Value> {
         fields.remove("replay_request");
         fields.remove("audio_codes");
         let replay = song.replay_request.as_ref().filter(|value| value.is_object());
+        // Some old YuE2 and ACE rows still have random placeholders in their public
+        // settings. Reuse reads this list, not the full song. Keep any edited
+        // score and pinned seeds, and expose no part of the performance stream.
+        let yue = song.engine_id == PRIMARY_MUSIC_ENGINE_ID;
+        if (yue || song.engine_id == ace::ENGINE_ID)
+            && let Some(settings) = fields.get_mut("generation_settings").filter(|v| v.is_null() || v.is_object())
+        {
+            const MAX_EXACT_JS_INTEGER: u64 = (1_u64 << 53) - 1;
+            let seed = |v: &Value| v.as_u64().or_else(|| v.as_str()?.trim().parse::<u64>().ok());
+            for key in ["lm_seed", "seed"] {
+                let saved = seed(&settings[key]);
+                if saved.is_some_and(|n| n <= MAX_EXACT_JS_INTEGER) {
+                    continue;
+                }
+                // Choose by source first; JS precision only changes how the winning seed is encoded.
+                let first = saved.or_else(|| replay.and_then(|r| seed(&r[key])))
+                    .or_else(|| if yue { seed(&song.metadata[key]) } else { None });
+                if let Some(n) = first {
+                    settings[key] = if n > MAX_EXACT_JS_INTEGER { Value::String(n.to_string()) } else { Value::from(n) };
+                }
+            }
+            if yue && settings["abc"].as_str().is_none_or(|abc| abc.trim().is_empty())
+                && let Some(abc) = replay.and_then(|r| r["abc"].as_str()).filter(|abc| !abc.trim().is_empty())
+            {
+                settings["abc"] = Value::String(abc.to_owned());
+            }
+        }
         let ace_without_codes = song.engine_id == ace::ENGINE_ID && replay.is_some_and(|request| {
             request["task_type"].as_str().is_some_and(|task| task != "text2music")
                 || [request["duration"].as_f64(), song.metadata["duration_seconds"].as_f64()]
                     .into_iter().flatten().any(|duration| duration > 0.0)
         });
         let replay_available = hotstep_generation::family_for_replay(song).is_some()
+            || music_recipes::supports_replay(song)
             || audio_cpp_music::supports_replay(song)
             || (kept(&song.replay_request) && (kept(&song.audio_codes) || ace_without_codes));
         fields.insert("replay_available".into(), Value::Bool(replay_available));
@@ -3920,7 +4067,7 @@ async fn list_adapters(State(state): State<AppState>) -> Json<Value> {
     {
         for entry in &mut installed {
             if let adapters::Origin::Trained { training_base: Some(base), .. } = &entry.meta.origin {
-                entry.training_base_matches = Some(base.matching_backbone(&backbone) && base.companion_sha256 == companion);
+                entry.training_base_matches = Some(base.matches_render(&backbone, &companion));
             }
         }
     }
@@ -3928,6 +4075,8 @@ async fn list_adapters(State(state): State<AppState>) -> Json<Value> {
         "slots": music_engine::yue_server::ADAPTER_SLOTS,
         "installed": installed,
         "catalog": state.adapters.offered(),
+        "hub_families": adapters::hub_families(),
+        "catalogue_sequence": components::sequence(),
         // one size of the model: nothing for an adapter to be the wrong size for
         "model": Value::Null,
         "engine_checked": views.is_some(),
@@ -3956,11 +4105,26 @@ struct HubQuery {
     q: String,
     #[serde(default)]
     repo: String,
+    family: Option<String>,
+}
+
+fn hub_family(family: Option<&str>) -> Result<&str, (StatusCode, Json<ApiError>)> {
+    match family.unwrap_or(PRIMARY_MUSIC_ENGINE_ID) {
+        name if adapters::hub_reader(name).is_some() => Ok(name),
+        _ => Err(api_error(StatusCode::BAD_REQUEST, "unknown adapter family".into())),
+    }
 }
 
 async fn search_hub_adapters(State(state): State<AppState>, Query(query): Query<HubQuery>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    let found = state.adapters.hub_search(&net::client(), &query.q).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    let found = state.adapters.hub_search_for(&net::client(), &query.q, hub_family(query.family.as_deref())?).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     Ok(Json(serde_json::json!({ "repos": found })))
+}
+
+fn hub_target(state: &AppState, family: &str) -> Result<Arc<adapters::AdapterLibrary>, (StatusCode, Json<ApiError>)> {
+    let family = adapters::hub_reader(family).ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "unknown adapter format".into()))?;
+    let conflict = |error: anyhow::Error| api_error(StatusCode::CONFLICT, format!("{error:#}"));
+    let root = (family == "ace-music-v1-flash").then(|| music_recipes::flash_hub_root(state)).transpose().map_err(conflict)?;
+    state.adapters.hub_target(family, root).map_err(conflict)
 }
 
 /// The weight files of a repository; `repo` may be an id or any link into it,
@@ -3968,20 +4132,23 @@ async fn search_hub_adapters(State(state): State<AppState>, Query(query): Query<
 async fn list_hub_files(State(state): State<AppState>, Query(query): Query<HubQuery>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let (repo, file) = adapters::hub_reference(&query.repo)
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "that is not a Hugging Face repository or file link".into()))?;
-    let listing = state.adapters.hub_files(&net::client(), &repo).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
+    let family = hub_family(query.family.as_deref())?;
+    let listing = hub_target(&state, family)?.hub_files_for(&net::client(), &repo, family).await.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     Ok(Json(serde_json::json!({ "listing": listing, "file": file })))
 }
 
 #[derive(Debug, Deserialize)]
 struct InstallHubRequest {
+    family: Option<String>,
+    revision: Option<String>,
     repo: String,
     paths: Vec<String>,
 }
 
 async fn install_hub_adapters(State(state): State<AppState>, Json(input): Json<InstallHubRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    state
-        .adapters
-        .begin_hub_install(&net::client(), &input.repo, &input.paths)
+    let family = hub_family(input.family.as_deref())?;
+    hub_target(&state, family)?
+        .begin_hub_install(&net::client(), &input.repo, &input.paths, input.revision.as_deref(), family)
         .await
         .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))?;
     Ok(Json(serde_json::json!({ "started": true })))
@@ -4089,6 +4256,7 @@ async fn start_processing(
     Path(id): Path<String>,
     Json(request): Json<processing::ProcessRequest>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    request.validate_mix_scope().map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     if request.stages().is_empty() {
         return Err(api_error(StatusCode::BAD_REQUEST, "choose at least one kind of processing".into()));
     }
@@ -4098,11 +4266,51 @@ async fn start_processing(
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     refuse_trashed(&song)?;
-    let source = state
-        .library
-        .media_path_for_song(&song)
-        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no stored audio".into()))?;
+    // The stages read either the track's own file or a single stem of it, and
+    // a remix needs every stem, so all of it is resolved before the run starts.
+    let source = processing::RunSource {
+        path: match &request.source {
+            processing::Source::Mix => state
+                .library
+                .media_path_for_song(&song)
+                .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "this track has no stored audio".into()))?,
+            processing::Source::Stem(name) => {
+                if !crate::separation::STEMS.contains(&name.as_str()) {
+                    return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown stem {name}")));
+                }
+                let path = stem_path(&state, &id, name);
+                if !path.is_file() {
+                    return Err(api_error(
+                        StatusCode::BAD_REQUEST,
+                        format!("this track has no {name} stem yet; separate it into stems first"),
+                    ));
+                }
+                path
+            }
+        },
+        stem: request.source.stem().map(str::to_owned),
+        stems: stems_on_disk(&state, &id)
+            .into_iter()
+            .map(|name| (name.clone(), stem_path(&state, &id, &name)))
+            .collect(),
+    };
+    if request.remix.is_some() {
+        // A remix of a whole mix would sum the untouched mix back over the
+        // processed one; that is a mistake, not a setting.
+        if source.stem.is_none() {
+            return Err(api_error(
+                StatusCode::BAD_REQUEST,
+                "a remix puts the stems back together, so the processing has to run on one stem".into(),
+            ));
+        }
+        if source.stems.is_empty() {
+            return Err(api_error(StatusCode::BAD_REQUEST, "this track has no stems to put back together".into()));
+        }
+    }
     if let Some(region) = request.region {
+        if request.remix.is_some() {
+            return Err(api_error(StatusCode::BAD_REQUEST, "Remix uses complete stems. Turn off range selection.".into()));
+        }
         region.validate().map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
     }
     let media = state.library.media_dir().to_path_buf();
@@ -4207,16 +4415,31 @@ async fn start_processing(
 /// when the host did not ship with this build.
 async fn read_vst() -> Json<Value> {
     let host = studio_data_root().and_then(|root| vst::VstHost::locate(&root));
-    Json(serde_json::json!({ "available": host.is_some(), "plugins": host.and_then(|host| host.plugins()) }))
+    Json(serde_json::json!({ "available": host.is_some(), "custom": host.as_ref().is_some_and(vst::VstHost::has_custom), "plugins": host.and_then(|host| host.plugins()) }))
+}
+
+async fn pick_vst_folder() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    update_vst_folders(false).await
+}
+
+async fn clear_vst_folders() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    update_vst_folders(true).await
+}
+
+async fn update_vst_folders(clear: bool) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let host = studio_data_root().and_then(|root| vst::VstHost::locate(&root))
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "the VST host is not installed with this studio".into()))?;
+    tokio::task::spawn_blocking(move || host.choose_folder(clear)).await
+        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+        .map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))?;
+    Ok(read_vst().await)
 }
 
 async fn scan_vst() -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let host = studio_data_root()
         .and_then(|root| vst::VstHost::locate(&root))
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "the VST host is not installed with this studio".into()))?;
-    let plugins = tokio::task::spawn_blocking(move || host.scan())
-        .await
-        .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
+    let plugins = host.scan_cancellable().await
         .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
     Ok(Json(serde_json::json!({ "available": true, "plugins": plugins })))
 }
@@ -4585,8 +4808,10 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
     Json(serde_json::json!({
         "pack": pack,
         "pack_ready": training.pack_ready() && !trainer_runtime_missing(&state),
-        "trainer_weights_ready": training.weights_ready() && !trainer_runtime_missing(&state),
-        "training_shared_weights_ready": training.shared_weights_ready() && !trainer_runtime_missing(&state),
+        "flash_trainer_ready": !trainer_runtime_missing(&state) && training.flash_trainer().is_ok(),
+        "flash_limits": training::flash::limits(),
+        "trainer_weights_ready": training.weights_ready() && !trainer_cublas_missing(&state),
+        "training_shared_weights_ready": training.shared_weights_ready() && !trainer_cublas_missing(&state),
         "trainers": training.trainer_choices().await,
         "training_bases": training.base_choices(),
         "training_own_base_folder": training.own_bases_directory(),
@@ -4694,7 +4919,15 @@ async fn training_pack_runtime(State(state): State<AppState>) -> Json<Value> {
 /// The listening pack on the models page.
 async fn listen_pack_runtime(State(state): State<AppState>) -> Json<Value> {
     let (files, ready, download) = listen_pack_status(&state).await;
-    Json(pack_runtime(files, ready, download))
+    let mut pack = pack_runtime(files, ready, download);
+    // Also tell Create → Cover what its Describe-by-ear button will actually
+    // run. Reuse the existing listening-runtime route (and its MCP tool).
+    let runtime = prepare::describe_style_runtime(State(state)).await.0;
+    if let (Some(pack), Some(runtime)) = (pack.as_object_mut(), runtime.as_object()) {
+        pack.extend(runtime.clone());
+    }
+    Json(pack)
+
 }
 
 /// The listening files, their ONNX Runtime, and cuBLAS when preparation needs it.
@@ -4765,19 +4998,41 @@ async fn midi_runtime(State(state): State<AppState>) -> Json<Value> {
     }))
 }
 
-async fn install_training_base(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+#[derive(Deserialize)]
+struct TrainingBaseQuery {
+    trainer_id: Option<String>,
+}
+
+async fn install_training_base(State(state): State<AppState>, Path(id): Path<String>, Query(query): Query<TrainingBaseQuery>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     if let Some(refusal) = trainer_card_refusal() {
         return Err(api_error(StatusCode::CONFLICT, refusal));
     }
     state.training.validate_base_install(&id).map_err(training_error)?;
-    state.training.validate_pack_install().map_err(training_error)?;
+    if let Some(trainer) = query.trainer_id.as_deref().filter(|id| training::is_catalogue_trainer(Some(id))) {
+        let started = state.training.install_catalogue_trainer(&id, trainer).await.map_err(training_error)?;
+        let needed = trainer_cublas_missing(&state) || vocal_separator(&state).await.is_none();
+        if started || needed {
+            tokio::spawn(async move {
+                // The signed package carries its own backend, not the legacy CUDA 12 DLL.
+                if cfg!(windows) && let Err(error) = state.engine_runtime
+                    .install_missing_for(trainer_cuda_build(), training::BASE_SCOPE).await {
+                    eprintln!("[ERROR] cuBLAS for the catalogue trainer: {error:#}");
+                    return;
+                }
+                install_training_separator(&state, training::BASE_SCOPE).await;
+            });
+        }
+        return Ok(Json(serde_json::json!({ "started": started || needed })));
+    }
+    let retained = training::retained_choice(query.trainer_id.as_deref()).map_err(training_error)?;
+    state.training.validate_version_install(retained, &id).map_err(training_error)?;
     let background = state.clone();
     tokio::spawn(async move {
-        if let Err(error) = background.training.install_base(&id).await {
+        if let Err(error) = background.training.install_base(&id, retained).await {
             eprintln!("[ERROR] training base: {error:#}");
             return;
         }
-        finish_training_install(&background, training::BASE_SCOPE).await;
+        finish_training_install(&background, training::BASE_SCOPE, retained, true).await;
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
@@ -4789,6 +5044,25 @@ async fn cancel_training_base(State(state): State<AppState>) -> Json<Value> {
         | state.separator.downloader().cancel_for(scope).await
         | cancel_acpp_download(&state, scope).await;
     Json(serde_json::json!({ "cancelled": stopped }))
+}
+
+async fn install_flash_training(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if let Some(refusal) = trainer_card_refusal() {
+        return Err(api_error(StatusCode::CONFLICT, refusal));
+    }
+    state.training.validate_pack_install().map_err(training_error)?;
+    let (attempt, transfer) = state.training.queue_flash_tools();
+    tokio::spawn(async move {
+        if !transfer.await {
+            return;
+        }
+        if let Err(error) = state.training.flash_trainer() {
+            state.training.downloader().fail_attempt(training::SCOPE, attempt, format!("Flash training tools: {error:#}"));
+            return;
+        }
+        finish_training_install(&state, training::SCOPE, false, false).await;
+    });
+    Ok(Json(serde_json::json!({ "started": true })))
 }
 
 async fn install_training_pack(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
@@ -4803,16 +5077,16 @@ async fn install_training_pack(State(state): State<AppState>) -> Result<Json<Val
             eprintln!("[ERROR] training pack: {error:#}");
             return;
         }
-        finish_training_install(&background, training::SCOPE).await;
+        finish_training_install(&background, training::SCOPE, false, true).await;
     });
     Ok(Json(serde_json::json!({ "started": true })))
 }
 
-async fn finish_training_install(state: &AppState, scope: &str) {
+async fn finish_training_install(state: &AppState, scope: &str, retained: bool, separator: bool) {
     if cfg!(windows) {
         let build = trainer_cuda_build();
         if build == Some(hardware::CudaBuild::Cuda12)
-            && let Err(error) = state.training.downloader().install_all(scope, &[training::cuda12_backend()]).await
+            && let Err(error) = state.training.downloader().install_all(scope, &[training::trainer_backend(retained)]).await
         {
             eprintln!("[ERROR] HOT-Step CUDA 12 backend: {error:#}");
             return;
@@ -4822,7 +5096,9 @@ async fn finish_training_install(state: &AppState, scope: &str) {
             return;
         }
     }
-    install_training_separator(state, scope).await;
+    if separator {
+        install_training_separator(state, scope).await;
+    }
 }
 
 /// The optional listening pack, and the ONNX Runtime its tempo model runs
@@ -5180,17 +5456,22 @@ async fn start_training_run(state: &AppState, dataset: &str, name: &str, recipe:
     trainer_ready(state)?;
     let _exclusive = state.engine_use.try_write().map_err(|_| "the engine is in use; start training once it is idle".to_owned())?;
     no_song_rendering(state).await?;
-    let models = if base_id.is_some_and(training::Training::own_base_id) {
+    let standalone = state.training.standalone_tokenizer(base_id.unwrap_or_default()).await.map_err(|error| format!("{error:#}"))?;
+    let (tokenizer, companion) = if let Some(path) = standalone {
+        (path, PathBuf::new())
+    } else if base_id.is_some_and(training::Training::own_base_id) {
         if state.own_backbone.read().await.is_none() {
             return Err("Select the paired custom YuE2 generation GGUF in Settings before training.".into());
         }
-        selected_engine_models(state).await?
+        let models = selected_engine_models(state).await?;
+        (models.backbone, models.companion)
     } else {
-        set_engine_models(state).await?
+        let models = set_engine_models(state).await?;
+        (models.backbone, models.companion)
     };
     state
         .training
-        .start(Some(engine_bundle_root()), models.backbone, models.companion, vocal_separator(state).await, dataset, name, recipe, trainer_id, base_id, card_hooks(state).await)
+        .start(Some(engine_bundle_root()), tokenizer, companion, vocal_separator(state).await, dataset, name, recipe, trainer_id, base_id, card_hooks(state).await)
         .await
         .map_err(|error| format!("{error:#}"))
 }
@@ -5317,7 +5598,8 @@ fn trainer_ready(state: &AppState) -> Result<(), String> {
     if let Some(refusal) = trainer_card_refusal() {
         return Err(refusal);
     }
-    if trainer_runtime_missing(state) {
+    // Check the CUDA 12 plugin against the run's trainer, not the latest release.
+    if trainer_cublas_missing(state) {
         return Err("the training runtime is not downloaded yet; download the training pack".into());
     }
     Ok(())
@@ -5337,12 +5619,26 @@ fn hotstep_trainer_uses_cuda12_on_eligible_windows_cards_only() {
     assert_eq!(trainer_build_for(None, None, true), None);
 }
 
-async fn card_free_of_training(state: &AppState, what: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
-    if state.training.active_run().await.is_some() {
-        return Err(card_busy_training(what));
+/// Do not poll the handoff future (stop engines or evict weights) on a busy card.
+async fn unless_training<T>(training: &training::Training, handoff: impl std::future::Future<Output = T>) -> Result<T, SongError> {
+    if training.active_run().await.is_some() {
+        return Err(SongError::TrainingOnCard);
     }
-    evict_kept_models(state, &format!("to {what}")).await;
-    Ok(())
+    Ok(handoff.await)
+}
+
+async fn card_free_of_training(state: &AppState, what: &str) -> Result<(), (StatusCode, Json<ApiError>)> {
+    unless_training(&state.training, evict_kept_models(state, &format!("to {what}"))).await.map_err(|_| card_busy_training(what))
+}
+
+/// Called with the song lease held, so a new trainer cannot start between
+/// checking the card and submitting the generation or replay to YuE2.
+async fn hand_card_to_yue(state: &AppState) -> Result<(), SongError> {
+    unless_training(&state.training, async {
+        state.ace_runtime.stop().await.map_err(|error| SongError::Raw(error.to_string()))?;
+        state.minimax.stop().await;
+        Ok(())
+    }).await?
 }
 
 fn card_busy_training(what: &str) -> (StatusCode, Json<ApiError>) {
@@ -5359,7 +5655,14 @@ struct ContinueTraining {
 async fn continue_training(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<ContinueTraining>) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
     let _exclusive = state.engine_use.try_write().map_err(|_| api_error(StatusCode::CONFLICT, "the engine is in use; continue training once it is idle".into()))?;
     card_free_for_training(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
-    let companion = set_engine_models(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?.companion;
+    // Community GGUF / FTW runs never used a 3B decoder. Resuming one must
+    // not depend on which generation set is selected or installed today.
+    let saved_base = state.training.run(&id).map_err(training_error)?.training_base;
+    let companion = if let Some(path) = saved_base.as_ref().and_then(|base| state.training.resume_companion(base)) {
+        path
+    } else {
+        set_engine_models(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?.companion
+    };
     state
         .training
         .continue_run(Some(engine_bundle_root()), companion, &id, input.steps, card_hooks(&state).await)
@@ -5373,8 +5676,16 @@ async fn cancel_training(State(state): State<AppState>, Path(id): Path<String>) 
     Ok(Json(serde_json::json!({ "cancelled": true })))
 }
 
-async fn delete_training_run(State(state): State<AppState>, Path(id): Path<String>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
-    state.training.remove_run(&id).await.map_err(training_error)?;
+#[derive(Deserialize)]
+struct DeleteTrainingRun {
+    #[serde(default)]
+    interrupted_rvc: bool,
+}
+
+async fn delete_training_run(
+    State(state): State<AppState>, Path(id): Path<String>, Query(request): Query<DeleteTrainingRun>,
+) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+    state.training.remove_run(&id, request.interrupted_rvc).await.map_err(training_error)?;
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -6378,7 +6689,8 @@ async fn time_lyrics_for(state: AppState, song_id: String) {
     let audio = audio.display().to_string();
 
     note_activity(&state.activity, &song_id, &song.title, "karaoke", "running", None, None).await;
-    let words = karaoke_words(&state, &config, std::path::PathBuf::from(&audio), None).await;
+    let hint = lyrics_sync::song_language(config.provider, &song.lyrics, None);
+    let words = karaoke_words(&state, &config, std::path::PathBuf::from(&audio), hint).await;
     let words = match words {
         Ok(words) => words,
         Err(error) => {
@@ -6655,6 +6967,7 @@ async fn library_cover(State(state): State<AppState>, Path(id): Path<String>) ->
 /// Failure is logged and never fails the request: an untagged track still
 /// plays, a lost one does not.
 async fn tag_stored_song(state: &AppState, song_id: &str) {
+    let recording = tagging::recording_guard(song_id).await;
     // Read the current library values only when this writer can use the file.
     static TAGGING: tokio::sync::Mutex<()> = tokio::sync::Mutex::const_new(());
     let writer = TAGGING.lock().await;
@@ -6693,7 +7006,7 @@ async fn tag_stored_song(state: &AppState, song_id: &str) {
     let song_id = song_id.to_owned();
     let written = tokio::task::spawn_blocking(move || {
         // The rewrite can outlive the HTTP request that started it.
-        let _writer = writer;
+        let _writer = (writer, recording);
         // Two takes can point at one recording. Their individual titles, lyrics
         // and covers belong in the library until each has a file of its own.
         if library.audio_has_other_owner(&song_id, &audio_path)? {
@@ -7183,28 +7496,24 @@ async fn after_song_edit(state: &AppState, id: &str, texts_changed: bool) {
         });
     }
 }
-/// The delete confirmation includes this song and its stems. Other versions
-/// keep their own places in the library even when their source is trashed.
+/// Every generated song is an independent record with its own audio and
+/// cover file. A derivation's "from" is provenance, never a deletion cascade:
+/// a bad short original must not take its good extended re-render with it.
+fn trash_song_only(library: &library::Library, id: &str) -> anyhow::Result<()> {
+    library.set_song_trashed(id, true, None)?.context("Song not found")?;
+    Ok(())
+}
+
+/// Moves just the chosen song to the bin. Covers, replay/extended versions,
+/// processing results and separated stems stay independently playable.
 async fn delete_library_song(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let internal = |e: anyhow::Error| api_error(StatusCode::INTERNAL_SERVER_ERROR, e.to_string());
     let song = state.library.get_song(&id).map_err(internal)?.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Song not found".into()))?;
     if library::is_trashed(&song) {
         return Ok(Json(serde_json::json!({ "deleted": true, "trashed": true, "with": 0, "moved_ids": [] })));
     }
-    let made_from: Vec<String> = state
-        .library
-        .list_songs()
-        .map_err(internal)?
-        .into_iter()
-        .filter(|other| derived_from(other) == Some((id.as_str(), "stems")))
-        .map(|other| other.id)
-        .collect();
-    state.library.set_song_trashed(&id, true, None).map_err(internal)?;
-    for other in &made_from {
-        state.library.set_song_trashed(other, true, Some(&id)).map_err(internal)?;
-    }
-    let moved_ids: Vec<_> = std::iter::once(&id).chain(&made_from).collect();
-    Ok(Json(serde_json::json!({ "deleted": true, "trashed": true, "with": made_from.len(), "moved_ids": moved_ids })))
+    trash_song_only(&state.library, &id).map_err(internal)?;
+    Ok(Json(serde_json::json!({ "deleted": true, "trashed": true, "with": 0, "moved_ids": [id] })))
 }
 
 /// How long the bin keeps a song before it goes for good.
@@ -7312,22 +7621,22 @@ fn purge_old_trash(state: &AppState) {
     }
 }
 
-/// Removes a song of the bin and the songs that went there with it from the
-/// library, their files sent to the system's recycle bin first.
+/// Permanently removes only the chosen song. Linked tracks are NOT owned
+/// by their source: each cover, extended re-render and stem is a library song.
 fn delete_for_good(state: &AppState, id: &str) -> anyhow::Result<()> {
     delete_songs_for_good(&state.library, id, |song| song_files(&state.library, song), |path| trash::delete(path).map_err(|error| error.to_string()))
 }
 
-/// A file the recycle bin does not take (a Linux desktop without one, a
-/// network drive) keeps the songs in the studio's bin and is named, with the
-/// files the recycle bin did take before it, which are restored from there.
+/// A file the system's recycle bin refuses keeps this song in the studio's
+/// bin. Never recycle a file still referenced by any other song, even when
+/// an imported/older record happens to share an audio or artwork path.
 fn delete_songs_for_good(
     library: &library::Library,
     id: &str,
     files: impl Fn(&library::Song) -> Vec<std::path::PathBuf>,
     recycle: impl Fn(&std::path::Path) -> Result<(), String>,
 ) -> anyhow::Result<()> {
-    library.purge_trashed_group(id, |songs, keep| {
+    library.purge_trashed_song(id, |songs, keep| {
         song_midi::with_own_midi_write(|| recycle_unshared_files(songs, keep, files, recycle))
     })
 }
@@ -7642,6 +7951,8 @@ fn apply_provider_settings(
                     ExecutionMode::Local => match selection.local_engine.as_deref() {
                         Some("whisper") => lyrics_sync::AsrProvider::Whisper,
                         Some("parakeet") => lyrics_sync::AsrProvider::Parakeet,
+                        _ if sync.provider == lyrics_sync::AsrProvider::Parakeet && installed_parakeet.is_some() => lyrics_sync::AsrProvider::Parakeet,
+                        _ if lyrics_sync.crisper_ready(sync.runtime) => lyrics_sync::AsrProvider::Whisper,
                         _ if installed_parakeet.is_some() => lyrics_sync::AsrProvider::Parakeet,
                         _ if lyrics_sync.crisper_model_ready() => lyrics_sync::AsrProvider::Whisper,
                         _ => sync.provider,
@@ -7854,6 +8165,11 @@ async fn reset_fitted_max_seq(State(state): State<AppState>) -> Result<Json<Valu
     Ok(Json(serde_json::json!({ "reset": removed, "engine_restarted": restarted })))
 }
 
+/// An explicit manual pause takes priority over automatic crash recovery.
+fn automatic_engine_start_allowed(ready: bool, running: bool, card_taken: bool, paused: bool) -> bool {
+    ready && !running && !card_taken && !paused
+}
+
 /// Saved settings apply at the next launch if the engine already has work.
 async fn restart_idle_engine(state: &AppState) -> Result<bool, String> {
     if engine_at_work(state).await { return Ok(false); }
@@ -7890,7 +8206,7 @@ fn engine_is_paused(state: &AppState) -> bool {
 async fn pause_local_engine(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let busy = || api_error(StatusCode::CONFLICT, "Finish or cancel the current song or score before pausing the engine.".into());
     let _exclusive = state.engine_use.try_write().map_err(|_| busy())?;
-    if state.jobs.read().await.values().any(song_in_engine) {
+    if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
         return Err(busy());
     }
     if !engine_is_paused(&state) {
@@ -7923,6 +8239,9 @@ async fn resume_local_engine(State(state): State<AppState>) -> Result<Json<Value
 
 async fn restart_local_engine(State(state): State<AppState>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let _restart = state.engine_use.write().await;
+    if generation_is_paused(&state).await {
+        return Err(api_error(StatusCode::CONFLICT, "Resume generation before restarting the engine.".into()));
+    }
     if engine_is_paused(&state) {
         return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
     }
@@ -7956,7 +8275,7 @@ async fn pick_engine_executable() -> Result<Json<Value>, (StatusCode, Json<ApiEr
     })))
 }
 
-/// A job is running and the engine the studio started is still a running process.
+/// Queued as well as running songs keep the engine in use, including while suspended.
 async fn engine_at_work(state: &AppState) -> bool {
     let working = state.jobs.read().await.values().any(song_in_engine);
     (working || score_at_work(state).await) && state.engine.lock().await.as_mut().is_some_and(|engine| engine.process_alive())
@@ -8591,6 +8910,11 @@ fn visible_cuda_cards(
     cards: Option<hardware::Cards>, mask: Option<&std::ffi::OsStr>,
     driver_uuids: impl FnOnce() -> anyhow::Result<Vec<String>>,
 ) -> Result<hardware::Cards, String> {
+    // An explicit hide-all mask takes precedence even when nvidia-smi is absent.
+    if let Some(value @ ("" | "-1")) = mask.and_then(std::ffi::OsStr::to_str) {
+        let value = if value.is_empty() { "empty" } else { value };
+        return Err(format!("CUDA_VISIBLE_DEVICES ({value}) hides all NVIDIA GPUs"));
+    }
     let cards = cards.ok_or_else(|| "nvidia-smi did not report a complete NVIDIA GPU inventory".to_owned())?;
     let Some(mask) = mask else {
         if cards.len() < 2 {
@@ -8647,6 +8971,9 @@ fn resolve_engine_device(
                     .ok_or_else(|| format!("The graphics card chosen in Settings ({uuid}) is missing or outside CUDA_VISIBLE_DEVICES; choose a visible card or Auto."))?),
                 None => cards.first(),
             },
+            Err(error) if backend == Cuda && error.starts_with("CUDA_VISIBLE_DEVICES ") => {
+                return Err(format!("CUDA is unavailable: {error}. Choose Auto or Vulkan in Settings, or correct CUDA_VISIBLE_DEVICES and restart Studio."));
+            }
             Err(error) if backend == Cuda => return Err(format!("CUDA is unavailable: {error}. Update the NVIDIA driver or choose Vulkan in Settings.")),
             Err(_) => None,
         };
@@ -8990,7 +9317,7 @@ async fn compatible_training_adapters(state: &AppState, adapters: &[AdapterUse])
     }
     let (backbone, companion) = selected_yue_base_fingerprints(state).await?;
     for (id, base) in stamped {
-        if !base.matching_backbone(&backbone) || base.companion_sha256 != companion {
+        if !base.matches_render(&backbone, &companion) {
             return Err(format!("LoRA {id} needs its matching YuE2 base ({}) and decoder companion.", base.id));
         }
     }
@@ -9060,6 +9387,7 @@ fn own_model_files(folder: &std::path::Path) -> Vec<(String, u64)> {
 /// when the files it serves are not the ones now selected; an engine that is
 /// not running is left to the supervisor loop.
 async fn reload_engine_if_models_changed(state: &AppState) {
+    if engine_is_paused(state) || generation_is_paused(state).await { return; }
     if engine_serves_selection(state).await != Some(false) {
         return;
     }
@@ -10070,10 +10398,11 @@ struct SystemGpuQuery {
 }
 
 impl SystemGpuQuery {
-    fn inventory_backend(&self, saved_backend: music_engine::yue_server::ComputeBackend, cpu_uses_vulkan: bool) -> music_engine::yue_server::ComputeBackend {
+    fn inventory_backend(&self, saved_backend: music_engine::yue_server::ComputeBackend, cpu_uses_vulkan: bool, plan: Option<&EngineOptions>) -> music_engine::yue_server::ComputeBackend {
         use music_engine::yue_server::ComputeBackend;
         match self.backend.unwrap_or(saved_backend) {
             ComputeBackend::Vulkan => ComputeBackend::Vulkan,
+            ComputeBackend::Auto if plan.is_some_and(EngineOptions::uses_vulkan) => ComputeBackend::Vulkan,
             ComputeBackend::Cpu if cpu_uses_vulkan => ComputeBackend::Vulkan,
             _ => ComputeBackend::Cuda,
         }
@@ -10088,16 +10417,20 @@ async fn system_gpus(State(state): State<AppState>, Query(query): Query<SystemGp
         (options.backend, options.gpu.clone())
     };
     let vulkan_choice = matches!(&chosen, Some(hardware::GpuChoice::Uuid(identity)) if identity.starts_with("vulkan:"));
-    let cpu_uses_vulkan = if saved_backend == ComputeBackend::Cpu && chosen.is_some() {
-        vulkan_choice
-    } else {
+    let backend = {
         let cache = ENGINE_GPU_CACHE.read().expect("GPU cache lock poisoned");
-        cache.as_ref().is_some_and(|cache| !cache.cuda_inventory.as_ref().is_ok_and(|cards| !cards.is_empty()))
+        let Some(cache) = cache.as_ref() else { return Json(serde_json::json!({"discovery_error": "GPU plan has not been initialized"})) };
+        let cpu_uses_vulkan = if saved_backend == ComputeBackend::Cpu && chosen.is_some() {
+            vulkan_choice
+        } else {
+            !cache.cuda_inventory.as_ref().is_ok_and(|cards| !cards.is_empty())
+        };
+        query.inventory_backend(saved_backend, cpu_uses_vulkan, cache.resolved.as_ref().ok())
     };
-    let backend = query.inventory_backend(saved_backend, cpu_uses_vulkan);
     let tool_choice = saved_backend == ComputeBackend::Cpu;
     if backend == ComputeBackend::Vulkan {
-        let chosen = chosen.as_ref().filter(|_| saved_backend == backend || (tool_choice && vulkan_choice));
+        let auto = saved_backend == ComputeBackend::Auto && query.backend.unwrap_or(saved_backend) == ComputeBackend::Auto;
+        let chosen = chosen.as_ref().filter(|_| saved_backend == backend || auto || (tool_choice && vulkan_choice));
         let (running, process_alive) = match state.engine.try_lock() {
             Ok(mut supervisor) => {
                 let alive = supervisor.as_mut().is_some_and(|engine| engine.process_alive());
@@ -10463,6 +10796,8 @@ async fn compose_setup_status(state: &AppState, mut manager_status: model_manage
         let engine_ready = !paused && state.music_server.health().await;
         fields.insert("engine_paused".into(), Value::Bool(paused));
         fields.insert("music_pair_instance_id".into(), Value::String(music_pair::instance_id().into()));
+        fields.insert("catalogue_sequence".into(), Value::from(components::sequence()));
+        fields.insert("pending_catalogue".into(), Value::from(components::pending_sequence()));
         let matches_selection = if engine_ready && selected_set_ready {
             // Restart holds this mutex while the weights load. Status polling must remain responsive.
             let current = state.engine.try_lock().map(|guard| guard.as_ref().map(|engine| engine.config().models.clone()));
@@ -10484,7 +10819,28 @@ async fn compose_setup_status(state: &AppState, mut manager_status: model_manage
             && state.engine_options.read().await.backend == music_engine::yue_server::ComputeBackend::Auto
             && !hardware::hardware().on_processor;
         fields.insert("engine_on_processor".into(), Value::Bool(fell));
-        fields.insert("preset".into(), if preset_in_use(state).await { Value::from("ruach") } else { Value::Null });
+        let active = preset_in_use(state).await;
+        fields.insert("preset".into(), serde_json::json!(active.map(|(id, _)| id)));
+        fields.insert("preset_quant".into(), serde_json::json!(active.map(|(_, quant)| quant)));
+        for ftw in community::catalog().iter().filter(|model| model_manager::is_ftw(model.id)) {
+            let key = if ftw.id == model_manager::FTW_V2_MODEL { "ftw_v2_quants" } else { "ftw_quants" };
+            fields.insert(key.into(), Value::Array(ftw.files.iter().map(|file| {
+                serde_json::json!({"quant": file.quant, "bytes": file.asset.bytes})
+            }).collect()));
+            let selected = state.own_backbone.read().await;
+            if ftw.files.iter().any(|file| Some(file.asset.relative_path) == selected.as_deref()) {
+                fields.insert("companion_supported".into(), Value::Bool(false));
+            }
+        }
+        if matches!(active, Some(("ruach-ftw" | "ruach-ftw-v2", _))) {
+            let (mut score, mut music) = (None, None);
+            ftw_sampling(&mut score, true);
+            ftw_sampling(&mut music, false);
+            fields.insert("preset_defaults".into(), serde_json::json!({
+                "steps": FTW_STEPS, "solver": "ab2", "cfg_scale": FTW_GUIDANCE,
+                "abc_sampling": score, "semantic_sampling": music,
+            }));
+        }
         fields.insert("engine_id".into(), Value::String(PRIMARY_MUSIC_ENGINE_ID.into()));
         fields.insert("trash_days".into(), Value::from(TRASH_DAYS));
         // whether the files a person downloads by hand are better taken from the mirror, as the studio's are
@@ -10634,12 +10990,31 @@ async fn engine_progress(State(state): State<AppState>) -> Sse<impl futures_util
 
 /// Live machine resources. ACE Studio's resource readout is kept, but every
 /// value now comes from a real measurement on this machine.
-async fn system_resources() -> Json<Value> {
+async fn system_resources(State(state): State<AppState>) -> Json<Value> {
     let snapshot = tokio::task::spawn_blocking(resources::snapshot)
         .await
         .unwrap_or_else(|_| resources::snapshot());
+    // DRM counter order is unrelated to Vulkan device order. Prefer the
+    // running card over pending settings without blocking on an engine start.
+    // A single readable counter may belong to the iGPU, not the renderer.
+    let monitor_gpu_name = if !snapshot.gpus.is_empty() {
+        let running = snapshot.engine_process.as_ref().and_then(|_| {
+            state.running_vulkan_gpu.try_read().ok()?.as_ref().map(|card| card.name.clone())
+        });
+        running.or_else(|| {
+            let plan = cached_engine_gpu().ok()?;
+            if plan.uses_vulkan() {
+                plan.resolved_vulkan_gpu.map(|card| card.name)
+            } else {
+                plan.resolved_cuda_gpu.map(|card| card.name)
+            }
+        })
+    } else {
+        None
+    };
     Json(serde_json::json!({
         "poll_interval_ms": resources::SUGGESTED_INTERVAL.as_millis() as u64,
+        "monitor_gpu_name": monitor_gpu_name,
         "resources": snapshot,
     }))
 }
@@ -11095,9 +11470,12 @@ async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
     let mut status = state.lyrics_sync.status(&config).await;
     hold_download_success(&mut status.active_download, activation.is_err());
     drop(activation);
+    // With no saved choice, quote the same initial download as SetupGate.
+    // Merely opening this screen must not enable karaoke or install anything.
     let name = match config.provider {
-        lyrics_sync::AsrProvider::Whisper => "whisper",
-        _ => "parakeet",
+        lyrics_sync::AsrProvider::Parakeet => "parakeet",
+        lyrics_sync::AsrProvider::OpenRouter => "open_router",
+        lyrics_sync::AsrProvider::Whisper | lyrics_sync::AsrProvider::None => "whisper",
     };
     let set = karaoke_set(name, config.runtime, config.whisper_model.as_deref());
     let mut value = serde_json::to_value(&status).unwrap_or(Value::Null);
@@ -11115,7 +11493,7 @@ async fn karaoke_status(State(state): State<AppState>) -> Json<Value> {
         };
         // the chosen model's files are part of this set, so the window adds nothing to it
         progress["with_model"] = Value::Bool(true);
-        if config.provider == lyrics_sync::AsrProvider::Whisper {
+        if name == "whisper" {
             let runtime = acpp::build_for_runtime(config.runtime);
             let installed = runtime.as_ref().is_ok_and(|build| state.acpp.installed(*build));
             if let Ok(build) = runtime {
@@ -11501,6 +11879,7 @@ async fn match_score_sections(
         }
         (None, None) => return Err(bad("Send the source recording as audio or a song_id.".into())),
     };
+    let language = lyrics_sync::song_language(config.provider, &lyrics, language);
     let words = recognised_words(&state, &config, path, language).await?;
     let lines = lyrics_sync::heard_line_starts(&words, &lyrics);
     let proposal = score::section_match::match_sections(&abc, &lyrics, &lines).map_err(bad)?;
@@ -11564,7 +11943,8 @@ async fn create_song_karaoke(
         return Err(karaoke_error(StatusCode::CONFLICT, KARAOKE_MODEL_MISSING));
     }
 
-    let words = match recognised_words(&state, &config, std::path::PathBuf::from(&audio), request.language.clone()).await {
+    let hint = lyrics_sync::song_language(config.provider, &song.lyrics, request.language.clone());
+    let words = match recognised_words(&state, &config, std::path::PathBuf::from(&audio), hint).await {
         Ok(words) => words,
         Err(error) => {
             work_ended(&state, "karaoke", Err(&error.1.error), false);
@@ -12243,8 +12623,16 @@ async fn assistant_write_stream(
         let response = match sent {
             Ok(response) => response,
             Err(error) => {
-                request_log::failed("assistant", &model, &error.to_string());
-                emit(sender.clone(), serde_json::json!({ "error": format!("the assistant is unreachable: {error}. Its address and model are set in Settings - Models - Writing assistant") })).await;
+                let timeout = error.downcast_ref::<reqwest::Error>().is_some_and(|e| e.is_timeout());
+                let message = if timeout {
+                    "The writing assistant did not respond in time.".to_owned()
+                } else if config.provider == AssistantProvider::Managed {
+                    state.assistant_runtime.managed_connection_failure(&base).await
+                } else {
+                    "The assistant is unreachable. Check the address and model in Settings - Models - Writing assistant.".to_owned()
+                };
+                request_log::failed("assistant", &model, &message);
+                emit(sender.clone(), serde_json::json!({ "error": message })).await;
                 return;
             }
         };
@@ -12513,7 +12901,7 @@ async fn assistant_ask(
                     config.local_model.clone().unwrap_or_default(),
                 ),
             };
-            let sent = local_server_auth(net::client().post(format!("{}/chat/completions", base.trim_end_matches('/'))), config.provider)
+            let result = local_server_auth(net::client().post(format!("{}/chat/completions", base.trim_end_matches('/'))), config.provider)
                 .json(&assistant::fit_to_local_task(assistant::chat_body_constrained(
                     &model,
                     system,
@@ -12524,21 +12912,22 @@ async fn assistant_ask(
                 ), target))
                 .timeout(std::time::Duration::from_secs(180))
                 .send()
-                .await
-                .map_err(|error| {
-                    // A sidecar that died mid-request leaves nothing but a
-                    // refused connection unless its own log is quoted back.
-                    let tail = state.assistant_runtime.log_tail();
-                    let detail = if tail.is_empty() { String::new() } else { format!("
-{tail}") };
-                    if error.is_timeout() {
-                        return api_error(
-                            StatusCode::GATEWAY_TIMEOUT,
-                            format!("the local assistant did not finish within 3 minutes: the model writes too slowly on this computer; choose a smaller model or one that fits the graphics card{detail}"),
-                        );
-                    }
-                    api_error(StatusCode::BAD_GATEWAY, format!("the local assistant is unreachable: {error}{detail}"))
-                })?;
+                .await;
+            let sent = match result {
+                Ok(response) => response,
+                Err(error) if error.is_timeout() => return Err(api_error(
+                    StatusCode::GATEWAY_TIMEOUT,
+                    "The local assistant did not finish within 3 minutes. Try a smaller model.".to_owned(),
+                )),
+                Err(_) => {
+                    let message = if config.provider == AssistantProvider::Managed {
+                        state.assistant_runtime.managed_connection_failure(&base).await
+                    } else {
+                        "The local assistant is unreachable. Check the address and model in Settings - Models - Writing assistant.".to_owned()
+                    };
+                    return Err(api_error(StatusCode::BAD_GATEWAY, message));
+                }
+            };
             let status = sent.status();
             let body = sent.text().await.unwrap_or_default();
             if !status.is_success() {
@@ -12648,9 +13037,11 @@ async fn midi_status(State(state): State<AppState>) -> Json<Value> {
         .collect();
     let run = state.midi_run.read().await.clone().map(|run| {
         let progress = run.progress();
+        let elapsed = run.elapsed_ms(unix_millis());
         let mut value = serde_json::to_value(run).unwrap_or(Value::Null);
         value["progress"] = progress.into();
-        with_elapsed(value)
+        value["elapsed_ms"] = elapsed.into();
+        value
     });
     Json(serde_json::json!({
         "runtime_build": build.as_ref().ok(),
@@ -12777,7 +13168,7 @@ async fn start_midi(State(state): State<AppState>, Json(input): Json<MidiRequest
     };
     state.midi_stop.0.store(false, std::sync::atomic::Ordering::Relaxed);
     state.midi_notes.write().await.clear();
-    *state.midi_run.write().await = Some(midi::Run { song_id: song_id.clone(), title, size: size.id, stage: "preparing", chunks_done: 0, chunks_total: 0, notes: 0, started_ms: unix_millis(), done: false, error: None, file: None, batch: None });
+    *state.midi_run.write().await = Some(midi::Run { song_id: song_id.clone(), title, size: size.id, stage: "preparing", chunks_done: 0, chunks_total: 0, notes: 0, started_ms: unix_millis(), finished_ms: None, done: false, error: None, file: None, batch: None });
     let background = state.clone();
     let transcribed = song_id.clone();
     tokio::spawn(async move {
@@ -12808,6 +13199,7 @@ async fn finish_midi_run(state: &AppState, outcome: anyhow::Result<usize>, outpu
     }
     if let Some(run) = state.midi_run.write().await.as_mut() {
         run.done = true;
+        run.finished_ms = Some(unix_millis());
         match outcome {
             Ok(notes) => {
                 run.stage = "done";
@@ -12832,7 +13224,7 @@ async fn start_midi_batch(state: AppState, size: &'static midi::Size, ids: Vec<S
     }
     let total = tracks.len();
     let batch_at = |index: usize, failed: &[String]| midi::Batch { done: index, total, queued: tracks[index + 1..].iter().map(|(id, _, _)| id.clone()).collect(), failed: failed.to_vec() };
-    let run_for = |index: usize, failed: &[String]| midi::Run { song_id: Some(tracks[index].0.clone()), title: tracks[index].1.clone(), size: size.id, stage: "preparing", chunks_done: 0, chunks_total: 0, notes: 0, started_ms: unix_millis(), done: false, error: None, file: None, batch: Some(batch_at(index, failed)) };
+    let run_for = |index: usize, failed: &[String]| midi::Run { song_id: Some(tracks[index].0.clone()), title: tracks[index].1.clone(), size: size.id, stage: "preparing", chunks_done: 0, chunks_total: 0, notes: 0, started_ms: unix_millis(), finished_ms: None, done: false, error: None, file: None, batch: Some(batch_at(index, failed)) };
     state.midi_stop.0.store(false, std::sync::atomic::Ordering::Relaxed);
     state.midi_notes.write().await.clear();
     *state.midi_run.write().await = Some(run_for(0, &[]));
@@ -12843,6 +13235,7 @@ async fn start_midi_batch(state: AppState, size: &'static midi::Size, ids: Vec<S
         for (index, mut run) in runs.into_iter().enumerate() {
             if index > 0 {
                 background.midi_notes.write().await.clear();
+                run.started_ms = unix_millis();
                 if let Some(batch) = run.batch.as_mut() {
                     batch.failed = failed.clone();
                 }
@@ -12977,9 +13370,18 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
     let input = decoded.clone().unwrap_or_else(|| audio.to_path_buf());
     let background = state.clone();
     let sung = !size.every_instrument();
-    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<Value> {
+    let result = tokio::task::spawn_blocking(move || -> anyhow::Result<(Vec<u8>, midi::Events)> {
         if sung {
-            return acpp::run(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background));
+            let stopped = || midi_stopped(&background);
+            return midi::vocal::transcribe(&input, &work,
+                |file| acpp::run(&background.acpp, build, model.clone(), serde_json::json!({ "audio": file }), &stopped),
+                |done, total, notes| {
+                    if let Some(run) = background.midi_run.blocking_write().as_mut() {
+                        run.chunks_done = done;
+                        run.chunks_total = total;
+                        run.notes = notes;
+                    }
+                }, stopped);
         }
         // the notes and the chunks as the server streams them; the file and the count come from the answer
         let mut live = midi::Events::default();
@@ -13008,22 +13410,22 @@ async fn transcribe_to_midi(state: &AppState, size: &'static midi::Size, song_id
                 shown = std::time::Instant::now();
             }
         };
-        acpp::run_stream(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background), &mut on_event)
+        let answer = acpp::run_stream(&background.acpp, build, model, serde_json::json!({ "audio": input }), &|| midi_stopped(&background), &mut on_event)?;
+        let midi = acpp_server::task_artifact(&answer, "midi")
+            .map_err(|error| anyhow::anyhow!("MuScriptor: {}", acpp::describe(&error)))?
+            .context("MuScriptor returned no MIDI")?;
+        let mut events = midi::Events::default();
+        events.take_all(answer["text"].as_str().unwrap_or_default()).map_err(anyhow::Error::msg)?;
+        Ok((midi.payload, events))
     })
     .await
     .context("the transcriber stopped")?;
     if let Some(wav) = &decoded {
         let _ = std::fs::remove_file(wav);
     }
-    let result = result?;
+    let (payload, events) = result?;
     let name = if sung { "ROSVOT" } else { "MuScriptor" };
-    let midi = acpp_server::task_artifact(&result, "midi")
-        .map_err(|error| anyhow::anyhow!("{name}: {}", acpp::describe(&error)))?
-        .with_context(|| format!("{name} returned no MIDI"))?;
-    let mut events = midi::Events::default();
-    let text = result.get("text").and_then(Value::as_str).unwrap_or_default();
-    if sung { events.take_sung(text) } else { events.take_all(text) }.map_err(|error| anyhow::anyhow!(error))?;
-    publish_transcribed_midi(output, &midi.payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state), |bpm| midi::Sidecar {
+    publish_transcribed_midi(output, &payload, name, midi_tempo(state, song_id, audio), || midi_stopped(state), |bpm| midi::Sidecar {
         size: size.id.to_string(), bpm,
         made_at: std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|since| since.as_secs().to_string()).unwrap_or_default(),
         instruments: events.instruments(), notes: events.notes.clone(), revision: None,
@@ -13802,26 +14204,59 @@ async fn setup_select(
 #[derive(Debug, Deserialize)]
 struct SetupPresetRequest {
     id: String,
+    quant: Option<String>,
 }
 
-/// Whether the studio runs as the Ruach Studio preset sets it: their decoder in the chosen set and their fine-tune,
-/// in either quantisation, singing in place of the set's model.
-async fn preset_in_use(state: &AppState) -> bool {
-    let decoder = state.model_selection.read().await.component_ids.as_ref().is_some_and(|ids| ids.iter().any(|id| id == model_manager::PRESET_DECODER));
-    let own = state.own_backbone.read().await.clone();
-    decoder
-        && own.is_some_and(|file| {
-            community::catalog().iter().any(|model| model.id == model_manager::PRESET_MODEL && model.files.iter().any(|entry| entry.asset.relative_path == file))
-        })
+const MODEL_PRESETS: &[(&str, &str, &str)] = &[
+    ("ruach", model_manager::PRESET_MODEL, model_manager::PRESET_DECODER),
+    ("ruach-ftw", model_manager::FTW_MODEL, model_manager::FTW_DECODER),
+    ("ruach-ftw-v2", model_manager::FTW_V2_MODEL, model_manager::FTW_DECODER),
+];
+
+fn matching_preset(ids: &[String], file: &str) -> Option<(&'static str, &'static str)> {
+    MODEL_PRESETS.iter().find_map(|&(preset, model, decoder)| {
+        if !ids.iter().any(|id| id == decoder) { return None; }
+        let entry = community::catalog().iter().find(|entry| entry.id == model)?;
+        let matched = entry.files.iter().find(|f| f.asset.relative_path == file)?;
+        Some((preset, matched.quant))
+    })
+}
+
+async fn preset_in_use(state: &AppState) -> Option<(&'static str, &'static str)> {
+    let ids = state.model_selection.read().await.component_ids.clone()?;
+    let own = state.own_backbone.read().await;
+    matching_preset(&ids, own.as_deref()?)
+}
+
+// Ruach Studio FTW INTEGRATION.md §5. Only fill unset knobs: a saved take or a user's
+// explicit choice wins. Our engine has one guidance stream, not Ruach's dual CFG;
+// 1.6 is the single-guidance setting used in their published Q8_0 listening set.
+fn ftw_sampling(slot: &mut Option<SamplingPreset>, score: bool) {
+    let knobs = slot.get_or_insert_with(SamplingPreset::default);
+    knobs.temperature.get_or_insert(if score { 0.98 } else { 0.92 });
+    knobs.top_p.get_or_insert(0.95);
+    knobs.top_k.get_or_insert(if score { 50 } else { 100 });
+    knobs.repetition_penalty.get_or_insert(if score { 1.005 } else { 1.3 });
+    knobs.penalty_window.get_or_insert(100);
+}
+
+const FTW_GUIDANCE: f64 = 1.6;
+const FTW_STEPS: u32 = 48;
+
+fn apply_ftw_defaults(request: &mut CreateMusicJobRequest) {
+    request.solver.get_or_insert_with(|| "ab2".into());
+    request.steps.get_or_insert(FTW_STEPS);
+    request.cfg_scale.get_or_insert(FTW_GUIDANCE);
+    ftw_sampling(&mut request.abc_sampling, true);
+    ftw_sampling(&mut request.semantic_sampling, false);
 }
 
 /// POST /setup/preset - a way of the studio others made, in one step. `ruach`: Ruach Studio's fine-tune sings in
 /// place of the set's model and their decoder turns the song into sound; the set chosen now keeps its other parts.
 /// What is not on disk is downloaded, and the engine starts on each part as it arrives.
 async fn setup_preset(State(state): State<AppState>, Json(request): Json<SetupPresetRequest>) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
-    if request.id != "ruach" {
-        return Err(api_error(StatusCode::BAD_REQUEST, format!("unknown preset {}: ruach is the one there is", request.id)));
-    }
+    let &(_, model, decoder) = MODEL_PRESETS.iter().find(|p| p.0 == request.id)
+        .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("unknown model preset {}", request.id)))?;
     let download_conflict = || api_error(StatusCode::CONFLICT, "a model is downloading; wait for it or cancel it, then choose the preset".into());
     let _download = state.model_download.try_lock().map_err(|_| download_conflict())?;
     let community = state.community_activation.clone().try_write_owned().map_err(|_| download_conflict())?;
@@ -13831,14 +14266,14 @@ async fn setup_preset(State(state): State<AppState>, Json(request): Json<SetupPr
         (None, Some(profile)) => model_manager::profile_components(&profile),
         (None, None) => return Err(api_error(StatusCode::CONFLICT, "no model set is selected; choose one in Settings - Models first".into())),
     };
-    let ids = model_manager::with_decoder(&base, model_manager::PRESET_DECODER);
+    let ids = model_manager::with_decoder(&base, decoder);
     state.model_manager.installed_component_files(&ids).map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
     let set_downloading = state.model_manager.status(None).await.active.is_some_and(|job| matches!(job.status, model_manager::DownloadStatus::Downloading));
     if set_downloading || state.community_downloads.active().await.is_some_and(|progress| !progress.done) {
         return Err(download_conflict());
     }
     let (chosen, download) = own_model_choice(&state, OwnModelRequest {
-        file: None, community: Some(model_manager::PRESET_MODEL.into()), quant: None,
+        file: None, community: Some(model.into()), quant: request.quant.or_else(|| model_manager::is_ftw(model).then(|| "Q8_0".into())),
     }).await?;
     let background = state.clone();
     after_settings_saved(
@@ -13886,8 +14321,9 @@ async fn own_model_status(State(state): State<AppState>) -> Json<Value> {
     hold_download_success(&mut download, activation.is_err());
     drop(activation);
     let missing = selected.as_ref().is_some_and(|name| !files.iter().any(|(file, _)| file == name));
-    let card_quant = community::file(community::catalog()[0].id, None, hardware::hardware().total_vram_gb).map(|file| file.quant);
-    let community: Vec<Value> = community::catalog()
+    let models = community::catalog();
+    let card_quant = community::file_in(models, models[0].id, None, hardware::hardware().total_vram_gb).map(|file| file.quant);
+    let community: Vec<Value> = models
         .iter()
         .map(|model| {
             serde_json::json!({
@@ -13958,14 +14394,15 @@ async fn own_model_choice(state: &AppState, request: OwnModelRequest) -> Setting
     let chosen = if let Some(id) = request.community.as_deref().filter(|id| !id.trim().is_empty()) {
         let vram = hardware::hardware().total_vram_gb;
         let on_disk: Vec<String> = own_model_files(&folder).into_iter().map(|(name, _)| name).collect();
-        let chosen_file = match community::choice(&on_disk, id.trim(), request.quant.as_deref(), vram) {
+        let file = community::file(id.trim(), request.quant.as_deref(), vram);
+        let chosen_file = match community::choice_for_file(&on_disk, file) {
             community::Choice::Unknown => {
                 return Err(api_error(StatusCode::BAD_REQUEST, format!("{id} in {} is not a community model", request.quant.as_deref().unwrap_or("the card's quantisation"))));
             }
             community::Choice::Select(name) => Some(name),
             community::Choice::Download(_) => None,
         };
-        let file = community::file(id.trim(), request.quant.as_deref(), vram).expect("a choice the catalog knows");
+        let file = file.expect("a choice the catalog knows");
         if chosen_file.is_none() {
             if state.community_downloads.active().await.is_some_and(|progress| !progress.done) {
                 return Err(api_error(StatusCode::CONFLICT, "a community model is downloading; wait for it or cancel it".into()));
@@ -14511,18 +14948,18 @@ fn capability_engines_with(
         // Two different recognisers, named. "Parakeet / Whisper" was not a
         // choice, it was a shrug.
         EngineDescriptor {
+            id: "whisper".into(),
+            display_name: "CrisperWhisper 2.0 Turbo (local)".into(),
+            capabilities: vec![Capability::SpeechToText],
+            execution_mode: ExecutionMode::Local,
+            installed: whisper_installed,
+        },
+        EngineDescriptor {
             id: "parakeet".into(),
             display_name: "Parakeet TDT 0.6B (local)".into(),
             capabilities: vec![Capability::SpeechToText],
             execution_mode: ExecutionMode::Local,
             installed: parakeet_installed,
-        },
-        EngineDescriptor {
-            id: "whisper".into(),
-            display_name: "Whisper.cpp (local)".into(),
-            capabilities: vec![Capability::SpeechToText],
-            execution_mode: ExecutionMode::Local,
-            installed: whisper_installed,
         },
         EngineDescriptor {
             id: "local-assistant".into(),
@@ -14573,7 +15010,8 @@ fn engine_failure_reason(job_id: &str) -> Option<SongError> {
 }
 
 fn score_or_song_failure(log: &[String], job_id: &str) -> Option<SongError> {
-    let lines = engine_job_lines(log, job_id);
+    let run = current_engine_run(log);
+    let lines = engine_job_lines(run, job_id);
     let diagnostics: Vec<_> = lines.iter().filter(|line| !line.trim_start().starts_with('"')).map(String::as_str).collect();
     let tail = diagnostics.join("\n").to_lowercase();
     if describes_exhausted_memory(&tail) {
@@ -14581,6 +15019,17 @@ fn score_or_song_failure(log: &[String], job_id: &str) -> Option<SongError> {
     }
     if describes_exhausted_ram(&tail) {
         return Some(SongError::LoadRam);
+    }
+    // Transcription can finish after another request starts. Its terminal
+    // diagnostic names the job explicitly and does not carry a FATAL marker.
+    let prefix = format!("[Server] Transcribe job {job_id} failed: ");
+    for line in run.iter().rev() {
+        if engine_log_job_start(line) == Some(job_id) || line.starts_with("[Server] yue-server ") {
+            break;
+        }
+        if let Some(detail) = line.strip_prefix(&prefix).map(str::trim).filter(|s| !s.is_empty()) {
+            return Some(SongError::from_fatal(detail.to_owned()));
+        }
     }
     // the engine's log file, not the window's last lines: a song with LoRA logs
     // hundreds of lines and pushes its own start out of those
@@ -14685,6 +15134,57 @@ fn describes_exhausted_memory(log: &str) -> bool {
 /// cures, not another card.
 fn describes_exhausted_ram(log: &str) -> bool {
     log.contains("bad_alloc")
+}
+
+/// The service stays responsive while its independent generation process is suspended.
+#[derive(Debug, Deserialize)]
+struct GenerationPauseRequest { paused: bool }
+
+async fn generation_is_paused(state: &AppState) -> bool {
+    state.engine.lock().await.as_mut().is_some_and(|engine| engine.process_alive() && engine.is_paused())
+}
+
+async fn generation_pause_status(State(state): State<AppState>) -> Json<Value> {
+    Json(serde_json::json!({ "paused": generation_is_paused(&state).await }))
+}
+
+async fn generation_pause_guards<'a, T>(
+    jobs: &'a RwLock<HashMap<String, MusicJob>>,
+    engine: &'a tokio::sync::Mutex<T>,
+    pause: bool,
+) -> Result<(tokio::sync::MutexGuard<'a, T>, Option<tokio::sync::RwLockReadGuard<'a, HashMap<String, MusicJob>>>), (StatusCode, Json<ApiError>)> {
+    let engine = engine.lock().await;
+    let active = if pause {
+        // Never wait for jobs while holding the engine. Keep the read guard
+        // through the synchronous pause call so completion cannot slip in.
+        let jobs = jobs.try_read().map_err(|_| api_error(StatusCode::CONFLICT, "Music jobs are changing; try pausing again.".into()))?;
+        if !jobs.values().any(|job| job.engine_id == PRIMARY_MUSIC_ENGINE_ID && song_in_engine(job)) {
+            return Err(api_error(StatusCode::CONFLICT, "There is no active music generation to pause.".into()));
+        }
+        Some(jobs)
+    } else {
+        None
+    };
+    Ok((engine, active))
+}
+
+async fn set_generation_paused(
+    State(state): State<AppState>,
+    Json(request): Json<GenerationPauseRequest>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let _admission = if request.paused {
+        Some(state.engine_use.try_write().map_err(|_| api_error(StatusCode::CONFLICT, "Wait for the local engine to finish accepting work before pausing.".into()))?)
+    } else {
+        None
+    };
+    let (mut guard, _active) = generation_pause_guards(&state.jobs, &state.engine, request.paused).await?;
+    let engine = guard.as_mut().ok_or_else(|| api_error(StatusCode::CONFLICT, "Only a studio-owned local engine can be paused.".into()))?;
+    if !engine.process_alive() {
+        return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "The local music engine is not running.".into()));
+    }
+    let paused = engine.set_paused(request.paused)
+        .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, error.to_string()))?;
+    Ok(Json(serde_json::json!({ "paused": paused })))
 }
 
 async fn create_music_job(
@@ -14813,6 +15313,271 @@ fn openrouter_music_endpoint<'a>(path: &str, api_key: &'a str) -> (String, &'a s
     (format!("{}{path}", providers::openrouter::API_BASE_URL), api_key)
 }
 
+const PAID_PENDING: &str = "paid_audio_pending";
+const PAID_VOLATILE: &str = "paid_audio_in_memory";
+const PAID_PENDING_MESSAGE: &str = "Audio received. Save the local copy to your library.";
+
+#[derive(Default)]
+struct PaidAudioJobs {
+    // Always take this before looking at jobs. No SQLite or file operation
+    // holds a jobs guard, and an upload's network phase never takes this lock.
+    operation: tokio::sync::Mutex<()>,
+    retained: RwLock<HashMap<String, Arc<library::GeneratedSongInput>>>,
+}
+
+async fn blocking_paid<T: Send + 'static>(work: impl FnOnce() -> anyhow::Result<T> + Send + 'static) -> anyhow::Result<T> {
+    tokio::task::spawn_blocking(work).await.context("wait for local OpenRouter audio")?
+}
+
+fn same_paid_job(current: Option<&MusicJob>, snapshot: Option<&MusicJob>) -> bool {
+    match (current, snapshot) {
+        (Some(current), Some(snapshot)) => current.engine_id == snapshot.engine_id
+            && current.submitted_at == snapshot.submitted_at
+            && std::mem::discriminant(&current.status) == std::mem::discriminant(&snapshot.status)
+            && current.code == snapshot.code,
+        (None, None) => true,
+        _ => false,
+    }
+}
+
+fn paid_job_changed() -> (StatusCode, Json<ApiError>) {
+    api_error(StatusCode::CONFLICT, "The music job changed while saving the audio.".into())
+}
+
+fn paid_root(state: &AppState) -> PathBuf {
+    update_data_root(state).join("paid-music")
+}
+
+fn pending_card(row: library::PaidSummary) -> MusicJob {
+    let submitted_at = row.job_id.strip_prefix("openrouter-")
+        .and_then(|id| uuid::Uuid::parse_str(id).ok())
+        .and_then(|id| id.get_timestamp())
+        .map(|timestamp| {
+            let (seconds, nanos) = timestamp.to_unix();
+            seconds * 1000 + u64::from(nanos / 1_000_000)
+        }).unwrap_or_default();
+    MusicJob {
+        id: row.job_id, submitted_at, title: Some(row.title), lyrics: row.lyrics, style: row.caption,
+        playlist_id: row.playlist_id, duration_seconds: row.duration_seconds,
+        engine_id: "openrouter".into(), dispatch: MusicJobDispatch::OpenRouter,
+        status: MusicJobStatus::Failed, phase: MusicJobPhase::Failed,
+        code: Some(PAID_PENDING), message: PAID_PENDING_MESSAGE.into(),
+        generation_settings: Value::Null, derived: None, client_ref: None, cover_prompt: None,
+        song: None, songs: Vec::new(), params: None, laid: None, card_memory_short: false, tracks_asked: None,
+    }
+}
+
+fn paid_completed((imported, newly_inserted): (library::ImportedSong, bool)) -> (CompletedSong, Option<String>) {
+    let id = imported.song.id.clone();
+    let followup = newly_inserted.then(|| id.clone());
+    (CompletedSong { audio_url: format!("/v1/library/media/{id}"), id, song: imported.song }, followup)
+}
+
+async fn finish_new_paid_import<F: std::future::Future<Output = ()>>(
+    followup: Option<String>, process: impl FnOnce(String) -> F,
+) {
+    if let Some(id) = followup {
+        process(id).await;
+    }
+}
+
+fn recovered_paid_followup(
+    look: cover_art::CoverLook, config: lyrics_sync::LyricsSyncConfig,
+) -> (Option<cover_art::CoverLook>, Option<lyrics_sync::LyricsSyncConfig>) {
+    use lyrics_sync::AsrProvider::{Parakeet, Whisper};
+    ((!look.photo && look.keep).then_some(look),
+        (config.enabled && matches!(config.provider, Parakeet | Whisper)).then_some(config))
+}
+
+async fn after_paid_import(state: &AppState, song_id: String, local_recovery: bool) {
+    if !local_recovery {
+        tag_stored_song(state, &song_id).await;
+        after_import(state, &song_id);
+        return;
+    }
+    // Recovery publishes bytes we already have. It must not buy a cover,
+    // call cloud transcription, or download a missing recogniser.
+    let look = state.cover_look.read().await.clone();
+    let config = state.lyrics_sync_config.read().await.clone();
+    let (cover, karaoke) = recovered_paid_followup(look, config);
+    let tagged = if let Some(look) = cover {
+        // Freeze the local, non-photo policy for this call, even if Settings
+        // changes while the placeholder is being drawn.
+        let mut local = state.clone();
+        local.cover_look = Arc::new(RwLock::new(look));
+        match pin_placeholder(&local, &song_id).await {
+            Ok(tagged) => tagged, // The placeholder helper tags the cover too.
+            Err(error) => {
+                eprintln!("[ERROR] no local placeholder cover for {song_id}: {error:#}");
+                false
+            }
+        }
+    } else { false };
+    if !tagged {
+        tag_stored_song(state, &song_id).await;
+    }
+    if let Some(config) = karaoke {
+        let tasks = state.clone();
+        tokio::spawn(async move {
+            if let Err(error) = time_recovered_paid_lyrics(&tasks, &song_id, &config).await {
+                eprintln!("[ERROR] no local karaoke for recovered song {song_id}: {error:#}");
+            }
+        });
+    }
+}
+
+async fn time_recovered_paid_lyrics(
+    state: &AppState, id: &str, config: &lyrics_sync::LyricsSyncConfig,
+) -> anyhow::Result<()> {
+    let ready = match config.provider {
+        lyrics_sync::AsrProvider::Parakeet => state.lyrics_sync.parakeet_ready(config.runtime, config.whisper_model.as_deref()),
+        lyrics_sync::AsrProvider::Whisper => state.lyrics_sync.crisper_ready(config.runtime),
+        _ => false,
+    };
+    if !ready { return Ok(()); }
+    let Some(song) = state.library.get_song(id)? else { return Ok(()) };
+    if !auto_title::has_sung_lines(&song.lyrics) { return Ok(()); }
+    let Some(audio) = state.library.media_path_for_song(&song) else { return Ok(()) };
+    let hint = lyrics_sync::song_language(config.provider, &song.lyrics, None);
+    let words = karaoke_words(state, config, audio, hint).await?;
+    let lines = lyrics_sync::align_lyrics_words(&words, &song.lyrics);
+    if !lines.is_empty() {
+        state.library.set_song_lrc(id, &lyrics_sync::enhanced_lrc(&lines))?;
+    }
+    Ok(())
+}
+
+fn paid_failure(error: anyhow::Error) -> (StatusCode, Json<ApiError>) {
+    use library::PaidRecoveryError;
+    let status = match error.downcast_ref::<PaidRecoveryError>() {
+        Some(PaidRecoveryError::InvalidJobId) => StatusCode::BAD_REQUEST,
+        Some(PaidRecoveryError::NotFound) => StatusCode::NOT_FOUND,
+        Some(PaidRecoveryError::Removed) => StatusCode::GONE,
+        None => StatusCode::CONFLICT,
+    };
+    api_error(status, format!("{error:#}"))
+}
+
+// Only local work. No dispatch, /again, paid covers or cloud transcription.
+async fn recover_paid_job(State(state): State<AppState>, Path(id): Path<String>)
+    -> Result<Json<MusicJob>, (StatusCode, Json<ApiError>)>
+{
+    // A client disconnect must not drop the paid-operation guard while a
+    // blocking task can still change the library.
+    tokio::spawn(async move {
+        let root = paid_root(&state);
+        let stage_root = root.clone();
+        let stage_id = id.clone();
+        let library = state.library.clone();
+        let stage_library = library.clone();
+        let recover_id = id.clone();
+        state.paid_audio.recover(
+            &state.jobs, &id,
+            move |input, playlist| stage_library.stage_paid(&stage_root, &stage_id, &input, playlist.as_deref()),
+            move || library.recover_paid(&root, &recover_id),
+            |song_id| after_paid_import(&state, song_id, true),
+        ).await.map(Json)
+    }).await.map_err(|error| paid_failure(error.into()))?
+}
+
+impl PaidAudioJobs {
+    async fn recover<F: std::future::Future<Output = ()>>(
+        &self, jobs: &RwLock<HashMap<String, MusicJob>>, id: &str,
+        stage: impl FnOnce(Arc<library::GeneratedSongInput>, Option<String>) -> anyhow::Result<()> + Send + 'static,
+        import: impl FnOnce() -> anyhow::Result<(library::ImportedSong, bool)> + Send + 'static,
+        after: impl FnOnce(String) -> F,
+    ) -> Result<MusicJob, (StatusCode, Json<ApiError>)> {
+        let operation = self.operation.lock().await;
+        let mut snapshot = jobs.read().await.get(id).cloned();
+        if let Some(job) = snapshot.as_mut() {
+            if job.engine_id != "openrouter" {
+                return Err(api_error(StatusCode::NOT_FOUND, "No saved audio for this job".into()));
+            }
+            if !matches!(job.status, MusicJobStatus::Completed) && !matches!(job.code, Some(PAID_PENDING | PAID_VOLATILE)) {
+                return Err(api_error(StatusCode::CONFLICT, "No complete audio was received".into()));
+            }
+            if job.code == Some(PAID_VOLATILE) {
+                let input = self.retained.read().await.get(id).cloned()
+                    .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Audio no longer in memory".into()))?;
+                let playlist = job.playlist_id.clone();
+                blocking_paid(move || stage(input, playlist)).await.map_err(paid_failure)?;
+                let mut retained = self.retained.write().await;
+                let mut jobs = jobs.write().await;
+                if !same_paid_job(jobs.get(id), Some(job)) { return Err(paid_job_changed()); }
+                retained.remove(id);
+                let current = jobs.get_mut(id).expect("the paid job was checked");
+                current.code = Some(PAID_PENDING);
+                current.message = PAID_PENDING_MESSAGE.into();
+                *job = current.clone();
+                drop(jobs);
+                drop(retained);
+                // This is visible even when the subsequent SQL import fails.
+                mcp::announce("jobs");
+            }
+        }
+        // Re-read the receipt on a duplicate click, including after restart.
+        // A deleted song must not be resurrected by a cached response.
+        let (song, followup) = paid_completed(blocking_paid(import).await.map_err(paid_failure)?);
+        let mut jobs = jobs.write().await;
+        if !same_paid_job(jobs.get(id), snapshot.as_ref()) {
+            drop(jobs);
+            drop(operation);
+            finish_new_paid_import(followup, after).await;
+            return Err(paid_job_changed());
+        }
+        let job = jobs.entry(id.to_owned()).or_insert_with(|| pending_card(library::PaidSummary {
+            job_id: id.to_owned(), title: song.song.title.clone(), caption: song.song.caption.clone(),
+            lyrics: song.song.lyrics.clone(), playlist_id: None,
+            duration_seconds: song.song.metadata["duration_seconds"].as_f64().unwrap_or_default(),
+        }));
+        complete_paid_job(job, song);
+        let response = job.clone();
+        drop(jobs);
+        drop(operation);
+        mcp::announce("jobs");
+        finish_new_paid_import(followup, after).await;
+        Ok(response)
+    }
+
+    async fn dismiss(
+        &self, jobs: &RwLock<HashMap<String, MusicJob>>, id: &str, discard_audio: bool,
+        discard: impl FnOnce() -> anyhow::Result<bool> + Send + 'static,
+    ) -> Result<(), (StatusCode, Json<ApiError>)> {
+        let _operation = self.operation.lock().await;
+        let snapshot = dismissible_job(jobs.read().await.get(id), discard_audio)?.clone();
+        if snapshot.code == Some(PAID_PENDING) {
+            blocking_paid(discard).await.map_err(paid_failure)?;
+        }
+        let mut retained = self.retained.write().await;
+        let mut jobs = jobs.write().await;
+        if !same_paid_job(jobs.get(id), Some(&snapshot)) { return Err(paid_job_changed()); }
+        retained.remove(id);
+        jobs.remove(id);
+        Ok(())
+    }
+}
+
+fn complete_paid_job(job: &mut MusicJob, song: CompletedSong) {
+    job.status = MusicJobStatus::Completed;
+    job.phase = MusicJobPhase::Completed;
+    job.song = Some(song.clone());
+    job.songs = vec![song];
+    job.code = None;
+    job.message = "OpenRouter music was saved to the library.".into();
+}
+
+async fn saved_paid_audio(State(state): State<AppState>, Path(id): Path<String>)
+    -> Result<Response, (StatusCode, Json<ApiError>)>
+{
+    let input = state.paid_audio.retained.read().await.get(&id).cloned();
+    let root = paid_root(&state);
+    let bytes = blocking_paid(move || match input {
+        Some(input) => Ok(input.audio.clone()),
+        None => state.library.paid_audio(&root, &id),
+    }).await.map_err(paid_failure)?;
+    Ok(([(header::CONTENT_TYPE, "audio/wav"), (header::CACHE_CONTROL, "no-store")], bytes).into_response())
+}
+
 async fn run_openrouter_music_generation(
     state: AppState,
     job_id: String,
@@ -14846,57 +15611,90 @@ async fn run_openrouter_music_generation(
         audio = download => audio,
     };
     state.openrouter_music_stops.write().await.remove(&job_id);
-    // Hold the job lock for the import and terminal state together, so cancellation
-    // either wins before touching the library or observes the completed song.
-    let mut jobs = state.jobs.write().await;
-    let Some(job) = jobs.get_mut(&job_id) else { return };
-    if !matches!(job.status, MusicJobStatus::Running) {
-        return;
-    }
-    let outcome = audio.and_then(|(audio, duration)| {
-        let imported = state.library.import_generated_song(library::GeneratedSongInput {
-            title: job.title.clone(),
-            metadata: serde_json::json!({"duration_seconds": duration, "cover_prompt": job.cover_prompt, "job_id": job_id}),
-            caption: job.style.clone(),
-            lyrics: job.lyrics.clone(),
-            generation_settings: job.generation_settings.clone(),
+    // Cancellation and a completed download can race. Only paid operations
+    // are excluded while this one writes; ordinary job readers stay live.
+    let operation = state.paid_audio.operation.lock().await;
+    let Some(snapshot) = state.jobs.read().await.get(&job_id).filter(|job| matches!(job.status, MusicJobStatus::Running)).cloned()
+        else { return };
+    let mut failure_code = None;
+    let mut volatile = None;
+    let received_duration = audio.as_ref().ok().map(|(_, duration)| *duration);
+    let outcome = if let Ok((audio, duration)) = audio {
+        let input = Arc::new(library::GeneratedSongInput {
+            title: snapshot.title.clone(),
+            metadata: serde_json::json!({"duration_seconds": duration, "cover_prompt": snapshot.cover_prompt, "job_id": job_id}),
+            caption: snapshot.style.clone(),
+            lyrics: snapshot.lyrics.clone(),
+            generation_settings: snapshot.generation_settings.clone(),
             replay_request: None,
             audio_codes: None,
-            engine_id: job.engine_id.clone(),
+            engine_id: snapshot.engine_id.clone(),
             profile_id: None,
             source: "openrouter_generation".into(),
             audio_extension: "wav",
             audio,
-        })?;
-        let id = imported.song.id.clone();
-        if let Some(playlist_id) = &job.playlist_id {
-            if let Err(error) = add_to_playlist(&state.library, playlist_id, std::iter::once(id.clone())) {
-                studio_log!("[ERROR] the OpenRouter song could not be added to its playlist: {error:#}");
+        });
+        let root = paid_root(&state);
+        let library = state.library.clone();
+        let id = job_id.clone();
+        let stage = input.clone();
+        let playlist = snapshot.playlist_id.clone();
+        let stage_root = root.clone();
+        match blocking_paid(move || library.stage_paid(&stage_root, &id, &stage, playlist.as_deref())).await {
+            Ok(()) => {
+                let library = state.library.clone();
+                let id = job_id.clone();
+                blocking_paid(move || library.recover_paid(&root, &id)).await
+                    .map(|imported| (paid_completed(imported), duration))
+                    .inspect_err(|_| failure_code = Some(PAID_PENDING))
+            }
+            Err(error) => {
+                volatile = Some(input);
+                failure_code = Some(PAID_VOLATILE);
+                Err(error)
             }
         }
-        Ok((CompletedSong {
-            audio_url: format!("/v1/library/media/{id}"),
-            id,
-            song: imported.song,
-        }, duration))
-    });
+    } else {
+        Err(audio.unwrap_err())
+    };
+    let mut retained = state.paid_audio.retained.write().await;
+    let mut jobs = state.jobs.write().await;
+    if !same_paid_job(jobs.get(&job_id), Some(&snapshot)) {
+        drop(jobs);
+        drop(retained);
+        drop(operation);
+        if let Ok(((_, followup), _)) = outcome {
+            finish_new_paid_import(followup, |id| after_paid_import(&state, id, false)).await;
+        }
+        return;
+    }
+    let job = jobs.get_mut(&job_id).expect("the paid job was checked");
+    if let Some(duration) = received_duration { job.duration_seconds = duration; }
     match outcome {
-        Ok((song, duration)) => {
-            let song_id = song.id.clone();
+        Ok(((song, followup), duration)) => {
             job.duration_seconds = duration;
-            job.status = MusicJobStatus::Completed;
-            job.phase = MusicJobPhase::Completed;
-            job.song = Some(song.clone());
-            job.songs = vec![song];
-            job.message = "OpenRouter music was saved to the library.".into();
+            complete_paid_job(job, song);
             drop(jobs);
-            tag_stored_song(&state, &song_id).await;
-            after_import(&state, &song_id);
+            drop(retained);
+            drop(operation);
+            mcp::announce("jobs");
+            finish_new_paid_import(followup, |id| after_paid_import(&state, id, false)).await;
         }
         Err(error) => {
+            if let Some(input) = volatile {
+                retained.insert(job_id.clone(), input);
+            }
             job.status = MusicJobStatus::Failed;
             job.phase = MusicJobPhase::Failed;
-            job.message = format!("OpenRouter music generation failed: {error}");
+            job.code = failure_code;
+            job.message = match job.code {
+                Some(PAID_VOLATILE) => format!("Audio is only in memory. Save the WAV before closing: {error:#}"),
+                Some(PAID_PENDING) => format!("Audio received but not imported. Retry locally: {error:#}"),
+                _ => format!("OpenRouter music generation failed: {error}"),
+            };
+            drop(jobs);
+            drop(retained);
+            mcp::announce("jobs");
         }
     }
 }
@@ -14937,6 +15735,9 @@ fn music_destination(source: Option<&MusicSource>, config: &StudioConfiguration)
 async fn submit_music_job(state: AppState, request: CreateMusicJobRequest, attempt: u32, retry_engine: Option<&str>) -> (StatusCode, Json<MusicJob>) {
     let rvc_after = request.rvc_after.clone();
     let requested_source = request.music_source.clone();
+    if attempt == 0 && requested_source.as_ref().is_some_and(|source| state.music_pair.manually_unloaded(source)) {
+        return (StatusCode::CONFLICT, Json(failed_request_job(request, "local".into(), "Load the selected engine before generating music.")));
+    }
     let result = dispatch_music_job(state.clone(), request, attempt, retry_engine).await;
     if result.0.is_success() && let Some(source) = requested_source {
         state.music_pair.note_generation(source);
@@ -14953,6 +15754,9 @@ const SIGNED_PACKAGES_GONE: &str = "Engine packages of YuE2 5.0.0 are no longer 
 
 async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest, attempt: u32, retry_engine: Option<&str>) -> (StatusCode, Json<MusicJob>) {
     let destination = music_destination(request.music_source.as_ref(), &*state.configuration.read().await);
+    if request.artist_reference.is_some() && !matches!(&destination, MusicDestination::Local(engine) if engine == PRIMARY_MUSIC_ENGINE_ID) {
+        return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, PRIMARY_MUSIC_ENGINE_ID.into(), "Experimental artist references require native YuE2.")));
+    }
     if request.backing_song_id.is_some() && !matches!(&destination, MusicDestination::Local(engine) if engine == PRIMARY_MUSIC_ENGINE_ID) {
         return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, PRIMARY_MUSIC_ENGINE_ID.into(), "Singing over a backing track requires native YuE2.")));
     }
@@ -14963,6 +15767,9 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         MusicDestination::AudioCpp(model) => {
             if let Some(original) = retry_engine && let Err(reason) = check_retry_engine(original, audio_cpp_music::ENGINE) {
                 return (StatusCode::CONFLICT, Json(failed_request_job(request, audio_cpp_music::ENGINE.into(), reason)));
+            }
+            if let Some(recipe) = music_recipes::find(audio_cpp_music::ENGINE, &model) {
+                return music_recipes::submit(state, request, attempt, None, recipe).await;
             }
             return audio_cpp_music::submit(state, request, model, attempt).await;
         }
@@ -14977,6 +15784,9 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
             if retry_engine.is_some_and(|old| old != engine) {
                 let reason = format!("Cannot dispatch the saved request to native engine {engine}.");
                 return (StatusCode::CONFLICT, Json(failed_request_job(request, engine, reason)));
+            }
+            if let Some(runtime) = music_recipes::native_engine(&engine) && let Some(recipe) = music_recipes::find(runtime, &model) {
+                return music_recipes::submit(state, request, attempt, None, recipe).await;
             }
             return match engine.as_str() {
                 "acestep-cpp" => native_ace_jobs::submit(state, request, model, attempt).await,
@@ -15012,12 +15822,11 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
     if engine_is_paused(&state) {
         return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, ENGINE_PAUSED_MESSAGE.to_owned())));
     }
-    if let Err(error) = state.ace_runtime.stop().await {
-        return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, error.to_string())));
+    if let Err(error) = hand_card_to_yue(&state).await {
+        return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, error)));
     }
-    state.minimax.stop().await;
-    if state.training.active_run().await.is_some() {
-        return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, SongError::TrainingOnCard)));
+    if retry_engine.is_none() && matches!(preset_in_use(&state).await, Some(("ruach-ftw" | "ruach-ftw-v2", _))) {
+        apply_ftw_defaults(&mut request);
     }
     let backing = match request.backing_song_id.as_deref() {
         Some(id) => match backing_source(&state, id) {
@@ -15082,8 +15891,30 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         Ok(value) => value,
         Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, error))),
     };
+    if let Some(reference) = &request.artist_reference {
+        match artist_source_tokens(&state.library, reference) {
+            Ok(tokens) => {
+                body["source_tokens"] = Value::String(tokens);
+                // The supplied prefix is already sliced. No replay stream or score
+                // is supplied, so the pinned engine generates on from it with cot off.
+                body["source_start"] = Value::from(0.0);
+                body["source_end"] = Value::from(-1.0);
+                body["cot"] = Value::from("off");
+                body["artist_reference"] = serde_json::to_value(reference).unwrap_or(Value::Null);
+            }
+            Err(error) => return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, error))),
+        }
+    }
     if let Some(style) = trained_style(&state.adapters, &request) {
         body["style"] = Value::String(style);
+    }
+    if request.companion_scale.is_some_and(|scale| scale > 0.0)
+        && state.own_backbone.read().await.as_deref().is_some_and(|name| {
+            community::catalog().iter().any(|model| model_manager::is_ftw(model.id)
+                && model.files.iter().any(|file| file.asset.relative_path == name))
+        })
+    {
+        return (StatusCode::BAD_REQUEST, Json(failed_request_job(request, engine_id, "The YuE2 3B companion cannot be applied to FTW 4.6B.")));
     }
     if request.companion_scale.is_none() {
         // a merged fine-tune sings worse through the companion (HOT-Step 01ab3607), so Auto leaves it off there
@@ -15105,6 +15936,9 @@ async fn dispatch_music_job(state: AppState, mut request: CreateMusicJobRequest,
         _ => None,
     };
     let stored_request = serde_json::to_value(&request).unwrap_or(Value::Null);
+    if generation_is_paused(&state).await {
+        return (StatusCode::CONFLICT, Json(failed_request_job(request, engine_id, SongError::EngineRefused("Resume generation before submitting another song.".into()))));
+    }
     match state.music_server.submit(engine_submission(&body)).await {
         Ok(remote) => {
             let job = MusicJob {
@@ -15161,6 +15995,18 @@ async fn replay_music_job(
     submit_replay_job(state, request, 0).await
 }
 
+/// Native adapters can return a rejected MusicJob inside Ok. Only a 202
+/// replaces the interrupted or failed job in a recovery queue.
+fn accepted_replay(
+    result: Result<(StatusCode, Json<MusicJob>), (StatusCode, Json<ApiError>)>,
+) -> Result<MusicJob, (StatusCode, Json<ApiError>)> {
+    let (status, Json(job)) = result?;
+    if status != StatusCode::ACCEPTED {
+        return Err((status, Json(ApiError { code: job.code, error: job.message })));
+    }
+    Ok(job)
+}
+
 /// Sends a re-render to the engine and keeps it, as a new song is kept.
 async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, attempt: u32) -> Result<(StatusCode, Json<MusicJob>), (StatusCode, Json<ApiError>)> {
     let mut source_title = None;
@@ -15174,6 +16020,14 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
             }
             if song.replay_request.as_ref().is_some_and(|value| value.get("signed_engine").is_some()) {
                 return Err(api_error(StatusCode::BAD_REQUEST, SIGNED_PACKAGES_GONE.into()));
+            }
+            // All replay adapters use the local card. Give them the same
+            // actionable refusal; each rechecks under its own engine lease.
+            if state.training.active_run().await.is_some() {
+                return Err(card_busy_training("re-render"));
+            }
+            if music_recipes::supports_replay(&song) {
+                return music_recipes::replay(state, song, request, attempt).await;
             }
             if let Some(family) = hotstep_generation::family_for_replay(&song) {
                 return hotstep_generation::replay(state, song, request, attempt, family).await;
@@ -15196,18 +16050,22 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
         (None, Some(replay)) => replay.clone(),
         (None, None) => return Err(api_error(StatusCode::BAD_REQUEST, "Provide song_id or replay_request.".into())),
     };
-    if request.song_id.is_none() && selected_local_music_engine(&*state.configuration.read().await).as_deref() != Some(PRIMARY_MUSIC_ENGINE_ID) {
-        return Err(api_error(StatusCode::CONFLICT, "A replay request without a library song requires the local YuE2 engine.".into()));
+    if request.song_id.is_none() {
+        if selected_local_music_engine(&*state.configuration.read().await).as_deref() != Some(PRIMARY_MUSIC_ENGINE_ID) {
+            return Err(api_error(StatusCode::CONFLICT, "A replay request without a library song requires the local YuE2 engine.".into()));
+        }
+        if state.training.active_run().await.is_some() {
+            return Err(card_busy_training("re-render"));
+        }
     }
     let _using = song_engine_lease(&state).await.map_err(|reason| api_error(StatusCode::SERVICE_UNAVAILABLE, reason))?;
     if engine_is_paused(&state) {
         return Err(api_error(StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into()));
     }
-    state.ace_runtime.stop().await.map_err(|error| api_error(StatusCode::CONFLICT, error.to_string()))?;
-    state.minimax.stop().await;
-    if state.training.active_run().await.is_some() {
-        return Err(api_error(StatusCode::CONFLICT, "a training run has the card; re-render once it finishes or is stopped".into()));
-    }
+    hand_card_to_yue(&state).await.map_err(|error| match error {
+        SongError::TrainingOnCard => card_busy_training("re-render"),
+        other => api_error(StatusCode::CONFLICT, other.to_string()),
+    })?;
     let mut body = prepare_replay_synthesis(replay, &request).map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
     let derived = if let Some(id) = body.get("backing_song_id").and_then(Value::as_str) {
         let (source, _) = backing_source(&state, id).map_err(|reason| api_error(StatusCode::BAD_REQUEST, reason))?;
@@ -15220,6 +16078,9 @@ async fn submit_replay_job(state: AppState, request: ReplayMusicJobRequest, atte
     }
     let style = body.get("style").and_then(Value::as_str).unwrap_or_default().to_owned();
     let lyrics = body.get("lyrics").and_then(Value::as_str).unwrap_or_default().to_owned();
+    if generation_is_paused(&state).await {
+        return Err(api_error(StatusCode::CONFLICT, "Resume generation before submitting a re-render.".into()));
+    }
     let remote = state
         .music_server
         .submit(engine_submission(&body))
@@ -15386,16 +16247,46 @@ async fn list_ended_music_jobs(State(state): State<AppState>) -> Json<Vec<MusicJ
 }
 
 /// Removes a stopped or failed job for good; a running one is stopped first.
-async fn dismiss_music_job(State(state): State<AppState>, Path(job_id): Path<String>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
-    {
+#[derive(Deserialize)]
+struct DismissOptions {
+    #[serde(default)]
+    discard_audio: bool,
+}
+
+fn dismissible_job(job: Option<&MusicJob>, discard_audio: bool) -> Result<&MusicJob, (StatusCode, Json<ApiError>)> {
+    let job = job.ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Music job was not found.".into()))?;
+    if !matches!(job.status, MusicJobStatus::Failed | MusicJobStatus::Cancelled) {
+        return Err(api_error(StatusCode::CONFLICT, "The job is still running; stop it first.".into()));
+    }
+    if matches!(job.code, Some(PAID_PENDING | PAID_VOLATILE)) && !discard_audio {
+        return Err(api_error(StatusCode::CONFLICT, "Confirm discarding the unsaved audio first".into()));
+    }
+    Ok(job)
+}
+
+async fn dismiss_music_job(State(state): State<AppState>, Path(job_id): Path<String>, Query(options): Query<DismissOptions>) -> Result<StatusCode, (StatusCode, Json<ApiError>)> {
+    let asynchronous = {
         let mut jobs = state.jobs.write().await;
-        match jobs.get(&job_id).map(|job| matches!(job.status, MusicJobStatus::Failed | MusicJobStatus::Cancelled)) {
-            None => return Err(api_error(StatusCode::NOT_FOUND, "Music job was not found.".into())),
-            Some(false) => return Err(api_error(StatusCode::CONFLICT, "The job is still running; stop it first.".into())),
-            Some(true) => {
-                jobs.remove(&job_id);
-            }
+        let job = dismissible_job(jobs.get(&job_id), options.discard_audio)?;
+        let paid = job.engine_id == "openrouter" || matches!(job.code, Some(PAID_PENDING | PAID_VOLATILE));
+        if !paid {
+            jobs.remove(&job_id);
         }
+        paid
+    };
+    if asynchronous {
+        return tokio::spawn(async move {
+            let library = state.library.clone();
+            let root = paid_root(&state);
+            let discard_id = job_id.clone();
+            state.paid_audio.dismiss(&state.jobs, &job_id, options.discard_audio,
+                move || library.discard_paid(&root, &discard_id)).await?;
+            if let Err(error) = blocking_paid(move || state.library.forget_music_job(&job_id)).await {
+                eprintln!("[ERROR] the job could not be removed from the library: {error:#}");
+            }
+            mcp::announce("jobs");
+            Ok(StatusCode::NO_CONTENT)
+        }).await.map_err(|error| paid_failure(error.into()))?;
     }
     if let Err(error) = state.library.forget_music_job(&job_id) {
         eprintln!("[ERROR] the job could not be removed from the library: {error:#}");
@@ -15442,6 +16333,12 @@ async fn make_again(State(state): State<AppState>, Path(job_id): Path<String>) -
         .music_job(&job_id)
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Music job was not found.".into()))?;
+    if let Some(replay) = stored.request.get("replay") {
+        let mut request: ReplayMusicJobRequest = serde_json::from_value(replay.clone())
+            .map_err(|error| api_error(StatusCode::CONFLICT, format!("this job's replay cannot be made again: {error}")))?;
+        request.client_ref = None;
+        return submit_replay_job(state, request, 0).await;
+    }
     let mut request: CreateMusicJobRequest = serde_json::from_value(stored.request)
         .map_err(|error| api_error(StatusCode::CONFLICT, format!("this job's request cannot be made again: {error}")))?;
     request.client_ref = None;
@@ -15740,7 +16637,7 @@ async fn retry_within_context(state: &AppState, job_id: &str) {
     let Some(extra) = request.extend_seconds else { return };
     let Some(fits) = extension_that_fits(extra, asked, can_last) else { return };
     request.extend_seconds = Some(fits);
-    let Ok((_, Json(again))) = submit_replay_job(state.clone(), request, stored.attempt).await else { return };
+    let Ok(again) = accepted_replay(submit_replay_job(state.clone(), request, stored.attempt).await) else { return };
     music_engine::yue_server::note_in_log(&format!("the song is carried on by {fits:.0} s where {extra:.0} s were asked for: the KV cache holds no more (job {})", again.id));
     // the refused attempt gives way to the one made again
     state.jobs.write().await.remove(job_id);
@@ -15789,6 +16686,11 @@ async fn retry_after_memory(state: &AppState, job_id: &str) {
             return;
         }
         let _restart = state.engine_use.write().await;
+        // A training run or another queued song may have acquired the card
+        // during the settings write. A restart would discard the engine queue.
+        if state.training.active_run().await.is_some() || engine_at_work(state).await {
+            return;
+        }
         if let Err(error) = restart_engine(state).await {
             eprintln!("[ERROR] the engine did not start again with a {} KV cache: {error}", retry.max_seq);
             return;
@@ -15797,7 +16699,7 @@ async fn retry_after_memory(state: &AppState, job_id: &str) {
     drop(decided);
     let again = if let Some(replay) = stored.request.get("replay") {
         match serde_json::from_value::<ReplayMusicJobRequest>(replay.clone()) {
-            Ok(request) => submit_replay_job(state.clone(), request, stored.attempt).await.ok().map(|(_, Json(job))| job.id),
+            Ok(request) => accepted_replay(submit_replay_job(state.clone(), request, stored.attempt).await).ok().map(|job| job.id),
             Err(error) => {
                 eprintln!("[ERROR] the request of the song lost to the card's memory could not be read: {error}");
                 None
@@ -15861,6 +16763,8 @@ async fn follow_job(state: &AppState, job_id: &str, vulkan_gpu: Option<&str>, st
             if matches!(existing.status, MusicJobStatus::Completed | MusicJobStatus::Failed | MusicJobStatus::Cancelled) {
                 return;
             }
+            // A paused server cannot answer job polling; never fail a suspended song for timeouts.
+            if generation_is_paused(&state).await { continue; }
             let remote = match state.music_server.job(&job_id).await {
                 Ok(remote) => {
                     unreachable = 0;
@@ -16033,6 +16937,11 @@ async fn import_tracks(state: &AppState, job: &MusicJob, job_id: &str, tracks: V
             }
         }
         settings.remove("semantic_tokens");
+        // Keep the reference provenance but not the copied token prefix in
+        // the public generation settings. The exact take has its own replay stream.
+        settings.remove("source_tokens");
+        settings.remove("source_start");
+        settings.remove("source_end");
         // a song carried on keeps the score it was sung from whole, not as an opening
         if job.generation_settings.get("continue_semantic_tokens").and_then(Value::as_bool) == Some(true) {
             settings.remove("abc_continue");
@@ -16244,10 +17153,11 @@ async fn cancel_music_job(
     if existing.engine_id == native_minimax::ENGINE_ID {
         return native_music_jobs::cancel_minimax(&state, existing).await;
     }
-    if matches!(existing.engine_id.as_str(), audio_cpp_music::ENGINE | hotstep_cover::ENGINE) {
+    if existing.engine_id == audio_cpp_music::ENGINE || music_recipes::native_engine(&existing.engine_id).is_some() {
         return audio_cpp_music::cancel(&state, &job_id).await;
     }
     if existing.engine_id == "openrouter" {
+        let _operation = state.paid_audio.operation.lock().await;
         let mut jobs = state.jobs.write().await;
         let job = jobs.get_mut(&job_id).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Music job was not found.".into()))?;
         if matches!(job.status, MusicJobStatus::Running) {
@@ -16278,6 +17188,13 @@ async fn cancel_music_job(
             eprintln!("[ERROR] the stopped song's state could not be kept: {error:#}");
         }
         return Ok(Json(job.clone()));
+    }
+    // Cancellation must remain available while paused: resume the engine first.
+    {
+        let mut supervisor = state.engine.lock().await;
+        if let Some(engine) = supervisor.as_mut().filter(|engine| engine.is_paused()) {
+            engine.set_paused(false).map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("Could not resume before cancelling: {error}")))?;
+        }
     }
     let remote = state.music_server.cancel(&job_id).await.map_err(|error| {
         api_error(StatusCode::SERVICE_UNAVAILABLE, format!("the engine did not accept the cancel: {error}"))
@@ -16367,6 +17284,9 @@ struct ScorePlan { abc: String, lm_seed: Option<i64> }
 
 #[derive(Debug, Deserialize)]
 struct ComposeScoreRequest {
+    /// Length of the intended song, not of the one-second planning pass.
+    #[serde(default)]
+    duration_seconds: Option<f64>,
     #[serde(default)]
     style: String,
     #[serde(default)]
@@ -16392,6 +17312,10 @@ struct ComposeScoreRequest {
 /// step and one track return the same score a full song would have been sung
 /// from, the equivalent of yue2.cpp's `yue-plan`.
 fn compose_request_from(request: &ComposeScoreRequest) -> Result<Value, String> {
+    let duration = request.duration_seconds.unwrap_or(CHECKPOINT_SONG_SECONDS);
+    if !(1.0..=LONGEST_SONG_SECONDS).contains(&duration) {
+        return Err(format!("duration_seconds must be between 1 and {LONGEST_SONG_SECONDS}"));
+    }
     if request.lm_batch_size.is_some_and(|count| !(1..=8).contains(&count)) { return Err("lm_batch_size must be between 1 and 8".into()); }
     if request.style.trim().is_empty() && request.lyrics.trim().is_empty() {
         return Err("write a style or lyrics: the engine needs at least one of them".into());
@@ -16417,6 +17341,7 @@ fn compose_request_from(request: &ComposeScoreRequest) -> Result<Value, String> 
         sampling.validate("abc_sampling")?;
         body["abc_sampling"] = serde_json::to_value(sampling).map_err(|error| error.to_string())?;
     }
+    extend_score_budget(&mut body, duration, request.abc_sampling.as_ref());
     if let Some(harmony) = request.harmony.as_ref().filter(|harmony| harmony.active()) {
         body["harmony"] = harmony.engine_field(&request.lyrics)?;
     }
@@ -16429,8 +17354,11 @@ fn compose_request_from(request: &ComposeScoreRequest) -> Result<Value, String> 
 
 async fn compose_score(
     State(state): State<AppState>,
-    Json(request): Json<ComposeScoreRequest>,
+    Json(mut request): Json<ComposeScoreRequest>,
 ) -> Result<(StatusCode, Json<ScoreJob>), (StatusCode, Json<ApiError>)> {
+    if matches!(preset_in_use(&state).await, Some(("ruach-ftw" | "ruach-ftw-v2", _))) {
+        ftw_sampling(&mut request.abc_sampling, true);
+    }
     let maximum = track_limit(&state).await;
     if request.lm_batch_size.unwrap_or(1) > maximum { return Err(api_error(StatusCode::BAD_REQUEST, format!("lm_batch_size exceeds the configured song limit {maximum}"))); }
     let body = compose_request_from(&request).map_err(|error| api_error(StatusCode::BAD_REQUEST, error))?;
@@ -16949,7 +17877,7 @@ fn check_saved_job_source(library: &library::Library, original: &str, request: &
 
 /// An automatic retry must reach the same local engine that accepted the saved job.
 fn check_retry_engine(original: &str, selected: &str) -> Result<(), String> {
-    if matches!(original, PRIMARY_MUSIC_ENGINE_ID | native_minimax::ENGINE_ID | "acestep-cpp" | audio_cpp_music::ENGINE | hotstep_cover::ENGINE) && original == selected {
+    if (matches!(original, PRIMARY_MUSIC_ENGINE_ID | native_minimax::ENGINE_ID | "acestep-cpp" | audio_cpp_music::ENGINE) || music_recipes::native_engine(original).is_some()) && original == selected {
         Ok(())
     } else {
         Err(format!("The saved job used {original}, but it cannot resume with the current engine ({selected})."))
@@ -16978,6 +17906,34 @@ fn validate_mp3_bitrate(bitrate: u32) -> Result<(), String> {
     } else {
         Err("mp3_bitrate must be between 32 and 320 kbps".into())
     }
+}
+
+fn artist_token_section(tokens: &str, start: u32, length: u32) -> Result<String, String> {
+    if start > 360 || !(5..=30).contains(&length) {
+        return Err("Choose a reference section of 5–30 seconds.".into());
+    }
+    // Native semantic codes are sampled at 25 Hz. Do not silently clamp an
+    // out-of-range section or reinterpret another engine's audio codes.
+    let codes: Vec<&str> = tokens.split(',').map(str::trim).collect();
+    if codes.iter().any(|code| code.parse::<u32>().map_or(true, |v| v >= 32768)) {
+        return Err("The source has invalid native YuE2 semantic codes.".into());
+    }
+    let first = start as usize * SEMANTIC_FRAMES_PER_SECOND as usize;
+    let end = first + length as usize * SEMANTIC_FRAMES_PER_SECOND as usize;
+    codes.get(first..end).map(|section| section.join(","))
+        .ok_or_else(|| "The reference section exceeds the stored song. Choose an earlier or shorter section.".into())
+}
+
+fn artist_source_tokens(library: &library::Library, reference: &YueArtistReference) -> Result<String, String> {
+    let song = library.get_song(&reference.song_id).map_err(|error| error.to_string())?
+        .ok_or_else(|| "The artist reference song is missing.".to_string())?;
+    if song.engine_id != PRIMARY_MUSIC_ENGINE_ID || library::is_trashed(&song) {
+        return Err("The reference must be an existing, non-trashed native YuE2 song.".into());
+    }
+    let tokens = song.audio_codes.as_ref().and_then(Value::as_str)
+        .or_else(|| song.replay_request.as_ref().and_then(|replay| replay.get("semantic_tokens")).and_then(Value::as_str))
+        .ok_or_else(|| "The reference song has no native YuE2 semantic codes.".to_string())?;
+    artist_token_section(tokens, reference.start_seconds, reference.length_seconds)
 }
 
 fn validate_semantic_tokens(tokens: &str) -> Result<(), String> {
@@ -17062,7 +18018,7 @@ async fn analyze_backing_harmony(State(state): State<AppState>, Json(request): J
 
 fn engine_submission(body: &Value) -> Value {
     let mut engine = body.clone();
-    if let Some(fields) = engine.as_object_mut() { fields.remove("vocals_only"); fields.remove("backing_song_id"); fields.remove("rvc_after"); fields.remove("score_edit"); fields.remove("fade_in"); fields.remove("fade_out"); fields.remove("instrumental_only"); }
+    if let Some(fields) = engine.as_object_mut() { fields.remove("vocals_only"); fields.remove("backing_song_id"); fields.remove("rvc_after"); fields.remove("score_edit"); fields.remove("fade_in"); fields.remove("fade_out"); fields.remove("instrumental_only"); fields.remove("artist_reference"); }
     if let Some(fields) = engine.as_object_mut() {
         fields.insert("output_format".into(), Value::from("wav32"));
         fields.remove("mp3_bitrate");
@@ -17104,10 +18060,40 @@ const CHECKPOINT_SCORE_TOKENS: u64 = 4096;
 /// What a written score takes a second: 3951 tokens for 271 s of song.
 const SCORE_TOKENS_PER_SECOND: f64 = 15.0;
 
+fn extend_score_budget(body: &mut Value, duration: f64, sampling: Option<&SamplingPreset>) {
+    // #654: a 269.6 s arrangement exhausted 4096 tokens before the final Ins
+    // bar. At 16 tokens/s it already needs more than the checkpoint default.
+    // Give these scores at least the Auto planning allowance, not a longer
+    // semantic render. An explicit limit always wins.
+    if sampling.and_then(|preset| preset.max_tokens).is_some()
+        || duration * 16.0 <= CHECKPOINT_SCORE_TOKENS as f64 {
+        return;
+    }
+    let tokens = (duration.max(CHECKPOINT_SONG_SECONDS) * SCORE_TOKENS_PER_SECOND).ceil() as u64;
+    body["abc_sampling"]["max_tokens"] = Value::from(tokens);
+}
+
 /// Builds the yue-server request. Only what the user set travels: an absent
 /// field is the engine's protocol default, and the replay request the engine
 /// returns records the values it actually used.
 fn yue_request_from(request: &CreateMusicJobRequest, max_batch: u32) -> Result<Value, String> {
+    if let Some(reference) = &request.artist_reference {
+        if reference.song_id.trim().is_empty() || reference.start_seconds > 360 || !(5..=30).contains(&reference.length_seconds) {
+            return Err("Choose a source song and a reference section of 5–30 seconds.".into());
+        }
+        if request.semantic_tokens.as_deref().is_some_and(|s| !s.trim().is_empty())
+            || request.abc.as_deref().is_some_and(|s| !s.trim().is_empty()) || request.abc_continue
+            || request.backing_song_id.is_some() || request.cover_of.is_some() || request.rvc_after.is_some()
+            || request.instrumental_only == Some(true) || request.vocals_only {
+            return Err("Artist continuation needs a fresh vocal prompt, without a score, replay codes, cover, backing or vocal replacement.".into());
+        }
+        if request.lm_batch_size.unwrap_or(1) != 1 || request.synth_batch_size.unwrap_or(1) != 1 {
+            return Err("Experimental artist continuation supports one track per request.".into());
+        }
+        if request.duration_seconds.is_some_and(|seconds| seconds <= f64::from(reference.length_seconds) + 5.0) {
+            return Err("Choose a song duration more than five seconds longer than its artist reference.".into());
+        }
+    }
     let semantic_tokens = request.semantic_tokens.as_deref().map(str::trim).filter(|value| !value.is_empty());
     if request.style.trim().is_empty() && request.lyrics.trim().is_empty() && semantic_tokens.is_none() {
         return Err("write a style or lyrics: the engine needs at least one of them".into());
@@ -17233,13 +18219,7 @@ fn yue_request_from(request: &CreateMusicJobRequest, max_batch: u32) -> Result<V
     // a score the model writes for a long song outgrows the checkpoint's score budget
     let writes_score = request.cot.as_deref() != Some("off") && (body.get("abc").is_none() || request.abc_continue || bed.is_some()) && semantic_tokens.is_none();
     if let Some(duration) = request.duration_seconds.filter(|_| writes_score) {
-        let tokens = (duration * SCORE_TOKENS_PER_SECOND).ceil() as u64;
-        if tokens > CHECKPOINT_SCORE_TOKENS && request.abc_sampling.as_ref().and_then(|preset| preset.max_tokens).is_none() {
-            if !body["abc_sampling"].is_object() {
-                body["abc_sampling"] = serde_json::json!({});
-            }
-            body["abc_sampling"]["max_tokens"] = Value::from(tokens);
-        }
+        extend_score_budget(&mut body, duration, request.abc_sampling.as_ref());
     }
     if let Some(harmony) = request.harmony.as_ref().filter(|harmony| harmony.active()) {
         harmony.validate()?;
@@ -17450,6 +18430,216 @@ mod tests {
     use super::*;
     use axum::http::Method;
     use std::time::Duration;
+
+    fn paid_fixture_card(id: &str) -> MusicJob {
+        pending_card(library::PaidSummary {
+            job_id: id.into(), title: "Paid take".into(), caption: "fixture".into(), lyrics: "local text".into(),
+            duration_seconds: 2.0 / 8_000.0, playlist_id: None,
+        })
+    }
+
+    fn paid_fixture_audio() -> Arc<library::GeneratedSongInput> {
+        let mut output = std::io::Cursor::new(Vec::new());
+        let mut writer = hound::WavWriter::new(&mut output, hound::WavSpec {
+            channels: 1, sample_rate: 8_000, bits_per_sample: 16, sample_format: hound::SampleFormat::Int,
+        }).unwrap();
+        writer.write_sample(5_i16).unwrap();
+        writer.write_sample(-5_i16).unwrap();
+        writer.finalize().unwrap();
+        Arc::new(library::GeneratedSongInput {
+            title: Some("Paid take".into()), caption: "fixture".into(), lyrics: "local text".into(),
+            metadata: Value::Null, generation_settings: Value::Null, replay_request: None, audio_codes: None,
+            engine_id: "openrouter".into(), profile_id: None, source: "openrouter_generation".into(),
+            audio_extension: "wav", audio: output.into_inner(),
+        })
+    }
+
+    #[tokio::test]
+    async fn paid_operations_do_not_hold_jobs_while_local_io_is_blocked() {
+        use std::sync::mpsc;
+        let paid = Arc::new(PaidAudioJobs::default());
+        let jobs = Arc::new(RwLock::new(HashMap::from([
+            ("recover".into(), paid_fixture_card("recover")),
+            ("discard".into(), paid_fixture_card("discard")),
+            ("other".into(), paid_fixture_card("other")),
+        ])));
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, blocked) = mpsc::channel();
+        let recovering = {
+            let (paid, jobs) = (paid.clone(), jobs.clone());
+            tokio::spawn(async move {
+                paid.recover(&jobs, "recover", |_, _| panic!("already staged"), move || {
+                    entered.send(()).unwrap();
+                    blocked.recv().unwrap();
+                    Err(library::PaidRecoveryError::NotFound.into())
+                }, |_| async { panic!("no post-import work without a committed song") }).await
+            })
+        };
+        ready.await.unwrap();
+        assert!(paid.operation.try_lock().is_err(), "a paid retry must wait for the current local operation");
+        jobs.try_write().expect("a different job stays writable during recovery")
+            .get_mut("other").unwrap().message = "still responsive".into();
+        release.send(()).unwrap();
+        assert_eq!(recovering.await.unwrap().unwrap_err().0, StatusCode::NOT_FOUND);
+
+        assert_eq!(paid.dismiss(&jobs, "discard", false, || panic!("discard not confirmed")).await.unwrap_err().0, StatusCode::CONFLICT);
+        let (entered, ready) = tokio::sync::oneshot::channel();
+        let (release, blocked) = mpsc::channel();
+        let discarding = {
+            let (paid, jobs) = (paid.clone(), jobs.clone());
+            tokio::spawn(async move {
+                paid.dismiss(&jobs, "discard", true, move || {
+                    entered.send(()).unwrap();
+                    blocked.recv().unwrap();
+                    Ok(true)
+                }).await
+            })
+        };
+        ready.await.unwrap();
+        assert_eq!(jobs.try_read().expect("a different job stays readable during discard")["other"].message, "still responsive");
+        assert_eq!(jobs.try_read().unwrap()["discard"].code, Some(PAID_PENDING));
+        release.send(()).unwrap();
+        discarding.await.unwrap().unwrap();
+        assert!(!jobs.read().await.contains_key("discard"));
+        assert_eq!(paid.dismiss(&jobs, "discard", true, || panic!("already dismissed")).await.unwrap_err().0, StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn volatile_audio_stays_in_memory_on_staging_failure_but_sql_failure_leaves_a_pending_copy() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("spool");
+        let database = directory.path().join("studio.sqlite");
+        let library = library::Library::open_at(database.clone(), directory.path().join("media")).unwrap();
+        let id = format!("openrouter-{}", uuid::Uuid::now_v7());
+        let audio = paid_fixture_audio();
+        let paid = PaidAudioJobs::default();
+        paid.retained.write().await.insert(id.clone(), audio.clone());
+        let mut card = paid_fixture_card(&id);
+        card.code = Some(PAID_VOLATILE);
+        card.message = "Audio is only in memory.".into();
+        let jobs = RwLock::new(HashMap::from([(id.clone(), card)]));
+        let bad_root = directory.path().join("not-a-directory");
+        fs::write(&bad_root, []).unwrap();
+        let (stage_library, stage_id) = (library.clone(), id.clone());
+        let result = paid.recover(&jobs, &id,
+            move |audio, playlist| stage_library.stage_paid(&bad_root, &stage_id, &audio, playlist.as_deref()),
+            || panic!("do not import before staging succeeds"),
+            |_| async { panic!("no post-import work if staging failed") },
+        ).await;
+        assert_eq!(result.unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(jobs.read().await[&id].code, Some(PAID_VOLATILE));
+        assert!(jobs.read().await[&id].message.contains("only in memory"));
+        assert!(Arc::ptr_eq(&paid.retained.read().await[&id], &audio));
+
+        let sql = rusqlite::Connection::open(database).unwrap();
+        sql.execute_batch("CREATE TRIGGER refuse_paid BEFORE INSERT ON songs BEGIN SELECT RAISE(ABORT, 'test'); END;").unwrap();
+        let (stage_library, stage_root, stage_id) = (library.clone(), root.clone(), id.clone());
+        let (import_library, import_root, import_id) = (library.clone(), root.clone(), id.clone());
+        let result = paid.recover(&jobs, &id,
+            move |audio, playlist| stage_library.stage_paid(&stage_root, &stage_id, &audio, playlist.as_deref()),
+            move || import_library.recover_paid(&import_root, &import_id),
+            |_| async { panic!("no post-import work if the transaction failed") },
+        ).await;
+        assert_eq!(result.unwrap_err().0, StatusCode::CONFLICT);
+        assert!(paid.retained.read().await.is_empty());
+        assert_eq!(jobs.read().await[&id].code, Some(PAID_PENDING));
+        assert_eq!(jobs.read().await[&id].message, PAID_PENDING_MESSAGE);
+        assert_eq!(library.paid_audio(&root, &id).unwrap(), audio.audio);
+
+        sql.execute_batch("DROP TRIGGER refuse_paid;").unwrap();
+        let mut song_id = None;
+        let mut processed = Vec::new();
+        for _ in 0..2 {
+            let (import_library, import_root, import_id) = (library.clone(), root.clone(), id.clone());
+            let saved = paid.recover(&jobs, &id, |_, _| panic!("already staged"),
+                move || import_library.recover_paid(&import_root, &import_id),
+                |song_id| {
+                    assert!(paid.operation.try_lock().is_ok());
+                    assert!(jobs.try_write().is_ok());
+                    assert!(library.get_song(&song_id).unwrap().is_some());
+                    processed.push(song_id);
+                    std::future::ready(())
+                },
+            ).await.unwrap();
+            assert!(matches!(saved.status, MusicJobStatus::Completed));
+            assert!(saved.code.is_none());
+            let saved_id = saved.song.unwrap().id;
+            assert_eq!(song_id.get_or_insert_with(|| saved_id.clone()).as_str(), saved_id.as_str());
+        }
+        assert_eq!(processed, [song_id.unwrap()]);
+        assert_eq!(library.list_songs().unwrap().len(), 1);
+        assert!(library.pending_paid(&root).unwrap().is_empty());
+        assert_eq!(paid.dismiss(&jobs, &id, true, || panic!("do not discard a completed song")).await.unwrap_err().0, StatusCode::CONFLICT);
+    }
+
+    #[tokio::test]
+    async fn fresh_paid_import_and_receipt_share_a_single_post_import_grant() {
+        let directory = tempfile::tempdir().unwrap();
+        let root = directory.path().join("spool");
+        let library = library::Library::open_at(directory.path().join("studio.sqlite"), directory.path().join("media")).unwrap();
+        let id = format!("openrouter-{}", uuid::Uuid::now_v7());
+        library.stage_paid(&root, &id, &paid_fixture_audio(), None).unwrap();
+        let mut calls = Vec::new();
+        for _ in 0..2 {
+            let (song, followup) = paid_completed(library.recover_paid(&root, &id).unwrap());
+            finish_new_paid_import(followup, |to_process| {
+                assert_eq!(to_process, song.id);
+                calls.push(to_process);
+                std::future::ready(())
+            }).await;
+        }
+        assert_eq!(calls.len(), 1);
+        assert_eq!(library.list_songs().unwrap().len(), 1);
+    }
+
+    #[test]
+    fn paid_recovery_excludes_cloud_and_remote_photo_followup() {
+        let mut look = cover_art::CoverLook::default();
+        look.keep = true;
+        look.photo = true;
+        let cloud = lyrics_sync::LyricsSyncConfig {
+            enabled: true, provider: lyrics_sync::AsrProvider::OpenRouter, ..Default::default()
+        };
+        let (cover, karaoke) = recovered_paid_followup(look.clone(), cloud.clone());
+        assert!(cover.is_none(), "remote placeholder mode cannot fetch a photo during recovery");
+        assert!(karaoke.is_none(), "the paid cloud recogniser must never be scheduled on recovery");
+        look.photo = false;
+        let local = lyrics_sync::LyricsSyncConfig { provider: lyrics_sync::AsrProvider::Whisper, ..cloud };
+        let (cover, karaoke) = recovered_paid_followup(look, local);
+        assert!(cover.is_some_and(|look| !look.photo));
+        assert_eq!(karaoke.unwrap().provider, lyrics_sync::AsrProvider::Whisper);
+    }
+
+    #[tokio::test]
+    async fn pause_rechecks_local_work_after_the_engine_wait_and_resume_does_not_need_a_job() {
+        let mut local = paid_fixture_card("local");
+        local.engine_id = PRIMARY_MUSIC_ENGINE_ID.into();
+        local.dispatch = MusicJobDispatch::Local;
+        local.status = MusicJobStatus::Running;
+        let mut cloud = paid_fixture_card("cloud");
+        cloud.status = MusicJobStatus::Running;
+        let jobs = RwLock::new(HashMap::from([(local.id.clone(), local), (cloud.id.clone(), cloud)]));
+        let engine = tokio::sync::Mutex::new(());
+        let in_use = engine.lock().await;
+        let waiting = generation_pause_guards(&jobs, &engine, true);
+        tokio::pin!(waiting);
+        tokio::select! {
+            biased;
+            _ = &mut waiting => panic!("pause must wait for the engine"),
+            _ = std::future::ready(()) => {}
+        }
+        jobs.write().await.get_mut("local").unwrap().status = MusicJobStatus::Completed;
+        drop(in_use);
+        assert!(matches!(waiting.await, Err((StatusCode::CONFLICT, _))));
+        assert!(matches!(generation_pause_guards(&jobs, &engine, true).await, Err((StatusCode::CONFLICT, _))));
+        {
+            let mut updating = jobs.write().await;
+            updating.clear();
+            // Resume does not wait on or inspect the jobs lock.
+            let (_, active) = generation_pause_guards(&jobs, &engine, false).await.unwrap();
+            assert!(active.is_none());
+        }
+    }
 
     #[test]
     fn tool_device_status_keeps_card_probe_error_separate_from_selected_device_error() {
@@ -19398,6 +20588,40 @@ mod tests {
     }
 
     #[test]
+    fn listed_yue_songs_recover_only_missing_seeds_and_score_without_the_replay_stream() {
+        let mut song = library::Song {
+            id: "s".into(), title: "t".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
+            metadata: serde_json::json!({"lm_seed": 101}),
+            generation_settings: serde_json::json!({"seed": -1, "lm_seed": null, "abc": " ", "steps": 17}),
+            engine_id: PRIMARY_MUSIC_ENGINE_ID.into(), profile_id: None,
+            replay_request: Some(serde_json::json!({"seed": "0", "lm_seed": 4294967295_u64, "abc": "X:1\nK:C\nC|", "semantic_tokens": "1,2", "source_tokens": "9"})),
+            audio_codes: Some(Value::String("1,2".into())), source: String::new(), created_at: String::new(), updated_at: String::new(),
+        };
+        let listed = listed_song(&song).unwrap();
+        assert_eq!(listed["generation_settings"], serde_json::json!({"seed": 0, "lm_seed": 4294967295_u64, "abc": "X:1\nK:C\nC|", "steps": 17}));
+        assert!(listed.get("replay_request").is_none() && listed.get("audio_codes").is_none());
+        assert_eq!(song.generation_settings["seed"], -1);
+        song.generation_settings = serde_json::json!({"seed": "12", "lm_seed": 0, "abc": "edited"});
+        assert_eq!(listed_song(&song).unwrap()["generation_settings"], song.generation_settings);
+        song.generation_settings["seed"] = Value::from(9007199254740993_u64);
+        song.replay_request = Some(serde_json::json!({"seed": 7}));
+        song.metadata["seed"] = Value::from(3);
+        assert_eq!(listed_song(&song).unwrap()["generation_settings"]["seed"], "9007199254740993");
+        song.generation_settings["seed"] = Value::from(-1);
+        assert_eq!(listed_song(&song).unwrap()["generation_settings"]["seed"], 7);
+        song.generation_settings = Value::Null;
+        song.replay_request = Some(serde_json::json!({"seed": 9007199254740993_u64}));
+        assert_eq!(listed_song(&song).unwrap()["generation_settings"], serde_json::json!({"seed": "9007199254740993", "lm_seed": 101}));
+        song.engine_id = ace::ENGINE_ID.into();
+        song.replay_request = Some(serde_json::json!({"seed": 0, "lm_seed": 42, "abc": "not for ACE", "audio_codes": [1, 2]}));
+        let ace = listed_song(&song).unwrap();
+        assert_eq!(ace["generation_settings"], serde_json::json!({"seed": 0, "lm_seed": 42}));
+        assert!(ace.get("replay_request").is_none() && ace.get("audio_codes").is_none());
+        song.engine_id = "manual".into();
+        assert_eq!(listed_song(&song).unwrap()["generation_settings"], Value::Null);
+    }
+
+    #[test]
     fn the_library_list_leaves_the_replay_data_out_and_says_whether_it_is_kept() {
         let song = |replay: Option<Value>, codes: Option<Value>| library::Song {
             id: "s".into(), title: "t".into(), audio_path: None, caption: String::new(), lyrics: String::new(),
@@ -20562,6 +21786,24 @@ mod tests {
 
     #[cfg(not(target_os = "macos"))]
     #[test]
+    fn gpu_inherited_mask_hiding_all_cards_never_blames_the_driver() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda};
+        let vulkan = Ok(vec![test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 8)]);
+        for mask in ["", "-1"] {
+            for cards in [None, Some(vec![test_startup_gpu_card(0, 1)])] {
+                let hidden = visible_cuda_cards(cards, Some(std::ffi::OsStr::new(mask)), || panic!("hidden GPU"));
+                let no_probe = |_: Option<&str>, _: &str| panic!("hidden GPU");
+                let error = resolve_engine_device(Cuda, None, &hidden, &vulkan, no_probe).unwrap_err();
+                assert!(error.contains("CUDA_VISIBLE_DEVICES") && error.contains("hides all"));
+                assert!(!error.contains("driver"));
+                let auto = resolve_engine_device(Auto, None, &hidden, &vulkan, no_probe).unwrap();
+                assert!(auto.uses_vulkan());
+            }
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
     fn gpu_inherited_mask_narrows_and_orders_cards_or_skips_cuda_in_auto() {
         use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
         let first = test_startup_gpu_card(0, 1);
@@ -20701,6 +21943,34 @@ mod tests {
         }
     }
 
+    #[test]
+    fn artist_reference_slices_native_codes_and_rejects_invalid_sections() {
+        let codes = (0..1000).map(|n| n.to_string()).collect::<Vec<_>>().join(",");
+        let section = artist_token_section(&codes, 10, 5).unwrap();
+        assert_eq!(section.split(',').count(), 125);
+        assert_eq!(section.split(',').next(), Some("250"));
+        assert_eq!(section.split(',').last(), Some("374"));
+        assert!(artist_token_section(&codes, 38, 5).is_err());
+        assert!(artist_token_section(&codes, 0, 4).is_err());
+        assert!(artist_token_section("32768,2", 0, 5).is_err());
+    }
+
+    #[test]
+    fn artist_reference_rejects_replay_and_multiple_tracks() {
+        let mut request = CreateMusicJobRequest {
+            artist_reference: Some(YueArtistReference { song_id: "source".into(), start_seconds: 0, length_seconds: 10 }),
+            style: "pop".into(),
+            duration_seconds: Some(60.0),
+            ..Default::default()
+        };
+        assert!(yue_request_from(&request, 2).is_ok());
+        request.semantic_tokens = Some("1,2,3".into());
+        assert!(yue_request_from(&request, 2).is_err());
+        request.semantic_tokens = None;
+        request.lm_batch_size = Some(2);
+        assert!(yue_request_from(&request, 2).is_err());
+    }
+
     fn sample_request() -> CreateMusicJobRequest {
         CreateMusicJobRequest {
             client_ref: None,
@@ -20744,6 +22014,32 @@ mod tests {
         assert_eq!(replay["backing_song_id"], "source");
         assert_eq!(replay["output_format"], "wav32");
         assert_eq!(replay["vocals_only"], true);
+    }
+
+    #[test]
+    fn ftw_presets_keep_the_quant_and_user_sampling_overrides() {
+        let ids = [model_manager::FTW_DECODER.to_owned()];
+        for quant in ["Q8_0", "Q6_K", "BF16"] {
+            let file = community::file(model_manager::FTW_MODEL, Some(quant), 24.0).unwrap().asset.relative_path;
+            assert_eq!(matching_preset(&ids, file), Some(("ruach-ftw", quant)));
+            let v2 = community::file(model_manager::FTW_V2_MODEL, Some(quant), 24.0).unwrap().asset.relative_path;
+            assert_eq!(matching_preset(&ids, v2), Some(("ruach-ftw-v2", quant)));
+            assert_eq!(matching_preset(&[model_manager::PRESET_DECODER.into()], file), None);
+        }
+        let mut req: CreateMusicJobRequest = serde_json::from_value(serde_json::json!({
+            "style":"rock","lyrics":"one line","semantic_sampling":{"top_p":0.83}
+        })).unwrap();
+        apply_ftw_defaults(&mut req);
+        let body = yue_request_from(&req, 1).unwrap();
+        assert_eq!(body["steps"], 48);
+        assert_eq!(body["solver"], "ab2");
+        assert_eq!(body["cfg_scale"], 1.6);
+        assert_eq!(body["abc_sampling"]["temperature"], 0.98);
+        assert_eq!(body["semantic_sampling"]["penalty_window"], 100);
+        assert_eq!(body["semantic_sampling"]["top_p"], 0.83);
+        req.steps = Some(40);
+        apply_ftw_defaults(&mut req);
+        assert_eq!(req.steps, Some(40));
     }
 
     #[test]
@@ -20912,6 +22208,37 @@ mod tests {
     }
 
     #[test]
+    fn edited_yue_scores_check_words_style_and_mode_but_not_the_two_seeds() {
+        let mut request = sample_request();
+        let abc = "X:1\nK:C\nCDEF|";
+        let mark = score::edits::mark(&request.style, &request.lyrics, "full");
+        request.abc = Some(score::edits::attach(abc, Some(&mark), false));
+        request.seed = Some(0);
+        request.lm_seed = Some(4294967295);
+        let first = yue_request_from(&request, 1).unwrap();
+        assert_eq!(first, yue_request_from(&request, 1).unwrap());
+        assert_eq!(first["abc"], format!("{abc}\n"));
+        request.seed = Some(42);
+        assert_eq!(yue_request_from(&request, 1).unwrap()["seed"], 42);
+        request.seed = Some(0);
+        let original = request.clone();
+        for changed in ["style", "lyrics", "cot"] {
+            let mut edited = original.clone();
+            match changed {
+                "style" => edited.style = "jazz".into(),
+                "lyrics" => edited.lyrics = "different words".into(),
+                _ => edited.cot = Some("melody".into()),
+            }
+            assert!(yue_request_from(&edited, 1).unwrap_err().contains("other words or style"));
+            edited.abc = Some(score::edits::attach(abc, Some(&mark), true));
+            let kept = yue_request_from(&edited, 1).unwrap();
+            for key in ["abc", "seed", "lm_seed"] {
+                assert_eq!(kept[key], first[key]);
+            }
+        }
+    }
+
+    #[test]
     fn a_score_from_the_comfyui_node_reaches_the_engine_without_its_edit_mark() {
         let request = CreateMusicJobRequest {
             client_ref: None,
@@ -21017,6 +22344,24 @@ mod tests {
     }
 
     #[test]
+    fn transcribe_failure_belongs_to_the_exact_request_in_the_current_run() {
+        let mut log = vec![
+            "[Server] Transcribe job a: 30 s".to_owned(),
+            "[Server] Transcribe job ab: 20 s".to_owned(),
+            "[Server] Transcribe job a failed: Ins: MIDI note cannot be represented on the decoded subbeat grid (pitch 60, time 3.2)".to_owned(),
+            "[Server] Transcribe job ab failed:   ".to_owned(),
+        ];
+        assert!(matches!(score_or_song_failure(&log, "a"), Some(SongError::EngineFatal(s))
+            if s == "Ins: MIDI note cannot be represented on the decoded subbeat grid (pitch 60, time 3.2)"));
+        assert!(score_or_song_failure(&log, "ab").is_none());
+        log.push("[Server] Transcribe job a: 10 s".into());
+        assert!(score_or_song_failure(&log, "a").is_none());
+        log.push("[Server] Transcribe job a failed: Vocal: grid".into());
+        log.push("[studio] ---- starting engine".into());
+        assert!(score_or_song_failure(&log, "a").is_none());
+    }
+
+    #[test]
     fn job_diagnostics_stop_at_the_next_request_and_survive_track_notifications() {
         let lines = [
             "[Server] Job a: {",
@@ -21112,21 +22457,88 @@ mod tests {
         let new_song = |title: &str| library.create_song(library::SongInput { title: title.into(), audio_path: None, caption: String::new(), lyrics: String::new(), metadata: Value::Null, generation_settings: Value::Null, engine_id: "manual".into(), profile_id: None, replay_request: None, audio_codes: None, source: "manual".into() }).unwrap().id;
         let (song, stem) = (new_song("Harbour"), new_song("Harbour · vocals"));
         library.set_song_trashed(&song, true, None).unwrap();
-        library.set_song_trashed(&stem, true, Some(&song)).unwrap();
+        library.set_song_trashed(&stem, true, None).unwrap();
         std::fs::create_dir_all(&root).unwrap();
         let file = root.join("harbour.flac");
         std::fs::write(&file, b"fLaC").unwrap();
-        let files = |_: &library::Song| vec![file.clone()];
+        let files = |candidate: &library::Song| if candidate.id == song { vec![file.clone()] } else { vec![] };
 
         let refused = delete_songs_for_good(&library, &song, files, |_| Err("no recycle bin on this desktop".into())).unwrap_err();
         assert!(format!("{refused:#}").contains("no recycle bin on this desktop"), "{refused:#}");
         assert!(file.exists(), "a file the recycle bin refused is not deleted past it");
-        assert_eq!(library.trashed_songs().unwrap().len(), 2, "the song and its stem stay in the studio's bin");
+        assert_eq!(library.trashed_songs().unwrap().len(), 2, "a failed recycle keeps both independently trashed songs");
+        assert!(library::is_trashed(&library.get_song(&stem).unwrap().unwrap()));
 
         let recycled = std::cell::RefCell::new(Vec::new());
         delete_songs_for_good(&library, &song, files, |path| { recycled.borrow_mut().push(path.to_path_buf()); Ok(()) }).unwrap();
-        assert!(library.get_song(&song).unwrap().is_none() && library.get_song(&stem).unwrap().is_none());
+        assert!(library.get_song(&song).unwrap().is_none());
+        assert!(library.get_song(&stem).unwrap().is_some(), "the stem remains its own song");
         assert!(!recycled.borrow().is_empty());
+        drop(library);
+        let _ = std::fs::remove_dir_all(&root);
+    }
+
+
+    /// A short source's improved extension is its own fully stored audio and
+    /// cover. Sending the source to the bin, then permanently deleting it,
+    /// must not hide or recycle any of the finished versions.
+    #[test]
+    fn deleting_original_preserves_extended_rerender_and_cover_tracks() {
+        let root = std::env::temp_dir().join(format!("yue2-independent-renders-{}", uuid::Uuid::now_v7().simple()));
+        let library = library::Library::open_at(root.join("library.sqlite"), root.join("media")).unwrap();
+        let make = |title: &str, derived: Value| {
+            library.import_generated_song(library::GeneratedSongInput {
+                title: Some(title.into()), metadata: derived, caption: "doo-wop".into(),
+                lyrics: "sha la la".into(), generation_settings: Value::Null,
+                replay_request: Some(serde_json::json!({"semantic_tokens":"1,2,3"})),
+                audio_codes: Some(serde_json::json!("1,2,3")), engine_id: "yue2".into(),
+                profile_id: None, source: "local_generation".into(),
+                audio_extension: "mp3", audio: b"ID3fake-audio".to_vec(),
+            }).unwrap().song
+        };
+        let source = make("OOF on the roof · cut short", Value::Null);
+        let extended = make("OOF on the roof · extended", serde_json::json!({"derived":{"from":source.id,"tool":"replay"}}));
+        let cover = make("OOF on the roof · cover", serde_json::json!({"derived":{"from":source.id,"tool":"cover"}}));
+        let original_art = [0x89, b'P', b'N', b'G', 0x0D, 0x0A, 0x1A, 0x0A, 1, 2, 3];
+        library.store_song_cover(&source.id, &original_art, "image/png").unwrap();
+        let extended = library.store_song_cover(&extended.id, &original_art, "image/png").unwrap();
+        let cover = library.store_song_cover(&cover.id, &original_art, "image/png").unwrap();
+        let extended_audio = library.media_path_for_song(&extended).unwrap();
+        let cover_audio = library.media_path_for_song(&cover).unwrap();
+        let extended_art = library.cover_path_for_song(&extended).unwrap().0;
+        let cover_art = library.cover_path_for_song(&cover).unwrap().0;
+
+        trash_song_only(&library, &source.id).unwrap();
+        let shown: HashSet<String> = library.list_songs().unwrap().into_iter().map(|song| song.id).collect();
+        assert!(!shown.contains(&source.id));
+        assert!(shown.contains(&extended.id) && shown.contains(&cover.id), "finished versions stay in the library");
+        assert!(extended_audio.exists() && cover_audio.exists());
+        assert!(extended_art.exists() && cover_art.exists());
+
+        let recycled = std::cell::RefCell::new(Vec::new());
+        delete_songs_for_good(
+            &library,
+            &source.id,
+            |song| {
+                let mut owned: Vec<PathBuf> = library.media_path_for_song(song).into_iter().collect();
+                if let Some((art, _)) = library.cover_path_for_song(song) { owned.push(art); }
+                owned
+            },
+            |path| {
+                recycled.borrow_mut().push(path.to_path_buf());
+                std::fs::remove_file(path).map_err(|error| error.to_string())
+            },
+        ).unwrap();
+
+        assert!(library.get_song(&source.id).unwrap().is_none());
+        for track in [&extended, &cover] {
+            let kept = library.get_song(&track.id).unwrap().expect("derived song still has a record");
+            assert_eq!(kept.metadata.pointer("/derived/from").and_then(Value::as_str), Some(source.id.as_str()));
+            assert!(!library::is_trashed(&kept));
+        }
+        assert!(extended_audio.exists() && cover_audio.exists());
+        assert!(extended_art.exists() && cover_art.exists());
+        assert!(recycled.borrow().iter().all(|file| file != &extended_audio && file != &cover_audio && file != &extended_art && file != &cover_art));
         drop(library);
         let _ = std::fs::remove_dir_all(&root);
     }
@@ -21349,6 +22761,15 @@ mod tests {
     }
 
     #[test]
+    fn karaoke_capabilities_offer_crisper_first() {
+        let engines = capability_engines(false);
+        let recognisers: Vec<_> = engines.iter()
+            .filter(|e| e.capabilities.contains(&Capability::SpeechToText))
+            .map(|e| e.id.as_str()).collect();
+        assert_eq!(recognisers, ["whisper", "parakeet", "openrouter"]);
+    }
+
+    #[test]
     fn cloud_music_is_advertised_only_with_a_music_model_in_the_catalog() {
         let has_music = |engines: &[EngineDescriptor]| engines.iter().find(|engine| engine.id == "openrouter")
             .unwrap().capabilities.contains(&Capability::MusicGeneration);
@@ -21415,8 +22836,9 @@ mod tests {
 
     #[test]
     fn a_composition_runs_the_planning_stage_and_next_to_nothing_else() {
-        let request = ComposeScoreRequest { style: "folk rock".into(), lyrics: "[Verse]\r\nline".into(), cot: Some("melody".into()), lm_seed: Some(7), abc_sampling: None, harmony: None, abc: None, lm_batch_size: None };
+        let request = ComposeScoreRequest { style: "folk rock".into(), lyrics: "[Verse]\r\nline".into(), cot: Some("melody".into()), lm_seed: Some(7), abc_sampling: None, harmony: None, abc: None, lm_batch_size: None, duration_seconds: None };
         let body = compose_request_from(&request).unwrap();
+        assert_eq!(body["abc_sampling"]["max_tokens"], 5400);
         assert_eq!(body["cot"], "melody");
         assert_eq!(body["duration"], 1.0);
         assert_eq!(body["steps"], 1);
@@ -21427,10 +22849,54 @@ mod tests {
     }
 
     #[test]
+    fn dense_score_near_the_checkpoint_limit_gets_auto_headroom_in_both_paths() {
+        let mut plan: ComposeScoreRequest = serde_json::from_value(serde_json::json!({
+            "style":"rock", "duration_seconds":269.6, "abc_sampling":{"top_k":32}
+        })).unwrap();
+        let mut song = CreateMusicJobRequest {
+            duration_seconds: plan.duration_seconds, abc_sampling: plan.abc_sampling.clone(), ..sample_request()
+        };
+        for limit in [None, Some(4096)] {
+            plan.abc_sampling.as_mut().unwrap().max_tokens = limit;
+            song.abc_sampling.as_mut().unwrap().max_tokens = limit;
+            let score = compose_request_from(&plan).unwrap();
+            let render = yue_request_from(&song, 1).unwrap();
+            assert_eq!(score["duration"], 1.0);
+            assert_eq!(render["duration"], 269.6);
+            for body in [score, render] {
+                assert_eq!(body["abc_sampling"]["max_tokens"], limit.unwrap_or(5400));
+                assert_eq!(body["abc_sampling"]["top_k"], 32);
+            }
+        }
+    }
+
+    #[test]
+    fn a_long_score_uses_the_song_budget_without_rendering_the_song() {
+        let mut request: ComposeScoreRequest = serde_json::from_value(serde_json::json!({
+            "style": "rock", "lm_batch_size": 2, "duration_seconds": 600,
+            "abc_sampling": {"temperature": 0.8}
+        })).unwrap();
+        let body = compose_request_from(&request).unwrap();
+        assert_eq!(body["abc_sampling"]["max_tokens"], 9000);
+        assert!(body["abc_sampling"]["temperature"].is_number());
+        assert_eq!(body["duration"], 1.0);
+        assert_eq!(body["steps"], 1);
+        request.abc_sampling.as_mut().unwrap().max_tokens = Some(2048);
+        assert_eq!(compose_request_from(&request).unwrap()["abc_sampling"]["max_tokens"], 2048);
+        request.abc_sampling = None;
+        request.duration_seconds = Some(120.0);
+        assert!(compose_request_from(&request).unwrap().get("abc_sampling").is_none());
+        for seconds in [0.0, 601.0, f64::NAN] {
+            request.duration_seconds = Some(seconds);
+            assert!(compose_request_from(&request).is_err());
+        }
+    }
+
+    #[test]
     fn a_composition_needs_a_mode_that_writes_a_score_and_a_prompt() {
-        let off = ComposeScoreRequest { style: "pop".into(), lyrics: String::new(), cot: Some("off".into()), lm_seed: None, abc_sampling: None, harmony: None, abc: None, lm_batch_size: None };
+        let off = ComposeScoreRequest { style: "pop".into(), lyrics: String::new(), cot: Some("off".into()), lm_seed: None, abc_sampling: None, harmony: None, abc: None, lm_batch_size: None, duration_seconds: None };
         assert!(compose_request_from(&off).is_err());
-        let empty = ComposeScoreRequest { style: " ".into(), lyrics: String::new(), cot: None, lm_seed: None, abc_sampling: None, harmony: None, abc: None, lm_batch_size: None };
+        let empty = ComposeScoreRequest { style: " ".into(), lyrics: String::new(), cot: None, lm_seed: None, abc_sampling: None, harmony: None, abc: None, lm_batch_size: None, duration_seconds: None };
         assert!(compose_request_from(&empty).is_err());
     }
 
@@ -21453,6 +22919,43 @@ mod tests {
 
     fn replay_overrides() -> ReplayMusicJobRequest {
         ReplayMusicJobRequest { client_ref: None, song_id: None, replay_request: None, steps: None, solver: None, seed: None, synth_batch_size: None, output_format: None, mp3_bitrate: None, title: None, extend_seconds: None }
+    }
+
+    #[test]
+    fn rejected_native_replays_are_never_replacements_for_a_saved_job() {
+        let job = failed_request_job(CreateMusicJobRequest::default(), "acestep-cpp".into(), SongError::TrainingOnCard);
+        let Err((status, Json(error))) = accepted_replay(Ok((StatusCode::CONFLICT, Json(job)))) else {
+            panic!("a rejected job must not consume a recovery attempt");
+        };
+        assert_eq!(status, StatusCode::CONFLICT);
+        assert_eq!(error.code, Some("training_on_card"));
+        let Err((_, Json(error))) = accepted_replay(Err(card_busy_training("re-render"))) else {
+            panic!("a direct refusal must not consume a recovery attempt");
+        };
+        assert_eq!(error.code, Some("card_busy_training"));
+    }
+
+    #[tokio::test]
+    async fn a_second_native_resume_waits_for_the_first_submit_to_release_the_engine() {
+        let engine_use = RwLock::new(());
+        let jobs = RwLock::new(HashMap::new());
+        let first = engine_use.write().await;
+        assert!(engine_use.try_write().is_err());
+        let refused = failed_request_job(CreateMusicJobRequest::default(), "acestep-cpp".into(), "The local music engine is busy.");
+        let Err((status, Json(error))) = accepted_replay(Ok((StatusCode::CONFLICT, Json(refused)))) else {
+            panic!("a busy engine must not replace the interrupted song with a rejected job");
+        };
+        let second = native_engine_deferred_resume(&engine_use, &jobs, status, &error.error);
+        tokio::pin!(second);
+        assert!(futures_util::poll!(&mut second).is_pending());
+        drop(first);
+        assert!(tokio::time::timeout(Duration::from_secs(2), second).await.unwrap());
+        assert!(engine_use.try_write().is_ok());
+        for message in ["Wait for active generation or training to finish.", "Wait for the active generation or training run to finish."] {
+            assert!(native_engine_deferred_resume(&engine_use, &jobs, status, message).await);
+        }
+        assert!(!native_engine_deferred_resume(&engine_use, &jobs, status, ENGINE_PAUSED_MESSAGE).await);
+        assert!(!native_engine_deferred_resume(&engine_use, &jobs, StatusCode::BAD_REQUEST, &error.error).await);
     }
 
     #[test]
@@ -21537,12 +23040,29 @@ mod tests {
     #[test]
     fn engine_options_gpu_inventory_uses_requested_backend_instead_of_saved_backend() {
         use music_engine::yue_server::ComputeBackend::{Auto, Cpu, Cuda, Vulkan};
-        assert_eq!(SystemGpuQuery { backend: Some(Vulkan) }.inventory_backend(Auto, false), Vulkan);
-        assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Vulkan, false), Cuda);
-        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Vulkan, false), Vulkan);
+        assert_eq!(SystemGpuQuery { backend: Some(Vulkan) }.inventory_backend(Auto, false, None), Vulkan);
+        assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Vulkan, false, None), Cuda);
+        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Vulkan, false, None), Vulkan);
+        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Auto, true, None), Cuda);
         let cpu = SystemGpuQuery { backend: Some(Cpu) };
-        assert_eq!(cpu.inventory_backend(Auto, false), Cuda);
-        assert_eq!(cpu.inventory_backend(Auto, true), Vulkan);
+        assert_eq!(cpu.inventory_backend(Auto, false, None), Cuda);
+        assert_eq!(cpu.inventory_backend(Auto, true, None), Vulkan);
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn system_gpus_auto_reports_the_vulkan_inventory_without_nvidia_smi() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda, Vulkan};
+        let rx = test_vulkan_gpu(0, "vulkan:1002:RX 7800 XT", 0x1002, "RX 7800 XT", 16);
+        let igpu = test_vulkan_gpu(1, "vulkan:1002:610M", 0x1002, "610M", 1);
+        let cache = EngineGpuCache::resolve(Auto, None, Err("no nvidia-smi".into()), Ok(vec![rx.clone(), igpu]), |_, _| unreachable!());
+        let plan = cache.resolved.as_ref().ok();
+        assert_eq!(SystemGpuQuery { backend: None }.inventory_backend(Auto, true, plan), Vulkan);
+        assert_eq!(SystemGpuQuery { backend: Some(Cuda) }.inventory_backend(Auto, true, plan), Cuda);
+        let status = system_vulkan_gpu_status(&cache, &cache.resolved, None, Some(&rx), true);
+        assert_eq!(status["cards"].as_array().unwrap().len(), 2);
+        assert_eq!(status["running_name"], "RX 7800 XT");
+        assert!(status["discovery_error"].is_null());
     }
 
     #[test]
@@ -21560,6 +23080,32 @@ mod tests {
         }
         let duplicate = VulkanGpu { index: 2, identity: "vulkan:10DE:NVIDIA".into(), ..cards[1].clone() };
         assert!(find_vulkan_gpu(&[cards[1].clone(), duplicate], "vulkan:10de:NVIDIA").is_err());
+    }
+
+    #[test]
+    fn hip_is_on_card_but_never_borrows_a_vulkan_tools_budget() {
+        use music_engine::yue_server::ComputeBackend;
+        let q8 = std::path::Path::new("YuE2-3B-Q8_0.gguf");
+        let mut options = EngineOptions {
+            backend: ComputeBackend::Hip,
+            resolved_vulkan_gpu: Some(VulkanGpu {
+                free_memory_bytes: Some(22 << 30),
+                ..test_vulkan_gpu(0, "vulkan:1002:Radeon", 0x1002, "Radeon", 24)
+            }),
+            ..Default::default()
+        };
+        assert_eq!(options.card_free_gib(), None);
+        let decision = options.keep_choice(Some(q8), false, options.card_free_gib());
+        assert!(!decision.keep);
+        assert_eq!(decision.reason, "free_unknown");
+        options.keep_loaded = KeepLoaded::Yes;
+        assert!(options.keep_choice(Some(q8), false, None).keep);
+        options.keep_loaded = KeepLoaded::Auto;
+        options.backend = ComputeBackend::Cpu;
+        assert_eq!(options.keep_choice(Some(q8), false, None).reason, "not_on_card");
+        options.backend = ComputeBackend::Vulkan;
+        assert_eq!(options.card_free_gib(), Some(22.0));
+        assert!(options.keep_choice(Some(q8), false, options.card_free_gib()).keep);
     }
 
     #[test]
@@ -21643,5 +23189,19 @@ mod tests {
             assert!(allowed.is_match(set), "{set} is not a set id the hub takes");
         }
         std::fs::remove_dir_all(&data).ok();
+    }
+}
+
+#[cfg(test)]
+mod manual_engine_power_tests {
+    use super::automatic_engine_start_allowed;
+
+    #[test]
+    fn watchdog_respects_manual_gpu_engine_pause() {
+        assert!(automatic_engine_start_allowed(true, false, false, false));
+        assert!(!automatic_engine_start_allowed(true, false, false, true));
+        assert!(!automatic_engine_start_allowed(false, false, false, false));
+        assert!(!automatic_engine_start_allowed(true, true, false, false));
+        assert!(!automatic_engine_start_allowed(true, false, true, false));
     }
 }

@@ -1,0 +1,897 @@
+//! Declarative music profiles. Resolve weights and programs from ONE verified
+//! catalogue; a request can select a profile, never a path, URL or command.
+use super::*;
+use crate::downloads::{Asset, AssetKind, Downloader};
+use acpp_server::asset::Build;
+use anyhow::{Context, ensure};
+use serde_json::json;
+use std::path::Path as FsPath;
+use std::{
+    collections::BTreeMap,
+    sync::atomic::{AtomicBool, Ordering},
+    time::{Duration, Instant},
+};
+
+pub(crate) mod adapter;
+mod acemusic;
+mod jobs;
+mod stream;
+#[cfg(test)]
+mod tests;
+pub(super) use jobs::{replay, submit, supports_replay};
+pub(super) use stream::{Preview, preview};
+pub(super) const ACEMUSIC: &str = "acemusic-cpp";
+/// Stable transport for engines shipped after this client. The adapter lives
+/// in a signed runtime package, not in a script supplied by the catalogue.
+pub(super) const BRIDGE: &str = "recipe-v1";
+
+pub(super) fn native_engine(engine: &str) -> Option<&'static str> {
+    match engine {
+        hotstep_cover::ENGINE => Some(hotstep_cover::ENGINE),
+        ACEMUSIC => Some(ACEMUSIC),
+        BRIDGE => Some(BRIDGE),
+        _ => None,
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct ConditionalDefault {
+    key: String,
+    equals: Value,
+    value: Value,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct Field {
+    key: String,
+    label: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    hint: BTreeMap<String, String>,
+    #[serde(rename = "type")]
+    kind: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    control: Option<String>,
+    default: Value,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    default_when: Option<ConditionalDefault>,
+    #[serde(default)]
+    options: Vec<String>,
+    #[serde(default)]
+    min: Option<f64>,
+    #[serde(default)]
+    max: Option<f64>,
+    #[serde(default)]
+    step: Option<f64>,
+    #[serde(default)]
+    wire: Option<String>,
+    #[serde(default)]
+    session: bool,
+    /// Omit an explicit auto sentinel so the runtime can use its backend-specific default.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    omit_session_value: Option<Value>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    group: Option<String>,
+    /// Conditions refer only to unconditional controls. No expression evaluation.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    when: BTreeMap<String, Value>,
+}
+
+fn identifier(s: &str) -> bool {
+    !s.is_empty() && s.len() <= 128 && s.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+}
+
+impl Field {
+    fn accepts(&self, v: &Value) -> bool {
+        match self.kind.as_str() {
+            "boolean" => v.is_boolean(),
+            "integer" | "number" => v.as_f64().is_some_and(|n| {
+                (self.kind != "integer" || v.is_i64())
+                    && n.is_finite()
+                    && self.min.is_none_or(|min| n >= min)
+                    && self.max.is_none_or(|max| n <= max)
+            }),
+            "select" if self.key == "adapter" => v.as_str().is_some_and(|s| s.is_empty() || identifier(s)),
+            "select" => v.as_str().is_some_and(|s| self.options.iter().any(|o| o == s)),
+            "text" => v.as_str().is_some_and(|s| s.len() <= 4096 && !s.contains('\0')),
+            "multiline" => v.as_str().is_some_and(|s| s.len() <= 98304 && !s.contains('\0')),
+            _ => false,
+        }
+    }
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct Recipe {
+    schema: u8,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    needs: Vec<String>,
+    family: String,
+    title: String,
+    variant: String,
+    /// Peak with all modules resident (decimal MB, supplied by the model author).
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    resident_peak_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    low_peak_mb: Option<u32>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    compact_tile: Option<u32>,
+    engine_title: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    engine_key: Option<String>,
+    #[serde(default)]
+    attribution: Option<BTreeMap<String, String>>,
+    lyrics: bool,
+    abc: bool,
+    adapters: bool,
+    #[serde(default)]
+    adapter_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    dit_adapter_format: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adapter_runtime: Option<String>,
+    min_seconds: u32,
+    max_seconds: u32,
+    default_seconds: u32,
+    fields: Vec<Field>,
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    groups: BTreeMap<String, BTreeMap<String, String>>,
+    #[serde(default)]
+    presets: Vec<Preset>,
+    #[serde(default)]
+    hf_queries: Vec<String>,
+    /// Declarative examples and writing hints travel with the model, not the application.
+    #[serde(default, skip_serializing_if = "BTreeMap::is_empty")]
+    prompt_guide: BTreeMap<String, String>,
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    examples: Vec<Example>,
+    #[serde(default)]
+    trainer: Option<String>,
+    /// 'audio.cpp' task family or HOT-Step-compatible route prefix.
+    route: String,
+    primary: String,
+    #[serde(default)]
+    runtimes: BTreeMap<String, Vec<String>>,
+    /// Some server packages use the studio's shared cuBLAS instead of
+    /// bundling a separate copy for each model and quantization.
+    #[serde(default)]
+    shared_cuda: bool,
+    /// Only a full ace-server build may also serve the classic HOT-Step routes.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    classic_server_revision: Option<String>,
+    #[serde(default)]
+    classic_lyrics_guidance: bool,
+    #[serde(default)]
+    recommended: bool,
+    /// First selection in this model family, not the application's global music source.
+    #[serde(default)]
+    default_for_family: bool,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct Example {
+    label: BTreeMap<String, String>,
+    style: String,
+}
+
+#[derive(Deserialize, Serialize, Clone, Debug)]
+struct Preset {
+    label: BTreeMap<String, String>,
+    parameters: BTreeMap<String, Value>,
+}
+
+impl Recipe {
+    fn validate(&self, engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
+        for feature in &self.needs {
+            ensure!(matches!(feature.as_str(), "slider" | "groups" | "when" | "default_when" | "presets" | "recipe-v1"),
+                "Unsupported recipe capability: {feature}");
+        }
+        ensure!(self.compact_tile.is_none_or(|n| matches!(n, 64 | 80 | 96))
+            && self.low_peak_mb != Some(0), "Invalid decoder memory profile");
+        ensure!(self.resident_peak_mb != Some(0), "Invalid resident memory estimate");
+        ensure!(!self.classic_lyrics_guidance || self.classic_server_revision.is_some(),
+            "Lyric guidance requires a classic HOT-Step server");
+        if let Some(revision) = &self.classic_server_revision {
+            ensure!(engine == hotstep_cover::ENGINE && (8..=40).contains(&revision.len())
+                && revision.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid HOT-Step server revision");
+        }
+        ensure!(
+            self.schema == 1 && identifier(&self.family) && identifier(&self.route) && identifier(&set.id),
+            "Unknown recipe format"
+        );
+        ensure!(
+            self.min_seconds > 0
+                && self.max_seconds <= 3600
+                && (self.min_seconds..=self.max_seconds).contains(&self.default_seconds),
+            "Invalid duration range"
+        );
+        ensure!(
+            set.roles.contains_key(&self.primary) && set.roles.keys().all(|k| identifier(k)),
+            "Invalid file roles"
+        );
+        ensure!(
+            engine == hotstep_cover::ENGINE
+                || (engine == BRIDGE && self.engine_key.as_deref().is_some_and(identifier) && !self.engine_title.trim().is_empty())
+                || (engine == ACEMUSIC && !self.adapters && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)))
+                || (engine == audio_cpp_music::ENGINE && !self.abc && !self.adapters),
+            "Invalid engine capabilities"
+        );
+        ensure!(
+            !self.adapters || self.adapter_format.as_deref() == Some("flash-lm-lora-v1"),
+            "Unknown adapter layout"
+        );
+        if let Some(format) = &self.dit_adapter_format {
+            ensure!(format == "flash-dit-lora-v1" && self.adapter_runtime.as_deref() == Some("flash-corpus"),
+                "Unknown DiT adapter layout");
+        }
+        if let Some(runtime) = self.adapter_runtime.as_deref() {
+            ensure!(runtime == "flash-corpus" && self.adapters && engine == hotstep_cover::ENGINE
+                && self.route == "flash" && !self.abc && self.trainer.as_deref() == Some("flash-lm-train")
+                && ["lm", "dit", "decoder"].iter().all(|k| set.roles.contains_key(*k)),
+                "Invalid adapter runtime");
+        }
+        ensure!(
+            self.runtimes
+                .values()
+                .all(|ids| !ids.is_empty() && ids.iter().all(|id| identifier(id))),
+            "Invalid runtime IDs"
+        );
+        ensure!(
+            set.roles.keys().all(|role| !matches!(
+                role.as_str(),
+                "path" | "duration" | "duration_sec" | "caption" | "abc" | "seed" | "lyrics" | "stream" | "adapter"
+            )),
+            "Reserved role name"
+        );
+        for example in &self.examples {
+            ensure!(example.label.contains_key("en") && !example.style.trim().is_empty()
+                && example.style.len() <= 4096, "Invalid example");
+        }
+        for preset in &self.presets {
+            ensure!(
+                preset.label.contains_key("en")
+                    && preset.parameters.iter().all(|(key, value)| self
+                        .fields
+                        .iter()
+                        .any(|field| field.key == *key && field.accepts(value))),
+                "Invalid recipe preset"
+            );
+        }
+        let mut keys = std::collections::BTreeSet::new();
+        let mut names = std::collections::BTreeSet::new();
+        for field in &self.fields {
+            if let Some(control) = &field.control {
+                ensure!(control == "slider" && matches!(field.kind.as_str(), "number" | "integer")
+                    && field.min.zip(field.max).is_some_and(|(lo, hi)| lo < hi &&
+                        (field.kind != "integer" || (lo.fract() == 0. && hi.fract() == 0.)))
+                    && field.step.is_some_and(|step| step > 0. && (field.kind != "integer" || step.fract() == 0.)),
+                    "Invalid slider specification for {}", field.key);
+            }
+            let wire = field.wire.as_ref().unwrap_or(&field.key);
+            if let Some(rule) = &field.default_when {
+                ensure!(field.accepts(&rule.value) && self.fields.iter().any(|source|
+                    source.key == rule.key && source.key != field.key && source.key != "adapter"
+                    && (source.when.is_empty() || source.when == field.when) && source.default_when.is_none()
+                    && matches!(source.kind.as_str(), "select" | "boolean") && source.accepts(&rule.equals)),
+                    "Invalid conditional default for {}", field.key);
+            }
+            ensure!(
+                field.group.as_ref().is_none_or(|group| identifier(group)
+                    && self.groups.get(group).is_some_and(|labels| labels.contains_key("en")))
+                    && field.when.iter().all(|(key, option)| self.fields.iter().any(|source|
+                        source.key == *key && source.when.is_empty() && source.default_when.is_none() && (source.key != "adapter" || (option == "" && self.adapters))
+                            && matches!(source.kind.as_str(), "select" | "boolean")
+                            && source.accepts(option))),
+                "Invalid field group or condition for {}", field.key
+            );
+            ensure!(
+                identifier(&field.key)
+                    && identifier(wire)
+                    && keys.insert(&field.key)
+                    && names.insert((field.session, wire))
+                    && field.label.contains_key("en")
+                    && field.accepts(&field.default)
+                    && field.omit_session_value.as_ref().is_none_or(|v| field.session && field.accepts(v))
+                    && field.step.is_none_or(|s| s.is_finite() && s > 0.)
+                    && (!field.session || engine == audio_cpp_music::ENGINE)
+                    && !matches!(
+                        wire.as_str(),
+                        "duration" | "duration_sec" | "seed" | "lyrics" | "caption" | "abc" | "path" | "model"
+                    )
+                    && !set.roles.contains_key(wire)
+                    && (!matches!(wire.as_str(), "adapter" | "adapter_scale") || wire == &field.key)
+                    && (field.key != "stream" || field.kind == "boolean")
+                    && (field.key != "adapter" || (wire == "adapter" && field.kind == "select" && field.default == ""))
+                    && (field.key != "adapter_scale" || (wire == "adapter_scale" && field.kind == "number"))
+                    && (!matches!(field.key.as_str(), "adapter" | "adapter_scale") || self.adapters),
+                "Invalid recipe field {}",
+                field.key
+            );
+        }
+        Ok(())
+    }
+}
+
+pub(super) struct Profile {
+    engine: &'static str,
+    set: components::ModelSet,
+    recipe: Recipe,
+    snapshot: components::ModelSets,
+}
+
+pub(super) fn validate_set(engine: &str, set: &components::ModelSet) -> anyhow::Result<()> {
+    if let Some(raw) = &set.recipe {
+        serde_json::from_value::<Recipe>(raw.clone())?.validate(engine, set)?;
+    }
+    Ok(())
+}
+
+fn candidates(engine: &'static str) -> Vec<Profile> {
+    let Ok(snapshot) = components::model_sets(engine) else {
+        return vec![];
+    };
+    snapshot
+        .sets()
+        .unwrap_or_default()
+        .iter()
+        .filter_map(|set| {
+            let recipe: Recipe = serde_json::from_value(set.recipe.as_ref()?.clone()).ok()?;
+            recipe.validate(engine, set).ok()?;
+            Some(Profile {
+                engine,
+                set: set.clone(),
+                recipe,
+                snapshot: snapshot.clone(),
+            })
+        })
+        .collect()
+}
+
+/// Check all targets during catalogue signing, not just the signing host's GPU.
+#[cfg(test)]
+pub(super) fn check_catalogue(catalogue: &components::Catalogue) -> anyhow::Result<()> {
+    for (engine, sets) in &catalogue.sets {
+        for set in sets {
+            let Some(raw) = &set.recipe else { continue };
+            let recipe: Recipe = serde_json::from_value(raw.clone())
+                .with_context(|| format!("Invalid recipe {engine}/{}", set.id))?;
+            recipe.validate(engine, set)?;
+            for (target, files) in &recipe.runtimes {
+                let mut directory = None;
+                for id in files {
+                    let file = catalogue.files.get(id)
+                        .with_context(|| format!("{engine}/{}: missing {target} runtime {id}", set.id))?;
+                    let dir = file.unzip_into.as_deref().context("Missing runtime directory")?;
+                    ensure!(file.kind == AssetKind::Runtime && file.bytes > 0
+                        && identifier(dir) && dir.starts_with("recipe-")
+                        && directory.is_none_or(|d| d == dir)
+                        && file.marker.as_ref().is_some_and(|name| !name.is_empty()
+                            && (file.pick.is_empty() || file.pick.contains(name))),
+                        "Invalid runtime {id} for {target}");
+                    directory = Some(dir);
+                    if !file.contents.is_empty() {
+                        ensure!(file.pick.iter().all(|name| file.contents.contains_key(name)),
+                            "Incomplete contents for {id}");
+                    }
+                }
+            }
+        }
+    }
+    Ok(())
+}
+
+pub(super) fn find(engine: &'static str, id: &str) -> Option<Profile> {
+    candidates(engine).into_iter().find(|p| p.set.id == id)
+}
+
+/// Resolve the same archive as Flash, never the Flash weights. An unsupported
+/// device must not turn into a successful installation of the old CPU build.
+pub(super) async fn classic_server(state: &AppState) -> anyhow::Result<Option<hotstep_cover_assets::Server>> {
+    let mut providers = candidates(hotstep_cover::ENGINE).into_iter()
+        .filter(|p| p.recipe.classic_server_revision.is_some());
+    let Some(profile) = providers.next() else { return Ok(None) };
+    ensure!(providers.next().is_none(), "Multiple classic HOT-Step servers in the catalogue");
+    classic_package(profile, &state.hotstep_cover, audio_cpp_music::engine_build(state).await?).map(Some)
+}
+
+fn classic_package(profile: Profile, dl: &Downloader, build: Build) -> anyhow::Result<hotstep_cover_assets::Server> {
+    ensure!(profile.engine == hotstep_cover::ENGINE && profile.recipe.classic_server_revision.is_some(),
+        "Not a classic HOT-Step server");
+    let plan = profile.resolve(dl, build)?;
+    let path = plan.exe.context("No HOT-Step server for the selected platform and device")?;
+    ensure!(path.file_stem().is_some_and(|s| s == "ace-server"), "Unexpected HOT-Step executable");
+    Ok(hotstep_cover_assets::Server {
+        path: Some(path),
+        revision: profile.recipe.classic_server_revision,
+        lyrics_guidance: profile.recipe.classic_lyrics_guidance,
+        files: plan.assets.into_iter().filter(|a| a.kind == AssetKind::Runtime).collect(),
+        cuda: plan.shared_cuda,
+    })
+}
+
+pub(crate) fn flash_training_models(dl: &Downloader, id: &str, dit: bool) -> anyhow::Result<[PathBuf; 3]> {
+    let profile = find(hotstep_cover::ENGINE, id).context("Unknown HOT-Step model set")?;
+    ensure!(profile.recipe.trainer.as_deref() == Some("flash-lm-train") && profile.recipe.route == "flash",
+        "Select an ACE Music Flash model set for HOT-Step");
+    ensure!(!dit || profile.recipe.dit_adapter_format.is_some(), "This profile does not support DiT training");
+    // The training pack provides its own executable and backend. Only the
+    // model roles are shared with generation, all from one catalogue snapshot.
+    let plan = profile.resolve(dl, Build::Cpu)?;
+    for asset in plan.assets.iter().filter(|asset| asset.kind == AssetKind::Model) {
+        ensure!(dl.is_installed(asset), "Install {} before training", asset.label);
+    }
+    let role = |name: &str| plan.paths.get(name).cloned().with_context(|| format!("Missing Flash role: {name}"));
+    Ok([role("lm")?, role("dit")?, role("decoder")?])
+}
+
+pub(super) fn flash_hub_root(state: &AppState) -> anyhow::Result<PathBuf> {
+    let mut roots = std::collections::BTreeSet::new();
+    for profile in candidates(hotstep_cover::ENGINE).into_iter()
+        .filter(|p| p.recipe.route == "flash" && p.recipe.adapters)
+    {
+        roots.insert(profile.resolve(&state.hotstep_cover, Build::Cpu)?.model_dir.join("adapters"));
+    }
+    ensure!(roots.len() == 1, "Select a catalogue with a single Flash adapter directory");
+    Ok(roots.pop_first().unwrap())
+}
+
+pub(crate) fn flash_adapter_is_dit(file: &FsPath) -> anyhow::Result<bool> {
+    adapter::check(file)
+}
+
+pub(crate) fn publish_flash_adapter(lm: &FsPath, file: &FsPath, id: &str, dit: bool) -> anyhow::Result<String> {
+    let name = if dit { format!("flash-dit-{id}") } else { format!("flash-{id}") };
+    ensure!(identifier(&name) && flash_adapter_is_dit(file)? == dit, "Unexpected Flash adapter type");
+    let folder = lm.parent().context("Missing Flash LM directory")?.join("adapters");
+    std::fs::create_dir_all(&folder)?;
+    ensure!(!folder.symlink_metadata()?.file_type().is_symlink(), "Invalid Flash adapter directory");
+    let mut tmp = tempfile::NamedTempFile::new_in(&folder)?;
+    std::io::copy(&mut std::fs::File::open(file)?, tmp.as_file_mut())?;
+    tmp.persist_noclobber(folder.join(format!("{name}.safetensors")))?;
+    Ok(name)
+}
+
+fn machine(build: Build) -> String {
+    let device = match build {
+        Build::Cpu => "cpu",
+        Build::Cuda12 => "cuda12",
+        Build::Cuda13 => "cuda13",
+        Build::Vulkan => "vulkan",
+        Build::Metal => "metal",
+    };
+    format!("{}-{}-{device}", std::env::consts::OS, std::env::consts::ARCH)
+}
+
+struct Plan {
+    build: Build,
+    runtime_key: String,
+    shared_cuda: Option<hardware::CudaBuild>,
+    assets: Vec<&'static Asset>,
+    paths: BTreeMap<String, PathBuf>,
+    model_dir: PathBuf,
+    primary: PathBuf,
+    exe: Option<PathBuf>,
+}
+
+impl Plan {
+    fn adapter_slots(&self, allow_dit: bool) -> BTreeMap<String, &'static str> {
+        let dir = self.model_dir.join("adapters");
+        if dir.is_symlink() {
+            return BTreeMap::new();
+        }
+        std::fs::read_dir(dir)
+            .into_iter()
+            .flatten()
+            .flatten()
+            .filter(|f| f.file_type().is_ok_and(|t| t.is_file()))
+            .filter_map(|f| {
+                let name = f.file_name();
+                let id = name.to_str()?.strip_suffix(".safetensors")?;
+                if !identifier(id) { return None; }
+                let dit = adapter::check(&f.path()).ok()?;
+                (!dit || allow_dit).then(|| (id.to_owned(), if dit { "dit" } else { "lm" }))
+            })
+            .collect()
+    }
+}
+
+impl Profile {
+    fn runtime_key(&self, build: Build, compute: Option<(u32, u32)>) -> String {
+        let key = machine(build);
+        if build == Build::Cuda12 && compute == Some((7, 0)) {
+            let volta = format!("{key}-volta");
+            if self.recipe.runtimes.contains_key(&volta) {
+                return volta;
+            }
+        }
+        key
+    }
+
+    fn scope(&self) -> String {
+        format!("recipe-{}-{}", self.engine, self.set.id)
+    }
+    fn downloader<'a>(&self, state: &'a AppState) -> &'a Downloader {
+        if self.engine == audio_cpp_music::ENGINE {
+            state.acpp.downloader()
+        } else if matches!(self.engine, ACEMUSIC | BRIDGE) {
+            &state.native_music_downloads
+        } else {
+            &state.hotstep_cover
+        }
+    }
+
+    fn resolve(&self, dl: &Downloader, build: Build) -> anyhow::Result<Plan> {
+        let mut assets = Vec::new();
+        let mut paths = BTreeMap::new();
+        for (role, id) in &self.set.roles {
+            let asset = self.snapshot.asset(id)?;
+            let path = FsPath::new(asset.relative_path);
+            ensure!(
+                asset.kind == AssetKind::Model
+                    && path.starts_with("models/recipes")
+                    && path.components().all(|p| matches!(p, std::path::Component::Normal(_)))
+                    && asset.unzip_into.is_none()
+                    && asset.pick.is_empty(),
+                "Invalid model file {id}"
+            );
+            paths.insert(role.clone(), dl.path_of(asset));
+            if !assets.iter().any(|a: &&Asset| a.id == asset.id) {
+                assets.push(asset);
+            }
+        }
+        let primary = paths[&self.recipe.primary].clone();
+        let mut model_dir = primary.parent().context("Missing model directory")?.to_owned();
+        if self.engine == BRIDGE {
+            // Keep existing HOT-Step basenames unchanged. A bridge can consume
+            // nested folders and files shared between several profiles.
+            let root = dl.root().join("models/recipes");
+            for path in paths.values() {
+                while !path.starts_with(&model_dir) {
+                    ensure!(model_dir != root && model_dir.pop(), "Role outside model storage");
+                }
+            }
+            ensure!(model_dir.starts_with(&root), "Invalid model root");
+        }
+        let mut exe = None;
+        // The GPU configured for music, not necessarily the first adapter.
+        let compute = if build == Build::Cuda12 && self.recipe.runtimes.contains_key(&format!("{}-volta", machine(build))) {
+            Some(cached_engine_gpu().map_err(anyhow::Error::msg)?.resolved_cuda_gpu.context("Missing CUDA device")?.compute)
+        } else {
+            None
+        };
+        let runtime_key = self.runtime_key(build, compute);
+        if let Some(files) = self.recipe.runtimes.get(&runtime_key) {
+            let mut folder = None;
+            for id in files {
+                let asset = self.snapshot.asset(id)?;
+                let dir = asset.unzip_into.context("Runtime requires an isolated folder")?;
+                ensure!(
+                    asset.kind == AssetKind::Runtime
+                        && identifier(dir)
+                        && dir.starts_with("recipe-")
+                        && folder.is_none_or(|other| dir == other)
+                        && !asset.marker.is_empty()
+                        && !asset.marker.contains(['/', '\\', ':'])
+                        && !asset.marker.starts_with('.')
+                        && !asset.relative_path.contains(['/', '\\', ':'])
+                        && !asset.relative_path.starts_with('.'),
+                    "Invalid runtime {id}"
+                );
+                if folder.is_none() {
+                    exe = Some(dl.picked_into(asset).join(asset.marker));
+                }
+                folder = Some(dir);
+                assets.push(asset);
+            }
+        }
+        let shared = self.recipe.shared_cuda && exe.is_some();
+        let acpp = self.engine == audio_cpp_music::ENGINE;
+        if shared && acpp {
+            assets.extend(crate::acpp::cuda_dependencies(build));
+        }
+        Ok(Plan {
+            build,
+            runtime_key,
+            shared_cuda: match build {
+                // On Windows audio.cpp gets cuBLAS 12 through acpp::cuda_dependencies above.
+                Build::Cuda12 if shared && !(cfg!(windows) && acpp) => Some(hardware::CudaBuild::Cuda12),
+                Build::Cuda13 if shared => Some(hardware::CudaBuild::Cuda13),
+                _ => None,
+            },
+            assets,
+            paths,
+            model_dir,
+            primary,
+            exe,
+        })
+    }
+
+    pub(super) async fn cancel(&self, state: &AppState) -> Json<Value> {
+        let scope = self.scope();
+        let cancelled = state.engine_runtime.downloader().cancel_for(&scope).await
+            || self.downloader(state).cancel_for(&scope).await;
+        Json(json!({"cancelled":cancelled}))
+    }
+
+    async fn progress(&self, state: &AppState) -> Option<downloads::DownloadProgress> {
+        let scope = self.scope();
+        let shared = state.engine_runtime.downloader().active_for(&scope).await;
+        if shared.as_ref().is_some_and(|d| !d.done || d.error.is_some()) {
+            return shared;
+        }
+        self.downloader(state).active_for(&scope).await.or(shared)
+    }
+
+    pub(super) async fn install(&self, state: &AppState) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+        let dl = self.downloader(state);
+        let plan = audio_cpp_music::engine_build(state)
+            .await
+            .and_then(|b| self.resolve(dl, b))
+            .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+        if plan.exe.is_none() {
+            return Err(api_error(
+                StatusCode::SERVICE_UNAVAILABLE,
+                "No compatible runtime on this platform.".into(),
+            ));
+        }
+        let scope = self.scope();
+        let started = !self.progress(state).await.is_some_and(|p| !p.done);
+        if started {
+            let shared = state.engine_runtime.downloader();
+            shared.clear_finished(&scope).await;
+            dl.clear_finished(&scope).await;
+            let common = state.engine_runtime.missing(plan.shared_cuda);
+            if common.is_empty() {
+                tokio::spawn(dl.queue_set(scope, plan.assets));
+            } else {
+                let libraries = shared.queue_set_checked(scope.clone(), common);
+                let models = dl.clone();
+                tokio::spawn(async move {
+                    if libraries.await {
+                        models.queue_set(scope, plan.assets).await;
+                    }
+                });
+            }
+        }
+        Ok(Json(json!({"started":started, "installing":true})))
+    }
+}
+
+fn managed_engine(engine: &str) -> Result<&'static str, (StatusCode, Json<ApiError>)> {
+    if engine == audio_cpp_music::ENGINE {
+        Ok(audio_cpp_music::ENGINE)
+    } else {
+        native_engine(engine).ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music runtime.".into()))
+    }
+}
+
+fn source(engine: &str, model: &Value) -> Value {
+    if engine == audio_cpp_music::ENGINE {
+        json!({"kind":"audio_cpp","model":model})
+    } else {
+        json!({"kind":"native","engine":engine,"model":model})
+    }
+}
+
+/// Keep discovery small: the MCP transport truncates long responses. A single
+/// profile, including all localized field definitions, is fetched separately.
+pub(super) async fn index(State(state): State<AppState>) -> Json<Value> {
+    let mut rows = Vec::new();
+    for engine in [hotstep_cover::ENGINE, audio_cpp_music::ENGINE, ACEMUSIC, BRIDGE] {
+        for p in profiles(&state, engine).await {
+            let r = &p["recipe"];
+            rows.push(json!({
+                "engine":engine, "engine_key":r["engine_key"], "engine_title":r["engine_title"],
+                "family":r["family"], "title":r["title"], "model":p["id"], "variant":r["variant"],
+                "music_source":source(engine, &p["id"]), "default_for_family":r["default_for_family"],
+                "ready":p["ready"], "installable":p["installable"], "missing_bytes":p["missing_bytes"],
+                "abc":r["abc"], "lyrics":r["lyrics"], "adapters":r["adapters"],
+                "catalogue_sequence":p["catalogue_sequence"]
+            }));
+        }
+    }
+    Json(json!({"profiles":rows}))
+}
+
+pub(super) async fn describe(
+    State(state): State<AppState>, Path((engine, model)): Path<(String, String)>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let engine = managed_engine(&engine)?;
+    let mut item = profiles(&state, engine).await.into_iter()
+        .find(|profile| profile["id"] == model)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?;
+    item["music_source"] = source(engine, &item["id"]);
+    Ok(Json(item))
+}
+
+pub(super) async fn native_profiles(
+    State(state): State<AppState>, Path(engine): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let profiles = profiles(&state, managed_engine(&engine)?).await;
+    Ok(Json(json!({"engine":engine,"engine_installed":profiles.iter().any(|p| p["runtime_installed"] == true),"profiles":profiles})))
+}
+
+pub(super) async fn install_native(
+    State(state): State<AppState>,
+    Path(engine): Path<String>,
+    Json(body): Json<audio_cpp_music::InstallModel>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    find(managed_engine(&engine)?, &body.model)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?
+        .install(&state).await
+}
+
+pub(super) async fn cancel_native(
+    State(state): State<AppState>,
+    Path(engine): Path<String>,
+    Json(body): Json<audio_cpp_music::InstallModel>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    let profile = find(managed_engine(&engine)?, &body.model)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?;
+    Ok(profile.cancel(&state).await)
+}
+
+pub(super) async fn install_named(
+    state: State<AppState>,
+    Json(body): Json<audio_cpp_music::InstallModel>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    install_hotstep(state, Path(body.model)).await
+}
+
+pub(super) async fn install_hotstep(
+    State(state): State<AppState>,
+    Path(model): Path<String>,
+) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    find(hotstep_cover::ENGINE, &model)
+        .ok_or_else(|| api_error(StatusCode::NOT_FOUND, "Unknown music profile.".into()))?
+        .install(&state)
+        .await
+}
+
+pub(super) async fn profiles(state: &AppState, engine: &'static str) -> Vec<Value> {
+    let mut profiles = Vec::new();
+    let Ok(build) = audio_cpp_music::engine_build(state).await else {
+        return profiles;
+    };
+    let memory = recipe_memory(build);
+    for mut p in candidates(engine) {
+        let dl = p.downloader(state);
+        let Ok(plan) = p.resolve(dl, build) else { continue };
+        let download = p.progress(state).await;
+        let installing = download.as_ref().is_some_and(|d| !d.done);
+        // Polling, setup and generation must agree even for a wrong quant of
+        // exactly the expected size. Hash manual installs once off the async pool.
+        let check = dl.clone();
+        let shared = state.engine_runtime.missing(plan.shared_cuda);
+        let shared_bytes = shared.iter().map(|asset| asset.bytes).sum::<u64>();
+        let allow_dit = p.recipe.dit_adapter_format.is_some();
+        let adapters = p.recipe.adapters && (p.recipe.adapter_runtime.is_none()
+            || jobs::corpus_available(state, &plan));
+        let Ok((plan, mut missing, bytes, adapters, runtime_installed, weights_installed)) = tokio::task::spawn_blocking(move || {
+            let mut weights_installed = true;
+            let mut runtime_installed = shared.is_empty() && plan.exe.as_ref().is_some_and(|p| p.is_file());
+            let mut missing: Vec<_> = shared.iter().map(|asset| asset.label).collect();
+            let mut bytes = shared_bytes;
+            for asset in &plan.assets {
+                if !check.is_installed(asset) {
+                    if asset.kind == AssetKind::Runtime {
+                        runtime_installed = false;
+                    } else if asset.kind == AssetKind::Model {
+                        weights_installed = false;
+                    }
+                    missing.push(asset.label);
+                    bytes += asset.bytes;
+                }
+            }
+            let names = if adapters { plan.adapter_slots(allow_dit) } else { BTreeMap::new() };
+            (plan, missing, bytes, names, runtime_installed, weights_installed)
+        })
+        .await
+        else {
+            continue;
+        };
+        if plan.exe.as_ref().is_none_or(|e| !e.is_file()) && !plan.assets.iter().any(|a| a.kind == AssetKind::Runtime) {
+            missing.push("Compatible runtime");
+        }
+        let install = plan.exe.as_ref().map(|_| {
+            if engine == audio_cpp_music::ENGINE {
+                "/v1/music/audio-cpp/models/install".to_string()
+            } else if matches!(engine, ACEMUSIC | BRIDGE) {
+                format!("/v1/music/recipes/{engine}/install")
+            } else {
+                format!("/v1/music/native/hotstep/{}/install", p.set.id)
+            }
+        });
+        if let Some((free, total)) = memory {
+            p.apply_memory_defaults(build, free.unwrap_or(total));
+        }
+        let label = p.set.label.get("en").unwrap_or(&p.recipe.title);
+        profiles.push(json!({
+            "id":p.set.id,"label":label,"labels":p.set.label,"roles":p.set.roles,"recipe":p.recipe,
+            "runtime_installed":runtime_installed,"runtime":plan.runtime_key,
+            "weights_installed":weights_installed, "runtime_files":p.recipe.runtimes.get(&plan.runtime_key),
+            "model_directory":plan.model_dir,"adapters":adapters.keys().collect::<Vec<_>>(),"adapter_slots":adapters,
+            "ready":missing.is_empty() && !installing, "installable":install.is_some(), "install_path":install,
+            "missing":missing, "missing_bytes":bytes, "total_bytes":shared_bytes + plan.assets.iter().map(|a| a.bytes).sum::<u64>(),
+            "vram_gb":p.set.vram_gb, "recommended":p.recipe.recommended, "advanced":p.set.advanced,
+            "catalogue_sequence":p.snapshot.sequence(),"download":download,"installing":installing
+        }));
+    }
+    if let Some((free, total)) = memory {
+        if engine == ACEMUSIC {
+            acemusic::recommend(&mut profiles, free, total);
+        } else {
+            flash_recommendations(engine, &mut profiles, free.unwrap_or(total));
+        }
+    }
+    profiles
+}
+
+fn recipe_memory(build: Build) -> Option<(Option<f64>, f64)> {
+    if matches!(build, Build::Cpu) {
+        return None;
+    }
+    let gpu = cached_engine_gpu().ok()?;
+    let (free, total) = (gpu.card_free_gib(), gpu.card_total_gib());
+    (free.is_some() || total > 0.0).then_some((free, total))
+}
+
+#[derive(Clone, Copy)]
+enum FlashMode { Hotstep, AudioCpp }
+
+fn flash_mode(engine: &str, route: &str) -> Option<FlashMode> {
+    match (engine, route) {
+        (hotstep_cover::ENGINE, "flash") => Some(FlashMode::Hotstep),
+        (audio_cpp_music::ENGINE, "ace_music") => Some(FlashMode::AudioCpp),
+        _ => None,
+    }
+}
+
+fn flash_budget_mb(available: f64) -> f64 {
+    (available - TRACKS_RESERVE_GIB) * 1073.741824
+}
+
+// HOT-Step releases its stages in offline mode; audio.cpp keeps streaming
+// while its memory saver uses CPU text encoding and 64-frame decoder tiles.
+fn flash_field_default(engine: &str, route: &str, available: f64, peak: u32, key: &str) -> Option<Value> {
+    if flash_budget_mb(available) >= f64::from(peak) {
+        return None;
+    }
+    match (flash_mode(engine, route)?, key) {
+        (FlashMode::Hotstep, "stream") => Some(json!(false)),
+        (FlashMode::AudioCpp, "mem_saver") => Some(json!(true)),
+        (FlashMode::AudioCpp, "decoder_tile_frames") => Some(json!(64)),
+        _ => None,
+    }
+}
+
+impl Profile {
+    fn apply_memory_defaults(&mut self, build: Build, available: f64) {
+        if matches!(build, Build::Cpu) {
+            return;
+        }
+        let Some(peak) = self.recipe.resident_peak_mb else { return };
+        for field in &mut self.recipe.fields {
+            if let Some(default) = flash_field_default(self.engine, &self.recipe.route, available, peak, &field.key) {
+                field.default = default;
+            }
+        }
+    }
+}
+
+fn flash_recommendations(engine: &str, profiles: &mut [Value], available: f64) {
+    for p in profiles {
+        let r = &mut p["recipe"];
+        let Some(mode) = r["route"].as_str().and_then(|route| flash_mode(engine, route)) else { continue };
+        if !r["resident_peak_mb"].is_number() { continue; }
+        let small = match mode {
+            FlashMode::Hotstep => available <= 8.0,
+            FlashMode::AudioCpp => flash_budget_mb(available) < 6506.0 * 1.048576,
+        };
+        let recommend = match r["variant"].as_str() {
+            Some("Q4_K_M" | "Q4_0") => small,
+            Some("Q8_0") => !small,
+            _ => false,
+        };
+        r["recommended"] = json!(recommend);
+        p["recommended"] = json!(recommend);
+    }
+}

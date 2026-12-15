@@ -41,8 +41,8 @@ it.each([
   {
     window: 'studio',
     documentTitleKey: undefined,
-    russianTitle: 'YuE2 Studio — локальная генерация песен ИИ с редактируемыми партитурами',
-    englishTitle: 'YuE2 Studio - Local AI Songs with Editable Scores',
+    russianTitle: 'Ultimate Music Studio — локальная генерация песен ИИ с редактируемыми партитурами',
+    englishTitle: 'Ultimate Music Studio - Local AI Songs with Editable Scores',
   },
   {
     window: 'visualizer',

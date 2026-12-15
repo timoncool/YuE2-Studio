@@ -42,11 +42,12 @@ interface Facts {
 }
 
 type Answer =
-  | { ok: true; abc: string; lyrics: string; parts: PartRow[]; facts: Facts; notices: Notice[] }
+  | { ok: true; abc: string; lyrics: string; parts: PartRow[]; facts: Facts; notices: Notice[]; editor_midi?: string }
   | { ok: false; error: string; parts?: PartRow[] };
 
 export interface MidiImported {
   abc: string;
+  editorMidi?: ArrayBuffer;
   lyrics: string | null;
   summary: string;
   mode: 'melody' | 'full';
@@ -68,10 +69,11 @@ export const MidiImportDialog: React.FC<{
   /** A file to read at once, as a library track's MIDI sent to a cover is: its name and base64 data. */
   initial?: { name: string; data: string };
   initialFile?: File;
+  preserveTempo?: boolean;
   keepLyricsByDefault?: boolean;
   onCancel: () => void;
   onOpen: (imported: MidiImported) => void;
-}> = ({ chordsWanted, initial, initialFile, keepLyricsByDefault = false, onCancel, onOpen }) => {
+}> = ({ chordsWanted, initial, initialFile, preserveTempo, keepLyricsByDefault = false, onCancel, onOpen }) => {
   const { t, language } = useI18n();
   const say = useCallback((key: string, values: Record<string, string | number> = {}) => Object.entries(values).reduce((text, [name, value]) => text.split(`{${name}}`).join(String(value)), t(key as TranslationKey)), [t]);
   const count = useCallback((base: string, value: number) => say(`${base}_${new Intl.PluralRules(language).select(value)}`, { count: value }), [say, language]);
@@ -111,7 +113,7 @@ export const MidiImportDialog: React.FC<{
     fetch('/v1/score/from-midi', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ data: file.data, mode, vocal, instrument, sections, grid: grid === 'auto' ? undefined : Number(grid), vocal_octaves: Number(vocalOctaves), instrument_octaves: Number(instrumentOctaves) }),
+      body: JSON.stringify({ data: file.data, mode, vocal, instrument, sections, grid: grid === 'auto' ? undefined : Number(grid), vocal_octaves: Number(vocalOctaves), instrument_octaves: Number(instrumentOctaves), preserve_tempo: preserveTempo }),
     })
       .then(async response => {
         const payload = (await response.json().catch(() => null)) as Answer | null;
@@ -125,7 +127,7 @@ export const MidiImportDialog: React.FC<{
         if (turn === asked.current) setBusy(false);
       });
     return () => { asked.current += 1; };
-  }, [file, mode, vocal, instrument, sections, grid, vocalOctaves, instrumentOctaves]);
+  }, [file, mode, vocal, instrument, sections, grid, vocalOctaves, instrumentOctaves, preserveTempo]);
 
   useEffect(() => {
     if (!pickedFile) return;
@@ -196,7 +198,18 @@ export const MidiImportDialog: React.FC<{
 
   const open = () => {
     if (!answer?.ok) return;
-    onOpen({ abc: answer.abc, lyrics: keepLyrics && hasLyrics ? answer.lyrics : null, summary: [factLine, ...answer.notices.map(notice)].join(' '), mode });
+    // The attachment already reflects the chosen tracks and grid. The source
+    // file itself may contain other tracks and must not replace that result.
+    let editorMidi: ArrayBuffer | undefined;
+    if (preserveTempo && answer.editor_midi) {
+      try {
+        editorMidi = Uint8Array.from(atob(answer.editor_midi), byte => byte.charCodeAt(0)).buffer;
+      } catch {
+        setProblem('not-midi');
+        return;
+      }
+    }
+    onOpen({ abc: answer.abc, lyrics: keepLyrics && hasLyrics ? answer.lyrics : null, summary: [factLine, ...answer.notices.map(notice)].join(' '), mode, editorMidi });
   };
 
   return createPortal(

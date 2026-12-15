@@ -2,7 +2,7 @@ import { RvcQuickJobs } from './components/RvcQuickJobs';
 import React, { Activity, useState, useEffect, useEffectEvent, useRef, useCallback, useMemo } from 'react';
 import { Sidebar } from './components/Sidebar';
 import { CreatePanel, type CreateRequest } from './components/CreatePanel';
-import { SongList, isEndedCard } from './components/SongList';
+import { SongList, isCard, isEndedCard } from './components/SongList';
 import { CompareDialog, type CompareRequest } from './components/CompareDialog';
 import { RightSidebar } from './components/RightSidebar';
 import { Player } from './components/Player';
@@ -27,7 +27,7 @@ import { useGenerations } from './services/generations';
 import { observeTrayPlayerActions, publishTrayPlayback } from './services/runtimeTray';
 import { isSettingsTarget, SettingsModal } from './components/SettingsModal';
 import { Song, View, Playlist, type MusicEngine, type NativeLibrarySong } from './types';
-import { isMusicEngine, isProfileMusicEngine, profileMusicEngines } from './services/nativeMusicProfiles';
+import { isMusicEngine, isProfileMusicEngine, profileMusicEngines, MUSIC_CATALOGUE_CHANGED } from './services/nativeMusicProfiles';
 import { sendCompletedSongsNotification } from './services/songNotifications';
 // Resizable panel hook
 const PANEL_MAX_SHARE = 0.4;
@@ -416,7 +416,7 @@ function NativeUnavailableView({ title, detail }: { title: string; detail: strin
   return (
     <div className="flex h-full min-h-0 flex-1 items-center justify-center overflow-y-auto bg-white px-6 py-10 dark:bg-suno">
       <section className="w-full max-w-xl rounded-2xl border border-amber-500/30 bg-amber-500/5 p-6 text-center shadow-xs">
-        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-400">YuE2 Studio</p>
+        <p className="text-xs font-semibold uppercase tracking-[0.16em] text-amber-600 dark:text-amber-400">Ultimate Music Studio</p>
         <h1 className="mt-2 text-xl font-bold text-zinc-950 dark:text-white">{title}</h1>
         <p className="mt-3 text-sm leading-6 text-zinc-600 dark:text-zinc-300">{detail}</p>
       </section>
@@ -465,6 +465,7 @@ function AppContent() {
       return isMusicEngine(engine) ? engine : 'local';
     } catch { return 'local'; }
   });
+  const [pairBadge, setPairBadge] = useState<import('./services/musicPair').PairBadge>();
   const [enteredOtherEditor, setEnteredOtherEditor] = useState(musicEngine !== 'local');
   const chooseMusicEngine = (engine: MusicEngine) => {
     if (engine !== 'local') setEnteredOtherEditor(true);
@@ -501,7 +502,16 @@ function AppContent() {
   // page for a second on every launch is how a ready studio was made to look
   // like a bill.
   const [nativeModels, setNativeModels] = useState<'unknown' | 'missing' | 'installed' | 'offline'>('unknown');
-  const setupQuery = useSetupStatus<{ ready?: boolean; engine_ready?: boolean; engine_paused?: boolean; trash_days?: number; kv_cache_notice?: { need_gib: number | null; free_gib: number | null } | null }>();
+  const setupQuery = useSetupStatus<{ catalogue_sequence?: number; ready?: boolean; engine_ready?: boolean; engine_paused?: boolean; trash_days?: number; kv_cache_notice?: { need_gib: number | null; free_gib: number | null } | null }>();
+  // A signed refresh can finish after the picker mounted, or overnight while
+  // the studio stays open. Reuse the setup heartbeat, never restart a job.
+  const catalogueSequence = setupQuery.data?.catalogue_sequence;
+  useEffect(() => {
+    if (!Number.isSafeInteger(catalogueSequence)) return;
+    window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED));
+    void queryClient.invalidateQueries({ queryKey: ['catalogue'] });
+    void queryClient.invalidateQueries({ queryKey: ['component-catalogue-sequence'] });
+  }, [catalogueSequence]);
   useEffect(() => {
     // A service that does not answer is not an engine that is still coming
     // up: the application has been closed, and saying "starting" at a dead
@@ -750,7 +760,7 @@ function AppContent() {
     if (audioRef.current) setLibraryPlaybackRate(audioRef.current, rate);
     setPlaybackRate(rate);
   }, []);
-  const pendingSeekRef = useRef<number | null>(null);
+  const pendingSeekRef = useRef<number | { id: string; version: string; seconds: number } | null>(null);
   const playNextRef = useRef<() => void>(() => {});
 
   // Mobile Details Modal State
@@ -1056,7 +1066,11 @@ function AppContent() {
       if (path === '/create' || path === '/') {
         const restored = restore ? startupBrowserView() : 'create';
         setCurrentView(restored);
-        if (restore && restored === 'library') window.history.replaceState(window.history.state, '', '/library');
+        if (restore && restored === 'library') {
+          const url = new URL(window.location.href);
+          url.pathname = '/library';
+          window.history.replaceState(window.history.state, '', url);
+        }
         setMobileShowList(false);
       } else if (path === '/library') {
         setCurrentView('library');
@@ -1279,7 +1293,13 @@ function AppContent() {
     const applyPendingSeek = () => {
       if (pendingSeekRef.current === null) return;
       if (audio.seekable.length === 0) return;
-      const target = pendingSeekRef.current;
+      const pending = pendingSeekRef.current;
+      const media = loadedTrackRef.current;
+      if (typeof pending !== 'number' && (media?.id !== pending.id || (media.activeVersion ?? 'original') !== pending.version)) {
+        pendingSeekRef.current = null;
+        return;
+      }
+      const target = typeof pending === 'number' ? pending : pending.seconds;
       const safeTarget = Number.isFinite(audio.duration)
         ? Math.min(Math.max(target, 0), audio.duration)
         : Math.max(target, 0);
@@ -1763,11 +1783,11 @@ function AppContent() {
     if (songsToDelete.length === 0) return;
 
     const ended = songsToDelete.filter(isEndedCard);
-    const finished = songsToDelete.filter(song => !isEndedCard(song) && !song.isGenerating);
+    const finished = songsToDelete.filter(song => !isCard(song));
     const clearEnded = async () => {
       const ids = [...new Set(ended.map(song => song.jobId || song.id))];
       await Promise.all(ids.map(id => generations.reset(id)));
-      if (selectedSong && ended.some(song => song.id === selectedSong.id)) setSelectedSong(null);
+      setSelectedSong(current => current && ended.some(song => song.id === current.id) ? null : current);
     };
     // Ended jobs are not library songs and must never be sent to the trash API.
     if (!finished.length) { void clearEnded(); return; }
@@ -1984,6 +2004,26 @@ function AppContent() {
   // the details show the library's copy of the song, so a cover or a rename
   // made after it was opened appears there too
   const selectedShown = selectedSong ? librarySongs.find(song => song.id === selectedSong.id) ?? selectedSong : null;
+  const playSoundCue = (song: Song, seconds: number) => {
+    const version = song.activeVersion ?? 'original';
+    if (!song.audioUrl || selectedShown?.id !== song.id || (selectedShown.activeVersion ?? 'original') !== version) return;
+    const loaded = loadedTrackRef.current;
+    const audio = audioRef.current;
+    const ready = currentSong?.id === song.id && loaded?.id === song.id && (loaded.activeVersion ?? 'original') === version
+      && audio && !Number.isNaN(audio.duration) && audio.readyState >= 1 && audio.seekable.length > 0;
+    if (ready) {
+      pendingSeekRef.current = null;
+      handleSeek(seconds);
+    } else {
+      // Never apply a cue to the next recording if the user switches while it loads.
+      pendingSeekRef.current = { id: song.id, version, seconds };
+    }
+    if (currentSong?.id !== song.id) playSong(song);
+    else {
+      if ((currentSong.activeVersion ?? 'original') !== version) setCurrentSong(song);
+      setIsPlaying(true);
+    }
+  };
 
   // the song details beside the list, on a window wide enough for them
   const sidePanel = showRightSidebar && selectedShown && (
@@ -1995,6 +2035,7 @@ function AppContent() {
     >
       <RightSidebar
         song={selectedShown}
+        onSoundCue={winampOn() || djModeOn() ? undefined : playSoundCue}
         onClose={() => setShowRightSidebar(false)}
         onOpenCoverRegen={() => selectedSong && openCoverRegen(selectedSong)}
         onReuse={handleReuse}
@@ -2083,6 +2124,7 @@ function AppContent() {
                 playlistId={viewingPlaylistId}
                 onBack={navigateToLibrary}
                 onPlaySong={playFromPlaylist(viewingPlaylistId)}
+                onTogglePlayback={togglePlay}
                 onCreateHere={() => {
                   chooseCreatePlaylist(viewingPlaylistId);
                   setCurrentView('create');
@@ -2174,6 +2216,7 @@ function AppContent() {
               <CreatePanel
                 musicEngine={musicEngine}
                 onMusicEngineChange={chooseMusicEngine}
+                onPairBadge={setPairBadge}
                 onOpenEngines={(engine) => {
                   setSettingsSection('engines:' + engine);
                   setShowSettingsModal(true);
@@ -2252,6 +2295,7 @@ function AppContent() {
                 onSongUpdate={handleSongUpdate}
                 onCancelJob={generations.cancel}
                 onResetJob={generations.reset}
+                onPaidAction={generations.paidAction}
                 onScoreAgain={(id, how) => void generations.scoreAgain(id, how)}
                 onToggleGenerationPause={generations.canPauseGeneration || generations.generationPaused
                   ? () => void generations.setPaused(!generations.generationPaused) : undefined}
@@ -2331,6 +2375,8 @@ function AppContent() {
       <RvcQuickJobs songs={librarySongs} displayedJobId={displayedRvcJobId} />
       <div className="flex min-h-0 min-w-0 flex-1 overflow-hidden">
         <Sidebar
+          musicEngine={musicEngine}
+          pairBadge={pairBadge}
           currentView={currentView}
           updateShown={updateShown}
           onNavigate={(v) => {
@@ -2556,6 +2602,7 @@ function AppContent() {
           <div className="relative w-full max-w-md h-full bg-zinc-50 dark:bg-suno-panel shadow-2xl animate-in slide-in-from-right duration-300 border-l border-white/10">
             <RightSidebar
               song={selectedShown}
+              onSoundCue={winampOn() || djModeOn() ? undefined : playSoundCue}
               onClose={() => setShowMobileDetails(false)}
               onOpenCoverRegen={() => selectedSong && openCoverRegen(selectedSong)}
               onReuse={handleReuse}

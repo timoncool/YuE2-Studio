@@ -29,12 +29,16 @@ function readProfiles(): Profile[] {
 export function ArtistReferencePanel({ value, onChange, controlClassName }: {
   value: YueArtistReference | null; onChange: (value: YueArtistReference | null) => void; controlClassName: string;
 }) {
-  const { songs } = useFinishedSongs();
+  const { songs, loaded, error } = useFinishedSongs();
   const { language, t } = useI18n();
   const text = studioAdditions[language];
-  const choose = (profile?: Profile) => onChange(profile ? {
-    song_id: profile.song_id, start_seconds: profile.start_seconds, length_seconds: profile.length_seconds,
-  } : null);
+  const [chosenId, setChosenId] = useState<string>();
+  const choose = (profile?: Profile) => {
+    setChosenId(profile?.id);
+    onChange(profile ? {
+      song_id: profile.song_id, start_seconds: profile.start_seconds, length_seconds: profile.length_seconds,
+    } : null);
+  };
   const sources = songs.filter(song => song.ditModel === 'yue2-cpp' && song.nativeReplayAvailable);
   const [profiles, setProfiles] = useState(readProfiles);
   const [name, setName] = useState('');
@@ -42,7 +46,8 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
   const [start, setStart] = useState('0');
   const [length, setLength] = useState('10');
   const [issue, setIssue] = useState('');
-  const selected = profiles.find(p => p.song_id === value?.song_id && p.start_seconds === value.start_seconds && p.length_seconds === value.length_seconds);
+  const matches = profiles.filter(p => p.song_id === value?.song_id && p.start_seconds === value.start_seconds && p.length_seconds === value.length_seconds);
+  const selected = matches.find(p => p.id === chosenId) ?? matches[0];
   const source = sources.find(song => song.id === songId);
   const sectionValid = start.trim() !== '' && length.trim() !== '' && Number.isInteger(Number(start)) && Number.isInteger(Number(length))
     && Number(start) >= 0 && Number(start) <= 360 && Number(length) >= 5 && Number(length) <= 30
@@ -54,7 +59,7 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
   const add = () => {
     if (!name.trim() || !source || !sectionValid) return;
     if (profiles.some(item => item.name.toLowerCase() === name.trim().toLowerCase())) { setIssue(text.duplicate); return; }
-    const profile = { id: crypto.randomUUID(), name: name.trim(), song_id: source.id, start_seconds: Number(start), length_seconds: Number(length) };
+    const profile = { id: globalThis.crypto?.randomUUID?.() ?? String(Date.now()), name: name.trim(), song_id: source.id, start_seconds: Number(start), length_seconds: Number(length) };
     if (save([...profiles, profile])) { choose(profile); setName(''); }
   };
   return <details className="mb-2 rounded-lg border border-zinc-200 px-2 py-1.5 text-xs dark:border-white/10" open={value ? true : undefined}>
@@ -70,6 +75,13 @@ export function ArtistReferencePanel({ value, onChange, controlClassName }: {
       {selected && <SecondaryButton className="ml-2" onClick={() => {
         if (save(profiles.filter(p => p.id !== selected.id))) onChange(null);
       }}>{t('delete')} · {selected.name}</SecondaryButton>}
+      {loaded && !error && profiles.filter(p => p.id !== selected?.id && !sources.some(song => song.id === p.song_id))
+        .map(p => <div key={p.id} className="flex items-center gap-2">
+          <span>{t('songNotFound')}</span>
+          <SecondaryButton onClick={() => save(profiles.filter(item => item.id !== p.id))}>
+            {t('delete')} · {p.name}
+          </SecondaryButton>
+        </div>)}
       {sources.length > 0 ? <>
         <label className="block">{text.referenceName}
           <input className={controlClassName} maxLength={100} value={name} onChange={e => setName(e.target.value)} />

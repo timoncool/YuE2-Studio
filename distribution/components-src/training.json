@@ -90,6 +90,24 @@
       "path": "models/yue2_3b_RS-FW-2.4x0.75_int8_convrot.safetensors",
       "note": "CC BY-NC-SA 4.0 · INT8 ConvRot"
     },
+    "ruach-rs-ftw-4.6b": {
+      "label": "Ruach Studio FTW 4.6B · INT8 ConvRot",
+      "kind": "model",
+      "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B/resolve/10499d2518ef77a73deee0a5e161c9993bc62ecf/comfyui/yue2_rs_ftw_4.6b_int8_convrot.safetensors",
+      "bytes": 4969432504,
+      "sha256": "32c533641b167e07fea60d5c7a78db996d68a37d4cf7e34d08d1927bf9d3b089",
+      "path": "models/yue2_rs_ftw_4.6b_int8_convrot.safetensors",
+      "note": "CC BY-NC-SA 4.0 · CUDA"
+    },
+    "ruach-rs-ftw-4.6b-v2": {
+      "label": "Ruach Studio FTW 4.6B v2 · INT8 ConvRot",
+      "kind": "model",
+      "url": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2/resolve/989cd2a56cdf68c3c4eb0da0831c5e0cdafa1f59/comfyui/yue2_rs_ftw_4.6b_int8_convrot.safetensors",
+      "bytes": 4969432512,
+      "sha256": "0e0bbe22837e139ee3b33da044f8bbe9d29e0d27ee342a1a933534ce23bbf43d",
+      "path": "models/yue2_rs_ftw_4.6b_v2_int8_convrot.safetensors",
+      "note": "CC BY-NC-SA 4.0 · CUDA"
+    },
     "muscriptor-small-config": {
       "label": "MuScriptor small (103M)",
       "kind": "model",

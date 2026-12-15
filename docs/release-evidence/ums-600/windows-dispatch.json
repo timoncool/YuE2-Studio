@@ -1,0 +1,62 @@
+[
+  {
+    "file": "ace-server.exe",
+    "sha256": "1ce4aeb723b007659ddfeac633a0a840a6b3e30d8399ae5648f25e8a1fa1b3cf",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x140416892\" }]",
+    "evidence": "MSVC register guard: 6 cmp r15d,6 / jl blocks skip all 24 vpmovwb. r15d loads 0x140548D18, assigned 6 after XGETBV at 0x140449CA9 (Volta: 0x1404499D9)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "26f1a8cf8410fa52292728370509a637e6af2fca2ccc6c407131df3ab2e62e2a",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x1404165c2\" }]",
+    "evidence": "MSVC register guard: 6 cmp r15d,6 / jl blocks skip all 24 vpmovwb. r15d loads 0x140548D18, assigned 6 after XGETBV at 0x140449CA9 (Volta: 0x1404499D9)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "28437cbbfc2d6989f5abf48d232241623b1b9236c0f453c6b667e4f20788b48c",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x140416892\" }]",
+    "evidence": "MSVC register guard: 6 cmp r15d,6 / jl blocks skip all 24 vpmovwb. r15d loads 0x140548D18, assigned 6 after XGETBV at 0x140449CA9 (Volta: 0x1404499D9)."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "52b6fa3c20abea819cc2b243e64bc4b637f1e0bea1b433b4703a6f90f67c4566",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405b8e3b\" }]",
+    "evidence": "Earshot VAD only: runtime.cpp.obj and earshot2.cpp.obj. common.cpp detect_cpu + resolve_earshot_isa require AVX2, F, BW, VNNI and XCR0 mask 0xE6. 1711 ZMM instructions, identical normalized opcodes across CPU, Vulkan and CUDA13 (F7C83066E2F8D6D3062506B3283A8B61B113B8C6CC85419219CDFAB48FE81C35); XGETBV before the first kernel at 0x1405B64D7 (CUDA13: 0x1405B6677)."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "59ad7072708472b11c609ffdd110fc21fde910a2e72ed7518b88e221d480f48d",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1456, first: \"vbroadcastss at 0x14057ed93\" }]",
+    "evidence": "Earshot VAD only: runtime.cpp.obj and earshot2.cpp.obj. common.cpp detect_cpu + resolve_earshot_isa require AVX2, F, BW, VNNI and XCR0 mask 0xE6. CUDA12: XGETBV 0x14057A86A, 1448 ZMM instructions."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "72e02308df1868b454edbfe79a21ef1a0fd7dc6365a529762e185436c3110077",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x140416892\" }]",
+    "evidence": "MSVC register guard: 6 cmp r15d,6 / jl blocks skip all 24 vpmovwb. r15d loads 0x140548D18, assigned 6 after XGETBV at 0x140449CA9 (Volta: 0x1404499D9)."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "7f1853f77973af254f3970a39bc2be06af8bfcd26f0383013227f50082b92764",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405b8e3b\" }]",
+    "evidence": "Earshot VAD only: runtime.cpp.obj and earshot2.cpp.obj. common.cpp detect_cpu + resolve_earshot_isa require AVX2, F, BW, VNNI and XCR0 mask 0xE6. 1711 ZMM instructions, identical normalized opcodes across CPU, Vulkan and CUDA13 (F7C83066E2F8D6D3062506B3283A8B61B113B8C6CC85419219CDFAB48FE81C35); XGETBV before the first kernel at 0x1405B64D7 (CUDA13: 0x1405B6677)."
+  },
+  {
+    "file": "audiocpp_server.exe",
+    "sha256": "aa748f426c5d6557fbd94b41ad93413d2b1b299827601576140b27bd4874baa3",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 1713, first: \"vbroadcastss at 0x1405b8fdb\" }]",
+    "evidence": "Earshot VAD only: runtime.cpp.obj and earshot2.cpp.obj. common.cpp detect_cpu + resolve_earshot_isa require AVX2, F, BW, VNNI and XCR0 mask 0xE6. 1711 ZMM instructions, identical normalized opcodes across CPU, Vulkan and CUDA13 (F7C83066E2F8D6D3062506B3283A8B61B113B8C6CC85419219CDFAB48FE81C35); XGETBV before the first kernel at 0x1405B64D7 (CUDA13: 0x1405B6677)."
+  },
+  {
+    "file": "ace-server.exe",
+    "sha256": "d5ec3ff7c13aecd3d457dbf380c3851794d264f5ba6c1d378534253710a50938",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 24, first: \"vpmovwb at 0x140416892\" }]",
+    "evidence": "MSVC register guard: 6 cmp r15d,6 / jl blocks skip all 24 vpmovwb. r15d loads 0x140548D18, assigned 6 after XGETBV at 0x140449CA9 (Volta: 0x1404499D9)."
+  },
+  {
+    "file": "vcruntime140.dll",
+    "sha256": "eb1ee979bf02324712346e5bdbfc59c785388bc50d18cc2688aae4b0734915a0",
+    "finding": "[Avx512 { place: \"code no symbol names\", count: 88, first: \"kmovq at 0x18001b370\" }]",
+    "evidence": "Microsoft signed VC runtime. CPUID 0x18001C19A, XGETBV 0x18001C2F3; masks 0x06 and 0xE0, CPUID mask 0xD0030000."
+  }
+]

@@ -13,7 +13,7 @@ export type NoteAction = { label: string; run: () => void; disabled?: boolean };
 
 /** A failed action: which one (its title comes from the window's language when shown) and the raw reason. */
 export type FailureReason = { code: 'httpStatus'; status: number } | {
-  code: 'coverNoImageData' | 'rvcVoiceReason_offline' | 'nativeRuntimeReason_invalidStart' | 'modelDownloadStateInvalid';
+  code: 'coverNoImageData' | 'rvcVoiceReason_offline' | 'nativeRuntimeReason_invalidStart' | 'modelDownloadStateInvalid' | 'card_busy_training';
 };
 export type Failure = { key: FailureKey; detail: string | null; reason?: FailureReason };
 

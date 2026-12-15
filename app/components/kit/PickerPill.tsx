@@ -47,6 +47,11 @@ export function PickerPill({ label, value, status, children, className = '', ico
     if (!open) return;
     const away = (event: MouseEvent) => {
       const at = event.target as Node;
+      // Combobox renders its list under document.body. Keep this picker
+      // mounted until its own option receives the click after mousedown.
+      const list = at instanceof Element ? at.closest('[role="listbox"]') : null;
+      if (list?.id && Array.from(menu.current?.querySelectorAll('[role="combobox"][aria-expanded="true"]') ?? [])
+        .some(input => input.getAttribute('aria-controls') === list.id)) return;
       if (!box.current?.contains(at) && !menu.current?.contains(at)) setOpen(false);
     };
     const esc = (event: KeyboardEvent) => { if (event.key === 'Escape') { event.stopPropagation(); close(); } };

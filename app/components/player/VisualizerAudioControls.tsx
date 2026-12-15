@@ -27,6 +27,7 @@ export function useServeVisualizerAudio(settings: VisualizerAudioSettings) {
     const send = () => connection.postMessage({ kind: 'state', value: { volume: latest.current.volume, rate: latest.current.rate } } satisfies Message);
     connection.onmessage = (event: MessageEvent<Message>) => {
       const message = event.data;
+      if (!message) return;
       if (message.kind === 'ask') send();
       else if (message.kind === 'volume' && Number.isFinite(message.value)) latest.current.onVolume(clamp(message.value, 0, 1));
       else if (message.kind === 'rate' && Number.isFinite(message.value)) latest.current.onRate(clamp(message.value, MIN_PLAYBACK_RATE, MAX_PLAYBACK_RATE));
@@ -47,7 +48,8 @@ export function useRemoteVisualizerAudio(): VisualizerAudioSettings | null {
     const connection = new BroadcastChannel(CHANNEL);
     channel.current = connection;
     connection.onmessage = (event: MessageEvent<Message>) => {
-      if (event.data.kind === 'state') setSnapshot(event.data.value);
+      if (event.data?.kind === 'state' && Number.isFinite(event.data.value?.volume)
+        && Number.isFinite(event.data.value?.rate)) setSnapshot(event.data.value);
     };
     connection.postMessage({ kind: 'ask' } satisfies Message);
     const retry = window.setInterval(() => connection.postMessage({ kind: 'ask' } satisfies Message), 2000);
@@ -65,9 +67,9 @@ export function VisualizerAudioControls({ audio }: { audio: VisualizerAudioSetti
   const { t } = useI18n();
   if (!audio) return null;
   return <div className="flex min-w-0 flex-wrap items-center justify-center gap-x-3 gap-y-1 text-xs" onPointerDown={event => event.stopPropagation()}>
-    <label className="flex items-center gap-1.5" title="Volume">
+    <label className="flex items-center gap-1.5" title={t('stemMixVolume')}>
       {audio.volume === 0 ? <VolumeX size={15} /> : <Volume2 size={15} />}
-      <input aria-label="Volume" type="range" min={0} max={1} step={0.01} value={audio.volume} onChange={event => audio.onVolume(Number(event.target.value))} className="w-20 accent-pink-500" />
+      <input aria-label={t('stemMixVolume')} type="range" min={0} max={1} step={0.01} value={audio.volume} onChange={event => audio.onVolume(Number(event.target.value))} className="w-20 accent-pink-500" />
       <span className="w-9 tabular-nums">{Math.round(audio.volume * 100)}%</span>
     </label>
     <label className="flex items-center gap-1.5" title={t('speedPitchTitle')}>

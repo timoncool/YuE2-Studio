@@ -49,6 +49,11 @@ interface VstPlugin {
   path: string;
 }
 
+function vstModuleKey(path: string): string {
+  // The system scan may return the binary inside a bundle previously picked as a folder.
+  return path.replace(/\\/g, '/').toLowerCase().replace(/\/([^/]+\.vst3)\/contents\/[^/]+-win\/\1$/, '/$1');
+}
+
 /** One plugin of the chain, with the settings its window saved. */
 interface VstSlot {
   path: string;
@@ -114,7 +119,9 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [vstPlugins, setVstPlugins] = useState<VstPlugin[] | null>(null);
   const [vstChain, setVstChain] = useState<VstSlot[]>([]);
   const [vstPick, setVstPick] = useState('');
+  const [customVst, setCustomVst] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const vstScan = useRef<AbortController | null>(null);
   const [masterOn, setMasterOn] = useState(false);
   const [regionOn, setRegionOn] = useState(false);
   const [regionStart, setRegionStart] = useState('0');
@@ -134,40 +141,78 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   // Which stems this track already has: the choice of what the stages read
   // only exists once a split has been made.
   useEffect(() => {
-    void fetch(`/v1/library/songs/${encodeURIComponent(song.id)}/stems`)
+    const controller = new AbortController();
+    setStems([]);
+    setStemSource('');
+    setStemLevels({});
+    setRemixOn(true);
+    void fetch(`/v1/library/songs/${encodeURIComponent(song.id)}/stems`, { signal: controller.signal })
       .then(async response => {
         if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
         return response.json() as Promise<{ stems: string[] }>;
       })
-      .then(body => setStems(body.stems || []))
-      .catch(() => setStems([]));
+      .then(body => { if (!controller.signal.aborted) setStems(body.stems || []); })
+      .catch(() => { /* no selectable stems */ });
+    return () => controller.abort();
   }, [song.id]);
 
   useEffect(() => {
     void fetch('/v1/processing/vst')
       .then(async response => {
         if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        return response.json() as Promise<{ available: boolean; plugins: VstPlugin[] | null }>;
+        return response.json() as Promise<{ available: boolean; custom?: boolean; plugins: VstPlugin[] | null }>;
       })
       .then(body => {
         setVstAvailable(body.available);
+        setCustomVst(!!body.custom);
         setVstPlugins(body.plugins);
       })
       .catch((problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem)));
   }, []);
 
-  const scanVst = async () => {
+  useEffect(() => () => vstScan.current?.abort(), []);
+
+  const cancelVstScan = () => {
+    vstScan.current?.abort();
+    vstScan.current = null;
+    setScanning(false);
+  };
+
+  const scanVst = async (action: 'scan' | 'add' | 'clear' = 'scan') => {
+    if (scanning || vstScan.current) return;
+    const controller = action === 'scan' ? new AbortController() : null;
+    vstScan.current = controller;
     setScanning(true);
     setError(null);
     try {
-      const response = await fetch('/v1/processing/vst/scan', { method: 'POST' });
+      const response = controller
+        ? await fetch('/v1/processing/vst/scan', { method: 'POST', signal: controller.signal })
+        : await fetch('/v1/processing/vst/folders', { method: action === 'clear' ? 'DELETE' : 'POST' });
       const body = await response.json().catch(() => ({}));
+      if (controller?.signal.aborted) return;
       if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      setVstPlugins(body.plugins);
+      if (body.plugins !== null && !Array.isArray(body.plugins)) throw new Error('The VST3 response did not contain a plugin list.');
+      const plugins: VstPlugin[] | null = body.plugins;
+      setVstPlugins(plugins);
+      setVstPick(pick => {
+        if (!pick || !plugins) return '';
+        const exact = plugins.find(plugin => plugin.path === pick);
+        if (exact) return exact.path;
+        const module = vstModuleKey(pick);
+        return plugins.find(plugin => vstModuleKey(plugin.path) === module)?.path ?? '';
+      });
+      if (action !== 'scan') {
+        setCustomVst(!!body.custom);
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      if (!controller?.signal.aborted) {
+        setError(problem instanceof Error ? problem.message : String(problem));
+      }
     } finally {
-      setScanning(false);
+      if (!controller?.signal.aborted) {
+        vstScan.current = null;
+        setScanning(false);
+      }
     }
   };
 
@@ -424,12 +469,20 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                 <Toggle checked={vstOn} onChange={setVstOn} label={t('processVst')} hint={t('processVstHint')} />
                 {vstOn && (
                   <div className="mt-3 space-y-2">
+                    {vstAvailable && <div className="flex flex-wrap gap-3 text-xs">
+                      <button type="button" className="font-semibold hover:text-pink-500" onClick={() => void scanVst('add')} disabled={scanning}>
+                        + {t('processVstFolder')}
+                      </button>
+                      {customVst && <button type="button" className="text-zinc-500 hover:text-pink-500" onClick={() => void scanVst('clear')} disabled={scanning}>
+                        {t('processVstForget')}
+                      </button>}
+                    </div>}
                     {!vstAvailable ? (
                       <Notice variant="plain" role={null} text={t('processVstMissing')} />
                     ) : vstPlugins === null ? (
-                      <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
+                      <button type="button" onClick={() => vstScan.current ? cancelVstScan() : void scanVst()} disabled={scanning && !vstScan.current} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
                         {scanning ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
-                        {scanning ? t('processVstScanning') : t('processVstScan')}
+                        {vstScan.current ? t('processVstCancelScan') : scanning ? t('processVstScanning') : t('processVstScan')}
                       </button>
                     ) : (
                       <>
@@ -457,8 +510,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                             </button>
                           </div>
                         )}
-                        <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
-                          {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{scanning ? t('processVstScanning') : t('processVstRescan')}
+                        <button type="button" onClick={() => vstScan.current ? cancelVstScan() : void scanVst()} disabled={scanning && !vstScan.current} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
+                          {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{vstScan.current ? t('processVstCancelScan') : scanning ? t('processVstScanning') : t('processVstRescan')}
                         </button>
                         {!vstReady && <Notice variant="plain" text={t('processVstEmpty')} />}
                       </>

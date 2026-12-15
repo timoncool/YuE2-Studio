@@ -1,0 +1,78 @@
+import type { Language } from './translations';
+
+const en = {
+  title: 'Compare sound',
+  intro: 'Compare the richness and mastering measurements of recordings in your library.',
+  search: 'Search tracks', library: 'Library tracks', addCurrent: 'Add current track',
+  noMatches: 'No tracks match your search.', selected: 'Selected tracks', remove: 'Remove from comparison',
+  version: 'Audio version', original: 'Original', activeVersion: 'Use active version',
+  minimum: 'Select at least two tracks to compare.', compare: 'Compare tracks',
+  measuring: 'Measuring', measured: 'Measured', retry: 'Retry',
+};
+
+export const soundComparisonWords = {
+  en,
+  ru: {
+    title: 'Сравнение звука',
+    intro: 'Сравните насыщенность звука и показатели мастеринга у записей из библиотеки.',
+    search: 'Поиск треков', library: 'Треки из библиотеки', addCurrent: 'Добавить текущий трек',
+    noMatches: 'Нет треков по этому запросу.', selected: 'Выбранные треки', remove: 'Убрать из сравнения',
+    version: 'Версия записи', original: 'Оригинал', activeVersion: 'Активная версия',
+    minimum: 'Для сравнения выберите хотя бы два трека.', compare: 'Сравнить треки',
+    measuring: 'Измеряем', measured: 'Измерено', retry: 'Повторить',
+  },
+  de: {
+    title: 'Klang vergleichen',
+    intro: 'Vergleiche Klangfülle und Mastering-Messwerte von Aufnahmen in deiner Bibliothek.',
+    search: 'Titel suchen', library: 'Titel aus der Bibliothek', addCurrent: 'Aktuellen Titel hinzufügen',
+    noMatches: 'Keine Titel für diese Suche gefunden.', selected: 'Ausgewählte Titel', remove: 'Aus dem Vergleich entfernen',
+    version: 'Audioversion', original: 'Original', activeVersion: 'Aktive Version verwenden',
+    minimum: 'Wähle mindestens zwei Titel zum Vergleichen.', compare: 'Titel vergleichen',
+    measuring: 'Messung läuft:', measured: 'Gemessen', retry: 'Erneut versuchen',
+  },
+  pt: {
+    title: 'Comparar som',
+    intro: 'Compare as medições de riqueza sonora e masterização das gravações da sua biblioteca.',
+    search: 'Buscar faixas', library: 'Faixas da biblioteca', addCurrent: 'Adicionar faixa atual',
+    noMatches: 'Nenhuma faixa corresponde à busca.', selected: 'Faixas selecionadas', remove: 'Remover da comparação',
+    version: 'Versão de áudio', original: 'Original', activeVersion: 'Usar versão ativa',
+    minimum: 'Selecione pelo menos duas faixas para comparar.', compare: 'Comparar faixas',
+    measuring: 'Medindo', measured: 'Medição concluída', retry: 'Tentar novamente',
+  },
+  hu: {
+    title: 'Hangzás összehasonlítása',
+    intro: 'Hasonlítsd össze a könyvtáradban lévő felvételek hangzásának és maszterelésének mérési eredményeit.',
+    search: 'Számok keresése', library: 'Számok a könyvtárból', addCurrent: 'Aktuális szám hozzáadása',
+    noMatches: 'Nincs a keresésnek megfelelő szám.', selected: 'Kiválasztott számok', remove: 'Eltávolítás az összehasonlításból',
+    version: 'Hangváltozat', original: 'Eredeti', activeVersion: 'Aktív változat használata',
+    minimum: 'Válassz ki legalább két számot az összehasonlításhoz.', compare: 'Számok összehasonlítása',
+    measuring: 'Mérés folyamatban:', measured: 'Megmérve', retry: 'Újrapróbálkozás',
+  },
+  zh: {
+    title: '对比声音',
+    intro: '对比曲库录音的声音丰富度和母带处理测量结果。',
+    search: '搜索曲目', library: '曲库曲目', addCurrent: '添加当前曲目',
+    noMatches: '未找到匹配的曲目。', selected: '已选曲目', remove: '移出对比',
+    version: '音频版本', original: '原始版本', activeVersion: '使用当前版本',
+    minimum: '请至少选择两首曲目进行对比。', compare: '对比曲目',
+    measuring: '正在测量：', measured: '测量完成', retry: '重试',
+  },
+  ja: {
+    title: 'サウンド比較',
+    intro: 'ライブラリにある録音の音の豊かさとマスタリングの測定値を比較できます。',
+    search: '曲を検索', library: 'ライブラリの曲', addCurrent: '現在の曲を追加',
+    noMatches: '条件に一致する曲はありません。', selected: '選択した曲', remove: '比較から外す',
+    version: '音声バージョン', original: 'オリジナル', activeVersion: '現在のバージョンを使う',
+    minimum: '比較する曲を2曲以上選んでください。', compare: '曲を比較',
+    measuring: '測定中：', measured: '測定済み', retry: '再試行',
+  },
+  ko: {
+    title: '사운드 비교',
+    intro: '라이브러리에 있는 녹음의 풍부함과 마스터링 측정값을 비교하세요.',
+    search: '곡 검색', library: '라이브러리 곡', addCurrent: '현재 곡 추가',
+    noMatches: '검색에 일치하는 곡이 없습니다.', selected: '선택한 곡', remove: '비교에서 제거',
+    version: '오디오 버전', original: '원본', activeVersion: '현재 버전 사용',
+    minimum: '비교할 곡을 두 개 이상 선택하세요.', compare: '곡 비교',
+    measuring: '측정 중:', measured: '측정 완료', retry: '다시 시도',
+  },
+} satisfies Record<Language, typeof en>;

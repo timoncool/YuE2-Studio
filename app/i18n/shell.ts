@@ -1,7 +1,7 @@
 /** Strings of what the desktop shell asks through the window: quitting while a song is made, an update. Engine-neutral. */
 
 const en = {
-  shellRestartStudio: 'Restart YuE2 Studio',
+  shellRestartStudio: 'Restart Ultimate Music Studio',
   shellQuitTitle: 'Quit the studio?',
   shellQuitMessage: 'A song is being made. Quitting stops it.',
   shellQuitConfirm: 'Quit',
@@ -24,9 +24,9 @@ const en = {
   shellNotificationsEnabled: 'Show Windows notifications when songs finish generating',
   shellNotificationsWhy: 'Get a Windows desktop alert when a song or re-render finishes. The studio must be running (including hidden in the system tray). Windows notification settings and Do Not Disturb may suppress alerts. In-app messages are unaffected.',
   shellNotificationsTest: 'Send a test notification',
-  shellNotificationsTestBody: 'YuE2 Studio notifications are working.',
+  shellNotificationsTestBody: 'Ultimate Music Studio notifications are working.',
   shellNotificationsTestRequested: 'The alert was sent to Windows. Your notification settings determine whether it appears.',
-  shellNotificationsUnavailable: 'No Windows desktop notification was available. This feature requires the Windows YuE2 Studio app.',
+  shellNotificationsUnavailable: 'No Windows desktop notification was available. This feature requires the Windows Ultimate Music Studio app.',
   shellNotificationsPreferenceError: 'Could not read or save the notification setting.',
   shellSongReadyOne: '"{title}" is ready to listen to.',
   shellSongsReadyMany: '{count} tracks are ready, including "{title}".',
@@ -35,7 +35,7 @@ const en = {
 type Strings = typeof en;
 
 const ru: Strings = {
-  shellRestartStudio: 'Перезапустить YuE2 Studio',
+  shellRestartStudio: 'Перезапустить Ultimate Music Studio',
   shellQuitTitle: 'Выйти из студии?',
   shellQuitMessage: 'Сейчас создаётся песня. Выход её остановит.',
   shellQuitConfirm: 'Выйти',
@@ -58,16 +58,16 @@ const ru: Strings = {
   shellNotificationsEnabled: 'Показывать уведомления Windows о готовых песнях',
   shellNotificationsWhy: 'Уведомление Windows появится после создания песни или повторного рендера. Студия должна работать, в том числе в трее. Режим «Не беспокоить» может скрыть уведомления.',
   shellNotificationsTest: 'Отправить пробное уведомление',
-  shellNotificationsTestBody: 'Уведомления YuE2 Studio работают.',
+  shellNotificationsTestBody: 'Уведомления Ultimate Music Studio работают.',
   shellNotificationsTestRequested: 'Запрос отправлен в Windows; показ зависит от её настроек.',
-  shellNotificationsUnavailable: 'Уведомления Windows недоступны. Требуется приложение YuE2 Studio для Windows.',
+  shellNotificationsUnavailable: 'Уведомления Windows недоступны. Требуется приложение Ultimate Music Studio для Windows.',
   shellNotificationsPreferenceError: 'Не удалось прочитать или сохранить настройку уведомлений.',
   shellSongReadyOne: 'Песня «{title}» готова.',
   shellSongsReadyMany: 'Готово треков: {count}, в том числе «{title}».',
 };
 
 const zh: Strings = {
-  shellRestartStudio: '重启 YuE2 Studio',
+  shellRestartStudio: '重启 Ultimate Music Studio',
   shellQuitTitle: '退出工作室？',
   shellQuitMessage: '正在生成歌曲。退出会停止生成。',
   shellQuitConfirm: '退出',
@@ -90,16 +90,16 @@ const zh: Strings = {
   shellNotificationsEnabled: '歌曲生成完成时显示 Windows 通知',
   shellNotificationsWhy: '歌曲生成或重新渲染完成时发送 Windows 桌面通知。程序必须保持运行（可在系统托盘中）。Windows 的免打扰设置可能隐藏通知。',
   shellNotificationsTest: '发送测试通知',
-  shellNotificationsTestBody: 'YuE2 Studio 通知正常。',
+  shellNotificationsTestBody: 'Ultimate Music Studio 通知正常。',
   shellNotificationsTestRequested: '已请求 Windows 显示通知；是否出现取决于系统设置。',
-  shellNotificationsUnavailable: '无法发送 Windows 通知。请使用 Windows 桌面版 YuE2 Studio。',
+  shellNotificationsUnavailable: '无法发送 Windows 通知。请使用 Windows 桌面版 Ultimate Music Studio。',
   shellNotificationsPreferenceError: '无法读取或保存通知设置。',
   shellSongReadyOne: '歌曲“{title}”已完成。',
   shellSongsReadyMany: '已完成 {count} 首歌曲，包括“{title}”。',
 };
 
 const ja: Strings = {
-  shellRestartStudio: 'YuE2 Studio を再起動',
+  shellRestartStudio: 'Ultimate Music Studio を再起動',
   shellQuitTitle: 'スタジオを終了しますか？',
   shellQuitMessage: '曲を生成中です。終了すると生成は止まります。',
   shellQuitConfirm: '終了',
@@ -122,16 +122,16 @@ const ja: Strings = {
   shellNotificationsEnabled: '曲の完成時に Windows 通知を表示',
   shellNotificationsWhy: '曲の生成や再レンダリングが完了すると Windows に通知します。アプリを起動したままにしてください（トレイでも可）。通知は Windows の集中モードで抑制される場合があります。',
   shellNotificationsTest: 'テスト通知を送る',
-  shellNotificationsTestBody: 'YuE2 Studio の通知テストです。',
+  shellNotificationsTestBody: 'Ultimate Music Studio の通知テストです。',
   shellNotificationsTestRequested: 'Windows に通知を送信しました。表示はシステム設定によります。',
-  shellNotificationsUnavailable: 'Windows 通知を利用できません。Windows 版 YuE2 Studio が必要です。',
+  shellNotificationsUnavailable: 'Windows 通知を利用できません。Windows 版 Ultimate Music Studio が必要です。',
   shellNotificationsPreferenceError: '通知設定を読み込みまたは保存できませんでした。',
   shellSongReadyOne: '「{title}」が完成しました。',
   shellSongsReadyMany: '{count} 曲が完成しました（「{title}」を含む）。',
 };
 
 const ko: Strings = {
-  shellRestartStudio: 'YuE2 Studio 다시 시작',
+  shellRestartStudio: 'Ultimate Music Studio 다시 시작',
   shellQuitTitle: '스튜디오를 종료할까요?',
   shellQuitMessage: '노래를 만드는 중입니다. 종료하면 생성이 멈춥니다.',
   shellQuitConfirm: '종료',
@@ -154,16 +154,16 @@ const ko: Strings = {
   shellNotificationsEnabled: '곡 생성 완료 시 Windows 알림 표시',
   shellNotificationsWhy: '곡 생성이나 재렌더링이 끝나면 Windows 알림을 보냅니다. 앱은 실행 중이어야 하며 트레이에 숨겨져 있어도 됩니다. 방해 금지 모드에서는 알림이 숨겨질 수 있습니다.',
   shellNotificationsTest: '테스트 알림 보내기',
-  shellNotificationsTestBody: 'YuE2 Studio 알림 테스트입니다.',
+  shellNotificationsTestBody: 'Ultimate Music Studio 알림 테스트입니다.',
   shellNotificationsTestRequested: 'Windows로 알림을 보냈습니다. 표시 여부는 시스템 설정에 따릅니다.',
-  shellNotificationsUnavailable: 'Windows 알림을 사용할 수 없습니다. Windows용 YuE2 Studio가 필요합니다.',
+  shellNotificationsUnavailable: 'Windows 알림을 사용할 수 없습니다. Windows용 Ultimate Music Studio가 필요합니다.',
   shellNotificationsPreferenceError: '알림 설정을 읽거나 저장하지 못했습니다.',
   shellSongReadyOne: '“{title}” 곡이 완성되었습니다.',
   shellSongsReadyMany: '{count}곡이 완성되었습니다(“{title}” 포함).',
 };
 
 const hu: typeof en = {
-  shellRestartStudio: 'YuE2 Studio újraindítása',
+  shellRestartStudio: 'Ultimate Music Studio újraindítása',
   shellQuitTitle: 'Kilépsz a stúdióból?',
   shellQuitMessage: 'Épp készül egy dal. Kilépéskor leáll.',
   shellQuitConfirm: 'Kilépés',
@@ -186,9 +186,9 @@ const hu: typeof en = {
   shellNotificationsEnabled: 'Windows-értesítés a dal elkészültekor',
   shellNotificationsWhy: 'A Windows asztali értesítést küld, ha egy dal vagy az újraelőállítás elkészül. A stúdiónak futnia kell, akár a tálcán elrejtve. A Windows beállításai és a Ne zavarjanak mód elnyomhatják az értesítést. Az alkalmazáson belüli üzenetek nem változnak.',
   shellNotificationsTest: 'Próbaértesítés küldése',
-  shellNotificationsTestBody: 'A YuE2 Studio értesítései működnek.',
+  shellNotificationsTestBody: 'A Ultimate Music Studio értesítései működnek.',
   shellNotificationsTestRequested: 'Az értesítést megkapta a Windows. A megjelenéséről az értesítési beállítások döntenek.',
-  shellNotificationsUnavailable: 'A Windows asztali értesítése nem érhető el. Ehhez a YuE2 Studio Windows-alkalmazása szükséges.',
+  shellNotificationsUnavailable: 'A Windows asztali értesítése nem érhető el. Ehhez a Ultimate Music Studio Windows-alkalmazása szükséges.',
   shellNotificationsPreferenceError: 'Nem sikerült beolvasni vagy menteni az értesítési beállítást.',
   shellSongReadyOne: '„{title}” elkészült és meghallgatható.',
   shellSongsReadyMany: '{count} sáv elkészült, köztük: „{title}”.',

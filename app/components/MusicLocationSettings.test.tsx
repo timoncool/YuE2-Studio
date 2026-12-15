@@ -45,6 +45,14 @@ describe('Music location Settings', () => {
     await act(async () => { choose?.click(); });
     expect(host.textContent).toContain('D:/AI Music');
 
+    const cancel = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.trim() === 'cancel');
+    expect(cancel).toBeDefined();
+    await act(async () => { cancel?.click(); });
+    expect(host.textContent).not.toContain('D:/AI Music');
+    expect(host.querySelector('[data-testid="music-location-current"]')?.textContent).toBe('C:/Studio/data');
+    expect(calls.some(c => c.body !== undefined)).toBe(false);
+
+    await act(async () => { choose?.click(); });
     const confirm = Array.from(host.querySelectorAll('button')).find(b => b.textContent?.includes('musicLocationConfirm'));
     await act(async () => { confirm?.click(); });
     expect(calls.some(c => c.body?.includes('"directory":"D:/AI Music"'))).toBe(true);

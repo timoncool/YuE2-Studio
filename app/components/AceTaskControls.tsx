@@ -128,22 +128,28 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
   const [baseDits, setBaseDits] = useState<string[] | null>(null);
   const [voiceReferences, setVoiceReferences] = useState(readVoiceReferences);
   const [voiceName, setVoiceName] = useState('');
+  const [voiceId, setVoiceId] = useState<string>();
   const [voiceError, setVoiceError] = useState('');
   const saveVoiceReferences = (next: SavedVoiceReference[]) => {
     try {
       localStorage.setItem(VOICE_REFERENCES_KEY, JSON.stringify(next));
       setVoiceReferences(next);
       setVoiceError('');
-    } catch { setVoiceError(extra.saveError); }
+      return true;
+    } catch { setVoiceError(extra.saveError); return false; }
   };
-  const selectedVoice = voiceReferences.find(entry => entry.songId === value.reference);
+  const matchingVoices = voiceReferences.filter(entry => entry.songId === value.reference);
+  const selectedVoice = matchingVoices.find(entry => entry.id === voiceId) ?? matchingVoices[0];
   const saveVoice = () => {
     const name = voiceName.trim();
     if (!name || !value.reference) return;
     const existing = voiceReferences.find(entry => entry.name.toLowerCase() === name.toLowerCase());
     if (existing) { setVoiceError(extra.duplicate); return; }
-    saveVoiceReferences([...voiceReferences, { id: globalThis.crypto?.randomUUID?.() ?? String(Date.now()), name, songId: value.reference }]);
-    setVoiceName('');
+    const id = globalThis.crypto?.randomUUID?.() ?? String(Date.now());
+    if (saveVoiceReferences([...voiceReferences, { id, name, songId: value.reference }])) {
+      setVoiceId(id);
+      setVoiceName('');
+    }
   };
   const task = value.task;
   const kind = ditKind(dit);
@@ -236,6 +242,7 @@ export function AceTaskControls({ value, onChange, profileReady, dit, onPickDit,
         {voiceReferences.length > 0 && <div className="flex items-end gap-2">
           <Select<string> label={extra.saved} value={selectedVoice?.id ?? ''} onChange={id => {
             const picked = voiceReferences.find(entry => entry.id === id);
+            setVoiceId(picked?.id);
             onChange({ ...value, reference: picked?.songId ?? '' });
           }} options={[{ value: '', label: extra.none }, ...voiceReferences.map(entry => ({ value: entry.id, label: entry.name }))]} />
           {selectedVoice && <button type="button" className={ACTION} onClick={() => saveVoiceReferences(voiceReferences.filter(entry => entry.id !== selectedVoice.id))}>{t('remove')}</button>}

@@ -8,6 +8,7 @@ param(
 # MSVC libraries from build-yue-runtime.ps1. cuBLAS is a shared studio download.
 $ErrorActionPreference = 'Stop'
 $Source = (Resolve-Path -LiteralPath $Source).Path
+& "$PSScriptRoot/check-recipe-source.ps1" -Target $Target -Source $Source
 $build = Join-Path $Source "build-server-$Backend"
 $commit = git -C $Source rev-parse HEAD
 if ($LASTEXITCODE -or $commit -notmatch '^[0-9a-f]{40}$') { throw 'Missing source revision.' }
@@ -84,11 +85,6 @@ Copy-Item -LiteralPath "$Source\ggml\LICENSE" -Destination "$stage\LICENSE-ggml.
 $stamp = [ordered]@{ commit = $commit; ggml = $ggml; build = $Backend; runtime = "$Target.exe" }
 if ($engine -eq 'hotstep') {
     Copy-Item -LiteralPath "$Source\..\LICENSE" -Destination "$stage\LICENSE-HOT-Step.txt"
-} else {
-    $patch = Join-Path $PSScriptRoot 'acemusic-weights-loader.patch'
-    git -C $Source apply --reverse --check $patch
-    if ($LASTEXITCODE) { throw 'The approved loader is not applied.' }
-    $stamp.loader_sha256 = (Get-FileHash -LiteralPath $patch).Hash.ToLowerInvariant()
 }
 if ($cuda) {
     $toolkit = Split-Path -Parent (Split-Path -Parent (Get-CMakeSetting 'CMAKE_CUDA_COMPILER'))

@@ -303,7 +303,7 @@ export const SettingsModal: React.FC<SettingsModalProps> = ({ isOpen, target, on
             {section === 'about' && (
               <div className="space-y-4 text-sm text-zinc-600 dark:text-zinc-400">
                 <div className="max-w-xl space-y-0.5">
-                  <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>YuE2 Studio · {t('version')} {__APP_VERSION__}</p>
+                  <p className={LINK_CHOICE_TITLE + " text-zinc-900 dark:text-white"}>Ultimate Music Studio · {t('version')} {__APP_VERSION__}</p>
                   <p className="text-xs">{t('localAIMusicGenerator')}</p>
                   <div className="flex flex-wrap gap-2 pt-1">
                     <button type="button" onClick={() => setReporting(true)} className={ABOUT_LINK}><Bug size={14} aria-hidden="true" />{t('problemTitle')}</button>

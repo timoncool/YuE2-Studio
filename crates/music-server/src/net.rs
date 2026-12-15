@@ -337,12 +337,18 @@ pub fn client() -> reqwest::Client {
     builder().build().expect("an HTTP client with a proxy callback builds")
 }
 
-/// The client of the downloads: a connection that goes silent fails and is retried, instead of holding the bar
-/// at the same byte for ever.
+/// Shared by model downloads and the desktop updater. Limit silence, not total
+/// download time. Keep the caller's proxy, TLS and redirect configuration.
+pub fn download_timeouts(client: reqwest::ClientBuilder) -> reqwest::ClientBuilder {
+    with_download_idle_timeout(client, std::time::Duration::from_secs(60))
+}
+
+fn with_download_idle_timeout(client: reqwest::ClientBuilder, idle: std::time::Duration) -> reqwest::ClientBuilder {
+    client.connect_timeout(std::time::Duration::from_secs(30)).read_timeout(idle)
+}
+
 pub fn download_client() -> reqwest::Client {
-    builder()
-        .connect_timeout(std::time::Duration::from_secs(30))
-        .read_timeout(std::time::Duration::from_secs(60))
+    download_timeouts(builder())
         .build()
         .expect("an HTTP client with a proxy callback builds")
 }
@@ -451,6 +457,32 @@ fn why(error: &reqwest::Error) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[tokio::test]
+    async fn interrupted_download_times_out_mid_body_and_allows_manual_retry() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+        use std::time::Duration;
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/update", listener.local_addr().unwrap());
+        let server = tokio::spawn(async move {
+            let mut request = [0; 2048];
+            let (mut first, _) = listener.accept().await.unwrap();
+            first.read(&mut request).await.unwrap();
+            first.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\na").await.unwrap();
+            // Leave the first response open until the user retries.
+            let (mut second, _) = listener.accept().await.unwrap();
+            second.read(&mut request).await.unwrap();
+            second.write_all(b"HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nab").await.unwrap();
+        });
+        let client = with_download_idle_timeout(reqwest::Client::builder().no_proxy(), Duration::from_millis(500))
+            .build().unwrap();
+        let mut response = client.get(&url).send().await.unwrap();
+        assert_eq!(response.chunk().await.unwrap().unwrap().as_ref(), b"a");
+        let error = tokio::time::timeout(Duration::from_secs(5), response.chunk()).await.unwrap().unwrap_err();
+        assert!(error.is_timeout(), "{error}");
+        assert_eq!(client.get(&url).send().await.unwrap().bytes().await.unwrap().as_ref(), b"ab");
+        server.await.unwrap();
+    }
 
     fn url(text: &str) -> reqwest::Url {
         reqwest::Url::parse(text).unwrap()

@@ -11,11 +11,13 @@
 //! revision. Nothing downloads on its own; a catalogue entry is fetched when the
 //! user asks for it, through the same resumable downloader as every other extra.
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 use std::ffi::OsStr;
 use std::fs;
 use std::path::{Path, PathBuf};
 use std::sync::OnceLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 use anyhow::{bail, Context, Result};
 use serde::{Deserialize, Serialize};
@@ -24,7 +26,7 @@ use futures_util::StreamExt;
 
 use std::sync::Arc;
 
-use crate::downloads::{Asset, AssetKind, Downloader};
+use crate::downloads::{Asset, AssetKind, DownloadAsset, Downloader};
 use music_core::adapter_weights::{adapter_format, input_width, tensor_names};
 use music_engine::model::AdapterWeights;
 
@@ -47,14 +49,52 @@ impl Default for Text {
     }
 }
 
-#[derive(Debug, Clone, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CatalogFile {
     url: String,
     file: String,
     bytes: u64,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    sha256: Option<String>,
 }
 
-#[derive(Debug, Clone, Deserialize)]
+const KAGGLE_MODELS: &str = "https://www.kaggle.com/api/v1/models/";
+
+fn catalogue_segment(value: &str) -> bool {
+    !value.is_empty() && !value.starts_with('.') && !value.ends_with('.')
+        && value.bytes().all(|c| c.is_ascii_alphanumeric() || b"._-".contains(&c))
+}
+
+fn positive_version(value: &str) -> bool {
+    value.bytes().all(|c| c.is_ascii_digit()) && value.parse::<u64>().is_ok_and(|n| n > 0)
+}
+
+/// Kaggle's single-file endpoint, never a mutable model page, archive or a
+/// signed storage URL. The latter is accepted only as a download redirect.
+pub(crate) fn kaggle_model_file(url: &str) -> Option<(&str, &str)> {
+    let path = url.strip_prefix(KAGGLE_MODELS)?;
+    let (separator, _) = path.match_indices('/').nth(4)?;
+    let (variant, download) = path.split_at(separator);
+    let file = download.strip_prefix("/download/")?;
+    let mut segments = variant.split('/');
+    if !(0..4).all(|_| segments.next().is_some_and(catalogue_segment))
+        || !segments.next().is_some_and(positive_version) || segments.next().is_some()
+        || !file.split('/').all(catalogue_segment)
+    {
+        return None;
+    }
+    let name = file.rsplit('/').next()?;
+    (name.ends_with(".safetensors") || name == "adapter_config.json").then_some((variant, file))
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum CatalogueSource {
+    HuggingFace,
+    Kaggle,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
 struct CatalogEntry {
     id: String,
     engine: String,
@@ -80,33 +120,109 @@ struct CatalogEntry {
     files: Vec<CatalogFile>,
 }
 
-#[derive(Deserialize)]
-struct CatalogFileFormat {
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub(crate) struct CatalogFileFormat {
+    version: u32,
+    #[serde(default)]
+    hub: BTreeMap<String, HubConfig>,
     adapters: Vec<CatalogEntry>,
 }
 
-/// A catalogue entry with its downloads, built once. The downloader works on
-/// `'static` assets, and the catalogue is fixed for the life of the process.
+pub(crate) struct AdapterIndex {
+    hub: BTreeMap<String, HubConfig>,
+    items: Vec<CatalogItem>,
+}
+
+/// Built once per signed snapshot, including its HF search configuration.
 struct CatalogItem {
     entry: CatalogEntry,
-    assets: Vec<&'static Asset>,
+    assets: Vec<DownloadAsset<'static>>,
+    sources: Vec<CatalogueSource>,
 }
 
 /// An adapter about to be downloaded: what will be recorded, and its files.
 struct Planned {
     meta: AdapterMeta,
-    assets: Vec<&'static Asset>,
+    assets: Vec<DownloadAsset<'static>>,
 }
 
-fn catalog() -> &'static [CatalogItem] {
-    static CATALOG: OnceLock<Vec<CatalogItem>> = OnceLock::new();
-    CATALOG.get_or_init(|| {
-        let parsed: CatalogFileFormat = serde_json::from_str(include_str!("../../../config/adapter-catalog.json"))
+fn catalog() -> Arc<AdapterIndex> {
+    crate::components::adapter_index().unwrap_or_else(embedded_catalog)
+}
+
+// A pre-6.0 catalogue only knows YuE2 name searches. Use the bundled family
+// rules for discovery in that case, never replace the signed download pins.
+fn hub_catalog() -> Arc<AdapterIndex> {
+    let current = catalog();
+    if current.hub.len() == 1 && current.hub.get(crate::model_manager::ENGINE_ID).is_some_and(|c| c.bases.is_empty()) {
+        embedded_catalog()
+    } else {
+        current
+    }
+}
+
+fn embedded_catalog() -> Arc<AdapterIndex> {
+    static EMBEDDED: OnceLock<Arc<AdapterIndex>> = OnceLock::new();
+    EMBEDDED.get_or_init(|| {
+        let data: CatalogFileFormat = serde_json::from_str(include_str!("../../../config/adapter-catalog.json"))
             .expect("config/adapter-catalog.json is valid");
-        parsed
+        data.validate().expect("valid embedded adapter pins");
+        Arc::new(data.into_index())
+    }).clone()
+}
+
+impl CatalogFileFormat {
+    pub(crate) fn validate(&self) -> Result<()> {
+        use anyhow::ensure;
+        let safe = catalogue_segment;
+        ensure!(self.version == 1, "unsupported adapter catalogue");
+        let mut ids = std::collections::HashSet::new();
+        for entry in &self.adapters {
+            ensure!(safe(&entry.id) && ids.insert(entry.id.to_ascii_lowercase()), "invalid or duplicate adapter id");
+            ensure!(!entry.scales.is_empty() && entry.files.iter().any(|f| f.file.ends_with(".safetensors")), "incomplete adapter {}", entry.id);
+            let mut names = std::collections::HashSet::new();
+            let mut size = 0u64;
+            for f in &entry.files {
+                ensure!(safe(&f.file) && names.insert(f.file.to_ascii_lowercase())
+                    && (f.file.ends_with(".safetensors") || f.file == "adapter_config.json")
+                    && f.bytes > 0, "invalid file in adapter {}", entry.id);
+                ensure!(f.sha256.as_deref().is_none_or(|sha256| sha256.len() == 64
+                    && sha256.bytes().all(|byte| byte.is_ascii_hexdigit() && !byte.is_ascii_uppercase())),
+                    "invalid SHA-256 for adapter {}/{}", entry.id, f.file);
+                size = size.checked_add(f.bytes).context("adapter size overflow")?;
+                if let Some((_, source)) = kaggle_model_file(&f.url) {
+                    ensure!(f.sha256.is_some(), "missing Kaggle SHA-256 for adapter {}/{}", entry.id, f.file);
+                    ensure!(source.ends_with(".safetensors") == f.file.ends_with(".safetensors"),
+                        "mismatched Kaggle file type for adapter {}/{}", entry.id, f.file);
+                    continue;
+                }
+                let path = f.url.strip_prefix("https://huggingface.co/").context("expected a pinned Hugging Face or Kaggle model file")?;
+                let parts: Vec<_> = path.split('/').collect();
+                ensure!(parts.len() >= 5 && safe(parts[0]) && safe(parts[1]) && parts[2] == "resolve"
+                    && parts[3].len() == 40 && parts[3].bytes().all(|c| c.is_ascii_hexdigit())
+                    && parts[4..].iter().all(|name| safe(name)), "unpinned adapter {}", entry.id);
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn into_index(self) -> AdapterIndex {
+        let items = self
             .adapters
             .into_iter()
-            .map(|entry| {
+            .map(|mut entry| {
+                let mut sources = Vec::new();
+                for file in &entry.files {
+                    let source = if let Some((variant, _)) = kaggle_model_file(&file.url) {
+                        entry.page.get_or_insert_with(|| format!("https://www.kaggle.com/models/{variant}"));
+                        CatalogueSource::Kaggle
+                    } else {
+                        CatalogueSource::HuggingFace
+                    };
+                    if !sources.contains(&source) {
+                        sources.push(source);
+                    }
+                }
                 let assets = entry
                     .files
                     .iter()
@@ -125,13 +241,14 @@ fn catalog() -> &'static [CatalogItem] {
                             vram_gb: None,
                             note: "",
                         }));
-                        asset
+                        DownloadAsset::adapter_catalogue(asset, file.sha256.clone().map(leak))
                     })
                     .collect();
-                CatalogItem { entry, assets }
+                CatalogItem { entry, assets, sources }
             })
-            .collect()
-    })
+            .collect();
+        AdapterIndex { hub: self.hub, items }
+    }
 }
 
 /// Where an installed adapter came from.
@@ -215,6 +332,7 @@ pub struct Offered {
     pub model: Option<String>,
     pub likes: u64,
     pub downloads: u64,
+    pub sources: Vec<CatalogueSource>,
 }
 
 /// What a partial update may change.
@@ -263,7 +381,7 @@ pub struct AdapterLibrary {
     /// The catalogue entries of the download running now. Several go as one
     /// set, the way the model screen fetches its components: one progress,
     /// one cancel, the files four at a time.
-    installing: std::sync::Mutex<Vec<String>>,
+    installing: Arc<std::sync::Mutex<Vec<String>>>,
     importing_folders: std::sync::Mutex<()>,
 }
 
@@ -278,9 +396,24 @@ impl AdapterLibrary {
             downloader: Downloader::new(root.clone()),
             root,
             engine: engine.to_string(),
-            installing: std::sync::Mutex::new(Vec::new()),
+            installing: Arc::new(std::sync::Mutex::new(Vec::new())),
             importing_folders: std::sync::Mutex::new(()),
         }
+    }
+
+    pub(crate) fn hub_target(self: &Arc<Self>, family: &str, flash_root: Option<PathBuf>) -> Result<Arc<Self>> {
+        let root = match family {
+            crate::model_manager::ENGINE_ID if family == self.engine => return Ok(self.clone()),
+            crate::ace::ENGINE_ID | crate::native_minimax::ENGINE_ID => self.root.join(family),
+            FLASH_HUB_FAMILY => flash_root.context("Missing Flash adapter directory")?,
+            _ => bail!("Unknown adapter family"),
+        };
+        anyhow::ensure!(!root.is_symlink(), "Invalid adapter directory");
+        Ok(Arc::new(Self {
+            downloader: self.downloader.for_adapter_root(root.clone()),
+            installing: self.installing.clone(),
+            ..Self::at(root, family)
+        }))
     }
 
     fn installing_now(&self) -> std::sync::MutexGuard<'_, Vec<String>> {
@@ -366,7 +499,11 @@ impl AdapterLibrary {
     }
 
     pub fn offered(&self) -> Vec<Offered> {
-        catalog()
+        self.offered_from(&catalog())
+    }
+
+    fn offered_from(&self, snapshot: &AdapterIndex) -> Vec<Offered> {
+        snapshot.items
             .iter()
             .filter(|item| item.entry.engine == self.engine)
             .map(|item| Offered {
@@ -383,15 +520,20 @@ impl AdapterLibrary {
                 model: item.entry.model.clone(),
                 likes: item.entry.likes,
                 downloads: item.entry.downloads,
+                sources: item.sources.clone(),
             })
             .collect()
     }
 
     /// Starts downloading catalogue entries as one set.
     pub fn begin_install(self: &Arc<Self>, catalog_ids: &[String]) -> Result<()> {
+        self.start(self.plan_catalogue_install(&catalog(), catalog_ids)?)
+    }
+
+    fn plan_catalogue_install(&self, snapshot: &AdapterIndex, catalog_ids: &[String]) -> Result<Vec<Planned>> {
         let mut planned: Vec<Planned> = Vec::new();
         for id in catalog_ids {
-            let item = catalog()
+            let item = snapshot.items
                 .iter()
                 .find(|item| item.entry.id == *id && item.entry.engine == self.engine)
                 .with_context(|| format!("no catalogue adapter {id}"))?;
@@ -399,16 +541,24 @@ impl AdapterLibrary {
                 planned.push(Planned { meta: self.catalog_meta(&item.entry), assets: item.assets.clone() });
             }
         }
-        self.start(planned)
+        Ok(planned)
     }
 
     /// Downloads planned adapters as one set, the way the model screen fetches
     /// its components, and records each once its files are there. The record
     /// is written last, so a folder without one is an unfinished download the
     /// list leaves out.
-    fn start(self: &Arc<Self>, planned: Vec<Planned>) -> Result<()> {
+    fn start(self: &Arc<Self>, mut planned: Vec<Planned>) -> Result<()> {
         if planned.is_empty() {
             bail!("choose at least one adapter to download");
+        }
+        let catalogue = planned[0].assets[0].adapter_catalogue;
+        if catalogue {
+            for plan in &mut planned {
+                for asset in &mut plan.assets {
+                    *asset = asset.check_adapter_pin()?;
+                }
+            }
         }
         {
             let mut installing = self.installing_now();
@@ -418,28 +568,187 @@ impl AdapterLibrary {
             *installing = planned.iter().map(|plan| plan.meta.id.clone()).collect();
         }
         let library = self.clone();
-        tokio::spawn(async move {
-            let assets: Vec<&'static Asset> = planned.iter().flat_map(|plan| plan.assets.iter().copied()).collect();
-            let downloaded = library.downloader.install_all(SCOPE, &assets).await;
-            // an adapter whose files all arrived is kept even when another failed
-            for plan in &planned {
-                if plan.assets.iter().all(|asset| library.downloader.is_installed(asset)) {
-                    if let Err(error) = library.drop_replaced_weights(plan) {
-                        eprintln!("[ERROR] adapter {} kept the weights of its earlier version: {error:#}", plan.meta.id);
-                    }
-                    let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
-                    if let Err(error) = library.write_meta(&meta) {
-                        eprintln!("[ERROR] adapter {} did not record: {error:#}", meta.id);
-                    }
+        let assets = planned.iter().flat_map(|plan| plan.assets.iter().copied()).collect();
+        let completed = Arc::new(AtomicBool::new(!catalogue));
+        let finalize = {
+            let library = library.clone();
+            let completed = completed.clone();
+            Box::new(move |transferred: bool, cancelled: bool| {
+                let (installed, error) = library.finish_install(&planned, transferred, cancelled);
+                if installed {
+                    completed.store(true, Ordering::Relaxed);
                 }
-            }
-            if let Err(error) = downloaded {
+                error.map_or(Ok(()), Err)
+            })
+        };
+        let (_, queued) = library.downloader.queue_selected_set(SCOPE.to_string(), assets, Some(finalize));
+        tokio::spawn(async move {
+            if let Err(error) = queued.await {
                 eprintln!("[ERROR] LoRA download: {error:#}");
             }
             library.installing_now().clear();
-            crate::mcp::announce("lora_installed");
+            if completed.load(Ordering::Relaxed) {
+                crate::mcp::announce("lora_installed");
+            }
         });
         Ok(())
+    }
+
+    /// A failed transfer can leave other adapters in the same set complete.
+    fn finish_install(&self, planned: &[Planned], downloaded: bool, cancelled: bool) -> (bool, Option<anyhow::Error>) {
+        let mut installed = false;
+        let mut failure = None;
+        for plan in planned {
+            let result = if plan.assets[0].adapter_catalogue {
+                if cancelled {
+                    break;
+                }
+                self.publish_catalogue_adapter(plan)
+            } else if plan.assets.iter().all(|&asset| self.downloader.is_selected_installed(asset)) {
+                if let Err(error) = self.drop_replaced_weights(plan) {
+                    eprintln!("[ERROR] adapter {} kept the weights of its earlier version: {error:#}", plan.meta.id);
+                }
+                let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
+                self.write_meta(&meta).map(|()| true)
+            } else {
+                continue;
+            };
+            match result {
+                Ok(true) => installed = true,
+                Ok(false) if downloaded => {
+                    failure.get_or_insert_with(|| anyhow::anyhow!("{} no longer matches its catalogue pins", plan.meta.id));
+                }
+                Ok(false) => {}
+                Err(error) => {
+                    eprintln!("[ERROR] adapter {} was not published: {error:#}", plan.meta.id);
+                    failure.get_or_insert(error);
+                }
+            }
+        }
+        (installed, failure)
+    }
+
+    /// Prepare weights and metadata together, then replace the directory as one adapter.
+    /// Neither an incomplete download nor a failed publication may mix old and new weights.
+    fn publish_catalogue_adapter(&self, plan: &Planned) -> Result<bool> {
+        self.downloader.check_cancelled()?;
+        let folder = self.folder(&plan.meta.id)?;
+        let mut files = Vec::new();
+        for &download in &plan.assets {
+            let current = self.downloader.path_of(download.asset);
+            let staged = self.downloader.adapter_staging_path(download);
+            let source = if download.matches_staged_file(&current) {
+                current
+            } else if download.matches_staged_file(&staged) {
+                staged.clone()
+            } else {
+                return Ok(false);
+            };
+            files.push((download, source, staged));
+        }
+
+        fs::create_dir_all(&self.root)?;
+        if self.engine == FLASH_HUB_FAMILY {
+            anyhow::ensure!(files.len() == 1 && !self.root.is_symlink(), "Invalid Flash adapter target");
+            let (download, source, staged) = &files[0];
+            let target = self.downloader.path_of(download.asset);
+            anyhow::ensure!(!source.is_symlink() && !target.is_symlink(), "Invalid Flash adapter file");
+            let slot = if crate::music_recipes::flash_adapter_is_dit(source)? { "dit" } else { "lm" };
+            anyhow::ensure!(plan.meta.slots == [slot], "Unexpected Flash slot");
+            self.downloader.check_cancelled()?;
+            if source != &target {
+                let mut temp = tempfile::NamedTempFile::new_in(&self.root)?;
+                std::io::copy(&mut fs::File::open(source)?, temp.as_file_mut())?;
+                anyhow::ensure!(download.matches_staged_file(temp.path()), "Invalid Flash adapter copy");
+                self.downloader.check_cancelled()?;
+                // Hub IDs are stable across revisions. Only a validated adapter
+                // in the same managed slot can be replaced, never a user file.
+                match target.symlink_metadata() {
+                    Ok(meta) => {
+                        let Origin::Hub { repo, file, .. } = &plan.meta.origin else {
+                            bail!("Cannot replace an unmanaged Flash adapter");
+                        };
+                        anyhow::ensure!(meta.is_file() && hub_adapter_id(repo, file) == plan.meta.id
+                            && target == self.root.join(format!("{}.safetensors", plan.meta.id))
+                            && crate::music_recipes::flash_adapter_is_dit(&target)? == (slot == "dit"),
+                            "Invalid existing Flash adapter");
+                        self.downloader.check_cancelled()?;
+                        temp.persist(&target)?;
+                    }
+                    Err(e) if e.kind() == std::io::ErrorKind::NotFound => { temp.persist_noclobber(&target)?; }
+                    Err(e) => return Err(e.into()),
+                }
+                let _ = fs::remove_file(staged);
+            }
+            return Ok(true);
+        }
+        let staging_root = self.downloader.adapter_staging_root();
+        fs::create_dir_all(&staging_root)?;
+        let work = tempfile::tempdir_in(&staging_root)?;
+        let replacement = work.path().join("replacement");
+        let previous = work.path().join("previous");
+        fs::create_dir(&replacement)?;
+        for (download, source, _) in &files {
+            let name = source.file_name().context("missing adapter file name")?;
+            let ready = replacement.join(name);
+            if fs::hard_link(source, &ready).is_err() {
+                fs::copy(source, &ready)?;
+            }
+            anyhow::ensure!(download.matches_staged_file(&ready), "{} changed before installation", source.display());
+        }
+        let meta = AdapterMeta { created_at: now(), ..plan.meta.clone() };
+        fs::write(replacement.join(META), serde_json::to_vec_pretty(&meta)?)?;
+
+        self.downloader.check_cancelled()?;
+        let was_installed = match fs::symlink_metadata(&folder) {
+            Ok(metadata) => {
+                anyhow::ensure!(metadata.is_dir() && !metadata.file_type().is_symlink(), "{} is not an adapter directory", folder.display());
+                fs::rename(&folder, &previous)?;
+                true
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => false,
+            Err(error) => return Err(error.into()),
+        };
+        let mut retained = Vec::new();
+        let publish = (|| -> Result<()> {
+            if was_installed {
+                let entries = fs::read_dir(&previous)?.collect::<std::io::Result<Vec<_>>>()?;
+                for entry in entries {
+                    let name = entry.file_name();
+                    let is_replaced = name == META || name == "adapter_config.json"
+                        || name.to_str().is_some_and(|name| name.ends_with(".safetensors"));
+                    if is_replaced && !entry.file_type()?.is_dir() {
+                        continue;
+                    }
+                    let retained_path = replacement.join(&name);
+                    anyhow::ensure!(!retained_path.exists(), "{} would be overwritten", entry.path().display());
+                    fs::rename(entry.path(), retained_path)?;
+                    retained.push(name);
+                }
+            }
+            self.downloader.check_cancelled()?;
+            fs::rename(&replacement, &folder).with_context(|| format!("publish {}", folder.display()))
+        })();
+        if let Err(error) = publish {
+            let rollback = (|| -> std::io::Result<()> {
+                for name in retained {
+                    fs::rename(replacement.join(&name), previous.join(&name))?;
+                }
+                if was_installed {
+                    fs::rename(&previous, &folder)?;
+                }
+                Ok(())
+            })();
+            if let Err(rollback) = rollback {
+                let backup = work.keep();
+                bail!("{error:#}; could not restore the former adapter: {rollback}; files kept at {}", backup.display());
+            }
+            return Err(error);
+        }
+        for (_, _, staged) in files {
+            let _ = fs::remove_file(staged);
+        }
+        Ok(true)
     }
 
     /// The engine reads every weight file in an adapter's folder, and two of
@@ -447,7 +756,7 @@ impl AdapterLibrary {
     /// only its own.
     fn drop_replaced_weights(&self, plan: &Planned) -> Result<()> {
         let folder = self.folder(&plan.meta.id)?;
-        let own: Vec<&str> = plan.assets.iter().filter_map(|asset| asset.relative_path.rsplit('/').next()).collect();
+        let own: Vec<&str> = plan.assets.iter().filter_map(|asset| asset.asset.relative_path.rsplit('/').next()).collect();
         for entry in std::fs::read_dir(&folder).with_context(|| format!("read {}", folder.display()))? {
             let path = entry?.path();
             let name = path.file_name().and_then(|name| name.to_str()).unwrap_or_default();
@@ -580,7 +889,7 @@ impl AdapterLibrary {
             }
             let components = fs::read_dir(entry.path()).ok()?.flatten().filter(|file| {
                 let path = file.path();
-                path.extension().is_some_and(|ext| ext == "safetensors") || file.file_name() == "adapter_config.json"
+                is_folder_weight(&path) || file.file_name() == "adapter_config.json"
             }).count();
             if components != weights.len() { return None; }
             weights.iter().all(|file| target.linked_name(file).is_some_and(|name| same(file, &entry.path().join(name)))).then_some(meta)
@@ -591,7 +900,7 @@ impl AdapterLibrary {
     /// file is hard-linked into the adapter's folder, and copied only where the
     /// drive cannot link it. Says whether a copy was taken.
     fn import_linked(&self, name: &str, files: &[PathBuf], target: &FolderTarget) -> Result<(AdapterMeta, bool)> {
-        if !files.iter().any(|file| file.extension().is_some_and(|extension| extension == "safetensors")) {
+        if !files.iter().any(|file| is_folder_weight(file)) {
             bail!("an adapter needs at least one .safetensors file");
         }
         let (id, reserved) = self.new_import(name)?;
@@ -600,10 +909,10 @@ impl AdapterLibrary {
         let mut trigger = None;
         for file in files {
             let file_name = target.linked_name(file).context("a file without a name")?;
-            if file_name == META {
+            if &*file_name == OsStr::new(META) {
                 continue;
             }
-            if file_name == "lora.json" {
+            if &*file_name == OsStr::new("lora.json") {
                 trigger = fs::read(file).ok().and_then(|bytes| serde_json::from_slice::<Value>(&bytes).ok()).and_then(|value| value.get("trigger").and_then(Value::as_str).map(str::to_owned));
                 continue;
             }
@@ -751,8 +1060,17 @@ impl AdapterLibrary {
 /// The Hugging Face tags that mark an engine's adapters, from the catalogue
 /// file. A repository matches when it carries every tag of one set: trainers
 /// tag the same model differently, and the site only ANDs its filters.
-#[derive(Debug, Clone, Default, Deserialize)]
+#[derive(Debug, Clone, Default, Serialize, Deserialize)]
 struct HubConfig {
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    label: Option<String>,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    adapter_format: Option<String>,
+    #[serde(default)]
+    exclude_tags: Vec<String>,
+    /// Exact Hub repository IDs, not model-name prefixes.
+    #[serde(default)]
+    bases: Vec<String>,
     #[serde(default)]
     tags: Vec<String>,
     /// Further tag sets, searched besides `tags`.
@@ -766,34 +1084,86 @@ struct HubConfig {
 }
 
 impl HubConfig {
+    fn accepts_repo(&self, repo: &str, tags: &[&str], by_name: bool, words: &[String]) -> bool {
+        let excluded = ["gguf", "tokenizer", "audio-tokenizer", "vae", "merge", "lora-merged", "quantized"];
+        let any_tag = |tag: &str| tags.iter().any(|actual| actual.eq_ignore_ascii_case(tag));
+        let name = repo.to_ascii_lowercase();
+        let model = name.split_once('/').map_or(name.as_str(), |(_, model)| model);
+        if excluded.iter().any(|tag| any_tag(tag)) || self.exclude_tags.iter().any(|tag| any_tag(tag))
+            || model.split(|ch: char| !ch.is_ascii_alphanumeric())
+                .any(|word| matches!(word, "gguf" | "tokenizer" | "merge" | "merged"))
+            || !words.iter().all(|word| name.contains(word))
+            || self.bases.iter().any(|base| repo.eq_ignore_ascii_case(base))
+            || !looks_like_adapter(model, tags)
+        {
+            return false;
+        }
+        let mut direct = false;
+        let mut adapter = false;
+        let mut full = false;
+        for tag in tags.iter().map(|tag| tag.to_ascii_lowercase()) {
+            let Some(value) = tag.strip_prefix("base_model:") else { continue };
+            let (kind, base) = value.split_once(':').unwrap_or(("", value));
+            if !self.knows_base(base) {
+                return false;
+            }
+            direct = true;
+            adapter |= kind == "adapter";
+            full |= matches!(kind, "finetune" | "quantized" | "merge");
+        }
+        if full && !adapter {
+            return false;
+        }
+        if by_name {
+            self.search.iter().any(|term| model.contains(term))
+        } else {
+            direct || self.tag_sets().any(|set| set.iter().all(|tag| any_tag(tag)))
+        }
+    }
+
     fn tag_sets(&self) -> impl Iterator<Item = &Vec<String>> {
         std::iter::once(&self.tags).chain(&self.also).filter(|set| !set.is_empty())
     }
-}
 
-fn hub_config(engine: &str) -> Option<&'static HubConfig> {
-    #[derive(Deserialize)]
-    struct HubSection {
-        #[serde(default)]
-        hub: BTreeMap<String, HubConfig>,
+    fn knows_base(&self, base: &str) -> bool {
+        self.bases.iter().any(|known| base.eq_ignore_ascii_case(known))
     }
-    static HUB: OnceLock<BTreeMap<String, HubConfig>> = OnceLock::new();
-    HUB.get_or_init(|| {
-        serde_json::from_str::<HubSection>(include_str!("../../../config/adapter-catalog.json"))
-            .expect("config/adapter-catalog.json is valid")
-            .hub
-    })
-    .get(engine)
 }
 
 const HUB: &str = "https://huggingface.co";
+const FLASH_HUB_FAMILY: &str = "ace-music-v1-flash";
+
+impl HubConfig {
+    // A new family can reuse a known tensor reader, never name a disk path.
+    fn reader(&self, id: &str) -> Option<&'static str> {
+        let builtin = |key: &str| [crate::model_manager::ENGINE_ID, crate::ace::ENGINE_ID,
+            crate::native_minimax::ENGINE_ID, FLASH_HUB_FAMILY].into_iter().find(|name| *name == key);
+        if let Some(name) = builtin(id) { return Some(name); }
+        if !catalogue_segment(id) || self.label.as_ref()?.trim().is_empty() || self.bases.is_empty() { return None; }
+        builtin(self.adapter_format.as_deref()?)
+    }
+}
+
+pub(crate) fn hub_reader(id: &str) -> Option<&'static str> {
+    hub_catalog().hub.get(id)?.reader(id)
+}
+
+pub(crate) fn hub_families() -> BTreeMap<String, String> {
+    hub_catalog().hub.iter().filter_map(|(id, config)| {
+        config.reader(id)?;
+        Some((id.clone(), config.label.clone().unwrap_or_default()))
+    }).collect()
+}
 
 /// Whether a repository found by name holds an adapter rather than a model:
 /// its tags or its name say LoRA, LoKr, PEFT or a slider.
 fn looks_like_adapter(repo: &str, tags: &[&str]) -> bool {
     let name = repo.to_lowercase();
-    ["lora", "lokr", "loha", "lycoris", "slider"].iter().any(|word| name.contains(word))
-        || tags.iter().any(|tag| matches!(tag.to_lowercase().as_str(), "lora" | "lokr" | "peft" | "lycoris") || tag.starts_with("base_model:adapter:"))
+    name.split(|ch: char| !ch.is_ascii_alphanumeric())
+        .any(|word| matches!(word, "lora" | "loras" | "lokr" | "loha" | "lycoris" | "slider" | "sliders"))
+        || tags.iter().map(|tag| tag.to_ascii_lowercase()).any(|tag| {
+            matches!(tag.as_str(), "lora" | "lokr" | "peft" | "lycoris") || tag.starts_with("base_model:adapter:")
+        })
 }
 
 /// A repository of adapters on Hugging Face, as a search lists it.
@@ -816,51 +1186,157 @@ pub struct HubFile {
     pub installed: bool,
     /// The decoder companion every render already merges, in some precision.
     pub built_in: bool,
+    pub slots: Vec<String>,
     #[serde(flatten)]
     pub weights: AdapterWeights,
 }
 
-/// The header of a safetensors file on the Hub, fetched by range: eight bytes
-/// of length, then the JSON, never the weights. One read of the start covers
-/// an adapter's header; a longer one takes a second.
-async fn hub_header(http: &reqwest::Client, url: &str) -> Result<serde_json::Map<String, Value>> {
-    const FIRST: u64 = 256 << 10;
+struct HubHeader {
+    tensors: serde_json::Map<String, Value>,
+    payload: u64,
+}
+
+/// Download exactly the length prefix and the JSON, not any tensor data.
+async fn hub_header(http: &reqwest::Client, url: &str, size: u64, max_header: u64) -> Result<HubHeader> {
+    anyhow::ensure!(size > 8, "missing safetensors length or file size");
     let url = crate::net::model_url(url);
-    let url = url.as_str();
-    let answer = http.get(url).header(reqwest::header::RANGE, format!("bytes=0-{}", FIRST - 1)).send().await?.error_for_status()?;
-    // a server that ignores the range would send the whole weight file; a whole
-    // file no longer than the range is the same bytes
-    let whole_small = answer.status() == reqwest::StatusCode::OK && answer.content_length().is_some_and(|bytes| bytes <= FIRST);
-    if answer.status() != reqwest::StatusCode::PARTIAL_CONTENT && !whole_small {
-        bail!("the server answered {} to a range request", answer.status());
+    let prefix = hub_range(http, &url, 0, 7, size).await?;
+    let length = u64::from_le_bytes(prefix.as_slice().try_into()?);
+    let end = hub_header_end(length, size, max_header)?;
+    let body = hub_range(http, &url, 8, end, size).await?;
+    Ok(HubHeader { tensors: serde_json::from_slice(&body)?, payload: size - (end + 1) })
+}
+
+fn hub_header_end(length: u64, size: u64, max_header: u64) -> Result<u64> {
+    anyhow::ensure!((2..=max_header).contains(&length), "invalid safetensors header length: {length}");
+    anyhow::ensure!(size > length + 8, "truncated safetensors header or missing weights");
+    Ok(7 + length)
+}
+
+async fn hub_range(http: &reqwest::Client, url: &str, start: u64, end: u64, size: u64) -> Result<Vec<u8>> {
+    let mut answer = http.get(url)
+        .header(reqwest::header::RANGE, format!("bytes={start}-{end}"))
+        .header(reqwest::header::ACCEPT_ENCODING, "identity")
+        .send().await?;
+    let expected_range = format!("bytes {start}-{end}/{size}");
+    anyhow::ensure!(answer.status() == reqwest::StatusCode::PARTIAL_CONTENT,
+        "the server answered {} to a range request", answer.status());
+    let actual_range = answer.headers().get(reqwest::header::CONTENT_RANGE)
+        .and_then(|value| value.to_str().ok());
+    anyhow::ensure!(actual_range == Some(expected_range.as_str()), "missing or incorrect Content-Range");
+    let length = (end - start + 1) as usize;
+    anyhow::ensure!(answer.content_length().is_none_or(|bytes| bytes == length as u64), "incorrect range length");
+    let mut body = Vec::with_capacity(length);
+    while let Some(chunk) = answer.chunk().await? {
+        anyhow::ensure!(chunk.len() <= length - body.len(), "oversized range response");
+        body.extend_from_slice(&chunk);
     }
-    let start = answer.bytes().await?;
-    match header_in(&start)? {
-        HeaderRead::Whole(header) => Ok(header),
-        HeaderRead::Longer(length) => {
-            let body = http.get(url).header(reqwest::header::RANGE, format!("bytes=8-{}", 7 + length)).send().await?.error_for_status()?.bytes().await?;
-            Ok(serde_json::from_slice(&body)?)
+    anyhow::ensure!(body.len() == length, "truncated range response");
+    Ok(body)
+}
+
+fn describe_hub_file(
+    header: Result<HubHeader>,
+    family: &str,
+    config: &HubConfig,
+    repo_base: Option<bool>,
+) -> (AdapterWeights, Vec<String>) {
+    let header = match header {
+        Ok(header) => header,
+        Err(error) => return (AdapterWeights::refused(&format!("unreadable header: {error:#}")), Vec::new()),
+    };
+    match hub_file_target(header, family, config, repo_base) {
+        Ok((format, model, slots)) => (AdapterWeights { format: Some(format), model, problem: None }, slots),
+        Err(error) => (AdapterWeights::refused(&format!("{error:#}")), Vec::new()),
+    }
+}
+
+fn hub_file_target(
+    header: HubHeader,
+    family: &str,
+    config: &HubConfig,
+    repo_base: Option<bool>,
+) -> Result<(String, Option<String>, Vec<String>)> {
+    if family == FLASH_HUB_FAMILY {
+        let tensors = header.tensors.into_iter().collect();
+        let dit = crate::music_recipes::adapter::validate(&tensors, header.payload)
+            .context("not a native Flash LM or DiT adapter")?;
+        let slot = if dit { "dit" } else { "lm" };
+        return Ok(("lora".into(), None, vec![slot.into()]));
+    }
+
+    let tensors = &header.tensors;
+    let weights = music_engine::model::describe_adapter(tensors);
+    if let Some(problem) = weights.problem {
+        bail!("{problem}");
+    }
+    let format = weights.format.context("unrecognized adapter format")?;
+    let metadata = tensors.get("__metadata__");
+    let header_base = metadata.and_then(|meta| meta.get("base_model").and_then(Value::as_str));
+    let known_base = header_base.map(|base| config.knows_base(base)).or(repo_base);
+    anyhow::ensure!(known_base != Some(false), "the declared base is unknown or belongs to a different family");
+
+    let mut modules = Vec::new();
+    for name in tensor_names(tensors) {
+        if let Some((module, suffix)) = name.split_once(".lora_") {
+            let counterpart = [("A", "B"), ("B", "A"), ("down", "up"), ("up", "down")]
+                .iter().find_map(|&(side, other)| {
+                    let tail = suffix.strip_prefix(side)?;
+                    matches!(tail, "" | ".weight" | ".default.weight").then(|| format!("{module}.lora_{other}{tail}"))
+                });
+            anyhow::ensure!(counterpart.is_some_and(|other| tensors.contains_key(&other)), "unrecognized or unpaired LoRA tensor: {name}");
+            modules.push(module.trim_start_matches("base_model.model."));
+        } else if let Some((module, _)) = name.split_once(".lokr_w") {
+            modules.push(module.trim_start_matches("base_model.model."));
+        } else if !(name.ends_with(".alpha") || (family == crate::model_manager::ENGINE_ID
+            && [".diff", ".diff_b"].iter().any(|&ending| name.ends_with(ending))))
+        {
+            bail!("unrecognized adapter tensor: {name}");
         }
     }
-}
-
-/// What the start of a safetensors file says of its header.
-#[derive(Debug)]
-enum HeaderRead {
-    Whole(serde_json::Map<String, Value>),
-    /// The header is this many bytes and runs past what was read.
-    Longer(u64),
-}
-
-fn header_in(start: &[u8]) -> Result<HeaderRead> {
-    let length = u64::from_le_bytes(start.get(..8).context("a safetensors file shorter than its header")?.try_into()?);
-    if length > 64 << 20 {
-        bail!("a safetensors header of {length} bytes");
+    anyhow::ensure!(!modules.is_empty(), "no adapter tensors");
+    let yue_nar = |name: &str| name.starts_with("diffusion_model.model.layers.")
+        || (name.contains(".nar_") && ["model.layers.", "layers.", "yue2.blk.", "blk."]
+            .iter().any(|&prefix| name.starts_with(prefix)));
+    let yue_native = modules.iter().any(|name| name.starts_with("yue2.blk.") || yue_nar(name))
+        || metadata.is_some_and(|meta| meta.get("yue2_lora_meta").is_some());
+    let ace_decoder = modules.iter().any(|name| name.starts_with("decoder.layers.") || name.contains(".cross_attn."));
+    let mut slots = Vec::new();
+    for name in modules {
+        let has_base = known_base == Some(true);
+        let slot = match family {
+            crate::model_manager::ENGINE_ID if yue_nar(name) => "nar",
+            crate::model_manager::ENGINE_ID if name.starts_with("yue2.blk.") || ((has_base || yue_native)
+                && ["model.layers.", "layers.", "text_encoders.model.layers.", "adapters.model-layers-", "blk."]
+                    .iter().any(|&prefix| name.starts_with(prefix))) => "ar",
+            crate::ace::ENGINE_ID if name.starts_with("decoder.layers.") || ((has_base || ace_decoder)
+                && ["layers.", "diffusion_model.layers.", "lycoris_layers_"].iter().any(|&prefix| name.starts_with(prefix))) => "dit",
+            crate::native_minimax::ENGINE_ID if ["diffusion_model.diffusion_transformer.", "diffusion_transformer.",
+                "model.diffusion_model.diffusion_transformer.", "transformer.transformer_blocks."].iter().any(|&prefix| name.starts_with(prefix))
+                || (has_base && name.starts_with("transformer_blocks.")) => "dit",
+            crate::native_minimax::ENGINE_ID if name.starts_with("language_model.model.layers.")
+                || (has_base && ["model.layers.", "layers.", "text_encoders.model.layers.", "lycoris_layers_"]
+                    .iter().any(|&prefix| name.starts_with(prefix))) => "lm",
+            _ => bail!("tensor {name} does not identify a supported {family} adapter"),
+        };
+        if !slots.iter().any(|known| known == slot) {
+            slots.push(slot.to_owned());
+        }
     }
-    Ok(match start.get(8..8 + length as usize) {
-        Some(header) => HeaderRead::Whole(serde_json::from_slice(header)?),
-        None => HeaderRead::Longer(length),
-    })
+    slots.sort_by_key(|slot| match slot.as_str() {
+        "ar" | "lm" => 0,
+        _ => 1,
+    });
+    let model = if family == crate::ace::ENGINE_ID {
+        Some(match input_width(tensors) {
+            Some(2048) => "2b",
+            Some(2560) => "xl",
+            _ => bail!("cannot identify the ACE-Step 1.5 DiT width (2B or XL)"),
+        }.to_owned())
+    } else {
+        None
+    };
+    Ok((format, model, slots))
 }
 
 /// The header of a safetensors file on disk.
@@ -924,6 +1400,9 @@ pub struct HubListing {
     /// Every file of the commit with its size, for the configs that travel along.
     #[serde(skip)]
     all: BTreeMap<String, u64>,
+    /// LFS SHA-256 pins at this commit, indexed by file path.
+    #[serde(skip)]
+    pub(crate) digests: BTreeMap<String, String>,
 }
 
 /// `owner/name` of a repository, from a bare id or any huggingface.co link to
@@ -953,6 +1432,37 @@ pub fn hub_reference(text: &str) -> Option<(String, Option<String>)> {
 
 /// A stable adapter id for a file of a repository: readable, and unique even
 /// where two long names share their start.
+fn safe_hub_path(path: &str) -> bool {
+    !path.contains(['\\', ':', '?', '#', '%']) && !path.chars().any(char::is_control)
+        && path.split('/').all(|p| !p.is_empty() && !p.ends_with(['.', ' ']))
+}
+
+async fn hub_digest(http: &reqwest::Client, listing: &HubListing, path: &str, bytes: u64) -> Result<String> {
+    use sha2::{Digest, Sha256};
+    if let Some(digest) = listing.digests.get(path) {
+        return Ok(digest.clone());
+    }
+    // Small git blobs (notably adapter_config.json) lack an LFS digest.
+    // Pin them too: a replacement revision can have exactly the same size.
+    anyhow::ensure!((1..=16_777_216).contains(&bytes), "Missing LFS digest for {path}");
+    let url = format!("{HUB}/{}/resolve/{}/{path}", listing.repo, listing.revision);
+    let mut response = http.get(crate::net::model_url(&url)).send().await?.error_for_status()?;
+    let mut remaining = bytes;
+    let mut hash = Sha256::new();
+    while let Some(chunk) = response.chunk().await? {
+        remaining = remaining.checked_sub(chunk.len() as u64).context("Oversized adapter file")?;
+        hash.update(chunk);
+    }
+    anyhow::ensure!(remaining == 0, "Incomplete adapter file");
+    Ok(hash.finalize().iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
+fn flash_file_matches(local: &Path, hash: &str, dit: bool) -> bool {
+    local.symlink_metadata().is_ok_and(|m| m.is_file())
+        && crate::music_recipes::flash_adapter_is_dit(local).is_ok_and(|actual| actual == dit)
+        && crate::pin_sha::accepts_expected(Some(hash), local)
+}
+
 fn hub_adapter_id(repo: &str, path: &str) -> String {
     let stem = Path::new(path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("adapter");
     let mut hash: u32 = 0x811c9dc5;
@@ -966,7 +1476,12 @@ impl AdapterLibrary {
     /// Adapters for this engine on Hugging Face, the most liked first and
     /// the most downloaded among equals; the query narrows them by name.
     pub async fn hub_search(&self, http: &reqwest::Client, query: &str) -> Result<Vec<HubRepo>> {
-        let config = hub_config(&self.engine).context("this engine has no adapters on Hugging Face")?;
+        self.hub_search_for(http, query, &self.engine).await
+    }
+
+    pub(crate) async fn hub_search_for(&self, http: &reqwest::Client, query: &str, family: &str) -> Result<Vec<HubRepo>> {
+        let snapshot = hub_catalog();
+        let config = snapshot.hub.get(family).with_context(|| format!("unknown Hugging Face adapter family: {family}"))?;
         let known: Vec<&String> = config.tag_sets().flatten().collect();
         let query = query.trim();
         let words: Vec<String> = query.to_lowercase().split_whitespace().map(str::to_owned).collect();
@@ -992,6 +1507,9 @@ impl AdapterLibrary {
         for set in config.tag_sets() {
             requests.push((url(set, query)?, false));
         }
+        for base in &config.bases {
+            requests.push((url(&[format!("base_model:{base}")], query)?, false));
+        }
         for term in &config.search {
             requests.push((url(&[], term)?, true));
         }
@@ -1008,7 +1526,9 @@ impl AdapterLibrary {
                     continue;
                 }
                 let tags: Vec<&str> = model.get("tags").and_then(Value::as_array).into_iter().flatten().filter_map(Value::as_str).collect();
-                if *by_name && !(looks_like_adapter(&repo, &tags) && words.iter().all(|word| repo.to_lowercase().contains(word))) {
+                if !config.accepts_repo(&repo, &tags, *by_name, &words)
+                    || snapshot.hub.iter().any(|(other, config)| other != family && config.accepts_repo(&repo, &tags, true, &[]))
+                {
                     continue;
                 }
                 let skip = |tag: &str| known.iter().any(|known| known.as_str() == tag) || tag.contains(':');
@@ -1022,15 +1542,32 @@ impl AdapterLibrary {
                 });
             }
         }
-        repos.sort_by(|a, b| b.likes.cmp(&a.likes).then(b.downloads.cmp(&a.downloads)));
+        repos.sort_by(|a, b| b.likes.cmp(&a.likes).then(b.downloads.cmp(&a.downloads)).then(a.repo.cmp(&b.repo)));
         Ok(repos)
     }
 
     /// The weight files of a repository at its current commit.
     pub async fn hub_files(&self, http: &reqwest::Client, repo: &str) -> Result<HubListing> {
+        self.hub_files_for(http, repo, &self.engine).await
+    }
+
+    pub(crate) async fn hub_files_for(&self, http: &reqwest::Client, repo: &str, family: &str) -> Result<HubListing> {
+        let snapshot = hub_catalog();
+        let config = snapshot.hub.get(family).with_context(|| format!("unknown Hugging Face adapter family: {family}"))?;
+        let requested_family = family;
+        let family = config.reader(family).context("Unsupported adapter format")?;
+        anyhow::ensure!(family == self.engine, "The adapter target changed. Reload the catalogue.");
         let (repo, _) = hub_reference(repo).with_context(|| format!("not a Hugging Face repository: {repo}"))?;
         let info: Value = http.get(crate::net::model_url(&format!("{HUB}/api/models/{repo}"))).send().await?.error_for_status()?.json().await?;
         let revision = info.get("sha").and_then(Value::as_str).context("the repository names no commit")?.to_string();
+        anyhow::ensure!(revision.len() == 40 && revision.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            "the repository did not return a valid commit SHA");
+        let bases: Vec<&str> = info.get("tags").and_then(Value::as_array).into_iter().flatten()
+            .filter_map(Value::as_str).filter_map(|tag| tag.strip_prefix("base_model:"))
+            .map(|base| base.split_once(':').map_or(base, |(_, base)| base)).collect();
+        let known_base = (!bases.is_empty()).then(|| bases.iter().all(|base| config.knows_base(base)));
+        anyhow::ensure!(requested_family == family || known_base == Some(true),
+            "The repository must declare a compatible base for this catalogue family.");
         let tree: Vec<Value> = http
             .get(crate::net::model_url(&format!("{HUB}/api/models/{repo}/tree/{revision}?recursive=true")))
             .send()
@@ -1039,23 +1576,32 @@ impl AdapterLibrary {
             .json()
             .await?;
         let mut all = BTreeMap::new();
+        let mut digests = BTreeMap::new();
         for item in &tree {
             if item.get("type").and_then(Value::as_str) != Some("file") {
                 continue;
             }
             let Some(path) = item.get("path").and_then(Value::as_str) else { continue };
+            if !safe_hub_path(path) { continue; }
             let bytes = item.pointer("/lfs/size").or_else(|| item.get("size")).and_then(Value::as_u64).unwrap_or(0);
             all.insert(path.to_string(), bytes);
+            if let Some(oid) = item.pointer("/lfs/oid").and_then(Value::as_str)
+                .filter(|oid| oid.len() == 64 && oid.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            {
+                digests.insert(path.to_string(), oid.to_ascii_lowercase());
+            }
         }
         let weights: Vec<(&String, &u64)> = all.iter().filter(|(path, _)| path.ends_with(".safetensors")).collect();
-        let urls: Vec<String> = weights.iter().map(|(path, _)| format!("{HUB}/{repo}/resolve/{revision}/{path}")).collect();
-        let kinds: Vec<AdapterWeights> = futures_util::stream::iter(urls.into_iter().map(|url| {
+        let requests: Vec<_> = weights.iter().map(|(path, size)| {
+            (format!("{HUB}/{repo}/resolve/{revision}/{path}"), **size)
+        }).collect();
+        let max_header = if family == FLASH_HUB_FAMILY { crate::music_recipes::adapter::MAX_HEADER_BYTES } else { 64 << 20 };
+        // Retain only small descriptors, not every parsed tensor header.
+        let descriptors: Vec<_> = futures_util::stream::iter(requests.into_iter().map(|(url, size)| {
             let http = http.clone();
             async move {
-                match hub_header(&http, &url).await {
-                    Ok(header) => music_engine::model::describe_adapter(&header),
-                    Err(error) => AdapterWeights { problem: Some(format!("unreadable header: {error:#}")), ..AdapterWeights::default() },
-                }
+                let header = hub_header(&http, &url, size, max_header).await;
+                describe_hub_file(header, family, config, known_base)
             }
         }))
         .buffered(6)
@@ -1063,38 +1609,60 @@ impl AdapterLibrary {
         .await;
         let files = weights
             .into_iter()
-            .zip(kinds)
-            .map(|((path, bytes), weights)| {
+            .zip(descriptors)
+            .map(|((path, bytes), (weights, slots))| {
                 let adapter_id = hub_adapter_id(&repo, path);
                 HubFile {
-                    installed: self.read_meta(&adapter_id).is_some(),
+                    installed: if family == FLASH_HUB_FAMILY {
+                        false // Check the exact pinned bytes below, off the async executor.
+                    } else {
+                        self.read_meta(&adapter_id).is_some_and(|meta| meta.engine == family)
+                    },
                     built_in: crate::model_manager::is_companion_file(&repo, path),
                     path: path.clone(),
                     bytes: *bytes,
                     adapter_id,
                     weights,
+                    slots,
                 }
             })
             .collect();
-        Ok(HubListing { page: format!("{HUB}/{repo}"), repo, revision, files, all })
+        let mut listing = HubListing { page: format!("{HUB}/{repo}"), repo, revision, files, all, digests };
+        if family == FLASH_HUB_FAMILY && !self.root.is_symlink() {
+            for index in 0..listing.files.len() {
+                let file = &listing.files[index];
+                let local = self.root.join(format!("{}.safetensors", file.adapter_id));
+                if file.slots.len() != 1 || !local.symlink_metadata().is_ok_and(|m| m.is_file() && m.len() == file.bytes) {
+                    continue;
+                }
+                let Ok(hash) = hub_digest(http, &listing, &file.path, file.bytes).await else { continue };
+                let dit = file.slots[0] == "dit";
+                listing.files[index].installed = tokio::task::spawn_blocking(move || {
+                    flash_file_matches(&local, &hash, dit)
+                }).await?;
+            }
+        }
+        Ok(listing)
     }
 
     /// Downloads files of a repository as one set, each its own adapter; an
     /// `adapter_config.json` beside a file goes with it, since that is where
     /// a PEFT export keeps its alpha.
-    pub async fn begin_hub_install(self: &Arc<Self>, http: &reqwest::Client, repo: &str, paths: &[String]) -> Result<()> {
-        let listing = self.hub_files(http, repo).await?;
+    pub async fn begin_hub_install(self: &Arc<Self>, http: &reqwest::Client, repo: &str, paths: &[String], revision: Option<&str>, family: &str) -> Result<()> {
+        let listing = self.hub_files_for(http, repo, family).await?;
+        anyhow::ensure!(revision.is_none_or(|sha| sha == listing.revision), "Repository changed; refresh the file list");
+        let mut seen = std::collections::HashSet::new();
+        let flash = self.engine == FLASH_HUB_FAMILY;
         let leak = |text: String| -> &'static str { Box::leak(text.into_boxed_str()) };
         // one asset per file the user fetches; leaked like the catalogue's,
         // because the shared downloader works on 'static assets
-        let asset = |id: &str, path: &str, bytes: u64| -> &'static Asset {
-            let file = Path::new(path).file_name().and_then(|name| name.to_str()).unwrap_or("adapter.safetensors");
+        let asset = |id: &str, path: &str, file: &str, bytes: u64| -> &'static Asset {
             Box::leak(Box::new(Asset {
                 id: leak(format!("{id}/{file}")),
                 label: leak(file.to_string()),
                 kind: AssetKind::Model,
                 url: leak(format!("{HUB}/{}/resolve/{}/{path}", listing.repo, listing.revision)),
-                relative_path: leak(format!("{id}/{file}")),
+                relative_path: leak(if flash { format!("{id}.safetensors") } else { format!("{id}/{file}") }),
                 bytes,
                 unzip_into: None,
                 marker: "",
@@ -1109,11 +1677,23 @@ impl AdapterLibrary {
             if file.built_in {
                 bail!("{path} is the decoder companion every render already merges; a second copy would merge it twice");
             }
-            let mut assets = vec![asset(&file.adapter_id, &file.path, file.bytes)];
+            if let Some(problem) = &file.weights.problem {
+                bail!("{path}: {problem}");
+            }
+            anyhow::ensure!(!file.slots.is_empty(), "{path} has no compatible adapter slot");
+            anyhow::ensure!(seen.insert(&file.adapter_id), "Duplicate adapter in request");
+            let name = if self.engine == crate::ace::ENGINE_ID {
+                if file.weights.format.as_deref() == Some("lokr") { "lokr_weights.safetensors" } else { "adapter_model.safetensors" }
+            } else {
+                path.rsplit('/').next().unwrap()
+            };
+            let digest = hub_digest(http, &listing, path, file.bytes).await?;
+            let mut assets = vec![DownloadAsset::adapter_catalogue(asset(&file.adapter_id, path, name, file.bytes), Some(leak(digest)))];
             let folder = Path::new(&file.path).parent().and_then(|parent| parent.to_str()).unwrap_or("");
             let config = if folder.is_empty() { "adapter_config.json".to_string() } else { format!("{folder}/adapter_config.json") };
-            if let Some(bytes) = listing.all.get(&config) {
-                assets.push(asset(&file.adapter_id, &config, *bytes));
+            if let Some(bytes) = listing.all.get(&config).filter(|_| !flash) {
+                let digest = hub_digest(http, &listing, &config, *bytes).await?;
+                assets.push(DownloadAsset::adapter_catalogue(asset(&file.adapter_id, &config, "adapter_config.json", *bytes), Some(leak(digest))));
             }
             let stem = Path::new(&file.path).file_stem().and_then(|stem| stem.to_str()).unwrap_or("adapter");
             planned.push(Planned {
@@ -1129,7 +1709,7 @@ impl AdapterLibrary {
                     scales: BTreeMap::new(),
                     range: None,
                     model: file.weights.model.clone(),
-                    slots: Vec::new(),
+                    slots: file.slots.clone(),
                     origin: Origin::Hub { repo: listing.repo.clone(), revision: listing.revision.clone(), file: file.path.clone() },
                     created_at: String::new(),
                 },
@@ -1181,11 +1761,18 @@ impl FolderTarget {
         weight_name: None,
     };
 
-    fn linked_name<'a>(&self, path: &'a Path) -> Option<&'a OsStr> {
-        if let Some(name) = self.weight_name.filter(|_| path.extension() == Some(OsStr::new("safetensors"))) {
-            return Some(OsStr::new(name));
+    fn linked_name<'a>(&self, path: &'a Path) -> Option<Cow<'a, OsStr>> {
+        if is_folder_weight(path) {
+            if let Some(name) = self.weight_name {
+                return Some(Cow::Borrowed(OsStr::new(name)));
+            }
+            if path.extension() != Some(OsStr::new("safetensors")) {
+                let mut name = path.file_stem()?.to_os_string();
+                name.push(".safetensors");
+                return Some(Cow::Owned(name));
+            }
         }
-        path.file_name()
+        path.file_name().map(Cow::Borrowed)
     }
 
     fn detect(files: &[PathBuf]) -> Result<Self> {
@@ -1210,9 +1797,11 @@ impl FolderTarget {
         let declares_dit = declared_slots.is_some_and(|slots| slots.iter().any(|slot| slot == "dit"));
         let has_file = |name| files.iter().any(|file| file.file_name() == Some(OsStr::new(name)));
         let weights: Vec<_> = files.iter()
-            .filter(|file| file.extension() == Some(OsStr::new("safetensors")))
+            .filter(|file| is_folder_weight(file))
             .collect();
-        let has_loader_name = has_file("adapter_model.safetensors") || has_file("lokr_weights.safetensors");
+        let has_loader_name = weights.iter().any(|path| {
+            matches!(path.file_stem().and_then(OsStr::to_str), Some("adapter_model" | "lokr_weights"))
+        });
         let ace_layout = has_loader_name || (has_file("adapter_config.json") && weights.len() == 1);
         let ace_target = |model: &str, weight_name| Self {
             engine: ace::ENGINE_ID,
@@ -1326,6 +1915,10 @@ impl FolderTarget {
     }
 }
 
+fn is_folder_weight(path: &Path) -> bool {
+    path.extension().is_some_and(|extension| extension.eq_ignore_ascii_case("safetensors"))
+}
+
 /// A folder with an adapter manifest or PEFT config is one LoRA. Otherwise
 /// each weight file is a separate candidate.
 fn found_in(folder: &Path, depth: usize) -> Result<Vec<(String, Vec<PathBuf>)>> {
@@ -1345,13 +1938,13 @@ fn found_in(folder: &Path, depth: usize) -> Result<Vec<(String, Vec<PathBuf>)>> 
     let named = |path: &Path| path.file_name().and_then(|name| name.to_str()).map(str::to_owned).unwrap_or_default();
     let mut found = Vec::new();
     if files.iter().any(|file| matches!(named(file).as_str(), META | "adapter_config.json")) {
-        let kept: Vec<PathBuf> = files.iter().filter(|file| matches!(named(file).as_str(), META | "adapter_config.json" | "lora.json") || named(file).ends_with(".safetensors")).cloned().collect();
-        if kept.iter().any(|file| named(file).ends_with(".safetensors")) {
+        let kept: Vec<PathBuf> = files.iter().filter(|file| matches!(named(file).as_str(), META | "adapter_config.json" | "lora.json") || is_folder_weight(file)).cloned().collect();
+        if kept.iter().any(|file| is_folder_weight(file)) {
             found.push((named(folder), kept));
         }
     } else {
         let config = files.iter().find(|file| named(file) == "lora.json").cloned();
-        for file in files.iter().filter(|file| named(file).ends_with(".safetensors")) {
+        for file in files.iter().filter(|file| is_folder_weight(file)) {
             let stem = file.file_stem().and_then(|stem| stem.to_str()).unwrap_or_default().to_owned();
             found.push((stem, std::iter::once(file.clone()).chain(config.clone()).collect()));
         }
@@ -1373,15 +1966,191 @@ mod tests {
     use super::*;
 
     #[test]
-    fn a_header_is_read_from_the_start_or_asked_for_whole() {
-        let json = br#"{"x.lora_A.weight":{"dtype":"F32","shape":[8,64],"data_offsets":[0,2048]}}"#;
-        let mut start = (json.len() as u64).to_le_bytes().to_vec();
-        start.extend_from_slice(json);
-        start.extend_from_slice(&[0; 16]);
-        assert!(matches!(header_in(&start).unwrap(), HeaderRead::Whole(header) if header.contains_key("x.lora_A.weight")));
-        assert!(matches!(header_in(&start[..20]).unwrap(), HeaderRead::Longer(length) if length == json.len() as u64));
-        assert!(header_in(&(65u64 << 20).to_le_bytes()).is_err(), "an oversized header is refused");
-        assert!(header_in(&[1, 2, 3]).is_err(), "a file shorter than the length prefix is refused");
+    fn hub_long_header_range_stops_at_the_last_json_byte() {
+        let cap = crate::music_recipes::adapter::MAX_HEADER_BYTES;
+        assert_eq!(hub_header_end(cap, cap + 8 + 20, cap).unwrap(), cap + 7);
+        assert!(hub_header_end(cap, cap + 7, cap).is_err());
+        assert!(hub_header_end(cap + 1, cap + 100, cap).is_err());
+        assert!(hub_header_end(0, cap + 100, cap).is_err());
+    }
+
+    #[tokio::test]
+    async fn hub_reads_exact_ranges_and_refuses_a_second_response_with_no_range_header() {
+        let mut json = br#"{"__metadata__":{"format":"test"}}"#.to_vec();
+        json.resize(300 << 10, b' ');
+        let length = json.len() as u64;
+        let size = length + 8 + 20;
+        let prefix = length.to_le_bytes();
+        let handler = move |uri: axum::http::Uri, headers: axum::http::HeaderMap| {
+            let json = json.clone();
+            async move {
+                let range = headers.get("range").unwrap().to_str().unwrap();
+                let mut response = axum::http::Response::builder().status(206);
+                let body = if range == "bytes=0-7" {
+                    response = response.header("content-range", format!("bytes 0-7/{size}"));
+                    prefix.to_vec()
+                } else {
+                    assert_eq!(range, format!("bytes=8-{}", length + 7));
+                    if uri.path() == "/valid" {
+                        response = response.header("content-range", format!("bytes 8-{}/{size}", length + 7));
+                    }
+                    json
+                };
+                response.body(axum::body::Body::from(body)).unwrap()
+            }
+        };
+        let router = axum::Router::new().route("/{file}", axum::routing::get(handler));
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = tokio::spawn(async move { axum::serve(listener, router).await.unwrap() });
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let limit = crate::music_recipes::adapter::MAX_HEADER_BYTES;
+        let header = hub_header(&http, &format!("http://{addr}/valid"), size, limit).await.unwrap();
+        assert_eq!(header.payload, 20);
+        assert_eq!(header.tensors["__metadata__"]["format"], "test");
+        let missing = hub_header(&http, &format!("http://{addr}/missing"), size, limit).await;
+        let config = HubConfig::default();
+        let (weights, slots) = describe_hub_file(missing, FLASH_HUB_FAMILY, &config, None);
+        assert!(weights.problem.unwrap().contains("Content-Range"));
+        assert!(slots.is_empty());
+        server.abort();
+    }
+
+    fn hub_peft_fixture(modules: &[&str], width: u64) -> HubHeader {
+        let mut tensors = serde_json::Map::new();
+        let mut offset = 0;
+        for module in modules {
+            let bytes = 4 * width;
+            tensors.insert(format!("{module}.lora_A.weight"), serde_json::json!({
+                "dtype": "F32", "shape": [1, width], "data_offsets": [offset, offset + bytes],
+            }));
+            offset += bytes;
+            tensors.insert(format!("{module}.lora_B.weight"), serde_json::json!({
+                "dtype": "F32", "shape": [width, 1], "data_offsets": [offset, offset + bytes],
+            }));
+            offset += bytes;
+        }
+        HubHeader { tensors, payload: offset }
+    }
+
+    #[test]
+    fn hub_ruach_equal_sizes_do_not_collapse_files_and_both_halves_come_from_tensor_keys() {
+        let repo = "goldhub/Ruach_Studio_LoRAs";
+        let files = [
+            ("instruments/shofar-yt-r16/shofar-yt-r16-e110.safetensors", 58_780_032),
+            ("instruments/duduk-yt-r16/duduk-yt-r16-e140.safetensors", 58_780_032),
+        ];
+        assert_eq!(files[0].1, files[1].1);
+        assert_ne!(hub_adapter_id(repo, files[0].0), hub_adapter_id(repo, files[1].0));
+        let config = HubConfig::default();
+        let (weights, slots) = describe_hub_file(Ok(hub_peft_fixture(&[
+            "text_encoders.model.layers.0.self_attn.qkv_proj",
+            "diffusion_model.model.layers.0.mlp.gate_up_proj",
+        ], 2048)), crate::model_manager::ENGINE_ID, &config, None);
+        assert_eq!(weights.format.as_deref(), Some("lora"));
+        assert_eq!(slots, ["ar", "nar"]);
+    }
+
+    #[test]
+    fn flash_hub_update_checks_the_digest_even_when_size_and_slot_match() {
+        let tmp = tempfile::tempdir().unwrap();
+        let main = Arc::new(AdapterLibrary::new(tmp.path(), crate::model_manager::ENGINE_ID));
+        let root = tmp.path().join("flash");
+        let flash = main.hub_target(FLASH_HUB_FAMILY, Some(root.clone())).unwrap();
+        fs::create_dir_all(&root).unwrap();
+        let repo = "test/flash";
+        let file = "example.safetensors";
+        let id = hub_adapter_id(repo, file);
+        let relative = format!("{id}.safetensors");
+        let target = root.join(&relative);
+        let header = br#"{"lora.scale":{"dtype":"F32","shape":[1],"data_offsets":[0,4]},"blk.0.attn_q.lora_a":{"dtype":"F32","shape":[1,2],"data_offsets":[4,12]},"blk.0.attn_q.lora_b":{"dtype":"F32","shape":[2,1],"data_offsets":[12,20]}}"#;
+        let mut bytes = (header.len() as u64).to_le_bytes().to_vec();
+        bytes.extend_from_slice(header);
+        bytes.extend_from_slice(&[0; 20]);
+        fs::write(&target, &bytes).unwrap();
+        let old = crate::install_record::sha256_of(&target).unwrap();
+        assert!(flash_file_matches(&target, &old, false));
+        assert!(!flash_file_matches(&target, &old, true));
+        *bytes.last_mut().unwrap() = 1;
+        let incoming = tmp.path().join("new");
+        fs::write(&incoming, &bytes).unwrap();
+        let hash = crate::install_record::sha256_of(&incoming).unwrap();
+        assert!(!flash_file_matches(&target, &hash, false));
+        let asset = Box::leak(Box::new(Asset {
+            id: "test/flash/example.safetensors", label: "example", kind: AssetKind::Model,
+            url: "https://example.invalid/example.safetensors", relative_path: relative.leak(),
+            bytes: bytes.len() as u64, unzip_into: None, marker: "", pick: &[], vram_gb: None, note: "",
+        }));
+        let download = DownloadAsset::adapter_catalogue(asset, Some(hash.clone().leak()));
+        let stage = flash.downloader.adapter_staging_path(download);
+        fs::create_dir_all(stage.parent().unwrap()).unwrap();
+        let mut meta = flash.catalog_meta(&catalog().items[0].entry);
+        meta.id = id;
+        meta.slots = vec!["lm".into()];
+        meta.origin = Origin::Hub { repo: repo.into(), revision: "a".repeat(40), file: file.into() };
+        let plan = Planned { meta, assets: vec![download] };
+        fs::write(&stage, b"partial").unwrap();
+        assert!(!flash.publish_catalogue_adapter(&plan).unwrap());
+        assert!(flash_file_matches(&target, &old, false));
+        fs::write(&stage, &bytes).unwrap();
+        assert!(flash.publish_catalogue_adapter(&plan).unwrap());
+        assert!(flash_file_matches(&target, &hash, false));
+        assert!(!stage.exists());
+        assert!(flash.publish_catalogue_adapter(&plan).unwrap());
+    }
+
+    #[test]
+    fn hub_flash_only_accepts_the_native_lm_and_dit_names_and_payload() {
+        let config = HubConfig::default();
+        for (module, slot, format) in [
+            ("blk.0.attn_q", "lm", "flash-lm-lora-v1"),
+            ("backbone.layer.1.gdn.qkv", "dit", "flash-dit-lora-v1"),
+        ] {
+            let mut tensors = serde_json::Map::new();
+            tensors.insert("__metadata__".into(), serde_json::json!({"format": format}));
+            tensors.insert("lora.scale".into(), serde_json::json!({"dtype": "F32", "shape": [1], "data_offsets": [0, 4]}));
+            tensors.insert(format!("{module}.lora_a"), serde_json::json!({"dtype": "F32", "shape": [1, 2], "data_offsets": [4, 12]}));
+            tensors.insert(format!("{module}.lora_b"), serde_json::json!({"dtype": "F32", "shape": [2, 1], "data_offsets": [12, 20]}));
+            let (weights, slots) = describe_hub_file(Ok(HubHeader { tensors: tensors.clone(), payload: 20 }), FLASH_HUB_FAMILY, &config, None);
+            assert_eq!(weights.format.as_deref(), Some("lora"));
+            assert_eq!(slots, [slot]);
+            let (truncated, slots) = describe_hub_file(Ok(HubHeader { tensors, payload: 19 }), FLASH_HUB_FAMILY, &config, None);
+            assert!(truncated.problem.is_some() && slots.is_empty());
+        }
+        // HoppouAI uses the external <layer>/<module>/A|B layout, while
+        // LvW DiT applies its own LoRA hook rather than the native Flash layout.
+        let mut hoppou = HubHeader { tensors: serde_json::Map::new(), payload: 16 };
+        hoppou.tensors.insert("0/attn_q/A".into(), serde_json::json!({"dtype": "F32", "shape": [1, 2], "data_offsets": [0, 8]}));
+        hoppou.tensors.insert("0/attn_q/B".into(), serde_json::json!({"dtype": "F32", "shape": [2, 1], "data_offsets": [8, 16]}));
+        let lvw = hub_peft_fixture(&["backbone.layers.0.attn.q_proj"], 2048);
+        for (repo, header) in [("HoppouAI", hoppou), ("LvW-Music-f4", lvw)] {
+            let (weights, slots) = describe_hub_file(Ok(header), FLASH_HUB_FAMILY, &config, Some(true));
+            assert!(weights.problem.is_some() && slots.is_empty(), "accepted {repo}");
+        }
+    }
+
+    #[test]
+    fn hub_ace_and_minimax_do_not_share_slots_or_infer_a_base_from_generic_keys() {
+        let ace = crate::ace::ENGINE_ID;
+        let minimax = crate::native_minimax::ENGINE_ID;
+        let config = HubConfig::default();
+        let ace_header = || hub_peft_fixture(&["decoder.layers.0.cross_attn.q_proj"], 2048);
+        let minimax_header = || hub_peft_fixture(&[
+            "language_model.model.layers.0.self_attn.q_proj",
+            "diffusion_model.diffusion_transformer.transformer.layers.0.self_attn.to_qkv",
+        ], 2048);
+        let (weights, slots) = describe_hub_file(Ok(ace_header()), ace, &config, None);
+        assert_eq!(weights.model.as_deref(), Some("2b"));
+        assert_eq!(slots, ["dit"]);
+        let (weights, slots) = describe_hub_file(Ok(minimax_header()), minimax, &config, None);
+        assert!(weights.problem.is_none());
+        assert_eq!(slots, ["lm", "dit"]);
+        let mut unknown_base = hub_peft_fixture(&["model.layers.0.self_attn.q_proj"], 2048);
+        unknown_base.tensors.insert("__metadata__".into(), serde_json::json!({"base_model": "Unknown/Audio-Base"}));
+        for (header, family) in [(ace_header(), minimax), (minimax_header(), ace), (unknown_base, minimax)] {
+            let (weights, slots) = describe_hub_file(Ok(header), family, &config, None);
+            assert!(weights.problem.is_some() && slots.is_empty());
+        }
     }
 
     #[test]
@@ -1398,6 +2167,30 @@ mod tests {
         assert_eq!(hub_reference("https://huggingface.co/datasets/a/b"), None);
         assert_eq!(hub_reference("not a link"), None);
         assert_eq!(hub_reference("../etc"), None);
+    }
+
+    #[test]
+    fn hub_targets_are_separate_but_cancel_is_shared() {
+        let temp = tempfile::tempdir().unwrap();
+        let main = Arc::new(AdapterLibrary::new(temp.path(), crate::model_manager::ENGINE_ID));
+        let flash_dir = temp.path().join("models/flash/adapters");
+        let flash = main.hub_target(FLASH_HUB_FAMILY, Some(flash_dir.clone())).unwrap();
+        assert_eq!(flash.root(), flash_dir);
+        assert!(main.hub_target(FLASH_HUB_FAMILY, None).is_err());
+        assert!(main.hub_target("../bad", None).is_err());
+        for family in [crate::ace::ENGINE_ID, crate::native_minimax::ENGINE_ID] {
+            let target = main.hub_target(family, None).unwrap();
+            assert_eq!(target.root(), main.root().join(family));
+            assert_eq!(target.engine, family);
+            assert!(Arc::ptr_eq(&target.installing, &flash.installing));
+        }
+        assert!(!flash_dir.exists());
+        main.downloader.cancel();
+        assert!(flash.downloader.check_cancelled().is_err());
+        for path in ["../a", "x//a", "x/./a", "x\\a", "x?y", "a#b", "x%2fa"] {
+            assert!(!safe_hub_path(path));
+        }
+        assert!(safe_hub_path("группа/voice 1.safetensors"));
     }
 
     #[test]
@@ -1441,7 +2234,7 @@ mod tests {
     #[test]
     fn folder_import_routes_manifests_and_tensor_names_to_the_right_library() {
         let root = tempfile::tempdir().unwrap();
-        let source = root.path().join("source");
+        let source = root.path().join("Старый ACE-Step");
         let legacy = source.join("saved-lora");
         let peft = source.join("ace-peft");
         let minimax = source.join("minimax");
@@ -1449,7 +2242,7 @@ mod tests {
         fs::create_dir(&peft).unwrap();
         fs::create_dir(&minimax).unwrap();
         fs::write(legacy.join("adapter_config.json"), b"{}").unwrap();
-        fs::write(legacy.join("saved-lora.safetensors"), b"fixture").unwrap();
+        fs::write(legacy.join("saved-lora.SafeTensors"), b"fixture").unwrap();
         fs::write(legacy.join(META), serde_json::json!({
             "id": "saved-lora", "engine": crate::ace::ENGINE_ID, "name": "saved-lora", "model": "2b",
             "slots": ["dit"], "origin": {"type": "imported"}
@@ -1468,7 +2261,7 @@ mod tests {
         };
         write_lora(&source.join("planner.safetensors"), "yue2.blk.0.attn_q", 2048);
         write_lora(&source.join("xl.safetensors"), "base_model.model.layers.0.cross_attn.q_proj", 2560);
-        write_lora(&peft.join("adapter_model.safetensors"), "base_model.model.layers.0.self_attn.q_proj", 2048);
+        write_lora(&peft.join("adapter_model.SAFETENSORS"), "base_model.model.layers.0.self_attn.q_proj", 2048);
 
         let library = AdapterLibrary::new(&root.path().join("data"), crate::model_manager::ENGINE_ID);
         let imported = library.import_folder(&source).unwrap();
@@ -1493,6 +2286,8 @@ mod tests {
         assert!(ace.folder(&xl.id).unwrap().join("adapter_model.safetensors").is_file());
         let peft = ace.read_meta(&entry("ace-peft").id).unwrap();
         assert_eq!(peft.model.as_deref(), Some("2b"));
+        assert!(ace.folder(&peft.id).unwrap().join("adapter_model.safetensors").is_file());
+        assert!(legacy.join("saved-lora.SafeTensors").is_file());
         assert_eq!(peft.slots, ["dit"]);
         assert_eq!(ace.installed(None).len(), 3);
 
@@ -1532,9 +2327,277 @@ mod tests {
         AdapterLibrary::new(&root, "yue2-cpp")
     }
 
+    const ABC_SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+    const KAGGLE_FIXTURE: &str = "https://www.kaggle.com/api/v1/models/test/model/pyTorch/main/2/download/weights/main.safetensors";
+
+    fn catalogue_fixture() -> CatalogFileFormat {
+        serde_json::from_str(r#"{
+            "version": 1,
+            "adapters": [{
+                "id": "fixture", "engine": "yue2-cpp", "kind": "other",
+                "name": "Fixture", "description": "Test adapter", "scales": {"ar": 1},
+                "files": [{
+                    "url": "https://huggingface.co/test/repo/resolve/0000000000000000000000000000000000000000/main.safetensors",
+                    "file": "main.safetensors", "bytes": 3
+                }]
+            }]
+        }"#).unwrap()
+    }
+
+    #[test]
+    fn catalogue_v1_accepts_size_only_and_rejects_malformed_sha256() {
+        let mut fixture = catalogue_fixture();
+        assert_eq!(fixture.adapters[0].files[0].sha256, None);
+        assert!(fixture.validate().is_ok());
+        let legacy = fixture.clone().into_index();
+        let root = tempfile::tempdir().unwrap();
+        let library = AdapterLibrary::new(root.path(), "yue2-cpp");
+        let download = legacy.items[0].assets[0];
+        let target = library.downloader.path_of(download.asset);
+        fs::create_dir_all(target.parent().unwrap()).unwrap();
+        fs::write(&target, b"ab").unwrap();
+        assert!(!library.downloader.is_selected_installed(download));
+        fs::write(&target, b"abc").unwrap();
+        assert!(library.downloader.is_selected_installed(download));
+
+        for invalid in [String::new(), "a".repeat(63), "a".repeat(65), "g".repeat(64), ABC_SHA.to_uppercase()] {
+            fixture.adapters[0].files[0].sha256 = Some(invalid);
+            assert!(fixture.validate().unwrap_err().to_string().contains("fixture/main.safetensors"));
+        }
+        fixture.adapters[0].files[0].sha256 = Some(ABC_SHA.into());
+        assert!(fixture.validate().is_ok());
+    }
+
+    #[test]
+    fn remote_hub_family_requires_an_existing_reader_and_declared_bases() {
+        let mut config: HubConfig = serde_json::from_value(serde_json::json!({
+            "label":"Orchid", "adapter_format":"yue2-cpp", "bases":["studio/Orchid"]
+        })).unwrap();
+        assert_eq!(config.reader("orchid"), Some("yue2-cpp"));
+        assert_eq!(config.reader("../other"), None);
+        config.adapter_format = Some("../other".into());
+        assert_eq!(config.reader("orchid"), None);
+        config.adapter_format = Some("yue2-cpp".into());
+        config.bases.clear();
+        assert_eq!(config.reader("orchid"), None);
+    }
+
+    #[test]
+    fn kaggle_catalogue_requires_a_public_versioned_file_size_and_sha256() {
+        let mut fixture = catalogue_fixture();
+        let file = &mut fixture.adapters[0].files[0];
+        file.url = KAGGLE_FIXTURE.into();
+        assert!(fixture.validate().unwrap_err().to_string().contains("missing Kaggle SHA-256"));
+        fixture.adapters[0].files[0].sha256 = Some(ABC_SHA.into());
+        fixture.validate().unwrap();
+
+        for url in [
+            KAGGLE_FIXTURE.replace("www.kaggle.com/", "www.kaggle.com.example.org/"),
+            KAGGLE_FIXTURE.replace("www.kaggle.com/", "www.kaggle.com@example.org/"),
+            KAGGLE_FIXTURE.replace("https:", "http:"),
+            KAGGLE_FIXTURE.replace("/main/2/", "/main/latest/"),
+            KAGGLE_FIXTURE.replace("/main/2/", "/main/0/"),
+            KAGGLE_FIXTURE.replace("/weights/main.safetensors", ""),
+            KAGGLE_FIXTURE.replace("weights/main.safetensors", "%2e%2e/main.safetensors"),
+            KAGGLE_FIXTURE.replace("main.safetensors", "archive.zip"),
+            KAGGLE_FIXTURE.replace("main.safetensors", "adapter_config.json"),
+            format!("{KAGGLE_FIXTURE}?token=not-from-catalogue"),
+        ] {
+            fixture.adapters[0].files[0].url = url.clone();
+            assert!(fixture.validate().is_err(), "accepted {url}");
+        }
+        fixture.adapters[0].files[0].url = KAGGLE_FIXTURE.into();
+        fixture.adapters[0].files[0].bytes = 0;
+        assert!(fixture.validate().is_err());
+    }
+
+    #[test]
+    fn kaggle_catalogue_snapshot_supplies_new_cards_and_their_download_pins() {
+        let temp = tempfile::tempdir().unwrap();
+        let library = AdapterLibrary::new(temp.path(), "yue2-cpp");
+        let mut next = catalogue_fixture();
+        let previous = next.clone().into_index();
+        let mut item = next.adapters[0].clone();
+        item.id = "kaggle-addon".into();
+        item.files[0].url = KAGGLE_FIXTURE.into();
+        item.files[0].sha256 = Some(ABC_SHA.into());
+        next.adapters.push(item);
+        next.validate().unwrap();
+        let next = next.into_index();
+        let ids = vec!["kaggle-addon".into()];
+
+        assert_eq!(library.offered_from(&previous)[0].sources, [CatalogueSource::HuggingFace]);
+        assert!(library.plan_catalogue_install(&previous, &ids).is_err());
+        let offered = library.offered_from(&next);
+        let card = offered.iter().find(|card| card.id == "kaggle-addon").unwrap();
+        assert_eq!(card.sources, [CatalogueSource::Kaggle]);
+        assert_eq!(card.page.as_deref(), Some("https://www.kaggle.com/models/test/model/pyTorch/main/2"));
+
+        let planned = library.plan_catalogue_install(&next, &ids).unwrap();
+        let asset = planned[0].assets[0].check_adapter_pin().unwrap();
+        assert_eq!(asset.asset.url, KAGGLE_FIXTURE);
+        let staged = library.downloader.adapter_staging_path(asset);
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(&staged, b"bad").unwrap();
+        assert!(!library.publish_catalogue_adapter(&planned[0]).unwrap());
+        fs::write(staged, b"abc").unwrap();
+        assert!(library.publish_catalogue_adapter(&planned[0]).unwrap());
+        assert!(library.offered_from(&next).iter().any(|card| card.id == "kaggle-addon" && card.installed));
+    }
+
+    #[test]
+    fn catalogue_group_keeps_complete_adapters_and_preserves_an_incomplete_upgrade() {
+        let root = tempfile::tempdir().unwrap();
+        let library = AdapterLibrary::new(root.path(), "yue2-cpp");
+        let mut data = catalogue_fixture();
+        data.adapters[0].files[0].sha256 = Some(ABC_SHA.into());
+        let mut upgrade = data.adapters[0].clone();
+        upgrade.id = "upgrade".into();
+        upgrade.files.push(CatalogFile {
+            url: "https://huggingface.co/test/repo/resolve/0000000000000000000000000000000000000000/adapter_config.json".into(),
+            file: "adapter_config.json".into(), bytes: 2, sha256: None,
+        });
+        data.adapters.push(upgrade);
+        data.validate().unwrap();
+        let snapshot = data.into_index();
+        let planned: Vec<_> = snapshot.items.iter().map(|item| Planned {
+            meta: library.catalog_meta(&item.entry), assets: item.assets.clone(),
+        }).collect();
+        let current = library.folder("upgrade").unwrap();
+        fs::create_dir_all(&current).unwrap();
+        fs::write(current.join("main.safetensors"), b"old").unwrap();
+        fs::write(current.join("previous.safetensors"), b"previous").unwrap();
+        fs::write(current.join("adapter_config.json"), b"old config").unwrap();
+        fs::write(current.join("notes.txt"), b"keep").unwrap();
+        let previous_meta = AdapterMeta { created_at: "earlier".into(), ..planned[1].meta.clone() };
+        library.write_meta(&previous_meta).unwrap();
+        let put_staged = |download, bytes: &[u8]| {
+            let staged = library.downloader.adapter_staging_path(download);
+            fs::create_dir_all(staged.parent().unwrap()).unwrap();
+            fs::write(staged, bytes).unwrap();
+        };
+        put_staged(planned[0].assets[0], b"abc");
+        put_staged(planned[1].assets[0], b"abc");
+        put_staged(planned[1].assets[1], b"{");
+
+        let (installed, failure) = library.finish_install(&planned, false, false);
+        assert!(installed && failure.is_none());
+        assert!(library.read_meta("fixture").is_some());
+        assert_eq!(fs::read(library.root().join("fixture/main.safetensors")).unwrap(), b"abc");
+        assert_eq!(library.read_meta("upgrade").unwrap().created_at, "earlier");
+        assert_eq!(fs::read(current.join("main.safetensors")).unwrap(), b"old");
+        assert_eq!(fs::read(current.join("adapter_config.json")).unwrap(), b"old config");
+        assert!(current.join("previous.safetensors").is_file());
+
+        put_staged(planned[1].assets[1], b"{}");
+        assert!(library.publish_catalogue_adapter(&planned[1]).unwrap());
+        assert_ne!(library.read_meta("upgrade").unwrap().created_at, "earlier");
+        assert_eq!(fs::read(current.join("main.safetensors")).unwrap(), b"abc");
+        assert_eq!(fs::read(current.join("adapter_config.json")).unwrap(), b"{}");
+        assert_eq!(fs::read(current.join("notes.txt")).unwrap(), b"keep");
+        assert!(!current.join("previous.safetensors").exists());
+    }
+
+    #[test]
+    fn a_fresh_catalogue_adapter_creates_its_library_only_when_ready() {
+        let root = tempfile::tempdir().unwrap();
+        let library = AdapterLibrary::new(root.path(), "yue2-cpp");
+        let snapshot = catalogue_fixture().into_index();
+        let item = &snapshot.items[0];
+        let staged = library.downloader.adapter_staging_path(item.assets[0]);
+        let plan = Planned { meta: library.catalog_meta(&item.entry), assets: item.assets.clone() };
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(&staged, b"ab").unwrap();
+        assert!(!library.publish_catalogue_adapter(&plan).unwrap());
+        assert!(!library.root().exists());
+
+        fs::write(&staged, b"abc").unwrap();
+        assert!(library.publish_catalogue_adapter(&plan).unwrap());
+        assert_eq!(fs::read(library.root().join("fixture/main.safetensors")).unwrap(), b"abc");
+        assert!(library.read_meta("fixture").is_some());
+        assert!(!staged.exists());
+    }
+
+    #[tokio::test]
+    async fn cancelled_catalogue_request_does_not_publish_even_when_its_files_are_ready() {
+        let root = tempfile::tempdir().unwrap();
+        let library = Arc::new(AdapterLibrary::new(root.path(), "yue2-cpp"));
+        let snapshot = catalogue_fixture().into_index();
+        let item = &snapshot.items[0];
+        let staged = library.downloader.adapter_staging_path(item.assets[0]);
+        assert!(!staged.starts_with(library.root()), "the engine only scans the adapter root");
+        fs::create_dir_all(staged.parent().unwrap()).unwrap();
+        fs::write(&staged, b"abc").unwrap();
+        let plan = Planned { meta: library.catalog_meta(&item.entry), assets: item.assets.clone() };
+        let current = library.folder("fixture").unwrap();
+        fs::create_dir_all(&current).unwrap();
+        fs::write(current.join("main.safetensors"), b"old weights").unwrap();
+        fs::write(current.join("former.safetensors"), b"keep").unwrap();
+        library.write_meta(&AdapterMeta { created_at: "earlier".into(), ..plan.meta.clone() }).unwrap();
+        library.start(vec![plan]).unwrap();
+        library.downloader.cancel();
+        tokio::time::timeout(std::time::Duration::from_secs(5), async {
+            while !library.installing().is_empty() {
+                tokio::task::yield_now().await;
+            }
+        }).await.unwrap();
+
+        assert!(staged.is_file());
+        assert_eq!(fs::read(current.join("main.safetensors")).unwrap(), b"old weights");
+        assert_eq!(fs::read(current.join("former.safetensors")).unwrap(), b"keep");
+        assert_eq!(library.read_meta("fixture").unwrap().created_at, "earlier");
+        let progress = library.downloader.active_for(SCOPE).await.unwrap();
+        assert!(progress.done);
+        assert_eq!(progress.error.as_deref(), Some("cancelled"));
+    }
+
+    #[test]
+    fn hub_finds_untagged_loras_but_not_tokenizers_or_base_models() {
+        let data: CatalogFileFormat = serde_json::from_str(include_str!("../../../config/adapter-catalog.json")).unwrap();
+        let config = &data.hub["yue2-cpp"];
+        assert!(config.search.iter().any(|s| s == "yue2"));
+        let repo = "pduncan/YuE2_Deathmetalv1_lora";
+        assert!(config.accepts_repo(repo, &["region:us"], true, &["metal".into()]));
+        assert!(!config.accepts_repo(repo, &[], true, &["jazz".into()]));
+        assert!(!config.accepts_repo("m-a-p/YuE2-3B", &[], true, &[]));
+        for by_name in [true, false] {
+            assert!(!config.accepts_repo("Mothersuperior/yue2-mothersuperior-realaudio-tokenizer-v4",
+                &["yue2", "lora", "tokenizer"], by_name, &[]));
+        }
+    }
+
+    #[test]
+    fn hub_direct_bases_are_family_specific_and_full_models_are_not_adapters() {
+        let snapshot = hub_catalog();
+        assert_eq!(snapshot.hub.len(), 4);
+        for (family, base) in [
+            (crate::model_manager::ENGINE_ID, "m-a-p/YuE2-3B"),
+            (crate::ace::ENGINE_ID, "ACE-Step/Ace-Step1.5"),
+            (crate::ace::ENGINE_ID, "ACE-Music/Ace-Step1.5"),
+            (crate::native_minimax::ENGINE_ID, "MiniMaxAI/MiniMax-Music3"),
+            (FLASH_HUB_FAMILY, "ACE-Music/ACE-Music-V1-Flash"),
+        ] {
+            let direct = format!("base_model:{base}");
+            let adapter = format!("base_model:adapter:{base}");
+            let finetune = format!("base_model:finetune:{base}");
+            for (known, config) in &snapshot.hub {
+                assert_eq!(config.accepts_repo("someone/style", &[&direct, &adapter], false, &[]), known == family);
+                assert!(!config.accepts_repo("someone/a-lora-merge", &[&direct, &finetune, "lora"], false, &[]));
+                assert!(!config.accepts_repo("someone/full-checkpoint", &[&direct, &finetune], false, &[]));
+            }
+        }
+        let ace = &snapshot.hub[crate::ace::ENGINE_ID];
+        assert!(ace.accepts_repo("someone/ace-step-raga-lora", &[], true, &["raga".into()]));
+        assert!(!ace.accepts_repo("someone/ace-step-raga-lora", &["base_model:Other/Unsupported"], true, &[]));
+        let flash = &snapshot.hub[FLASH_HUB_FAMILY];
+        assert!(flash.accepts_repo("someone/ACE-Music-v1-Flash-LM-LoRA", &[], true, &[]));
+        assert!(!ace.accepts_repo("someone/ACE-Music-v1-Flash-LM-LoRA", &[], true, &[]));
+    }
+
     #[test]
     fn the_catalogue_is_complete_and_pinned() {
-        let entries = catalog();
+        let snapshot = catalog();
+        let entries = &snapshot.items;
         assert!(entries.len() > 10);
         for item in entries {
             let entry = &item.entry;
@@ -1637,11 +2700,12 @@ mod tests {
     #[test]
     fn a_catalogue_update_leaves_only_the_new_weights() {
         let library = library("update");
-        let item = catalog().iter().find(|item| item.entry.id == "yue2-slider-metal").expect("the metal slider is catalogued");
+        let snapshot = catalog();
+        let item = snapshot.items.iter().find(|item| item.entry.id == "yue2-slider-metal").expect("the metal slider is catalogued");
         let plan = Planned { meta: library.catalog_meta(&item.entry), assets: item.assets.clone() };
         let folder = library.root().join("yue2-slider-metal");
         fs::create_dir_all(&folder).unwrap();
-        let new_file = item.assets[0].relative_path.rsplit('/').next().unwrap();
+        let new_file = item.assets[0].asset.relative_path.rsplit('/').next().unwrap();
         fs::write(folder.join("metal_distilled_refined_rank8.safetensors"), b"old").unwrap();
         fs::write(folder.join(new_file), b"new").unwrap();
         fs::write(folder.join("adapter.json"), b"{}").unwrap();

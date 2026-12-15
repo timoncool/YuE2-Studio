@@ -4,14 +4,73 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, expect, it, vi } from 'vitest';
 import { EnginesAndUpdates } from './EnginesAndUpdates';
 import { engineCardText } from '../i18n/engineCards';
+import { modelPageLabels } from '../i18n/enginePage';
 import { queryClient } from '../services/studioQueries';
 
+const locale = vi.hoisted(() => ({ language: 'en' as 'de' | 'en' }));
 vi.mock('../context/I18nContext', () => ({
-  useI18n: () => ({ t: (key: string) => key, language: 'en' }),
+  useI18n: () => ({ t: (key: string) => key, language: locale.language }),
 }));
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 afterEach(() => queryClient.clear());
+
+it.each(['en', 'de'] as const)('renders the engine settings in %s without optional status fields', async language => {
+  locale.language = language;
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/v1/components') {
+      return Response.json({ sequence: 12, published: '2026-11-23', source: 'built-in' });
+    }
+    return Response.json({ profiles: [], models: [] });
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () => root.render(
+      <QueryClientProvider client={client}><EnginesAndUpdates focus="engines:updates" /></QueryClientProvider>
+    ));
+    const label = modelPageLabels[language].engines;
+    const panel = Array.from(host.querySelectorAll('section')).find(section => section.getAttribute('aria-label') === label);
+    expect(panel?.hidden).toBe(false);
+    expect(host.textContent).toContain(label);
+    expect(host.textContent).not.toContain('undefined');
+  } finally {
+    await act(async () => root.unmount());
+    locale.language = 'en';
+    vi.unstubAllGlobals();
+  }
+});
+
+it('only activates the catalogue version the user has reviewed', async () => {
+  let applied = false;
+  const snapshot = () => ({ sequence: applied ? 22 : 21, pending_sequence: applied ? null : 22,
+    pending_changes: applied ? [] : ['Night Singer · Orchid'], source: 'downloaded', published: '2026-12-15' });
+  const posts: string[] = [];
+  vi.stubGlobal('fetch', vi.fn(async (url: string, options?: RequestInit) => {
+    if (options?.method === 'POST') posts.push(url);
+    if (url === '/v1/components/apply/22') applied = true;
+    if (url.startsWith('/v1/components')) return Response.json(snapshot());
+    return Response.json({ profiles: [], models: [], plan: null });
+  }));
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  try {
+    await act(async () => root.render(<QueryClientProvider client={client}><EnginesAndUpdates /></QueryClientProvider>));
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(host.textContent).toContain('Night Singer · Orchid');
+    expect(posts).toEqual([]);
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'Apply catalogue')!.click());
+    await act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+    expect(posts).toEqual(['/v1/components/apply/22']);
+    expect(host.textContent).not.toContain('Apply catalogue');
+  } finally {
+    act(() => root.unmount());
+    client.clear();
+    vi.unstubAllGlobals();
+  }
+});
 
 const tab = (host: HTMLElement, value: 'models' | 'engines' | 'storage') =>
   host.querySelector<HTMLButtonElement>(`[role="radio"][data-value="${value}"]`)!;
@@ -84,7 +143,8 @@ it.each([false, true])('checks the release plan after the catalogue refresh (old
       expect(host.textContent).toContain('Old engine');
     }
     expect(request.mock.calls.filter(([url]) => url === '/setup/update')).toHaveLength(2);
-    for (const path of ['/v1/music/audio-cpp/models', '/v1/music/native/hotstep/profiles']) {
+    for (const path of ['/v1/music/audio-cpp/models', '/v1/music/native/hotstep/profiles',
+      '/v1/music/recipes/acemusic-cpp/profiles', '/v1/music/recipes/recipe-v1/profiles']) {
       expect(request.mock.calls.filter(([url]) => url === path)).toHaveLength(2);
     }
     expect(request.mock.calls.some(([url]) => String(url).startsWith('/v1/components/music-engines'))).toBe(false);
@@ -457,14 +517,17 @@ it('groups catalogue variants by family and retains unknown models under their t
   }
 });
 
-it.each(['audio.cpp', 'hotstep'])('installs a recipe from the %s catalogue and cancels the selected download', async engine => {
+it.each(['audio.cpp', 'hotstep', 'acemusic-cpp', 'recipe-v1'])('installs a recipe from the %s catalogue and cancels the selected download', async engine => {
   const native = engine === 'hotstep';
-  const path = native ? '/v1/music/native/hotstep/night-high/install' : '/v1/music/audio-cpp/models/install';
+  const managed = engine === 'acemusic-cpp' || engine === 'recipe-v1';
+  const path = managed ? '/v1/music/recipes/' + engine + '/install'
+    : native ? '/v1/music/native/hotstep/night-high/install' : '/v1/music/audio-cpp/models/install';
   const cancel = native ? '/v1/music/native/hotstep/install' : path;
   const operations: [string, string, string][] = [];
   let installing = false;
   const profile = () => ({
     id: 'night-high', label: 'Night Singer · Runtime · Q8', labels: { en: 'Night Singer' }, roles: { model: 'night_model' },
+    runtime_files: ['night-runtime'], runtime_installed: false, weights_installed: true, catalogue_sequence: 22,
     recipe: { family: 'night', title: 'Night Singer', variant: 'Q8', engine_title: 'Runtime', lyrics: true, fields: [] },
     ready: false, total_bytes: 1000, missing_bytes: 1000, installable: true, install_path: path, adapters: [],
     installing, download: installing ? { downloaded_bytes: 450, total_bytes: 1000, done: false } : null,
@@ -477,7 +540,10 @@ it.each(['audio.cpp', 'hotstep'])('installs a recipe from the %s catalogue and c
       return Response.json({ installing, cancelled: !installing });
     }
     if (url === '/setup/update') return Response.json({ plan: { updated: [], added: [], retired: [] }, job: null });
-    if (url === '/v1/music/audio-cpp/models') return Response.json({ engine_installed: false, models: native ? [] : [profile()] });
+    if (url === '/v1/components') return Response.json({ sequence: 22, published: '2026-12-15' });
+    if (managed && url === '/v1/music/recipes/' + engine + '/profiles') return Response.json({ profiles: [profile(),
+      { ...profile(), id: 'night-other' }, { ...profile(), id: 'not-installed', weights_installed: false, runtime_files: ['another'] }] });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ engine_installed: false, models: native || managed ? [] : [profile()] });
     if (url === '/v1/music/native/hotstep/profiles') return Response.json({ engine_installed: false, profiles: native ? [profile()] : [] });
     if (url.endsWith('/profiles') || url === '/setup/catalog') return Response.json({ profiles: [] });
     return Response.json({});
@@ -491,7 +557,9 @@ it.each(['audio.cpp', 'hotstep'])('installs a recipe from the %s catalogue and c
     await settle();
     const row = host.querySelector('ul[aria-label="Night Singer"]')!;
     expect(row.textContent).toContain('Q8');
-    await act(async () => row.querySelector<HTMLButtonElement>('button')!.click());
+    const updates = host.querySelector('ul[aria-label="Updates"]')!;
+    expect(updates.children).toHaveLength(1);
+    await act(async () => updates.querySelector<HTMLButtonElement>('button')!.click());
     await settle();
     expect(operations).toEqual([[path, 'POST', 'night-high']]);
     expect(row.querySelector('[role="progressbar"]')?.getAttribute('aria-valuenow')).toBe('45');

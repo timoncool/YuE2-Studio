@@ -28,6 +28,8 @@ pub(crate) struct Profile {
     files: [&'static str; 5],
     #[serde(skip)]
     sizes: [u64; 5],
+    #[serde(skip)]
+    pins: [Option<&'static str>; 5],
 }
 
 #[derive(Debug, Serialize)]
@@ -96,6 +98,7 @@ pub(crate) fn profiles() -> Result<&'static [Profile]> {
             let entries = [lm?, depth?, cond?, dit?, vae?];
             let files = entries.map(|file| leak(file.path.rsplit('/').next().unwrap_or(&file.path)));
             let sizes = entries.map(|file| file.bytes);
+            let pins = entries.map(|file| Some(leak(&file.sha256.to_ascii_lowercase())));
             Ok(Profile {
                 id: leak(&set.id),
                 label: leak(label),
@@ -104,6 +107,7 @@ pub(crate) fn profiles() -> Result<&'static [Profile]> {
                 requires_cuda13: set.requires.iter().any(|need| need == "cuda13"),
                 files,
                 sizes,
+                pins,
             })
         })
         .collect::<Result<Vec<_>>>()?;
@@ -186,13 +190,13 @@ impl Profile {
     }
 
     fn files_at<'a>(&'a self, root: &'a Path) -> impl Iterator<Item = (&'static str, bool)> + 'a {
-        // Downloads verify the digest before publishing; discovering or launching an existing
-        // model set must not reread several gigabytes of weights.
+        // Receipts and the file-state cache avoid rehashing unchanged models.
         self.files
             .into_iter()
             .zip(self.sizes)
-            .map(move |(file, expected)| {
-                let exists = crate::downloads::model_file_matches(expected, None, &root.join(file));
+            .zip(self.pins)
+            .map(move |((file, expected), pin)| {
+                let exists = crate::downloads::model_file_matches(expected, pin, &root.join(file));
                 (file, exists)
             })
     }
@@ -543,6 +547,7 @@ mod tests {
             requires_cuda13: false,
             files: ["lm", "depth", "cond", "dit", "vae"],
             sizes: [3; 5],
+            pins: [None; 5],
         };
         let directory = tempfile::tempdir().unwrap();
         let preferred = directory.path().join("preferred");
@@ -574,6 +579,7 @@ mod tests {
                 requires_cuda13: false,
                 files: ["base-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
                 sizes: [3; 5],
+                pins: [None; 5],
             },
             Profile {
                 id: "other",
@@ -583,6 +589,7 @@ mod tests {
                 requires_cuda13: false,
                 files: ["other-lm.gguf", "depth.gguf", "cond.gguf", "dit.gguf", "vae.gguf"],
                 sizes: [3; 5],
+                pins: [None; 5],
             },
         ];
         let directory = tempfile::tempdir().unwrap();
@@ -1121,12 +1128,19 @@ impl Installation {
             .context("MiniMax mm-server is missing. Install the runtime in Create or set YUE_MINIMAX_MM_SERVER_BIN to its executable.")?;
         let models_root = if let Some(files) = replay_files {
             self.roots.iter().find(|root| {
-                files.iter().zip(profile.files).zip(profile.sizes).all(|((file, default), size)| {
+                files.iter().zip(profile.files).zip(profile.sizes).zip(profile.pins).all(|(((file, default), size), pin)| {
                     let path = root.join(file);
                     if file == default {
-                        crate::downloads::model_file_matches(size, None, &path)
+                        crate::downloads::model_file_matches(size, pin, &path)
                     } else {
-                        path.is_file()
+                        // Independently selected components can come from a different
+                        // set. Keep user-supplied, uncatalogued GGUFs usable as before.
+                        profiles().is_ok_and(|list| {
+                            let expected = list.iter().find_map(|p| {
+                                p.files.iter().position(|&name| name == file).map(|i| (p.sizes[i],p.pins[i]))
+                            });
+                            expected.map_or_else(|| path.is_file(), |(size, pin)| crate::downloads::model_file_matches(size, pin, &path))
+                        })
                     }
                 })
             }).map(PathBuf::as_path)

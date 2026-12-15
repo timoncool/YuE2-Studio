@@ -47,13 +47,18 @@ fn pitch_class(name: &str) -> i32 {
     (natural + name.matches('#').count() as i32 - name.matches('b').count() as i32).rem_euclid(12)
 }
 
-/// A quarter-note time in ticks, rounded half to even as the reference does.
+#[cfg(test)]
 pub fn tick(quarters: Q) -> u64 {
-    let numerator = quarters.num() * i64::from(smf::DIVISION);
-    let denominator = quarters.den();
+    tick_at(quarters, smf::DIVISION).unwrap()
+}
+
+/// A quarter-note time in ticks, rounded half to even as the reference does.
+fn tick_at(quarters: Q, division: u32) -> Result<u64, String> {
+    let numerator = i128::from(quarters.num()) * i128::from(division);
+    let denominator = i128::from(quarters.den());
     let (whole, rest) = (numerator.div_euclid(denominator), numerator.rem_euclid(denominator));
     let rounded = if 2 * rest > denominator || (2 * rest == denominator && whole % 2 != 0) { whole + 1 } else { whole };
-    rounded.max(0) as u64
+    u64::try_from(rounded.max(0)).map_err(|_| "the score's position exceeds the MIDI tick range".into())
 }
 
 fn split_symbol(symbol: &str) -> Option<(&str, &str, Option<&str>)> {
@@ -105,14 +110,48 @@ pub fn midi_of(text: &str) -> Result<Vec<u8>, String> {
 /// The score as a MIDI file holding the conductor track and only the lines `keep` names
 /// (`Vocal`, `Ins`, `Chords`), each exactly as the whole file has it.
 pub fn midi_with(text: &str, keep: impl Fn(&str) -> bool) -> Result<Vec<u8>, String> {
+    write_midi(text, keep, None)
+}
+
+/// Restore the source PPQ and tempo events on the converted editor tracks.
+/// Passing the input through would undo the selected parts, grid and octave
+/// changes. The ABC itself still uses its single average tempo.
+pub(super) fn editor_attachment(text: &str, source: &smf::Song, bpm: i64) -> Result<Option<Vec<u8>>, String> {
+    let ordinary_tempo = (60e6 / bpm as f64).round() as u32;
+    let same_tempo = match source.tempos.as_slice() {
+        [] => ordinary_tempo == smf::DEFAULT_TEMPO,
+        [(0, micros)] => *micros == ordinary_tempo,
+        _ => false,
+    };
+    if source.division == smf::DIVISION && same_tempo
+        && abc::parse(text).is_ok_and(|score| i64::from(score.bpm) == bpm)
+    {
+        return Ok(None);
+    }
+    write_midi(text, |_| true, Some(source)).map(Some)
+}
+
+fn write_midi(text: &str, keep: impl Fn(&str) -> bool, source: Option<&smf::Song>) -> Result<Vec<u8>, String> {
     let score = abc::parse(text)?;
     let vocal = &score.voices[abc::VOCAL];
-    let end = tick(vocal.time);
-    let mut conductor = vec![(0, smf::text(smf::NAME, CONDUCTOR)), (0, smf::tempo((60e6 / f64::from(score.bpm)).round() as u32))];
+    let division = source.map_or(smf::DIVISION, |song| song.division);
+    let tick = |quarters| tick_at(quarters, division);
+    let mut end = tick(vocal.time)?;
+    let mut conductor = vec![(0, smf::text(smf::NAME, CONDUCTOR))];
+    if let Some(song) = source {
+        // Before the first tempo event the SMF specification supplies 120 BPM.
+        for &(at, micros) in &song.tempos {
+            conductor.push((at, smf::tempo(micros)));
+            end = end.max(at);
+        }
+    } else {
+        let micros = (60e6 / f64::from(score.bpm)).round() as u32;
+        conductor.push((0, smf::tempo(micros)));
+    }
     let mut meter = None;
     for bar in &vocal.bars {
         if Some(bar.meter) != meter {
-            conductor.push((tick(bar.start), smf::meter(bar.meter.0, bar.meter.1)));
+            conductor.push((tick(bar.start)?, smf::meter(bar.meter.0, bar.meter.1)));
             meter = Some(bar.meter);
         }
     }
@@ -120,13 +159,13 @@ pub fn midi_with(text: &str, keep: impl Fn(&str) -> bool) -> Result<Vec<u8>, Str
     for (start, name) in &vocal.keys {
         if Some(name.as_str()) != key {
             let sharps = abc::key_fifths(name).ok_or_else(|| format!("the key {name} is not one the score format knows"))?;
-            conductor.push((tick(*start), smf::key(sharps, name.ends_with('m'))));
+            conductor.push((tick(*start)?, smf::key(sharps, name.ends_with('m'))));
             key = Some(name);
         }
     }
     for section in sections::sections(text)? {
         if !section.label.is_empty() {
-            conductor.push((tick(section.start), smf::text(smf::MARKER, &section.label)));
+            conductor.push((tick(section.start)?, smf::text(smf::MARKER, &section.label)));
         }
     }
     let mut tracks = vec![conductor];
@@ -137,8 +176,8 @@ pub fn midi_with(text: &str, keep: impl Fn(&str) -> bool) -> Result<Vec<u8>, Str
         }
         let mut events = vec![(0, smf::text(smf::NAME, name)), (0, smf::program(channel, program))];
         for note in notes {
-            events.push((tick(note.start), smf::note_on(channel, note.pitch as u8, velocity)));
-            events.push((tick(note.start + note.duration), smf::note_off(channel, note.pitch as u8)));
+            events.push((tick(note.start)?, smf::note_on(channel, note.pitch as u8, velocity)));
+            events.push((tick(note.start + note.duration)?, smf::note_off(channel, note.pitch as u8)));
         }
         tracks.push(events);
     }
@@ -151,18 +190,35 @@ pub fn midi_with(text: &str, keep: impl Fn(&str) -> bool) -> Result<Vec<u8>, Str
                 continue;
             }
             for pitch in chord_pitches(symbol)? {
-                events.push((tick(*onset), smf::note_on(channel, pitch as u8, velocity)));
-                events.push((tick(stop), smf::note_off(channel, pitch as u8)));
+                events.push((tick(*onset)?, smf::note_on(channel, pitch as u8, velocity)));
+                events.push((tick(stop)?, smf::note_off(channel, pitch as u8)));
             }
         }
         tracks.push(events);
     }
-    smf::write(&tracks, smf::DIVISION, end)
+    smf::write(&tracks, division, end)
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn editor_attachment_keeps_source_division_and_tempo_map_or_returns_the_export_error() {
+        let text = format!(
+            "X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=120\n{}\n{}\nK:C\n% verse\nV: Vocal\nC16|\nV: Ins\nZ|\n",
+            abc::VOICE_LINES[0], abc::VOICE_LINES[1],
+        );
+        let ordinary = smf::Song { division: smf::DIVISION, tempos: vec![(0, 500_000)], ..Default::default() };
+        assert!(editor_attachment(&text, &ordinary, 120).unwrap().is_none());
+        assert!(editor_attachment("incomplete score", &ordinary, 120).is_err());
+
+        let original = smf::Song { division: 960, tempos: vec![(0, 500_000), (960, 610_000)], ..ordinary };
+        let attachment = editor_attachment(&text, &original, 120).unwrap().unwrap();
+        let read = smf::read(&attachment).unwrap();
+        assert_eq!(read.division, original.division);
+        assert_eq!(read.tempos, original.tempos);
+    }
 
     #[test]
     fn chord_symbols_are_held_the_way_the_reader_names_them() {

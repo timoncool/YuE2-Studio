@@ -1,3 +1,4 @@
+import { studioAdditions } from '../../i18n/studioAdditions';
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { invoke } from '@tauri-apps/api/core';
 import { isDesktop } from '../../services/externalLinks';
@@ -66,7 +67,8 @@ export async function openVisualizerWindow(): Promise<void> {
 /** One catalogue for every rendering engine. A DOM menu works in small
  * WebView windows without relying on native select popup placement. */
 export const VisualizerPresetPicker: React.FC = () => {
-  const { t } = useI18n();
+  const { t, language } = useI18n();
+  const labels = studioAdditions[language];
   const [view, setView] = useState(visualizer);
   const [names, setNames] = useState<string[]>([]);
   const [loading, setLoading] = useState(false);
@@ -101,8 +103,8 @@ export const VisualizerPresetPicker: React.FC = () => {
     input.current?.focus({ preventScroll: true });
     window.addEventListener('resize', measure);
     const outside = (event: PointerEvent) => { if (event.target instanceof Node && !root.current?.contains(event.target)) setOpen(false); };
-    document.addEventListener('pointerdown', outside);
-    return () => { window.removeEventListener('resize', measure); document.removeEventListener('pointerdown', outside); };
+    document.addEventListener('pointerdown', outside, true);
+    return () => { window.removeEventListener('resize', measure); document.removeEventListener('pointerdown', outside, true); };
   }, [open]);
   const choose = (change: Partial<VisualizerState>) => {
     setVisualizer(change);
@@ -115,7 +117,7 @@ export const VisualizerPresetPicker: React.FC = () => {
     : view.engine === 'tunnel' ? t('vizTunnel') : view.shaderLook;
   type Entry = { id: string; label: string; active: boolean; change: Partial<VisualizerState> };
   const groups: { title: string; entries: Entry[] }[] = [
-    { title: 'Visual effects', entries: [
+    { title: labels.effects, entries: [
       { id: 'blackhole', label: t('vizBlackHole'), active: view.engine === 'blackhole', change: { engine: 'blackhole' } },
       { id: 'tunnel', label: t('vizTunnel'), active: view.engine === 'tunnel', change: { engine: 'tunnel' } },
       ...SHADER_LOOKS.map(name => ({ id: name, label: name, active: view.engine === 'shaders' && view.shaderLook === name, change: { engine: 'shaders' as const, shaderLook: name } })),
@@ -126,13 +128,13 @@ export const VisualizerPresetPicker: React.FC = () => {
   const query = search.trim().toLowerCase();
   return <div ref={root} className="relative min-w-0" onPointerDown={event => event.stopPropagation()}
     onKeyDown={event => { if (open && event.key === 'Escape') { event.preventDefault(); event.stopPropagation(); setOpen(false); trigger.current?.focus(); } }}>
-    <button ref={trigger} type="button" aria-label="Visualizer preset" aria-expanded={open} onClick={() => { setSearch(''); setOpen(value => !value); }}
+    <button ref={trigger} type="button" aria-label={labels.visualizerPreset} aria-expanded={open} onClick={() => { setSearch(''); setFailure(false); setOpen(value => !value); }}
       className="flex max-w-[min(220px,50vw)] min-w-0 items-center gap-2 rounded border border-zinc-500/40 bg-zinc-900 px-2 py-1 text-xs text-white">
       <span className="truncate">{current}</span><ChevronDown size={13} className="shrink-0" />
     </button>
     {open && <div className="absolute z-[100] rounded-lg border border-zinc-600 bg-zinc-900 p-1 text-white shadow-2xl"
       style={{ width: bounds.width, left: bounds.left, ...(bounds.top ? { top: 'calc(100% + 4px)' } : { bottom: 'calc(100% + 4px)' }) }}>
-      <input ref={input} aria-label="Search visualizer presets" placeholder="Find visualizer preset…" value={search} onChange={event => setSearch(event.target.value)}
+      <input ref={input} aria-label={labels.searchPreset} placeholder={labels.searchPreset} value={search} onChange={event => setSearch(event.target.value)}
         className="mb-1 w-full rounded border border-white/10 bg-black/40 px-2 py-1.5 text-xs outline-none focus:border-pink-500" />
       <div className="overflow-y-auto overscroll-contain" style={{ maxHeight: bounds.height }}>
         {groups.map(group => {
@@ -144,8 +146,8 @@ export const VisualizerPresetPicker: React.FC = () => {
               <span className="min-w-0 flex-1 break-words">{entry.label}</span>{entry.active && <Check size={13} className="shrink-0" />}
             </button>)}</div>;
         })}
-        {loading && <p className="px-2 py-1 text-xs text-zinc-400">Loading MilkDrop presets…</p>}
-        {failure && <p className="px-2 py-1 text-xs text-rose-300">MilkDrop presets could not be loaded.</p>}
+        {loading && <p className="px-2 py-1 text-xs text-zinc-400">{labels.loadingPresets}</p>}
+        {failure && <p className="px-2 py-1 text-xs text-rose-300">{labels.presetError}</p>}
       </div>
     </div>}
   </div>;
@@ -225,8 +227,14 @@ export const VisualizerPanel: React.FC<{ audio: VisualizerAudioSettings }> = ({ 
 
   // fullscreen follows the state, so the agent can ask for it too
   useEffect(() => {
-    if (view.fullscreen && !document.fullscreenElement) void body.current?.requestFullscreen().catch(() => setVisualizer({ fullscreen: false }));
-    if (!view.fullscreen && document.fullscreenElement) void document.exitFullscreen();
+    const panel = body.current;
+    if (view.fullscreen && !document.fullscreenElement && panel) {
+      if (!panel.requestFullscreen) setVisualizer({ fullscreen: false });
+      else void panel.requestFullscreen().catch(() => setVisualizer({ fullscreen: false }));
+    }
+    if (!view.fullscreen && panel && document.fullscreenElement === panel) {
+      void document.exitFullscreen?.().catch(() => {});
+    }
   }, [view.fullscreen]);
   useEffect(() => {
     const left = () => {

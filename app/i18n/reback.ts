@@ -25,6 +25,7 @@ const en = {
   rebackStage_stopped: 'stopped',
   rebackedLabel: '{title} · re-backed',
   rebackReport: 'Cover moved {cents} cents; played at {slowest} to {fastest} of its speed to follow the original.',
+  rebackReportSpeed: 'Playback speed: {slowest}–{fastest}',
   rebackStopped: 'Re-back was stopped.',
   journalKind_reback: 're-back',
 };
@@ -56,6 +57,7 @@ const ru: Strings = {
   rebackStage_stopped: 'остановлено',
   rebackedLabel: '{title} · новый аккомпанемент',
   rebackReport: 'Кавер сдвинут на {cents} центов; играет от {slowest} до {fastest} своей скорости, следуя оригиналу.',
+  rebackReportSpeed: 'Скорость воспроизведения: {slowest}–{fastest}',
   rebackStopped: 'Пересборка остановлена.',
   journalKind_reback: 'новый аккомпанемент',
 };
@@ -85,6 +87,7 @@ const zh: Strings = {
   rebackStage_stopped: '已停止',
   rebackedLabel: '{title} · 重配伴奏',
   rebackReport: '翻唱移调 {cents} 音分；以其速度的 {slowest} 至 {fastest} 播放以跟随原曲。',
+  rebackReportSpeed: '播放速度: {slowest}–{fastest}',
   rebackStopped: '重配伴奏已停止。',
   journalKind_reback: '重配伴奏',
 };
@@ -114,6 +117,7 @@ const ja: Strings = {
   rebackStage_stopped: '停止',
   rebackedLabel: '{title} · 伴奏差し替え',
   rebackReport: 'カバーを {cents} セント移動。原曲に合わせて速度の {slowest}〜{fastest} で再生。',
+  rebackReportSpeed: '再生速度: {slowest}–{fastest}',
   rebackStopped: '伴奏の差し替えを停止しました。',
   journalKind_reback: '伴奏の差し替え',
 };
@@ -143,6 +147,7 @@ const ko: Strings = {
   rebackStage_stopped: '중지됨',
   rebackedLabel: '{title} · 반주 교체',
   rebackReport: '커버를 {cents} 센트 이동; 원곡을 따라 속도의 {slowest}~{fastest}로 재생.',
+  rebackReportSpeed: '재생 속도: {slowest}–{fastest}',
   rebackStopped: '반주 교체가 중지되었습니다.',
   journalKind_reback: '반주 교체',
 };
@@ -172,6 +177,7 @@ const pt: Strings = {
   rebackStage_stopped: 'parado',
   rebackedLabel: '{title} · nova base',
   rebackReport: 'Cover movido {cents} cents; tocado de {slowest} a {fastest} da sua velocidade para seguir o original.',
+  rebackReportSpeed: 'Velocidade de reprodução: {slowest}–{fastest}',
   rebackStopped: 'A nova base foi interrompida.',
   journalKind_reback: 'nova base',
 };
@@ -201,6 +207,7 @@ const de: Strings = {
   rebackStage_stopped: 'angehalten',
   rebackedLabel: '{title} · neue Begleitung',
   rebackReport: 'Das Cover wurde um {cents} Cent verschoben. Das Tempo wurde zwischen {slowest} und {fastest} der Ausgangsgeschwindigkeit an das Original angepasst.',
+  rebackReportSpeed: 'Wiedergabegeschwindigkeit: {slowest}–{fastest}',
   rebackStopped: 'Das Ersetzen der Begleitung wurde angehalten.',
   journalKind_reback: 'Neue Begleitung',
 };
@@ -230,6 +237,7 @@ const hu: Strings = {
   rebackStage_stopped: 'leállítva',
   rebackedLabel: '{title} · új kíséret',
   rebackReport: 'A feldolgozás hangmagasságának változása {cents} cent. A tempó az eredeti követéséhez {slowest} és {fastest} között változott.',
+  rebackReportSpeed: 'Lejátszási sebesség: {slowest}–{fastest}',
   rebackStopped: 'A kíséret cseréje leállt.',
   journalKind_reback: 'új kíséret',
 };

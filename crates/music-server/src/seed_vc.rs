@@ -458,7 +458,9 @@ async fn convert_inner(
                 &audio_pcm::decode_stereo(&stem)?.resampled(rate)?,
             )?;
         }
-        let protected = mix_protecting_pauses(&mut backing, &vocals, &converted)?;
+        let (protected, levels) = mix_protecting_pauses(&mut backing, &vocals, &converted)?;
+        studio_log!("[{}] vocal mix: reference={seconds:.2}s, sample_rate={rate}, original_stem_rate={}, original_reference_rate={}, returned_rate={}, protected={protected}/{frames}, {}",
+            converter.name(), input_audio.rate, reference_audio.rate, artifact.sample_rate, levels.summary());
         let audio = audio_pcm::wav_f32_bytes(&backing)?;
         let (song, commit) = save_take(
             &state.library, &original, converter, queue_take.as_ref(),
@@ -556,14 +558,43 @@ pub(super) fn loudest_start(audio: &audio_post::Stereo, seconds: f64) -> usize {
     let mut sum: f64 = energy[..length].iter().sum();
     let (mut best, mut best_at) = (sum, 0usize);
     let mut at = 0;
-    while at + rate + length <= energy.len() {
-        sum += energy[at + length..at + length + rate].iter().sum::<f64>() - energy[at..at + rate].iter().sum::<f64>();
-        at += rate;
+    while at + length < energy.len() {
+        let step = rate.min(energy.len() - at - length);
+        sum += energy[at + length..at + length + step].iter().sum::<f64>() - energy[at..at + step].iter().sum::<f64>();
+        at += step;
         if sum > best {
             (best, best_at) = (sum, at);
         }
     }
     best_at
+}
+
+/// Compare identical active windows, excluding the backing from the output
+/// measurement. A quiet converter and a loud backing clipping the wet signal
+/// are different problems. Never compensate gain based on these diagnostics.
+#[derive(Default)]
+struct VocalLevels {
+    samples: usize,
+    source: f64,
+    converted: f64,
+    added: f64,
+}
+
+impl VocalLevels {
+    fn summary(&self) -> String {
+        if self.samples == 0 {
+            return "no overlapping active vocal frames".to_owned();
+        }
+        let db = |energy: f64| {
+            if energy == 0.0 {
+                "silent".to_owned()
+            } else {
+                format!("{:.1}", 10.0 * (energy / self.samples as f64).log10())
+            }
+        };
+        format!("active RMS dBFS: source={}, converted={}, added={}",
+            db(self.source), db(self.converted), db(self.added))
+    }
 }
 
 /// Use the original vocal's activity on its original timeline. Keep note tails
@@ -572,7 +603,7 @@ fn mix_protecting_pauses(
     backing: &mut audio_post::Stereo,
     vocal: &audio_post::Stereo,
     converted: &audio_post::Stereo,
-) -> anyhow::Result<usize> {
+) -> anyhow::Result<(usize, VocalLevels)> {
     let frames = backing.frames();
     let rate = backing.rate as usize;
     anyhow::ensure!(
@@ -583,6 +614,13 @@ fn mix_protecting_pauses(
             && frames.abs_diff(converted.frames()) <= rate / 4,
         "The converted vocal does not align with the source song."
     );
+    for (audio, role) in [(&*backing, "backing"), (vocal, "source vocal"), (converted, "converted vocal")] {
+        anyhow::ensure!(
+            audio.left.len() == audio.right.len()
+                && audio.left.iter().chain(&audio.right).all(|sample| sample.is_finite()),
+            "Voice conversion cannot mix invalid {role} samples."
+        );
+    }
     let window = rate / 100;
     let active: Vec<bool> = vocal
         .left
@@ -596,7 +634,7 @@ fn mix_protecting_pauses(
         .collect();
     let mut gains = vec![0.0f32; frames.div_ceil(window) + 1];
     for (index, _) in active
-        .into_iter()
+        .iter().copied()
         .enumerate()
         .filter(|(_, has_voice)| *has_voice)
     {
@@ -606,6 +644,7 @@ fn mix_protecting_pauses(
         }
     }
     let mut protected = 0;
+    let mut levels = VocalLevels::default();
     for index in 0..frames {
         let block = index / window;
         let fraction = (index % window) as f32 / window as f32;
@@ -616,19 +655,33 @@ fn mix_protecting_pauses(
         }
         if let (Some(&left), Some(&right)) = (converted.left.get(index), converted.right.get(index))
         {
-            for (mix, wet) in [
-                (&mut backing.left[index], left),
-                (&mut backing.right[index], right),
+            for (mix, wet, original) in [
+                (&mut backing.left[index], left, vocal.left.get(index)),
+                (&mut backing.right[index], right, vocal.right.get(index)),
             ] {
+                let before = *mix;
                 *mix += (wet * gain).clamp((-1.0 - *mix).min(0.0), (1.0 - *mix).max(0.0));
+                if let Some(&source) = original && active.get(block) == Some(&true) {
+                    levels.samples += 1;
+                    levels.source += f64::from(source).powi(2);
+                    levels.converted += f64::from(wet).powi(2);
+                    levels.added += f64::from(*mix - before).powi(2);
+                }
             }
         }
     }
-    Ok(protected)
+    Ok((protected, levels))
 }
 
 #[cfg(test)]
 mod tests {
+    #[test]
+    fn fractional_tail_can_have_the_loudest_voice_window() {
+        let audio = audio_post::Stereo::new(vec![0.,0.,0.,0.,0.,0.,1.], vec![0.;7], 4);
+        assert_eq!(super::loudest_start(&audio, 1.), 3);
+        let silence = audio_post::Stereo::new(vec![0.;11],vec![0.;11],4);
+        assert_eq!(super::loudest_start(&silence, 1.), 0);
+    }
     use super::*;
 
     #[tokio::test]
@@ -694,10 +747,52 @@ mod tests {
         let vocal = audio_post::Stereo::new(vocal.clone(), vocal, rate);
         let converted = audio_post::Stereo::new(vec![0.4; 990], vec![0.4; 990], rate);
         let mut backing = audio_post::Stereo::new(vec![0.25; 1000], vec![-0.2; 1000], rate);
-        assert!(mix_protecting_pauses(&mut backing, &vocal, &converted).unwrap() > 200);
+        assert!(mix_protecting_pauses(&mut backing, &vocal, &converted).unwrap().0 > 200);
         assert_eq!(backing.frames(), 1000);
         assert_eq!(&backing.left[500..600], &[0.25; 100]);
         assert_eq!(&backing.right[500..600], &[-0.2; 100]);
         assert!(backing.left[300] > 0.5);
+    }
+
+    #[test]
+    fn vocal_diagnostics_distinguish_quiet_conversion_from_no_headroom() {
+        let stereo = |value| audio_post::Stereo::new(vec![value; 1000], vec![value; 1000], 1000);
+        let mut backing = stereo(0.25);
+        let (_, levels) = mix_protecting_pauses(&mut backing, &stereo(0.5), &stereo(0.001)).unwrap();
+        assert_eq!(levels.summary(), "active RMS dBFS: source=-6.0, converted=-60.0, added=-60.0");
+        assert_eq!(backing.left[100], 0.25f32 + 0.001);
+        let mut full = stereo(1.0);
+        let (_, levels) = mix_protecting_pauses(&mut full, &stereo(0.5), &stereo(0.5)).unwrap();
+        assert_eq!(levels.summary(), "active RMS dBFS: source=-6.0, converted=-6.0, added=silent");
+        let mut quiet = stereo(0.25);
+        let (_, levels) = mix_protecting_pauses(&mut quiet, &stereo(0.003), &stereo(0.003)).unwrap();
+        assert_eq!(levels.summary(), "active RMS dBFS: source=-50.5, converted=-50.5, added=-50.5");
+        assert_eq!(quiet.left[100], 0.25f32 + 0.003, "do not amplify quiet input");
+        let (_, levels) = mix_protecting_pauses(&mut full, &stereo(0.0), &stereo(0.5)).unwrap();
+        assert_eq!(levels.samples, 0);
+    }
+
+    #[test]
+    fn vocal_levels_compare_resampled_signals_without_changing_mix_length() {
+        let stereo = |sample, rate| {
+            audio_post::Stereo::new(vec![sample; rate as usize], vec![sample; rate as usize], rate)
+        };
+        let rate = 44_100;
+        let mut backing = stereo(0.2, rate);
+        let vocal = stereo(0.1, 24_000).resampled(rate).unwrap();
+        let mut converted = stereo(0.01, 48_000).resampled(rate).unwrap();
+        let (_, levels) = mix_protecting_pauses(&mut backing, &vocal, &converted).unwrap();
+        assert_eq!(backing.frames(), rate as usize);
+        assert!(levels.samples > 0);
+        assert!([levels.source, levels.converted, levels.added].into_iter().all(f64::is_finite));
+        assert!(levels.source > 50.0 * levels.converted);
+        assert!((backing.left[22_050] - (0.2 + converted.left[22_050])).abs() < 1e-6);
+
+        // Check a late invalid sample is rejected before any mixing occurs.
+        let mut untouched = stereo(0.2, rate);
+        converted.right[44_000] = f32::NAN;
+        let err = mix_protecting_pauses(&mut untouched, &vocal, &converted).err().unwrap();
+        assert!(err.to_string().contains("invalid converted vocal samples"));
+        assert!(untouched.left.iter().chain(&untouched.right).all(|sample| *sample == 0.2));
     }
 }

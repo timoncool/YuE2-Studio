@@ -32,6 +32,28 @@ afterEach(() => {
 
 const song = { id: 's1', title: 'Neon nights', style: 'synth-pop', lyrics: '', tags: [], duration: '1:00', audioUrl: '/a.flac', createdAt: new Date(0) } as unknown as Song;
 
+it('offers only local actions and asks before discarding a paid WAV', async () => {
+  const action = vi.fn(async () => {});
+  const noop = () => {};
+  act(() => root.render(<QueryClientProvider client={queries}>
+    <SongItem song={{ ...song, stage: 'failed', failureCode: 'paid_audio_in_memory' }}
+      isCurrent={false} isSelected={false} isSelectionMode={false} isChecked={false} isLiked={false}
+      isPlaying={false} isOwner={false} onPlay={noop} onSelect={noop} onToggleSelect={noop} onToggleLike={noop}
+      onAddToPlaylist={noop} onPaidAction={action} onResetJob={noop} />
+  </QueryClientProvider>));
+  expect(host.textContent).toContain('Only in memory');
+  const click = async (label: string) => act(async () => {
+    [...document.querySelectorAll('button')].find(button => button.textContent?.trim() === label)!.click();
+  });
+  await click('WAV ↓');
+  await click('Save to library');
+  act(() => host.querySelector<HTMLButtonElement>('button[aria-label="delete"]')!.click());
+  expect(action.mock.calls).toEqual([['wav'], ['recover']]);
+  expect(document.body.textContent).toContain('Delete the unsaved audio?');
+  await click('delete');
+  expect(action.mock.calls).toEqual([['wav'], ['recover'], ['discard']]);
+});
+
 function item(isCurrent: boolean, isPlaying: boolean, onPlay: () => void, track = song) {
   const noop = () => undefined;
   return (

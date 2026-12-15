@@ -26,6 +26,8 @@ ROLES = {
     "audio.cpp": set(),
     # HOT-Step: a set per profile, its roles the files by path inside HOT-Step's folder
     "hotstep": set(),
+    "acemusic-cpp": {"lm", "dit", "decoder"},
+    "recipe-v1": set(),
 }
 MOVING = re.compile(r"/(resolve|raw|blob)/(main|master)/")
 
@@ -97,6 +99,15 @@ def main():
                 if MOVING.search(url):
                     fail(f"{where}: {url} follows a branch; pin a commit")
             files[file_id] = entry
+        # Tools use the same release as the music recipes but keep their own
+        # install records and the shared crate's per-backend library layout.
+        for platform, builds in data.get("audio_tool_servers", {}).items():
+            for folder, source in builds.items():
+                server = data["files"][source]
+                alias = f"audiocpp-{folder}@{platform}"
+                if alias in files or server["kind"] != "runtime" or not server["path"].startswith("audiocpp-server-"):
+                    fail(f"{table.name}: invalid audio.cpp tool server {alias}")
+                files[alias] = dict(server, path="runtime/" + server["path"], unzip_into=folder)
     for file_id in files:
         base, _, platform = file_id.partition("@")
         if platform and platform not in PLATFORMS:
@@ -138,6 +149,12 @@ def main():
         catalogue["engines"] = engines
     if voices is not None:
         catalogue["voices"] = voices
+    adapters = ROOT / "config" / "adapter-catalog.json"
+    if adapters.is_file():
+        catalogue["adapter_catalog"] = json.loads(adapters.read_text(encoding="utf-8"))
+    community = ROOT / "config" / "community-models.json"
+    if community.is_file():
+        catalogue["community_models"] = json.loads(community.read_text(encoding="utf-8"))
     target.parent.mkdir(parents=True, exist_ok=True)
     target.write_text(json.dumps(catalogue, ensure_ascii=False, indent=1) + "\n", encoding="utf-8", newline="\n")
     print(f"[OK] {len(files)} files, {sum(len(s) for s in sets.values())} sets -> {target}")

@@ -60,6 +60,7 @@ impl Stereo {
 
     /// Scales the whole track down when it would clip.
     pub fn keep_below(&mut self, ceiling: f32) {
+        if !ceiling.is_finite() || ceiling < 0.0 { return; }
         let peak = self.peak();
         if peak > ceiling {
             let gain = f64::from(ceiling) / f64::from(peak);

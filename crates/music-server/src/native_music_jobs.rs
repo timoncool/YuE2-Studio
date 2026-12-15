@@ -33,43 +33,279 @@ pub(super) async fn check_prompt(
 type CancelReply = oneshot::Sender<Result<(), String>>;
 pub(super) type CancelSender = mpsc::Sender<CancelReply>;
 
+/// Only these stage codes can be sent for failed Flash jobs. The error chain
+/// stays local and can contain prompts, server replies and filesystem paths.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(super) enum RecipeFailure {
+    Runtime,
+    Model,
+    Timeout,
+    Render,
+    Output,
+    Import,
+}
+
+impl std::fmt::Display for RecipeFailure {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(match self {
+            Self::Runtime => "flash_runtime",
+            Self::Model => "flash_model",
+            Self::Timeout => "flash_timeout",
+            Self::Render => "flash_render",
+            Self::Output => "flash_output",
+            Self::Import => "flash_import",
+        })
+    }
+}
+
+impl std::error::Error for RecipeFailure {}
+
+impl RecipeFailure {
+    pub(super) fn from_error(error: &anyhow::Error) -> Self {
+        error.downcast_ref::<Self>().copied().unwrap_or(Self::Render)
+    }
+}
+
+pub(super) struct ReportModel {
+    engine: &'static str,
+    set: Option<String>,
+    parts: Vec<String>,
+}
+
+impl ReportModel {
+    fn legacy(engine: &'static str, set: &'static str) -> Self {
+        Self { engine, set: Some(set.to_owned()), parts: vec![engine.to_owned()] }
+    }
+
+    /// The profile and roles come from the signed catalogue snapshot used to
+    /// launch this job, not from the request or the current Studio selection.
+    pub(super) fn recipe(engine: &'static str, profile: &str, primary: &'static str, roles: &Value) -> Self {
+        let report_id = |id: &str| {
+            (1..=80).contains(&id.len()) && id.bytes().all(|b| b.is_ascii_alphanumeric() || b"._+-".contains(&b))
+        };
+        let mut parts = vec![engine.to_owned()];
+        if let Some(roles) = roles.as_object() {
+            parts.extend(roles.values().filter_map(Value::as_str).filter(|id| report_id(id)).map(str::to_owned));
+        }
+        if report_id(primary) && !parts.iter().any(|part| part.as_str() == primary) {
+            parts.push(primary.to_owned());
+        }
+        Self { engine, set: report_id(profile).then(|| profile.to_owned()), parts }
+    }
+}
+
 /// Capture the terminal state before releasing the job lock. Audio duration
 /// comes from tracks already imported, including every member of a batch.
-pub(super) struct SongReport {
-    status: MusicJobStatus,
-    tracks: u64,
-    seconds: f64,
+#[derive(Debug, PartialEq)]
+pub(super) enum SongReport {
+    Done { tracks: u64, seconds: f64 },
+    Failed,
+    Cancelled,
+    None,
 }
 
 impl SongReport {
     pub(super) fn from_job(job: &MusicJob) -> Self {
-        Self { status: job.status.clone(), tracks: job.songs.len() as u64, seconds: songs_seconds(&job.songs) }
+        Self::from_status(&job.status, job.songs.len() as u64, songs_seconds(&job.songs))
+    }
+
+    fn from_status(status: &MusicJobStatus, tracks: u64, seconds: f64) -> Self {
+        match status {
+            MusicJobStatus::Completed if tracks > 0 => Self::Done { tracks, seconds },
+            MusicJobStatus::Failed => Self::Failed,
+            MusicJobStatus::Cancelled => Self::Cancelled,
+            _ => Self::None,
+        }
     }
 
     pub(super) async fn record(self, state: &AppState, engine: &'static str, set: &'static str, elapsed: std::time::Duration) {
-        self.record_on(state, engine, set, elapsed, None).await;
+        self.record_on(state, ReportModel::legacy(engine, set), elapsed, None, None).await;
     }
 
-    pub(super) async fn record_on(self, state: &AppState, engine: &'static str, set: &'static str, elapsed: std::time::Duration, backend: Option<&'static str>) {
+    pub(super) async fn record_on(
+        self, state: &AppState, model: ReportModel,
+        elapsed: std::time::Duration, backend: Option<&'static str>, failure: Option<RecipeFailure>,
+    ) {
         let Some(hub) = state.hub.as_ref().map(|hub| hub.for_scheduled_report()) else { return };
-        if let Err(error) = tokio::task::spawn_blocking(move || match self.status {
-            MusicJobStatus::Completed if self.tracks > 0 => {
-                hub.count("songs", self.tracks);
-                hub.count("song_done", 1);
-                if hub.telemetry_on() {
-                    if let Some(backend) = backend {
-                        hub.computes_on(backend);
-                    }
-                    hub.used_models(Some(set), &[engine.to_string()], self.tracks);
-                    hub.worked_on("song", Some(set), self.seconds, elapsed);
-                }
-            }
-            MusicJobStatus::Failed => hub.count("song_failed", 1),
-            MusicJobStatus::Cancelled => hub.count("song_cancelled", 1),
-            _ => {}
+        let engine = model.engine;
+        if let Err(error) = tokio::task::spawn_blocking(move || {
+            self.write_hub(&hub, &model, elapsed, backend, failure);
         }).await {
             studio_log!("[ERROR] recording {engine} job outcome: {error}");
         }
+    }
+
+    fn write_hub(
+        self, hub: &studio_hub_client::Hub, model: &ReportModel,
+        elapsed: std::time::Duration, backend: Option<&str>, failure: Option<RecipeFailure>,
+    ) {
+        match self {
+            Self::Done { tracks, seconds } => {
+                hub.count("songs", tracks);
+                hub.count("song_done", 1);
+                if hub.telemetry_on() {
+                    if let Some(backend @ ("cpu" | "cuda" | "vulkan" | "metal" | "rocm")) = backend {
+                        hub.computes_on(backend);
+                    }
+                    hub.used_models(model.set.as_deref(), &model.parts, tracks);
+                    hub.worked_on("song", model.set.as_deref(), seconds, elapsed);
+                }
+            }
+            Self::Failed => {
+                hub.count("song_failed", 1);
+                if let Some(reason) = failure.filter(|_| hub.telemetry_on()) {
+                    hub.failed("song", &reason.to_string());
+                }
+            }
+            Self::Cancelled => hub.count("song_cancelled", 1),
+            Self::None => {}
+        }
+    }
+}
+
+#[test]
+fn only_a_completed_track_produces_speed_and_failure_details_are_allowlisted() {
+    assert_eq!(SongReport::from_status(&MusicJobStatus::Completed, 1, 12.0),
+        SongReport::Done { tracks: 1, seconds: 12.0 });
+    assert_eq!(SongReport::from_status(&MusicJobStatus::Completed, 0, 12.0), SongReport::None);
+    assert_eq!(SongReport::from_status(&MusicJobStatus::Failed, 1, 12.0), SongReport::Failed);
+    assert_eq!(SongReport::from_status(&MusicJobStatus::Cancelled, 0, 0.0), SongReport::Cancelled);
+
+    let error = anyhow::anyhow!("private raw error").context(RecipeFailure::Model);
+    assert_eq!(RecipeFailure::from_error(&error).to_string(), "flash_model");
+}
+
+#[cfg(test)]
+mod report_tests {
+    use super::*;
+    use serde_json::json;
+    use std::time::Duration;
+    use studio_hub_client::{Hub, HubConfig};
+
+    fn hub_at(path: &std::path::Path) -> Hub {
+        Hub::new(HubConfig {
+            app: PROGRAM_ID.into(),
+            version: "6.0.0".into(),
+            data_dir: path.to_path_buf(),
+            http: reqwest::Client::new(),
+            os_label: "test".into(),
+            gpu: hub_gpu("nvidia", 24.0, "cuda", Some((8, 9))),
+            ui_lang: "en".into(),
+            urls: vec![],
+        }).unwrap().for_scheduled_report()
+    }
+
+    fn today() -> String {
+        chrono::Utc::now().format("%Y-%m-%d").to_string()
+    }
+
+    #[test]
+    fn flash_report_uses_the_profile_parts_measured_seconds_and_observed_device() {
+        for (engine, profile, primary, roles, backend) in [
+            (audio_cpp_music::ENGINE, "ace_music_q8_0", "ace-music-flash-q8_0",
+                json!({"model":"ace-music-flash-q8_0"}), None),
+            (hotstep_cover::ENGINE, "hotstep-flash-q8_0", "ace-music-flash-dit-q8_0",
+                json!({"dit":"ace-music-flash-dit-q8_0", "lm":"ace-music-flash-lm-q8_0", "decoder":"ace-music-flash-decoder-f16"}), Some("cpu")),
+            (music_recipes::ACEMUSIC, "acemusic-flash-bf16", "ace-flash-am-dit-bf16",
+                json!({"dit":"ace-flash-am-dit-bf16", "lm":"ace-flash-am-lm-bf16", "decoder":"ace-flash-am-decoder-f32"}), Some("cuda")),
+        ] {
+            let root = tempfile::tempdir().unwrap();
+            let hub = hub_at(root.path());
+            hub.acknowledge(true);
+            let model = ReportModel::recipe(engine, profile, primary, &roles);
+            SongReport::Done { tracks: 2, seconds: 61.25 }
+                .write_hub(&hub, &model, Duration::from_millis(20_250), backend, None);
+            let report = hub.report_for(&today()).unwrap();
+            assert_eq!(report.schema, 1);
+            assert_eq!(report.gpu.backend, "cuda");
+            assert_eq!(report.gpu.active.as_deref(), backend);
+            assert_eq!(report.counts["songs"], 2);
+            assert_eq!(report.counts["song_done"], 1);
+            assert_eq!(report.counts["song_media_s"], 61);
+            assert_eq!(report.counts["song_work_s"], 20);
+            assert_eq!(report.model_sets.len(), 1);
+            let mut components: Vec<_> = roles.as_object().unwrap().values().map(|id| id.as_str().unwrap()).collect();
+            components.push(engine);
+            components.sort_unstable();
+            let set = &report.model_sets[0];
+            assert_eq!(set.set.as_deref(), Some(profile));
+            assert_eq!(set.count, 2);
+            assert_eq!(set.components.iter().map(String::as_str).collect::<Vec<_>>(), components);
+            assert_eq!(report.speed.len(), 1);
+            let speed = &report.speed[0];
+            assert_eq!(speed.set.as_deref(), Some(profile));
+            assert_eq!((speed.kind.as_str(), speed.media_s, speed.work_s), ("song", 61, 20));
+        }
+    }
+
+    #[test]
+    fn flash_report_keeps_only_fixed_failure_reasons_and_counts_cancel_separately() {
+        let root = tempfile::tempdir().unwrap();
+        let hub = hub_at(root.path());
+        hub.acknowledge(true);
+        let model = ReportModel::recipe(hotstep_cover::ENGINE, "hotstep-flash-q8_0", "dit-q8", &Value::Null);
+        let raw = anyhow::anyhow!("private-canary: prompt, lyrics, ABC and C:/user/file.wav")
+            .context(RecipeFailure::Output);
+        SongReport::Failed.write_hub(&hub, &model, Duration::from_secs(20), Some("cuda"), Some(RecipeFailure::from_error(&raw)));
+        SongReport::Cancelled.write_hub(&hub, &model, Duration::from_secs(10), Some("cuda"), None);
+        let report = hub.report_for(&today()).unwrap();
+        assert_eq!(report.counts["song_failed"], 1);
+        assert_eq!(report.counts["song_cancelled"], 1);
+        assert!(!report.counts.contains_key("song_done"));
+        assert!(report.speed.is_empty() && report.model_sets.is_empty() && report.gpu.active.is_none());
+        assert_eq!(report.failures.len(), 1);
+        assert_eq!(report.failures[0].reason, "flash_output");
+        let sent = serde_json::to_string(&report).unwrap();
+        assert!(!sent.contains("private-canary") && !sent.contains("C:/user/file.wav"));
+        assert_eq!(RecipeFailure::from_error(&anyhow::anyhow!("private-canary")).to_string(), "flash_render");
+    }
+
+    #[test]
+    fn flash_report_does_not_export_unacknowledged_or_opted_out_jobs() {
+        let root = tempfile::tempdir().unwrap();
+        let hub = hub_at(root.path());
+        let model = ReportModel::recipe(music_recipes::ACEMUSIC, "acemusic-flash-bf16", "dit-bf16", &Value::Null);
+        let record = || SongReport::Done { tracks: 1, seconds: 60.0 }
+            .write_hub(&hub, &model, Duration::from_secs(20), Some("cuda"), None);
+        record();
+        assert!(hub.report_for(&today()).is_none());
+
+        hub.acknowledge(true);
+        record();
+        assert_eq!(hub.report_for(&today()).unwrap().counts["songs"], 1);
+        hub.set_telemetry(false);
+        record();
+        SongReport::Failed.write_hub(&hub, &model, Duration::ZERO, None, Some(RecipeFailure::Render));
+        SongReport::Cancelled.write_hub(&hub, &model, Duration::ZERO, None, None);
+        assert!(hub.report_for(&today()).is_none());
+
+        hub.set_telemetry(true);
+        hub.count("fixture", 1);
+        let report = hub.report_for(&today()).unwrap();
+        assert_eq!(report.counts.len(), 1);
+        assert_eq!(report.counts["fixture"], 1);
+        assert!(report.speed.is_empty() && report.model_sets.is_empty() && report.failures.is_empty() && report.gpu.active.is_none());
+    }
+
+    #[test]
+    fn flash_report_does_not_invent_backends_or_publish_paths_and_preserves_legacy_sets() {
+        let root = tempfile::tempdir().unwrap();
+        let hub = hub_at(root.path());
+        hub.acknowledge(true);
+        let model = ReportModel::recipe(audio_cpp_music::ENGINE, "ace_music_test", "primary-q8",
+            &json!({"model":"primary-q8", "not_a_catalogue_id":"private-canary/caption", "invalid":42}));
+        SongReport::Done { tracks: 1, seconds: 12.0 }
+            .write_hub(&hub, &model, Duration::from_secs(3), Some("private-canary"), None);
+        let legacy = ReportModel::legacy(hotstep_cover::ENGINE, "hotstep.minimax");
+        SongReport::Done { tracks: 1, seconds: 30.0 }
+            .write_hub(&hub, &legacy, Duration::from_secs(10), None, None);
+
+        let report = hub.report_for(&today()).unwrap();
+        assert!(report.gpu.active.is_none());
+        assert_eq!(report.speed.len(), 2, "unknown device does not suppress speed");
+        assert_eq!(report.speed[1].set.as_deref(), Some("hotstep.minimax"));
+        assert_eq!(report.model_sets[1].components, [hotstep_cover::ENGINE]);
+        assert!(!serde_json::to_string(&report).unwrap().contains("private-canary"));
     }
 }
 

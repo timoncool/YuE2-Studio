@@ -5,6 +5,8 @@ import { stemNameKey } from '../services/stemName';
 import { karaokeReason, recogniseLyricsFrom, type LyricsHeardFrom } from '../services/karaoke';
 import { AudioWaveform, Check, ChevronLeft, ChevronRight, Clapperboard, Copy, Download, FileAudio, KeyboardMusic, Loader2, Piano, Play, Scissors, SlidersHorizontal, Sparkles, Wand2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { SoundComparison } from './SoundComparison';
+import { soundComparisonWords } from '../i18n/soundComparison';
 import { poll } from '../services/poll';
 import { saveFile } from '../services/saveFile';
 import { tempoAndKey } from '../services/songDownload';
@@ -84,7 +86,7 @@ interface CatalogModel {
 const CONTROL =
   FIELD_CONTROL;
 
-export const TOOL_IDS = ['stems', 'midi', 'restore', 'reback', 'recognise', 'process', 'editor', 'effects', 'foley', 'midi-editor'] as const;
+export const TOOL_IDS = ['stems', 'midi', 'restore', 'reback', 'recognise', 'process', 'analysis', 'editor', 'effects', 'foley', 'midi-editor'] as const;
 export type ToolId = typeof TOOL_IDS[number];
 const TOOL_KEY = 'yue2.tools.tool';
 const transcripts = new Map<string, string>();
@@ -385,6 +387,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
     { id: 'reback', group: 'track', icon: <AudioWaveform size={16} />, title: t('rebackTitle'), hint: t('rebackHint') },
     { id: 'recognise', group: 'track', icon: <FileAudio size={16} />, title: page.recognise, hint: page.navRecognise },
     { id: 'process', group: 'track', icon: <Wand2 size={16} />, title: t('processTitle'), hint: page.navProcess },
+    { id: 'analysis', group: 'track', icon: <AudioWaveform size={16} />, title: soundComparisonWords[language].title, hint: soundComparisonWords[language].intro },
     { id: 'editor', group: 'track', icon: <SlidersHorizontal size={16} />, title: t('audioEditor'), hint: page.navEditor },
     ...(onGenerateEffect ? [
       { id: 'effects' as const, group: 'new' as const, icon: <AudioWaveform size={16} />, title: page.effectsTitle, hint: page.navEffects },
@@ -423,6 +426,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 
   const pane = (() => {
     switch (current.id) {
+      case 'analysis': return <SoundComparison songs={songs} songId={songId} />;
       case 'stems': return (
           <ToolCard icon={<Scissors size={17} />} title={t('stemsTitle')}
           state={status && (downloadingModel ? <ToolState tone="busy">{downloadLabel}</ToolState>

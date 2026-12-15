@@ -417,7 +417,46 @@ async fn send(http: &reqwest::Client, url: &str, range: Option<String>, stop: Op
 }
 
 async fn probe_once(http: &reqwest::Client, url: &str, stop: Option<&AtomicBool>) -> Result<(Plan, String)> {
+    probe_once_with_range_fallback(http, url, stop, is_nvidia_download).await
+}
+
+fn is_nvidia_download(url: &reqwest::Url) -> bool {
+    url.scheme() == "https"
+        && url.host_str() == Some("developer.download.nvidia.com")
+        && url.port().is_none()
+}
+
+async fn probe_once_with_range_fallback(
+    http: &reqwest::Client,
+    url: &str,
+    stop: Option<&AtomicBool>,
+    allows_plain_get: impl Fn(&reqwest::Url) -> bool,
+) -> Result<(Plan, String)> {
     let response = send(http, url, Some("bytes=0-0".into()), stop).await?;
+    // NVIDIA's runtime CDN can refuse the one-byte range even when the same
+    // URL allows a regular GET. This is not a retry of an access denial from
+    // another host, including one reached by a redirect.
+    if response.status() == reqwest::StatusCode::FORBIDDEN
+        && allows_plain_get(response.url())
+        && reqwest::Url::parse(url).is_ok_and(|source| allows_plain_get(&source))
+    {
+        // send has already released its permit; discard the refused body
+        // before asking for another slot.
+        drop(response);
+        let get = send(http, url, None, stop);
+        let response = match stop {
+            Some(stop) => unless_stopped(stop, get).await?,
+            None => get.await?,
+        };
+        let status = response.status();
+        if status != reqwest::StatusCode::OK {
+            let host = response.url().host_str().unwrap_or("unknown host");
+            let message = format!("{host} answered {status} to the plain GET after rejecting the byte-range probe");
+            return Err(Refused::Probe { status, message }.into());
+        }
+        let plan = Plan { total: response.content_length().unwrap_or(0), ranged: false };
+        return Ok((plan, response.url().to_string()));
+    }
     let resolved = response.url().to_string();
     if response.status() == reqwest::StatusCode::PARTIAL_CONTENT {
         let total = response
@@ -834,6 +873,182 @@ async fn whole(http: &reqwest::Client, url: &str, part: &Path, written: Arc<Atom
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const PROBE_FORBIDDEN: &str = "HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n";
+    const PROBE_ARCHIVE: &str = "HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\narchive";
+    const PROBE_PARTIAL: &str = "HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 0-0/7\r\nContent-Length: 1\r\nConnection: close\r\n\r\na";
+
+    struct ProbeFixture {
+        url: String,
+        requests: Arc<Mutex<Vec<String>>>,
+        stalled: Arc<tokio::sync::Notify>,
+    }
+
+    async fn probe_fixture(replies: Vec<Option<&'static str>>) -> ProbeFixture {
+        use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}/archive.zip", listener.local_addr().unwrap());
+        let requests = Arc::new(Mutex::new(Vec::new()));
+        let stalled = Arc::new(tokio::sync::Notify::new());
+        let (observed, signal) = (requests.clone(), stalled.clone());
+        tokio::spawn(async move {
+            for reply in replies {
+                let (socket, _) = listener.accept().await.unwrap();
+                let mut reader = BufReader::new(socket);
+                let mut line = String::new();
+                reader.read_line(&mut line).await.unwrap();
+                let mut fields = line.split_whitespace();
+                let method = fields.next().unwrap();
+                let path = fields.next().unwrap();
+                let mut request = format!("{method} {path}");
+                loop {
+                    line.clear();
+                    if reader.read_line(&mut line).await.unwrap() == 0 || line == "\r\n" {
+                        break;
+                    }
+                    if let Some((name, value)) = line.split_once(':') {
+                        if name.eq_ignore_ascii_case("Range") {
+                            request.push(' ');
+                            request.push_str(value.trim());
+                        }
+                    }
+                }
+                observed.lock().unwrap().push(request);
+
+                let mut socket = reader.into_inner();
+                if let Some(reply) = reply {
+                    socket.write_all(reply.as_bytes()).await.unwrap();
+                    socket.shutdown().await.unwrap();
+                } else {
+                    signal.notify_one();
+                    socket.read_to_end(&mut Vec::new()).await.ok();
+                }
+            }
+        });
+        ProbeFixture { url, requests, stalled }
+    }
+
+    fn fixture_allows_plain_get(url: &reqwest::Url) -> bool {
+        // Exercise the same request path on HTTP loopback without a local TLS server.
+        url.host_str() == Some("127.0.0.1")
+    }
+
+    #[test]
+    fn the_plain_get_exception_is_only_for_the_official_nvidia_https_host() {
+        assert!(is_nvidia_download(&reqwest::Url::parse(
+            "https://developer.download.nvidia.com/compute/cuda/redist/libcufft/archive.zip",
+        ).unwrap()));
+        for url in [
+            "http://developer.download.nvidia.com/archive.zip",
+            "https://developer.download.nvidia.com:444/archive.zip",
+            "https://developer.download.nvidia.com.example/archive.zip",
+            "https://developer.download.nvidia.com@example.test/archive.zip",
+            "https://download.nvidia.com/archive.zip",
+            "https://huggingface.co/archive.zip",
+        ] {
+            assert!(!is_nvidia_download(&reqwest::Url::parse(url).unwrap()), "{url}");
+        }
+    }
+
+    #[tokio::test]
+    async fn a_refused_nvidia_range_probes_and_downloads_the_whole_file() {
+        let fixture = probe_fixture(vec![
+            Some(PROBE_FORBIDDEN),
+            Some("HTTP/1.1 302 Found\r\nLocation: /resolved.zip\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"),
+            Some(PROBE_ARCHIVE),
+            Some(PROBE_ARCHIVE),
+        ]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (plan, resolved) = probe_once_with_range_fallback(&http, &fixture.url, None, fixture_allows_plain_get).await.unwrap();
+        assert!(!plan.ranged);
+        assert_eq!(plan.total, 7);
+        assert_eq!(resolved, fixture.url.replace("/archive.zip", "/resolved.zip"));
+
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("archive.zip.part");
+        fetch(&http, &resolved, &part, plan, Default::default(), Default::default()).await.unwrap();
+        assert_eq!(std::fs::read(&part).unwrap(), b"archive");
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), [
+            "GET /archive.zip bytes=0-0", "GET /archive.zip", "GET /resolved.zip", "GET /resolved.zip",
+        ]);
+    }
+
+    #[tokio::test]
+    async fn a_refusal_of_the_nvidia_plain_get_is_terminal() {
+        let fixture = probe_fixture(vec![Some(PROBE_FORBIDDEN), Some(PROBE_FORBIDDEN)]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = probe_once_with_range_fallback(&http, &fixture.url, None, fixture_allows_plain_get).await.unwrap_err();
+        assert!(matches!(error.downcast_ref::<Refused>(),
+            Some(Refused::Probe { status: reqwest::StatusCode::FORBIDDEN, .. })
+        ));
+        assert!(error.to_string().contains("403 Forbidden to the plain GET after rejecting the byte-range probe"), "{error}");
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0", "GET /archive.zip"]);
+    }
+
+    #[tokio::test]
+    async fn a_refused_range_on_another_host_requests_only_the_range() {
+        let fixture = probe_fixture(vec![Some(PROBE_FORBIDDEN), Some(PROBE_ARCHIVE)]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = probe_with_mirror(&http, &fixture.url, None).await.unwrap_err();
+        assert!(error.to_string().contains("403 Forbidden to the byte-range request"), "{error}");
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0"]);
+    }
+
+    #[tokio::test]
+    async fn a_successful_nvidia_range_uses_the_existing_ranged_plan() {
+        let fixture = probe_fixture(vec![Some(PROBE_PARTIAL), Some(PROBE_ARCHIVE)]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (plan, resolved) = probe_once_with_range_fallback(&http, &fixture.url, None, fixture_allows_plain_get).await.unwrap();
+        assert!(plan.ranged);
+        assert_eq!(plan.total, 7);
+        assert_eq!(resolved, fixture.url);
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0"]);
+    }
+
+    #[tokio::test]
+    async fn a_partial_nvidia_plain_get_is_not_a_whole_file() {
+        let fixture = probe_fixture(vec![Some(PROBE_FORBIDDEN), Some(PROBE_PARTIAL)]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let error = probe_once_with_range_fallback(&http, &fixture.url, None, fixture_allows_plain_get).await.unwrap_err();
+        assert!(error.to_string().contains("206 Partial Content to the plain GET"), "{error}");
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0", "GET /archive.zip"]);
+    }
+
+    #[tokio::test]
+    async fn cancellation_interrupts_the_plain_get_while_waiting_for_headers() {
+        let fixture = probe_fixture(vec![Some(PROBE_FORBIDDEN), None]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let stop = AtomicBool::new(false);
+        let probe = probe_once_with_range_fallback(&http, &fixture.url, Some(&stop), fixture_allows_plain_get);
+        let cancel = async {
+            fixture.stalled.notified().await;
+            stop.store(true, Ordering::Relaxed);
+        };
+        let (result, ()) = tokio::time::timeout(Duration::from_secs(4), async { tokio::join!(probe, cancel) })
+            .await.expect("a stalled plain GET should stop on cancellation");
+        assert_eq!(result.unwrap_err().to_string(), "cancelled");
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0", "GET /archive.zip"]);
+    }
+
+    #[tokio::test]
+    async fn a_truncated_nvidia_whole_download_fails_after_a_successful_probe() {
+        let fixture = probe_fixture(vec![
+            Some(PROBE_FORBIDDEN),
+            Some(PROBE_ARCHIVE),
+            Some("HTTP/1.1 200 OK\r\nContent-Length: 7\r\nConnection: close\r\n\r\nar"),
+        ]).await;
+        let http = reqwest::Client::builder().no_proxy().build().unwrap();
+        let (plan, resolved) = probe_once_with_range_fallback(&http, &fixture.url, None, fixture_allows_plain_get).await.unwrap();
+        assert!(!plan.ranged);
+        assert_eq!(plan.total, 7);
+        let folder = tempfile::tempdir().unwrap();
+        let part = folder.path().join("archive.zip.part");
+        let error = fetch(&http, &resolved, &part, plan, Default::default(), Default::default()).await.unwrap_err();
+        assert!(error.to_string().contains("read download chunk"), "{error}");
+        assert!(std::fs::metadata(&part).unwrap().len() < plan.total);
+        assert_eq!(fixture.requests.lock().unwrap().as_slice(), ["GET /archive.zip bytes=0-0", "GET /archive.zip", "GET /archive.zip"]);
+    }
 
     #[test]
     fn a_manifest_gives_how_far_each_piece_of_its_file_has_come() {

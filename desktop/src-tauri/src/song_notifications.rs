@@ -104,7 +104,7 @@ fn show_windows_balloon(app: &tauri::AppHandle, message: &str) -> Result<(), Str
     data.uFlags = NIF_ICON | NIF_TIP | NIF_MESSAGE;
     data.uCallbackMessage = WM_APP + 0x4A2;
     data.hIcon = unsafe { LoadIconW(std::ptr::null_mut(), IDI_APPLICATION) };
-    data.szTip = wide_field("YuE2 Studio song notifications");
+    data.szTip = wide_field("Ultimate Music Studio song notifications");
     if data.hIcon.is_null() {
         return Err("could not load the system notification icon".into());
     }
@@ -113,7 +113,7 @@ fn show_windows_balloon(app: &tauri::AppHandle, message: &str) -> Result<(), Str
     // reaches it. Trying NIM_ADD each time also heals an Explorer restart.
     unsafe { Shell_NotifyIconW(NIM_ADD, &data) };
     data.uFlags = NIF_INFO;
-    data.szInfoTitle = wide_field("YuE2 Studio");
+    data.szInfoTitle = wide_field("Ultimate Music Studio");
     data.szInfo = wide_field(message);
     data.dwInfoFlags = NIIF_INFO;
     if unsafe { Shell_NotifyIconW(NIM_MODIFY, &data) } == 0 {

@@ -69,6 +69,7 @@ export const RebackTool: React.FC<{
   const [tune, setTune] = useState(true);
   const [busy, setBusy] = useState(false);
   const pendingRun = useRef(false);
+  const generation = useRef(0);
   const [error, setError] = useState<string | null>(null);
   const finished = useRef(onDone);
   finished.current = onDone;
@@ -86,11 +87,12 @@ export const RebackTool: React.FC<{
     const read = async () => {
       if (reading) return;
       reading = true;
+      const requested = generation.current;
       try {
         const response = await fetch('/v1/reback', { headers: SELF_READ });
         if (!response.ok) return;
         const next: RebackStatus = await response.json();
-        if (!alive) return;
+        if (!alive || requested !== generation.current) return;
         setStatus(next);
         const running = Boolean(next.run && !next.run.done);
         // A short track may finish before the first poll sees it running.
@@ -118,7 +120,10 @@ export const RebackTool: React.FC<{
         const problem = await response.json().catch(() => null);
         throw new Error(problem?.error || `HTTP ${response.status}`);
       }
-      if (path === '/v1/reback/start') pendingRun.current = true;
+      if (path === '/v1/reback/start') {
+        generation.current++;
+        pendingRun.current = true;
+      }
     } catch (problem) {
       setError(problem instanceof Error ? problem.message : String(problem));
     } finally {
@@ -137,7 +142,7 @@ export const RebackTool: React.FC<{
   const run = status?.run ?? null;
   const running = Boolean(run && !run.done);
   const needsSplit = !hasVocals && status !== null && !status.separator_ready;
-  const canStart = Boolean(status && songId && coverId) && !running && !busy && !needsSplit;
+  const canStart = Boolean(status && songId && coverId) && !running && !busy && !pendingRun.current && !needsSplit;
   const resultUrl = run?.library_song ? apiUrl(`/v1/library/media/${encodeURIComponent(run.library_song)}`) : null;
   const step = run ? STAGES.indexOf(run.stage) : -1;
   const report = run?.report ?? null;
@@ -215,7 +220,7 @@ export const RebackTool: React.FC<{
           </div>
           {report && (
             <p className="text-[11px] leading-4 text-zinc-500">
-              {t('rebackReport')
+              {t(report.tuning_measured ? 'rebackReport' : 'rebackReportSpeed')
                 .replace('{cents}', `${report.tuning_cents > 0 ? '+' : ''}${report.tuning_cents.toFixed(0)}`)
                 .replace('{slowest}', `${Math.round(report.slowest * 100)}%`)
                 .replace('{fastest}', `${Math.round(report.fastest * 100)}%`)}
@@ -225,7 +230,7 @@ export const RebackTool: React.FC<{
       )}
       {!running && run?.stage === 'stopped' && !error && <p className="mt-3 text-xs text-zinc-500">{t('rebackStopped')}</p>}
       {(run?.error || error) && (
-        <p role="alert" className="mt-3 select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{run?.error || error}</p>
+        <p role="alert" className="mt-3 select-text rounded-lg bg-rose-500/10 px-3 py-2 text-xs text-rose-700 wrap-anywhere dark:text-rose-300">{error || run?.error}</p>
       )}
     </section>
   );

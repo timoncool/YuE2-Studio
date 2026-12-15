@@ -115,6 +115,10 @@ export function setupStatusChanged(): void {
 }
 
 export type CatalogueModel = {
+  weights_installed?: boolean;
+  runtime_installed?: boolean;
+  runtime_files?: string[];
+  catalogue_sequence?: number;
   id: string;
   label?: string;
   name?: string;

@@ -3,7 +3,7 @@ import { Song } from '../services/api';
 import { useI18n } from '../context/I18nContext';
 import type { ReuseSeedMode } from '../services/generationInputs';
 import { ArrowLeft, Play, Pause, MoreHorizontal, Shuffle, Trash2, Pencil, GripVertical, Plus, Search, Check, ListMusic, RotateCcw, Loader2, Rows3, Rows4 } from 'lucide-react';
-import { deleteNativePlaylist, parseDuration, restoreTrashedSong, updateNativePlaylist } from '../services/nativeLibrary';
+import { deleteNativePlaylist, getNativePlaylist, parseDuration, restoreTrashedSong, updateNativePlaylist } from '../services/nativeLibrary';
 import { libraryChanged, updateLibraryPlaylists, useLibraryPlaylists, useLibrarySongs, useLibraryTrashedSongs } from '../services/studioQueries';
 import { named } from '../services/accessibleName';
 import { captionSummary } from '../services/examples';
@@ -25,6 +25,7 @@ interface PlaylistDetailProps {
     playlistId: string;
     onBack: () => void;
     onPlaySong: (song: Song, list?: Song[]) => void;
+    onTogglePlayback?: () => void;
     onCreateHere: () => void;
     onReuseHere: (song: Song, seedMode?: ReuseSeedMode) => void;
     onSelect: (song: Song) => void;
@@ -51,7 +52,7 @@ function shuffled<T>(items: T[]): T[] {
     return copy;
 }
 
-export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBack, onPlaySong, onCreateHere, onReuseHere, onSelect, selectedSong, onToggleLike, onOpenCoverRegen, onSongUpdate, onOpenLibraryTake, currentSong, isPlaying, notify, onError }) => {
+export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBack, onPlaySong, onTogglePlayback, onCreateHere, onReuseHere, onSelect, selectedSong, onToggleLike, onOpenCoverRegen, onSongUpdate, onOpenLibraryTake, currentSong, isPlaying, notify, onError }) => {
     const { t, songCount, language } = useI18n();
     const reorderText = playlistReorderStrings[language];
     const actions = useSongActions();
@@ -84,9 +85,8 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
     const [query, setQuery] = useState('');
 
     // the order is shown at once and kept by the library; when it refuses, the list goes back
-    const saveSongs = async (songIds: string[]): Promise<boolean> => {
-        if (!playlist) return false;
-        const before = playlist;
+    const saveSongs = async (songIds: string[], before = playlist): Promise<boolean> => {
+        if (!before) return false;
         updateLibraryPlaylists(lists => lists.map(entry => (entry.id === before.id ? { ...entry, songIds, song_count: songIds.length } : entry)));
         try {
             const updated = await updateNativePlaylist(before.id, before, songIds);
@@ -108,7 +108,18 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
             if (!saved) return;
             notify(t('removedFromPlaylist').replace('{title}', song.title).replace('{name}', playlist.name), 'success', {
                 label: t('undo'),
-                onClick: () => void saveSongs(ids),
+                onClick: async () => {
+                    // The toast can outlive the view. Undo only this removal, not later edits.
+                    try {
+                        const latest = await getNativePlaylist(playlist.id);
+                        if (!latest || latest.songIds?.includes(song.id)) return;
+                        const restored = [...(latest.songIds ?? [])];
+                        restored.splice(ids.indexOf(song.id), 0, song.id);
+                        await saveSongs(restored, latest);
+                    } catch (error) {
+                        onError(error instanceof Error ? error.message : String(error));
+                    }
+                },
             });
         });
     };
@@ -172,7 +183,7 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
     );
 
     const playable = songs.filter(song => song.audioUrl && !song.isGenerating);
-    const playingHere = Boolean(currentSong && songs.some(song => song.id === currentSong.id));
+    const playingHere = Boolean(onTogglePlayback && currentSong && playable.some(song => song.id === currentSong.id));
     const seconds = songs.reduce((sum, song) => sum + (parseDuration(song.duration) ?? 0), 0);
     const showAdd = adding ?? songs.length === 0;
     const inList = new Set(songs.map(song => song.id));
@@ -243,9 +254,9 @@ export const PlaylistDetail: React.FC<PlaylistDetailProps> = ({ playlistId, onBa
             {/* Actions Bar */}
             <div className="px-4 md:px-8 py-3 md:py-4 bg-black/20 flex items-center gap-3 md:gap-4">
                 <button
-                    onClick={menuActions.play}
+                    onClick={playingHere ? onTogglePlayback : menuActions.play}
                     disabled={!playable.length}
-                    {...named(playable.length ? t('play') : t('playlistNothingToPlay'))}
+                    {...named(!playable.length ? t('playlistNothingToPlay') : playingHere && isPlaying ? t('pause') : t('play'))}
                     className="w-12 h-12 md:w-14 md:h-14 rounded-full bg-green-500 hover:scale-105 transition-transform flex items-center justify-center text-black shadow-lg disabled:cursor-not-allowed disabled:opacity-40 disabled:hover:scale-100"
                 >
                     {playingHere && isPlaying ? <Pause size={24} fill="currentColor" /> : <Play size={24} fill="currentColor" className="ml-1" />}

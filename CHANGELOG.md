@@ -3,6 +3,30 @@
 What changed, newest first. Dates are release dates; the studio is versioned by its
 Windows build.
 
+## 2026-12-15 — 6.0.0
+
+### Added
+
+- **Create songs with ACE Music V1 Flash**: choose Flash in Create, write a style and lyrics or make an instrumental, and listen while the song renders. Flash defaults to Serveurperso’s acemusic.cpp and selects precision based on available GPU memory. On smaller GPUs, Auto loads one model at a time. Switch to audio.cpp or HOT-Step and pick a different precision without changing your usual YuE2 model. The three engines offer ten presets in total. From [pull request #701](https://github.com/timoncool/YuE2-Studio/pull/701) by Code-Explode-Studios.
+- **Inspect the sound of a recording in the library**: run local analysis on a generated or imported song. See the frequency balance, dynamics, stereo field and peaks behind the two indices. These describe the recording, not the artistic quality of a song. MixLens and FFmpeg work on the original file without changing it.
+- **Choose Ruach Studio FTW 4.6B v1 or v2** ([#626](https://github.com/timoncool/YuE2-Studio/issues/626)): select Q8_0, Q6_K or BF16 for generation. The training panel offers a separate training base for each revision with the updated HOT-Step trainer.
+- **Train a Flash LM adapter on CUDA**: choose HOT-Step Flash in the training panel. It generates its own training examples from the styles and lyrics in your dataset, not from the sound of the recordings. You must confirm that step before starting.
+- **Edit lyrics and style in a full-screen window**: open either field in Create for more writing space and adjust the text size with the mouse wheel. From [pull request #703](https://github.com/timoncool/YuE2-Studio/pull/703) by Code-Explode-Studios.
+- **Keep the original vocal over a new backing**: choose a recording and a replacement accompaniment in Tools to align and mix them. From [pull request #701](https://github.com/timoncool/YuE2-Studio/pull/701) by Code-Explode-Studios.
+
+### Changed
+
+- **Update compatible model profiles without reinstalling Studio**: signed catalogue updates can supply presets, controls, files and runtime packages for supported engine protocols, plus LoRA suggestions and Hugging Face search terms. A new protocol still needs a Studio update.
+- **Choose a trainer version for YuE2**: keep the trainer from 5.5 available for earlier runs. Changing the trainer filters the list of compatible bases.
+
+### Fixed
+
+- **Find YuE2 adapters without tags on Hugging Face**: the LoRA page also searches repository names and skips results tagged as tokenizers.
+- **Transcribe vocal melodies longer than 160 seconds**: Studio splits long recordings into overlapping sections and joins the notes into one MIDI file. Cancelling transcription keeps the previous MIDI intact.
+- **Reuse the actual seed and score of a YuE2 song** ([#623](https://github.com/timoncool/YuE2-Studio/issues/623), [#624](https://github.com/timoncool/YuE2-Studio/issues/624)): Repeat prompt recovers the resolved seed and score when saved, and editing the prompt no longer leaves the previous score check blocking generation.
+- **Import MIDI chords with a doubled bass note**: a bass note repeated an octave higher no longer prevents the chord from being recognised. From [pull request #685](https://github.com/timoncool/YuE2-Studio/pull/685) by chengzuopeng.
+- **Open Performance settings and MiniMax in German**: missing German labels could leave the window blank. From [pull request #629](https://github.com/timoncool/YuE2-Studio/pull/629) by Th3Tyr0x.
+
 ## 2026-12-02 — 5.5.0
 
 ### Added

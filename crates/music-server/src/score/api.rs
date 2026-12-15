@@ -118,6 +118,9 @@ pub struct FromMidiRequest {
     data: String,
     #[serde(default)]
     editor: bool,
+    /// The score form can keep an exact tempo beside its integer-BPM ABC.
+    #[serde(default)]
+    preserve_tempo: bool,
     #[serde(default)]
     mode: Option<String>,
     #[serde(default)]
@@ -200,6 +203,10 @@ pub async fn from_midi(Json(request): Json<FromMidiRequest>) -> Answer {
             if let Some(unused_tracks) = unused_tracks {
                 response["unused_tracks"] = json!(unused_tracks);
             }
+            if request.preserve_tempo && !request.editor {
+                let whole = notation::whole_groups(&abc).unwrap_or(abc);
+                return with_editor_tempo(response, export::editor_attachment(&whole, &song, made.facts.bpm));
+            }
             Ok(Json(response))
         }
         Err(reason) => Ok(Json(json!({
@@ -207,6 +214,62 @@ pub async fn from_midi(Json(request): Json<FromMidiRequest>) -> Answer {
             "error": format!("No score could be written from this file: {}.", reason.trim_end_matches('.')),
             "parts": import::parts::describe(&import::parts::parts(&song), None),
         }))),
+    }
+}
+
+fn with_editor_tempo(mut response: Value, attachment: Result<Option<Vec<u8>>, String>) -> Answer {
+    match attachment {
+        Ok(Some(bytes)) if bytes.len() <= LARGEST_MIDI => {
+            response["editor_midi"] = json!(base64::engine::general_purpose::STANDARD.encode(bytes));
+        }
+        Ok(Some(_)) => return problem("The MIDI needed to preserve the original tempo is larger than 8 MB.".into()),
+        Err(reason) => return problem(format!("The original MIDI tempo could not be preserved: {}.", reason.trim_end_matches('.'))),
+        Ok(None) => {}
+    }
+    Ok(Json(response))
+}
+
+#[cfg(test)]
+mod tempo_attachment_tests {
+    use super::*;
+
+    #[test]
+    fn failed_or_oversized_tempo_attachments_are_import_errors() {
+        for (attachment, expected) in [
+            (Err("invalid track".into()), "invalid track"),
+            (Ok(Some(vec![0; LARGEST_MIDI + 1])), "larger than 8 MB"),
+        ] {
+            let Json(result) = with_editor_tempo(json!({ "ok": true, "abc": "score" }), attachment).unwrap();
+            assert_eq!(result["ok"], false);
+            assert!(result["error"].as_str().unwrap().contains(expected));
+            assert!(result.get("abc").is_none() && result.get("editor_midi").is_none());
+        }
+    }
+
+    #[tokio::test]
+    async fn import_attaches_variable_tempo_and_omits_an_unchanged_tempo() {
+        let voice = vec![
+            (0, smf::text(smf::NAME, "Vocal")), (0, smf::note_on(0, 60, 100)),
+            (480, smf::note_off(0, 60)), (480, smf::note_on(0, 62, 100)),
+            (960, smf::note_off(0, 62)),
+        ];
+        for tempos in [vec![(0, 500_000)], vec![(0, 500_000), (480, 630_000)]] {
+            let conductor = tempos.iter().map(|&(at, micros)| (at, smf::tempo(micros))).collect();
+            let source = smf::write(&[conductor, voice.clone()], smf::DIVISION, 960).unwrap();
+            let request: FromMidiRequest = serde_json::from_value(json!({
+                "data": base64::engine::general_purpose::STANDARD.encode(source),
+                "preserve_tempo": true, "mode": "melody", "instrument": "none",
+            })).unwrap();
+            let Json(result) = from_midi(Json(request)).await.unwrap();
+            assert_eq!(result["ok"], true, "{result}");
+            if tempos.len() == 1 {
+                assert!(result.get("editor_midi").is_none(), "{result}");
+            } else {
+                let bytes = base64::engine::general_purpose::STANDARD
+                    .decode(result["editor_midi"].as_str().unwrap()).unwrap();
+                assert_eq!(smf::read(&bytes).unwrap().tempos, tempos);
+            }
+        }
     }
 }
 
@@ -221,12 +284,36 @@ pub async fn midi(Json(request): Json<MidiRequest>) -> Answer {
     }
 }
 
+#[derive(Deserialize)]
+pub struct InstrumentalRequest {
+    abc: String,
+    source: Option<InstrumentalSource>,
+}
+
+#[derive(Deserialize)]
+struct InstrumentalSource {
+    style: String,
+    lyrics: String,
+    cot: String,
+}
+
 /// The score made instrumental: the voice's notes on the instrument, Vocal left with its rests and chords.
-pub async fn instrumental(Json(request): Json<MidiRequest>) -> Answer {
+pub async fn instrumental(Json(request): Json<InstrumentalRequest>) -> Answer {
     too_long(&request.abc)?;
     let edit = edits::read(&request.abc);
     match instrumental::transfer(&edit.score) {
-        Ok(made) => Ok(Json(json!({ "ok": true, "abc": edits::attach(&made.abc, edit.words.as_deref(), edit.keep), "moved": made.moved, "trimmed": made.trimmed, "dropped": made.dropped }))),
+        Ok(made) => {
+            let words = match request.source {
+                Some(source) => edits::instrumental_mark(&edit, &source.style, &source.lyrics, &source.cot),
+                None => edit.words.clone(),
+            };
+            let abc = if made.moved == 0 && words == edit.words {
+                request.abc
+            } else {
+                edits::attach(&made.abc, words.as_deref(), edit.keep)
+            };
+            Ok(Json(json!({ "ok": true, "abc": abc, "moved": made.moved, "trimmed": made.trimmed, "dropped": made.dropped })))
+        }
         Err(reason) => problem(reason),
     }
 }

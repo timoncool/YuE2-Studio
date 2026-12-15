@@ -165,7 +165,8 @@ pub fn pattern_png(pattern: &str, seed: &str, size: u32) -> Result<Vec<u8>> {
 }
 
 fn rasterise(svg: &str, size: u32) -> Result<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default()).context("read the pattern's SVG")?;
+    let tree = resvg::usvg::Tree::from_str(svg, &resvg::usvg::Options::default(), &resvg::usvg::Resolvers::default())
+        .context("read the pattern's SVG")?;
     let mut pixmap = resvg::tiny_skia::Pixmap::new(size, size).ok_or_else(|| anyhow!("a {size}px canvas for the pattern"))?;
     resvg::render(&tree, resvg::tiny_skia::Transform::default(), &mut pixmap.as_mut());
     pixmap.encode_png().context("encode the pattern as PNG")

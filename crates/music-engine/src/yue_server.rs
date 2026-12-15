@@ -471,6 +471,8 @@ pub struct StopOutcome {
 pub struct YueServerSupervisor {
     config: YueServerLaunchConfig,
     child: Option<YueServerChild>,
+    /// A paused engine retains its in-memory generation state.
+    paused: bool,
 }
 
 struct YueServerChild {
@@ -593,7 +595,7 @@ impl YueServerSupervisor {
     pub fn new(config: YueServerLaunchConfig) -> Result<Self> {
         canonical_file(&config.executable, "yue-server executable")?;
         validate_loopback_host(&config.host)?;
-        Ok(Self { config, child: None })
+        Ok(Self { config, child: None, paused: false })
     }
 
     pub fn config(&self) -> &YueServerLaunchConfig {
@@ -609,6 +611,27 @@ impl YueServerSupervisor {
         health_check(&self.config.host, self.config.port, timeout)
     }
 
+    /// Suspension leaves model VRAM allocated but stops the engine's GPU computation.
+    pub fn is_paused(&self) -> bool {
+        self.paused
+    }
+
+    /// Only the child this studio started may be paused; an external listener is never touched.
+    pub fn set_paused(&mut self, paused: bool) -> Result<bool> {
+        self.clear_exited_child()?;
+        let child = self.child.as_ref().context("No studio-owned yue-server process to pause or resume")?;
+        if self.paused != paused {
+            set_process_suspended(&child.process, paused)?;
+            self.paused = paused;
+            note_in_log(if paused {
+                "generation paused; GPU compute stopped (model VRAM stays allocated)"
+            } else {
+                "generation resumed from the same in-memory job"
+            });
+        }
+        Ok(self.paused)
+    }
+
     /// Starts one owned server unless a healthy one already answers on the
     /// loopback endpoint. A live owned child still initialising is waited for,
     /// never duplicated.
@@ -617,6 +640,9 @@ impl YueServerSupervisor {
             return Ok(StartOutcome::ReusedHealthyServer);
         }
         self.clear_exited_child()?;
+        if self.paused && self.child.is_some() {
+            bail!("The owned YuE2 engine is suspended; resume generation first");
+        }
         if self.child.is_some() {
             return self.finish_startup(startup_wait);
         }
@@ -673,6 +699,7 @@ impl YueServerSupervisor {
             .map_err(|error| spawn_error(&self.config.executable, error))?;
         // The engine must not outlive the studio, however the studio ends.
         music_core::process::adopt(&process);
+        self.paused = false;
         self.child = Some(YueServerChild { process, log, output_start });
         self.finish_startup(startup_wait)
     }
@@ -689,15 +716,26 @@ impl YueServerSupervisor {
     /// after the grace period so no engine is left holding the card.
     pub fn stop(&mut self, grace_period: Duration) -> Result<StopOutcome> {
         let Some(YueServerChild { process: child, .. }) = self.child.as_mut() else {
+            self.paused = false;
             return Ok(StopOutcome { was_running: false, graceful: true });
         };
         if let Some(status) = child.try_wait().context("inspect yue-server child")? {
             note_child_exit("the engine had already exited", child.id(), status);
             self.child = None;
+            self.paused = false;
             return Ok(StopOutcome { was_running: false, graceful: true });
         }
 
-        let asked = request_graceful_shutdown(child);
+        // A suspended process cannot receive a graceful shutdown until resumed.
+        let resumed = if self.paused {
+            set_process_suspended(child, false).context("resume the paused engine before shutdown")
+        } else {
+            Ok(())
+        };
+        let asked = resumed.and_then(|()| {
+            self.paused = false;
+            request_graceful_shutdown(child)
+        });
         if let Err(error) = &asked {
             note_in_log(&format!("graceful stop was not delivered ({error}); forcing it"));
         }
@@ -705,6 +743,7 @@ impl YueServerSupervisor {
         while Instant::now() < deadline {
             if child.try_wait().context("wait for yue-server shutdown")?.is_some() {
                 self.child = None;
+                self.paused = false;
                 return Ok(StopOutcome { was_running: true, graceful: true });
             }
             thread::sleep(Duration::from_millis(50));
@@ -712,13 +751,21 @@ impl YueServerSupervisor {
         child.kill().context("force-stop yue-server after grace period")?;
         child.wait().context("wait for force-stopped yue-server")?;
         self.child = None;
+        self.paused = false;
         Ok(StopOutcome { was_running: true, graceful: false })
     }
 
     /// Whether the engine this supervisor started is still a running process: one inside a long step can miss a
     /// health probe and still be at work.
     pub fn process_alive(&mut self) -> bool {
-        self.child.as_mut().is_some_and(|child| matches!(child.process.try_wait(), Ok(None)))
+        match self.child.as_mut().map(|child| child.process.try_wait()) {
+            None | Some(Ok(Some(_))) => {
+                self.paused = false;
+                false
+            }
+            // A failed inspection is not evidence of exit. Keep the resume path.
+            Some(Ok(None) | Err(_)) => true,
+        }
     }
 
     fn clear_exited_child(&mut self) -> Result<()> {
@@ -726,6 +773,7 @@ impl YueServerSupervisor {
             if let Some(status) = child.try_wait().context("inspect yue-server child")? {
                 note_child_exit("the previous engine had exited", child.id(), status);
                 self.child = None;
+                self.paused = false;
             }
         }
         Ok(())
@@ -965,6 +1013,37 @@ fn configure_child_process(command: &mut Command) {
     // The job object `adopt` assigns is what kills it with us on Windows.
 }
 
+/// Suspend the current computation without discarding its generation state.
+#[cfg(windows)]
+fn set_process_suspended(child: &Child, paused: bool) -> Result<()> {
+    use std::os::windows::io::AsRawHandle;
+    #[link(name = "ntdll")]
+    unsafe extern "system" {
+        fn NtSuspendProcess(process: isize) -> i32;
+        fn NtResumeProcess(process: isize) -> i32;
+    }
+    let handle = child.as_raw_handle() as isize;
+    let status = unsafe { if paused { NtSuspendProcess(handle) } else { NtResumeProcess(handle) } };
+    if status != 0 {
+        bail!("Windows could not {} the engine process (NTSTATUS 0x{:08x})", if paused { "suspend" } else { "resume" }, status as u32);
+    }
+    Ok(())
+}
+
+#[cfg(unix)]
+fn set_process_suspended(child: &Child, paused: bool) -> Result<()> {
+    let signal = if paused { libc::SIGSTOP } else { libc::SIGCONT };
+    if unsafe { libc::kill(child.id() as libc::pid_t, signal) } != 0 {
+        return Err(std::io::Error::last_os_error()).context("signal yue-server to pause or resume");
+    }
+    Ok(())
+}
+
+#[cfg(not(any(unix, windows)))]
+fn set_process_suspended(_child: &Child, _paused: bool) -> Result<()> {
+    bail!("This platform does not support pausing generation")
+}
+
 #[cfg(windows)]
 fn request_graceful_shutdown(child: &Child) -> Result<()> {
     use std::os::windows::io::AsRawHandle;
@@ -1190,6 +1269,7 @@ mod tests {
     fn startup_test_child() {
         let Ok(mode) = std::env::var("YUE_STARTUP_TEST_CHILD") else { return };
         match mode.as_str() {
+            "health-only" => serve_health(),
             "ready" => {
                 for stage in 1..=3 {
                     thread::sleep(Duration::from_secs(2));
@@ -1230,6 +1310,14 @@ mod tests {
     }
 
     fn run_startup_test_child(mode: &str, startup_wait: StartupWait) -> Result<StartOutcome> {
+        with_startup_test_child(mode, startup_wait, |_, _| {})
+    }
+
+    fn with_startup_test_child(
+        mode: &str,
+        startup_wait: StartupWait,
+        inspect: impl FnOnce(&mut YueServerSupervisor, u16),
+    ) -> Result<StartOutcome> {
         let root = fresh_directory(mode);
         let log_path = root.join("engine.log");
         fs::write(&log_path, "[studio] ---- starting previous server ----\nFATAL previous start\n").unwrap();
@@ -1257,9 +1345,37 @@ mod tests {
         drop(reserved);
         let outcome = engine.start_child(command, &log_path, startup_wait);
         assert_eq!(engine.pid().is_some(), outcome.is_ok());
+        if outcome.is_ok() {
+            inspect(&mut engine, port);
+        }
         drop(engine);
         fs::remove_dir_all(root).unwrap();
         outcome
+    }
+
+    #[cfg(any(windows, target_os = "linux"))]
+    #[test]
+    fn resuming_generation_keeps_the_same_process_and_in_flight_connection() {
+        let wait = StartupWait { stall: Duration::from_secs(10), cap: Duration::from_secs(30) };
+        with_startup_test_child("health-only", wait, |engine, port| {
+            let pid = engine.pid().unwrap();
+            assert!(engine.set_paused(true).unwrap());
+            assert!(engine.process_alive());
+            assert_eq!(engine.pid(), Some(pid));
+
+            let mut request = TcpStream::connect((DEFAULT_HOST, port)).unwrap();
+            request.write_all(b"GET /health HTTP/1.1\r\nHost: localhost\r\n\r\n").unwrap();
+            request.set_read_timeout(Some(Duration::from_millis(150))).unwrap();
+            let mut status = [0; 12];
+            let error = request.read_exact(&mut status).unwrap_err();
+            assert!(matches!(error.kind(), std::io::ErrorKind::TimedOut | std::io::ErrorKind::WouldBlock));
+
+            assert!(!engine.set_paused(false).unwrap());
+            assert_eq!(engine.pid(), Some(pid));
+            request.set_read_timeout(Some(Duration::from_secs(5))).unwrap();
+            request.read_exact(&mut status).unwrap();
+            assert_eq!(&status, b"HTTP/1.1 200");
+        }).unwrap();
     }
 
     #[test]

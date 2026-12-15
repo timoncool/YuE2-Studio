@@ -1,0 +1,46 @@
+{
+  "files": {
+    "analysis-ffmpeg@windows": {
+      "label": "FFmpeg",
+      "kind": "runtime",
+      "url": "https://github.com/GyanD/codexffmpeg/releases/download/9.0.2/ffmpeg-9.0.2-full_build.zip",
+      "bytes": 257736868,
+      "sha256": "759d0a9831c436a0eb331ad36f236c06cb04aaa0005da46571f0e9d3d9206f6b",
+      "path": "ffmpeg-9.0.2-full_build.zip",
+      "marker": "ffmpeg.exe",
+      "contents": {
+        "ffmpeg.exe": "589e50b766d251afdf181dd664d40bd94407e200b019989fd7468c7d118a28d0"
+      },
+      "pick": [
+        "ffmpeg.exe"
+      ],
+      "note": "Local stereo analysis."
+    },
+    "analysis-ffmpeg@linux": {
+      "label": "FFmpeg",
+      "kind": "runtime",
+      "url": "https://github.com/BtbN/FFmpeg-Builds/releases/download/autobuild-2026-10-31-12-59/ffmpeg-N-128227-g4811625b5f-linux64-gpl.tar.xz",
+      "bytes": 157360624,
+      "sha256": "67929be39bbb696f41d3295686597a439aeac902f61d82be660ccc1453c1fdfb",
+      "path": "ffmpeg-N-128227-g4811625b5f-linux64-gpl.tar.xz",
+      "marker": "ffmpeg",
+      "pick": [
+        "ffmpeg"
+      ],
+      "note": "Local stereo analysis."
+    },
+    "analysis-ffmpeg@macos": {
+      "label": "FFmpeg",
+      "kind": "runtime",
+      "url": "https://ffmpeg.martin-riedl.de/download/macos/arm64/1789931890_9.0.2/ffmpeg.zip",
+      "bytes": 28395699,
+      "sha256": "c8ed4c4e6978a03c485edbfe4e0a5dc2380f8a30bba5150531b31b094492d924",
+      "path": "ffmpeg.zip",
+      "marker": "ffmpeg",
+      "pick": [
+        "ffmpeg"
+      ],
+      "note": "Local stereo analysis."
+    }
+  }
+}

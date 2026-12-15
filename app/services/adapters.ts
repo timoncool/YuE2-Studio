@@ -58,6 +58,8 @@ export interface OfferedAdapter {
   model?: DitFamily | null;
   likes: number;
   downloads: number;
+  /** Download providers declared by the active catalogue; optional for older servers. */
+  sources?: ('hugging_face' | 'kaggle')[];
 }
 
 export interface AdapterDownload {
@@ -69,6 +71,8 @@ export interface AdapterDownload {
 }
 
 export interface AdapterState {
+  hub_families?: Record<string, string>;
+  catalogue_sequence?: number;
   slots: AdapterSlot[];
   installed: InstalledAdapter[];
   catalog: OfferedAdapter[];
@@ -127,6 +131,7 @@ export async function installCatalogAdapters(ids: string[]): Promise<void> {
 
 /** A repository of adapters on Hugging Face. */
 export interface HubRepo {
+  // One repository may contain several incompatible adapter families.
   repo: string;
   author: string;
   likes: number;
@@ -137,6 +142,7 @@ export interface HubRepo {
 
 /** One weight file of a repository and the adapter it becomes. */
 export interface HubFile {
+  slots?: string[];
   path: string;
   bytes: number;
   adapter_id: string;
@@ -163,20 +169,28 @@ async function hubJson<T>(url: string, init?: RequestInit): Promise<T> {
   return body as T;
 }
 
-export async function searchHub(query: string): Promise<HubRepo[]> {
-  return (await hubJson<{ repos: HubRepo[] }>(`/v1/adapters/hub?q=${encodeURIComponent(query)}`)).repos;
+export const HUB_FAMILIES = {
+  'yue2-cpp': 'YuE2',
+  'ace-music-v1-flash': 'ACE Music V1 Flash · HOT-Step',
+  'acestep-cpp': 'ACE-Step',
+  'minimaxmusic-cpp': 'MiniMax Music 3',
+} as const;
+export type HubFamily = string;
+
+export async function searchHub(query: string, family: HubFamily = 'yue2-cpp'): Promise<HubRepo[]> {
+  return (await hubJson<{ repos: HubRepo[] }>(`/v1/adapters/hub?q=${encodeURIComponent(query)}&family=${encodeURIComponent(family)}`)).repos;
 }
 
 /** A repository's files; `reference` may be its id or any link into it, a link to one file naming that file. */
-export async function hubFiles(reference: string): Promise<{ listing: HubListing; file: string | null }> {
-  return hubJson(`/v1/adapters/hub/files?repo=${encodeURIComponent(reference)}`);
+export async function hubFiles(reference: string, family: HubFamily = 'yue2-cpp'): Promise<{ listing: HubListing; file: string | null }> {
+  return hubJson(`/v1/adapters/hub/files?repo=${encodeURIComponent(reference)}&family=${encodeURIComponent(family)}`);
 }
 
-export async function installHubAdapters(repo: string, paths: string[]): Promise<void> {
+export async function installHubAdapters(repo: string, paths: string[], family: HubFamily = 'yue2-cpp', revision?: string): Promise<void> {
   await hubJson('/v1/adapters/hub/install', {
     method: 'POST',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ repo, paths }),
+    body: JSON.stringify({ repo, paths, family, revision }),
   });
 }
 
@@ -240,7 +254,7 @@ export function startingScales(adapter: InstalledAdapter, slots: AdapterSlot[]):
 export function usesFromSettings(settings: Record<string, unknown>): AdapterUse[] {
   const list = settings.adapters;
   if (!Array.isArray(list)) return [];
-  const uses: AdapterUse[] = [];
+  const uses = new Map<string, AdapterUse>();
   for (const item of list) {
     if (!item || typeof item !== 'object') continue;
     const entry = item as Record<string, unknown>;
@@ -251,13 +265,11 @@ export function usesFromSettings(settings: Record<string, unknown>): AdapterUse[
       entry.scales && typeof entry.scales === 'object'
         ? Object.entries(entry.scales as Record<string, unknown>)
         : Object.entries(entry).flatMap(([key, value]) => (key.endsWith('_scale') ? [[key.slice(0, -'_scale'.length), value] as const] : []));
-    const scales: Record<string, number> = {};
-    for (const [slot, value] of source) {
-      if (typeof value === 'number' && Number.isFinite(value)) scales[slot] = value;
-    }
-    uses.push({ id, scales });
+    const scales = Object.fromEntries(source.filter((entry): entry is [string, number] =>
+      typeof entry[1] === 'number' && Number.isFinite(entry[1])));
+    uses.set(id, { id, scales: { ...uses.get(id)?.scales, ...scales } });
   }
-  return uses;
+  return [...uses.values()];
 }
 
 export const megabytes = formatSize;

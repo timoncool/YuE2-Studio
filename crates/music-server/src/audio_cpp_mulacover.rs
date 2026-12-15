@@ -208,17 +208,22 @@ mod tests {
             })
             .unwrap()
             .song;
-        let request = serde_json::from_value(json!({"cover_of": imported.id})).unwrap();
-        let cover = task(&request, &library, false).unwrap();
-        assert_eq!(cover.derived["from"], imported.id);
-        assert_eq!(cover.derived["tool"], "cover");
-        let (body, temp) = cover.into_request().unwrap();
-        let staged = Path::new(body["audio"].as_str().unwrap());
-        assert!(staged.is_file());
-        drop(temp);
-        assert!(!staged.exists());
         let original = library.media_path_for_song(&imported).unwrap();
-        assert_eq!(std::fs::read(original).unwrap(), bytes);
+        for (duration, resumed, expected) in [(Some(20.0), false, 20.0), (Some(40.0), true, 40.0), (None, true, 20.0)] {
+            let request = serde_json::from_value(json!({"cover_of": imported.id, "duration_seconds": duration, "seed": 0})).unwrap();
+            let cover = task(&request, &library, resumed).unwrap();
+            assert_eq!(cover.derived["from"], imported.id);
+            assert_eq!(cover.derived["tool"], "cover");
+            let (body, temp) = cover.into_request().unwrap();
+            assert_eq!(body["options"]["duration_sec"], expected);
+            assert_eq!(body["seed"], 0);
+            assert!(body.get("duration_seconds").is_none());
+            let staged = Path::new(body["audio"].as_str().unwrap());
+            assert!(staged.is_file());
+            drop(temp);
+            assert!(!staged.exists());
+            assert_eq!(std::fs::read(&original).unwrap(), bytes);
+        }
     }
 
     #[test]

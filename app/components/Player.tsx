@@ -305,7 +305,7 @@ export const Player: React.FC<PlayerProps> = ({
                                     <span className="pointer-events-none relative block px-3 py-1.5">
                                         {line.words.map((word, wordIndex) => (
                                             <React.Fragment key={wordIndex}>
-                                                {wordIndex > 0 && ' '}
+                                                {wordIndex > 0 && !word.joined && ' '}
                                                 <button
                                                     type="button"
                                                     aria-disabled={!lyricsSeekable || undefined}

@@ -43,6 +43,7 @@ class BuildCatalogueTest(unittest.TestCase):
         generated = json.loads(self.output.read_bytes())
         self.assertEqual(generated["product"], "yue2-studio")
         self.assertTrue(generated["engines"])
+        self.assertEqual(generated["adapter_catalog"], json.loads((build_catalogue.ROOT / "config" / "adapter-catalog.json").read_bytes()))
 
     def assemble(self, engines):
         (self.sources / "engines.json").write_text(json.dumps({"engines": engines}), encoding="utf-8")

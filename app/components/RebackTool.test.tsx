@@ -57,6 +57,9 @@ describe('RebackTool', () => {
     const options = [...document.querySelectorAll('[role="option"]')].map(option => option.textContent);
     expect(options).toEqual(['Cover two', 'Cover one']);
     await click(button('rebackStart'));
+    expect(button('rebackStart')!.disabled).toBe(true);
+    await click(button('rebackStart'));
+    expect(calls.filter(call => call.path === '/v1/reback/start')).toHaveLength(1);
     const start = calls.find(call => call.path === '/v1/reback/start');
     expect(start?.body).toMatchObject({ song_id: 'orig', cover_id: 'c2', align_on: 'stems', vocal_gain_db: 0, backing_gain_db: 0, tune: true });
   });

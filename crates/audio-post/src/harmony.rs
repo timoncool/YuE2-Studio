@@ -176,6 +176,10 @@ impl HarmonizeSettings {
 /// `ratio`, higher by `ratio`. The vocoder then lengthens by `ratio`, leaving
 /// the original length and the shifted pitch.
 pub fn shift_channel(x: &[f32], rate: u32, semitones: f32) -> Result<Vec<f32>> {
+    shift_with_grains(x, rate, semitones, &mut Vec::new())
+}
+
+fn shift_with_grains(x: &[f32], rate: u32, semitones: f32, grains: &mut Vec<usize>) -> Result<Vec<f32>> {
     if !semitones.is_finite() {
         bail!("a shift needs a number of semitones");
     }
@@ -187,7 +191,7 @@ pub fn shift_channel(x: &[f32], rate: u32, semitones: f32) -> Result<Vec<f32>> {
         return Ok(x.to_vec());
     }
     if !(0.25..=4.0).contains(&ratio) {
-        bail!("a harmony voice may only shift between 4 and 48 semitones");
+        bail!("a harmony voice may only shift between -24 and +24 semitones");
     }
     // 1. the pitch. The resampler preserves frequency in Hz, so the shift comes
     // from the *length* it produces: resampling by `ratio` shortens the track
@@ -198,6 +202,9 @@ pub fn shift_channel(x: &[f32], rate: u32, semitones: f32) -> Result<Vec<f32>> {
     // is wide on purpose: a downward shift needs a rate ABOVE the original,
     // and clamping to `rate` would quietly turn a shift down into no shift.
     let declared = declared_rate(rate, ratio);
+    if (f64::from(declared) * ratio / f64::from(rate) - 1.0).abs() > 0.001 {
+        bail!("cannot represent this pitch at the source sample rate");
+    }
     let pitched = resample::mono(x, rate, declared).context("resample to move the pitch")?;
     // 2. the length back again, pitch untouched.
     // The resample left a track `1 / ratio` as long as it started, so the
@@ -205,7 +212,7 @@ pub fn shift_channel(x: &[f32], rate: u32, semitones: f32) -> Result<Vec<f32>> {
     // factor does in both directions, since dividing and multiplying by it are
     // inverses. (For a shift up the resample shortened the track and the
     // vocoder lengthens it; for a shift down it is the other way round.)
-    stretch(&pitched, ratio, x.len())
+    stretch_with_grains(&pitched, f64::from(rate) / f64::from(declared), x.len(), grains)
 }
 
 /// The sample rate to declare for a shift of `ratio`.
@@ -272,7 +279,12 @@ fn declared_rate(rate: u32, ratio: f64) -> u32 {
 /// and crossfading it over the previous one, so each piece keeps the pitch it
 /// came with and the crossfade hides the join. It needs no phase estimate, so
 /// there is nothing in it to drift.
+#[cfg(test)]
 fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
+    stretch_with_grains(x, factor, wanted, &mut Vec::new())
+}
+
+fn stretch_with_grains(x: &[f32], factor: f64, wanted: usize, grains: &mut Vec<usize>) -> Result<Vec<f32>> {
     if x.is_empty() || wanted == 0 {
         return Ok(vec![0.0; wanted]);
     }
@@ -293,8 +305,8 @@ fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
     let search = (SIZE / 8) as isize;
     let last = (x.len() as isize - SIZE as isize).max(0);
 
-    let frames = wanted / hop_out + 2;
-    let span = frames * hop_out + SIZE;
+    let frames = wanted.div_ceil(hop_out);
+    let span = wanted;
     let mut out = vec![0.0f32; span];
     let mut weight = vec![0.0f32; span];
     // The part of the last piece the next one will overlap: the next piece is
@@ -303,7 +315,9 @@ fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
 
     for frame in 0..frames {
         let nominal = ((frame as f64 * hop_in).round() as isize).clamp(0, last);
-        let chosen = if continuation.is_empty() {
+        let chosen = if let Some(&saved) = grains.get(frame) {
+            saved as isize
+        } else if continuation.is_empty() {
             nominal
         } else {
             let mut best = nominal;
@@ -322,6 +336,7 @@ fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
             }
             best
         };
+        if frame == grains.len() { grains.push(chosen as usize); }
         for i in 0..SIZE {
             let source = chosen as usize + i;
             let sample = if source < x.len() { x[source] } else { 0.0 };
@@ -332,7 +347,8 @@ fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
                 // through. Weighting once and dividing by the summed square
                 // would divide the level by 2/1.5 and every voice would come
                 // out a third louder than the lead.
-                let w = window[i] * window[i];
+                // The first grain has no predecessor to crossfade with.
+                let w = if frame == 0 && i < SIZE / 2 { 1.0 } else { window[i] * window[i] };
                 out[at] += sample * w;
                 weight[at] += w;
             }
@@ -346,13 +362,21 @@ fn stretch(x: &[f32], factor: f64, wanted: usize) -> Result<Vec<f32>> {
         }
     }
 
-    // the first window is a fade-in, so it goes; the weight divides what is left
-    let begin = SIZE.min(span);
-    let mut result: Vec<f32> = (begin..span.min(begin + wanted))
-        .map(|at| if weight[at] > 1e-8 { out[at] / weight[at] } else { 0.0 })
-        .collect();
-    result.resize(wanted, 0.0);
-    Ok(result)
+    for (sample, w) in out.iter_mut().zip(weight) {
+        *sample = if w > 1e-8 { *sample / w } else { 0.0 };
+    }
+    // Anchor the final grain at the end instead of truncating a full window.
+    // Crossfade into it, preserving sample zero even on sub-hop clips.
+    if factor < 1.0 && wanted > 1 {
+        let tail = SIZE.min(wanted).min(x.len());
+        for i in 0..tail {
+            let t = (i + 1) as f32 / tail as f32;
+            let blend = if i == 0 && tail > 1 { 0.0 } else { t * t * (3.0 - 2.0 * t) };
+            let sample = &mut out[wanted - tail + i];
+            *sample += (x[x.len() - tail + i] - *sample) * blend;
+        }
+    }
+    Ok(out)
 }
 
 
@@ -373,11 +397,13 @@ pub fn harmonize(lead: &Stereo, voices: &[Voice], lead_gain: f32) -> Result<Ster
     let mut left = lead.left.iter().map(|s| s * lead_gain).collect::<Vec<_>>();
     let mut right = lead.right.iter().map(|s| s * lead_gain).collect::<Vec<_>>();
     for voice in voices {
-        for (sum, channel) in [
-            (&mut left, &lead.left),
-            (&mut right, &lead.right),
-        ] {
-            let shifted = shift_channel(channel, lead.rate, voice.semitones)
+        let mut grains = Vec::new();
+        let mut channels = [(&mut left, &lead.left), (&mut right, &lead.right)];
+        // Use the stronger channel to pick joins, then reuse them for its stereo partner.
+        let power = |x: &[f32]| x.iter().map(|s| s * s).sum::<f32>();
+        if power(&lead.right) > power(&lead.left) { channels.swap(0, 1); }
+        for (sum, channel) in channels {
+            let shifted = shift_with_grains(channel, lead.rate, voice.semitones, &mut grains)
                 .with_context(|| format!("shift a voice by {} semitones", voice.semitones))?;
             for (slot, sample) in sum.iter_mut().zip(shifted.iter()) {
                 *slot += sample * voice.gain;
@@ -421,6 +447,29 @@ pub(crate) mod tests {
             last_negative = negative;
         }
         crossings as f32 * rate as f32 / (to - from) as f32
+    }
+
+    #[test]
+    fn compression_keeps_the_last_attack_and_rejects_unrepresentable_rates() {
+        for len in [128, 8192] {
+            let mut x = vec![0.; len];
+            x[len - 2] = 0.75;
+            let output = stretch(&x, 0.5, len / 2).unwrap();
+            assert!(output[len / 2 - 2] > 0.7);
+        }
+        assert!(shift_channel(&[1.0; 128], 192_000, -24.0).is_err());
+    }
+
+    #[test]
+    fn stretching_preserves_the_first_attack_even_for_short_clips() {
+        for len in [128, SIZE * 4] {
+            let mut x = vec![0.; len];
+            x[0] = 0.75;
+            for factor in [0.5, 1., 2.] {
+                let output = stretch(&x, factor, (len as f64 * factor) as usize).unwrap();
+                assert_eq!(output[0], 0.75);
+            }
+        }
     }
 
     #[test]

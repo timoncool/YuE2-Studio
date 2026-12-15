@@ -9,9 +9,10 @@ import { apiUrl } from '../services/apiBase';
 import { CreatePanel } from './CreatePanel';
 
 const { source } = vi.hoisted(() => ({ source: { id: 'origin', title: 'Source track', audioUrl: '/origin.wav' } as Song }));
+let panelLanguage: 'en' | 'de' = 'en';
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key, songCount: (count: number) => String(count) }),
+  useI18n: () => ({ language: panelLanguage, t: (key: string) => key, songCount: (count: number) => String(count) }),
 }));
 vi.mock('../services/studioQueries', async original => ({
   ...await original<typeof import('../services/studioQueries')>(),
@@ -45,6 +46,7 @@ const planAce = vi.fn();
 const changeMusicEngine = vi.fn();
 
 beforeEach(() => {
+  panelLanguage = 'en';
   record = null;
   refuseWrite = false;
   refuseRead = false;
@@ -135,6 +137,56 @@ const openDits = async () => {
 };
 const pickBase = (dialog: HTMLElement) => click([...dialog.querySelectorAll('button')]
   .find(element => element.textContent?.startsWith('Q8'))!);
+
+it.each([
+  ['de', 'audio.cpp', 'stable_audio', 'stable_audio_3_small_music_q8_0'],
+  ['en', 'audio.cpp', 'stable_audio', 'stable_audio_3_small_music_q8_0'],
+  ['de', 'hotstep', 'stable-audio-3-medium', 'stable-audio-3-medium'],
+  ['en', 'hotstep', 'stable-audio-3-medium', 'stable-audio-3-medium'],
+] as const)('restores SA3 %s %s (%s), then opens MiniMax with that preference intact',
+  async (language, engine, profileId, archivedProfile) => {
+    panelLanguage = language;
+    const fallback = vi.mocked(fetch).getMockImplementation()!;
+    const small = { id: 'stable_audio', name: 'Stable Audio 3', profile_id: 'stable_audio_3_small_music_q8_0', ready: true, missing: [] };
+    const medium = { id: 'stable-audio-3-medium', label: 'Stable Audio 3 Medium', ready: true, missing: [] };
+    vi.mocked(fetch).mockImplementation(async (url, init) => {
+      if (url === '/v1/music/audio-cpp/models') return Response.json({ engine: 'audio.cpp', models: [small] });
+      if (url === '/v1/music/native/hotstep/profiles') return Response.json({ engine: 'hotstep', engine_installed: true, profiles: [medium] });
+      if (url === '/v1/music/native/minimaxmusic-cpp/profiles') return Response.json({ engine: 'minimaxmusic-cpp', engine_installed: true,
+        profiles: [{ id: 'quality-q8', label: 'Q8', ready: true, missing: [] }] });
+      return fallback(url, init);
+    });
+    const song = { id: 'stored-sa3', title: 'SA3 take', ditModel: engine, lmModel: archivedProfile,
+      style: 'warm guitar', lyrics: '', generationParams: { duration_seconds: 4, seed: 0 } } as Song;
+    function Editor({ restore }: { restore: boolean }) {
+      const [selected, setSelected] = React.useState<NonNullable<React.ComponentProps<typeof CreatePanel>['musicEngine']>>(engine);
+      return <QueryClientProvider client={client}>
+        <CreatePanel musicEngine={selected} onMusicEngineChange={setSelected} onGenerate={request => sent.push(request)}
+          initialData={restore ? { song, timestamp: 1 } : undefined} isGenerating={false}
+          queuedScoreComposition={{ current: null }} playlists={[]} playlistId=""
+          onCreatePlaylist={async () => null} onChoosePlaylist={() => undefined} />
+      </QueryClientProvider>;
+    }
+    const saved = () => JSON.parse(localStorage.getItem('studio.nativeMusicProfiles') ?? '{}').selected?.[engine];
+    act(() => root.render(<Editor restore />));
+    await flush();
+    expect(saved()).toBe(profileId);
+    act(() => root.render(null));
+    act(() => root.render(<Editor restore={false} />));
+    await flush();
+    expect(saved()).toBe(profileId);
+    enter('styleCardTitle', 'warm guitar');
+    click(button('create'));
+    expect(sent.at(-1)).toMatchObject({ music_source: engine === 'audio.cpp'
+      ? { kind: 'audio_cpp', model: profileId }
+      : { kind: 'native', engine, model: profileId }, seed: 0 });
+    click(host.querySelector('button[aria-haspopup="menu"]')!);
+    click([...document.querySelectorAll<HTMLElement>('[role="menuitemradio"]')]
+      .find(item => item.querySelector('span span')?.textContent === 'MiniMax Music3')!);
+    await flush();
+    expect(host.textContent).toContain(language === 'de' ? 'Strukturierte Beschreibung' : 'Structured caption');
+    expect(saved()).toBe(profileId);
+  });
 
 it.each(['styleCardTitle', 'lyrics', 'both'] as const)('keeps edits to %s while planning and when undoing the plan', async edited => {
   let finish!: (response: Response) => void;

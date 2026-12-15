@@ -7,6 +7,7 @@ vi.mock('../../services/studioQueries', () => ({ useSetupStatus: () => ({ data: 
 vi.mock('../ProblemReportDialog', () => ({ ProblemReportDialog: () => <div data-testid="report" /> }));
 
 const { default: Combobox } = await import('./Combobox');
+const { PickerPill } = await import('./PickerPill');
 const { Hint } = await import('./Hint');
 const { ErrorNote } = await import('./ErrorNote');
 
@@ -32,6 +33,24 @@ const type = (input: HTMLInputElement, value: string) => act(() => {
   input.dispatchEvent(new Event('input', { bubbles: true }));
 });
 const key = (target: Element, name: string) => act(() => { target.dispatchEvent(new KeyboardEvent('keydown', { key: name, bubbles: true })); });
+
+it('keeps a nested quality list mounted from mouse down through click, but closes on outside clicks', () => {
+  const onChange = vi.fn();
+  mount(<PickerPill label="Model settings" kind="dialog">{() =>
+    <Combobox label="Quality" value="bf16" onChange={onChange} options={[
+      { value: 'bf16', label: 'BF16' }, { value: 'int8', label: 'INT8' },
+    ]} />}
+  </PickerPill>);
+  act(() => host.querySelector('button')!.click());
+  act(() => document.querySelector<HTMLInputElement>('input[aria-label="Quality"]')!.focus());
+  const item = document.querySelectorAll<HTMLElement>('[role=option]')[1];
+  act(() => { item.dispatchEvent(new MouseEvent('mousedown', { bubbles: true, cancelable: true })); });
+  expect(item.isConnected).toBe(true);
+  act(() => item.click());
+  expect(onChange).toHaveBeenCalledWith('int8');
+  act(() => { document.body.dispatchEvent(new MouseEvent('mousedown', { bubbles: true })); });
+  expect(document.querySelector('input[aria-label="Quality"]')).toBeNull();
+});
 
 it('narrows the list by a piece of a name and picks with the keyboard', () => {
   const onChange = vi.fn();

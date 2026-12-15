@@ -39,7 +39,7 @@ export const FilesPanel: React.FC = () => {
 
   useEffect(() => {
     const stop = onSaving((change) => {
-    if (change.state === 'saving' || change.state === 'error') {
+    if (change.state === 'error') {
       const previous = expiration.current.get(change.id);
       if (previous !== undefined) window.clearTimeout(previous);
       expiration.current.delete(change.id);

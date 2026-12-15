@@ -34,7 +34,34 @@ pub const TAGS: [(&str, &str); 23] = [
 
 pub fn tag_of(label: &str) -> &'static str {
     let lower = label.to_lowercase();
-    TAGS.iter().find(|(name, _)| *name == lower).map(|(_, tag)| *tag).unwrap_or("Verse")
+    // phrasing::write numbers consecutive repeats so the ABC writer keeps
+    // separate blocks. Reopening the result must not turn Chorus 2 into Verse.
+    let kind = match lower.rsplit_once(' ') {
+        Some((kind, index)) if !index.is_empty() && index.bytes().all(|b| b.is_ascii_digit()) => kind,
+        _ => lower.as_str(),
+    };
+    TAGS.iter().find(|(name, _)| *name == kind).map(|(_, tag)| *tag).unwrap_or("Verse")
+}
+
+#[test]
+fn repeated_sung_sections_keep_their_tags_on_reimport() {
+    for (label, tag) in TAGS {
+        assert_eq!(tag_of(&format!("{label} 12")), tag);
+    }
+    assert_eq!(tag_of("Chorus 2"), "Chorus");
+    assert_eq!(tag_of("Chorus 2a"), "Verse");
+    assert_eq!(tag_of("unknown 2"), "Verse");
+
+    let native = format!(
+        "X:1\r\nT:\r\nM:4/4\r\nL:1/16\r\nQ:1/4=120\r\n{}\r\n{}\r\nK:C\r\n% \tchorus 2\r\nV:Vocal\r\nC16|\r\nV:\tIns\r\n%yue2-words 0123456789abcdef keep\r\nZ|\r\n",
+        abc::VOICE_LINES[0], abc::VOICE_LINES[1],
+    );
+    let reread = |text: &str| sections(&super::edits::read(text).score);
+    let found = reread(&native).unwrap();
+    assert_eq!(found[0].label, "chorus 2");
+    assert_eq!((found[0].tag, found[0].notes), ("Chorus", 1));
+    assert!(reread(&native.replace("% \tchorus", "%\tchorus")).is_err());
+    assert!(reread(&format!("{native}% dangling section\r\n")).unwrap_err().contains("Dangling section"));
 }
 
 #[derive(Clone, Debug, PartialEq)]

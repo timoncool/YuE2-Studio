@@ -335,16 +335,24 @@ pub(crate) fn ask_nvidia_smi_for_cards() -> Option<Cards> {
 }
 
 fn parse_cards(csv: &str) -> Option<Cards> {
-    csv.lines()
-        .map(|line| {
-            let mut fields = line.split(',').map(str::trim);
-            let index = fields.next()?.parse().ok()?;
-            let uuid = fields.next()?;
-            let name = fields.next()?.to_string();
-            let memory_gb = fields.next()?.parse::<f64>().ok()? / 1024.0;
-            valid_gpu_uuid(uuid).then(|| NvidiaCard { index, uuid: uuid.to_string(), name, memory_gb })
-        })
-        .collect()
+    let mut cards = Vec::new();
+    for line in csv.lines() {
+        let mut fields = line.split(',').map(str::trim);
+        let index = fields.next()?.parse().ok()?;
+        let uuid = fields.next()?;
+        // RTX Spark also lists its NPU (DLA-..., memory [N/A]). Only skip
+        // known non-GPUs: a partial GPU inventory would make selection unsafe.
+        if uuid.strip_prefix("DLA-").is_some_and(|id| !id.is_empty()) {
+            continue;
+        }
+        if !valid_gpu_uuid(uuid) {
+            return None;
+        }
+        let name = fields.next()?.to_string();
+        let memory_gb = fields.next()?.parse::<f64>().ok()? / 1024.0;
+        cards.push(NvidiaCard { index, uuid: uuid.to_string(), name, memory_gb });
+    }
+    Some(cards)
 }
 
 /// The display adapter with the most dedicated memory, from the driver's own
@@ -429,7 +437,11 @@ pub(crate) fn linux_cards() -> &'static [LinuxCard] {
             let vram_gb = read("mem_info_vram_total").and_then(|s| s.trim().parse::<u64>().ok())
                 .map(|bytes| bytes as f64 / GIB)
                 .or_else(|| crate::vulkan_mem::device_memory_gb(vendor, model)).unwrap_or(0.0);
-            Some(LinuxCard { name: linux_card_name(vendor, model), pci, vram_gb,
+            // AMD's sysfs product name can match the Vulkan renderer even
+            // when lspci only names the chip family or is not installed.
+            let name = read("product_name").map(|s| s.trim().to_owned())
+                .filter(|name| !name.is_empty()).unwrap_or_else(|| linux_card_name(vendor, model));
+            Some(LinuxCard { name, pci, vram_gb,
                 used_path: device.join("mem_info_vram_used"), nvidia: vendor == "0x10de" })
         }).collect()
     })
@@ -680,6 +692,90 @@ mod tests {
         assert_eq!(cards[1].memory_gb, 12.0);
         assert_eq!(cards[1].uuid, low_pci);
         assert!(parse_cards("0, unreadable").is_none());
+    }
+
+    #[test]
+    fn spark_npu_does_not_hide_gpus_or_renumber_their_nvml_indices() {
+        let first = "GPU-00000000-0000-0000-0000-000000000001";
+        let second = "GPU-00000000-0000-0000-0000-000000000002";
+        let npu = "1, DLA-xxxx, NVIDIA NPU, [N/A]";
+        let csv = format!("0, {first}, NVIDIA RTX Spark N1X, 98304\r\n{npu}\r\n2, {second}, NVIDIA GeForce RTX 4090, 24564\r\n");
+        let cards = parse_cards(&csv).unwrap();
+        assert_eq!(cards.len(), 2);
+        assert_eq!(cards[0].uuid, first);
+        assert_eq!(cards[0].memory_gb, 96.0);
+        assert_eq!(cards[1].uuid, second);
+        assert_eq!(cards[1].index, 2);
+        assert_eq!(parse_cards(npu), Some(Vec::new()));
+        assert!(parse_cards(&format!("{csv}3, {first}, NVIDIA GPU, [N/A]")).is_none());
+        assert!(parse_cards(&format!("{csv}3, unknown, NVIDIA GPU, 8192")).is_none());
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn parsed_gpu_inventory_survives_masks_and_selects_the_shipped_cuda_image() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Cuda};
+        use std::ffi::OsStr;
+        let old = "GPU-00000000-0000-0000-0000-000000000001";
+        let spark = "GPU-00000000-0000-0000-0000-000000000002";
+        let csv = format!("0, {old}, GTX 1050, 4096\n1, DLA-xxxx, NVIDIA NPU, [N/A]\n2, {spark}, RTX Spark, 98304\n");
+        let inventory = parse_cards(&csv).unwrap();
+        let reversed = crate::visible_cuda_cards(Some(inventory.clone()), Some(OsStr::new("1,0")),
+            || Ok(vec![spark.into(), old.into()])).unwrap();
+        assert_eq!(reversed.iter().map(|card| card.index).collect::<Vec<_>>(), [2, 0]);
+
+        let vulkan = Ok(Vec::new());
+        let empty = crate::visible_cuda_cards(parse_cards(""), None, || panic!("no GPU to order"));
+        let idle = crate::resolve_engine_device(Auto, None, &empty, &vulkan, |_, _| panic!("no GPU to probe")).unwrap();
+        assert!(idle.resolved_cuda_gpu.is_none() && idle.resolved_vulkan_gpu.is_none());
+        for (uuid, compute, expected) in [(old, "6.1", Some(CudaBuild::Cuda12)), (spark, "12.1", None)] {
+            let visible = crate::visible_cuda_cards(Some(inventory.clone()), Some(OsStr::new(uuid)),
+                || panic!("a UUID mask does not need ordinal discovery"));
+            let plan = crate::resolve_engine_device(Auto, None, &visible, &vulkan, |selected, _| {
+                assert_eq!(selected, Some(uuid));
+                Ok(format!("{uuid}, {compute}, 590.00, 4096, 2048"))
+            }).unwrap();
+            assert_eq!(plan.cuda_build(), expected);
+            assert_eq!(plan.resolved_cuda_gpu.as_ref().map(|card| card.uuid.as_str()), expected.map(|_| uuid));
+        }
+
+        let broken = format!("{csv}3, {old}, NVIDIA GPU, [N/A]");
+        assert!(crate::visible_cuda_cards(parse_cards(&broken), None, || panic!("incomplete inventory")).is_err());
+        for mask in ["", "-1"] {
+            let hidden = crate::visible_cuda_cards(Some(inventory.clone()), Some(OsStr::new(mask)), || panic!("hidden GPU"));
+            let error = crate::resolve_engine_device(Cuda, None, &hidden, &vulkan, |_, _| panic!("hidden GPU")).unwrap_err();
+            assert!(error.contains("hides all NVIDIA GPUs") && !error.contains("driver"));
+        }
+    }
+
+    #[cfg(not(target_os = "macos"))]
+    #[test]
+    fn vulkan_auto_and_explicit_choice_use_device_indices_not_inventory_order() {
+        use music_engine::yue_server::ComputeBackend::{Auto, Vulkan};
+        let integrated = crate::VulkanGpu {
+            index: 1,
+            identity: "vulkan:00000000-0000-0000-0000-000000000001".into(),
+            vendor: 0x1002,
+            name: "Radeon".into(),
+            memory_bytes: 512 << 20,
+            free_memory_bytes: None,
+        };
+        let discrete = crate::VulkanGpu {
+            index: 0,
+            identity: "vulkan:00000000-0000-0000-0000-000000000002".into(),
+            memory_bytes: 16 << 30,
+            ..integrated.clone()
+        };
+        let no_nvml = Ok(Vec::new());
+        for order in [[integrated.clone(), discrete.clone()], [discrete.clone(), integrated.clone()]] {
+            let inventory = Ok(Vec::from(order));
+            let auto = crate::resolve_engine_device(Auto, None, &no_nvml, &inventory,
+                |_, _| panic!("an AMD adapter is not an NVML device")).unwrap();
+            assert_eq!(auto.resolved_vulkan_gpu, Some(discrete.clone()));
+            let explicit = crate::resolve_engine_device(Vulkan, Some(GpuChoice::Uuid(integrated.identity.clone())),
+                &no_nvml, &inventory, |_, _| panic!("an AMD adapter is not an NVML device")).unwrap();
+            assert_eq!(explicit.resolved_vulkan_gpu, Some(integrated.clone()));
+        }
     }
 
     #[test]

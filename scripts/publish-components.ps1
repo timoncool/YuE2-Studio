@@ -129,7 +129,19 @@ try {
     Invoke-Native 'could not stamp the sequence' { python -c "import json,sys,datetime;p=sys.argv[1];d=json.load(open(p,encoding='utf-8'));d['sequence']=int(sys.argv[2]);d['published']=datetime.date.today().isoformat();open(p,'w',encoding='utf-8',newline='\n').write(json.dumps(d,ensure_ascii=False,indent=1)+'\n')" $next $sequence }
 
     Push-Location (Join-Path $root 'desktop')
-    try { Invoke-Native 'signing failed' { npx tauri signer sign $next } } finally { Pop-Location }
+    try {
+        $schemaFile = Join-Path $root 'config/training-schemas.json'
+        if (Test-Path -LiteralPath $schemaFile) {
+            # Preserve all other catalogue bytes (including dates and large numeric values).
+            $schemas = [IO.File]::ReadAllText($schemaFile).Trim()
+            if (!$schemas.StartsWith('[')) { throw 'training-schemas.json must be a JSON array' }
+            ConvertFrom-Json -InputObject $schemas -ErrorAction Stop | Out-Null
+            $body = [IO.File]::ReadAllText($next)
+            if (!$body.StartsWith('{') -or $body -match '"training_schemas"\s*:') { throw 'Unexpected catalogue structure' }
+            [IO.File]::WriteAllText($next, $body.Insert(1, '"training_schemas":' + $schemas + ','), [Text.UTF8Encoding]::new($false))
+        }
+        Invoke-Native 'signing failed' { npx tauri signer sign $next }
+    } finally { Pop-Location }
     if (-not (Test-Path "$next.sig")) { throw '[ERROR] no signature was written' }
 
     $names = 'components.json', 'components.json.sig'

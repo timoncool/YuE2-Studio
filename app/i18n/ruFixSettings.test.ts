@@ -5,7 +5,7 @@ import { localEngineLabel, ruFixSettings } from './ruFixSettings';
 describe('names of the local engines in the window language', () => {
   it('speaks Russian about the engines the service names in English', () => {
     expect(localEngineLabel('ru', { id: 'local-assistant', display_name: 'Local GGUF model' })).toBe('Локальная модель GGUF');
-    expect(localEngineLabel('ru', { id: 'whisper', display_name: 'Whisper.cpp (local)' })).toBe('Whisper.cpp (на этом компьютере)');
+    expect(localEngineLabel('ru', { id: 'whisper', display_name: 'Whisper.cpp (local)' })).toBe('CrisperWhisper 2.0 Turbo (на этом компьютере)');
     expect(localEngineLabel('ru', { id: 'cli-claude', display_name: 'Claude Code (agent CLI)' })).toBe('Claude Code (CLI-агент)');
   });
 

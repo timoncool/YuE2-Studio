@@ -145,6 +145,12 @@ pub enum MasterSource {
 }
 
 impl ProcessRequest {
+    pub(super) fn validate_mix_scope(&self) -> Result<()> {
+        ensure!(self.region.is_none() || self.remix.is_none(),
+            "Choose either a processing range or a stem remix; they cannot be used together.");
+        Ok(())
+    }
+
     pub fn stages(&self) -> Vec<&'static str> {
         let mut stages = Vec::new();
         if self.denoise.is_some() {
@@ -272,11 +278,15 @@ pub fn remix(source: &RunSource, processed: &Stereo, settings: &RemixSettings) -
     // The separator writes one rate for all of its stems; anything else is
     // brought up to it rather than letting the sum play at two speeds.
     let rate = parts.iter().map(|(audio, _)| audio.rate).max().unwrap_or(processed.rate);
+    for (audio, _) in &mut parts {
+        if audio.rate != rate {
+            *audio = audio.resampled(rate)?;
+        }
+    }
     let frames = parts.iter().map(|(audio, _)| audio.frames()).max().unwrap_or(0);
     let (mut left, mut right) = (vec![0.0; frames], vec![0.0; frames]);
     for (audio, level) in &mut parts {
         let level = *level;
-        let audio = if audio.rate == rate { audio } else { &mut audio.resampled(rate)? };
         // a stem a fraction of a frame longer would otherwise clip its tail
         for (index, (l, r)) in audio.left.iter().zip(&audio.right).enumerate() {
             left[index] += l * level;
@@ -300,6 +310,7 @@ pub fn render_preview(
     vst: Option<&crate::vst::VstHost>,
     on_stage: impl Fn(&'static str),
 ) -> Result<()> {
+    request.validate_mix_scope()?;
     if let Some(region) = request.region {
         let (mut planes, rate) = crate::audio_pcm::decode_channels(&source.path)?;
         ensure!((1..=2).contains(&planes.len()), "Range processing requires a mono or stereo recording.");
@@ -417,6 +428,29 @@ mod tests {
     use super::*;
 
     #[test]
+    fn region_and_remix_are_refused_before_the_source_is_read_or_a_preview_is_written() {
+        let root = tempfile::tempdir().unwrap();
+        let preview = root.path().join("preview.wav");
+        let source = RunSource {
+            path: root.path().join("missing-vocals.wav"),
+            stem: Some("vocals".into()),
+            stems: vec![],
+        };
+        let request = ProcessRequest {
+            remix: Some(RemixSettings::default()),
+            region: Some(ProcessRegion { start_seconds: 0.25, end_seconds: 0.75 }),
+            ..Default::default()
+        };
+        let error = render_preview(&source, &preview, None, &request, None, |_| {
+            panic!("the rejected request must not start any effects");
+        }).unwrap_err();
+        assert_eq!(error.to_string(), "Choose either a processing range or a stem remix; they cannot be used together.");
+        assert!(!preview.exists());
+        assert!(ProcessRequest { region: None, ..request.clone() }.validate_mix_scope().is_ok());
+        assert!(ProcessRequest { remix: None, ..request }.validate_mix_scope().is_ok());
+    }
+
+    #[test]
     fn region_preview_preserves_decoded_samples_outside_and_keeps_channel_count() {
         let root = tempfile::tempdir().unwrap();
         let source = root.path().join("source.wav");
@@ -530,6 +564,11 @@ mod tests {
         let quiet = remix(&source, &processed, &RemixSettings { levels, limit: true }).expect("remix");
         let worst = quiet.left.iter().zip(&processed.left).map(|(m, v)| (m - v).abs()).fold(0.0f32, f32::max);
         assert!(worst < 1e-4, "only the processed stem is left, worst difference {worst}");
+
+        let slow = Stereo::new(processed.left.clone(), processed.right.clone(), 24_000);
+        let longer = remix(&source, &slow, &settings).expect("resample before allocating the mix");
+        assert_eq!(longer.rate, 48_000);
+        assert_eq!(longer.frames(), 9_600);
 
         std::fs::remove_dir_all(&dir).ok();
     }

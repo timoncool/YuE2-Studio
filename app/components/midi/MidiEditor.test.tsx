@@ -308,6 +308,24 @@ it('refuses to overwrite a track that changed, keeps the edits unsaved and never
   expect(findButton('Save MIDI').disabled).toBe(false);
 });
 
+it('does not replace the previous track MIDI if the export is interrupted', async () => {
+  const fetcher = trackFetch({ saves: () => Response.json({}, { headers: { ETag: '"rev-a2"' } }) });
+  vi.stubGlobal('fetch', fetcher);
+  bridge.midi.mockRejectedValueOnce(new Error('the MIDI editor was closed'));
+  const { onClose } = await renderTrack('song-a');
+
+  await click('Save MIDI');
+  expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(0);
+  expect(bridge.saved).not.toHaveBeenCalled();
+  expect(onClose).not.toHaveBeenCalled();
+
+  await click('Save MIDI');
+  const saves = fetcher.mock.calls.filter(([, init]) => init?.method === 'PUT');
+  expect(saves).toHaveLength(1);
+  expect((saves[0][1]?.headers as Record<string, string>)['If-Match']).toBe('"rev-a1"');
+  expect(bridge.saved).toHaveBeenCalledOnce();
+});
+
 it('does not open a track the studio sent without a revision', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => new Response(new Uint8Array([1]))));
   await renderTrack('song-a');

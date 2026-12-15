@@ -3,7 +3,7 @@
 <head>
 <meta charset="utf-8" />
 <meta name="viewport" content="width=device-width, initial-scale=1" />
-<title>YuE2 Studio — создание музыки с YuE2, ACE-Step и MiniMax</title>
+<title>Ultimate Music Studio — создание музыки с YuE2, ACE-Step и MiniMax</title>
 <meta name="description" content="YuE2, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC." />
 <link rel="canonical" href="https://timoncool.github.io/YuE2-Studio/ru.html" />
 <link rel="alternate" hreflang="en" href="https://timoncool.github.io/YuE2-Studio/" />
@@ -16,8 +16,8 @@
 <link rel="alternate" hreflang="x-default" href="https://timoncool.github.io/YuE2-Studio/" />
 <link rel="icon" type="image/png" href="logo.png" />
 <meta property="og:type" content="website" />
-<meta property="og:site_name" content="YuE2 Studio" />
-<meta property="og:title" content="YuE2 Studio — создание музыки с YuE2, ACE-Step и MiniMax" />
+<meta property="og:site_name" content="Ultimate Music Studio" />
+<meta property="og:title" content="Ultimate Music Studio — создание музыки с YuE2, ACE-Step и MiniMax" />
 <meta property="og:description" content="YuE2, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC." />
 <meta property="og:url" content="https://timoncool.github.io/YuE2-Studio/ru.html" />
 <meta property="og:locale" content="ru" />
@@ -28,7 +28,7 @@
 <meta name="twitter:card" content="summary_large_image" />
 <meta name="twitter:image" content="https://timoncool.github.io/YuE2-Studio/og-ru.jpg" />
 <link rel="preload" as="image" href="screenshots/ru-01-create.webp" fetchpriority="high" />
-<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://timoncool.github.io/YuE2-Studio/#app","name":"YuE2 Studio","url":"https://timoncool.github.io/YuE2-Studio/ru.html","inLanguage":"ru","description":"YuE2, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC.","applicationCategory":"MultimediaApplication","applicationSubCategory":"AI music generation","operatingSystem":["Windows 10","Windows 11","Linux","macOS"],"softwareVersion":"5.5.0","downloadUrl":"https://github.com/timoncool/YuE2-Studio/releases/latest","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://timoncool.github.io/YuE2-Studio/og-ru.jpg","screenshot":"https://timoncool.github.io/YuE2-Studio/screenshots/ru-01-create.webp","codeRepository":"https://github.com/timoncool/YuE2-Studio","sameAs":["https://github.com/timoncool/YuE2-Studio"],"author":{"@id":"https://github.com/timoncool#person"},"dateModified":"2026-11-21"},{"@type":"Person","@id":"https://github.com/timoncool#person","name":"Nerual Dreming","url":"https://github.com/timoncool","sameAs":["https://github.com/timoncool","https://t.me/nerual_dreming","https://x.com/nerualdreming","https://artgeneration.me"]},{"@type":"FAQPage","inLanguage":"ru","mainEntity":[{"@type":"Question","name":"Какая нужна видеокарта?","acceptedAnswer":{"@type":"Answer","text":"Windows 10/11 x64. Локальные модели скачиваются из студии. Поддержка видеокарт и расход видеопамяти зависят от модели и движка. Замеры приведены ниже. Рабочий набор — бэкбон YuE2-3B и VAE; SheetSage2 необязателен и нужен только для каверов. Размеры с учётом SheetSage2. Студия сама предложит набор, который потянет ваша карта, но скачивание — всегда ваше решение. Каждый файл сверяется по SHA-256 с зафиксированной ревизией Hugging Face, прерванная загрузка докачивается."}},{"@type":"Question","name":"Это бесплатно?","acceptedAnswer":{"@type":"Answer","text":"Да. Студия бесплатная и с открытым кодом, модели скачиваются бесплатно прямо из неё."}},{"@type":"Question","name":"Работает ли без интернета? Уходит ли куда-то моя музыка?","acceptedAnswer":{"@type":"Answer","text":"Ваша музыка — ваша, и она остаётся на вашем диске. Без аккаунта: Регистрироваться негде и незачем. Без телеметрии: Студия никому не сообщает, что вы генерируете. Облако — по желанию: Ничего не уходит с компьютера, пока вы не добавите ключ, и тогда только для этой функции."}},{"@type":"Question","name":"Можно ли использовать сделанные песни?","acceptedAnswer":{"@type":"Answer","text":"Студия и yue2.cpp — MIT. Веса YuE2-3B и YuE2 VAE — CC BY-NC 4.0 с разрешением для отдельных авторов: музыканты и авторы, работающие сами по себе, могут продавать и монетизировать сделанные песни; компаниям нужна лицензия от авторов модели. SheetSage2 для каверов — CC BY-NC 4.0."}},{"@type":"Question","name":"Можно ли обучить её своему стилю?","acceptedAnswer":{"@type":"Answer","text":"Песни одного артиста или стиля превращаются в LoRA на вашей видеокарте — тренером и рецептом HOT-Step. Каждую настройку можно поменять, датасеты переносятся между этой студией и MiniMax Music3 Studio."}},{"@type":"Question","name":"Может ли ею управлять ИИ-агент?","acceptedAnswer":{"@type":"Answer","text":"Подключите Claude Code, Claude Desktop или Cursor — и агент делает всё, что умеет студия: пишет и генерирует песни, заполняет датасет и обучает, рисует обложки, собирает клипы в видеоредакторе, включает песни, а ещё видит окно и нажимает его кнопки. Правила письма для модели идут в комплекте, поэтому стили и тексты агент пишет сам. Выберите агента ассистентом — и тексты он будет писать вместо локальной модели."}},{"@type":"Question","name":"Что внутри установщика?","acceptedAnswer":{"@type":"Answer","text":"По умолчанию всё локально. Облачный ключ добавляете вы — для той функции, которую выберете."}},{"@type":"Question","name":"Как она устроена?","acceptedAnswer":{"@type":"Answer","text":"Сервис вкомпилирован в десктопный exe и присматривает за движком на C++. Готовые песни импортирует сам сервис, поэтому результат не теряется при перезагрузке или закрытом окне."}}]}]}</script>
+<script type="application/ld+json">{"@context":"https://schema.org","@graph":[{"@type":"SoftwareApplication","@id":"https://timoncool.github.io/YuE2-Studio/#app","name":"Ultimate Music Studio","url":"https://timoncool.github.io/YuE2-Studio/ru.html","inLanguage":"ru","description":"YuE2, ACE-Step и MiniMax в одной музыкальной студии. Переносите треки и плейлисты, сравнивайте дубли и пробуйте другие голоса через RVC.","applicationCategory":"MultimediaApplication","applicationSubCategory":"AI music generation","operatingSystem":["Windows 10","Windows 11","Linux","macOS"],"softwareVersion":"6.0.0","downloadUrl":"https://github.com/timoncool/YuE2-Studio/releases/latest","isAccessibleForFree":true,"license":"https://opensource.org/licenses/MIT","offers":{"@type":"Offer","price":"0","priceCurrency":"USD"},"image":"https://timoncool.github.io/YuE2-Studio/og-ru.jpg","screenshot":"https://timoncool.github.io/YuE2-Studio/screenshots/ru-01-create.webp","codeRepository":"https://github.com/timoncool/YuE2-Studio","sameAs":["https://github.com/timoncool/YuE2-Studio"],"author":{"@id":"https://github.com/timoncool#person"},"dateModified":"2026-12-15"},{"@type":"Person","@id":"https://github.com/timoncool#person","name":"Nerual Dreming","url":"https://github.com/timoncool","sameAs":["https://github.com/timoncool","https://t.me/nerual_dreming","https://x.com/nerualdreming","https://artgeneration.me"]},{"@type":"FAQPage","inLanguage":"ru","mainEntity":[{"@type":"Question","name":"Какая нужна видеокарта?","acceptedAnswer":{"@type":"Answer","text":"Windows 10/11 x64. Локальные модели скачиваются из студии. Поддержка видеокарт и расход видеопамяти зависят от модели и движка. Замеры приведены ниже. Рабочий набор — бэкбон YuE2-3B и VAE; SheetSage2 необязателен и нужен только для каверов. Размеры с учётом SheetSage2. Студия сама предложит набор, который потянет ваша карта, но скачивание — всегда ваше решение. Каждый файл сверяется по SHA-256 с зафиксированной ревизией Hugging Face, прерванная загрузка докачивается."}},{"@type":"Question","name":"Это бесплатно?","acceptedAnswer":{"@type":"Answer","text":"Да. Студия бесплатная и с открытым кодом, модели скачиваются бесплатно прямо из неё."}},{"@type":"Question","name":"Работает ли без интернета? Уходит ли куда-то моя музыка?","acceptedAnswer":{"@type":"Answer","text":"Ваша музыка — ваша, и она остаётся на вашем диске. Без аккаунта: Регистрироваться негде и незачем. Без телеметрии: Студия никому не сообщает, что вы генерируете. Облако — по желанию: Ничего не уходит с компьютера, пока вы не добавите ключ, и тогда только для этой функции."}},{"@type":"Question","name":"Можно ли использовать сделанные песни?","acceptedAnswer":{"@type":"Answer","text":"Студия и yue2.cpp — MIT. Веса YuE2-3B и YuE2 VAE — CC BY-NC 4.0 с разрешением для отдельных авторов: музыканты и авторы, работающие сами по себе, могут продавать и монетизировать сделанные песни; компаниям нужна лицензия от авторов модели. SheetSage2 для каверов — CC BY-NC 4.0."}},{"@type":"Question","name":"Можно ли обучить её своему стилю?","acceptedAnswer":{"@type":"Answer","text":"Песни одного артиста или стиля превращаются в LoRA на вашей видеокарте — тренером и рецептом HOT-Step. Каждую настройку можно поменять, датасеты переносятся между этой студией и MiniMax Music3 Studio."}},{"@type":"Question","name":"Может ли ею управлять ИИ-агент?","acceptedAnswer":{"@type":"Answer","text":"Подключите Claude Code, Claude Desktop или Cursor — и агент делает всё, что умеет студия: пишет и генерирует песни, заполняет датасет и обучает, рисует обложки, собирает клипы в видеоредакторе, включает песни, а ещё видит окно и нажимает его кнопки. Правила письма для модели идут в комплекте, поэтому стили и тексты агент пишет сам. Выберите агента ассистентом — и тексты он будет писать вместо локальной модели."}},{"@type":"Question","name":"Что внутри установщика?","acceptedAnswer":{"@type":"Answer","text":"По умолчанию всё локально. Облачный ключ добавляете вы — для той функции, которую выберете."}},{"@type":"Question","name":"Как она устроена?","acceptedAnswer":{"@type":"Answer","text":"Сервис вкомпилирован в десктопный exe и присматривает за движком на C++. Готовые песни импортирует сам сервис, поэтому результат не теряется при перезагрузке или закрытом окне."}}]}]}</script>
 <style>
 :root {
   --bg: #0b0b0e;
@@ -229,7 +229,7 @@ footer p { margin: 0 0 8px; }
 <header>
   <div class="utility"><div class="wrap utility-bar">
     <nav class="family" aria-label="Studios">
-    <a href="https://timoncool.github.io/YuE2-Studio/ru.html" aria-current="page">YuE2 Studio</a>
+    <a href="https://timoncool.github.io/YuE2-Studio/ru.html" aria-current="page">Ultimate Music Studio</a>
     <a href="https://timoncool.github.io/MiniMax-Music3-Studio/ru.html">MiniMax Music3 Studio</a>
     <a href="https://timoncool.github.io/ACE-Step-Studio/ru.html">ACE-Step Studio</a>
     </nav>
@@ -245,7 +245,7 @@ footer p { margin: 0 0 8px; }
   </div></div>
   <div class="wrap bar">
     <img class="mark" src="logo.png" alt="" width="30" height="30" />
-    <div class="name">YuE2 Studio</div>
+    <div class="name">Ultimate Music Studio</div>
     <a class="head-github" href="https://github.com/timoncool/YuE2-Studio">GitHub<img class="stars" src="https://img.shields.io/github/stars/timoncool/YuE2-Studio?style=flat&amp;label=%E2%98%85&amp;color=3f3f46" alt="Звёзды на GitHub" height="20" /></a>
     <a class="head-download" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Скачать</a>
   </div>
@@ -253,10 +253,11 @@ footer p { margin: 0 0 8px; }
 
 <main class="wrap">
   <section class="hero">
-    <h1>YuE2, ACE-Step и MiniMax в одной музыкальной студии</h1>
+    <h1>Ultimate Music Studio (UMS)</h1>
+    <p><em>All models. All engines. One studio.</em> · ex YuE2 Studio</p>
     <p class="lead">Выберите модель и движок при создании песни.</p>
     <div class="cta">
-      <a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Скачать для Windows<small data-release>v5.5.0</small></a>
+      <a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Скачать для Windows<small data-release>v6.0.0</small></a>
       <a class="btn" href="https://github.com/timoncool/YuE2-Studio">Поставить звезду<img class="stars" src="https://img.shields.io/github/stars/timoncool/YuE2-Studio?style=flat&amp;label=%E2%98%85&amp;color=3f3f46" alt="Звёзды на GitHub" height="20" /></a>
     </div>
     <p class="note">Windows 10/11 x64. Локальные модели скачиваются из студии. Поддержка видеокарт и расход видеопамяти зависят от модели и движка. Замеры приведены ниже.</p>
@@ -495,6 +496,18 @@ footer p { margin: 0 0 8px; }
           </tbody>
         </table></div>
     <p class="note">На нашей машине (RTX 4090, Ryzen 9 9950X3D, Windows 11, набор Q8_0): песня на 1 минуту за 20 с, на 4 минуты — за 54 с, на 10 минут — примерно за 3 минуты; карта занята на 5–8 ГБ, пока работает.</p>
+    <h3 id="flash">ACE Music V1 Flash · RTX 4090 · Windows · CUDA 13.5</h3>
+    <p class="sub">В каждой ячейке — время от запуска до WAV в секундах и прирост видеопамяти в ГиБ. Медианы трёх запросов на 120 секунд. С ABC движок сначала пишет партитуру. Low VRAM выключен.</p>
+    <div class="scroll benchmark-scroll" tabindex="0" role="region" aria-labelledby="flash"><table>
+      <thead><tr><th scope="col">Движок</th><th scope="col">С ABC</th><th scope="col">Без ABC</th></tr></thead>
+      <tbody><tr><th scope="row">Serveurperso BF16</th><td>47.00 / 11.79</td><td>36.82 / 11.74</td></tr>
+<tr><th scope="row">Serveurperso Q8_0</th><td>34.00 / 7.98</td><td>26.15 / 7.94</td></tr>
+<tr><th scope="row">HOT-Step BF16</th><td>52.12 / 11.99</td><td>43.81 / 12.04</td></tr>
+<tr><th scope="row">HOT-Step Q8_0</th><td>44.24 / 8.71</td><td>35.12 / 8.73</td></tr>
+<tr><th scope="row">audio.cpp F16</th><td>54.79 / 11.64</td><td>43.29 / 11.45</td></tr>
+<tr><th scope="row">audio.cpp Q8_0</th><td>44.41 / 8.23</td><td>33.88 / 8.08</td></tr></tbody>
+    </table></div>
+    <p><a href="https://timoncool.github.io/ACE-Music-Flash-Benchmark/">Послушать все 36 записей</a></p>
   </section>
 
   <section id="start">
@@ -503,9 +516,14 @@ footer p { margin: 0 0 8px; }
       <li><b><span class="num">1</span>Установить</b><span>Запустите установщик или распакуйте портативный архив куда угодно.</span></li>
       <li><b><span class="num">2</span>Выбрать набор</b><span>Первый экран сам предложит, что потянет карта; скачается только недостающее.</span></li>
       <li><b><span class="num">3</span>Написать</b><span>Стиль и текст или загрузить пример; инструментал — один переключатель.</span></li>
-      <li><b><span class="num">4</span>Создать</b><span>Движок запустится сам, песня попадёт в библиотеку вместе с партитурой.</span></li>
+      <li><b><span class="num">4</span>Создать</b><span>Движок запустится автоматически и сохранит песню в библиотеке.</span></li>
     </ol>
-    <div class="cta"><a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Скачать для Windows<small data-release>v5.5.0</small></a></div>
+    <h3 id="flash-start">6.0 · ACE Music V1 Flash</h3>
+    <p>В форме создания выберите ACE Music V1 Flash. Начните с Serveurperso и оставьте Low VRAM в режиме «Авто». Достаточно установить один из десяти пресетов. Альтернативы — HOT-Step и audio.cpp.</p>
+    <p>Для пробы задайте 30 секунд. В поле стиля опишите звук: «Синти-поп, 108 BPM, тёплый бас, звонкие клавиши». Введите слова под метками [Verse] и [Chorus]. Для инструментала оставьте текст пустым.</p>
+    <p>Включите ABC, чтобы сначала сочинить партитуру, или отключите для генерации без неё. Свою ABC можно вставить в Serveurperso. Чтобы услышать старую песню на Flash, перенесите её промпт в форму, смените модель и создайте новый вариант. Повторный рендер использует прежний движок.</p>
+    <p>Ещё в 6.0: Ruach FTW 4.6B v1 и v2 для YuE2, полноэкранный редактор текста и локальный анализ динамики, частотного баланса и ширины стерео. <a href="https://github.com/timoncool/YuE2-Studio/blob/HEAD/guides/en/creating-music.md#ace-music-v1-flash">Инструкция по Flash (EN)</a></p>
+    <div class="cta"><a class="btn primary" href="https://github.com/timoncool/YuE2-Studio/releases/latest">Скачать для Windows<small data-release>v6.0.0</small></a></div>
   </section>
 
   <section id="faq">
@@ -561,7 +579,7 @@ Rust axum ┘        │
 
   <footer>
     <p>Студия и yue2.cpp — MIT. Веса YuE2-3B и YuE2 VAE — CC BY-NC 4.0 с разрешением для отдельных авторов: музыканты и авторы, работающие сами по себе, могут продавать и монетизировать сделанные песни; компаниям нужна лицензия от авторов модели. SheetSage2 для каверов — CC BY-NC 4.0.</p>
-    <p><a href="https://github.com/timoncool/YuE2-Studio/blob/main/CHANGELOG.md">Что изменилось</a> · <a href="https://github.com/timoncool/YuE2-Studio/issues">Сообщить о проблеме</a> · Обновлено <time datetime="2026-11-21">2026-11-21</time></p>
+    <p><a href="https://github.com/timoncool/YuE2-Studio/blob/main/CHANGELOG.md">Что изменилось</a> · <a href="https://github.com/timoncool/YuE2-Studio/issues">Сообщить о проблеме</a> · Обновлено <time datetime="2026-12-15">2026-12-15</time></p>
   </footer>
 </main>
 

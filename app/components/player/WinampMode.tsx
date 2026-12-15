@@ -466,7 +466,7 @@ export const WinampMode: React.FC<Props> = ({ queue, startIndex, startSeconds, p
         const current = state.playlist.currentTrack != null ? state.tracks[state.playlist.currentTrack] : null;
         const title = current ? current.title ?? current.defaultName : null;
         const playing = state.media.status === 'PLAYING';
-        const signature = JSON.stringify([title, playing]);
+        const signature = JSON.stringify([title, playing, Boolean(current)]);
         if (lastTrayPlayback === signature) return;
         lastTrayPlayback = signature;
         void publishTrayPlayback({ title, playing, playable: Boolean(current) });

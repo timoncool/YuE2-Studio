@@ -1,5 +1,14 @@
 import { describe, expect, it } from 'vitest';
-import { lrcToSrt } from './lrc-parser';
+import { lrcToSrt, parseLrc } from './lrc-parser';
+
+it('keeps Mandarin syllable timing without inserting spaces in the player or SRT', () => {
+  const input = '[00:01.00]<00:01.00>月<00:01.50>光<00:02.00>落<00:02.20>下。';
+  const [line] = parseLrc(input);
+  expect(line.text).toBe('月光落下。');
+  expect(line.words?.map(w => w.time)).toEqual([1, 1.5, 2, 2.2]);
+  expect(line.words?.[1].joined).toBe(true);
+  expect(lrcToSrt(input)).toContain(line.text);
+});
 
 describe('lrcToSrt', () => {
   it('ends each line when its singing ends, leaving gaps for instrumental stretches, without section tags (#189)', () => {

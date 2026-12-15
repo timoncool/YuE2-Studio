@@ -1,3 +1,8 @@
+export const savedSwitch = {
+  en: ['No', 'Yes'], ru: ['Нет', 'Да'], zh: ['否', '是'], ja: ['いいえ', 'はい'],
+  ko: ['아니요', '예'], pt: ['Não', 'Sim'], hu: ['Nem', 'Igen'], de: ['Nein', 'Ja'],
+} as const;
+
 export const musicSourceStrings = {
   en: {
     updateModel: 'Update', transferStages: { verifying: 'Verifying…', downloading: 'Downloading…', activating: 'Activating…' },

@@ -2,6 +2,17 @@ import type { Language } from './translations';
 
 export const engineUpdateTarget = 'engines:updates';
 
+export const catalogueActions: Record<Language, [string, string, string, string, string]> = {
+  en: ['New catalogue', 'Apply catalogue', 'Updates the available models and settings. Download engines and weights separately.', 'Some entries are incompatible with this Studio version.', 'Could not apply this version. Check the catalogue and try again.'],
+  ru: ['Новый каталог', 'Применить каталог', 'Обновятся список моделей и настройки. Движки и веса скачиваются отдельно.', 'Часть записей несовместима с этой версией студии.', 'Не удалось применить эту версию. Проверьте каталог и повторите попытку.'],
+  zh: ['新目录', '应用目录', '更新模型列表和设置。引擎和权重需另行下载。', '部分条目与此版本不兼容。', '无法应用此版本。请检查目录并重试。'],
+  ja: ['新しいカタログ', 'カタログを適用', 'モデル一覧と設定を更新します。エンジンと重みは別途ダウンロードしてください。', 'このバージョンに対応していない項目があります。', '適用できませんでした。カタログを確認して再試行してください。'],
+  ko: ['새 카탈로그', '카탈로그 적용', '모델 목록과 설정을 업데이트합니다. 엔진과 가중치는 별도로 다운로드하세요.', '일부 항목은 이 버전과 호환되지 않습니다.', '적용하지 못했습니다. 카탈로그를 확인하고 다시 시도하세요.'],
+  pt: ['Novo catálogo', 'Aplicar catálogo', 'Atualiza os modelos disponíveis e as configurações. Baixe os motores e os pesos separadamente.', 'Alguns itens são incompatíveis com esta versão.', 'Não foi possível aplicar esta versão. Confira o catálogo e tente novamente.'],
+  hu: ['Új katalógus', 'Katalógus alkalmazása', 'Frissíti a modelllistát és a beállításokat. A motorok és súlyok külön tölthetők le.', 'Egyes elemek nem kompatibilisek ezzel a verzióval.', 'Az alkalmazás sikertelen. Ellenőrizze a katalógust, majd próbálja újra.'],
+  de: ['Neuer Katalog', 'Katalog übernehmen', 'Aktualisiert Modellliste und Einstellungen. Engines und Gewichte separat herunterladen.', 'Einige Einträge sind mit dieser Version nicht kompatibel.', 'Übernahme fehlgeschlagen. Katalog prüfen und erneut versuchen.'],
+};
+
 export const modelPageLabels: Record<Language, {
   updates: string; current: string; vocals: string; instrumental: string; covers: string;
   otherEngines: string; experimental: string; details: string; ownRoles: string;

@@ -40,7 +40,7 @@ const DATABASE = 'yue2-score-draft';
 const STORE = 'drafts';
 const CELL = 'create';
 
-function newDraftToken(): string {
+export function newDraftToken(): string {
   // Unlike randomUUID, getRandomValues is available on plain-HTTP LAN origins.
   const bytes = crypto.getRandomValues(new Uint8Array(16));
   bytes[6] = (bytes[6] & 0x0f) | 0x40;

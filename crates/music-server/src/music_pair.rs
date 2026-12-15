@@ -52,10 +52,15 @@ pub(super) struct Status {
     // Ready confirms the pair can accept a request. These engines can defer
     // loading their generation weights until Create.
     load_on_create: bool,
+    // A snapshot of the ACE server, not a claim that the weights are resident.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    ace_reachable: Option<bool>,
+    manually_unloaded: bool,
 }
 
 struct Current {
     status: Status,
+    catalogue_sequence: u64,
     started: Instant,
     // Sequence numbers belong to a window. Keep histories for recently seen windows.
     clients: std::collections::VecDeque<(String, u64)>,
@@ -65,6 +70,7 @@ impl Default for Current {
     fn default() -> Self {
         Self {
             status: Status::default(),
+            catalogue_sequence: 0,
             started: Instant::now(),
             clients: Default::default(),
         }
@@ -87,6 +93,10 @@ impl Current {
     }
 
     fn select(&mut self, request: Select) -> Option<u64> {
+        self.select_at(request, components::sequence())
+    }
+
+    fn select_at(&mut self, request: Select, catalogue_sequence: u64) -> Option<u64> {
         if let (Some(client), Some(sequence)) = (request.client_id, request.sequence) {
             if let Some(position) = self.clients.iter().position(|(known, _)| *known == client) {
                 if self.clients[position].1 >= sequence {
@@ -99,13 +109,14 @@ impl Current {
                 self.clients.pop_front();
             }
         }
-        if self.status.requested.as_ref() == Some(&request.music_source)
+        if self.catalogue_sequence == catalogue_sequence && self.status.requested.as_ref() == Some(&request.music_source)
             && (self.status.stage.in_progress()
                 || self.status.stage == Stage::Ready
                     && self.status.active.as_ref() == Some(&request.music_source))
         {
             return None;
         }
+        self.catalogue_sequence = catalogue_sequence;
         self.started = Instant::now();
         let revision = self.status.revision + 1;
         self.status = Status {
@@ -116,6 +127,49 @@ impl Current {
             ..Status::default()
         };
         Some(revision)
+    }
+
+    fn begin_unload(&mut self, source: &MusicSource) -> Result<(u64, bool), (StatusCode, Json<ApiError>)> {
+        if self.status.stage.in_progress() {
+            return Err(unload_busy());
+        }
+        let active = self.status.active.is_some();
+        if active && self.status.active.as_ref() != Some(source) {
+            return Err(api_error(StatusCode::CONFLICT, "The requested model is not the active music pair.".into()));
+        }
+        self.started = Instant::now();
+        let revision = self.status.revision + 1;
+        self.status = Status {
+            revision,
+            requested: Some(source.clone()),
+            active: self.status.active.clone(),
+            stage: Stage::Unloading,
+            ..Status::default()
+        };
+        Ok((revision, active))
+    }
+
+    fn finish_unload(&mut self, revision: u64, source: &MusicSource, outcome: &anyhow::Result<()>) {
+        // A later selection can arrive while the worker is stopping, but it
+        // cannot prepare its own engine until the unload lease is released.
+        if outcome.is_ok() && self.status.active.as_ref() == Some(source) {
+            self.status.active = None;
+        }
+        if self.status.revision != revision {
+            return;
+        }
+        self.status.elapsed_ms = self.started.elapsed().as_millis().try_into().unwrap_or(u64::MAX);
+        match outcome {
+            Ok(()) => {
+                self.status.stage = Stage::Idle;
+                self.status.manually_unloaded = true;
+            }
+            Err(error) => {
+                self.status.stage = Stage::Error;
+                self.status.error = Some(format!("{error:#}"));
+                self.status.error_code = Some("engine_failed");
+            }
+        }
     }
 }
 
@@ -157,6 +211,11 @@ impl Lifecycle {
         }
     }
 
+    pub(super) fn manually_unloaded(&self, source: &MusicSource) -> bool {
+        let current = self.read();
+        current.status.manually_unloaded && current.status.requested.as_ref() == Some(source)
+    }
+
     pub(super) fn note_generation(&self, source: MusicSource) {
         self.read().status.active = Some(source);
     }
@@ -169,8 +228,25 @@ pub(super) struct Select {
     sequence: Option<u64>,
 }
 
+fn with_ace_health(mut current: Status, probed: &Status, reachable: bool) -> Status {
+    if current.instance_id == probed.instance_id && current.revision == probed.revision
+        && current.stage == Stage::Ready && current.active == probed.active
+        && matches!(&current.active, Some(MusicSource::Native { engine, .. }) if engine == ace::ENGINE_ID)
+    {
+        current.ace_reachable = Some(reachable);
+    }
+    current
+}
+
 pub(super) async fn status(State(state): State<AppState>) -> Json<Status> {
-    Json(state.music_pair.read().snapshot())
+    let snapshot = state.music_pair.read().snapshot();
+    if snapshot.stage != Stage::Ready
+        || !matches!(&snapshot.active, Some(MusicSource::Native { engine, .. }) if engine == ace::ENGINE_ID)
+    {
+        return Json(snapshot);
+    }
+    let reachable = state.ace_runtime.health().await;
+    Json(with_ace_health(state.music_pair.read().snapshot(), &snapshot, reachable))
 }
 
 pub(super) async fn select(
@@ -198,6 +274,67 @@ pub(super) async fn select(
         tokio::spawn(prepare(state, revision, source));
     }
     Ok(Json(snapshot))
+}
+
+#[derive(Deserialize)]
+pub(super) struct Unload {
+    music_source: MusicSource,
+}
+
+#[derive(Clone, Copy)]
+enum UnloadTarget {
+    Ace,
+    MiniMax,
+    AudioCpp,
+    Recipe,
+}
+
+fn unload_target(source: &MusicSource) -> Result<UnloadTarget, (StatusCode, Json<ApiError>)> {
+    match source {
+        MusicSource::Native { engine, .. } if engine == ace::ENGINE_ID => Ok(UnloadTarget::Ace),
+        MusicSource::Native { engine, .. } if engine == native_minimax::ENGINE_ID => Ok(UnloadTarget::MiniMax),
+        MusicSource::AudioCpp { .. } => Ok(UnloadTarget::AudioCpp),
+        MusicSource::Native { engine, .. } if music_recipes::native_engine(engine).is_some() => Ok(UnloadTarget::Recipe),
+        _ => Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "This engine does not use the native pair unload endpoint.".into())),
+    }
+}
+
+fn unload_busy() -> (StatusCode, Json<ApiError>) {
+    api_error(StatusCode::CONFLICT, "Finish or cancel active generation, training or engine preparation before unloading.".into())
+}
+
+/// Manual unload is separate from selection. Do not interrupt live jobs or
+/// training, or stop an external process. Lazy engines have no persistent
+/// worker of their own; release the shared idle music cache instead.
+pub(super) async fn unload(
+    State(state): State<AppState>,
+    Json(request): Json<Unload>,
+) -> Result<Json<Status>, (StatusCode, Json<ApiError>)> {
+    let source = request.music_source;
+    let target = unload_target(&source)?;
+    let _lease = state.engine_use.try_write().map_err(|_| unload_busy())?;
+    if blocking_job(&state).await.is_some() || state.training.active_run().await.is_some() || score_at_work(&state).await {
+        return Err(unload_busy());
+    }
+    let (revision, active) = state.music_pair.read().begin_unload(&source)?;
+    let outcome: anyhow::Result<()> = async {
+        if !active {
+            return Ok(());
+        }
+        match target {
+            UnloadTarget::Ace => state.ace_runtime.stop().await?,
+            UnloadTarget::MiniMax => { state.minimax.stop().await; }
+            UnloadTarget::AudioCpp => {
+                let acpp = state.acpp.clone();
+                tokio::task::spawn_blocking(move || acpp.stop_music()).await?;
+            }
+            UnloadTarget::Recipe => { state.acpp.evict_idle_card_music(); }
+        }
+        Ok(())
+    }.await;
+    state.music_pair.read().finish_unload(revision, &source, &outcome);
+    outcome.map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
+    Ok(Json(state.music_pair.read().snapshot()))
 }
 
 async fn blocking_job(state: &AppState) -> Option<String> {
@@ -257,7 +394,9 @@ async fn prepare(state: AppState, revision: u64, source: MusicSource) {
             });
             return;
         }
-        Ok(preparation) => start(&state, revision, preparation).await,
+        Ok(preparation) => {
+            start(&state, revision, preparation).await
+        }
         Err(error) => Err(error),
     };
     pair.update(revision, |status| match result {
@@ -389,6 +528,10 @@ async fn check_files(state: &AppState, source: &MusicSource) -> anyhow::Result<P
                 );
             }
             return Ok(Preparation::MiniMax(model.clone()));
+        }
+        MusicSource::Native { engine, model } if matches!(engine.as_str(), music_recipes::ACEMUSIC | music_recipes::BRIDGE) => {
+            let profiles = music_recipes::profiles(state, music_recipes::native_engine(engine).context("Unknown engine")?).await;
+            return catalogue_result(&Value::Array(profiles), model);
         }
         MusicSource::Native { engine, model } if engine == hotstep_cover::ENGINE => {
             let Json(catalogue) = hotstep_cover::profiles(State(state.clone())).await;
@@ -527,6 +670,55 @@ async fn start(state: &AppState, revision: u64, preparation: Preparation) -> any
 mod tests {
     use super::*;
 
+    #[test]
+    fn unload_guards_the_active_pair_and_preserves_a_newer_selection() {
+        let source = |model: &str| MusicSource::Native { engine: ace::ENGINE_ID.into(), model: model.into() };
+        let (a, b) = (source("a"), source("b"));
+        let mut current = Current {
+            status: Status { revision: 3, requested: Some(a.clone()), active: Some(a.clone()),
+                stage: Stage::Ready, ..Status::default() },
+            ..Current::default()
+        };
+        let before = serde_json::to_value(&current.status).unwrap();
+        assert_eq!(unload_target(&MusicSource::Local).err().unwrap().0, StatusCode::SERVICE_UNAVAILABLE);
+        assert_eq!(current.begin_unload(&b).unwrap_err().0, StatusCode::CONFLICT);
+        assert_eq!(serde_json::to_value(&current.status).unwrap(), before);
+
+        let (unloading_a, stop) = current.begin_unload(&a).unwrap();
+        assert!(stop);
+        assert_eq!(current.begin_unload(&a).unwrap_err().0, StatusCode::CONFLICT);
+        let loading_b = current.select_at(Select { music_source: b.clone(), client_id: None, sequence: None }, 1).unwrap();
+        current.finish_unload(unloading_a, &a, &Ok(()));
+        assert_eq!(current.status.revision, loading_b);
+        assert!(current.status.stage == Stage::CheckingFiles);
+        assert!(current.status.requested.as_ref() == Some(&b));
+        assert!(current.status.active.is_none());
+        assert!(!current.status.manually_unloaded);
+    }
+
+    #[test]
+    fn unloading_the_matching_or_absent_pair_keeps_manual_unload_semantics() {
+        let source = MusicSource::AudioCpp { model: "a".into() };
+        for was_active in [true, false] {
+            let mut current = Current::default();
+            current.status.active = was_active.then(|| source.clone());
+            let (revision, stop) = current.begin_unload(&source).unwrap();
+            assert_eq!(stop, was_active, "a missing pair has no process to stop");
+            current.finish_unload(revision, &source, &Ok(()));
+            assert!(current.status.stage == Stage::Idle);
+            assert!(current.status.active.is_none());
+            assert!(current.status.requested.as_ref() == Some(&source));
+            assert!(current.status.manually_unloaded);
+        }
+        let mut current = Current::default();
+        current.status.active = Some(source.clone());
+        let (revision, _) = current.begin_unload(&source).unwrap();
+        current.finish_unload(revision, &source, &Err(anyhow::anyhow!("worker did not stop")));
+        assert!(current.status.stage == Stage::Error);
+        assert!(current.status.active.as_ref() == Some(&source));
+        assert!(!current.status.manually_unloaded);
+    }
+
     #[cfg(not(target_os = "macos"))]
     #[test]
     fn music_pair_checks_cuda_libraries_for_the_launch_gpu() {
@@ -558,6 +750,48 @@ mod tests {
             check_yue2_cuda_runtime(plan, |cuda| (cuda == Some(Cuda12)).then_some(512)),
             Preparation::Missing(Some(512), "yue2_runtime_missing", _)
         ));
+    }
+
+    #[test]
+    fn ace_health_belongs_only_to_the_probed_pair_and_service() {
+        let original = Status {
+            instance_id: "one".into(), revision: 3, stage: Stage::Ready,
+            active: Some(MusicSource::Native { engine: ace::ENGINE_ID.into(), model: "a".into() }),
+            ..Status::default()
+        };
+        assert_eq!(with_ace_health(original.clone(), &original, false).ace_reachable, Some(false));
+        assert_eq!(with_ace_health(original.clone(), &original, true).ace_reachable, Some(true));
+        for changed in [
+            Status { instance_id: "two".into(), ..original.clone() },
+            Status { revision: 4, ..original.clone() },
+            Status { stage: Stage::Unloading, ..original.clone() },
+            Status { active: Some(MusicSource::Local), ..original.clone() },
+        ] {
+            assert_eq!(with_ace_health(changed, &original, true).ace_reachable, None);
+        }
+    }
+
+    #[test]
+    fn same_profile_rechecks_files_after_a_catalogue_upgrade() {
+        let request = || Select { music_source: MusicSource::Native { engine: "acemusic-cpp".into(), model: "same-id".into() }, client_id: None, sequence: None };
+        let mut current = Current::default();
+        assert_eq!(current.select_at(request(), 20), Some(1));
+        current.status.active = current.status.requested.clone();
+        current.status.stage = Stage::Ready;
+        assert_eq!(current.select_at(request(), 20), None);
+        assert_eq!(current.select_at(request(), 21), Some(2));
+        assert!(current.status.stage == Stage::CheckingFiles);
+    }
+
+    #[test]
+    fn explicit_load_rearms_an_unloaded_pair() {
+        let source = MusicSource::AudioCpp { model: "ace_music_flash".into() };
+        let mut current = Current::default();
+        current.status.requested = Some(source.clone());
+        current.status.manually_unloaded = true;
+        assert!(current.select(Select { music_source: source, client_id: None, sequence: None }).is_some());
+        assert!(!current.status.manually_unloaded);
+        assert!(current.status.stage == Stage::CheckingFiles);
     }
 
     /// Every code the window can be sent: from a pair that could not be prepared or an engine that did not start.

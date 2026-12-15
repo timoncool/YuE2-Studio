@@ -90,7 +90,7 @@ fn sounding(mono: &[f32], rate: u32) -> (usize, usize) {
     let levels: Vec<f32> = mono.chunks(block).map(|chunk| (chunk.iter().map(|s| s * s).sum::<f32>() / chunk.len() as f32).sqrt()).collect();
     let loudest = levels.iter().copied().fold(0.0f32, f32::max);
     if loudest <= 0.0 {
-        return (0, mono.len());
+        return (0, 0);
     }
     let floor = loudest * 10f32.powf(-50.0 / 20.0);
     let first = levels.iter().position(|level| *level > floor).unwrap_or(0);
@@ -106,8 +106,15 @@ pub fn tuning_offset(original: &[f32], cover: &[f32], rate: u32) -> Result<f32> 
 /// Where each moment of `original` falls in `cover`, both mono at `rate`. Silence before and after either is left
 /// out of the alignment, so a fade or a count-in of a different length does not pull the ends.
 pub fn time_map(original: &[f32], cover: &[f32], rate: u32, settings: &Settings) -> Result<TimeMap> {
+    tuned_map(original, cover, rate, settings, 1.0)
+}
+
+fn tuned_map(original: &[f32], cover: &[f32], rate: u32, settings: &Settings, pitch_ratio: f64) -> Result<TimeMap> {
     let (original_start, original_end) = sounding(original, rate);
     let (cover_start, cover_end) = sounding(cover, rate);
+    if original_start == original_end || cover_start == cover_end {
+        bail!("the original and the cover must both contain sound");
+    }
     let a = at_feature_rate(&original[original_start..original_end], rate)?;
     let b = at_feature_rate(&cover[cover_start..cover_end], rate)?;
     if a.len() < features::RATE as usize || b.len() < features::RATE as usize {
@@ -117,13 +124,22 @@ pub fn time_map(original: &[f32], cover: &[f32], rate: u32, settings: &Settings)
     while (a.len() / hop + 2) * (b.len() / hop + 2) > MAX_CELLS {
         hop *= 2;
     }
-    let (fa, fb) = (features::features(&a, hop), features::features(&b, hop));
+    let (fa, mut fb) = (features::features(&a, hop), features::features(&b, hop));
     let path = dtw::path(&fa, &fb, settings.onset_weight);
-    Ok(TimeMap::from_path(&path, &fa, &fb, settings.smoothing_seconds).offset(original_start as f64 / rate as f64, cover_start as f64 / rate as f64))
+    // Limit tempo drift in the original cover's clock, not the pitch-shifted one.
+    fb.first_seconds *= pitch_ratio;
+    fb.hop_seconds *= pitch_ratio;
+    let mut map = TimeMap::from_path(&path, &fa, &fb, settings.smoothing_seconds);
+    for (_, position) in &mut map.points {
+        *position /= pitch_ratio;
+    }
+    Ok(map.offset(original_start as f64 / rate as f64, cover_start as f64 / rate as f64))
 }
 
-fn gain(db: f32) -> f32 {
-    10f32.powf(db / 20.0)
+fn gain(db: f32) -> Result<f32> {
+    let value = 10f32.powf(db / 20.0);
+    if !db.is_finite() || !value.is_finite() { bail!("invalid re-back gain"); }
+    Ok(value)
 }
 
 /// The new backing track under the original vocals: `vocals` is the original's vocal stem, `guide` what the cover
@@ -138,6 +154,7 @@ pub fn reback(
     stop: &dyn Fn() -> bool,
 ) -> Result<Option<(Stereo, Report)>> {
     let rate = vocals.rate;
+    let (vocal_gain, backing_gain) = (gain(settings.vocal_gain_db)?, gain(settings.backing_gain_db)?);
     let guide = guide.resampled(rate)?;
     let mut cover = cover.resampled(rate)?;
     let guide_mono = mono(&guide);
@@ -148,15 +165,17 @@ pub fn reback(
         (None, true) => (tuning_offset(&guide_mono, &mono(&cover), rate)?, true),
         (None, false) => (0.0, false),
     };
+    if !tuning_cents.is_finite() { bail!("the tuning offset must be finite"); }
     if tuning_cents.abs() >= 1.0 {
-        cover = Stereo::new(tuning::shift(&cover.left, tuning_cents), tuning::shift(&cover.right, tuning_cents), rate);
+        cover = Stereo::new(tuning::shift(&cover.left, tuning_cents)?, tuning::shift(&cover.right, tuning_cents)?, rate);
     }
     if stop() {
         return Ok(None);
     }
 
     progress(Stage::Aligning);
-    let map = time_map(&guide_mono, &mono(&cover), rate, settings)?;
+    let pitch_ratio = if tuning_cents.abs() >= 1.0 { 2f64.powf(tuning_cents as f64 / 1200.0) } else { 1.0 };
+    let map = tuned_map(&guide_mono, &mono(&cover), rate, settings, pitch_ratio)?;
     if stop() {
         return Ok(None);
     }
@@ -167,9 +186,11 @@ pub fn reback(
     };
 
     progress(Stage::Mixing);
-    let (vocal_gain, backing_gain) = (gain(settings.vocal_gain_db), gain(settings.backing_gain_db));
     let mix = |voice: &[f32], band: &[f32]| -> Vec<f32> { voice.iter().zip(band).map(|(v, b)| v * vocal_gain + b * backing_gain).collect() };
     let mut out = Stereo::new(mix(&vocals.left, &backing.left), mix(&vocals.right, &backing.right), rate);
+    if out.left.iter().chain(&out.right).any(|sample| !sample.is_finite()) {
+        bail!("re-back mix exceeds the finite sample range");
+    }
     out.keep_below(0.99);
     let (slowest, fastest) = map.speeds(4.0);
     let report = Report {
@@ -308,10 +329,24 @@ mod tests {
     #[test]
     fn shifting_moves_the_pitch_by_the_cents_asked() {
         let tone: Vec<f32> = (0..RATE as usize * 3).map(|i| (2.0 * std::f32::consts::PI * 440.0 * i as f32 / RATE as f32).sin() * 0.5).collect();
-        let up = tuning::shift(&tone, 100.0);
+        let up = tuning::shift(&tone, 100.0).unwrap();
+        assert!(tuning::shift(&tone, -120000.).is_err());
+        assert!(tuning::shift(&tone, f32::NAN).is_err());
+        assert!(time_map(&tone, &vec![0.; tone.len()], RATE, &Settings::default()).is_err());
         let hz = frequency(&up, 1.0);
         assert!((hz - 466.16).abs() < 0.5, "{hz:.2} Hz");
         assert!((up.len() as f64 - tone.len() as f64 / 2f64.powf(100.0 / 1200.0)).abs() < 2.0);
+    }
+
+    #[test]
+    fn extreme_tuning_preserves_the_backing_duration() {
+        assert!(gain(800.0).is_err());
+        for ratio in [0.25, 4.0] {
+            let original = sweep(8.0, |t| t);
+            let shifted = sweep(8.0 / ratio, |t| t * ratio);
+            let map = tuned_map(&original, &shifted, RATE, &Settings::default(), ratio).unwrap();
+            assert!((map.at(7.5) * ratio - 7.5).abs() < 0.6, "{ratio}: {}", map.at(7.5));
+        }
     }
 
     #[test]

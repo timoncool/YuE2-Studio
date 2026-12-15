@@ -267,12 +267,12 @@ function LibraryReader() {
   return null;
 }
 
-function restorePanel() {
+function restorePanel(language: 'en' | 'ru' = 'en') {
   vi.useFakeTimers();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   const previousPath = window.location.pathname;
   const previousTool = localStorage.getItem('yue2.tools.tool');
-  localStorage.setItem('language', 'en');
+  localStorage.setItem('language', language);
   localStorage.setItem('studio.soundSource.tools-track', 'library');
   const host = document.body.appendChild(document.createElement('div'));
   const root = createRoot(host);
@@ -310,6 +310,52 @@ function restorePanel() {
     },
   };
 }
+
+it('explains a stem request blocked by training in Russian and allows a successful retry', async () => {
+  const panel = restorePanel('ru');
+  const separate = vi.fn(() => Response.json({ started: true }))
+    .mockImplementationOnce(() => Response.json({ code: 'card_busy_training', error: 'trainer active' }, { status: 409 }))
+    .mockImplementationOnce(() => Response.json({ code: 'separation_busy', error: 'a track is already being separated' }, { status: 409 }));
+  const stemsPath = `/v1/library/songs/${sourceTrack.id}/stems`;
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return Response.json(separationReady);
+    if (url === stemsPath) return init?.method === 'POST' ? separate() : Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+
+  const button = () => panel.button('Разделить');
+  const alert = () => panel.host.querySelector('[role="alert"]')?.textContent;
+  const trainingReason = 'Видеокарта занята обучением. Повторите, когда обучение завершится или вы его остановите.';
+  const httpConflict = 'Служба ответила с кодом 409.';
+  const retry = async () => {
+    expect(button()?.disabled).toBe(false);
+    await act(async () => button()!.click());
+    await panel.tick();
+  };
+
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    await retry();
+    expect(alert()).toContain(trainingReason);
+    expect(alert()).not.toContain(httpConflict);
+    expect(alert()).not.toContain('trainer active');
+
+    await retry();
+    expect(alert()).toContain(httpConflict);
+    expect(alert()).not.toContain(trainingReason);
+
+    await retry();
+    expect(separate).toHaveBeenCalledTimes(3);
+    expect(alert()).toBeUndefined();
+    expect(button()?.disabled).toBe(false);
+  } finally {
+    await panel.close();
+  }
+});
 
 it('R26-RST-LIVE: generated track is restorable from the current library picker', async () => {
   const panel = restorePanel();

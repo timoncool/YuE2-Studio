@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useUpdateCount } from './UpdateScreen';
 import { useUnseenNews } from '../services/newsSeen';
+import { selectedPairBadge } from '../services/musicPair';
 import { sidebarBadgeStrings } from '../i18n/sidebarBadges';
 import { useOpenRouterSettings, useSetupStatus } from '../services/studioQueries';
 import { Cpu, Disc, Layers, Library, Mic, Moon, Newspaper, ScrollText, Search, SlidersHorizontal, Sun } from 'lucide-react';
@@ -14,6 +15,8 @@ import { ResourceMonitor } from './ResourceMonitor';
 import { PlayerExtraButtons } from './player/PlayerExtraButtons';
 
 interface SidebarProps {
+  musicEngine?: import('../types').MusicEngine;
+  pairBadge?: import('../services/musicPair').PairBadge;
   updateShown?: boolean;
   currentView: View;
   onNavigate: (view: View) => void;
@@ -32,6 +35,7 @@ interface SidebarProps {
 }
 
 type NativeSetupStatus = {
+  music_pair_instance_id?: string;
   ready: boolean;
   engine_ready: boolean;
   engine_id: string;
@@ -48,7 +52,7 @@ const StatusLine: React.FC<{ active: boolean; pending?: boolean; label: string; 
   </div>
 );
 
-const SystemWidget: React.FC<{ isOpen?: boolean }> = ({ isOpen }) => {
+const SystemWidget: React.FC<Pick<SidebarProps, 'isOpen' | 'musicEngine' | 'pairBadge'>> = ({ isOpen, musicEngine = 'local', pairBadge }) => {
   const { t, language } = useI18n();
   const tt = t as unknown as (key: string) => string;
   const setupQuery = useSetupStatus<NativeSetupStatus>();
@@ -59,6 +63,27 @@ const SystemWidget: React.FC<{ isOpen?: boolean }> = ({ isOpen }) => {
   // The credential lives in the native server, never in browser storage, so
   // the badge asks the server whether one is configured.
   const openRouterConfigured = openRouter?.configured === true;
+  // setup.ready and engine_ready describe YuE2 only. Use the editor's current
+  // selection instead of opening a second polling loop for other engines.
+  if (musicEngine !== 'local' && !unreachable) {
+    const badge = selectedPairBadge(musicEngine, setup?.music_pair_instance_id, pairBadge);
+    const label = badge?.label ?? musicEngine;
+    const detail = badge?.detail ?? t('modelLoading');
+    const active = badge?.state === 'ready';
+    const pending = !badge || badge.state === 'busy';
+    if (!isOpen) return (
+      <div className="flex w-full justify-center py-2" title={`${label} · ${detail}`}>
+        <span className={`h-2 w-2 rounded-full ${active ? 'bg-emerald-500' : pending ? 'animate-pulse bg-amber-400' : 'bg-zinc-400'}`} />
+      </div>
+    );
+    return (
+      <div className="space-y-1.5 rounded-xl border border-zinc-200/70 bg-zinc-50/80 px-3 py-2 text-[10px] dark:border-white/5 dark:bg-zinc-900/50">
+        <StatusLine active={active} pending={pending} label={label} />
+        <StatusLine active={active} pending={pending} label={detail} />
+        <StatusLine active={openRouterConfigured} label={openRouterConfigured ? t('openRouterConfigured') : t('openRouterNotConfigured')} />
+      </div>
+    );
+  }
   const engineReady = setup?.engine_ready === true;
   const modelReady = setup?.ready === true;
   const profile = setupLabel(t, language, setup);
@@ -96,6 +121,8 @@ const SystemWidget: React.FC<{ isOpen?: boolean }> = ({ isOpen }) => {
 };
 
 export const Sidebar: React.FC<SidebarProps> = ({
+  musicEngine,
+  pairBadge,
   currentView,
   updateShown = false,
   onNavigate,
@@ -112,9 +139,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
 }) => {
   const { t, language } = useI18n();
   const activeView = updateShown ? undefined : currentView;
-  const updates = useUpdateCount();
+  const { pending_catalogue: pendingCatalogue, portable } = useSetupStatus<{ pending_catalogue?: number | null; portable?: boolean }>().data ?? {};
+  const updates = useUpdateCount() + (pendingCatalogue ? 1 : 0);
   const unseenNews = useUnseenNews(language);
-  const portable = useSetupStatus<{ portable?: boolean }>().data?.portable;
   const shownName = user?.username || ruFixSettings[language].defaultLocalDisplayName;
 
   return (
@@ -127,14 +154,14 @@ export const Sidebar: React.FC<SidebarProps> = ({
         <div className="mb-6 flex min-w-0 items-center justify-between gap-2 px-3">
           <div className="flex min-w-0 items-center gap-3">
             {/* The studio mark: the application icon. */}
-            <button type="button" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] shadow-lg transition-transform hover:scale-105" onClick={() => onNavigate('create')} title="YuE2 Studio">
+            <button type="button" className="flex h-10 w-10 shrink-0 items-center justify-center rounded-[11px] transition-transform hover:scale-105" onClick={() => onNavigate('create')} title="Ultimate Music Studio (UMS)">
               {/* The application's own icon, so the window and the taskbar
                   show the same mark. */}
-              <img src="/brand/yue2.png" alt="" className="h-10 w-10 rounded-[11px]" />
+              <img src="/brand/yue2.png" alt="" className="h-10 w-10" />
             </button>
             {isOpen && (
-              <span className="flex min-w-0 flex-col" title="YuE2 Studio">
-                <span className="text-[13px] font-bold leading-[1.15] text-zinc-900 dark:text-white">YuE2 Studio</span>
+              <span className="flex min-w-0 flex-col" title="Ultimate Music Studio (UMS)">
+                <span className="text-[13px] font-bold leading-[1.15] text-zinc-900 dark:text-white">Ultimate Music Studio</span>
                 <span className="flex flex-wrap gap-x-1.5 text-[10px] font-medium leading-4 text-zinc-500 dark:text-zinc-400"><span>v{__APP_VERSION__}</span>{portable && <span>{t('portableEdition')}</span>}</span>
               </span>
             )}
@@ -156,7 +183,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
           <NavItem icon={<Mic size={20} />} label={voicesPageStrings[language].nav} active={activeView === 'voices'} onClick={() => onNavigate('voices')} isExpanded={isOpen} />
           <NavItem icon={<SlidersHorizontal size={20} />} label={t('studioTools')} active={activeView === 'tools'} onClick={() => onNavigate('tools')} isExpanded={isOpen} />
           {onOpenEngines && <NavItem icon={<Cpu size={20} />} label={enginePageStrings[language][0]} shortLabel={modelPageLabels[language].shortNav} active={updateShown}
-            onClick={updates > 0 && onOpenUpdates ? onOpenUpdates : onOpenEngines} isExpanded={isOpen} badge={updates} badgeLabel={sidebarBadgeStrings[language].updates(updates)} />}
+            onClick={!pendingCatalogue && updates > 0 && onOpenUpdates ? onOpenUpdates : onOpenEngines} isExpanded={isOpen} badge={updates} badgeLabel={sidebarBadgeStrings[language].updates(updates)} />}
           <NavItem icon={<Newspaper size={20} />} label={t('news')} active={activeView === 'news'} onClick={() => onNavigate('news')} isExpanded={isOpen}
             badge={unseenNews} badgeLabel={sidebarBadgeStrings[language].news(unseenNews)} />
           {onToggleJournal && <NavItem icon={<ScrollText size={20} />} label={t('journal')} active={journalOpen && !updateShown} opens={journalOpen} onClick={onToggleJournal} isExpanded={isOpen} />}
@@ -169,7 +196,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
               <PlayerExtraButtons layout={isOpen ? 'list' : 'rail'} />
             </div>
             <ResourceMonitor isOpen={isOpen} />
-            <SystemWidget isOpen={isOpen} />
+            <SystemWidget isOpen={isOpen} musicEngine={musicEngine} pairBadge={pairBadge} />
             <button type="button" onClick={onToggleTheme} className={`flex w-full items-center gap-3 rounded-xl text-zinc-500 transition-all duration-200 hover:bg-zinc-100 hover:text-black dark:text-zinc-400 dark:hover:bg-white/5 dark:hover:text-white ${isOpen ? 'justify-start px-3 py-2.5' : 'aspect-square justify-center'}`} title={theme === 'dark' ? t('lightMode') : t('darkMode')}>
               <span className="shrink-0">{theme === 'dark' ? <Sun size={20} /> : <Moon size={20} />}</span>
               {isOpen && <span className="truncate text-sm font-medium">{theme === 'dark' ? t('lightMode') : t('darkMode')}</span>}

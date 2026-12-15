@@ -1,0 +1,647 @@
+use super::*;
+use acpp_server::{Mode, ModelEntry};
+use native_music_jobs::RecipeFailure;
+
+// Adapted from Code-Explode-Studios' Flash submission and replay (#701).
+fn submitted_lyrics(request: &CreateMusicJobRequest) -> &str {
+    if request.instrumental_only == Some(true) {
+        ""
+    } else {
+        request.lyrics.trim()
+    }
+}
+
+pub(super) struct Payload {
+    pub(super) body: Value,
+    pub(super) session: serde_json::Map<String, Value>,
+    pub(super) stream: bool,
+}
+
+impl Recipe {
+    fn field_setting<'a>(&'a self, parameters: &'a BTreeMap<String, Value>, key: &str) -> Option<&'a Value> {
+        parameters.get(key).or_else(|| self.fields.iter().find(|field| field.key == key).map(|field| &field.default))
+    }
+
+    fn field_enabled(&self, field: &Field, parameters: &BTreeMap<String, Value>) -> bool {
+        field.when.iter().all(|(key, expected)| self.field_setting(parameters, key) == Some(expected))
+    }
+
+    fn field_default<'a>(&'a self, field: &'a Field, parameters: &BTreeMap<String, Value>) -> &'a Value {
+        field.default_when.as_ref()
+            .filter(|rule| self.field_setting(parameters, &rule.key) == Some(&rule.equals))
+            .map_or(&field.default, |rule| &rule.value)
+    }
+}
+
+impl Profile {
+    pub(super) fn payload(&self, request: &mut CreateMusicJobRequest, plan: &Plan) -> anyhow::Result<Payload> {
+        let recipe = &self.recipe;
+        let acpp = self.engine == audio_cpp_music::ENGINE;
+        request.lyrics = submitted_lyrics(request).into();
+        request.style = request.style.trim().into();
+        ensure!(
+            !request.style.is_empty() && request.style.len() <= 4096,
+            "Enter a style description (up to 4096 bytes)."
+        );
+        ensure!(
+            (recipe.lyrics || request.lyrics.is_empty()) && request.lyrics.len() <= 16384,
+            "Invalid lyrics for this profile."
+        );
+        let score = request.abc.as_deref().unwrap_or("").trim();
+        ensure!(
+            score.len() <= 65536
+                && (score.is_empty() || recipe.abc)
+                && !score.contains("<|")
+                && !score.contains("</abc>"),
+            "Invalid or unsupported ABC score."
+        );
+        ensure!(
+            request.cover_of.is_none() || !score.is_empty(),
+            "Covers need an ABC score from the source song."
+        );
+        ensure!(
+            request.semantic_tokens.is_none()
+                && request.backing_song_id.is_none()
+                && request.artist_reference.is_none()
+                && !request.abc_continue
+                && request.adapters.is_empty()
+                && !request.vocals_only
+                && request.cfg_scale.is_none()
+                && (request.lm_seed.is_none() || self.engine == ACEMUSIC)
+                && request.lm_batch_size.is_none_or(|n| n == 1)
+                && request.synth_batch_size.is_none_or(|n| n == 1),
+            "Choose one song and only the controls offered by this profile."
+        );
+        let seed = request.seed.filter(|seed| *seed >= 0).unwrap_or_else(drawn_seed);
+        ensure!(
+            seed <= i64::from(u32::MAX),
+            "Seed must fit in an unsigned 32-bit integer."
+        );
+        request.seed = Some(seed);
+        let duration = request.duration_seconds.unwrap_or(f64::from(recipe.default_seconds));
+        ensure!(
+            (f64::from(recipe.min_seconds)..=f64::from(recipe.max_seconds)).contains(&duration),
+            "Duration outside the selected profile's range."
+        );
+        request.duration_seconds = Some(duration);
+        if let Some(lm_seed) = request.lm_seed.take() {
+            ensure!(request.parameters.get("lm_seed").is_none_or(|v| v.as_i64() == Some(lm_seed)),
+                "Conflicting token sampling seeds");
+            request.parameters.insert("lm_seed".into(), json!(lm_seed));
+        }
+        if let Some(steps) = request.steps {
+            request.parameters.insert("steps".into(), json!(steps));
+        }
+        for key in request.parameters.keys() {
+            ensure!(
+                recipe.fields.iter().any(|f| &f.key == key),
+                "Unknown profile option {key}"
+            );
+        }
+        let mut body = if acpp {
+            json!({"text":request.style,"seed":seed,"options":{"lyrics":request.lyrics,"duration_sec":duration}})
+        } else if self.engine == ACEMUSIC {
+            json!({"caption":request.style,"lyrics":request.lyrics,"duration":duration,
+                "seed":seed,"lm_seed":seed,"abc":true,"output_format":"wav16"})
+        } else {
+            let mut body = json!({"caption":request.style,"seed":seed,"duration":duration,"lyrics":request.lyrics});
+            if !score.is_empty() {
+                body["abc"] = json!(score);
+            }
+            for (name, path) in &plan.paths {
+                ensure!(
+                    self.engine == BRIDGE || path.parent() == Some(plan.model_dir.as_path()),
+                    "Role {name} is outside the runtime's model folder"
+                );
+                let relative = path.strip_prefix(&plan.model_dir)?.to_str().context("Invalid model filename")?;
+                body[name] = json!(relative.replace('\\', "/"));
+            }
+            body
+        };
+        let adapter = request
+            .parameters
+            .get("adapter")
+            .and_then(Value::as_str)
+            .unwrap_or("")
+            .to_string();
+        ensure!(
+            adapter.is_empty() || (recipe.adapters && plan.adapter_slots(recipe.dit_adapter_format.is_some()).contains_key(&adapter)),
+            "Select a local adapter compatible with this profile"
+        );
+        let offline_adapter = !adapter.is_empty() && recipe.adapter_runtime.is_some();
+        if offline_adapter {
+            ensure!(request.parameters.get("stream").is_none_or(|value| value == false),
+                "Flash LoRA produces a complete song; turn off streaming.");
+        }
+        let stream = if let Some(field) = recipe.fields.iter().find(|field| field.key == "stream")
+            .filter(|field| recipe.field_enabled(field, &request.parameters))
+        {
+            let value = if offline_adapter {
+                Value::Bool(false)
+            } else {
+                request.parameters.get("stream")
+                    .unwrap_or_else(|| recipe.field_default(field, &request.parameters)).clone()
+            };
+            ensure!(field.accepts(&value), "Invalid value for stream");
+            let stream = value == true;
+            request.parameters.insert("stream".into(), value);
+            stream
+        } else {
+            false
+        };
+        let mut session = serde_json::Map::new();
+        for field in &recipe.fields {
+            if !recipe.field_enabled(field, &request.parameters) {
+                ensure!(!request.parameters.contains_key(&field.key),
+                    "Option {} is inactive for the selected mode", field.key);
+                continue;
+            }
+            if adapter.is_empty() && matches!(field.key.as_str(), "adapter" | "adapter_scale") {
+                request.parameters.remove(&field.key);
+                continue;
+            }
+            let default = recipe.field_default(field, &request.parameters);
+            let value = request
+                .parameters
+                .entry(field.key.clone())
+                .or_insert_with(|| default.clone());
+            if self.engine == ACEMUSIC && field.key == "low_vram" && field.kind == "select"
+                && let Some(old) = value.as_bool()
+            {
+                *value = json!(if old { "on" } else { "off" });
+            }
+            ensure!(field.accepts(value), "Invalid value for {}", field.key);
+            let wire = field.wire.as_ref().unwrap_or(&field.key);
+            if field.session {
+                if field.omit_session_value.as_ref() == Some(&*value) {
+                    continue;
+                }
+                if wire == "decoder_direct_output_conv" && value == true {
+                    ensure!(matches!(plan.build, Build::Cuda12 | Build::Cuda13),
+                        "Direct decoder output requires CUDA with the GGML decoder.");
+                }
+                session.insert(wire.clone(), value.clone());
+            } else if acpp {
+                if field.key != "stream" {
+                    body["options"][wire] = value.clone();
+                }
+            } else if self.engine == ACEMUSIC {
+                acemusic::parameter(&mut body, wire, value)?;
+            } else if self.engine == hotstep_cover::ENGINE && recipe.route == "flash" {
+                match wire.as_str() {
+                    "generate_score" => body["abc"] = value.clone(),
+                    "redo" => {
+                        let frames = value.as_str().and_then(|s| s.parse::<u32>().ok());
+                        ensure!(matches!(frames, Some(12 | 16 | 32)), "Invalid seam overlap");
+                        if stream { body["redo"] = json!(frames); }
+                    }
+                    _ if wire.contains("_sampling_") => {
+                        let (stage, key) = wire.split_once("_sampling_").unwrap();
+                        ensure!(matches!(stage, "plan" | "abc" | "music"), "Invalid Flash stage");
+                        let name = match key {
+                            "repetition_penalty" => "penalty",
+                            "penalty_window" => "window",
+                            "temperature" | "top_k" | "top_p" => key,
+                            _ => anyhow::bail!("Invalid Flash sampling parameter"),
+                        };
+                        body["sampling"][stage][name] = value.clone();
+                    }
+                    _ => body[wire] = value.clone(),
+                }
+
+            } else {
+                body[wire] = value.clone();
+            }
+        }
+        if self.engine == ACEMUSIC && body["streaming"] == false {
+            body.as_object_mut().context("Invalid Flash request")?.remove("redo");
+        }
+        if self.engine == ACEMUSIC && !score.is_empty() {
+            body["abc"] = json!(true);
+            body["score"] = json!(score);
+        }
+        if self.engine == ACEMUSIC && body["music_tokens"].as_str().is_some_and(|s| !s.is_empty()) {
+            ensure!(body["plan"].as_str().is_some_and(|s| !s.trim().is_empty()),
+                "Re-rendering music codes requires their original plan.");
+        }
+        request.steps = request
+            .parameters
+            .get("steps")
+            .and_then(Value::as_u64)
+            .and_then(|n| n.try_into().ok());
+        Ok(Payload { body, session, stream })
+    }
+}
+
+pub(crate) fn supports_replay(song: &library::Song) -> bool {
+    (song.engine_id == audio_cpp_music::ENGINE || native_engine(&song.engine_id).is_some())
+        && song.generation_settings["recipe"]["schema"] == 1
+        && song.generation_settings["profile_id"].is_string()
+}
+
+pub(crate) async fn replay(
+    state: AppState,
+    song: library::Song,
+    options: ReplayMusicJobRequest,
+    attempt: u32,
+) -> Result<(StatusCode, Json<MusicJob>), (StatusCode, Json<ApiError>)> {
+    if options.extend_seconds.is_some() || options.solver.is_some() || options.synth_batch_size.is_some_and(|n| n != 1)
+    {
+        return Err(api_error(
+            StatusCode::BAD_REQUEST,
+            "Replay one song with its saved profile.".into(),
+        ));
+    }
+    let mut request: CreateMusicJobRequest = serde_json::from_value(song.generation_settings.clone())
+        .map_err(|e| api_error(StatusCode::BAD_REQUEST, e.to_string()))?;
+    let engine = match song.engine_id.as_str() {
+        audio_cpp_music::ENGINE => audio_cpp_music::ENGINE,
+        id => native_engine(id).ok_or_else(|| api_error(StatusCode::CONFLICT, "Unknown music engine.".into()))?,
+    };
+    let id = song.generation_settings["profile_id"].as_str().unwrap_or_default();
+    let profile = find(engine, id).ok_or_else(|| {
+        api_error(
+            StatusCode::CONFLICT,
+            "This recipe is no longer in the installed catalogue.".into(),
+        )
+    })?;
+    if song.generation_settings["recipe"]["family"] != profile.recipe.family ||
+        song.generation_settings["recipe"]["engine_key"].as_str() != profile.recipe.engine_key.as_deref() {
+        return Err(api_error(
+            StatusCode::CONFLICT,
+            "The saved model and installed recipe do not match.".into(),
+        ));
+    }
+    request.music_source = Some(if engine == audio_cpp_music::ENGINE {
+        MusicSource::AudioCpp { model: id.into() }
+    } else {
+        MusicSource::Native {
+            engine: engine.into(),
+            model: id.into(),
+        }
+    });
+    request.style = song.caption.clone();
+    request.lyrics = song.lyrics.clone();
+    request.title = options.title.or_else(|| Some(song.title.clone()));
+    request.client_ref = options.client_ref;
+    request.steps = options.steps.or(request.steps);
+    request.seed = options.seed.or(request.seed);
+    request.output_format = options.output_format.or(request.output_format);
+    request.mp3_bitrate = options.mp3_bitrate.or(request.mp3_bitrate);
+    request.cover_of = None;
+    // For a fresh composition, only the original input preserves the RNG sequence.
+    request.abc = song.generation_settings["input_abc"].as_str().map(str::to_owned);
+    if engine == ACEMUSIC && profile.recipe.fields.iter().any(|f| f.key == "music_tokens")
+        && let Some(plan) = song.generation_settings["plan"].as_str().filter(|s| !s.trim().is_empty())
+        && let Some(codes) = song.audio_codes.as_ref().and_then(Value::as_str).filter(|s| !s.is_empty())
+    {
+        // am-server bypasses the language model only when both values are present.
+        // This is the explicit re-render command, not the "reuse prompt" action.
+        request.parameters.insert("plan".into(), json!(plan));
+        request.parameters.insert("music_tokens".into(), json!(codes));
+        if let Some(abc) = song.generation_settings["abc"].as_str().filter(|s| !s.is_empty()) {
+            request.abc = Some(abc.to_owned());
+        }
+    }
+    Ok(submit(state, request, attempt, Some(&song), profile).await)
+}
+
+pub(crate) async fn submit(
+    state: AppState,
+    mut request: CreateMusicJobRequest,
+    attempt: u32,
+    source: Option<&library::Song>,
+    mut profile: Profile,
+) -> (StatusCode, Json<MusicJob>) {
+    let engine = profile.engine;
+    let reject = |request: &CreateMusicJobRequest, status, reason: String| {
+        (status, Json(failed_request_job(request.clone(), engine.into(), reason)))
+    };
+    let dl = profile.downloader(&state);
+    let plan = match audio_cpp_music::engine_build(&state)
+        .await
+        .and_then(|b| profile.resolve(dl, b))
+    {
+        Ok(plan) if plan.exe.is_some() => plan,
+        _ => {
+            return reject(
+                &request,
+                StatusCode::SERVICE_UNAVAILABLE,
+                format!("No compatible runtime for {}.", profile.recipe.title),
+            );
+        }
+    };
+    if let Some((free, total)) = recipe_memory(plan.build) {
+        profile.apply_memory_defaults(plan.build, free.unwrap_or(total));
+    }
+    let name = &profile.recipe.title;
+    let payload = match profile.payload(&mut request, &plan) {
+        Ok(body) => body,
+        Err(error) => return reject(&request, StatusCode::BAD_REQUEST, error.to_string()),
+    };
+    let corpus = profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some();
+    if corpus && !corpus_available(&state, &plan) {
+        return reject(&request, StatusCode::CONFLICT,
+            "Flash LoRA needs the HOT-Step Flash training tools and a compatible CUDA device.".into());
+    }
+    let derived = match (source, request.cover_of.as_ref()) {
+        (Some(song), _) => Some(derivation(
+            song,
+            "replay",
+            json!({"seed":request.seed,"steps":request.steps}),
+        )),
+        (_, Some(id)) => match cover_source(&state.library, id, attempt > 0) {
+            Ok(song) => Some(derivation(&song, "cover", json!({"style":request.style}))),
+            Err((status, reason)) => return reject(&request, status, reason),
+        },
+        _ => None,
+    };
+    if engine_is_paused(&state) {
+        return reject(&request, StatusCode::CONFLICT, ENGINE_PAUSED_MESSAGE.into());
+    }
+    let format = request.output_format.as_deref().unwrap_or("flac").to_owned();
+    if let Err(error) = validate_output_format(&format) {
+        return reject(&request, StatusCode::BAD_REQUEST, error);
+    }
+    let Ok(lease) = state.engine_use.clone().try_write_owned() else {
+        return reject(&request, StatusCode::CONFLICT, "The local music engine is busy.".into());
+    };
+    if state.jobs.read().await.values().any(song_in_engine) || state.training.active_run().await.is_some() {
+        return reject(
+            &request,
+            StatusCode::CONFLICT,
+            "Wait for active generation or training to finish.".into(),
+        );
+    }
+    if let Err(error) = state.ace_runtime.stop().await {
+        return reject(&request, StatusCode::CONFLICT, format!("ACE-Step is busy: {error:#}"));
+    }
+    state.minimax.stop().await;
+    if engine == audio_cpp_music::ENGINE {
+        evict_native_kept_models(&state, "before recipe").await;
+    } else {
+        evict_kept_models(&state, "before recipe").await;
+    }
+    let job = MusicJob {
+        id: format!("{}-{}", profile.set.id, uuid_suffix()),
+        client_ref: request.client_ref.clone(),
+        submitted_at: unix_millis(),
+        engine_id: engine.into(),
+        title: Some(titled(&request, &state.adapters)),
+        cover_prompt: request.cover_prompt.clone(),
+        status: MusicJobStatus::Running,
+        dispatch: MusicJobDispatch::Local,
+        phase: MusicJobPhase::Running,
+        style: request.style.clone(),
+        lyrics: request.lyrics.clone(),
+        duration_seconds: request.duration_seconds.unwrap_or_default(),
+        generation_settings: json!({"music_source": request.music_source, "family":profile.recipe.family, "recipe":profile.recipe,
+            "parameters":request.parameters, "profile_id":profile.set.id,"model":name,"output_format":format,
+            "roles":profile.set.roles,"runtime":plan.runtime_key,"catalogue_sequence":profile.snapshot.sequence(),
+            "adapter_runtime":if corpus { profile.recipe.adapter_runtime.as_deref() } else { None },
+            "duration_seconds":request.duration_seconds, "seed":request.seed,"steps":request.steps,
+            "abc":request.abc,"input_abc":request.abc,"instrumental_only":request.instrumental_only,
+            "fade_in":request.fade_in,"fade_out":request.fade_out,"mp3_bitrate":request.mp3_bitrate}),
+        song: None,
+        songs: vec![],
+        message: format!("{name} · {}", profile.recipe.variant),
+        code: None,
+        params: None,
+        playlist_id: request.playlist_id.clone(),
+        laid: None,
+        card_memory_short: false,
+        tracks_asked: None,
+        derived,
+    };
+    if let Err(error) = state
+        .library
+        .save_music_job(&stored_job(&job, serde_json::json!(request), attempt))
+    {
+        return reject(&request, StatusCode::INTERNAL_SERVER_ERROR, error.to_string());
+    }
+    let stop = Arc::new(AtomicBool::new(false));
+    state
+        .audio_cpp_music_stops
+        .write()
+        .await
+        .insert(job.id.clone(), stop.clone());
+    state.jobs.write().await.insert(job.id.clone(), job.clone());
+    let accepted = job.clone();
+    let preview = payload.stream.then(|| Preview::start(&job.id));
+    tokio::spawn(async move {
+        let _lease = lease;
+        let started = Instant::now();
+        let rendered = render(&state, &profile, &job, &request, plan, payload, preview, &stop).await;
+        let (outcome, backend) = match rendered {
+            Ok((output, backend)) => (Ok(output), backend),
+            Err(error) => (Err(error), None),
+        };
+        let component = profile
+            .snapshot
+            .asset(&profile.set.roles[&profile.recipe.primary])
+            .expect("resolved model")
+            .id;
+        audio_cpp_music::complete_recipe(
+            &state,
+            &job.id,
+            &profile.recipe.title,
+            &profile.set.id,
+            audio_cpp_music::RecipeRun { engine, set: component, elapsed: started.elapsed(), backend },
+            outcome,
+            &stop,
+        )
+        .await;
+        state.audio_cpp_music_stops.write().await.remove(&job.id);
+    });
+    (StatusCode::ACCEPTED, Json(accepted))
+}
+
+async fn render(
+    state: &AppState,
+    profile: &Profile,
+    job: &MusicJob,
+    request: &CreateMusicJobRequest,
+    plan: Plan,
+    payload: Payload,
+    preview: Option<Preview>,
+    stop: &Arc<AtomicBool>,
+) -> anyhow::Result<(native_music_jobs::ShapedOutput, Option<&'static str>)> {
+    let dl = profile.downloader(state).clone();
+    if !state.engine_runtime.missing(plan.shared_cuda).is_empty() {
+        return Err(anyhow::anyhow!("Install the selected GPU runtime before generating.")
+            .context(RecipeFailure::Runtime));
+    }
+    let assets = plan.assets;
+    let cancelled = stop.clone();
+    tokio::task::spawn_blocking(move || {
+        for asset in assets {
+            ensure!(!cancelled.load(Ordering::SeqCst), "Stopped.");
+            ensure!(
+                dl.is_installed(asset),
+                "Install or repair {} before generating.",
+                asset.label
+            );
+        }
+        Ok::<_, anyhow::Error>(())
+    })
+    .await?.context(RecipeFailure::Model)?;
+    let exe = plan.exe.context("Missing runtime").context(RecipeFailure::Runtime)?;
+    let settings = job.generation_settings.clone();
+    if profile.engine == audio_cpp_music::ENGINE {
+        let acpp = state.acpp.clone();
+        let stop = stop.clone();
+        let keep = models_kept(state).await;
+        let mut session = payload.session;
+        for (role, path) in plan.paths {
+            if role != profile.recipe.primary {
+                session.insert(role, json!(path));
+            }
+        }
+        let entry = ModelEntry {
+            id: profile.set.id.clone(),
+            family: profile.recipe.route.clone(),
+            path: plan.primary,
+            task: "gen".to_string(),
+            mode: if payload.stream { Mode::Streaming } else { Mode::Offline },
+            session_options: session,
+            load_options: Default::default(),
+            default_request_options: Default::default(),
+            busy_timeout_ms: None,
+            output_rate: None,
+        };
+        return tokio::task::spawn_blocking(move || {
+            let reply = acpp.music_task(
+                plan.build,
+                entry,
+                payload.body,
+                &stop,
+                cached_engine_gpu,
+                keep,
+                || {},
+                Some((&exe, preview.as_ref())),
+            ).context(RecipeFailure::Render)?;
+            let output = audio_cpp_music::shape(&reply, &settings).context(RecipeFailure::Output)?;
+            // A selected audio.cpp build (or a DLL in its log) is not a job's compute device.
+            Ok((output, None))
+        })
+        .await?;
+    }
+    let run = async {
+        if profile.recipe.adapter_runtime.is_some() && payload.body.get("adapter").is_some() {
+            let name = payload.body["adapter"].as_str().context("Invalid adapter")?;
+            ensure!(identifier(name), "Invalid adapter name");
+            let file = plan.model_dir.join("adapters").join(format!("{name}.safetensors"));
+            ensure!(!file.is_symlink() && !plan.model_dir.join("adapters").is_symlink()
+                && adapter::compatible(&file, profile.recipe.dit_adapter_format.is_some()), "Flash adapter changed or disappeared");
+            let (audio, details) = state.training.render_flash_adapter(
+                &plan.paths, &file, payload.body, state.engine_runtime.library_dir()
+            ).await?;
+            Ok((audio, details, None))
+        } else if profile.engine == ACEMUSIC {
+            acemusic::render(&profile.recipe, &exe, &plan.paths, plan.build, payload.body, preview.as_ref(), stop).await
+        } else {
+            hotstep(&exe, &plan.model_dir, &profile.recipe,
+                payload.body, preview.as_ref(), stop).await
+        }
+    };
+    let (bytes, details, backend) = tokio::select! {
+        outcome=tokio::time::timeout(Duration::from_secs(3600),run)=> outcome.context(RecipeFailure::Timeout)??,
+        _=stream::cancelled(stop)=>anyhow::bail!("Stopped."),
+    };
+    if let Some(active) = state.jobs.write().await.get_mut(&job.id) {
+        if let Some(score) = details["abc"].as_str().filter(|s| !s.is_empty() && s.len() <= 65536) {
+            active.generation_settings["abc"] = json!(score);
+        }
+        if let Some(plan) = details.get("flash_plan") {
+            active.generation_settings["plan"] = plan.clone();
+        }
+        if let Some(codes) = details.get("music_tokens") {
+            active.generation_settings["audio_codes"] = codes.clone();
+        }
+    }
+    let format = settings["output_format"].as_str().unwrap_or("flac").to_string();
+    let fades = (
+        request.fade_in.unwrap_or_default(),
+        request.fade_out.unwrap_or_default(),
+    );
+    let bitrate = request.mp3_bitrate;
+    let output = tokio::task::spawn_blocking(move || {
+        native_music_jobs::shape_output(bytes, &format, bitrate, fades)
+    }).await?.context(RecipeFailure::Output)?;
+    Ok((output, backend))
+}
+
+pub(super) fn corpus_available(state: &AppState, plan: &Plan) -> bool {
+    plan.shared_cuda.is_some() && plan.shared_cuda == crate::trainer_cuda_build()
+        && !crate::trainer_runtime_missing(state) && state.training.flash_trainer().is_ok()
+}
+
+async fn hotstep(
+    exe: &FsPath,
+    models: &FsPath,
+    recipe: &Recipe,
+    body: Value,
+    preview: Option<&Preview>,
+    stop: &AtomicBool,
+) -> anyhow::Result<(Vec<u8>, Value, Option<&'static str>)> {
+    let route = &recipe.route;
+    let (child, http, url, props) = hotstep_runtime::start(exe, models, &format!("/{route}/props"), stop)
+        .await.context(RecipeFailure::Runtime)?;
+    if let Some(key) = &recipe.engine_key {
+        ensure!(props["studio_protocol"] == "recipe-v1" && props["engine_key"].as_str() == Some(key.as_str()),
+            "Installed runtime does not match this engine profile.");
+    }
+    ensure!(
+        props["synth_ready"] == true,
+        "Incompatible {} model files.",
+        recipe.title
+    );
+    ensure!(
+        !recipe.abc || props["studio_abc"] == true,
+        "Update the runtime for ABC support."
+    );
+    ensure!(
+        !recipe.adapters || recipe.adapter_runtime.is_some() || props["studio_adapters"] == true,
+        "Update the runtime for adapter support."
+    );
+    let accepted =
+        hotstep_runtime::json_response(http.post(format!("{url}/{route}/synth")).json(&body).send().await?).await?;
+    let id = accepted["job_id"]
+        .as_str()
+        .or_else(|| accepted["id"].as_str())
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("Invalid native job ID")?;
+    let listen = async {
+        if let Some(preview) = preview {
+            let response = http
+                .get(format!("{url}/{route}/stream"))
+                .query(&[("id", id)])
+                .timeout(Duration::from_secs(3600))
+                .send()
+                .await?
+                .error_for_status()?;
+            preview.hotstep(response).await?;
+        }
+        Ok::<_, anyhow::Error>(())
+    };
+    let wait = async {
+        loop {
+            let details =
+                hotstep_runtime::json_response(http.get(format!("{url}/job")).query(&[("id", id)]).send().await?)
+                    .await?;
+            match details["status"].as_str() {
+                Some("done" | "completed") => return Ok::<_, anyhow::Error>(details),
+                Some("failed" | "error" | "cancelled") => anyhow::bail!("{}: {}", recipe.title, details["error"]),
+                _ => tokio::time::sleep(Duration::from_millis(300)).await,
+            }
+        }
+    };
+    let ((), details) = tokio::try_join!(listen, wait)?;
+    let reply = http
+        .get(format!("{url}/job"))
+        .query(&[("id", id), ("result", "1")])
+        .send()
+        .await?
+        .error_for_status()?;
+    Ok((reply.bytes().await?.to_vec(), details, child.dit_backend()))
+}

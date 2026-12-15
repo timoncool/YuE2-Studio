@@ -10,12 +10,12 @@ case "$target" in
   ace-server)
     engine=hotstep
     repo=scragnog/HOT-Step-CPP
-    commit=52c1d1bd3bcc4e00a0c2c3aaddb24f88db3fe78f
+    commit=d8a79c3ea2a1b345071febf7ef7371dd2fb300d6
     ggml=13b275b646ac6feaaa83ce33f8aab3cf8cde8a4c ;;
   am-server)
     engine=acemusic
     repo=ServeurpersoCom/acemusic.cpp
-    commit=593892aa4a9d18ce3fba6609d3935c301f7f5d0d
+    commit=8f5717dcf6bf5ed5412c89505e5933802a1e57da
     ggml=9b044a1dabb929ba14444fab3fdff5ddebe067ee ;;
   *) exit 2 ;;
 esac
@@ -31,7 +31,6 @@ mkdir -p "$out"
 out=$(cd "$out" && pwd)
 base="$engine-server-${commit:0:8}-$platform-$backend"
 archive="$out/$base.tar.gz"
-[[ ! -e $archive && ! -e $out/$base.json ]] || { echo "Already staged: $base" >&2; exit 1; }
 work="${YUE_ENGINE_BUILD_ROOT:-${TMPDIR:-/tmp}}/recipe-$engine-$commit"
 checkout="$work/source"
 mkdir -p "$work"
@@ -55,17 +54,7 @@ if [[ $target == ace-server ]]; then
     git -C "$checkout" diff --exit-code HEAD --
 else
     git -C "$checkout" submodule update --init --recursive ggml
-    patch="$root/scripts/acemusic-weights-loader.patch"
-    if ! git -C "$checkout" apply --reverse --check "$patch" 2>/dev/null; then
-        git -C "$checkout" apply "$patch"
-    fi
-    # Only this loader diff is allowed, even in a reused build cache.
-    index=$(mktemp -d "$work/verify.XXXXXX")
-    GIT_INDEX_FILE="$index/git-index" git -C "$checkout" read-tree HEAD
-    GIT_INDEX_FILE="$index/git-index" git -C "$checkout" apply --cached "$patch"
-    GIT_INDEX_FILE="$index/git-index" git -C "$checkout" diff --exit-code --
-    rm "$index/git-index"
-    rmdir "$index"
+    git -C "$checkout" diff --exit-code HEAD --
 fi
 [[ -f $src/ggml/CMakeLists.txt && $(git -C "$src/ggml" rev-parse HEAD) == "$ggml" ]]
 git -C "$src/ggml" diff --exit-code HEAD --
@@ -118,12 +107,20 @@ fi
 key=$(
     {
         printf '%s\n' "$commit" "$ggml" "${flags[@]}"
+        cat "$root/scripts/build-recipe-runtime.sh"
         cmake --version
         c++ --version
         if [[ -n ${nvcc:-} ]]; then "$nvcc" --version; fi
-        if [[ -n ${patch:-} ]]; then cat "$patch"; fi
     } | node -e "console.log(require('node:crypto').createHash('sha256').update(require('node:fs').readFileSync(0)).digest('hex').slice(0,16))"
 )
+if [[ -e $archive || -e $out/$base.json ]]; then
+    # Only the Linux series resumes. Refuse partial, outdated or altered
+    # outputs; never replace them or silently accept a different recipe.
+    [[ $platform == linux-x64 ]] || { echo "Already staged: $base" >&2; exit 1; }
+    node "$root/scripts/check-recipe-resume.mjs" "$archive" "$out/$base.json" "$target" "$commit" "$key"
+    echo "Verified previous package: $base"
+    exit 0
+fi
 build="$work/build-$backend-$key"
 cmake -S "$src" -B "$build" -G Ninja "${flags[@]}"
 if [[ $backend != metal ]]; then
@@ -155,20 +152,19 @@ fi
 cp "$src/LICENSE" "$stage/LICENSE-engine.txt"
 cp "$src/ggml/LICENSE" "$stage/LICENSE-ggml.txt"
 if [[ $target == ace-server ]]; then cp "$checkout/LICENSE" "$stage/LICENSE-HOT-Step.txt"; fi
-node - "$stage" "$target" "$commit" "$ggml" "$backend" "${patch:-}" "${arch:-}" <<'NODE'
+node - "$stage" "$target" "$commit" "$ggml" "$backend" "${arch:-}" <<'NODE'
 const fs = require('node:fs'), crypto = require('node:crypto');
-const [dir,runtime,commit,ggml,build,patch,cuda_architectures] = process.argv.slice(2);
+const [dir,runtime,commit,ggml,build,cuda_architectures] = process.argv.slice(2);
 const info = {commit,ggml,build,runtime};
-if (patch) info.loader_sha256 = crypto.createHash('sha256').update(fs.readFileSync(patch)).digest('hex');
 if (cuda_architectures) info.cuda_architectures = cuda_architectures;
 fs.writeFileSync(dir+'/runtime.json',JSON.stringify(info,null,2)+'\n');
 NODE
 tar -czf "$archive" -C "$stage" .
-node - "$stage" "$target" "$commit" "$archive" "$out/$base.json" <<'NODE'
+node - "$stage" "$target" "$commit" "$archive" "$out/$base.json" "$key" <<'NODE'
 const fs = require('node:fs'), crypto = require('node:crypto');
-const [dir,marker,commit,archive,output] = process.argv.slice(2);
+const [dir,marker,commit,archive,output,recipe_key] = process.argv.slice(2);
 const hash = file => crypto.createHash('sha256').update(fs.readFileSync(file)).digest('hex');
 const contents = Object.fromEntries(fs.readdirSync(dir).sort().map(name => [name,hash(dir+'/'+name)]));
-fs.writeFileSync(output, JSON.stringify({archive,bytes:fs.statSync(archive).size,sha256:hash(archive),commit,marker,contents},null,2)+'\n');
+fs.writeFileSync(output, JSON.stringify({archive,bytes:fs.statSync(archive).size,sha256:hash(archive),commit,marker,contents,recipe_key},null,2)+'\n',{flag:'wx'});
 NODE
 echo "Ready for compatibility checks: $archive"

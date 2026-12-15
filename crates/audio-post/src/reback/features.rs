@@ -66,6 +66,24 @@ pub(crate) fn centred(mut chroma: [f32; 12]) -> [f32; 12] {
 
 /// The features of `mono`, sampled at `RATE`, every `hop` samples.
 pub fn features(mono: &[f32], hop: usize) -> Features {
+    if hop > SIZE / 2 {
+        // Keep overlapping spectra even when the DTW matrix needs a coarse grid.
+        let stride = hop.div_ceil(SIZE / 2);
+        let fine = features(mono, hop / stride);
+        let chroma = fine.chroma.chunks(stride).map(|frames| {
+            let mut sum = [0.0; 12];
+            for frame in frames {
+                for (s, v) in sum.iter_mut().zip(frame) { *s += v; }
+            }
+            centred(sum)
+        }).collect();
+        let onset = fine.onset.chunks(stride).map(|v| v.iter().copied().fold(0.0, f32::max)).collect();
+        return Features {
+            chroma, onset,
+            hop_seconds: fine.hop_seconds * stride as f64,
+            first_seconds: fine.first_seconds + (stride - 1) as f64 * fine.hop_seconds / 2.0,
+        };
+    }
     let stft = Stft::new(SIZE, hop);
     let classes = bin_classes(SIZE, RATE, 0.0, LOW_HZ, HIGH_HZ);
     // a full-scale sine reads as 1 after this

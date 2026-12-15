@@ -8,8 +8,7 @@
 //!
 //! Three backends, all of them explicit choices:
 //!
-//!   * **Whisper** - whisper.cpp run as a sidecar. It writes LRC itself, and
-//!     the CUDA build is preferred over the CPU one when both are installed.
+//!   * **Whisper** - CrisperWhisper 2.0 Turbo in the shared audio.cpp server.
 //!   * **Parakeet** - the NVIDIA TDT model on transcribe.cpp (CUDA, Vulkan or
 //!     the processor), the same one Dub Studio and Speech Studio use.
 //!   * **OpenRouter** - a cloud model, billed to the user's own key, asked for
@@ -38,6 +37,14 @@ pub enum AsrProvider {
     Whisper,
     Parakeet,
     OpenRouter,
+}
+
+/// The CrisperWhisper server defaults to English, not language detection.
+/// Prefer an explicit request and never use the interface language for a song.
+pub fn song_language(provider: AsrProvider, lyrics: &str, requested: Option<String>) -> Option<String> {
+    if provider != AsrProvider::Whisper { return requested; }
+    requested.filter(|s| !s.trim().is_empty() && s.trim() != "auto")
+        .or_else(|| crate::ace::script_language(lyrics).map(str::to_owned))
 }
 
 /// Persisted with the rest of the studio settings.
@@ -607,9 +614,10 @@ impl LyricsSync {
     /// when a part of CrisperWhisper is not downloaded.
     fn with_crisper<T>(&self, runtime: OnnxFlavour, work: impl FnOnce(&acpp_server::Server) -> Result<T>) -> Result<T> {
         let build = crate::acpp::build_for_runtime(runtime)?;
-        if !self.crisper_ready(runtime) {
+        if !self.crisper_model_ready() {
             bail!("CrisperWhisper is not completely downloaded into {}: download it in Settings - Models", self.downloader.root().join(CRISPERWHISPER_DIR).display());
         }
+        ensure!(self.acpp()?.installed(build), "CrisperWhisper: audio.cpp {build:?} runtime or its libraries are missing. Check Models and engines.");
         self.acpp()?.with_server(build, self.crisper_entry(), &|| false, work)
     }
 
@@ -1023,9 +1031,18 @@ fn starts_with_any(word: &str, marks: &[char]) -> bool {
     word.trim_start().starts_with(marks)
 }
 
-/// A character of a script written without spaces between words.
+/// Speech Studio's dub_asr::join_text rules, also applied across LRC timing tags.
 fn unspaced(c: char) -> bool {
-    matches!(c, '\u{3040}'..='\u{30FF}' | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' | '\u{3000}'..='\u{303F}' | '\u{FF00}'..='\u{FFEF}')
+    matches!(c as u32, 0x3040..=0x30ff | 0x31f0..=0x31ff | 0x3000..=0x303f
+        | 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0xff00..=0xffef
+        | 0x20000..=0x2fa1f | 0x0e00..=0x0eff | 0x1780..=0x17ff | 0x1000..=0x109f)
+}
+
+fn needs_space(left: &str, right: &str) -> bool {
+    let (Some(a), Some(b)) = (left.trim_end().chars().next_back(), right.trim_start().chars().next()) else { return false };
+    if ",.!?;:)]}%、。，！？；：）」』…".contains(b) { return false; }
+    !(unspaced(a) && (unspaced(b) || b.is_ascii_digit())
+        || unspaced(b) && (a.is_ascii_digit() || a.is_ascii_punctuation()))
 }
 
 /// The words of a line as text, starting at its first word.
@@ -1033,8 +1050,7 @@ fn joined_line(words: &[(f64, &str)]) -> (f64, String) {
     let mut text = String::new();
     for (_, word) in words {
         let word = word.trim();
-        let glued = text.chars().last().is_some_and(unspaced) && word.chars().next().is_some_and(unspaced);
-        if !text.is_empty() && !glued {
+        if needs_space(&text, word) {
             text.push(' ');
         }
         text.push_str(word);
@@ -1053,9 +1069,9 @@ fn merge_flashing_lines(lines: Vec<(f64, String)>) -> Vec<(f64, String)> {
             Some((previous_start, previous_text))
                 if start - *previous_start < MIN_DISPLAY_SECONDS
                     && !ends_sentence(previous_text)
-                    && previous_text.chars().count() + 1 + text.chars().count() <= LINE_CHARS =>
+                    && previous_text.chars().count() + usize::from(needs_space(previous_text, &text)) + text.chars().count() <= LINE_CHARS =>
             {
-                if !(previous_text.chars().last().is_some_and(unspaced) && text.chars().next().is_some_and(unspaced)) {
+                if needs_space(previous_text, &text) {
                     previous_text.push(' ');
                 }
                 previous_text.push_str(&text);
@@ -1113,10 +1129,12 @@ pub fn enhanced_lrc(lines: &[TimedLine]) -> String {
             continue;
         }
         out.push_str(&format!("[{}]", stamp(line.start)));
+        let mut previous = "";
         for (at, word) in &line.words {
-            out.push_str(&format!("<{}>{} ", stamp(*at), word));
+            if needs_space(previous, word) { out.push(' '); }
+            out.push_str(&format!("<{}>{}", stamp(*at), word.trim()));
+            previous = word;
         }
-        out.pop();
         out.push('\n');
     }
     out
@@ -1127,6 +1145,60 @@ fn stamp(seconds: f64) -> String {
     let minutes = (total as u64) / 60;
     let rest = total - (minutes * 60) as f64;
     format!("{minutes:02}:{rest:05.2}")
+}
+
+fn han(c: char) -> bool {
+    matches!(c as u32, 0x3400..=0x4dbf | 0x4e00..=0x9fff | 0xf900..=0xfaff | 0x20000..=0x2fa1f | 0x30000..=0x323af)
+}
+
+// Mandarin lyrics have no word separators. Keep punctuation on the preceding
+// syllable and Latin runs intact, independently of the ASR's token boundaries.
+fn lyric_units(text: &str) -> Vec<&str> {
+    let mut units = Vec::new();
+    for token in text.split_whitespace() {
+        let mut from = 0;
+        let mut after_han = false;
+        for (i, c) in token.char_indices() {
+            if i > 0 && (han(c) || (after_han && c.is_alphanumeric())) {
+                units.push(&token[from..i]);
+                from = i;
+            }
+            if c.is_alphanumeric() { after_han = han(c); }
+        }
+        units.push(&token[from..]);
+    }
+    units
+}
+
+fn alignment_units(words: &[(f64, String)]) -> Vec<(f64, String)> {
+    let mut result = Vec::with_capacity(words.len());
+    for (i, (at, word)) in words.iter().enumerate() {
+        if !word.chars().any(han) {
+            result.push((*at, normalise(word)));
+            continue;
+        }
+        let units = lyric_units(word);
+        // Only the start of a multi-character ASR token is measured.
+        let step = if let Some(next) = words.get(i + 1) {
+            (next.0 - at).max(0.) / units.len() as f64
+        } else if units.len() > 1 {
+            // The final ASR token has no end marker. Use a local median
+            // rather than stretching a syllable across the preceding pause.
+            let mut recent: Vec<_> = words.windows(2).rev().filter_map(|pair| {
+                let span = pair[1].0 - pair[0].0;
+                (span.is_finite() && span > 0.0)
+                    .then(|| span / lyric_units(&pair[0].1).len().max(1) as f64)
+            }).take(8).collect();
+            recent.sort_unstable_by(f64::total_cmp);
+            recent.get(recent.len() / 2).copied().unwrap_or(0.2).clamp(0.06, 0.5)
+        } else {
+            0.0
+        };
+        for (j, unit) in units.iter().enumerate() {
+            result.push((if j == 0 { *at } else { at + step * j as f64 }, normalise(unit)));
+        }
+    }
+    result
 }
 
 /// Puts the track's own lyrics on the recogniser's clock, word by word.
@@ -1140,7 +1212,7 @@ pub fn align_lyrics_words(words: &[(f64, String)], lyrics: &str) -> Vec<TimedLin
     if anchored.is_empty() {
         return Vec::new();
     }
-    let heard: Vec<(f64, String)> = words.iter().map(|(at, word)| (*at, normalise(word))).collect();
+    let heard = alignment_units(words);
     let mut timed: Vec<TimedLine> = Vec::with_capacity(anchored.len());
 
     for (index, (start, text)) in anchored.iter().enumerate() {
@@ -1148,7 +1220,7 @@ pub fn align_lyrics_words(words: &[(f64, String)], lyrics: &str) -> Vec<TimedLin
             // The last line runs to the last thing anyone heard.
             heard.last().map(|(at, _)| *at + 2.0).unwrap_or(start + 4.0)
         });
-        let written: Vec<&str> = text.split_whitespace().collect();
+        let written = lyric_units(text);
         if written.is_empty() {
             continue;
         }
@@ -1167,7 +1239,7 @@ pub fn align_lyrics_words(words: &[(f64, String)], lyrics: &str) -> Vec<TimedLin
                 // byte index lands inside a letter and panics.
                 heard_word == &expected || (expected.chars().count() > 3 && heard_word.starts_with(&stem(&expected)))
             }) {
-                placed[position] = Some(inside[cursor + found].0);
+                placed[position] = Some(inside[cursor + found].0.max(*start));
                 cursor += found + 1;
             }
         }
@@ -1186,7 +1258,9 @@ pub fn align_lyrics_words(words: &[(f64, String)], lyrics: &str) -> Vec<TimedLin
                 position += 1;
             }
             let next_time = placed.get(position).copied().flatten().unwrap_or(end);
-            let span = (next_time - previous_time).max(0.05);
+            // Two tokens may share one frame. Never push a missing word past
+            // the next anchor, even when the available interval is under 50 ms.
+            let span = (next_time - previous_time).max(0.0);
             let weight: usize = written[gap_start..position].iter().map(|word| word.chars().count().max(1)).sum();
             let mut used = 0usize;
             for offset in gap_start..position {
@@ -1228,6 +1302,10 @@ pub fn align_lyrics(words: &[(f64, String)], lyrics: &str) -> Vec<(f64, String)>
         return Vec::new();
     }
     let (heard_lines, edges) = heard_lines(words, lyrics);
+    // A foreign-language transcript is not a clock for the song.
+    if heard_lines.iter().all(|(_, at)| at.is_none()) {
+        return Vec::new();
+    }
     let lines: Vec<&str> = heard_lines.iter().map(|(line, _)| line.as_str()).collect();
     let mut placed: Vec<Option<f64>> = heard_lines.iter().map(|(_, at)| *at).collect();
     interpolate(&lines, &mut placed, &edges);
@@ -1269,13 +1347,13 @@ fn heard_lines(words: &[(f64, String)], lyrics: &str) -> (Vec<(String, Option<f6
         return (lines.iter().map(|line| ((*line).to_string(), None)).collect(), edges);
     }
 
-    let heard: Vec<(f64, String)> = words.iter().map(|(at, word)| (*at, normalise(word))).collect();
+    let heard = alignment_units(words);
     let count = heard.len();
     // How well each line matches when it starts at each recognised word; below
     // the threshold a start is not a candidate at all.
     let spans: Vec<usize> = lines
         .iter()
-        .map(|line| line.split_whitespace().filter(|word| !normalise(word).is_empty()).count())
+        .map(|line| lyric_units(line).into_iter().filter(|word| !normalise(word).is_empty()).count())
         .collect();
     let scores: Vec<Vec<f64>> = lines
         .iter()
@@ -1377,6 +1455,20 @@ fn heard_lines(words: &[(f64, String)], lyrics: &str) -> (Vec<(String, Option<f6
         let high = (start + spans[index].max(2)).min(ceiling.saturating_sub(1)).min(count.saturating_sub(1));
         let settled = (low..=high).fold(start, |kept, candidate| if scores[index][candidate] > scores[index][kept] { candidate } else { kept });
         starts[index] = Some(settled);
+    }
+
+    // Settling the last anchor can free an exact line at the end. Use it
+    // before interpolating: otherwise its words can time an entire unsung outro.
+    if let Some(last) = starts.iter().rposition(Option::is_some) {
+        let mut next = starts[last].unwrap() + spans[last];
+        for index in last + 1..lines.len() {
+            let end = next + spans[index];
+            if spans[index] == 0 || end > count { break; }
+            let expected = lyric_units(lines[index]).into_iter().map(normalise).filter(|s| !s.is_empty());
+            if !expected.eq(heard[next..end].iter().map(|(_, word)| word.clone())) { break; }
+            starts[index] = Some(next);
+            next = end;
+        }
     }
 
     // the words heard before the first placed line and after the last one: an
@@ -1628,9 +1720,74 @@ mod tests {
     }
 
     #[test]
+    fn crisper_uses_the_sung_script_and_honours_an_explicit_override() {
+        let lyrics = "[Verse]\n雨停以后我走过长街";
+        assert_eq!(song_language(AsrProvider::Whisper, lyrics, None).as_deref(), Some("zh"));
+        assert_eq!(song_language(AsrProvider::Whisper, lyrics, Some("ja".into())).as_deref(), Some("ja"));
+        assert_eq!(song_language(AsrProvider::Whisper, "Жизнь на реке", None).as_deref(), Some("ru"));
+        assert!(song_language(AsrProvider::Whisper, "El sol sale", None).is_none());
+        assert!(align_lyrics_words(&timed(&[(1., "I"), (5., "sing")]), lyrics).is_empty());
+    }
+
+    #[test]
+    fn mandarin_keeps_character_anchors_across_token_boundaries() {
+        let words = timed(&[(1., "月光"), (2., "落"), (3., "下"), (5., "我"), (6., "在"), (7., "等"), (8., "你")]);
+        let lyrics = "月光落下，\n我在等你。";
+        let lines = align_lyrics_words(&words, lyrics);
+        assert_eq!(lines.len(), 2);
+        assert_eq!(lines[0].words, timed(&[(1., "月"), (1.5, "光"), (2., "落"), (3., "下，")]));
+        assert_eq!(lines[1].start, 5.);
+        assert!(!enhanced_lrc(&lines).contains(' '));
+        assert_eq!(lyric_units("唱ABC再见"), ["唱", "ABC", "再", "见"]);
+    }
+
+    #[test]
+    fn final_mandarin_token_has_distinct_highlights_without_moving_its_start() {
+        let lines = align_lyrics_words(&timed(&[(5.0, "再见")]), "再见");
+        assert_eq!(lines[0].words, timed(&[(5.0, "再"), (5.2, "见")]));
+        assert_eq!(enhanced_lrc(&lines), "[00:05.00]<00:05.00>再<00:05.20>见\n");
+
+        let single = align_lyrics_words(&timed(&[(5.0, "见")]), "见");
+        assert_eq!(single[0].words, timed(&[(5.0, "见")]));
+        assert_eq!(enhanced_lrc(&single), "[00:05.00]<00:05.00>见\n");
+    }
+
+    #[test]
+    fn final_han_spacing_uses_local_cadence_and_keeps_latin_anchors() {
+        let heard = timed(&[(1.0, "Blue"), (1.4, "sky"), (4.6, "说"), (5.0, "再见")]);
+        let lines = align_lyrics_words(&heard, "Blue sky 说再见");
+        assert_eq!(&lines[0].words[..4], &timed(&[(1.0, "Blue"), (1.4, "sky"), (4.6, "说"), (5.0, "再")]));
+        assert_eq!(enhanced_lrc(&lines), "[00:01.00]<00:01.00>Blue <00:01.40>sky <00:04.60>说<00:05.00>再<00:05.40>见\n");
+
+        let followed = timed(&[(5.0, "再见"), (5.1, "again")]);
+        let units = alignment_units(&followed);
+        assert_eq!(units[0].0, 5.0);
+        assert!(units[1].0 > 5.0 && units[1].0 < 5.1);
+        assert_eq!(units[2], (5.1, "again".into()));
+    }
+
+    #[test]
     fn chinese_words_join_without_spaces() {
         let words = timed(&[(0.0, "我"), (0.3, "爱"), (0.6, "你。"), (5.0, "再见")]);
         assert_eq!(group_words(&words), vec![(0.0, "我爱你。".to_string()), (5.0, "再见".to_string())]);
+    }
+
+    #[test]
+    fn missing_first_word_does_not_push_the_highlight_past_its_neighbour() {
+        let words = timed(&[(1.0, "blue"), (1.4, "sky"), (1.6, "tonight")]);
+        let lines = align_lyrics_words(&words, "The blue sky tonight");
+        assert_eq!(lines.len(), 1);
+        assert!(lines[0].words.windows(2).all(|pair| pair[0].0 <= pair[1].0));
+    }
+
+    #[test]
+    fn speech_spacing_keeps_word_times_in_karaoke() {
+        let words = timed(&[(0.0, "第"), (0.2, "2"), (0.4, "夜"), (0.6, "。")]);
+        assert_eq!(group_words(&words)[0].1, "第2夜。");
+        assert_eq!(enhanced_lrc(&[TimedLine { start: 0.0, words }]),
+            "[00:00.00]<00:00.00>第<00:00.20>2<00:00.40>夜<00:00.60>。\n");
+        assert_eq!(joined_line(&[(0., "Привет"), (1., ","), (2., "мир")]).1, "Привет, мир");
+        assert_eq!(joined_line(&[(0., "รัก"), (1., "เธอ")]).1, "รักเธอ");
     }
 
     #[test]
@@ -1766,6 +1923,17 @@ Third");
 
     /// Lines past the song stay without a time when nothing was heard after the last sung line, and when what was
     /// heard there is fewer words than the lines.
+    #[test]
+    fn last_sung_chorus_line_does_not_time_an_unsung_outro() {
+        let lyrics = "Я слышу, как ты дышишь, а не дождь.\nНе глуши мотор, я ещё не всё сказала.\nПусть горят огни пустого вокзала.\nМы с тобой молчали сорок остановок.\nНе глуши мотор, давай начнём по новой.\nНе глуши мотор.";
+        let words: Vec<_> = lyrics.lines().take(3).flat_map(str::split_whitespace)
+            .enumerate().map(|(i, word)| (i as f64, word.to_owned())).collect();
+        let starts = heard_line_starts(&words, lyrics);
+        assert_eq!(starts[2].1, Some(16.));
+        assert!(starts[3..].iter().all(|line| line.1.is_none()));
+        assert_eq!(align_lyrics(&words, lyrics).len(), 3);
+    }
+
     #[test]
     fn lines_past_the_song_get_no_time_from_a_few_stray_words() {
         let sung = "neon fades along the lane";
@@ -1992,6 +2160,7 @@ Third");
 mod live_recognition {
     use super::*;
 
+
     /// The whole recognition path against a real installation, when one is pointed at: decode, run CrisperWhisper in
     /// audio.cpp's server, get words with times.
     #[test]
@@ -2113,6 +2282,89 @@ mod live_recognition {
 mod parakeet_live {
     use super::*;
     use std::time::Instant;
+
+    // Token-only RNN-T output: the boundary may be a separate piece (Multilingual)
+    // or precede the first letters (v4). Time the letters, not the separator.
+    fn read_asr_rows(path: &Path) -> Vec<(f64, String)> {
+        let data = fs::read_to_string(path).unwrap();
+        let tokens = data.starts_with("words: 0 tokens:");
+        let mut words: Vec<(f64, String)> = Vec::new();
+        let mut boundary = true;
+        for row in data.lines().skip(1) {
+            if row.starts_with("invalid:") {
+                if row != "invalid: 0" { eprintln!("{} {row}", path.display()); }
+                break;
+            }
+            let mut fields = row.splitn(3, '\t');
+            let at = fields.next().unwrap().parse::<u64>().unwrap() as f64 / 1000.;
+            let _end = fields.next().unwrap();
+            let piece = fields.next().unwrap();
+            if !tokens {
+                if !piece.trim().is_empty() { words.push((at, piece.to_string())); }
+                continue;
+            }
+            for c in piece.chars() {
+                if c == '▁' || c.is_whitespace() { boundary = true; continue; }
+                if boundary { words.push((at, String::new())); boundary = false; }
+                words.last_mut().unwrap().1.push(c);
+            }
+        }
+        words
+    }
+
+    #[test]
+    #[ignore = "YUE_ASR_AUDIT: matching numbered lyrics, WAV and native ASR timestamp rows"]
+    fn compare_song_alignment() {
+        let dir = env_path("YUE_ASR_AUDIT");
+        let whisper = std::env::var_os("YUE_ASR_CRISPER_ROOT").map(|root| {
+            let gpu = tokio::runtime::Runtime::new().unwrap()
+                .block_on(crate::build_engine_gpu_cache(&crate::EngineOptions::default())).unwrap();
+            *crate::ENGINE_GPU_CACHE.write().unwrap() = Some(gpu);
+            let root = Path::new(&root);
+            let sync = LyricsSync::new(root);
+            sync.set_acpp(std::sync::Arc::new(crate::acpp::Acpp::new(root)));
+            sync
+        });
+        for index in 1..=3 {
+            let lyrics = fs::read_to_string(dir.join(format!("{index}.txt"))).unwrap();
+            let language = std::env::var("YUE_ASR_LANGUAGE").ok();
+            let sung = words_of(lyrics.lines().filter(|line| !line.trim_start().starts_with('[')).flat_map(lyric_units));
+            let mut rows = Vec::new();
+            for file in fs::read_dir(&dir).unwrap() {
+                let path = file.unwrap().path();
+                if path.is_dir() && path.file_name().unwrap().to_string_lossy().starts_with(&format!("gpu-{index}-")) {
+                    let reply: Result<Vec<(f64, String)>, String> = serde_json::from_slice(&fs::read(path.join("reply.json")).unwrap()).unwrap();
+                    rows.push((path.file_name().unwrap().to_string_lossy().into_owned(), parakeet_heard(reply.unwrap()).unwrap()));
+                }
+                if path.extension().is_some_and(|ext| ext == "tsv") && path.file_stem().unwrap().to_string_lossy().starts_with(&format!("{index}-")) {
+                    rows.push((path.file_stem().unwrap().to_string_lossy().into_owned(), read_asr_rows(&path)));
+                }
+            }
+            assert!(whisper.is_some() || !rows.is_empty());
+            if let Some(sync) = &whisper {
+                let timer = Instant::now();
+                let hint = song_language(AsrProvider::Whisper, &lyrics, language.clone());
+                let words = sync.crisper_words(OnnxFlavour::Cuda, &dir.join(format!("{index}.wav")), hint.as_deref()).unwrap();
+                fs::write(dir.join(format!("{index}-crisper.json")), serde_json::to_vec(&words).unwrap()).unwrap();
+                eprintln!("whisper {index} {:.2}s", timer.elapsed().as_secs_f64());
+                rows.push((format!("{index}-crisperwhisper"), words));
+            }
+            for (name, words) in rows {
+                let heard = words_of(words.iter().flat_map(|(_, word)| lyric_units(word)));
+                let distinct = words.windows(2).filter(|pair| pair[1].0 > pair[0].0).count() + 1;
+                eprintln!("timing {name}: {} ASR spans, {distinct} distinct times", words.len());
+                let starts = heard_line_starts(&words, &lyrics);
+                fs::write(dir.join(format!("{name}.starts.json")), serde_json::to_vec(&starts).unwrap()).unwrap();
+                let matched = starts.iter().filter(|(_, at)| at.is_some()).count();
+                let lines = align_lyrics_words(&words, &lyrics);
+                let times: Vec<_> = lines.iter().flat_map(|l| l.words.iter().map(|w| w.0)).collect();
+                assert!(!times.is_empty() && times.windows(2).all(|w| w[0] <= w[1]), "{name}");
+                fs::write(dir.join(format!("{name}.lrc")), enhanced_lrc(&lines)).unwrap();
+                eprintln!("alignment {name} {:.1}% {matched}/{} lines {} words heard, {} in text",
+                    in_order(&sung, &heard) * 100., starts.len(), heard.len(), sung.len());
+            }
+        }
+    }
 
     fn env_path(name: &str) -> PathBuf {
         PathBuf::from(std::env::var_os(name).unwrap_or_else(|| panic!("{name} is not set")))

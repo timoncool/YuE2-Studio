@@ -373,8 +373,13 @@ fn train_args(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, 
         arg("yue2-joint-train"),
         arg("--checkpoint"),
         path(checkpoint),
-        arg("--companion"),
-        path(companion),
+    ];
+    // Some fine-tunes (including 38-layer FTW) must not be trained with
+    // the stock 28-layer decoder adapter. Leave the option out entirely.
+    if !companion.as_os_str().is_empty() {
+        train.extend([arg("--companion"), path(companion)]);
+    }
+    train.extend([
         arg("--dataset"),
         path(&run.join("prepared").join("dataset.json")),
         arg("--output"),
@@ -393,7 +398,7 @@ fn train_args(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, 
         text(&recipe.alpha),
         arg("--adapter-type"),
         arg(&recipe.adapter),
-    ];
+    ]);
     if recipe.adapter == "lokr" {
         train.extend([arg("--lokr-dim"), text(&recipe.lokr_dim), arg("--lokr-factor"), text(&recipe.lokr_factor)]);
     }
@@ -783,6 +788,33 @@ mod tests {
         assert!(found[0].files[1].file_name().unwrap().to_str().unwrap().contains("_joint_nar_step"));
         assert_eq!(resume_point(&run).map(|(step, _)| step), Some(200));
         let _ = std::fs::remove_dir_all(&run);
+    }
+
+    #[test]
+    fn native_ftw_uses_one_gguf_for_preparation_and_training_without_a_stock_companion() {
+        let base = Path::new("models/own/YuE2-RS-FTW-4.6B-Q8_0.gguf");
+        let inputs = TrainingInputs {
+            audio: "audio".into(),
+            models: "models".into(),
+            checkpoint: base.into(),
+            tokenizer: base.into(),
+            companion: PathBuf::new(),
+            run: "run".into(),
+            vocals: "vocals".into(),
+            trigger: "sks".into(),
+            recipe: Recipe::default().for_songs(6),
+        };
+        let mut stages = training_stages(&inputs);
+        stages.push(continuation_stage(base, &inputs.companion, &inputs.run, &inputs.recipe, Path::new("output-2"), Path::new("optimizer.resume")));
+        let mut count = 0;
+        for stage in stages.iter().filter(|stage| matches!(stage.id, "prepare" | "train")) {
+            let has_base = |flag: &str| stage.args.windows(2).any(|pair| pair[0] == flag && pair[1] == base.as_os_str());
+            assert!(has_base("--checkpoint"));
+            if stage.id == "prepare" { assert!(has_base("--tokenizer")); }
+            assert!(!stage.args.iter().any(|arg| arg == "--companion"));
+            count += 1;
+        }
+        assert_eq!(count, 3);
     }
 
     #[test]

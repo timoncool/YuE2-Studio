@@ -1,6 +1,8 @@
 export interface LrcWord {
   time: number;
   text: string;
+  /** Adjacent timestamps without a separating space, e.g. Chinese karaoke. */
+  joined?: boolean;
 }
 
 export interface LrcLine {
@@ -41,10 +43,11 @@ export function parseLrc(lrcContent: string): LrcLine[] {
       words.push({
         time: parseInt(word[1], 10) * 60 + parseInt(word[2], 10) + parseInt(word[3], 10) / 100,
         text: wordText,
+        ...(words.length && !/\s$/.test(body.slice(0, word.index)) && !/^\s/.test(word[4]) ? { joined: true } : {}),
       });
     }
 
-    const text = words.length > 0 ? words.map((word) => word.text).join(' ') : body.trim();
+    const text = words.length > 0 ? words.map((word, i) => (i && !word.joined ? ' ' : '') + word.text).join('') : body.trim();
     if (!text) continue;
 
     const time = minutes * 60 + seconds + centiseconds / 100;

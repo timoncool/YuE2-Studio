@@ -1,19 +1,38 @@
 import { useEffect, useState } from 'react';
 import type { MusicEngine, NativeMusicEngine, ProfileMusicEngine, YueRequest } from '../types';
 import { apiUrl } from './apiBase';
-import { pinnedGenerationSeed } from './generationInputs';
+import { generationSeedText, pinnedGenerationSeed, savedSongDuration } from './generationInputs';
 import type { InstalledAdapter } from './adapters';
-import type { MusicRecipe, RecipeParameters } from './musicRecipes';
+import { managedRecipe, recipeCatalogue, type MusicRecipe, type RecipeParameters } from './musicRecipes';
 
-export const nativeEngines = { 'minimaxmusic-cpp': 'MiniMax Music3', 'acestep-cpp': 'ACE-Step', hotstep: 'HOT-Step' } as const;
+export const nativeEngines = { 'minimaxmusic-cpp': 'MiniMax Music3', 'acestep-cpp': 'ACE-Step', hotstep: 'HOT-Step',
+  'acemusic-cpp': 'Serveurperso · acemusic.cpp', 'recipe-v1': 'Studio Runtime' } as const;
 export const profileMusicEngines = { ...nativeEngines, 'audio.cpp': 'audio.cpp' } as const;
 export const audioCppMiniMax = 'minimax_music3';
 export const isNativeMusicEngine = (value: unknown): value is NativeMusicEngine =>
-  value === 'minimaxmusic-cpp' || value === 'acestep-cpp' || value === 'hotstep';
+  value === 'minimaxmusic-cpp' || value === 'acestep-cpp' || value === 'hotstep' || managedRecipe(value);
 export const isProfileMusicEngine = (value: unknown): value is ProfileMusicEngine =>
   value === 'audio.cpp' || isNativeMusicEngine(value);
 export const isMusicEngine = (value: unknown): value is MusicEngine =>
   value === 'local' || value === 'openrouter' || isProfileMusicEngine(value);
+
+/** Archived audio.cpp weights and the Create picker's model IDs are not always the same. */
+export function savedMusicProfile(engine: ProfileMusicEngine, archivedProfile: string | undefined, saved: Record<string, unknown>): string | undefined {
+  const source = saved.music_source as YueRequest['music_source'] | undefined;
+  if (engine === 'audio.cpp') {
+    if (source?.kind === 'audio_cpp' && source.model) return source.model;
+    if (saved.recipe) return typeof saved.profile_id === 'string' && saved.profile_id || archivedProfile;
+    const profile = archivedProfile ?? saved.profile_id;
+    if (saved.family === 'stable_audio' || profile === 'stable_audio'
+      || (typeof profile === 'string' && profile.startsWith('stable_audio_3_small_music_'))) return 'stable_audio';
+    if (saved.family === 'yue2' || profile === 'yue2' || profile === 'yue2-3b-q8_0-nar-v9') return 'yue2';
+    if (saved.family === 'ace_step' || profile === 'ace_step' || profile === 'ace-step-1.5-turbo-q8_0') return 'ace_step';
+    if (saved.family === 'heartmula' || profile === 'heartmula' || profile === 'heartmula_q8_0') return 'heartmula';
+    return audioCppMiniMax;
+  }
+  if (source?.kind === 'native' && source.engine === engine && source.model) return source.model;
+  return archivedProfile ?? (typeof saved.profile_id === 'string' && saved.profile_id || undefined);
+}
 
 export interface SetDownload {
   downloaded_bytes: number;
@@ -23,6 +42,7 @@ export interface SetDownload {
 }
 
 export interface NativeProfile {
+  lyrics_guidance?: boolean;
   recipe?: MusicRecipe;
   install_path?: string | null;
   id: string;
@@ -43,6 +63,7 @@ export interface NativeProfile {
   total_bytes: number;
   missing_bytes?: number;
   adapters?: string[];
+  adapter_slots?: Record<string, 'lm' | 'dit'>;
   native_adapters?: InstalledAdapter[];
   status?: string;
   package_url?: string;
@@ -64,7 +85,7 @@ interface NativeProfiles {
 const STORAGE = 'studio.nativeMusicProfiles';
 const miniMaxSampling = ['lm_cfg', 'lm_top_k', 'dit_cfg'] as const;
 const miniMaxOutput = ['mp3_bitrate', 'fade_in', 'fade_out'] as const;
-type Control = 'duration_seconds' | 'steps' | 'seed' | 'lm_seed' | 'guidance_scale'
+type Control = 'duration_seconds' | 'steps' | 'seed' | 'lm_seed' | 'guidance_scale' | 'cfg_lyrics'
   | typeof miniMaxSampling[number] | typeof miniMaxOutput[number];
 type Settings = Partial<Record<Control | 'output_format', string>> & { parameters?: RecipeParameters };
 type Preferences = {
@@ -89,12 +110,13 @@ function optionalNumber(value?: string): number | undefined {
   return Number.isFinite(parsed) ? parsed : undefined;
 }
 
-export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: Settings): Partial<YueRequest> {
+export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: Settings, lyricsGuidance = false): Partial<YueRequest> {
   const duration = optionalNumber(settings.duration_seconds);
   const steps = optionalNumber(settings.steps);
   const seed = pinnedGenerationSeed(settings.seed);
   const lmSeed = pinnedGenerationSeed(settings.lm_seed);
   const guidance = optionalNumber(settings.guidance_scale);
+  const lyrics = engine === 'hotstep' && lyricsGuidance ? optionalNumber(settings.cfg_lyrics) : undefined;
   const miniMax = engine === 'minimaxmusic-cpp';
   const minimax = Object.fromEntries(miniMaxSampling.flatMap(key => {
     const value = miniMax ? optionalNumber(settings[key]) : undefined;
@@ -113,6 +135,7 @@ export function nativeGenerationSettings(engine: ProfileMusicEngine, settings: S
     ...(miniMax && lmSeed !== undefined ? { lm_seed: lmSeed } : {}),
     ...(Object.keys(minimax).length ? { minimax } : {}),
     ...output,
+    ...(lyrics === undefined ? {} : { parameters: { cfg_lyrics: lyrics } }),
     ...(engine === 'acestep-cpp' && guidance !== undefined ? { ace: { guidance_scale: guidance } } : {}),
     ...((engine === 'audio.cpp' || engine === 'hotstep') && guidance !== undefined ? { cfg_scale: guidance } : {}),
   };
@@ -122,7 +145,7 @@ export function miniMaxOutputFormat(value: unknown): NonNullable<YueRequest['out
   return value === 'mp3' || value === 'wav32' ? value : 'flac';
 }
 
-function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount: number) {
+export function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount: number | string) {
   const [response, setResponse] = useState<{ engine: ProfileMusicEngine; data?: NativeProfiles; error?: boolean }>();
   useEffect(() => {
     if (!engine) return;
@@ -130,7 +153,7 @@ function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount:
     setResponse(undefined);
     void (async () => {
       try {
-        const url = engine === 'audio.cpp' ? '/v1/music/audio-cpp/models' : `/v1/music/native/${engine}/profiles`;
+        const url = engine === 'audio.cpp' ? '/v1/music/audio-cpp/models' : managedRecipe(engine) ? recipeCatalogue(engine) : `/v1/music/native/${engine}/profiles`;
         const reply = await fetch(apiUrl(url), { signal: controller.signal });
         if (!reply.ok) throw new Error(`HTTP ${reply.status}`);
         const body = await reply.json();
@@ -138,11 +161,11 @@ function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount:
           ? { engine, engine_installed: body.engine_installed !== false, profiles: body.models
               .map((model: Omit<NativeProfile, 'label' | 'total_bytes'> & { name?: string; profile_id: string; quantization: string; bytes?: number; total_bytes?: number }) => ({
                 id: model.id, label: model.recipe ? [model.recipe.title, model.recipe.variant].join(' · ') : [model.name ?? model.id, model.profile_id, model.quantization].filter(Boolean).join(' · '), total_bytes: model.total_bytes ?? model.bytes ?? 0,
-                recipe: model.recipe, install_path: model.install_path, adapters: model.adapters, recommended: model.recommended,
+                recipe: model.recipe, install_path: model.install_path, installable: model.installable, adapters: model.adapters, adapter_slots: model.adapter_slots, recommended: model.recommended,
                 ready: model.ready, missing: model.missing, status: model.status, missing_bytes: model.missing_bytes,
                 package_url: model.package_url, model_directory: model.model_directory,
                 configured_directory: model.configured_directory,
-                installable: model.installable, license_url: model.license_url,
+                license_url: model.license_url,
               })) }
           : body;
         if (data.engine !== engine || !Array.isArray(data.profiles)) throw new Error('Invalid native profile response');
@@ -156,6 +179,19 @@ function useProfileCatalog(engine: ProfileMusicEngine | undefined, refreshCount:
   return response?.engine === engine ? response : undefined;
 }
 
+export const MUSIC_CATALOGUE_CHANGED = 'studio:music-catalogue-changed';
+
+/** Refresh panels that read one catalogue directly rather than via the engine picker. */
+export function useCatalogueRevision() {
+  const [revision, setRevision] = useState(0);
+  useEffect(() => {
+    const refresh = () => setRevision(current => current + 1);
+    window.addEventListener(MUSIC_CATALOGUE_CHANGED, refresh);
+    return () => window.removeEventListener(MUSIC_CATALOGUE_CHANGED, refresh);
+  }, []);
+  return revision;
+}
+
 export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, listModels = false) {
   const [preferences, setPreferences] = useState(loadPreferences);
   const [legacyAce, setLegacyAce] = useState<{ models: string[]; settings: Settings }>();
@@ -163,12 +199,19 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
   useEffect(() => {
     const refresh = () => setRefreshCount(count => count + 1);
     window.addEventListener('focus', refresh);
-    return () => window.removeEventListener('focus', refresh);
+    window.addEventListener(MUSIC_CATALOGUE_CHANGED, refresh);
+    return () => {
+      window.removeEventListener('focus', refresh);
+      window.removeEventListener(MUSIC_CATALOGUE_CHANGED, refresh);
+    };
   }, []);
-  const native = useProfileCatalog(engine === 'audio.cpp' || engine === 'hotstep' ? undefined : engine, refreshCount);
+  const native = useProfileCatalog(engine === 'audio.cpp' || engine === 'hotstep' || managedRecipe(engine) ? undefined : engine, refreshCount);
   const audio = useProfileCatalog(engine === 'audio.cpp' || listModels ? 'audio.cpp' : undefined, refreshCount);
   const hotstep = useProfileCatalog(engine === 'hotstep' || listModels ? 'hotstep' : undefined, refreshCount);
-  const result = engine === 'audio.cpp' ? audio : engine === 'hotstep' ? hotstep : native;
+  const acemusic = useProfileCatalog(engine === 'acemusic-cpp' || listModels ? 'acemusic-cpp' : undefined, refreshCount);
+  const bridge = useProfileCatalog(engine === 'recipe-v1' || listModels ? 'recipe-v1' : undefined, refreshCount);
+  const result = engine === 'audio.cpp' ? audio : engine === 'hotstep' ? hotstep :
+    engine === 'acemusic-cpp' ? acemusic : engine === 'recipe-v1' ? bridge : native;
   const profiles = result?.data?.profiles ?? [];
   const remembered = engine ? preferences.selected[engine] ?? (engine === 'audio.cpp' ? audioCppMiniMax : engine === 'hotstep' ? 'heartmula-mulacover' : undefined) : undefined;
   const pending = engine === 'acestep-cpp' ? legacyAce : undefined;
@@ -188,8 +231,11 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
     profiles,
     audioProfiles: audio?.data?.profiles ?? [],
     hotstepProfiles: hotstep?.data?.profiles ?? [],
+    acemusicProfiles: acemusic?.data?.profiles ?? [],
+    bridgeProfiles: bridge?.data?.profiles ?? [],
     profile,
     selectedId: profile?.id ?? remembered,
+    selectedByEngine: preferences.selected,
     error: result?.error === true,
     loading: Boolean(engine && !result),
     installed: profile?.recipe ? profile.ready === true : result?.data?.engine_installed === true,
@@ -204,17 +250,20 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
       const number = (key: Control, raw: unknown) => {
         if (typeof raw === 'number' && Number.isFinite(raw)) controls[key] = String(raw);
       };
-      number('duration_seconds', saved.duration_seconds ?? saved.duration);
+      number('duration_seconds', savedSongDuration(saved));
       number('steps', saved.steps ?? saved.inference_steps);
-      number('seed', saved.seed);
+      const seed = typeof saved.seed === 'string' || (typeof saved.seed === 'number' && Number.isFinite(saved.seed))
+        ? generationSeedText(saved.seed) : '';
+      if (seed) controls.seed = seed;
       if (source === 'minimaxmusic-cpp') {
         number('lm_seed', saved.lm_seed);
         for (const key of [...miniMaxSampling, ...miniMaxOutput]) number(key, saved[key]);
         controls.output_format = miniMaxOutputFormat(saved.output_format);
       }
-      if (source === 'audio.cpp' || source === 'hotstep') {
+      if (source === 'audio.cpp' || source === 'hotstep' || managedRecipe(source)) {
         number('guidance_scale', saved.guidance_scale ?? saved.cfg_scale);
         if (saved.parameters && typeof saved.parameters === 'object' && !Array.isArray(saved.parameters)) {
+          if (source === 'hotstep' && 'cfg_lyrics' in saved.parameters) number('cfg_lyrics', saved.parameters.cfg_lyrics);
           controls.parameters = Object.fromEntries(Object.entries(saved.parameters)
             .filter(([, value]) => ['number', 'boolean', 'string'].includes(typeof value)));
         }
@@ -236,15 +285,15 @@ export function useNativeMusicProfiles(engine: ProfileMusicEngine | undefined, l
         settings: id ? { ...preferences.settings, [JSON.stringify([source, id])]: controls } : preferences.settings,
       });
     },
-    select: (id: string, target = engine, variantKey?: string) => {
+    select: (id: string, target = engine, variantKey?: string, reuse?: Settings) => {
       const legacy = engine === target ? pending : undefined;
       if (!target || (legacy && !id)) return;
       if (legacy) setLegacyAce(undefined);
       update({
         variants: variantKey ? { ...preferences.variants, [variantKey]: id } : preferences.variants,
         selected: { ...preferences.selected, [target]: id },
-        settings: legacy
-          ? { ...preferences.settings, [JSON.stringify([target, id])]: legacy.settings }
+        settings: legacy || reuse
+          ? { ...preferences.settings, [JSON.stringify([target, id])]: legacy?.settings ?? reuse! }
           : preferences.settings,
       });
     },

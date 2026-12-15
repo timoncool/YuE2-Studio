@@ -1,6 +1,7 @@
 import React, { useCallback, useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { FieldError } from './FieldLabel';
 import { Notice } from './Notice';
+import { PreviewVolume, usePreviewVolume } from './PreviewVolume';
 import { Circle, FileAudio, Loader2, Pause, Play, Square, Upload } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
@@ -242,6 +243,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
   const [over, setOver] = useState(false);
   const [playing, setPlaying] = useState(false);
   const player = useRef<HTMLAudioElement | null>(null);
+  const [previewVolume, setPreviewVolume] = usePreviewVolume(player);
   const picker = useRef<HTMLInputElement>(null);
   const countdown = useRef<number | null>(null);
   const mounted = useRef(false);
@@ -297,6 +299,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       const audio = player.current;
       player.current = null;
       if (!audio) return;
+      audio.onended = null;
       audio.pause();
       audio.currentTime = 0;
     };
@@ -566,6 +569,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
     player.current?.pause();
     if (playing) { setPlaying(false); return; }
     const audio = new Audio(apiUrl(`/v1/library/media/${encodeURIComponent(value.songId)}`));
+    audio.volume = previewVolume;
     const updatePlayback = (next: boolean) => {
       if (player.current === audio) setPlaying(next);
     };
@@ -734,7 +738,7 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
       )}
 
       {value && (value.origin !== 'library' || source !== 'library') && phase === 'idle' && (
-        <div className="mt-2 flex min-w-0 items-center gap-2 rounded-lg border border-zinc-200 px-2 py-1.5 dark:border-white/10">
+        <div className="mt-2 flex min-w-0 flex-wrap items-center gap-2 rounded-lg border border-zinc-200 px-2 py-1.5 dark:border-white/10">
           <button type="button" onClick={listen} aria-label={playing ? text.stopListening : text.listen(title)}
             className="grid h-9 w-9 shrink-0 place-items-center rounded-full text-zinc-700 hover:bg-zinc-100 dark:text-zinc-200 dark:hover:bg-white/10">
             {playing ? <Pause size={14} /> : <Play size={14} />}
@@ -745,6 +749,9 @@ export function SoundSource({ place, label, hint, checklist, sources = ['library
             <p className="text-[13px] text-zinc-600 dark:text-zinc-400">{value.seconds ? `${recordingTime(value.seconds)} · ` : ''}{origin}</p>
           </div>
           {value.origin !== 'mic' && <SecondaryButton disabled={disabled} onClick={() => onChange(null)}>{text.replace}</SecondaryButton>}
+          <div className="w-full">
+            <PreviewVolume value={previewVolume} onChange={setPreviewVolume} />
+          </div>
         </div>
       )}
     </div>

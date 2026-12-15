@@ -11,7 +11,7 @@ afterEach(() => {
 });
 
 function audio(path: string) {
-  const file = new File(['audio'], path.split('/').at(-1)!);
+  const file = new File(['audio'], path.split(/[\\/]/).at(-1)!);
   Object.defineProperty(file, 'webkitRelativePath', { value: path });
   return file;
 }
@@ -26,6 +26,26 @@ describe('album folder imports', () => {
     expect(albums).toHaveLength(1);
     expect(albums[0].name).toBe('Album');
     expect(albums[0].files.map(f => f.webkitRelativePath)).toEqual(['Album/CD 1/02.wav', 'Album/CD 2/01.wav']);
+  });
+  it('orders mixed disc labels numerically after root tracks and keeps albums separate', () => {
+    const paths = [
+      'Music/Album/Disk-10/1.wav',
+      'Music/Album/CD 02/10.wav',
+      'Music\\Album\\Disc_1\\10.wav',
+      'Music/Album/10.wav',
+      'Music/Another Album/CD-1/1.wav',
+      'Music/Album/Disk2/2.wav',
+      'Music/Album/CD 02/2.wav',
+      'Music\\Album\\Disc_1\\2.wav',
+      'Music/Album/2.wav',
+      'Music/Album/Disc_1/cover.png',
+    ];
+    const files = paths.map(audio);
+    const albums = groupAlbumFolders(files);
+    expect(albums.map(album => album.name)).toEqual(['Album', 'Another Album']);
+    expect(albums[0].files.map(file => file.webkitRelativePath)).toEqual([8, 3, 7, 2, 6, 5, 1, 0].map(index => paths[index]));
+    expect(albums[0].files[2]).toBe(files[7]);
+    expect(albums[1].files).toEqual([files[4]]);
   });
   it('keeps successful tracks when a later upload fails and the user then cancels', async () => {
     const create = vi.mocked(createNativePlaylist);

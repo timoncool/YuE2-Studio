@@ -16,6 +16,7 @@ import { AssistantExtras } from './AssistantSettings';
 import { AssistantRules } from './AssistantRules';
 import { KaraokeExtras } from './KaraokeSettings';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
+import { useCatalogueRevision } from '../services/nativeMusicProfiles';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
 import { PrimaryButton, SecondaryButton, CancelWorkButton } from './kit/Buttons';
@@ -68,8 +69,11 @@ type SetupStatus = {
   ready: boolean;
   selected_profile_id?: string | null;
   selected_component_ids?: string[] | null;
-  /** The preset the studio runs as now: `ruach`, or none. */
+  /** Active community backbone + decoder pair, not just the requested download. */
   preset?: string | null;
+  preset_quant?: string | null;
+  ftw_quants?: { quant: string; bytes: number }[];
+  ftw_v2_quants?: { quant: string; bytes: number }[];
   hardware?: { gpuName?: string; totalVramGb?: number; totalRamGb?: number; vulkan?: boolean; onProcessor?: boolean; shortOfSmallestSet?: number | null; recommended?: string; reason?: string };
   engine_ready: boolean;
   engine_id: string;
@@ -408,7 +412,8 @@ export const OptionalGroup: React.FC<{
     if (engine === 'open_router') return false;
     return true;
   });
-  const chosenModel = model || models.find((asset) => asset.installed)?.id || models[0]?.id || '';
+  const chosenModel = (models.some(asset => asset.id === model) ? model : '')
+    || models.find((asset) => asset.installed)?.id || models[0]?.id || '';
   /// Engines that run here and therefore have something to download.
   const localEngines = (engines ?? []).filter((choice) => choice.device !== false);
 
@@ -813,8 +818,8 @@ export const OptionalGroup: React.FC<{
 // render of the page would start the poll again each time
 const SEPARATION_ENGINES: EngineChoice[] = [{ id: 'htdemucs', label: 'HT-Demucs' }, { id: 'roformer', label: 'Mel-Band RoFormer' }];
 const KARAOKE_ENGINES: EngineChoice[] = [
+  { id: 'whisper', label: 'CrisperWhisper 2.0 Turbo' },
   { id: 'parakeet', label: 'Parakeet' },
-  { id: 'whisper', label: 'CrisperWhisper' },
   { id: 'open_router', label: 'OpenRouter', device: false },
 ];
 const TRAINING_ENGINES: EngineChoice[] = [{ id: 'music-train', label: 'HOT-Step', devicePicker: false }];
@@ -856,6 +861,7 @@ export const SetupGate: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [language]);
   const [status, setStatus] = useState<SetupStatus | null>(null);
+  const catalogueRevision = useCatalogueRevision();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const choiceEdited = useRef(false);
@@ -935,7 +941,7 @@ export const SetupGate: React.FC<{
       .then(next => { if (!abort.signal.aborted) setCatalog(next); })
       .catch(reason => { if (!abort.signal.aborted) showReadFailure(reason); });
     return () => abort.abort();
-  }, [offline, showReadFailure]);
+  }, [offline, showReadFailure, catalogueRevision]);
 
   useEffect(() => {
     if (offline) return;
@@ -1329,7 +1335,7 @@ export const SetupGate: React.FC<{
           {takenNotice}
         </div>
       </Disclosure>
-      <ModelPreset inUse={status?.preset === 'ruach'} disabled={jobRunning} onDone={() => void refresh().catch(showReadFailure)} />
+      <ModelPreset ftwQuants={status?.ftw_quants} ftwV2Quants={status?.ftw_v2_quants} active={status?.preset} quant={status?.preset_quant} disabled={jobRunning} onDone={() => void refresh().catch(showReadFailure)} />
       <OwnModelPanel />
     </>;
     return renderSettings({

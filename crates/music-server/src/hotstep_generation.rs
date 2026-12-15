@@ -1,4 +1,4 @@
-//! Shared generation jobs for the published HOT-Step Windows CPU runtime.
+//! Shared generation jobs for the classic HOT-Step routes.
 use super::*;
 use crate::{hotstep_cover_assets as runtime, hotstep_runtime};
 use anyhow::{Context, ensure};
@@ -86,18 +86,18 @@ impl Family {
             Self::Yue => state.hotstep_yue_install.clone(),
         }
     }
-    fn supported(self, downloader: &downloads::Downloader) -> bool {
+    fn supported(self, server: &runtime::Server) -> bool {
         match self {
-            Self::MiniMax => runtime::server(downloader).is_some(),
-            Self::Ace | Self::Yue => runtime::managed_revision().is_some(),
+            Self::MiniMax => server.path.as_ref().is_some_and(|p| p.is_file()) || server.revision.is_some(),
+            Self::Ace | Self::Yue => server.revision.is_some(),
         }
     }
 }
 const ENGINE: &str = hotstep_cover::ENGINE;
 
 
-fn missing(downloader: &downloads::Downloader, family: Family) -> Vec<&'static downloads::Asset> {
-    runtime::missing_runtime(downloader)
+fn missing(downloader: &downloads::Downloader, family: Family, server: &runtime::Server) -> Vec<&'static downloads::Asset> {
+    server.missing(downloader)
         .into_iter()
         .chain(
             family
@@ -115,18 +115,21 @@ fn missing(downloader: &downloads::Downloader, family: Family) -> Vec<&'static d
         .collect()
 }
 
-pub(super) async fn profile(state: &AppState, engine_installed: bool, family: Family) -> Value {
+pub(super) async fn profile(state: &AppState, server: &runtime::Server, family: Family) -> Value {
     let downloader = &state.hotstep_cover;
-    let missing = missing(downloader, family);
+    let engine_installed = server.ready(state);
+    let mut missing = missing(downloader, family, server);
+    missing.extend(state.engine_runtime.missing(server.cuda));
     let installing = family.lock(state).try_lock().is_err();
-    let installable = family.supported(downloader);
+    let installable = family.supported(server);
     serde_json::json!({
         "id": family.id(), "label": family.label(),
+        "lyrics_guidance": matches!(family, Family::Yue) && server.supports_lyrics_guidance(),
         "status": "experimental", "ready": installable && engine_installed && missing.is_empty() && !installing,
         "installable": installable,
         "install_path": installable.then(|| format!("/v1/music/native/hotstep/{}/install", family.folder())),
         "installing": installing,
-        "download": downloader.active_for(family.id()).await,
+        "download": runtime::progress(state, family.id()).await,
         "missing": missing.iter().map(|asset| asset.label).collect::<Vec<_>>(),
         "missing_bytes": missing.iter().map(|asset| asset.bytes).sum::<u64>(),
         "license_url": family.license(),
@@ -154,19 +157,14 @@ async fn install_family(
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let scope = family.id();
     let downloader = state.hotstep_cover.clone();
-    if !family.supported(&downloader)
-        || (runtime::missing_runtime(&downloader).is_none()
-            && !runtime::server(&downloader).is_some_and(|path| path.is_file()))
-    {
-        return Err(api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "The managed HOT-Step profile is available on Windows.".into(),
-        ));
-    }
     let Ok(lease) = family.lock(&state).try_lock_owned() else {
         return Ok(Json(serde_json::json!({"installing": true})));
     };
-    let missing = missing(&downloader, family);
+    let server = runtime::prepare(&state, scope).await?;
+    if !family.supported(&server) {
+        return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "This profile requires the managed HOT-Step server.".into()));
+    }
+    let missing = missing(&downloader, family, &server);
     if missing.is_empty() {
         return Ok(Json(serde_json::json!({"ready": true})));
     }
@@ -178,7 +176,7 @@ async fn install_family(
             let assets = downloader.clone();
             let repair = missing.clone();
             tokio::task::spawn_blocking(move || -> anyhow::Result<()> {
-                for asset in repair {
+                for asset in repair.into_iter().filter(|a| a.kind == downloads::AssetKind::Model) {
                     if let Some(sha) = crate::pin_sha::sha256(asset.url) {
                         audio_cpp_music::repair_managed_file(&assets.path_of(asset), asset, sha)?;
                     }
@@ -364,8 +362,12 @@ async fn submit_from(
         )
     };
     let downloader = &state.hotstep_cover;
-    let Some(exe) = runtime::server(downloader).filter(|path| {
-        family.supported(downloader) && path.is_file() && missing(downloader, family).is_empty()
+    let server = match runtime::Server::resolve(&state).await {
+        Ok(value) => value,
+        Err(error) => return reject(&request, StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
+    let Some(exe) = server.path.clone().filter(|_| {
+        family.supported(&server) && server.ready(&state) && missing(downloader, family, &server).is_empty()
     }) else {
         return reject(
             &request,
@@ -373,7 +375,16 @@ async fn submit_from(
             format!("Install the HOT-Step {} profile in Create.", family.name()),
         );
     };
+    let device = match server.launch_device(&state).await {
+        Ok(device) => device,
+        Err(error) => return reject(&request, StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
     let models = runtime::model_folder(downloader).join(family.folder());
+    if request.parameters.contains_key("cfg_lyrics")
+        && (!matches!(family, Family::Yue) || !server.supports_lyrics_guidance())
+    {
+        return reject(&request, StatusCode::BAD_REQUEST, "This HOT-Step server does not support separate lyrics guidance.".into());
+    }
     let native = match family {
         Family::MiniMax => payload(&mut request),
         Family::Ace => ace_payload(&mut request),
@@ -431,7 +442,8 @@ async fn submit_from(
         duration_seconds: request.duration_seconds.unwrap_or_default(),
         generation_settings: serde_json::json!({"music_source": request.music_source,
             "family":family.family(), "profile_id":family.id(), "model":family.name(), "output_format":format,
-            "runtime_revision":runtime::managed_revision(), "native_request":body,
+            "runtime_revision":server.revision, "native_request":body,
+            "parameters":request.parameters,
             "duration_seconds":request.duration_seconds, "seed":request.seed, "steps":request.steps,
             "abc":request.abc, "cot":request.cot, "semantic_tokens":request.semantic_tokens,
             "semantic_sampling":request.semantic_sampling,
@@ -445,7 +457,7 @@ async fn submit_from(
         playlist_id: request.playlist_id.clone(),
         laid: None,
         card_memory_short: false,
-        tracks_asked: Some(1),
+        tracks_asked: None,
         derived: source.map(|song| {
             derivation(
                 song,
@@ -476,7 +488,12 @@ async fn submit_from(
     tokio::spawn(async move {
         let _lease = lease;
         let outcome = async {
-            let audio = render(&exe, &models, body, &stop, family).await?;
+            let plugins = if matches!(family, Family::Ace) && !server.has_bundled_plugins() {
+                Some(ace_plugins(&state.hotstep_cover)?)
+            } else {
+                None
+            };
+            let audio = render(&exe, &models, body, &stop, family, plugins.as_ref().map(|dir| dir.path()), device).await?;
             let fades = (
                 request.fade_in.unwrap_or_default(),
                 request.fade_out.unwrap_or_default(),
@@ -502,20 +519,63 @@ async fn submit_from(
     (StatusCode::ACCEPTED, Json(accepted))
 }
 
+// The original CPU package stored the plugins beside its executable.
+// New managed packages share the same pinned scripts across backends.
+// Expose only the two verified files, never an unfiltered user directory.
+fn ace_plugins(dl: &downloads::Downloader) -> anyhow::Result<tempfile::TempDir> {
+    use sha2::{Digest, Sha256};
+    let assets = Family::Ace.assets();
+    let dir = tempfile::Builder::new().prefix("ace-plugins-").tempdir_in(dl.root())?;
+    for (folder, name) in [("solvers", "euler.lua"), ("guidance", "apg.lua")] {
+        let (asset, digest) = assets.iter().find(|(asset, _)| asset.marker == name)
+            .with_context(|| format!("Missing ACE-Step plugin: {name}"))?;
+        let target = dir.path().join(folder);
+        std::fs::create_dir(&target)?;
+        let file = target.join(name);
+        let bytes = std::fs::read(dl.path_of(asset))?;
+        let actual: String = Sha256::digest(&bytes).iter().map(|b| format!("{b:02x}")).collect();
+        ensure!(actual == *digest, "Invalid ACE-Step plugin: {name}");
+        std::fs::write(file, bytes)?;
+    }
+    Ok(dir)
+}
+
+#[test]
+fn changed_ace_plugin_is_rejected_and_staging_is_removed() {
+    let root = tempfile::tempdir().unwrap();
+    let dl = downloads::Downloader::new(root.path().to_owned());
+    let (solver, _) = Family::Ace.assets().into_iter()
+        .find(|(asset, _)| asset.marker == "euler.lua").unwrap();
+    let path = dl.path_of(solver);
+    std::fs::create_dir_all(path.parent().unwrap()).unwrap();
+    std::fs::write(&path, vec![b' '; solver.bytes as usize]).unwrap();
+    assert!(ace_plugins(&dl).unwrap_err().to_string().contains("Invalid ACE-Step plugin: euler.lua"));
+    assert!(root.path().read_dir().unwrap().all(|file|
+        !file.unwrap().file_name().to_string_lossy().starts_with("ace-plugins-")));
+}
+
 async fn render(
     exe: &FsPath,
     models: &FsPath,
     body: Value,
     stop: &AtomicBool,
     family: Family,
+    plugins: Option<&FsPath>,
+    device: hotstep_runtime::LaunchDevice,
 ) -> anyhow::Result<Vec<u8>> {
     let prefix = match family {
         Family::MiniMax => "/mm3",
         Family::Ace => "",
         Family::Yue => "/yue2",
     };
-    let (_child, http, url, props) =
-        hotstep_runtime::start(exe, models, &format!("{prefix}/props"), stop).await?;
+    let mut command = tokio::process::Command::new(exe);
+    command.arg("--models").arg(models);
+    if let Some(root) = plugins {
+        command.arg("--user-plugins").arg(root);
+    }
+    let (_child, http, url, props) = hotstep_runtime::start_server(
+        exe, command, "HOT-Step", &format!("{prefix}/props"), stop, device,
+    ).await?;
     if matches!(family, Family::MiniMax | Family::Yue) {
         ensure!(
             props["synth_ready"] == true,

@@ -6,7 +6,10 @@ param(
     [string]$CudaArchitecture = 'universal',
     [ValidateSet('cuda13', 'cuda12', 'cpu')]
     [string]$Build = 'cuda13',
-    [switch]$Cuda12TrainerBackend
+    [switch]$Cuda12TrainerBackend,
+    # Prepare a candidate without changing the installed version's download pins.
+    [ValidatePattern('^[0-9a-f]{40}$')]
+    [string]$SourceCommit
 )
 
 # Builds HOT-Step's tools at the pinned commit.
@@ -29,6 +32,13 @@ $source = Get-Content -Raw (Join-Path $repoRoot 'engines\music-train-source.json
 $midi = Get-Content -Raw (Join-Path $repoRoot 'engines\music-midi-source.json') | ConvertFrom-Json
 foreach ($field in 'repository', 'commit', 'release_tag', 'asset', 'cuda_architectures') {
     if ($source.$field -ne $midi.$field) { throw "engines\music-midi-source.json and music-train-source.json name different $field ($($midi.$field) / $($source.$field)): the tools are one package." }
+}
+if ($SourceCommit) {
+    $old = $source.commit.Substring(0, 8)
+    $next = $SourceCommit.Substring(0, 8)
+    $source.commit = $midi.commit = $SourceCommit
+    $source.asset = $midi.asset = $source.asset.Replace($old, $next)
+    $source.caption_asset = $source.caption_asset.Replace($old, $next)
 }
 $buildRoot = if ($env:YUE_ENGINE_BUILD_ROOT) { $env:YUE_ENGINE_BUILD_ROOT } else { $env:TEMP }
 $worktree = Join-Path $buildRoot "hotstep-$($source.commit.Substring(0, 8))"
@@ -91,6 +101,10 @@ switch ($Build) {
         # CUDA 13.3 cudafe++ fails with MSVC 14.52; use the same supported compiler as CUDA 12.9.
         $setup = "call `"$(Get-VcVars64)`" -vcvars_ver=14.44 >nul"
         $tools = @($source.target, $midi.target, 'ace-caption')
+        # Older pinned tools remain buildable for existing training runs.
+        if (Test-Path -LiteralPath (Join-Path $worktree "$($source.source_dir)\tools\flash-corpus.cpp")) {
+            $tools += 'flash-corpus'
+        }
         $buildDirectory = "build-tools-$CudaArchitecture"
     }
     'cuda12' {
@@ -123,7 +137,7 @@ $variants = [regex]::Matches($ninja, '(?m)^build (ggml-cpu-[a-z0-9_]+): phony') 
 if ($variants.Count -eq 0) { throw 'The configured build has no processor variants of ggml-cpu.' }
 $cudaTarget = if ($Build -eq 'cpu') { '' } else { 'ggml-cuda' }
 $targets = if ($Cuda12TrainerBackend) { $cudaTarget } else { "$($tools -join ' ') $cudaTarget $($variants -join ' ')" }
-$command = "$setup && set `"VSLANG=1033`" && cmake --build `"$buildDirectory`" --target $targets --parallel 8"
+$command = "$setup && set `"VSLANG=1033`" && cmake --build `"$buildDirectory`" --target $targets --parallel $([Environment]::ProcessorCount)"
 Push-Location (Join-Path $worktree $source.source_dir)
 try { & cmd.exe /d /v:on /s /c $command | Out-Host } finally { Pop-Location }
 if ($LASTEXITCODE -ne 0) { throw 'The HOT-Step tools build failed.' }
@@ -146,7 +160,7 @@ if ($Cuda12TrainerBackend) {
 }
 if (Test-Path $output) { Remove-Item -Recurse -Force $output }
 New-Item -ItemType Directory -Force -Path $output | Out-Null
-$shipped = @{ $source.target = $source.shipped_as; $midi.target = $midi.shipped_as; 'ace-caption' = 'ace-caption.exe' }
+$shipped = @{ $source.target = $source.shipped_as; $midi.target = $midi.shipped_as; 'ace-caption' = 'ace-caption.exe'; 'flash-corpus' = 'flash-corpus.exe' }
 foreach ($tool in $tools) {
     $built = Join-Path $binDirectory "$tool.exe"
     if (-not (Test-Path $built)) { throw "The build completed without $tool.exe." }

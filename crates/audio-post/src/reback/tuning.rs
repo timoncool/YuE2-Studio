@@ -91,10 +91,11 @@ const PHASES: usize = 1024;
 
 /// `x` played `cents` higher: read faster by `2^(cents/1200)`, so it is that much shorter too. The read is
 /// band-limited, so nothing folds back from above the Nyquist when it is played faster.
-pub fn shift(x: &[f32], cents: f32) -> Vec<f32> {
+pub fn shift(x: &[f32], cents: f32) -> anyhow::Result<Vec<f32>> {
+    anyhow::ensure!((-2400.0..=2400.0).contains(&cents), "tuning correction must be within two octaves");
     let ratio = 2f64.powf(cents as f64 / 1200.0);
     if (ratio - 1.0).abs() < 1e-6 {
-        return x.to_vec();
+        return Ok(x.to_vec());
     }
     let cutoff = (1.0 / ratio).min(1.0) * 0.97;
     let kernel: Vec<f32> = (0..PHASES)
@@ -109,7 +110,9 @@ pub fn shift(x: &[f32], cents: f32) -> Vec<f32> {
         })
         .collect();
     let frames = (x.len() as f64 / ratio).floor() as usize;
-    (0..frames)
+    let mut output = Vec::<f32>::new();
+    output.try_reserve_exact(frames)?;
+    output.extend((0..frames)
         .map(|m| {
             let position = m as f64 * ratio;
             let whole = position.floor() as isize;
@@ -122,7 +125,7 @@ pub fn shift(x: &[f32], cents: f32) -> Vec<f32> {
                     let at = first + t as isize;
                     if at >= 0 && (at as usize) < x.len() { x[at as usize] * h } else { 0.0 }
                 })
-                .sum()
-        })
-        .collect()
+                .sum::<f32>()
+        }));
+    Ok(output)
 }

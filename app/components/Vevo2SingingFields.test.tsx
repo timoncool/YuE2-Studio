@@ -7,7 +7,7 @@ vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }) }
 vi.mock('../services/studioQueries', () => ({
   useLibrarySongs: () => ({ isSuccess: true, data: [
     { id: 'voice', title: 'Dry voice', audioUrl: '/voice.wav' },
-    { id: 'melody', title: 'Melody', audioUrl: '/melody.wav' },
+    { id: 'melody', title: 'Melody', audioUrl: '/melody.wav', duration: '3:58', durationSeconds: 238 },
     { id: 'no-audio', title: 'Lyrics only' },
     { id: 'working', title: 'Generating', isGenerating: true, audioUrl: '/working.wav' },
   ] }),
@@ -31,12 +31,16 @@ it('requires an audio-backed voice, restores references and can clear the melody
     const [voice, melody] = host.querySelectorAll<HTMLInputElement>('input[role="combobox"]');
     expect(voice.value).toBe('Dry voice');
     expect(melody.value).toBe('Melody');
+    expect(host.textContent).toContain('3:58');
+    expect(host.textContent).toContain('a full song can take hours');
     act(() => voice.click());
     expect([...document.querySelectorAll('[role="option"]')].map(option => option.querySelector('.font-semibold')?.textContent)).toEqual(['Dry voice', 'Melody']);
     act(() => voice.click());
     act(() => melody.click());
     await act(async () => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent === 'No melody reference')!.click());
     expect(changed).toHaveBeenCalledWith({ voice_song_id: 'voice', melody_song_id: undefined });
+    expect(host.textContent).not.toContain('3:58');
+    expect(host.textContent).toContain('Try a short excerpt first');
   } finally {
     await act(async () => root.unmount());
     host.remove();

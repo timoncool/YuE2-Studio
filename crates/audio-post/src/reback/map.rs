@@ -69,6 +69,9 @@ impl TimeMap {
 
     /// The slowest and fastest the cover is played, over windows of `seconds`.
     pub fn speeds(&self, seconds: f64) -> (f64, f64) {
+        if !seconds.is_finite() || seconds <= 0.0 || self.points.len() < 2 {
+            return (1.0, 1.0);
+        }
         let (start, end) = (self.points[0].0, self.points[self.points.len() - 1].0);
         let (mut slowest, mut fastest) = (f64::INFINITY, 0.0f64);
         let mut t = start;
@@ -76,7 +79,9 @@ impl TimeMap {
             let speed = (self.at(t + seconds) - self.at(t)) / seconds;
             slowest = slowest.min(speed);
             fastest = fastest.max(speed);
-            t += seconds / 2.0;
+            let next = t + seconds / 2.0;
+            if next <= t { break; }
+            t = next;
         }
         if fastest == 0.0 { (1.0, 1.0) } else { (slowest, fastest) }
     }

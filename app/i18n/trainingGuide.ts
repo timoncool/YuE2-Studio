@@ -2,7 +2,7 @@ import type { Language } from './translations';
 import { ptTrainingGuide } from './ptExtra';
 
 /**
- * The training guide of YuE2 Studio, per language. It follows the studio's own
+ * The training guide of Ultimate Music Studio, per language. It follows the studio's own
  * training pipeline and the notes of the HOT-Step trainer it runs.
  */
 

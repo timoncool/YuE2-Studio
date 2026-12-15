@@ -47,21 +47,32 @@ fn scope(engine: &str, profile: &str) -> String {
 
 /// The catalogue files of a set that are not yet in the studio's own `models/<engine>`;
 /// a file an older studio holds is taken from it by the downloader.
-async fn missing_assets(engine: &str, profile: &str) -> anyhow::Result<Vec<&'static Asset>> {
-    let downloader = downloader().context("missing studio data folder")?;
-    let set = crate::components::sets(engine)
-        .into_iter()
+fn snapshot(engine: &str) -> anyhow::Result<crate::components::ModelSets> {
+    crate::components::model_sets(match engine {
+        crate::ace::ENGINE_ID => crate::ace::ENGINE_ID,
+        crate::native_minimax::ENGINE_ID => crate::native_minimax::ENGINE_ID,
+        _ => anyhow::bail!("Unknown native engine {engine}"),
+    })
+}
+
+fn set_assets(snapshot: &crate::components::ModelSets, profile: &str) -> anyhow::Result<Vec<&'static Asset>> {
+    let set = snapshot.sets()?.iter()
         .find(|set| set.id == profile)
-        .with_context(|| format!("the component catalogue has no {engine} set {profile}"))?;
+        .with_context(|| format!("the component catalogue has no set {profile}"))?;
+    set.roles.values().map(|id| snapshot.asset(id)).collect()
+}
+
+async fn missing_assets(snapshot: &crate::components::ModelSets, profile: &str) -> anyhow::Result<Vec<&'static Asset>> {
+    let downloader = downloader().context("missing studio data folder")?;
+    let assets = set_assets(snapshot, profile)?;
     tokio::task::spawn_blocking(move || {
         let mut missing = Vec::new();
-        for id in set.roles.values() {
-            let asset = crate::components::asset(id)?;
-            if !downloader.is_installed(asset) {
+        let mut seen = std::collections::BTreeSet::new();
+        for asset in assets {
+            if seen.insert(asset.id) && !downloader.is_installed(asset) {
                 missing.push(asset);
             }
         }
-        missing.dedup_by_key(|asset| asset.id);
         Ok(missing)
     }).await.context("the native model check stopped")?
 }
@@ -88,8 +99,9 @@ fn recommended(sets: &[crate::components::ModelSet], vram_gb: f64) -> Option<Str
 /// `/v1/music/native/<engine>/profiles`.
 pub(crate) async fn describe(engine: &str, profiles: &mut Value) {
     let Some(rows) = profiles.as_array_mut().filter(|_| native(engine)) else { return };
-    let sets = crate::components::sets(engine);
-    let recommended = recommended(&sets, set_budget_gb(&crate::hardware::hardware()));
+    let Ok(snapshot) = snapshot(engine) else { return };
+    let Ok(sets) = snapshot.sets() else { return };
+    let recommended = recommended(sets, set_budget_gb(&crate::hardware::hardware()));
     for row in rows {
         let Some(id) = row["id"].as_str().map(str::to_owned) else { continue };
         let set = sets.iter().find(|set| set.id == id);
@@ -99,7 +111,7 @@ pub(crate) async fn describe(engine: &str, profiles: &mut Value) {
             row["roles"] = serde_json::to_value(&set.roles).unwrap_or(Value::Null);
         }
         row["recommended"] = Value::Bool(recommended.as_deref() == Some(id.as_str()));
-        let assets = missing_assets(engine, &id).await;
+        let assets = missing_assets(&snapshot, &id).await;
         let download = match downloader() {
             Some(downloader) => downloader.active_for(&scope(engine, &id)).await,
             None => None,
@@ -146,7 +158,8 @@ pub(crate) async fn install(Path(engine): Path<String>, Json(request): Json<Inst
     let Some(downloader) = downloader() else {
         return Err(api_error(StatusCode::NOT_FOUND, format!("No native model sets for {engine}.")).into_response());
     };
-    let assets = missing_assets(&engine, &request.model).await
+    let snapshot = snapshot(&engine).map_err(|error| api_error(StatusCode::NOT_FOUND, error.to_string()).into_response())?;
+    let assets = missing_assets(&snapshot, &request.model).await
         .map_err(|error| api_error(StatusCode::NOT_FOUND, format!("{error:#}")).into_response())?;
     if assets.is_empty() {
         return Ok(Json(serde_json::json!({"ready": true})));
@@ -358,6 +371,34 @@ mod tests {
             assert!(!asset.id.contains("BF16"), "{}", asset.id);
             assert!(!asset.url.contains("/resolve/main/") && crate::components::sha256(asset.url).is_some(), "{}", asset.url);
         }
+    }
+
+    #[test]
+    fn native_model_set_keeps_roles_and_pin_from_its_captured_snapshot() {
+        let engine = crate::ace::ENGINE_ID;
+        let mut table: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../distribution/components-src/native-music-sets.json"
+        )).unwrap();
+        let before = crate::components::ModelSets::fixture(engine, table.clone());
+        let old_dit = table["sets"][engine][0]["roles"]["dit"].as_str().unwrap().to_owned();
+        let new_dit = "fixture-refresh-dit.gguf";
+        let new_sha = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
+        let mut revised = table["files"][&old_dit].clone();
+        revised["sha256"] = serde_json::json!(new_sha);
+        let old_sha = table["files"][&old_dit]["sha256"].as_str().unwrap().to_owned();
+        table["files"][new_dit] = revised;
+        table["sets"][engine][0]["roles"]["dit"] = serde_json::json!(new_dit);
+        let after = crate::components::ModelSets::fixture(engine, table);
+
+        let old_assets = super::set_assets(&before, "minimal").unwrap();
+        let new_assets = super::set_assets(&after, "minimal").unwrap();
+        let old = old_assets.iter().find(|asset| asset.id == old_dit).unwrap();
+        let new = new_assets.iter().find(|asset| asset.id == new_dit).unwrap();
+        assert_eq!((old.url, old.bytes, old.relative_path), (new.url, new.bytes, new.relative_path));
+        assert_eq!(crate::components::asset_pin(old.url).unwrap().sha256, old_sha);
+        assert_eq!(crate::components::asset_pin(new.url).unwrap().sha256, new_sha);
+        assert!(!old_assets.iter().any(|asset| asset.id == new_dit));
+        assert!(!new_assets.iter().any(|asset| asset.id == old_dit));
     }
 
     #[test]

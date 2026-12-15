@@ -118,7 +118,10 @@ pub fn match_sections(score: &str, lyrics: &str, line_starts: &[(String, Option<
     let song_end = vocal.bars.last().map(|bar| seconds(bar.start.to_f64() + bar.length.to_f64())).unwrap_or(0.0);
     let spans: Vec<Span> = found
         .iter()
-        .map(|section| Span { tag: section.tag, label: section.label.clone(), start: seconds(section.start.to_f64()), sung: section.notes > 0 })
+        .map(|section| Span {
+            tag: section.tag, label: section.label.clone(), start: seconds(section.start.to_f64()),
+            sung: section.notes > 0 && !matches!(section.tag, "Instrumental" | "Interlude"),
+        })
         .collect();
     let span_end = |index: usize| spans.get(index + 1).map(|next| next.start).unwrap_or(song_end);
     let containing = |at: f64| spans.iter().rposition(|span| span.start <= at).unwrap_or(0);
@@ -135,9 +138,15 @@ pub fn match_sections(score: &str, lyrics: &str, line_starts: &[(String, Option<
         .map(|block| {
             let heard = (block.lines > 0).then(|| line_starts.get(block.first_line).and_then(|(_, at)| *at)).flatten();
             let mut section = heard.map(|at| {
-                let index = containing(at + PICKUP_BARS * bar_seconds);
+                let current = containing(at);
+                // A pickup can lead into the next section, but cannot jump
+                // over a short interlude to a later chorus.
+                let index = match spans.get(current + 1) {
+                    Some(next) if next.sung && next.start <= at + PICKUP_BARS * bar_seconds => current + 1,
+                    _ => current,
+                };
                 let late = (at - spans[index].start) / (span_end(index) - spans[index].start).max(1e-6) > MAX_SECTION_FRACTION;
-                (Some(index) == last || !late).then_some(index)
+                (spans[index].sung && (Some(index) == last || !late)).then_some(index)
             }).flatten();
             // The recogniser is monotonic; a block placed before its predecessor is unsure, not moved.
             if section.is_some_and(|index| last.is_some_and(|previous| index < previous)) {
@@ -235,6 +244,70 @@ mod tests {
 
     fn heard(lines: &[(&str, Option<f64>)]) -> Vec<(String, Option<f64>)> {
         lines.iter().map(|(line, at)| ((*line).to_string(), *at)).collect()
+    }
+
+    #[test]
+    fn a_numbered_chorus_keeps_its_words_and_an_instrumental_is_never_a_lyric_destination() {
+        let header = SCORE.split_once("% intro").unwrap().0;
+        let score = format!("{header}{}", concat!(
+            "% chorus\nV: Vocal\nC16|D16|E16|F16|\nV: Ins\nZ4|\n",
+            "% instrumental\nV: Vocal\nE16|F16|\nV: Ins\nG16|G16|\n",
+            "% chorus 2\nV: Vocal\nC16|D16|\nV: Ins\nZ2|\n",
+        ));
+        let first = "你好，世界hello！";
+        let unsure = "这一行 keep 原样";
+        let last = "再见，世界 bye！";
+        let lyrics = format!("[Chorus]\n{first}\n\n[Verse]\n{unsure}\n\n[Chorus 2]\n{last}");
+        let starts = heard(&[(first, Some(6.0)), (unsure, Some(8.1)), (last, Some(12.0))]);
+        let proposal = match_sections(&score, &lyrics, &starts).unwrap();
+        assert_eq!(proposal, match_sections(&score, &lyrics, &starts).unwrap());
+        assert_eq!(proposal.blocks.iter().map(|block| (block.section, block.status)).collect::<Vec<_>>(), [
+            (Some(1), "kept"), (None, "unsure"), (Some(3), "kept"),
+        ]);
+        assert_eq!(proposal.filled, [Filled { section: 2, tag: "Instrumental".into(), copied_from: None }]);
+        assert_eq!(proposal.lyrics.lines().filter(|line| !line.is_empty() && !line.starts_with('[')).collect::<Vec<_>>(), [first, unsure, last]);
+    }
+
+    #[test]
+    fn a_second_verse_and_chorus_keep_their_own_words_after_an_unsung_intro() {
+        let score = SCORE.replacen("% intro", "% instrumental", 1);
+        let (opening, second_chorus) = score.rsplit_once("% chorus").unwrap();
+        let score = format!("{opening}% chorus 2{second_chorus}");
+        let lyrics = "[Verse]\nfirst verse\n\n[Chorus]\nfirst refrain\n\n[Verse 2]\nsecond verse\n\n[Chorus 2]\na different refrain";
+        let lines = heard(&[
+            ("first verse", Some(4.0)), ("first refrain", Some(8.0)),
+            ("second verse", Some(12.0)), ("a different refrain", Some(16.0)),
+        ]);
+        let proposal = match_sections(&score, lyrics, &lines).unwrap();
+        assert_eq!(proposal.lyrics, format!("[Instrumental]\n\n{lyrics}"));
+        assert_eq!(proposal.blocks[3].section, Some(5));
+        assert_eq!(proposal.blocks[3].new_tag.as_deref(), Some("Chorus 2"));
+        let reread = sections::sections(&score).unwrap();
+        assert_eq!(reread[4].label, "chorus 2");
+        assert_eq!(reread[4].tag, "Chorus");
+    }
+
+    #[test]
+    fn pickup_never_jumps_over_a_short_interlude_to_the_next_chorus() {
+        let header = SCORE.split_once("% intro").unwrap().0;
+        let score = format!("{header}{}", concat!(
+            "% chorus\nV: Vocal\nC16|D16|\nV: Ins\nZ2|\n",
+            "% interlude\nV: Vocal\nM:1/4\nZ|\nV: Ins\nM:1/4\nC4|\n",
+            "% chorus 2\nV: Vocal\nM:4/4\nE16|F16|\nV: Ins\nM:4/4\nZ2|\n",
+        ));
+        let first = "你好，世界hello！";
+        let last = "再见，世界bye！";
+        let lyrics = format!("[Chorus]\n{first}\n\n[Chorus 2]\n{last}");
+        let starts = heard(&[(first, Some(2.75)), (last, Some(4.25))]);
+        let proposal = match_sections(&score, &lyrics, &starts).unwrap();
+        assert_eq!(proposal, match_sections(&score, &lyrics, &starts).unwrap());
+        assert_eq!(proposal.blocks.iter().map(|block| block.section).collect::<Vec<_>>(), [Some(1), Some(3)]);
+        assert_eq!(proposal.lyrics, format!("[Chorus]\n{first}\n\n[Interlude]\n\n[Chorus 2]\n{last}"));
+        assert_eq!(proposal.filled, [Filled { section: 2, tag: "Interlude".into(), copied_from: None }]);
+        // The native dialect carries one Q. An inline second Q isn't a
+        // tempo map the matcher is allowed to interpret by guessing.
+        let shifted = score.replace("% chorus 2\nV: Vocal\n", "% chorus 2\nV: Vocal\nQ:1/4=60\n");
+        assert!(match_sections(&shifted, &lyrics, &starts).is_err());
     }
 
     #[test]

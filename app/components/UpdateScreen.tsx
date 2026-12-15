@@ -1,6 +1,8 @@
 import React, { useCallback, useEffect, useImperativeHandle, useRef, useState } from 'react';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { FieldLabel } from './kit/FieldLabel';
+import { Disclosure } from './kit/Disclosure';
+import news from '../data/news.json';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
 import { apiUrl } from '../services/apiBase';
@@ -209,6 +211,8 @@ export const UpdatePlanView: React.FC<{
   const updated = running && job ? job.updated : plan?.updated ?? [];
   const added = running && job ? job.added : plan?.added ?? [];
   const empty = plan != null && !running && plan.updated.length + plan.added.length + plan.retired.length === 0;
+  const release = plan && !windowTitle && !quietWhenEmpty && news.find(item =>
+    item.id === 'yue2-studio-' + plan.version.replaceAll('.', '-'));
   const showApply = plan && !empty;
   const busy = running || starting;
 
@@ -243,8 +247,8 @@ export const UpdatePlanView: React.FC<{
       {from && <>{revision ? from.slice(0, 8) : from}<ArrowRight size={11} className="shrink-0" /></>}{revision ? to.slice(0, 8) : to}
     </span>
   );
-  const name = (row: Row) => row.part === 'native_music_runtime' && (row.id === 'acestep-cpp' || row.id === 'minimaxmusic-cpp')
-    ? updateRuntimeLabel[language].replace('{engine}', nativeEngines[row.id]) : row.name;
+  const name = (row: Row) => row.part === 'native_music_runtime' && Object.hasOwn(nativeEngines, row.id) && row.id !== 'recipe-v1'
+    ? updateRuntimeLabel[language].replace('{engine}', nativeEngines[row.id as keyof typeof nativeEngines]) : row.name;
   const cancelEngine = (row: Row) => running && row.part === 'native_music_runtime' && row.id === job?.active_native_runtime?.engine
     ? row.id : undefined;
 
@@ -255,6 +259,9 @@ export const UpdatePlanView: React.FC<{
     <Frame aria-label={Frame === 'section' ? windowTitle : undefined}
       className={Frame === 'section' ? '@container space-y-3 rounded-xl border border-zinc-200 p-4 dark:border-white/10' : 'space-y-3'}>
       {Frame === 'section' && <h3 className="text-sm font-semibold text-zinc-900 dark:text-white">{windowTitle}</h3>}
+      {release && <Disclosure open title={`Ultimate Music Studio ${plan.version} · ${release.title[language] || release.title.en}`}>
+        <p className="whitespace-pre-line text-sm leading-6 text-zinc-600 dark:text-zinc-300">{release.body[language] || release.body.en}</p>
+      </Disclosure>}
       {actionError && <FailureNote compact={windowConnection} failure={actionError} onClose={() => setActionError(null)} />}
       {planError && (
         <FailureNote
@@ -280,10 +287,13 @@ export const UpdatePlanView: React.FC<{
       )}
       {!plan && !planError && !quietWhenEmpty && !windowTitle && <Loader2 size={18} className="animate-spin text-zinc-400" />}
       {empty && job?.status !== 'done' && !quietWhenEmpty && !windowTitle && <p className="text-sm text-zinc-500 dark:text-zinc-400">{t('updateNothing')}</p>}
+      {onLater && !busy && !running && (empty || (!plan && planError)) && (
+        <SecondaryButton onClick={onLater}>{t('close')}</SecondaryButton>
+      )}
       <div className={windowTitle && showApply ? 'flex flex-col gap-3 @md:flex-row @md:items-start' : 'space-y-3'}>
         <div className="min-w-0 flex-1 space-y-3">
           {group(t('updateUpdated'), updated.map((row) => line(`${row.part}-${row.id}`, name(row), version(row.from, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
-          {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, row.name, version(null, row.to), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
+          {group(t('updateAdded'), added.map((row) => line(`${row.part}-${row.id}`, name(row), version(null, row.to, row.part === 'native_music_runtime'), size(row), reason(row.reason_code), progress(row), cancelEngine(row))))}
           {plan && group(t('updateRetired'), plan.retired.map((gone) => line(gone.what, gone.name, null, gone.size > 0 ? `−${bytes(gone.size)}` : '', reason(gone.reason_code), null)))}
         </div>
         {showApply && (
@@ -309,8 +319,7 @@ export const UpdatePlanView: React.FC<{
 
 /** The screen at the first start of a release whose plan is not empty, built like the setup screen. */
 export const UpdateScreen: React.FC<{ onLeave: () => void }> = ({ onLeave }) => {
-  const { t, language } = useI18n();
-  const bytes = (value: number) => formatSize(value, language);
+  const { t } = useI18n();
   return (
     <div className="flex h-full w-full justify-center overflow-y-auto bg-white px-5 py-10 dark:bg-suno">
       <div className="w-full max-w-2xl">

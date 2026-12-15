@@ -16,6 +16,7 @@ export interface Song {
   isGenerating?: boolean;
   /** Why a generation ended without a song; the card stays until it is removed. */
   failure?: string;
+  failureDetail?: string;
   /** A failed song's reason code (`i18n/songErrors.ts`), for the action its card offers. */
   failureCode?: string;
   /** The engine job a generation's row follows. */
@@ -143,7 +144,7 @@ export interface YueHarmony {
 export type YueCot = 'full' | 'melody' | 'off';
 export type YueOutputFormat = 'flac' | 'mp3' | 'wav32';
 
-export type NativeMusicEngine = 'minimaxmusic-cpp' | 'acestep-cpp' | 'hotstep';
+export type NativeMusicEngine = 'minimaxmusic-cpp' | 'acestep-cpp' | 'hotstep' | 'acemusic-cpp' | 'recipe-v1';
 export type ProfileMusicEngine = NativeMusicEngine | 'audio.cpp';
 export type MusicEngine = 'local' | 'openrouter' | ProfileMusicEngine;
 

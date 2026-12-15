@@ -11,13 +11,14 @@ globalThis.IS_REACT_ACT_ENVIRONMENT = true;
 
 const song = { id: 's1', title: 'Harbour', style: '', lyrics: 'La la la', tags: [], duration: '1:00', audioUrl: '/a.flac', createdAt: new Date(0) } as unknown as Song;
 const ready = { enabled: true, ready: true, provider: 'parakeet', set: { bytes: 600 * 1024 * 1024, ready: true } };
+const noRecogniserHint = 'No recogniser is chosen. Pick one in Settings, under Models.';
 
 let root: Root;
 let host: HTMLDivElement;
 let client: QueryClient;
 let status: Record<string, unknown>;
 let calls: { url: string; method: string; body: unknown }[];
-let answers: Record<string, () => Response>;
+let answers: Record<string, () => Response | Promise<Response>>;
 
 beforeEach(() => {
   localStorage.setItem('language', 'en');
@@ -76,12 +77,20 @@ describe('the karaoke action by the state of the recogniser', () => {
   ])('opens the karaoke settings when there is %s', async (_name, change) => {
     status = { ...ready, ...change };
     const opened = vi.fn();
+    const done = vi.fn();
+    const changed = vi.fn();
     window.addEventListener('yue:open-settings', opened);
     try {
-      await show();
+      await show(song, { onDone: done, onSongChange: changed });
+      if (change.provider === 'none') expect(host.textContent).toContain(noRecogniserHint);
+      else expect(host.textContent).not.toContain(noRecogniserHint);
       expect(buttons()).toEqual(['Open settings']);
       await press('Open settings');
+      expect(opened).toHaveBeenCalledTimes(1);
       expect((opened.mock.calls[0][0] as CustomEvent).detail).toBe('models:karaoke');
+      expect(calls.filter(call => call.method !== 'GET')).toEqual([]);
+      expect(done).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
     } finally {
       window.removeEventListener('yue:open-settings', opened);
     }
@@ -201,6 +210,54 @@ describe('the refusals of the server, read by their code', () => {
     await refuse({ code, error: 'raw english of the server' });
     expect(host.querySelector('[role="alert"]')?.textContent).toContain(text);
     expect(host.textContent).not.toContain('raw english of the server');
+  });
+
+  it.each([
+    ['Make karaoke', song, '/v1/library/songs/s1/karaoke'],
+    ['Recognise the words', { ...song, lyrics: '' }, '/v1/lyrics/recognise'],
+  ] as const)('offers the model settings when %s is refused because no recogniser is selected', async (label, track, path) => {
+    answers[`POST ${path}`] = () => Response.json({ code: 'karaoke.no-recogniser', error: 'raw server text' }, { status: 409 });
+    const done = vi.fn();
+    const changed = vi.fn();
+    const opened = vi.fn();
+    window.addEventListener('yue:open-settings', opened);
+    try {
+      await show(track, { onDone: done, onSongChange: changed });
+      await press(label);
+      expect(host.textContent?.split(noRecogniserHint)).toHaveLength(2);
+      expect(host.textContent).not.toContain('raw server text');
+      expect(buttons()).toEqual([label, 'Open settings']);
+      await press('Open settings');
+      expect(opened).toHaveBeenCalledTimes(1);
+      expect((opened.mock.calls[0][0] as CustomEvent).detail).toBe('models:karaoke');
+      expect(calls.filter(call => call.method !== 'GET').map(call => call.url)).toEqual([path]);
+      expect(done).not.toHaveBeenCalled();
+      expect(changed).not.toHaveBeenCalled();
+    } finally {
+      window.removeEventListener('yue:open-settings', opened);
+    }
+  });
+
+  it('does not show an earlier song’s recogniser refusal after switching songs or providers', async () => {
+    let finish!: (response: Response) => void;
+    answers['POST /v1/library/songs/s1/karaoke'] = () => new Promise(resolve => { finish = resolve; });
+    await show();
+    await press('Make karaoke');
+    await show({ ...song, id: 's2', title: 'Another track' });
+    await act(async () => finish(Response.json({ code: 'karaoke.no-recogniser' }, { status: 409 })));
+    expect(host.textContent).not.toContain(noRecogniserHint);
+    expect(buttons()).toEqual(['Make karaoke']);
+
+    status = { ...ready, provider: 'whisper' };
+    await act(async () => { await client.invalidateQueries({ queryKey: ['karaoke-status'] }); });
+    const done = vi.fn();
+    await show(song, { onDone: done });
+    expect(host.textContent).not.toContain(noRecogniserHint);
+    expect(buttons()).toEqual(['Make karaoke']);
+    answers['POST /v1/library/songs/s1/karaoke'] = () => Response.json({ lrc: '[00:01.00]La' });
+    await press('Make karaoke');
+    expect(done).toHaveBeenCalledWith('[00:01.00]La');
+    expect(sent('/v1/karaoke/install')).toHaveLength(0);
   });
 
   it('puts a trashed song in words with its title', async () => {

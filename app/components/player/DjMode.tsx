@@ -9,11 +9,11 @@ import { trackCoverUrl } from '../../services/playerPanels';
 import { stemOf } from '../../services/songStems';
 import { saveFile } from '../../services/saveFile';
 import { DjMixer, type DjDeck, type DjDeckSnapshot } from '../../services/djMixer';
-import { onDjLoad, takeDjLoad, type DjLoad } from '../../services/djMode';
+import { onDjLoad, onDjMode, previousDjDeck, rememberDjDecks, takeDjLoad, type DjDeckResume, type DjLoad } from '../../services/djMode';
 import { semitonesFromPlaybackRate } from '../../services/playbackTempo';
 import { DjStemControls, type DjStemError } from './DjStemControls';
 import { DjPitchFader } from './DjPitchFader';
-import { fitDjRack } from '../../services/djRackLayout';
+import { measureDjRack } from '../../services/djRackLayout';
 import { cancelDjSeparation, readDjNativeStems, readDjSeparationStatus, startDjSeparation, installDjSeparationEngine, djEngineReady, type DjSeparationEngine, type DjSeparationStatus } from '../../services/djSeparation';
 import { useI18n } from '../../context/I18nContext';
 import { djStemName, djStrings } from '../../i18n/dj';
@@ -48,15 +48,19 @@ const slider = 'h-1.5 w-full cursor-pointer accent-sky-400';
 function DjDeckRack({ children }: { children: React.ReactNode }) {
   const host = useRef<HTMLDivElement>(null);
   const content = useRef<HTMLDivElement>(null);
-  const [layout, setLayout] = useState({ width: 1560, height: 560, scale: 1 });
+  const [layout, setLayout] = useState({ width: 1560, preferredHeight: 560, scale: 1 });
   useLayoutEffect(() => {
     const area = host.current, rack = content.current;
     if (!area || !rack) return;
     const measure = () => {
       if (window.innerWidth < 1024) return;
-      const fitted = fitDjRack(area.clientWidth, area.clientHeight, rack.offsetHeight);
-      setLayout(previous => previous.width === fitted.width && previous.height === fitted.height && Math.abs(previous.scale - fitted.scale) < .0001
-        ? previous : fitted);
+      const measured = measureDjRack(area.clientWidth, area.clientHeight, rack.offsetHeight);
+      if (!measured) return;
+      setLayout(previous => {
+        const scale = measured.scale ?? previous.scale;
+        return previous.width === measured.width && previous.preferredHeight === measured.preferredHeight && Math.abs(previous.scale - scale) < .0001
+          ? previous : { ...measured, scale };
+      });
     };
     const observer = new ResizeObserver(measure);
     observer.observe(area);
@@ -66,8 +70,8 @@ function DjDeckRack({ children }: { children: React.ReactNode }) {
     return () => { observer.disconnect(); window.removeEventListener('resize', measure); };
   }, []);
   return <div ref={host} data-testid="dj-deck-rack"
-    className="min-w-0 lg:relative lg:min-h-0 lg:shrink lg:h-[var(--rack-height)] lg:overflow-hidden"
-    style={{ '--rack-height': layout.height + 'px', '--rack-width': layout.width + 'px', '--rack-scale': layout.scale } as React.CSSProperties}>
+    className="min-w-0 lg:relative lg:min-h-0 lg:shrink lg:h-[var(--rack-preferred-height)] lg:overflow-hidden"
+    style={{ '--rack-preferred-height': layout.preferredHeight + 'px', '--rack-width': layout.width + 'px', '--rack-scale': layout.scale } as React.CSSProperties}>
     <div ref={content}
       className="flex items-stretch gap-3 overflow-x-auto lg:absolute lg:left-1/2 lg:top-0 lg:w-[var(--rack-width)] lg:origin-top lg:overflow-visible lg:[transform:translateX(-50%)_scale(var(--rack-scale))]">
       {children}
@@ -392,7 +396,8 @@ export const DjMode: React.FC<{
   const statusRequest = useRef(0);
   const stemLoadRequests = useRef([0, 0]);
   const nativeStemChecks = useRef<Partial<Record<DeckIndex, AbortController>>>({});
-  const entryLoad = useRef<DjLoad | null | undefined>(undefined);
+  const entry = useRef<{ load: DjLoad | null; resume?: DjDeckResume } | null>(null);
+  const temporaryStems = useRef([false, false]);
   const tick = useRef<() => void>(() => {});
   const leaveFromKeyboard = useRef<() => void>(() => {});
   tick.current = () => setRevision(value => value + 1);
@@ -422,17 +427,28 @@ export const DjMode: React.FC<{
     }
   }, []);
 
-  const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[], updateSelection = true) => {
+  const loadDeck = (target: DjMixer, index: DeckIndex, song: Song, tracks: Song[],
+    { updateSelection = true, seconds = 0, nativeStem = false }: { updateSelection?: boolean; seconds?: number; nativeStem?: boolean } = {},
+  ) => {
     nativeStemChecks.current[index]?.abort();
     delete nativeStemChecks.current[index];
     const deck = target.decks[index];
     deck.load(song, tracks);
+    if (deck.state.song === song) {
+      temporaryStems.current[index] = nativeStem;
+      if (seconds > 0) {
+        try { deck.seek(seconds); } catch { /* some media cannot seek before metadata is available */ }
+      }
+    }
     setUnavailableDecks(decks => decks[index] ? { ...decks, [index]: false } : decks);
     if (updateSelection) selectSong(song);
     if (stemOf(song) === null) void attachStems(deck, index, song.id);
+    else ++stemLoadRequests.current[index];
   };
 
-  const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string, directSong?: Song) => {
+  const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string,
+    { directSong, resume }: { directSong?: Song; resume?: DjDeckResume } = {},
+  ) => {
     const inLibrary = library.some(candidate => candidate.id === songId);
     // The player identifies its temporary native stems as sourceId#stem.
     const separator = songId.lastIndexOf('#');
@@ -440,14 +456,16 @@ export const DjMode: React.FC<{
     const song = libraryPlayable.find(candidate => candidate.id === songId)
       ?? (!inLibrary && !isNativeStem ? directSong : undefined);
     if (song) {
-      loadDeck(target, index, song, libraryPlayable);
+      loadDeck(target, index, song, libraryPlayable, { updateSelection: !resume, seconds: resume?.seconds });
       return;
     }
     nativeStemChecks.current[index]?.abort();
     delete nativeStemChecks.current[index];
     const sourceId = songId.slice(0, separator);
-    if (!isNativeStem || !library.some(candidate => candidate.id === sourceId)) {
-      setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+    const sources = resume ? libraryPlayable : library;
+    // A deleted library stem must not come back as a temporary stem with the same ID.
+    if (!isNativeStem || (resume && !resume.nativeStem) || !sources.some(candidate => candidate.id === sourceId)) {
+      if (!resume) setUnavailableDecks(decks => ({ ...decks, [index]: true }));
       return;
     }
     const stem = songId.slice(separator + 1);
@@ -461,9 +479,19 @@ export const DjMode: React.FC<{
         if (check.signal.aborted || nativeStemChecks.current[index] !== check) return;
         delete nativeStemChecks.current[index];
         const latest = latestLibrary.current;
-        const source = latest.library.find(candidate => candidate.id === sourceId);
+        const currentSources = resume ? latest.libraryPlayable : latest.library;
+        const source = currentSources.find(candidate => candidate.id === sourceId);
+        if (resume) {
+          const savedStem = latest.library.find(candidate => candidate.id === songId);
+          if (savedStem) {
+            if (latest.libraryPlayable.includes(savedStem)) {
+              loadDeck(target, index, savedStem, latest.libraryPlayable, { updateSelection: false, seconds: resume.seconds });
+            }
+            return;
+          }
+        }
         if (!available || !source) {
-          setUnavailableDecks(decks => ({ ...decks, [index]: true }));
+          if (!resume) setUnavailableDecks(decks => ({ ...decks, [index]: true }));
           return;
         }
         const nativeStem: Song = {
@@ -473,30 +501,54 @@ export const DjMode: React.FC<{
           audioUrl,
           derived: { from: sourceId, fromTitle: source.title, tool: 'stems', settings: { stem } },
         };
-        loadDeck(target, index, nativeStem, latest.libraryPlayable, selectionRevision.current === selectionAtRequest);
+        loadDeck(target, index, nativeStem, latest.libraryPlayable, {
+          updateSelection: !resume && selectionRevision.current === selectionAtRequest,
+          seconds: resume?.seconds,
+          nativeStem: true,
+        });
       });
   };
 
-  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null) => {
+  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null, resume?: DjDeckResume) => {
     if (!request) {
       if (initialSong?.audioUrl) loadDeck(target, 0, initialSong, library);
       return;
     }
-    requestDeckLoad(target, request.deck === 'A' ? 0 : 1, request.songId);
+    const index = request.deck === 'A' ? 0 : 1;
+    requestDeckLoad(target, index, request.songId);
+    if (resume) requestDeckLoad(target, index === 0 ? 1 : 0, resume.songId, { resume });
   });
 
   useEffect(() => {
     const created = new DjMixer(() => tick.current());
     setMixer(created);
-    // StrictMode replays setup, so remember the first take, including an empty queue.
-    if (entryLoad.current === undefined) entryLoad.current = takeDjLoad() ?? null;
-    applyDjLoad(created, entryLoad.current);
-    const unsubscribe = onDjLoad(() => {
+    // StrictMode replays setup: both mixers must see the same menu request and
+    // the same snapshot, including an ordinary entry with no menu request.
+    if (!entry.current) {
+      const load = takeDjLoad() ?? null;
+      entry.current = { load, resume: load ? previousDjDeck(load.deck === 'A' ? 'B' : 'A') : undefined };
+    }
+    let hasMenuRequest = entry.current.load !== null;
+    applyDjLoad(created, entry.current.load, entry.current.resume);
+    const unsubscribeLoad = onDjLoad(() => {
       const request = takeDjLoad();
-      if (request) applyDjLoad(created, request);
+      if (!request) return;
+      hasMenuRequest = true;
+      applyDjLoad(created, request);
+    });
+    const unsubscribeMode = onDjMode(active => {
+      if (active) return;
+      const snapshot = (index: DeckIndex): DjDeckResume | undefined => {
+        const { song, time, error } = created.decks[index].state;
+        if (!song?.audioUrl || error) return undefined;
+        return { songId: song.id, seconds: Number.isFinite(time) ? Math.max(time, 0) : 0, nativeStem: temporaryStems.current[index] };
+      };
+      // Capture on a real exit, not the setup/cleanup replay in StrictMode.
+      rememberDjDecks(hasMenuRequest ? { A: snapshot(0), B: snapshot(1) } : {});
     });
     return () => {
-      unsubscribe();
+      unsubscribeLoad();
+      unsubscribeMode();
       nativeStemChecks.current[0]?.abort();
       nativeStemChecks.current[1]?.abort();
       ++stemLoadRequests.current[0];
@@ -603,7 +655,7 @@ export const DjMode: React.FC<{
   }, [libraryPlayable]);
 
   const load = (index: DeckIndex, song: Song) => {
-    if (mixer) requestDeckLoad(mixer, index, song.id, song);
+    if (mixer) requestDeckLoad(mixer, index, song.id, { directSong: song });
   };
 
   const loadFromRow = (event: React.KeyboardEvent<HTMLDivElement>, song: Song) => {
@@ -868,7 +920,7 @@ export const DjMode: React.FC<{
                           <img className="h-10 w-10 shrink-0 rounded object-cover" src={trackCoverUrl(song)} alt="" loading="lazy" />
                           <div className="min-w-0 flex-1">
                             <div className="truncate text-xs font-bold text-white">{song.title}</div>
-                            <div className="truncate text-[10px] text-zinc-400">{song.style || 'YuE2 Studio'}</div>
+                            <div className="truncate text-[10px] text-zinc-400">{song.style || 'Ultimate Music Studio'}</div>
                           </div>
                           <span className="hidden w-14 shrink-0 text-right font-mono text-[11px] text-zinc-400 sm:block">{song.bpm ? `${song.bpm} BPM` : ''}</span>
                           <span className="hidden w-12 shrink-0 text-right font-mono text-[11px] text-zinc-400 sm:block">{song.duration}</span>
@@ -904,7 +956,7 @@ export const DjMode: React.FC<{
                 {selected ? <>
                   <img className="mx-auto aspect-square w-full max-w-[165px] rounded-lg object-cover" src={trackCoverUrl(selected)} alt="" />
                   <div className="mt-3 truncate text-sm font-bold text-white">{selected.title}</div>
-                  <div className="mt-1 text-xs text-zinc-400">{selected.creator || 'YuE2 Studio'}</div>
+                  <div className="mt-1 text-xs text-zinc-400">{selected.creator || 'Ultimate Music Studio'}</div>
                   <dl className="mt-3 grid grid-cols-2 gap-2 text-[11px]">
                     <dt className="text-zinc-500">{s.duration}</dt><dd className="text-right">{selected.duration}</dd>
                     <dt className="text-zinc-500">{s.bpm}</dt><dd className="text-right">{selected.bpm || '—'}</dd>

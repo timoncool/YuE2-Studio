@@ -2,6 +2,7 @@ import type { Language } from './translations';
 
 const en = {
   failureReason_httpStatus: 'The service replied with status {status}.',
+  card_busy_training: 'Training is using the graphics card. Try again when training finishes or is stopped.',
   failureReason_technical: 'Technical details',
   studioOfflineElapsed: '{seconds} s',
   trashReadFailed: 'Could not read the trash.',
@@ -39,6 +40,7 @@ const en = {
 
 const ru: typeof en = {
   failureReason_httpStatus: 'Служба ответила с кодом {status}.',
+  card_busy_training: 'Видеокарта занята обучением. Повторите, когда обучение завершится или вы его остановите.',
   failureReason_technical: 'Технические подробности',
   studioOfflineElapsed: '{seconds} с',
   trashReadFailed: 'Не удалось прочитать корзину.',
@@ -76,6 +78,7 @@ const ru: typeof en = {
 
 const zh: typeof en = {
   failureReason_httpStatus: '服务返回了状态码 {status}。',
+  card_busy_training: '训练正在占用显卡。请在训练完成或停止后重试。',
   failureReason_technical: '技术详情',
   studioOfflineElapsed: '{seconds} 秒',
   trashReadFailed: '无法读取回收站。',
@@ -113,6 +116,7 @@ const zh: typeof en = {
 
 const ja: typeof en = {
   failureReason_httpStatus: 'サービスからステータスコード {status} が返されました。',
+  card_busy_training: '学習中のため GPU を使用できません。学習が完了するか停止してから、もう一度お試しください。',
   failureReason_technical: '技術的な詳細',
   studioOfflineElapsed: '{seconds} 秒',
   trashReadFailed: 'ごみ箱を読み込めませんでした。',
@@ -150,6 +154,7 @@ const ja: typeof en = {
 
 const ko: typeof en = {
   failureReason_httpStatus: '서비스가 상태 코드 {status}을(를) 반환했습니다.',
+  card_busy_training: '학습에 그래픽 카드를 사용하고 있습니다. 학습이 끝나거나 중지된 후 다시 시도하세요.',
   failureReason_technical: '기술 세부 정보',
   studioOfflineElapsed: '{seconds}초',
   trashReadFailed: '휴지통을 읽지 못했습니다.',
@@ -187,6 +192,7 @@ const ko: typeof en = {
 
 const pt: typeof en = {
   failureReason_httpStatus: 'O serviço respondeu com o código {status}.',
+  card_busy_training: 'A placa gráfica está a ser usada para treino. Tente novamente quando o treino terminar ou for interrompido.',
   failureReason_technical: 'Detalhes técnicos',
   studioOfflineElapsed: '{seconds} s',
   trashReadFailed: 'Não foi possível ler o lixo.',
@@ -224,6 +230,7 @@ const pt: typeof en = {
 
 const hu: typeof en = {
   failureReason_httpStatus: 'A szolgáltatás válaszkódja: {status}.',
+  card_busy_training: 'A videokártyát a tanítás használja. Próbáld újra a tanítás befejezése vagy leállítása után.',
   failureReason_technical: 'Műszaki részletek',
   studioOfflineElapsed: '{seconds} mp',
   trashReadFailed: 'Nem sikerült beolvasni a lomtárat.',
@@ -261,6 +268,7 @@ const hu: typeof en = {
 
 const de: typeof en = {
   failureReason_httpStatus: 'Der Dienst hat mit Status {status} geantwortet.',
+  card_busy_training: 'Das Training belegt die Grafikkarte. Versuche es erneut, sobald das Training beendet oder gestoppt wurde.',
   failureReason_technical: 'Technische Details',
   studioOfflineElapsed: '{seconds} s',
   trashReadFailed: 'Der Papierkorb konnte nicht gelesen werden.',

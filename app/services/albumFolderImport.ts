@@ -11,27 +11,36 @@ export interface AlbumFolder {
 /** The browser supplies paths relative to the selected directory. Group by the
  * containing folder, merging CD/Disc/Disk subfolders into their parent album. */
 export function groupAlbumFolders(files: Iterable<File>): AlbumFolder[] {
-  const albums = new Map<string, AlbumFolder>();
+  type AlbumTrack = { file: File; disc: number; path: string };
+  const albums = new Map<string, { name: string; tracks: AlbumTrack[] }>();
   const extensions: readonly string[] = AUDIO_EXTENSIONS;
   const compare = new Intl.Collator(undefined, { numeric: true, sensitivity: 'base' });
   for (const file of files) {
     const extension = file.name.split('.').pop()?.toLowerCase() ?? '';
     if (!extensions.includes(extension)) continue;
-    const parts = (file.webkitRelativePath || file.name).replace(/\\/g, '/').split('/').filter(Boolean);
+    const relativePath = (file.webkitRelativePath || file.name).replace(/\\/g, '/');
+    const parts = relativePath.split('/').filter(Boolean);
     parts.pop();
-    if (parts.length > 1 && /^(cd|disc|disk)[ _-]*\d+$/i.test(parts[parts.length - 1])) parts.pop();
+    const disc = parts.length > 1 ? /^(?:cd|disc|disk)[ _-]*(\d+)$/i.exec(parts[parts.length - 1]) : null;
+    if (disc) parts.pop();
     const path = parts.join('/') || 'Imported album';
     let album = albums.get(path);
     if (!album) {
-      album = { path, name: parts[parts.length - 1] || 'Imported album', files: [] };
+      album = { name: parts[parts.length - 1] || 'Imported album', tracks: [] };
       albums.set(path, album);
     }
-    album.files.push(file);
+    album.tracks.push({ file, disc: disc ? Number(disc[1]) : -1, path: relativePath });
   }
-  for (const album of albums.values()) {
-    album.files.sort((a,b) => compare.compare(a.webkitRelativePath || a.name, b.webkitRelativePath || b.name));
-  }
-  return [...albums.values()].sort((a,b) => compare.compare(a.path,b.path));
+  return [...albums.entries()]
+    .sort(([a], [b]) => compare.compare(a, b))
+    .map(([path, { name, tracks }]) => ({
+      path, name,
+      files: tracks.sort((a, b) => a.disc - b.disc
+        || compare.compare(a.file.name, b.file.name)
+        || compare.compare(a.path, b.path)
+        || (a.path < b.path ? -1 : a.path > b.path ? 1 : 0))
+        .map(track => track.file),
+    }));
 }
 
 export interface AlbumImportResult {

@@ -1,0 +1,275 @@
+import { act, createElement } from 'react';
+import { createRoot } from 'react-dom/client';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { readFileSync } from 'node:fs';
+import { describe, expect, test, vi } from 'vitest';
+import { MusicRecipeControls, RecipePicker } from '../components/MusicRecipeControls';
+import { activeRecipeFields, groupRecipes, invalidFields, preferredRoute, preferredVariant, recipeFieldChange, recipeParameters, reuseRecipeInputs,
+  type MusicRecipe, type RecipeProfile } from './musicRecipes';
+
+vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en', t: (key: string) => key }) }));
+
+function profile(id: string, engine: string, recipe: Partial<MusicRecipe> = {}): RecipeProfile {
+  return {
+    id, label: id, missing: [], total_bytes: 0, ready: false, installable: true,
+    recipe: {
+      title: 'Music', variant: id, family: 'family', engine_title: engine, lyrics: true, abc: false, adapters: false,
+      min_seconds: 30, default_seconds: 120, max_seconds: 600, fields: [], ...recipe,
+    },
+  };
+}
+
+test('Flash re-render requires a plan, valid codes and a nonzero tempo before submitting', () => {
+  const { recipe } = profile('flash', 'acemusic-cpp', { family: 'ace_music', fields: [
+    { key: 'bpm', type: 'integer', default: -1, min: -1, max: 300, label: {} },
+    { key: 'music_tokens', type: 'multiline', default: '', label: {} },
+    { key: 'plan', type: 'multiline', default: '', label: {} },
+  ] });
+  const invalid = (bpm: number, music_tokens: string, plan: string) =>
+    invalidFields(recipe, { bpm, music_tokens, plan }, []).map(field => field.key);
+  expect(invalid(-1, '', '')).toEqual([]);
+  expect(invalid(120, '0, 32767', 'original')).toEqual([]);
+  expect(invalid(0, '32768', ' ')).toEqual(['bpm', 'music_tokens', 'plan']);
+});
+
+test('a reused track carries seed zero and duration across engines, not stale tokens or device settings', () => {
+  const { recipe } = profile('a', 'one', { fields: [
+    { key: 'steps', type: 'integer', default: 16, min: 1, max: 32, label: {} },
+    { key: 'generate_score', type: 'boolean', default: true, label: {} },
+    { key: 'low_vram', type: 'boolean', default: false, label: {} },
+    { key: 'music_tokens', type: 'multiline', default: '', label: {} },
+  ] });
+  const values = { steps: 15, generate_score: false, low_vram: true, music_tokens: 'old' };
+  expect(reuseRecipeInputs(recipe, recipe, values, '147', '0')).toEqual({
+    duration_seconds: '147', seed: '0', parameters: { steps: 15, generate_score: false },
+  });
+  expect(reuseRecipeInputs(recipe, undefined, undefined, '149', '42')).toEqual({
+    duration_seconds: '149', seed: '42', parameters: {},
+  });
+  expect(reuseRecipeInputs(recipe, recipe, { steps: 80 }, '902', undefined)).toEqual({
+    duration_seconds: '120', seed: '', parameters: {},
+  });
+  expect(reuseRecipeInputs(recipe, { ...recipe, family: 'different' }, values, '147', '0').parameters).toEqual({});
+});
+
+test('three Flash runtimes carry compatible explicit fields without preserving a hidden setting or old render', () => {
+  const catalogue = JSON.parse(readFileSync('../docs/components/1/components.json', 'utf8')) as
+    { sets: Record<string, { id: string; recipe: MusicRecipe }[]> };
+  const serve = catalogue.sets['acemusic-cpp'].find(row => row.id === 'acemusic-flash-bf16')!.recipe;
+  const hot = catalogue.sets.hotstep.find(row => row.id === 'hotstep-flash-bf16')!.recipe;
+  const audio = catalogue.sets['audio.cpp'].find(row => row.id === 'ace_music_f16')!.recipe;
+
+  const draft = Object.freeze({ steps: '20', sampler_mode: 'euler', generate_score: false, music_sampling_top_k: '44',
+    bpm: 95, lm_seed: 8, plan: 'old plan', music_tokens: '0,1,2', low_vram: 'on', redo: '32' });
+  const toHot = reuseRecipeInputs(hot, serve, draft, '148.5', '0');
+  expect(toHot).toEqual({ duration_seconds: '148.5', seed: '0',
+    parameters: { steps: 20, sampler_mode: 'euler', generate_score: false, music_sampling_top_k: 44 } });
+  const hotDraft = { ...toHot.parameters, depth: '3', sampler_mode: 'midpoint', stream: false };
+  const toAudio = reuseRecipeInputs(audio, hot, hotDraft, toHot.duration_seconds, toHot.seed);
+  expect(toAudio.parameters).toEqual({ steps: 20, depth: 3, generate_score: false });
+  const back = reuseRecipeInputs(serve, audio, toAudio.parameters, toAudio.duration_seconds, toAudio.seed);
+  expect(back).toEqual({ duration_seconds: '148.5', seed: '0', parameters: { steps: 20, generate_score: false } });
+  expect(recipeParameters(serve, back.parameters)).toMatchObject({ sampler_mode: 'ab3', music_tokens: '', plan: '' });
+  expect(draft).toMatchObject({ steps: '20', bpm: 95, plan: 'old plan', music_tokens: '0,1,2', low_vram: 'on' });
+
+  expect(reuseRecipeInputs(audio, hot, { ...hotDraft, adapter: 'old-lora' }, '148.5', '0').parameters).toEqual({ depth: 3 });
+  expect(reuseRecipeInputs(hot, serve, { steps: ' ' }, '148.5', '0').parameters).toEqual({});
+
+  const legacy = Object.freeze({ bpm: '95', keyscale: 'A minor', timesignature: '4', vocal_language: 'pt', lm_seed: '0',
+    sampler_mode: 'euler', steps: 8, audio_codes: 'old ACE codes' });
+  const fromAce = reuseRecipeInputs(audio, undefined, undefined, '147', '0', { legacy, outputFormat: 'wav32' });
+  expect(fromAce).toEqual({ duration_seconds: '147', seed: '0', output_format: 'wav32', parameters: { language: 'pt' } });
+  expect(reuseRecipeInputs(serve, audio, fromAce.parameters, fromAce.duration_seconds, fromAce.seed, { legacy }).parameters)
+    .toEqual({ bpm: 95, keyscale: 'A minor', lm_seed: 0 });
+  expect(reuseRecipeInputs(serve, undefined, undefined, '147', '', { legacy: { timesignature: '3/4', bpm: ' ', lm_seed: '-1' } }).parameters)
+    .toEqual({ timesignature: '3/4', lm_seed: -1 });
+  expect(reuseRecipeInputs(serve, serve, { bpm: '', keyscale: '' }, '147', '', { legacy }).parameters)
+    .toEqual({ keyscale: '' });
+});
+
+test('an offline LoRA render omits streaming without overwriting the streaming preference', () => {
+  const { recipe } = profile('q8', 'hotstep', {
+    adapters: true, adapter_runtime: 'flash-corpus',
+    fields: [
+      { key: 'adapter', label: { en: 'LoRA' }, type: 'select', default: '' },
+      { key: 'adapter_scale', label: { en: 'Strength' }, type: 'number', default: 1 },
+      { key: 'stream', label: { en: 'Stream' }, type: 'boolean', default: true },
+    ],
+  });
+  const draft = { adapter: 'demo', stream: true, adapter_scale: 0.7 };
+  expect(recipeParameters(recipe, draft)).toEqual({ adapter: 'demo', adapter_scale: 0.7 });
+  expect(recipeParameters(recipe, { ...draft, adapter: '' })).toEqual({ stream: true });
+});
+
+test('a family defaults to Serveurperso Q8 without overriding an explicit selection', () => {
+  const audio = profile('f16', 'audio.cpp');
+  const q4 = profile('q4', 'HOT-Step');
+  const q8 = profile('q8', 'Serveurperso', { default_for_family: true });
+  const native = profile('bf16', 'Serveurperso');
+  const family = groupRecipes([{ ...audio, ready: true }], [q4], [native, q8]).get('recipe:family')!;
+  expect(family.routes).toHaveLength(3);
+  const route = preferredRoute(family.routes);
+  expect(preferredVariant(route).id).toBe('q8');
+  expect(route.engine).toBe('acemusic-cpp');
+  expect(preferredVariant(route, 'bf16').id).toBe('bf16');
+  expect(preferredRoute(family.routes, family.routes[1].key).engine).toBe('hotstep');
+});
+
+test('a card recommendation beats a previously downloaded variant unless the user picked it', () => {
+  const large = { ...profile('f16', 'audio.cpp'), ready: true };
+  const small = { ...profile('q8', 'audio.cpp'), recommended: true };
+  const route = groupRecipes([large, small], []).get('recipe:family')!.routes[0];
+  expect(preferredVariant(route).id).toBe('q8');
+  expect(preferredVariant(route, large.id).id).toBe('f16');
+  route.profiles[1].installable = false;
+  expect(preferredVariant(route).id).toBe('f16');
+  expect(preferredVariant(route, small.id).id).toBe('f16');
+  expect(preferredVariant(route, large.id).id).toBe('f16');
+});
+
+test('a refreshed family skips an unavailable remembered route but keeps one that can still be installed', () => {
+  const makeRoutes = (installed: boolean, installable: boolean) => groupRecipes(
+    [{ ...profile('audio', 'audio.cpp'), ready: installed, installable: installed }],
+    [{ ...profile('hot', 'HOT-Step'), ready: false, installable }],
+  ).get('recipe:family')!.routes;
+  const unavailable = makeRoutes(true, false);
+  const remembered = unavailable.find(route => route.engine === 'hotstep')!.key;
+  expect(preferredRoute(unavailable, remembered).engine).toBe('audio.cpp');
+  expect(preferredRoute(makeRoutes(true, true), remembered).engine).toBe('hotstep');
+  const noAvailable = makeRoutes(false, false);
+  expect(preferredRoute(noAvailable, remembered)).toBe(noAvailable[0]);
+});
+
+test('sampler defaults respect manual steps and multiline plans survive form submission', () => {
+  const recipe = profile('int8', 'acemusic-cpp', { fields: [
+    { key: 'steps', type: 'integer', default: 15, default_when: { key: 'sampler_mode', equals: 'euler', value: 16 }, label: { en: 'Steps' } },
+    { key: 'sampler_mode', type: 'select', default: 'ab3', options: ['ab3', 'euler'], label: { en: 'Sampler' } },
+    { key: 'plan', type: 'multiline', default: '', label: { en: 'Plan' } },
+  ] }).recipe;
+  expect(recipeParameters(recipe).steps).toBe(15);
+  const euler = recipeFieldChange(recipe, { steps: 15 }, 'sampler_mode', 'euler');
+  expect(euler).toEqual({ sampler_mode: 'euler', steps: 16 });
+  expect(recipeFieldChange(recipe, euler, 'sampler_mode', 'ab3').steps).toBe(15);
+  for (const steps of ['15', '27', 27]) {
+    expect(recipeFieldChange(recipe, { steps }, 'sampler_mode', 'euler')).toEqual({ sampler_mode: 'euler' });
+  }
+  const draft = { sampler_mode: 'euler', plan: 'Intro\nVerse' };
+  expect(recipeParameters(recipe, draft)).toEqual({ ...draft, steps: 16 });
+  expect(recipeParameters(recipe, { ...draft, steps: '27' }).steps).toBe(27);
+  expect(recipeParameters(recipe, { ...draft, steps: '' }).steps).toBe(16);
+  expect(invalidFields(recipe, { plan: 'a\0b' }, [])).toHaveLength(1);
+});
+
+test('future engines sharing one protocol and display name are distinct, and new modes filter their options', () => {
+  const one = profile('one-q8', 'Studio', { engine_key: 'one' });
+  const two = profile('two-q8', 'Studio', {
+    engine_key: 'two', groups: { mix: { en: 'Mix' } },
+    fields: [
+      { key: 'mode', type: 'select', options: ['song', 'remix'], default: 'song', label: { en: 'Mode' } },
+      { key: 'width', group: 'mix', type: 'number', default: 0.75, max: 1, when: { mode: 'remix' }, label: { en: 'Width' } },
+    ],
+  });
+  const routes = groupRecipes([], [], [], [one, two]).get('recipe:family')!.routes;
+  expect(routes).toHaveLength(2);
+  const recipe = preferredVariant(preferredRoute(routes, routes[1].key)).recipe;
+  expect(activeRecipeFields(recipe, {}).map(f => f.key)).toEqual(['mode']);
+  expect(recipeParameters(recipe, { width: 2 })).toEqual({ mode: 'song' });
+  expect(recipeParameters(recipe, { mode: 'remix' })).toEqual({ mode: 'remix', width: 0.75 });
+  expect(invalidFields(recipe, recipeParameters(recipe, { mode: 'remix', width: 2 }), [])).toEqual([recipe.fields[1]]);
+});
+
+test('memory policy retains explicit choices from boolean recipes', () => {
+  const recipe = profile('q8', 'Serveurperso', { fields: [
+    { key: 'low_vram', type: 'select', default: 'auto', options: ['auto', 'on', 'off'], label: { en: 'Low VRAM' } },
+    { key: 'tile', type: 'integer', default: 128, when: { low_vram: 'on' }, label: { en: 'Tile' } },
+  ] }).recipe;
+  expect(recipeParameters(recipe, { low_vram: true }).tile).toBe(128);
+  expect(recipeParameters(recipe, { low_vram: false, tile: 96 })).not.toHaveProperty('tile');
+  expect(recipeParameters(recipe).low_vram).toBe('auto');
+  expect(recipeParameters(recipe, { low_vram: false }).low_vram).toBe('off');
+  expect(recipeParameters(recipe, { low_vram: true }).low_vram).toBe('on');
+});
+
+test('HOT-Step overlap follows streaming defaults and the Low VRAM preset without leaking into offline requests', () => {
+  const recipe = profile('catalogue-only-profile', 'HOT-Step', {
+    adapters: true, adapter_runtime: 'flash-corpus',
+    fields: [
+      { key: 'adapter', label: { en: 'LoRA' }, type: 'select', default: '' },
+      { key: 'stream', label: { en: 'Stream' }, type: 'boolean', default: false },
+      { key: 'redo', label: { en: 'Overlap' }, type: 'select', default: '16', options: ['12', '16', '32'], when: { adapter: '' } },
+    ],
+    presets: [{ label: { en: 'Low VRAM' }, parameters: { stream: false, redo: '32' } }],
+  }).recipe;
+  const preset = recipe.presets![0].parameters;
+  expect(recipeParameters(recipe, preset)).toEqual({ stream: false });
+  expect(activeRecipeFields(recipe, preset).map(field => field.key)).not.toContain('redo');
+  expect(recipeParameters(recipe)).toEqual({ stream: false });
+  expect(recipeParameters(recipe, { ...preset, stream: true })).toEqual({ stream: true, redo: '32' });
+  expect(recipeParameters(recipe, { ...preset, stream: true, adapter: 'neutral' })).toEqual({ adapter: 'neutral' });
+
+  const streamedRecipe: MusicRecipe = {
+    ...recipe, fields: recipe.fields.map(field => field.key === 'stream' ? { ...field, default: true } : field),
+  };
+  expect(recipeParameters(streamedRecipe)).toEqual({ stream: true, redo: '16' });
+  expect(recipeParameters(streamedRecipe, { redo: '32', stream: false })).toEqual({ stream: false });
+
+  const otherRuntime = profile('another-engine', 'Serveurperso', {
+    fields: [{ key: 'low_vram', type: 'select', default: 'auto', options: ['auto', 'on', 'off'], label: { en: 'Low VRAM' } }],
+  }).recipe;
+  expect(recipeParameters(otherRuntime, { ...preset, adapter: 'neutral', low_vram: false })).toEqual({ low_vram: 'off' });
+});
+
+describe('MusicRecipeControls', () => {
+  const recipe = profile('catalogue-only-adapter-profile', 'HOT-Step', {
+    adapters: true, adapter_runtime: 'flash-corpus',
+    fields: [{ key: 'adapter', label: { en: 'LoRA' }, type: 'select', default: '' }],
+  }).recipe;
+
+  test('annotates LoRA names only with a slot returned by the backend', () => {
+    const initial = {
+      recipe, adapters: ['one', 'two', 'flash-dit-example'], invalid: [], control: '',
+      adapterSlots: { one: 'lm', two: 'dit' } as const, onChange: vi.fn(), onRefresh: vi.fn(),
+    };
+    const control = (adapter: string) =>
+      renderToStaticMarkup(createElement(MusicRecipeControls, { ...initial, draft: { adapter } }));
+
+    expect(control('one')).toContain('value="one · LM (composition)"');
+    expect(control('two')).toContain('value="two · DiT (sound)"');
+    expect(control('flash-dit-example')).toContain('value="flash-dit-example"');
+    const legacy = renderToStaticMarkup(createElement(MusicRecipeControls, {
+      ...initial, adapterSlots: undefined, draft: { adapter: 'two' },
+    }));
+    expect(legacy).toContain('value="two"');
+    expect(legacy).not.toContain('DiT (sound)');
+  });
+
+  test('a noninstallable variant is visible but does not replace a working manual choice', async () => {
+    const working = { ...profile('manual', 'HOT-Step'), ready: true };
+    const unavailable = { ...profile('not-installable', 'HOT-Step'), installable: false };
+    const alternate = profile('installable', 'HOT-Step');
+    const family = groupRecipes([], [unavailable, working, alternate]).get('recipe:family')!;
+    const route = family.routes[0];
+    const onSelect = vi.fn();
+    const host = document.createElement('div');
+    document.body.append(host);
+    const root = createRoot(host);
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    try {
+      await act(async () => root.render(createElement(RecipePicker, {
+        routes: family.routes, route, selected: working.id, onSelect, control: '',
+      })));
+      await act(async () => host.querySelector<HTMLInputElement>('[role="combobox"]')!.click());
+      const options = [...document.body.querySelectorAll<HTMLElement>('[role="option"]')];
+      const disabled = options.find(option => option.textContent?.includes(unavailable.id))!;
+      expect(disabled.getAttribute('aria-disabled')).toBe('true');
+      await act(async () => disabled.click());
+      expect(onSelect).not.toHaveBeenCalled();
+      await act(async () => options.find(option => option.textContent === alternate.id)!.click());
+      expect(onSelect).toHaveBeenCalledExactlyOnceWith(route, alternate.id);
+    } finally {
+      await act(async () => root.unmount());
+      host.remove();
+      vi.unstubAllGlobals();
+    }
+  });
+});

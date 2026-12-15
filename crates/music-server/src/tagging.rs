@@ -170,6 +170,37 @@ fn lyrics_key(tag_type: lofty::tag::TagType) -> ItemKey {
 // name lookup and open with the operation that publishes the staged file.
 static AUDIO_PUBLICATION: tokio::sync::RwLock<()> = tokio::sync::RwLock::const_new(());
 
+// MixLens and FFmpeg can hold a Windows handle without FILE_SHARE_DELETE.
+// Serialize analysis with cover/tag publication for this recording only.
+// Weak entries disappear on the next request; no library-sized lock table.
+pub(super) async fn recording_guard(id: &str) -> tokio::sync::OwnedMutexGuard<()> {
+    use std::collections::HashMap;
+    use std::sync::{Arc, LazyLock, Mutex, Weak};
+    type Lock = tokio::sync::Mutex<()>;
+    static LOCKS: LazyLock<Mutex<HashMap<String, Weak<Lock>>>> = LazyLock::new(Mutex::default);
+    let lock = {
+        let mut locks = LOCKS.lock().unwrap_or_else(|e| e.into_inner());
+        locks.retain(|_, lock| lock.strong_count() > 0);
+        locks.get(id).and_then(Weak::upgrade).unwrap_or_else(|| {
+            let lock = Arc::new(Lock::new(()));
+            locks.insert(id.to_owned(), Arc::downgrade(&lock));
+            lock
+        })
+    };
+    lock.lock_owned().await
+}
+
+#[tokio::test]
+async fn analysis_blocks_tagging_only_for_its_recording() {
+    use std::time::Duration;
+    let guard = recording_guard("analysis-a").await;
+    let mut pending = std::pin::pin!(recording_guard("analysis-a"));
+    assert!(tokio::time::timeout(Duration::from_millis(10), &mut pending).await.is_err());
+    let _other = tokio::time::timeout(Duration::from_secs(1), recording_guard("analysis-b")).await.unwrap();
+    drop(guard);
+    let _writer = tokio::time::timeout(Duration::from_secs(1), pending).await.unwrap();
+}
+
 pub async fn audio_open_guard() -> tokio::sync::RwLockReadGuard<'static, ()> {
     AUDIO_PUBLICATION.read().await
 }

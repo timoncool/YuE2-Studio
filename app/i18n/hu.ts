@@ -1476,7 +1476,7 @@ export const hu = {
     problemKind_idea: 'Ötlet',
     problemKind_question: 'Kérdés',
     problemIdeaWhat: 'Mit szeretnél elérni?',
-    problemIdeaHow: 'Hogyan tudna segíteni a YuE2 Studio?',
+    problemIdeaHow: 'Hogyan tudna segíteni a Ultimate Music Studio?',
     problemIdeaExamples: 'Példák vagy képernyőképek',
     problemQuestion: 'A kérdésed',
     problemErrField: 'Az üzenet nem lett elfogadva: {field}. Javítsd és küldd el újra.',

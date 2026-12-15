@@ -34,7 +34,7 @@ enum SetStage {
     Failed(String),
 }
 
-#[derive(Deserialize)]
+#[derive(Clone, Deserialize)]
 struct Pin<'a> {
     #[serde(borrow)]
     engine: &'a str,
@@ -157,12 +157,25 @@ fn installed_by(downloader: &Downloader, runtime: &Runtime) -> Option<PathBuf> {
         return None;
     }
     let folder = downloader.picked_into(&runtime.asset);
-    if runtime.pin.required.keys().any(|path| {
-        !fs::symlink_metadata(folder.join(path)).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+    if runtime.pin.required.iter().any(|(path, expected)| {
+        let path = folder.join(path);
+        !fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_file() && meta.len() > 0)
+            || !crate::pin_sha::holds(&path, expected)
     }) {
         return None;
     }
     Some(folder.join(runtime.pin.executable))
+}
+
+// Use the same captured pin for preflight and the downloader's final check.
+pub(super) fn verified_install(downloader: &Downloader, asset: &Asset, sha256: Option<&str>) -> Option<bool> {
+    let runtime = verification_runtime(asset.url)?;
+    Some(sha256 == Some(runtime.pin.sha256)
+        && asset.bytes > 0
+        && asset.bytes == runtime.asset.bytes
+        && asset.relative_path == runtime.asset.relative_path
+        && asset.unzip_into == runtime.asset.unzip_into
+        && installed_by(downloader, runtime).is_some())
 }
 
 pub(super) fn installed(data_root: &FsPath, engine: &str) -> Option<PathBuf> {
@@ -173,16 +186,29 @@ pub(super) fn installed(data_root: &FsPath, engine: &str) -> Option<PathBuf> {
 fn installed_runtime(downloader: &Downloader, engine: &str) -> Option<(&'static Runtime, PathBuf)> {
     // Keep earlier pins in the table behind the current pin. An app upgrade
     // can then run the previous verified install before the user downloads.
-    host_runtimes(engine).find_map(|runtime| installed_by(downloader, runtime).map(|executable| (runtime, executable)))
+    installed_from(downloader, host_runtimes(engine))
+}
+
+fn installed_from(
+    downloader: &Downloader,
+    mut runtimes: impl Iterator<Item = &'static Runtime>,
+) -> Option<(&'static Runtime, PathBuf)> {
+    runtimes.find_map(|runtime| installed_by(downloader, runtime).map(|executable| (runtime, executable)))
 }
 
 fn available_update(downloader: &Downloader, engine: &str) -> Option<(&'static Runtime, &'static Runtime)> {
-    let mut runtimes = host_runtimes(engine);
+    update_from(downloader, host_runtimes(engine))
+}
+
+fn update_from(
+    downloader: &Downloader,
+    mut runtimes: impl Iterator<Item = &'static Runtime>,
+) -> Option<(&'static Runtime, &'static Runtime)> {
     let current = runtimes.next()?;
     if installed_by(downloader, current).is_some() {
         return None;
     }
-    let previous = runtimes.find(|runtime| installed_by(downloader, runtime).is_some())?;
+    let (previous, _) = installed_from(downloader, runtimes)?;
     Some((previous, current))
 }
 
@@ -191,7 +217,14 @@ pub(super) fn update_available(downloader: &Downloader, engine: &str) -> bool {
 }
 
 pub(super) fn update_candidate(downloader: &Downloader, engine: &str) -> Option<update_screen::Candidate> {
-    let (previous, current) = available_update(downloader, engine)?;
+    candidate_for(downloader, available_update(downloader, engine))
+}
+
+fn candidate_for(
+    downloader: &Downloader,
+    update: Option<(&'static Runtime, &'static Runtime)>,
+) -> Option<update_screen::Candidate> {
+    let (previous, current) = update?;
     Some(update_screen::Candidate {
         part: update_screen::Part::NativeMusicRuntime,
         id: current.pin.engine,
@@ -281,6 +314,7 @@ pub(super) fn install_tree(
     destination: &FsPath,
     record: &FsPath,
     root: &FsPath,
+    cancel: &AtomicBool,
 ) -> Option<Result<()>> {
     let runtime = verification_runtime(url)?;
     Some((|| {
@@ -318,6 +352,7 @@ pub(super) fn install_tree(
         let old = tempfile::tempdir_in(parent)?;
         let backup = old.path().join("previous");
         let had_old = fs::symlink_metadata(destination).is_ok();
+        ensure!(!cancel.load(Ordering::Relaxed), "cancelled");
         if had_old {
             fs::rename(destination, &backup)?;
         }
@@ -457,7 +492,7 @@ async fn install(
     match cache {
         Some(path) => {
             downloader
-                .install_local_archive_for_attempt(engine, request_id, &runtime.asset, &path)
+                .install_local_archive_for_attempt(engine, request_id, &runtime.asset, &path, cancelled)
                 .await
         }
         None => downloader.install_all_for_attempt(engine, request_id, &[&runtime.asset], cancelled).await,
@@ -768,7 +803,7 @@ mod tests {
 
         let downloads = downloader(directory.path());
         let error = downloads.install_local_archive_for_attempt(
-            runtime.pin.engine, downloads.reserve_attempt(), &runtime.asset, &archive_path,
+            runtime.pin.engine, downloads.reserve_attempt(), &runtime.asset, &archive_path, None,
         ).await.unwrap_err();
         assert!(format!("{error:#}").contains("native runtime file fixture-engine does not match its pin"));
         assert!(!downloads.record_of(&runtime.asset).exists());
@@ -815,21 +850,26 @@ mod tests {
         ] {
             let root = tempfile::tempdir().unwrap();
             let downloads = downloader(root.path());
-            let current = selected(engine).unwrap();
-            let previous = host_runtimes(engine).nth(1).unwrap();
+            let current = fixture_member_hashes(selected(engine).unwrap());
+            let previous = fixture_member_hashes(host_runtimes(engine).nth(1).unwrap());
+            let runtimes = || [current, previous].into_iter();
+            let installed = || installed_from(&downloads, runtimes()).map(|(_, file)| file);
+            let update = || update_from(&downloads, runtimes())
+                .map(|(from, to)| (from.pin.revision, to.pin.revision));
+
             let plan = || update_screen::plan(
-                update_candidate(&downloads, engine).into_iter().collect(),
+                candidate_for(&downloads, update_from(&downloads, runtimes())).into_iter().collect(),
                 Vec::new(), Vec::new(), root.path(), "9.9.9",
             );
-
-            assert!(!update_available(&downloads, engine));
+            assert!(update().is_none());
             assert!(plan().is_empty());
             let fallback = write_runtime_fixture(&downloads, previous);
-            assert_eq!(installed(root.path(), engine).as_ref(), Some(&fallback));
-            assert!(update_available(&downloads, engine));
+            assert_eq!(installed().as_ref(), Some(&fallback));
+            assert_eq!(update(), Some((previous.pin.revision, current.pin.revision)));
             if engine == crate::ace::ENGINE_ID {
                 assert!(!requires_adapter_update(root.path(), engine, &fallback));
             }
+
             let pending = plan();
             assert_eq!(pending.updated.len(), 1);
             let row = &pending.updated[0];
@@ -841,13 +881,34 @@ mod tests {
             assert!(pending.show);
 
             let executable = write_runtime_fixture(&downloads, current);
-            assert!(!update_available(&downloads, engine));
+            assert!(update().is_none());
             assert!(plan().is_empty());
-            assert_eq!(arrived_bytes(&downloads, engine, current.pin.revision), Some(current.pin.bytes));
-            assert_eq!(installed(root.path(), engine).as_ref(), Some(&executable));
+            assert_eq!(installed().as_ref(), Some(&executable));
             assert!(fallback.is_file());
+
+            // An unchanged URL and correct installed bytes cannot authenticate a
+            // receipt that names a different archive.
+            let record = downloads.record_of(&current.asset);
+            let mut receipt: serde_json::Value = serde_json::from_slice(&fs::read(&record).unwrap()).unwrap();
+            receipt["sha256"] = serde_json::json!("0".repeat(64));
+            fs::write(&record, serde_json::to_vec(&receipt).unwrap()).unwrap();
+            assert!(installed_by(&downloads, current).is_none());
+            assert_eq!(installed().as_ref(), Some(&fallback));
         }
     }
+
+    #[cfg(any(
+        windows,
+        all(target_os = "linux", target_arch = "x86_64"),
+        all(target_os = "macos", target_arch = "aarch64"),
+    ))]
+    fn fixture_member_hashes(runtime: &Runtime) -> &'static Runtime {
+        let mut pin = runtime.pin.clone();
+        pin.required.values_mut().for_each(|hash| *hash = FIXTURE_MEMBER_SHA);
+        Box::leak(Box::new(Runtime { pin, asset: runtime.asset }))
+    }
+
+    const FIXTURE_MEMBER_SHA: &str = "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad";
 
     #[cfg(any(
         windows,
@@ -859,7 +920,7 @@ mod tests {
         let files: Vec<_> = runtime.pin.required.keys().map(|name| folder.join(name)).collect();
         for file in &files {
             fs::create_dir_all(file.parent().unwrap()).unwrap();
-            fs::write(file, b"fixture").unwrap();
+            fs::write(file, b"abc").unwrap();
         }
         install_record::write(
             &downloads.record_of(&runtime.asset), runtime.pin.url, runtime.pin.sha256, &files, downloads.root(),
@@ -888,9 +949,10 @@ mod tests {
         let previous = host_runtimes(engine)
             .find(|runtime| runtime.pin.broken_windows_adapter_paths)
             .unwrap();
+        let previous = fixture_member_hashes(previous);
         let fallback = write_runtime_fixture(&downloads, previous);
-        assert_eq!(installed(root.path(), engine).as_ref(), Some(&fallback));
-        let (reported, _) = installed_runtime(&downloads, engine).unwrap();
+        let (reported, actual) = installed_from(&downloads, [current, previous].into_iter()).unwrap();
+        assert_eq!(actual, fallback);
         assert_eq!(reported.pin.revision, previous.pin.revision);
         assert_ne!(reported.pin.revision, current.pin.revision);
         let external = root.path().join("external").join(current.pin.executable);
@@ -900,6 +962,83 @@ mod tests {
         assert!(requires_adapter_update(root.path(), engine, &fallback));
         let executable = downloads.picked_into(&current.asset).join(current.pin.executable);
         assert!(!requires_adapter_update(root.path(), engine, &executable));
+    }
+
+    #[tokio::test]
+    async fn native_runtime_reinstalls_a_corrupted_same_length_member_from_the_same_pin() {
+        let root = tempfile::tempdir().unwrap();
+        let archive = root.path().join("source.zip");
+        let mut zip = zip::ZipWriter::new(fs::File::create(&archive).unwrap());
+        for name in ["native-server", "backend.dll"] {
+            zip.start_file(name, zip::write::SimpleFileOptions::default()).unwrap();
+            zip.write_all(b"abc").unwrap();
+        }
+        zip.finish().unwrap();
+
+        let url = "https://example.invalid/native-runtime-same-length-fixture.zip";
+        let archive_name = "native-runtime-same-length-fixture.zip";
+        let bytes = fs::metadata(&archive).unwrap().len();
+        let runtime = Box::leak(Box::new(Runtime {
+            pin: Pin {
+                engine: crate::ace::ENGINE_ID,
+                platform: "fixture",
+                revision: "fixture",
+                directory: "native-runtime-same-length-fixture",
+                archive: archive_name,
+                url,
+                bytes,
+                sha256: Box::leak(install_record::sha256_of(&archive).unwrap().into_boxed_str()),
+                executable: "native-server",
+                broken_windows_adapter_paths: false,
+                required: BTreeMap::from([
+                    ("native-server", FIXTURE_MEMBER_SHA),
+                    ("backend.dll", FIXTURE_MEMBER_SHA),
+                ]),
+            },
+            asset: Asset {
+                id: crate::ace::ENGINE_ID,
+                label: "Fixture runtime",
+                kind: AssetKind::Runtime,
+                url,
+                relative_path: archive_name,
+                bytes,
+                unzip_into: Some("native-runtime-same-length-fixture"),
+                marker: "native-server",
+                pick: &[],
+                vram_gb: None,
+                note: "Fixture runtime",
+            },
+        }));
+        let _pin = InstallPin::register(runtime).unwrap();
+        let downloads = downloader(root.path());
+        let directory = downloads.picked_into(&runtime.asset);
+        let record = downloads.record_of(&runtime.asset);
+        let dll = directory.join("backend.dll");
+
+        downloads.install_local_archive(runtime.pin.engine, &runtime.asset, &archive).await.unwrap();
+        assert!(downloads.is_installed(&runtime.asset));
+        let old_receipt = fs::read(&record).unwrap();
+        let cancelled = install_tree(url, &archive, &directory, &record, downloads.root(), &AtomicBool::new(true))
+            .unwrap().unwrap_err();
+        assert_eq!(cancelled.to_string(), "cancelled");
+        assert_eq!(fs::read(&record).unwrap(), old_receipt);
+        assert_eq!(fs::read(&dll).unwrap(), b"abc");
+        assert!(downloads.is_installed(&runtime.asset));
+
+        let modified = fs::metadata(&dll).unwrap().modified().unwrap();
+        fs::write(&dll, b"xyz").unwrap();
+        fs::File::options().write(true).open(&dll).unwrap()
+            .set_modified(modified + std::time::Duration::from_secs(5)).unwrap();
+        assert_eq!(fs::metadata(&dll).unwrap().len(), 3);
+        assert_eq!(install_record::matches(&record, url, downloads.root()), Some(true));
+        assert!(installed_by(&downloads, runtime).is_none());
+        assert!(!downloads.is_installed(&runtime.asset));
+
+        downloads.install_local_archive(runtime.pin.engine, &runtime.asset, &archive).await.unwrap();
+        assert_eq!(fs::read(&dll).unwrap(), b"abc");
+        assert!(downloads.is_installed(&runtime.asset));
+        assert_eq!(install_record::read(&record).unwrap().sha256, runtime.pin.sha256);
+        assert!(archive.is_file());
     }
 
     #[tokio::test]
@@ -913,6 +1052,13 @@ mod tests {
         let runtime = selected(&engine).expect("supported host and test engine");
         if let Some(cache) = cache {
             let archive = cache.join(runtime.pin.archive);
+            let destination = downloads.picked_into(&runtime.asset);
+            let record = downloads.record_of(&runtime.asset);
+            let rejected = install_tree(runtime.pin.url, &archive, &destination,
+                &record, downloads.root(), &AtomicBool::new(true)).unwrap().unwrap_err();
+            assert_eq!(rejected.to_string(), "cancelled");
+            assert!(!destination.exists() && !record.exists());
+            assert!(archive.is_file());
             downloads
                 .install_local_archive(&engine, &runtime.asset, &archive)
                 .await
@@ -941,7 +1087,7 @@ mod tests {
                 &corrupt,
                 folder,
                 &downloads.record_of(&runtime.asset),
-                downloads.root()
+                downloads.root(), &AtomicBool::new(false)
             )
             .unwrap()
             .is_err()

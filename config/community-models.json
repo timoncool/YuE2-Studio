@@ -22,6 +22,52 @@
       ]
     },
     {
+      "id": "rs-ftw-4.6b",
+      "author": "Ruach Studio",
+      "page": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B",
+      "license": "CC BY-NC-SA 4.0",
+      "repository": "goldhub/YuE2-RS-FTW-4.6B",
+      "revision": "10499d2518ef77a73deee0a5e161c9993bc62ecf",
+      "name": {
+        "en": "Ruach Studio FTW 4.6B (38 layers)",
+        "ru": "Ruach Studio FTW 4.6B (38 слоёв)",
+        "zh": "Ruach Studio FTW 4.6B（38 层）",
+        "ja": "Ruach Studio FTW 4.6B（38 層）",
+        "ko": "Ruach Studio FTW 4.6B (38개 레이어)",
+        "pt": "Ruach Studio FTW 4.6B (38 camadas)",
+        "hu": "Ruach Studio FTW 4.6B (38 réteg)",
+        "de": "Ruach Studio FTW 4.6B (38 Schichten)"
+      },
+      "files": [
+        { "quant": "Q8_0", "file": "YuE2-RS-FTW-4.6B-Q8_0.gguf", "bytes": 4880144704, "sha256": "58705d9cbb406b136275850a6a8d51a95c9d65f34941644b2f74573b13da1785" },
+        { "quant": "Q6_K", "file": "YuE2-RS-FTW-4.6B-Q6_K.gguf", "bytes": 3769449792, "sha256": "45ace6c6c502cbb09347c5add901b7d078e9625ff9a5f37c00ee4a2bac752720" },
+        { "quant": "BF16", "file": "YuE2-RS-FTW-4.6B-BF16.gguf", "bytes": 9179529344, "sha256": "9cc8ee351c25691dcdadb00463213c19778b95955d7fa9ce81c70482710792ab" }
+      ]
+    },
+    {
+      "id": "rs-ftw-4.6b-v2",
+      "author": "Ruach Studio",
+      "page": "https://huggingface.co/goldhub/YuE2-RS-FTW-4.6B_v2",
+      "license": "CC BY-NC-SA 4.0",
+      "repository": "goldhub/YuE2-RS-FTW-4.6B_v2",
+      "revision": "989cd2a56cdf68c3c4eb0da0831c5e0cdafa1f59",
+      "name": {
+        "en": "Ruach Studio FTW 4.6B v2 (38 layers)",
+        "ru": "Ruach Studio FTW 4.6B v2 (38 слоёв)",
+        "zh": "Ruach Studio FTW 4.6B v2（38 层）",
+        "ja": "Ruach Studio FTW 4.6B v2（38 層）",
+        "ko": "Ruach Studio FTW 4.6B v2 (38개 레이어)",
+        "pt": "Ruach Studio FTW 4.6B v2 (38 camadas)",
+        "hu": "Ruach Studio FTW 4.6B v2 (38 réteg)",
+        "de": "Ruach Studio FTW 4.6B v2 (38 Schichten)"
+      },
+      "files": [
+        { "quant": "Q8_0", "file": "YuE2-RS-FTW-4.6B-v2-Q8_0.gguf", "remote_file": "YuE2-RS-FTW-4.6B-Q8_0.gguf", "bytes": 4880144736, "sha256": "f9fc6881c28e979fd9a5d10da3945ea1407363e8accb14bde57f7d39cf284399" },
+        { "quant": "Q6_K", "file": "YuE2-RS-FTW-4.6B-v2-Q6_K.gguf", "remote_file": "YuE2-RS-FTW-4.6B-Q6_K.gguf", "bytes": 3769449824, "sha256": "0a4ccbea619d58316d619291cc2f47d3be050fb8e8f509f07d8ea0d19c906034" },
+        { "quant": "BF16", "file": "YuE2-RS-FTW-4.6B-v2-BF16.gguf", "remote_file": "YuE2-RS-FTW-4.6B-BF16.gguf", "bytes": 9179529344, "sha256": "4ac013e94b1e5333f1a071e646eb94fb0980439901afb125de1fb7967f56f378" }
+      ]
+    },
+    {
       "id": "rs-tw-2.0x0.9",
       "author": "Ruach Studio",
       "page": "https://huggingface.co/goldhub/YuE2-RS-Finetunes",
@@ -115,7 +161,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRA (Instrumental and Real Audio built in)",
         "ru": "Ruach Studio IRA (влиты «Инструментал» и Real Audio)",
@@ -128,7 +174,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRA-Q8_0.gguf", "bytes": 3810232256, "sha256": "56d49ed83d9c151a8018dbe334e28481694136b97799e5cd8a4b31cd03f900a1" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRA-Q6_K.gguf", "bytes": 2943331264, "sha256": "6922d3df728678a1ae59634eaef3e9c6eec3e05f9ba11c2f4621098a7afc58a5" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRA-Q6_K.gguf", "bytes": 2943331264, "sha256": "6922d3df728678a1ae59634eaef3e9c6eec3e05f9ba11c2f4621098a7afc58a5" },
+        { "quant": "BF16", "file": "YuE2-3B-IRA-BF16.gguf", "bytes": 7166076768, "sha256": "1affadb1ad4982c360e9aae33d978de081455478910c2bbbd83539f647768425" }
       ]
     },
     {
@@ -137,7 +184,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRAE (IRA with Epic Trailer; the authors' pick of the three)",
         "ru": "Ruach Studio IRAE (IRA с Epic Trailer; лучший из трёх по мнению авторов)",
@@ -150,7 +197,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRAE-Q8_0.gguf", "bytes": 3810232384, "sha256": "0a4d3eebba7b9b9826e29482ba5b6aca417cdbde2df8ef3d5103a4ce95fa48a2" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-Q6_K.gguf", "bytes": 2943331392, "sha256": "7afd4378dded6ce962081969f83ed04f4707b32419645e8abd658b75773c0be3" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-Q6_K.gguf", "bytes": 2943331392, "sha256": "7afd4378dded6ce962081969f83ed04f4707b32419645e8abd658b75773c0be3" },
+        { "quant": "BF16", "file": "YuE2-3B-IRAE-BF16.gguf", "bytes": 7166076928, "sha256": "9a8fe75d2d34decb6441d16dc6de9300c445e70d53180b12389d8026e873ed0a" }
       ]
     },
     {
@@ -159,7 +207,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRAE v2 (Epic Trailer lighter; cleaner)",
         "ru": "Ruach Studio IRAE v2 (Epic Trailer слабее; чище)",
@@ -172,7 +220,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRAEv2-Q8_0.gguf", "bytes": 3810232384, "sha256": "ee38dea1f44be85941f634a8b59c7a9b606d17a583738f346c3de9f4655a1740" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRAEv2-Q6_K.gguf", "bytes": 2943331392, "sha256": "8b70d1263c341f1428f82c2823572f141a99af04df275b47489b951004cbf2c9" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRAEv2-Q6_K.gguf", "bytes": 2943331392, "sha256": "8b70d1263c341f1428f82c2823572f141a99af04df275b47489b951004cbf2c9" },
+        { "quant": "BF16", "file": "YuE2-3B-IRAEv2-BF16.gguf", "bytes": 7166076928, "sha256": "4d8108f39ca7ccb30bcd944403ac478b9d072e39ec5e2d19f3758d1d77f7980e" }
       ]
     },
     {
@@ -181,7 +230,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRAE v3 (Epic Trailer stronger; at its best on instrumentals)",
         "ru": "Ruach Studio IRAE v3 (Epic Trailer сильнее; лучше всего на инструменталах)",
@@ -194,7 +243,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRAEv3-Q8_0.gguf", "bytes": 3810232384, "sha256": "3300dcfcec27607ab3eaeeb7a1f068dfa9948b0fb5fd18ca1bc6a25b950bbe52" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRAEv3-Q6_K.gguf", "bytes": 2943331392, "sha256": "3e8d9d8dd29dac412724972c2b418db210cd5b49fc2def5355734b16aca82d41" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRAEv3-Q6_K.gguf", "bytes": 2943331392, "sha256": "3e8d9d8dd29dac412724972c2b418db210cd5b49fc2def5355734b16aca82d41" },
+        { "quant": "BF16", "file": "YuE2-3B-IRAEv3-BF16.gguf", "bytes": 7166076928, "sha256": "91c004d02b915656efc1092d6bfa1e76807b639b523c306887284c5be4c04bf8" }
       ]
     },
     {
@@ -203,7 +253,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRAE-IR (with Industrial Rock; experimental, for rock instrumentals, unstable on lyrics)",
         "ru": "Ruach Studio IRAE-IR (с Industrial Rock; экспериментальная, для рок-инструменталов, слова нестабильны)",
@@ -216,7 +266,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRAE-IR-Q8_0.gguf", "bytes": 3810232544, "sha256": "0359ac03291d7c652932fb0b03c3f62db1dad65d46c63e8cfb6069df6b134deb" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-IR-Q6_K.gguf", "bytes": 2943331552, "sha256": "b022316196fbc7bb16bdc12e6ce1cd76f60dee75e0dac9fdaf7eaf6c9789ab00" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-IR-Q6_K.gguf", "bytes": 2943331552, "sha256": "b022316196fbc7bb16bdc12e6ce1cd76f60dee75e0dac9fdaf7eaf6c9789ab00" },
+        { "quant": "BF16", "file": "YuE2-3B-IRAE-IR-BF16.gguf", "bytes": 7166077056, "sha256": "a6a47d0cc16443b40efd0b0fab424fb089fe339657c36c051d94ef3084a94c6b" }
       ]
     },
     {
@@ -225,7 +276,7 @@
       "page": "https://huggingface.co/goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
       "license": "CC BY-NC 4.0",
       "repository": "goldhub/YuE2-3B-Ruach_Studio-IRA-Merge",
-      "revision": "17356b21966375be05fe6c0afe6adb80653177dd",
+      "revision": "c89825964c1f35f1d27e28e38c5a1c01a3bda447",
       "name": {
         "en": "Ruach Studio IRAE-IR v2 (Industrial Rock lighter, for steadier words; experimental)",
         "ru": "Ruach Studio IRAE-IR v2 (Industrial Rock слабее, ради более устойчивых слов; экспериментальная)",
@@ -238,7 +289,8 @@
       },
       "files": [
         { "quant": "Q8_0", "file": "YuE2-3B-IRAE-IRv2-Q8_0.gguf", "bytes": 3810232544, "sha256": "287ab1c7739e28c9aa9f821df3944165e59ba4f973d6a5274cf8cdedc7ed5642" },
-        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-IRv2-Q6_K.gguf", "bytes": 2943331552, "sha256": "94a32c67388ffb6496c7680f4af3c57d1a0ac5f16d4851efe5a1c10309912d91" }
+        { "quant": "Q6_K", "file": "YuE2-3B-IRAE-IRv2-Q6_K.gguf", "bytes": 2943331552, "sha256": "94a32c67388ffb6496c7680f4af3c57d1a0ac5f16d4851efe5a1c10309912d91" },
+        { "quant": "BF16", "file": "YuE2-3B-IRAE-IRv2-BF16.gguf", "bytes": 7166077056, "sha256": "e402ae207bda102363f0e1c9f2d5f71f6c0c3a91801c01d7e632239ffd779015" }
       ]
     }
   ],

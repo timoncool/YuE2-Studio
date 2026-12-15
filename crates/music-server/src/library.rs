@@ -5,6 +5,9 @@ use rusqlite::{params, Connection, OptionalExtension};
 use serde::{Deserialize, Serialize};
 use serde_json::{Map, Value};
 
+mod openrouter_recovery;
+pub(crate) use openrouter_recovery::{PaidRecoveryError, PaidSummary};
+
 #[derive(Clone)]
 pub struct Library { connection: Arc<Mutex<Connection>>, media_dir: PathBuf }
 #[derive(Debug, Clone, Serialize, Deserialize)]
@@ -186,14 +189,105 @@ mod image_type_tests {
     }
 }
 
+fn media_error(stage: &str, error: &std::io::Error) -> String {
+    use std::io::ErrorKind;
+    let reason = match error.kind() {
+        ErrorKind::StorageFull | ErrorKind::QuotaExceeded => "disk full",
+        _ if sharing_conflict(error) => "file in use",
+        ErrorKind::PermissionDenied => "access denied",
+        _ => "I/O error",
+    };
+    format!("publish generated media: {stage}: {reason}")
+}
+
+fn sharing_conflict(error: &std::io::Error) -> bool {
+    // ERROR_SHARING_VIOLATION and ERROR_LOCK_VIOLATION are Windows-specific.
+    cfg!(windows) && matches!(error.raw_os_error(), Some(32 | 33))
+}
+
+fn finish_media_file(temporary: &Path, path: &Path) -> std::io::Result<()> {
+    // An indexer can still hold the just-closed .part without FILE_SHARE_DELETE.
+    // Only retry the rename: never resubmit the song or rewrite its contents.
+    for delay in [20, 40, 80, 160, 320] {
+        match fs::rename(temporary, path) {
+            Err(e) if sharing_conflict(&e) => std::thread::sleep(std::time::Duration::from_millis(delay)),
+            result => return result,
+        }
+    }
+    fs::rename(temporary, path)
+}
+
+fn publish_generated_media(path: &Path, bytes: &[u8]) -> Result<()> {
+    use std::io::Write;
+    let temporary = path.with_file_name(format!("{}.part", path.file_name().unwrap().to_string_lossy()));
+    let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)
+        .map_err(|e| { let message = media_error("create", &e); anyhow::Error::new(e).context(message) })?;
+    let written = file.write_all(bytes).map_err(|e| ("write", e))
+        .and_then(|()| file.sync_all().map_err(|e| ("sync", e)));
+    drop(file);
+    let published = written.and_then(|()| finish_media_file(&temporary, path).map_err(|e| ("rename", e)));
+    if let Err((stage, error)) = published {
+        let _ = fs::remove_file(&temporary);
+        let message = media_error(stage, &error);
+        return Err(anyhow::Error::new(error).context(message));
+    }
+    Ok(())
+}
+
+#[cfg(test)]
+mod publication_tests {
+    use super::*;
+
+    #[test]
+    fn publication_reports_stage_and_keeps_an_existing_part_intact() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("песня.wav");
+        let part = dir.path().join("песня.wav.part");
+        fs::write(&part, b"existing").unwrap();
+        let error = publish_generated_media(&path, b"new").unwrap_err();
+        assert!(error.to_string().contains("media: create:"));
+        assert_eq!(fs::read(&part).unwrap(), b"existing");
+        assert!(!path.exists());
+        fs::remove_file(&part).unwrap();
+        fs::create_dir(&path).unwrap();
+        let error = publish_generated_media(&path, b"new").unwrap_err();
+        assert!(error.to_string().contains("media: rename:"));
+        assert!(!part.exists());
+        assert!(path.is_dir());
+        assert_eq!(media_error("sync", &std::io::ErrorKind::StorageFull.into()), "publish generated media: sync: disk full");
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn temporary_windows_share_lock_only_retries_the_completed_file() {
+        use std::os::windows::fs::OpenOptionsExt;
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("песня.wav");
+        let part = dir.path().join("песня.wav.part");
+        fs::write(&part, b"complete").unwrap();
+        let lock = fs::OpenOptions::new().read(true).share_mode(1).open(&part).unwrap();
+        assert!(sharing_conflict(&fs::rename(&part, &path).unwrap_err()));
+        let release = std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(50));
+            drop(lock);
+        });
+        finish_media_file(&part, &path).unwrap();
+        release.join().unwrap();
+        assert_eq!(fs::read(path).unwrap(), b"complete");
+        assert!(!part.exists());
+    }
+}
+
 impl Library {
  /// The library lives in the same place as models and settings. Resolving it
     /// separately used to put the database under `<cwd>/data` whenever the
     /// service was started outside the desktop shell, so the same install
     /// showed two different libraries depending on how it was launched.
-    pub fn open_default()->Result<Self>{let root=crate::studio_data_root().unwrap_or_else(||env::current_dir().unwrap_or_else(|_|PathBuf::from(".")).join("data"));let database=root.join("library.sqlite");Self::open_at(database.clone(),root.join("media")).with_context(||format!("open the song library {}",database.display()))}
+    pub fn open_default()->Result<Self>{let root=crate::studio_data_root().unwrap_or_else(||env::current_dir().unwrap_or_else(|_|PathBuf::from(".")).join("data"));let music=crate::music_storage::activate(&root)?;let database=music.join("library.sqlite");Self::open_at(database.clone(),music.join("media")).with_context(||format!("open the song library {}",database.display()))}
  pub fn open_at(db_path:PathBuf,media_dir:PathBuf)->Result<Self>{if let Some(p)=db_path.parent(){fs::create_dir_all(p)?};let c=Connection::open(db_path)?;c.execute_batch("PRAGMA foreign_keys=ON; CREATE TABLE IF NOT EXISTS songs(id TEXT PRIMARY KEY,title TEXT NOT NULL,audio_path TEXT,caption TEXT NOT NULL,lyrics TEXT NOT NULL,metadata_json TEXT NOT NULL,generation_settings_json TEXT NOT NULL,engine_id TEXT NOT NULL,profile_id TEXT,replay_request_json TEXT,audio_codes_json TEXT,source TEXT NOT NULL,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS playlists(id TEXT PRIMARY KEY,name TEXT NOT NULL,description TEXT,created_at TEXT NOT NULL,updated_at TEXT NOT NULL); CREATE TABLE IF NOT EXISTS playlist_songs(playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,song_id TEXT NOT NULL REFERENCES songs(id) ON DELETE CASCADE,position INTEGER NOT NULL,PRIMARY KEY(playlist_id,song_id)); CREATE TABLE IF NOT EXISTS music_jobs(id TEXT PRIMARY KEY,submitted_at INTEGER NOT NULL,engine_id TEXT NOT NULL,title TEXT,style TEXT NOT NULL,lyrics TEXT NOT NULL,duration_seconds REAL NOT NULL,playlist_id TEXT,generation_settings_json TEXT NOT NULL,request_json TEXT NOT NULL,status TEXT NOT NULL,message TEXT NOT NULL DEFAULT '',attempt INTEGER NOT NULL DEFAULT 0,resumed_as TEXT); CREATE TABLE IF NOT EXISTS journal(id INTEGER PRIMARY KEY AUTOINCREMENT,at TEXT NOT NULL,source TEXT NOT NULL,tone TEXT NOT NULL DEFAULT '',verb TEXT NOT NULL DEFAULT '',kind TEXT NOT NULL DEFAULT '',target TEXT NOT NULL DEFAULT '',text TEXT NOT NULL DEFAULT '');")?;
   c.execute_batch("CREATE TABLE IF NOT EXISTS score_results(id TEXT PRIMARY KEY, result_json TEXT NOT NULL);")?;
+  // This receipt outlives the song: retrying a paid job after deletion must not recreate it.
+  c.execute_batch("CREATE TABLE IF NOT EXISTS openrouter_paid_results(job_id TEXT PRIMARY KEY, song_id TEXT NOT NULL UNIQUE);")?;
   // Earlier builds binned independent versions together with their original.
   // The source marker distinguishes that cascade from an explicit deletion.
   c.execute("UPDATE songs SET metadata_json=json_remove(metadata_json,'$.deleted_at','$.deleted_with')
@@ -202,7 +296,7 @@ impl Library {
              AND json_type(metadata_json,'$.deleted_with')='text'
              AND json_extract(metadata_json,'$.deleted_with')=json_extract(metadata_json,'$.derived.from')
              AND json_type(metadata_json,'$.derived.tool')='text'
-             AND json_extract(metadata_json,'$.derived.tool') NOT IN ('','stems')", [])?;
+             AND json_extract(metadata_json,'$.derived.tool') <> ''", [])?;
   c.execute_batch("CREATE TABLE IF NOT EXISTS album_order(playlist_id TEXT PRIMARY KEY REFERENCES playlists(id) ON DELETE CASCADE, position INTEGER NOT NULL);")?;
   c.execute_batch("CREATE TABLE IF NOT EXISTS checkpoint_listening_jobs(
     playlist_id TEXT NOT NULL REFERENCES playlists(id) ON DELETE CASCADE,
@@ -255,11 +349,11 @@ impl Library {
     })
  }
  fn all_songs(&self)->Result<Vec<Song>>{Self::read_songs(&self.connection.lock().unwrap())}
- pub(crate) fn purge_trashed_group(&self, id: &str, recycle_files: impl FnOnce(&[Song], &[Song]) -> Result<()>) -> Result<()> {
+ pub(crate) fn purge_trashed_song(&self, id: &str, recycle_files: impl FnOnce(&[Song], &[Song]) -> Result<()>) -> Result<()> {
     let mut connection = self.connection.lock().unwrap();
     let tx = connection.transaction_with_behavior(rusqlite::TransactionBehavior::Immediate)?;
     let (songs, keep): (Vec<_>, Vec<_>) = Self::read_songs(&tx)?.into_iter().partition(|song| {
-        is_trashed(song) && (song.id == id || trashed_with(song) == Some(id))
+        is_trashed(song) && song.id == id
     });
     if !songs.iter().any(|song| song.id == id) {
         anyhow::ensure!(!keep.iter().any(|song| song.id == id), "only a song in the bin can be deleted for good");
@@ -294,19 +388,6 @@ impl Library {
     input: GeneratedSongInput,
     latent: Option<&[u8]>,
  ) -> Result<ImportedSong> {
-    fn publish(path: &Path, bytes: &[u8]) -> Result<()> {
-        use std::io::Write;
-        let temporary = path.with_file_name(format!("{}.part", path.file_name().unwrap().to_string_lossy()));
-        let mut file = fs::OpenOptions::new().create_new(true).write(true).open(&temporary)?;
-        let written = file.write_all(bytes).and_then(|()| file.sync_all());
-        drop(file);
-        let published = written.and_then(|()| fs::rename(&temporary, path));
-        if published.is_err() {
-            let _ = fs::remove_file(&temporary);
-        }
-        published.with_context(|| format!("publish generated media {}", path.display()))
-    }
-
     anyhow::ensure!(!input.audio.is_empty(), "cannot import an empty audio result");
     fs::create_dir_all(&self.media_dir)
         .with_context(|| format!("create media directory {}", self.media_dir.display()))?;
@@ -314,10 +395,10 @@ impl Library {
     let filename = format!("{id}.{}", input.audio_extension);
     let target = self.media_dir.join(&filename);
     let sidecar = self.media_dir.join(format!("{id}.latent"));
-    publish(&target, &input.audio)?;
+    publish_generated_media(&target, &input.audio)?;
     let result = (|| {
         if let Some(latent) = latent {
-            publish(&sidecar, latent)?;
+            publish_generated_media(&sidecar, latent)?;
         }
         let now = now();
         let title = input.title.map(|value| value.trim().to_owned()).filter(|value| !value.is_empty())
@@ -1095,6 +1176,48 @@ Basic Attributes: bpm is 118. key is F# minor, and scale is minor. Darkwave, Syn
   assert_eq!(generated_title(caption),"Darkwave, Synth-pop");
   assert_eq!(generated_title("Bright uplifting synth-pop, punchy drums"),"Bright uplifting synth-pop, punchy drums");
  }
+
+#[test]
+fn reopening_old_library_recovers_versions_auto_trashed_with_the_original() {
+    let root=std::env::temp_dir().join(format!("yue2-legacy-cascade-recovery-{}",uuid::Uuid::now_v7().simple()));
+    let path=root.join("library.sqlite");
+    let media=root.join("media");
+    let db=Library::open_at(path.clone(),media.clone()).unwrap();
+    let make=|title:&str,metadata:serde_json::Value| {
+        db.create_song(SongInput {
+            title:title.into(),audio_path:None,caption:String::new(),lyrics:String::new(),
+            metadata,generation_settings:serde_json::Value::Null,engine_id:"manual".into(),
+            profile_id:None,replay_request:None,audio_codes:None,source:"manual".into()
+        }).unwrap().id
+    };
+    let source=make("Cut short",serde_json::json!({}));
+    let replay=make("Extended mix",serde_json::json!({"derived":{"from":source,"tool":"replay"}}));
+    let cover=make("New cover",serde_json::json!({"derived":{"from":source,"tool":"cover"}}));
+    let stems=make("Vocals",serde_json::json!({"derived":{"from":source,"tool":"stems"}}));
+    let intentionally_deleted=make("A different unwanted song",serde_json::json!({}));
+    db.set_song_trashed(&source,true,None).unwrap();
+    for id in [&replay,&cover,&stems] {
+        db.set_song_trashed(id,true,Some(&source)).unwrap();
+    }
+    db.set_song_trashed(&intentionally_deleted,true,None).unwrap();
+    drop(db);
+
+    // Opening an existing portable library with the fix restores only songs
+    // accidentally binned by the previous cascading-delete behaviour.
+    let upgraded=Library::open_at(path,media).unwrap();
+    let active:std::collections::HashSet<String>=upgraded.list_songs().unwrap().into_iter().map(|song|song.id).collect();
+    for id in [&replay,&cover,&stems] {
+        assert!(active.contains(id),"independent track {id} should be restored");
+        let record=upgraded.get_song(id).unwrap().unwrap();
+        assert_eq!(record.metadata.pointer("/derived/from").and_then(serde_json::Value::as_str),Some(source.as_str()),"provenance is preserved");
+        assert!(record.metadata.get("deleted_with").is_none());
+    }
+    let remaining_bin:std::collections::HashSet<String>=upgraded.trashed_songs().unwrap().into_iter().map(|song|song.id).collect();
+    assert_eq!(remaining_bin,std::collections::HashSet::from([source,intentionally_deleted]),"only actual deletions remain in the bin");
+    drop(upgraded);
+    let _=fs::remove_dir_all(root);
+}
+
 #[test]
 fn tags_respect_shared_audio_after_a_portable_move_and_while_in_trash() {
     let root = tempfile::tempdir().unwrap();
@@ -1141,13 +1264,13 @@ fn reopening_restores_only_independent_versions_auto_trashed_with_their_source()
     drop(library);
     for _ in 0..2 {
         let reopened = open();
-        for id in [&cover, &replay] {
+        for id in [&cover, &replay, &stem] {
             let version = reopened.get_song(id).unwrap().unwrap();
             assert!(!is_trashed(&version));
             assert_eq!(trashed_with(&version), None);
             assert_eq!(version.metadata["derived"]["from"], "source");
         }
-        for id in [&stem, &manual, &mismatch] {
+        for id in [&manual, &mismatch] {
             assert!(is_trashed(&reopened.get_song(id).unwrap().unwrap()));
         }
     }

@@ -4,7 +4,19 @@ import { SELF_READ } from './studioQueries';
 import { poll } from './poll';
 
 export type PairSource = NonNullable<YueRequest['music_source']>;
+export type PairBadge = {
+  engine: import('../types').MusicEngine;
+  label: string;
+  detail: string;
+  state: 'ready' | 'error' | 'busy' | 'missing' | 'paused';
+  instance?: string;
+};
 export type PairStage = 'idle' | 'waiting_for_generation' | 'checking_files' | 'needs_install' | 'unloading' | 'starting_engine' | 'loading_model' | 'ready' | 'error';
+
+export function selectedPairBadge(engine: PairBadge['engine'], instance?: string, badge?: PairBadge) {
+  if (engine === 'local' || !badge || badge.engine !== engine || badge.instance !== instance) return undefined;
+  return badge;
+}
 
 export interface PairStatus {
   instance_id?: string;
@@ -18,6 +30,7 @@ export interface PairStatus {
   error?: string | null;
   error_code?: string | null;
   load_on_create?: boolean;
+  ace_reachable?: boolean;
   manually_unloaded?: boolean;
 }
 

@@ -14,6 +14,7 @@ class DeckAudio extends EventTarget {
   src = '';
   currentTime = 0;
   duration = 3;
+  readyState = 1;
   playbackRate = 1;
   defaultPlaybackRate = 1;
   preservesPitch = true;
@@ -40,6 +41,60 @@ class AudioContextFixture {
 afterEach(() => {
   vi.unstubAllGlobals();
   DeckAudio.made = [];
+});
+
+it('applies only the latest deferred seek for the file whose metadata actually arrived', () => {
+  vi.stubGlobal('AudioContext', AudioContextFixture);
+  vi.stubGlobal('Audio', DeckAudio);
+  vi.stubGlobal('fetch', vi.fn(async () => new Response(null, { status: 404 })));
+  const mixer = new DjMixer(() => undefined);
+  const deck = mixer.decks[0];
+  const audio = DeckAudio.made[0];
+  const first = { id: 'a', audioUrl: '/a.wav' } as Song;
+  const second = { id: 'b', audioUrl: '/b.wav' } as Song;
+  let clock = 0;
+  const writeClock = vi.fn((seconds: number) => {
+    if (audio.readyState === 0) throw new Error('No metadata yet');
+    clock = seconds;
+  });
+  Object.defineProperty(audio, 'currentTime', { get: () => clock, set: writeClock });
+  audio.load.mockImplementation(() => {
+    audio.readyState = 0;
+    clock = 0;
+    // The previous resource's duration is not usable before the new metadata.
+  });
+  const metadata = (seconds: number) => {
+    audio.readyState = 1;
+    audio.duration = seconds;
+    audio.dispatchEvent(new Event('loadedmetadata'));
+  };
+  try {
+    deck.load(first, []);
+    deck.seek(5);
+    deck.setCue();
+    deck.seek(53);
+    deck.seek(60);
+    audio.dispatchEvent(new Event('timeupdate'));
+    expect(writeClock).not.toHaveBeenCalled();
+    expect(deck.state.time).toBe(60);
+    metadata(55);
+    expect(writeClock).toHaveBeenCalledExactlyOnceWith(55);
+    expect(deck.state).toMatchObject({ time: 55, duration: 55, cue: 5 });
+
+    writeClock.mockClear();
+    deck.load(first, []);
+    deck.seek(53);
+    deck.load(second, []);
+    audio.dispatchEvent(new Event('loadedmetadata'));
+    expect(deck.state).toMatchObject({ song: second, time: 0, duration: 0, cue: 0 });
+    metadata(20);
+    expect(writeClock).not.toHaveBeenCalled();
+    expect(deck.state).toMatchObject({ song: second, time: 0, duration: 20, cue: 0 });
+    deck.seek(8);
+    expect(writeClock).toHaveBeenCalledExactlyOnceWith(8);
+  } finally {
+    mixer.dispose();
+  }
 });
 
 it('plays both decks, keeps their faders independent and falls back if a stem fails', async () => {

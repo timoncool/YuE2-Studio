@@ -503,9 +503,16 @@ pub(super) async fn install(
     id: Result<Path<String>, PathRejection>,
 ) -> Result<(StatusCode, Json<rvc_voices::Voice>), Failure> {
     let Path(id) = id.map_err(|error| coded_error(error.status(), INSTALL_FAILED, error.body_text()))?;
+    // Keep the run reserved even if the client goes away during the blocking copy.
+    tokio::spawn(install_from_run(state, id)).await
+        .map_err(|error| coded_error(StatusCode::INTERNAL_SERVER_ERROR, INSTALL_FAILED, error.to_string()))?
+}
+
+async fn install_from_run(state: AppState, id: String) -> Result<(StatusCode, Json<rvc_voices::Voice>), Failure> {
     let invalid = |error: anyhow::Error| {
         coded_error(StatusCode::BAD_REQUEST, INSTALL_FAILED, error.to_string())
     };
+    let _install = state.training.hold_rvc_voice_install().await;
     let run = state.training.run(&id).map_err(invalid)?;
     if run.engine != STAGE || run.status == training::RunStatus::Running {
         return Err(coded_error(

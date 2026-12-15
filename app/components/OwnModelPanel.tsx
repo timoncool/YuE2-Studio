@@ -6,6 +6,7 @@ import { formatSize } from '../services/fileSize';
 import { ExternalLink, FolderOpen, Loader2, Play, RotateCw, Square, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import { Select } from './kit/Select';
 import { FailureNote, failureOf, type Failure } from './kit/ErrorNote';
 import { Notice } from './kit/Notice';
@@ -61,16 +62,25 @@ export const OwnModelPanel: React.FC = () => {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<Failure | null>(null);
 
+  const readId = React.useRef(0);
   const load = useCallback(async () => {
+    const id = ++readId.current;
     try {
-      setStatus(await answer(await fetch('/setup/own-model')));
+      const result = await answer(await fetch('/setup/own-model'));
+      if (id !== readId.current) return;
+      setStatus(result);
       setError(null);
     } catch (reason) {
+      if (id !== readId.current) return;
       setError(failureOf('ownModels', reason));
     }
   }, []);
 
-  useEffect(() => { void load(); }, [load]);
+  useEffect(() => {
+    void load();
+    window.addEventListener(MUSIC_CATALOGUE_CHANGED, load);
+    return () => window.removeEventListener(MUSIC_CATALOGUE_CHANGED, load);
+  }, [load]);
   // a download the choice started: the service answers before it is under way, so the panel asks until it shows
   const [started, setStarted] = useState<string | null>(null);
   const downloading = Boolean(status?.download && !status.download.done);
@@ -78,20 +88,25 @@ export const OwnModelPanel: React.FC = () => {
     if (started && (status?.download?.asset_id === started || status?.selected === started)) setStarted(null);
   }, [started, status]);
   useEffect(() => {
-    if (!downloading && !started) return;
+    if (busy || (!downloading && !started)) return;
     return poll(load, 1000);
-  }, [downloading, started, load]);
+  }, [busy, downloading, started, load]);
 
   const send = async (url: string, method: string, key: FailureKey, body?: unknown) => {
+    ++readId.current;
     setBusy(true);
     try {
-      setStatus(await answer(await fetch(url, {
+      const result = await answer(await fetch(url, {
         method,
         headers: { 'Content-Type': 'application/json' },
         body: body === undefined ? undefined : JSON.stringify(body),
-      })));
+      }));
+      ++readId.current;
+      setStatus(result);
       setError(null);
     } catch (reason) {
+      ++readId.current;
+      setStarted(null);
       setError(failureOf(key, reason));
     } finally {
       setBusy(false);

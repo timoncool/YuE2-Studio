@@ -4,28 +4,49 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { DjMode } from './DjMode';
 import { I18nProvider } from '../../context/I18nContext';
 import { apiUrl } from '../../services/apiBase';
-import { queueDjLoad, takeDjLoad } from '../../services/djMode';
+import { djModeOn, queueDjLoad, rememberDjDecks, setDjModeOn, takeDjLoad } from '../../services/djMode';
 import type { Song } from '../../types';
 
 const recorder = vi.hoisted(() => ({ stop: vi.fn() }));
-const deckSpies = vi.hoisted(() => [0, 1].map(() => ({ load: vi.fn(), attachNativeStems: vi.fn() })));
+const deckSpies = vi.hoisted(() => [0, 1].map(() => ({ load: vi.fn(), seek: vi.fn(), toggle: vi.fn(), attachNativeStems: vi.fn() })));
+const disposeMixer = vi.hoisted(() => vi.fn());
 vi.mock('../../services/externalLinks', () => ({ isDesktop: () => true }));
 vi.mock('../../services/djMixer', () => ({
   DjMixer: class {
     recording = false;
-    decks = deckSpies.map(spies => ({
-      ...spies,
-      meter: { frequencyBinCount: 0 },
-      state: {
-        song: null, time: 0, duration: 0, rate: 1, level: 1,
+    decks = deckSpies.map(spies => {
+      const state = {
+        song: null as Song | null, playing: false, time: 0, duration: 60, rate: 1, level: 1, stems: [],
         eq: [0, 0, 0], filter: 0, echo: 0, hotCues: [], loopIn: 0, loopOut: 0,
-      },
-    }));
+      };
+      return {
+        state,
+        meter: { frequencyBinCount: 0 },
+        attachNativeStems: spies.attachNativeStems,
+        load: (song: Song, library: Song[]) => {
+          spies.load(song, library);
+          state.song = song;
+          state.time = 0;
+          state.playing = false;
+          this.changed();
+        },
+        seek: (seconds: number) => {
+          spies.seek(seconds);
+          state.time = seconds;
+          this.changed();
+        },
+        toggle: () => {
+          spies.toggle();
+          state.playing = !state.playing;
+          this.changed();
+        },
+      };
+    });
     constructor(private changed: () => void) {}
     getCrossfade() { return 0.5; }
     async startRecording() { this.recording = true; this.changed(); }
     async stopRecording() { this.recording = false; this.changed(); return recorder.stop(); }
-    dispose() {}
+    dispose() { disposeMixer(); }
   },
 }));
 
@@ -45,7 +66,7 @@ describe('DJ deck requests', () => {
     audioUrl: apiUrl(`/v1/library/songs/${currentSong.id}/stems/vocals`),
   };
   const view = (library: Song[], initialSong = currentSong) => (
-    <I18nProvider><DjMode library={library} playlists={[]} initialSong={initialSong} onClose={() => {}} /></I18nProvider>
+    <I18nProvider><DjMode library={library} playlists={[]} initialSong={initialSong} onClose={() => setDjModeOn(false)} /></I18nProvider>
   );
   let root: Root;
   let host: HTMLDivElement;
@@ -61,10 +82,29 @@ describe('DJ deck requests', () => {
     expect(row).not.toBeNull();
     await act(async () => row!.click());
   };
+  const openFromMenu = async (song: Song, deck: 'A' | 'B', library: Song[], strict = false) => {
+    await act(async () => {
+      queueDjLoad(song.id, deck);
+      setDjModeOn(true);
+      root.render(strict ? <React.StrictMode>{view(library)}</React.StrictMode> : view(library));
+    });
+  };
+  const closeToLibrary = async () => {
+    const back = [...host.querySelectorAll<HTMLButtonElement>('button')].find(button => button.textContent?.trim() === 'Back to Studio')!;
+    await act(async () => back.click());
+    expect(djModeOn()).toBe(false);
+    await act(async () => root.render(null));
+  };
+  const playButton = (side: 'A' | 'B') => [...host.querySelectorAll<HTMLButtonElement>(`[aria-label="DJ deck ${side}"] button`)]
+    .find(button => ['PLAY', 'PAUSE'].includes(button.textContent?.trim() ?? ''))!;
 
   beforeEach(() => {
+    rememberDjDecks({});
+    disposeMixer.mockClear();
     for (const deck of deckSpies) {
       deck.load.mockClear();
+      deck.seek.mockClear();
+      deck.toggle.mockClear();
       deck.attachNativeStems.mockClear();
     }
     probeNativeStem.mockReset().mockResolvedValue(new Response(null, { status: 200 }));
@@ -78,6 +118,8 @@ describe('DJ deck requests', () => {
 
   afterEach(() => {
     act(() => root.unmount());
+    setDjModeOn(false);
+    rememberDjDecks({});
     takeDjLoad();
     vi.unstubAllGlobals();
   });
@@ -170,6 +212,118 @@ describe('DJ deck requests', () => {
 
     expect(deckA.load.mock.calls).toEqual([[currentSong, library]]);
     expect(deckB.load).not.toHaveBeenCalled();
+  });
+
+  it.each(['A', 'B'] as const)('restores deck %s by ID and position when the other deck is sent from the library', async side => {
+    const other = side === 'A' ? 'B' : 'A';
+    const [priorDeck, requestedDeck] = side === 'A' ? [deckA, deckB] : [deckB, deckA];
+    const firstLibrary = [currentSong, requestedSong];
+    await openFromMenu(currentSong, side, firstLibrary);
+    expect(priorDeck.load).toHaveBeenCalledExactlyOnceWith(currentSong, firstLibrary);
+    expect(requestedDeck.load).not.toHaveBeenCalled();
+    await act(async () => playButton(side).click());
+    const seek = host.querySelector(`[aria-label="Seek deck ${side}"]`)!;
+    await act(async () => seek.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+    expect(priorDeck.seek).toHaveBeenCalledExactlyOnceWith(5);
+    await closeToLibrary();
+    expect(disposeMixer).toHaveBeenCalledTimes(1);
+
+    const restored = { ...currentSong, title: 'Renamed in the library', audioUrl: '/new-current.wav' };
+    const reorderedLibrary = [requestedSong, restored];
+    const strict = side === 'A';
+    await openFromMenu(requestedSong, other, reorderedLibrary, strict);
+
+    const setups = strict ? 2 : 1;
+    expect(priorDeck.load.mock.calls.slice(1)).toEqual(Array.from({ length: setups }, () => [restored, reorderedLibrary]));
+    expect(requestedDeck.load.mock.calls).toEqual(Array.from({ length: setups }, () => [requestedSong, reorderedLibrary]));
+    expect(priorDeck.seek.mock.calls).toEqual(Array.from({ length: setups + 1 }, () => [5]));
+    expect(priorDeck.toggle).toHaveBeenCalledTimes(1); // only the user's click in the first visit
+    expect(requestedDeck.toggle).not.toHaveBeenCalled();
+    expect(playButton(side).textContent?.trim()).toBe('PLAY');
+    expect(takeDjLoad()).toBeUndefined();
+  });
+
+  it.each(['song', 'saved stem'] as const)('does not restore a deleted %s from the last DJ visit', async kind => {
+    const departed = kind === 'song' ? currentSong : {
+      ...nativeStem, audioUrl: '/saved-stem.wav',
+      derived: { from: currentSong.id, fromTitle: currentSong.title, tool: 'stems', settings: { stem: 'vocals' } },
+    };
+    const afterDelete = kind === 'song' ? [requestedSong] : [currentSong, requestedSong];
+    await openFromMenu(departed, 'A', [...afterDelete, departed]);
+    await closeToLibrary();
+    await openFromMenu(requestedSong, 'B', afterDelete);
+
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, afterDelete);
+    expect(probeNativeStem).not.toHaveBeenCalled();
+    expect(playButton('A').disabled).toBe(true);
+  });
+
+  it('remembers no track for a deck that only had a pending native stem check', async () => {
+    const library = [currentSong, requestedSong];
+    let finishProbe!: (response: Response) => void;
+    probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishProbe = resolve; }));
+    await openFromMenu(nativeStem, 'A', library);
+    const signal = probeNativeStem.mock.calls[0][1].signal;
+    expect(deckA.load).not.toHaveBeenCalled();
+    await closeToLibrary();
+    expect(signal?.aborted).toBe(true);
+
+    await openFromMenu(requestedSong, 'B', library);
+    await act(async () => finishProbe(new Response(null, { status: 200 })));
+    expect(deckA.load).not.toHaveBeenCalled();
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+    expect(probeNativeStem).toHaveBeenCalledTimes(1);
+  });
+
+  it('checks a previous temporary stem again and leaves its deck empty when the file is gone', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromMenu(nativeStem, 'A', library);
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({ id: nativeStem.id }), library);
+    await closeToLibrary();
+    probeNativeStem.mockResolvedValueOnce(new Response(null, { status: 404 }));
+    await openFromMenu(requestedSong, 'B', library);
+
+    expect(probeNativeStem).toHaveBeenCalledTimes(2);
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+    expect(playButton('A').disabled).toBe(true);
+  });
+
+  it('does not let a late restored stem replace a new menu load on the same deck', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromMenu(nativeStem, 'A', library);
+    await closeToLibrary();
+    let finishRestore!: (response: Response) => void;
+    probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finishRestore = resolve; }));
+    await openFromMenu(requestedSong, 'B', library);
+    const signal = probeNativeStem.mock.calls[1][1].signal;
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+
+    await act(async () => queueDjLoad(currentSong.id, 'A'));
+    await act(async () => finishRestore(new Response(null, { status: 200 })));
+
+    expect(signal?.aborted).toBe(true);
+    expect(deckA.load).toHaveBeenCalledTimes(2);
+    expect(deckA.load).toHaveBeenLastCalledWith(currentSong, library);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+  });
+
+  it('does not reuse a previous menu deck on ordinary entry or remember the ordinary initial track for a later first B', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromMenu(requestedSong, 'B', library);
+    await closeToLibrary();
+    await act(async () => {
+      setDjModeOn(true);
+      root.render(view(library));
+    });
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(currentSong, library);
+    expect(deckB.load).toHaveBeenCalledTimes(1);
+    await closeToLibrary();
+
+    await openFromMenu(requestedSong, 'B', library);
+    expect(deckA.load).toHaveBeenCalledTimes(1);
+    expect(deckB.load).toHaveBeenCalledTimes(2);
   });
 
   it.each([

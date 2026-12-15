@@ -3,6 +3,13 @@ import { MAIN_STYLES } from '../data/genres';
 import { GENRE_GLOSSES, STYLE_GLOSSES, STYLE_SUGGESTIONS, genreGloss, styleSuggestions } from './styleSuggestions';
 
 describe('style suggestions', () => {
+  it('offers Chinese instrument names without translating the engine prompt', () => {
+    const choices = styleSuggestions('zh', MAIN_STYLES);
+    for (const [value, label] of [["dizi","笛子"],["erhu","二胡"],["guqin","古琴"],["guzheng","古筝"],["hulusi","葫芦丝"],["sheng","笙"],["suona","唢呐"],["xiao","箫"],["yangqin","扬琴"]]) {
+      expect(choices.filter(item => item.label === label)).toEqual([{ value, label }]);
+    }
+  });
+
   it('are style phrases, not tempos, weights, sentence fragments or the genres', () => {
     expect(STYLE_SUGGESTIONS.length).toBeGreaterThanOrEqual(398);
     expect(new Set(STYLE_SUGGESTIONS.map(phrase => phrase.toLowerCase())).size).toBe(STYLE_SUGGESTIONS.length);

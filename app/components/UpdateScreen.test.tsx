@@ -33,6 +33,42 @@ afterEach(() => {
 });
 
 describe('UpdatePlanView', () => {
+  it('separates release highlights from the component download list', async () => {
+    vi.stubGlobal('fetch', vi.fn(async () => Response.json({
+      plan: { version: '6.0.0', updated: [], added: [], retired: [], download: 0, freed: 0, show: false }, job: null,
+    })));
+    host = document.createElement('div');
+    root = createRoot(host);
+    const close = vi.fn();
+    await act(async () => root.render(<UpdatePlanView onLater={close} />));
+    expect(host.querySelector('details')?.open).toBe(true);
+    expect(host.querySelector('summary')?.textContent).toContain('Ultimate Music Studio 6.0.0');
+    expect(host.querySelector('details')?.textContent).toContain('ACE Music V1 Flash');
+    expect(host.textContent).not.toContain('updateApply');
+    await act(async () => host.querySelector('button')!.click());
+    expect(close).toHaveBeenCalledOnce();
+    expect(fetch).toHaveBeenCalledTimes(1);
+  });
+
+  it('shows release details alongside the actual upgrade and lets the user defer downloads', async () => {
+    const row = { id: 'hotstep', part: 'engine', ids: ['hotstep'], name: 'HOT-Step', from: 'old', to: 'new',
+      download: 1024, bytes: 1024, reason_code: 'newer', reason: '' };
+    const request = vi.fn(async (url: string) => url === '/setup/update/seen' ? Response.json({}) : Response.json({
+      plan: { version: '6.0.0', updated: [row], added: [], retired: [], download: 1024, freed: 0, show: true }, job: null,
+    }));
+    vi.stubGlobal('fetch', request);
+    host = document.createElement('div');
+    root = createRoot(host);
+    const later = vi.fn();
+    await act(async () => root.render(<UpdatePlanView onLater={later} />));
+    expect(host.querySelector('details')?.textContent).toContain('Compare sound');
+    expect(host.textContent).toContain('updateUpdated');
+    expect(host.textContent).toContain('updateApply');
+    await act(async () => [...host.querySelectorAll('button')].find(b => b.textContent === 'updateLater')!.click());
+    expect(later).toHaveBeenCalledOnce();
+    expect(request.mock.calls.map(([url]) => url)).toEqual(['/setup/update', '/setup/update/seen']);
+  });
+
   it('shows the native music runtime, its revisions and its download size in the update plan', async () => {
     const row = {
       id: 'minimaxmusic-cpp', part: 'native_music_runtime', ids: ['minimaxmusic-cpp'], name: 'MiniMax runtime',

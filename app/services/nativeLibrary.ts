@@ -1,4 +1,5 @@
 import { apiUrl } from './apiBase';
+import { pinnedGenerationSeed, savedSongDuration } from './generationInputs';
 import type { NativeLibrarySong, Song } from '../types';
 
 export type NativeSongReaction = {
@@ -96,6 +97,8 @@ export function nativeMusicEngineName(id: string | undefined): string {
     case 'minimaxmusic-cpp': return 'MiniMax Music 3';
     case 'audio.cpp': return 'audio.cpp';
     case 'hotstep': return 'HOT-Step';
+    case 'acemusic-cpp': return 'Serveurperso · acemusic.cpp';
+    case 'recipe-v1': return 'Studio Runtime';
     default: return 'YuE2';
   }
 }
@@ -112,26 +115,37 @@ export function cloudMusicModelName(song: Song): string | undefined {
   return typeof name === 'string' && name.trim() ? name : cloudMusicModel(song);
 }
 
-/** Old YuE2 records may keep a random placeholder in the submitted settings. Only
- * recover the rendered score and sound/LM seeds, never the old performance tokens. */
+/** Old local songs may have sparse settings. Restore only reusable values from the
+ * full record: never copy a replay request or performance tokens into a draft. */
 function savedParameters(song: NativeLibrarySong) {
   const settings = song.generation_settings ?? undefined;
-  if (song.engine_id !== 'yue2-cpp') return settings;
+  if (!settings?.recipe && !['yue2-cpp', 'acestep-cpp', 'audio.cpp', 'hotstep', 'acemusic-cpp', 'recipe-v1'].includes(song.engine_id)) return settings;
   const replay = song.replay_request as Record<string, unknown> | undefined;
-  const sources = [settings, replay, song.metadata];
   const resolved: Record<string, unknown> = {};
+  if (savedSongDuration(settings) === undefined) {
+    const duration = savedSongDuration(replay, savedSongDuration(song.metadata));
+    if (duration !== undefined) resolved.duration_seconds = duration;
+  }
+  if (song.engine_id !== 'yue2-cpp' && song.engine_id !== 'acestep-cpp') {
+    return Object.keys(resolved).length ? { ...settings, ...resolved } : settings;
+  }
+  const sources = [settings, replay, song.metadata];
   for (const key of ['seed', 'lm_seed']) {
     for (const source of sources) {
       const raw = source?.[key];
-      const value = typeof raw === 'string' && /^\d+$/.test(raw) ? Number(raw) : raw;
-      if (typeof value === 'number' && Number.isSafeInteger(value) && value >= 0) {
-        resolved[key] = value;
+      const value = pinnedGenerationSeed(raw);
+      if (value !== undefined || (typeof raw === 'string' && /^\d+$/.test(raw.trim()))) {
+        // A decimal string outside JS precision must stay visible, not
+        // become a rounded number or a different fallback from metadata.
+        resolved[key] = value ?? raw;
         break;
       }
     }
   }
-  const abc = sources.map(source => source?.abc).find(value => typeof value === 'string' && value.trim());
-  if (abc) resolved.abc = abc;
+  if (song.engine_id === 'yue2-cpp') {
+    const abc = sources.map(source => source?.abc).find(value => typeof value === 'string' && value.trim());
+    if (abc) resolved.abc = abc;
+  }
   return Object.keys(resolved).length ? { ...settings, ...resolved } : settings;
 }
 

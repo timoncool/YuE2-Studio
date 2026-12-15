@@ -4,6 +4,11 @@ import type { Language } from '../i18n/translations';
 export const PERSISTENT_FILTER_KEY = 'studio.persistentFilters';
 const PREFIX = 'studio.browse.';
 const EVENT = 'yue:browse-preferences';
+type BrowseStorage = 'localStorage' | 'sessionStorage';
+
+// A failed write must win over older storage data. Null masks a deleted key.
+const pending = new Map<string, string | null>();
+let pendingMode: boolean | undefined;
 
 function notify() { window.dispatchEvent(new Event(EVENT)); }
 function subscribe(listener: () => void) {
@@ -15,33 +20,50 @@ function subscribe(listener: () => void) {
   };
 }
 
+function stored(storage: BrowseStorage, key: string): string | null | undefined {
+  try { return window[storage].getItem(key); } catch { return undefined; }
+}
+
+function store(storage: BrowseStorage, key: string, value: string | null): boolean {
+  try {
+    if (value === null) window[storage].removeItem(key);
+    else window[storage].setItem(key, value);
+    return true;
+  } catch { return false; }
+}
+
+function browseKeys(storage: BrowseStorage): string[] {
+  try { return Object.keys(window[storage]).filter(key => key.startsWith(PREFIX)); } catch { return []; }
+}
+
 export function persistentFiltersEnabled(): boolean {
-  try { return window.localStorage.getItem(PERSISTENT_FILTER_KEY) === '1'; } catch { return false; }
+  return pendingMode ?? (stored('localStorage', PERSISTENT_FILTER_KEY) === '1');
 }
 
 export function setPersistentFiltersEnabled(enabled: boolean) {
-  try {
-    const local = window.localStorage;
-    const session = window.sessionStorage;
-    local.setItem(PERSISTENT_FILTER_KEY, enabled ? '1' : '0');
-    if (enabled) {
-      // Promote this session's choices, not stale settings from an older session.
-      for (const key of Object.keys(session)) {
-        if (key.startsWith(PREFIX)) {
-          const value = session.getItem(key);
-          if (value !== null) local.setItem(key, value);
-        }
-      }
-    } else {
-      for (const key of Object.keys(local)) {
-        if (key.startsWith(PREFIX)) {
-          const value = local.getItem(key);
-          if (value !== null) session.setItem(key, value);
-          local.removeItem(key);
-        }
-      }
+  const wasEnabled = persistentFiltersEnabled();
+  const target = enabled ? 'localStorage' : 'sessionStorage';
+  const modeSaved = store('localStorage', PERSISTENT_FILTER_KEY, enabled ? '1' : '0');
+  pendingMode = modeSaved && stored('localStorage', PERSISTENT_FILTER_KEY) !== undefined ? undefined : enabled;
+  if (enabled !== wasEnabled) {
+    // Promote (or demote) the active view, not stale data from the destination.
+    const source = enabled ? 'sessionStorage' : 'localStorage';
+    const keys = new Set([...browseKeys(source), ...browseKeys(target), ...pending.keys()]);
+    for (const key of keys) {
+      const before = stored(source, key);
+      const current = pending.has(key) ? pending.get(key) : before;
+      if (current === undefined) continue;
+      if (store(target, key, current)) pending.delete(key);
+      else pending.set(key, current);
+      // An unreadable source is not proof that its previous value may be deleted.
+      if (!enabled && before != null) store(source, key, null);
     }
-  } catch { /* A restricted WebView can still run without persistence. */ }
+  } else {
+    // An explicit retry can flush values still held in memory.
+    for (const [key, value] of pending) {
+      if (store(target, key, value)) pending.delete(key);
+    }
+  }
   notify();
 }
 
@@ -50,14 +72,15 @@ export function usePersistentFilters(): boolean {
 }
 
 function readRaw(key: string): string | null {
-  try {
-    const stored = (persistentFiltersEnabled() ? window.localStorage : window.sessionStorage).getItem(PREFIX + key);
-    if (stored === null && key === 'library.tab') {
-      const legacy = window.sessionStorage.getItem('studio.library.tab');
-      if (legacy) return JSON.stringify(legacy);
-    }
-    return stored;
-  } catch { return null; }
+  const name = PREFIX + key;
+  if (pending.has(name)) return pending.get(name) ?? null;
+  const persisted = persistentFiltersEnabled() ? stored('localStorage', name) : undefined;
+  const raw = persisted === undefined ? stored('sessionStorage', name) : persisted;
+  if (raw == null && key === 'library.tab') {
+    const legacy = stored('sessionStorage', 'studio.library.tab');
+    if (legacy) return JSON.stringify(legacy);
+  }
+  return raw ?? null;
 }
 
 export function readBrowsePreference<T>(key: string, fallback: T, valid: (value: unknown) => value is T): T {
@@ -71,9 +94,14 @@ export function readBrowsePreference<T>(key: string, fallback: T, valid: (value:
 export function writeBrowsePreference<T>(key: string, value: T) {
   try {
     const raw = JSON.stringify(value);
-    window.sessionStorage.setItem(PREFIX + key, raw);
-    if (persistentFiltersEnabled()) window.localStorage.setItem(PREFIX + key, raw);
-  } catch { /* Optional browsing preference. */ }
+    if (raw !== undefined) {
+      const name = PREFIX + key;
+      const sessionSaved = store('sessionStorage', name, raw);
+      const saved = persistentFiltersEnabled() ? store('localStorage', name, raw) : sessionSaved;
+      if (saved) pending.delete(name);
+      else pending.set(name, raw);
+    }
+  } catch { /* A non-serializable value cannot be saved. */ }
   notify();
 }
 

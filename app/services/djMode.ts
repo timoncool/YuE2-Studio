@@ -16,6 +16,19 @@ export function onDjMode(listener: (value: boolean) => void): () => void {
 }
 
 export type DjLoad = { songId: string; deck: 'A' | 'B' };
+export type DjDeckResume = { songId: string; seconds: number; nativeStem: boolean };
+
+// Keep only the identity and playhead position from the previous DJ visit. The
+// mixer, media elements and library records belong to the mounted view.
+let previousDecks: Partial<Record<DjLoad['deck'], DjDeckResume>> = {};
+
+export function rememberDjDecks(decks: typeof previousDecks): void {
+  previousDecks = decks;
+}
+
+export function previousDjDeck(deck: DjLoad['deck']): DjDeckResume | undefined {
+  return previousDecks[deck];
+}
 
 let pendingLoad: DjLoad | undefined;
 const loadListeners = new Set<() => void>();

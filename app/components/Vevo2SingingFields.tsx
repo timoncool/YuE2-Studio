@@ -10,6 +10,17 @@ import { FolderOpen } from 'lucide-react';
 
 export type Vevo2References = { voice_song_id: string; melody_song_id?: string };
 
+const lengthAdvice = {
+  en: 'Try a short excerpt first. Vevo2 generates step by step, so a full song can take hours.',
+  ru: 'Начните с короткого фрагмента. Vevo2 генерирует пошагово, поэтому на целую песню могут уйти часы.',
+  zh: '建议先试一小段。Vevo2 逐步生成，整首歌可能需要数小时。',
+  ja: 'まず短い区間でお試しください。Vevo2 は順に生成するため、曲全体では数時間かかる場合があります。',
+  ko: '먼저 짧은 구간으로 시도하세요. Vevo2는 단계별로 생성하므로 곡 전체는 몇 시간이 걸릴 수 있습니다.',
+  pt: 'Comece com um trecho curto. O Vevo2 gera passo a passo e uma música inteira pode levar horas.',
+  hu: 'Először próbálj ki egy rövid részletet. A Vevo2 lépésenként generál, így egy teljes dal órákig is eltarthat.',
+  de: 'Teste zuerst einen kurzen Ausschnitt. Vevo2 erzeugt die Musik schrittweise. Ein ganzer Song kann Stunden dauern.',
+};
+
 export const vevo2SingingStrings = {
   en: { voice: 'Voice reference', melody: 'Melody reference (optional)', choose: 'Choose from the library', none: 'No melody reference', empty: 'Import a voice recording into the library.', required: 'Enter text to sing and choose a voice reference.' },
   ru: { voice: 'Образец голоса', melody: 'Образец мелодии (необязательно)', choose: 'Выберите из библиотеки', none: 'Без образца мелодии', empty: 'Добавьте запись голоса в библиотеку.', required: 'Введите текст для пения и выберите образец голоса.' },
@@ -91,7 +102,8 @@ type Props = {
 export function Vevo2SingingFields({ value, onChange, controlClassName }: Props) {
   const { language } = useI18n();
   const strings = vevo2SingingStrings[language];
-  const { songs, loaded } = useFinishedSongs();
+  const { songs } = useFinishedSongs();
+  const melody = songs.find(song => song.id === value.melody_song_id);
 
   return (
     <div className="grid gap-3">
@@ -101,6 +113,10 @@ export function Vevo2SingingFields({ value, onChange, controlClassName }: Props)
       <SoundSource place="vevo2-melody" label={strings.melody} none={strings.none}
         value={value.melody_song_id ? { songId: value.melody_song_id, title: '', origin: 'library' } : null}
         onChange={pick => onChange({ ...value, melody_song_id: pick?.songId || undefined })} />
+      <p role="status" className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">
+        {melody?.duration && <strong>{strings.melody}: {melody.duration}. </strong>}
+        {lengthAdvice[language]}
+      </p>
     </div>
   );
 }

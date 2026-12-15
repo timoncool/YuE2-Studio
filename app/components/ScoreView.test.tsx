@@ -4,6 +4,9 @@ import { expect, it, vi } from 'vitest';
 import { ScoreView } from './ScoreView';
 
 const playback = vi.hoisted(() => ({ seconds: 0 }));
+const saveFile = vi.hoisted(() => vi.fn(async (_name: string, _source: { blob: Blob }) => false));
+
+vi.mock('../services/saveFile', () => ({ saveFile }));
 
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ language: 'en', t: (key: string) => key }),
@@ -16,6 +19,44 @@ vi.mock('./midi/midiSynth', () => ({
     dispose() {}
   },
 }));
+
+it('offers ABC with a Unicode filename when score rendering fails, without changing the draft on cancel', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('IntersectionObserver', class {
+    observe() {}
+    disconnect() {}
+  });
+  vi.useFakeTimers();
+  saveFile.mockClear();
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  const onChange = vi.fn();
+  const abc = 'X:1\nT:Ёлочка\nK:C';
+  const option = (name: string) => [...document.querySelectorAll<HTMLButtonElement>('button[role="menuitem"]')]
+    .find(button => button.textContent === name)!;
+  try {
+    act(() => root.render(<ScoreView abc={abc} title="Ёлочка 60" onChange={onChange} />));
+    act(() => { vi.advanceTimersByTime(250); });
+    act(() => [...container.querySelectorAll('button')].find(button => button.textContent === 'scoreDownload')!.click());
+    expect(option('MIDI').disabled).toBe(true);
+    expect(option('PDF').disabled).toBe(true);
+    expect(option('.abc').disabled).toBe(false);
+    expect(saveFile).not.toHaveBeenCalled();
+    await act(async () => option('.abc').click());
+    expect(saveFile).toHaveBeenCalledOnce();
+    const [name, { blob }] = saveFile.mock.calls[0];
+    expect(name).toBe('Ёлочка 60.abc');
+    expect(blob.type).toBe('text/vnd.abc');
+    expect(await blob.text()).toBe(`${abc}\n`);
+    expect(onChange).not.toHaveBeenCalled();
+  } finally {
+    act(() => root.unmount());
+    container.remove();
+    vi.useRealTimers();
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([1, 1.5])('follows the playing line without moving the window at %sx interface scale', async zoom => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);

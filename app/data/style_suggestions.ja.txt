@@ -359,6 +359,13 @@ trombone and baritone sax	トロンボーンとバリトンサックス
 trumpet stabs	トランペットのアクセント
 UK garage bounce	UK ガラージのノリ
 UK pop rap	UK ポップラップ
+dizi	笛子（ディーズ）
+erhu	二胡
+guqin	古琴
+guzheng	古筝
+hulusi	葫蘆絲
+sheng	笙（中国）
+suona	嗩吶
 unhurried phrasing	ゆったりしたフレージング
 upbeat	アップビート
 upbeat but sad melody	明るいのに切ないメロディ
@@ -394,5 +401,7 @@ water FX	水の効果音
 wavesynth layers	ウェーブシンセのレイヤー
 well-defined rhythm	はっきりしたリズム
 wide stereo image	広いステレオイメージ
+xiao	簫
 xylophone	木琴
+yangqin	揚琴
 youthful street energy	若々しいストリートのエネルギー

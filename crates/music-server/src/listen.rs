@@ -137,11 +137,62 @@ pub fn hearing(hardware: &crate::hardware::Hardware, processor_chosen: bool) -> 
     }
 }
 
+/// Quick is the default for the interactive Describe-by-ear button. Detailed
+/// retains the longer sample and the assistant rewrite; dataset training uses
+/// hearing() directly and remains completely unchanged.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum DescribeQuality {
+    #[default]
+    Fast,
+    Detailed,
+}
+
+pub const FAST_MOSS_MODEL: &str = "moss-lm-q4_k_m.gguf";
+pub const FULL_MOSS_MODEL: &str = "moss-lm-q8_0.gguf";
+
+pub fn interactive_hearing(
+    hardware: &crate::hardware::Hardware,
+    processor_chosen: bool,
+    quality: DescribeQuality,
+    fast_model_installed: bool,
+    detailed_model_installed: bool,
+) -> Hearing {
+    let mut selected = hearing(hardware, processor_chosen);
+    match quality {
+        DescribeQuality::Fast => {
+            // A 16 GB card normally installs Q8 for training. Prefer Q4 when
+            // downloaded, but never point ace-caption at a file not installed.
+            if fast_model_installed {
+                selected.lm = FAST_MOSS_MODEL;
+            }
+            selected.seconds = selected.seconds.min(20.0);
+        }
+        DescribeQuality::Detailed => {
+            // A user who installed only Q4 can still request a longer,
+            // assistant-polished caption without downloading Q8 as well.
+            if selected.lm == FULL_MOSS_MODEL && !detailed_model_installed && fast_model_installed {
+                selected.lm = FAST_MOSS_MODEL;
+            }
+            selected.seconds = selected.seconds.min(if selected.on_card { 60.0 } else { 45.0 });
+        }
+    }
+    if selected.lm == FAST_MOSS_MODEL && !fast_model_installed && detailed_model_installed {
+        selected.lm = FULL_MOSS_MODEL;
+        let budget = hardware.total_vram_gb - CARD_RESERVE_GB;
+        if !cfg!(target_os = "macos") && seconds_within(&PEAK_Q8_0, budget).is_none_or(|seconds| seconds < selected.seconds) {
+            selected.on_card = false;
+        }
+    }
+    selected
+}
+
 /// One run of the captioner over several songs, the way HOT-Step labels a
 /// dataset: the model loads once, and each song's caption is handed to `done`
 /// as soon as it is written, with its index. `libraries` goes first on PATH:
 /// the captioner's ggml-cuda imports cuBLAS from the engine's folder, and
 /// without it ggml would quietly run the whole model on the processor.
+/// Existing dataset preparation continues to use the full-length batch workflow.
 pub fn hear_batch(
     exe: &Path,
     moss: &Path,
@@ -149,7 +200,35 @@ pub fn hear_batch(
     libraries: Option<&Path>,
     audio: &[std::path::PathBuf],
     cancel: &std::sync::atomic::AtomicBool,
-    mut done: impl FnMut(usize, Result<String>),
+    done: impl FnMut(usize, Result<String>),
+) -> Result<Vec<String>> {
+    hear_batch_inner(exe, moss, hearing, libraries, audio, cancel, None, done)
+}
+
+/// The interactive Create → Cover action must not hang forever waiting for a silent
+/// subprocess. The deadline starts after spawning the captioner, not during model setup.
+pub fn hear_batch_bounded(
+    exe: &Path,
+    moss: &Path,
+    hearing: &Hearing,
+    libraries: Option<&Path>,
+    audio: &[std::path::PathBuf],
+    cancel: &std::sync::atomic::AtomicBool,
+    max_runtime: std::time::Duration,
+    done: impl FnMut(usize, Result<String>),
+) -> Result<Vec<String>> {
+    hear_batch_inner(exe, moss, hearing, libraries, audio, cancel, Some(max_runtime), done)
+}
+
+fn hear_batch_inner(
+    exe: &Path,
+    moss: &Path,
+    hearing: &Hearing,
+    libraries: Option<&Path>,
+    audio: &[std::path::PathBuf],
+    cancel: &std::sync::atomic::AtomicBool,
+    max_runtime: Option<std::time::Duration>,
+    done: impl FnMut(usize, Result<String>),
 ) -> Result<Vec<String>> {
     use std::io::BufRead;
 
@@ -213,22 +292,63 @@ pub fn hear_batch(
     let started_as = format!("{command:?}");
     let mut child = command.spawn().with_context(|| format!("start {}", exe.display()))?;
     let stderr = child.stderr.take().context("the captioner's messages")?;
+    // Read stderr on a separate thread. The original blocking lines() loop
+    // couldn't check cancellation or a deadline while MOSS emitted no output.
+    let (send, receive) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        for line in std::io::BufReader::new(stderr).lines() {
+            if send.send(line).is_err() { break; }
+        }
+    });
+    monitor_captioner(&mut child, receive, audio.len(), cancel, max_runtime, done, &started_as)
+}
+
+fn monitor_captioner(
+    child: &mut std::process::Child,
+    receive: std::sync::mpsc::Receiver<std::io::Result<String>>,
+    count: usize,
+    cancel: &std::sync::atomic::AtomicBool,
+    max_runtime: Option<std::time::Duration>,
+    mut done: impl FnMut(usize, Result<String>),
+    started_as: &str,
+) -> Result<Vec<String>> {
+    let started = std::time::Instant::now();
 
     // "[MOSS] prose   -> <base> (6.1s)": a single mode writes the bare base
     let written = Regex::new(r"^\[MOSS\]\s+prose\s+->\s+(.+?)\s+\([0-9.]+s\)\s*$").expect("valid regex");
-    let mut reported = vec![false; audio.len()];
+    let mut reported = vec![false; count];
     let mut log: Vec<String> = Vec::new();
-    for line in std::io::BufReader::new(stderr).lines() {
-        let line = line.context("read the captioner's messages")?;
+    loop {
         if cancel.load(std::sync::atomic::Ordering::Relaxed) {
             child.kill().ok();
             child.wait().ok();
             bail!("cancelled");
         }
+        if let Some(limit) = max_runtime.filter(|limit| started.elapsed() >= *limit) {
+            child.kill().ok();
+            child.wait().ok();
+            bail!("MOSS-Music took longer than {} seconds. Check whether the captioner runs on the CPU; CUDA 13 needs an NVIDIA driver version 580 or newer.", limit.as_secs());
+        }
+        let line = match receive.recv_timeout(std::time::Duration::from_millis(250)) {
+            Ok(Ok(line)) => line,
+            Ok(Err(error)) => {
+                child.kill().ok();
+                child.wait().ok();
+                return Err(error).context("read the captioner's messages");
+            }
+            Err(std::sync::mpsc::RecvTimeoutError::Timeout) => continue,
+            Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => {
+                // Closing stderr is not process termination. Keep the deadline
+                // and cancellation active until wait() can return immediately.
+                if child.try_wait()?.is_some() { break; }
+                std::thread::sleep(std::time::Duration::from_millis(50));
+                continue;
+            }
+        };
         if let Some(found) = written.captures(&line) {
             let path = std::path::PathBuf::from(&found[1]);
             let index = path.file_name().and_then(|name| name.to_str()).and_then(|name| name.parse::<usize>().ok());
-            if let Some(index) = index.filter(|&index| index < audio.len()) {
+            if let Some(index) = index.filter(|&index| index < count) {
                 reported[index] = true;
                 done(index, std::fs::read_to_string(&path).map(|text| text.trim().to_string()).context("read the caption"));
             }
@@ -403,6 +523,26 @@ pub fn validate_yue2(caption: &str) -> Vec<String> {
 mod tests {
     use super::*;
 
+    #[test]
+    fn stderr_eof_does_not_disable_the_captioner_deadline() {
+        const CHILD: &str = "YUE2_TEST_CAPTIONER_IDLE";
+        if std::env::var_os(CHILD).is_some() {
+            std::thread::sleep(std::time::Duration::from_secs(5));
+            return;
+        }
+        let mut child = std::process::Command::new(std::env::current_exe().unwrap())
+            .arg("stderr_eof_does_not_disable_the_captioner_deadline")
+            .env(CHILD, "1")
+            .stdout(std::process::Stdio::null())
+            .spawn().unwrap();
+        let (tx, rx) = std::sync::mpsc::channel();
+        drop(tx); // Reader completed while the process is still alive.
+        let result = monitor_captioner(&mut child, rx, 0, &false.into(),
+            Some(std::time::Duration::from_millis(150)), |_, _| unreachable!(), "fixture");
+        assert!(result.unwrap_err().to_string().contains("took longer"));
+        assert!(child.try_wait().unwrap().is_some());
+    }
+
     fn facts() -> Facts {
         Facts { bpm: 104 }
     }
@@ -447,6 +587,22 @@ mod tests {
         let twelve = hearing(&card(12.0, cuda13), false);
         assert_eq!((twelve.lm, twelve.on_card), ("moss-lm-q4_k_m.gguf", true));
         assert!(twelve.seconds > 180.0 && twelve.seconds < 300.0, "{twelve:?}");
+        assert_eq!(interactive_hearing(&card(12.0, cuda13), false, DescribeQuality::Fast, true, false),
+            Hearing { lm: FAST_MOSS_MODEL, on_card: true, seconds: 20.0 });
+        assert_eq!(interactive_hearing(&card(12.0, Some(crate::hardware::CudaBuild::Cuda12)), false, DescribeQuality::Fast, true, false),
+            Hearing { lm: FAST_MOSS_MODEL, on_card: false, seconds: 20.0 });
+        assert_eq!(interactive_hearing(&card(16.0, cuda13), false, DescribeQuality::Fast, true, true),
+            Hearing { lm: FAST_MOSS_MODEL, on_card: true, seconds: 20.0 });
+        assert_eq!(interactive_hearing(&card(16.0, cuda13), false, DescribeQuality::Fast, false, true),
+            Hearing { lm: FULL_MOSS_MODEL, on_card: true, seconds: 20.0 },
+            "fast mode uses the installed Q8 if the optional Q4 download is absent");
+        assert_eq!(interactive_hearing(&card(16.0, cuda13), false, DescribeQuality::Detailed, true, true),
+            Hearing { lm: FULL_MOSS_MODEL, on_card: true, seconds: 60.0 });
+        assert_eq!(interactive_hearing(&card(12.0, cuda13), false, DescribeQuality::Detailed, false, false),
+            Hearing { lm: FAST_MOSS_MODEL, on_card: true, seconds: 60.0 });
+        assert_eq!(interactive_hearing(&card(16.0, cuda13), false, DescribeQuality::Detailed, true, false),
+            Hearing { lm: FAST_MOSS_MODEL, on_card: true, seconds: 60.0 },
+            "detailed mode may fall back to an installed Q4 when Q8 is absent");
         let small = Hearing { lm: "moss-lm-q4_k_m.gguf", on_card: false, seconds: PROCESSOR_SECONDS };
         assert_eq!(hearing(&card(8.0, cuda13), false), small, "not a minute fits in 8 GB");
         assert_eq!(hearing(&card(6.0, cuda13), false), small);
