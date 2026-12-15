@@ -1,0 +1,45 @@
+name: Flash Metal runtimes
+on:
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  metal:
+    runs-on: macos-15
+    if: github.ref_type == 'tag'
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v7.1.0
+        with:
+          node-version: 22
+          package-manager-cache: false
+      - name: Build tools
+        run: |
+          for tool in ninja ccache; do
+            brew list "$tool" >/dev/null 2>&1 || brew install "$tool"
+          done
+      - name: Build and check Apple Silicon packages
+        run: |
+          set -euo pipefail
+          for target in ace-server am-server; do
+            bash scripts/build-recipe-runtime.sh "$target" metal "$RUNNER_TEMP/flash"
+          done
+          for file in "$RUNNER_TEMP"/flash/*.tar.gz; do
+            check=$(mktemp -d)
+            tar -xzf "$file" -C "$check"
+            binary="$check/$(node -p 'require(process.argv[1]).runtime' "$check/runtime.json")"
+            test -x "$binary"
+            lipo -verify_arch arm64 "$binary"
+            codesign --verify --strict "$binary"
+            otool -L "$binary"
+          done
+      - uses: actions/upload-artifact@v4
+        with:
+          name: flash-metal-arm64
+          if-no-files-found: error
+          path: |
+            ${{ runner.temp }}/flash/*.tar.gz
+            ${{ runner.temp }}/flash/*.json
