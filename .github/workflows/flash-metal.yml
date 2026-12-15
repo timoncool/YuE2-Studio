@@ -32,7 +32,7 @@ jobs:
             tar -xzf "$file" -C "$check"
             binary="$check/$(node -p 'require(process.argv[1]).runtime' "$check/runtime.json")"
             test -x "$binary"
-            lipo -verify_arch arm64 "$binary"
+            lipo "$binary" -verify_arch arm64
             codesign --verify --strict "$binary"
             otool -L "$binary"
           done
