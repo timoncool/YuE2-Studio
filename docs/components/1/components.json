@@ -1,6 +1,6 @@
 {
  "product": "yue2-studio",
- "sequence": 22,
+ "sequence": 23,
  "published": "2026-12-15",
  "files": {
   "acestep-v15-base-Q4_K_M.gguf": {
@@ -623,19 +623,6 @@
    "sha256": "63bd1ce2e9668e5373558813e64e6d9b2e3c7eb2710ff808f5dff6ada08d7d34",
    "path": "models/acestep-cpp/acestep_1.5_xl_turbo_regrind_v1-Q8_0.gguf",
    "part": "dit"
-  },
-  "recipe-acpp-098mr3-macos-aarch64-metal": {
-   "kind": "runtime",
-   "label": "audio.cpp 0.9.8-mr3 · macos-aarch64-metal",
-   "bytes": 45631133,
-   "sha256": "b0c976526a46b52b37547b6f21ea81f7af2b467ab7f3a560b7dbc792521c61e7",
-   "url": "https://github.com/0xShug0/audio.cpp/releases/download/v0.9.8-mr3-acemusic/audio-v0.9.8-mr3-acemusic-bin-macos-arm64-metal.tar.gz",
-   "path": "audio-v0.9.8-mr3-acemusic-bin-macos-arm64-metal.tar.gz",
-   "unzip_into": "recipe-acpp-098mr3-macos-aarch64-metal",
-   "marker": "audiocpp_server",
-   "pick": [
-    "audiocpp_server"
-   ]
   },
   "ace-music-flash-f16": {
    "kind": "model",
@@ -2209,6 +2196,58 @@
     "runtime.json": "2b20131ae9d92a7891ccb23996fa61459dc6c9b810f838b8f980a2d87af963b7"
    }
   },
+  "recipe-acpp-a6aca20a-macos-aarch64-metal": {
+   "kind": "runtime",
+   "label": "audio.cpp a6aca20a · macos-aarch64-metal",
+   "bytes": 23353378,
+   "sha256": "d777aa844c66da4fcab651f77fb0060dd5c826e2998b64461a99b7fb08bfd1b7",
+   "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-macos-arm64-metal.tar.gz",
+   "path": "audiocpp-server-macos-arm64-metal.tar.gz",
+   "unzip_into": "recipe-acpp-a6aca20a-macos-aarch64-metal",
+   "marker": "audiocpp_server",
+   "pick": [
+    "audiocpp_server"
+   ],
+   "contents": {
+    "audiocpp_server": "c03d4a0e9ef56bfc44a0075b0f5780a3f7b10d8a5b90d184fce5f77aab188a82"
+   }
+  },
+  "recipe-hotstep-d8a79c3e-macos-aarch64-metal": {
+   "kind": "runtime",
+   "label": "HOT-Step d8a79c3e macos-aarch64-metal",
+   "bytes": 4933752,
+   "sha256": "f8e6978b2aa75f3806e8d5daa9bd4334c3ab9d6ddb828606f8cafaaca69dd7ef",
+   "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-d8a79c3e/hotstep-server-d8a79c3e-macos-arm64-metal.tar.gz",
+   "path": "hotstep-server-d8a79c3e-macos-arm64-metal.tar.gz",
+   "unzip_into": "recipe-hotstep-d8a79c3e-macos-aarch64-metal",
+   "marker": "ace-server",
+   "pick": [
+    "ace-server",
+    "runtime.json"
+   ],
+   "contents": {
+    "runtime.json": "56a783dd3813ef48ba910b27f3074630147eee3e0e04c8ebeeb58b2e3fa04ef7",
+    "ace-server": "6f51e737c11ceae770392f900e2c46c81d812232ed81507eb4d567bd686b5df8"
+   }
+  },
+  "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal": {
+   "kind": "runtime",
+   "label": "Serveurperso acemusic.cpp 8f5717dc macos-aarch64-metal",
+   "bytes": 2761675,
+   "sha256": "0a023a375df986a0c06ad30a448092f4e30579b7a8d6382dda234ea12b8b6e36",
+   "url": "https://github.com/timoncool/YuE2-Studio/releases/download/music-runtime-8f5717dc/acemusic-server-8f5717dc-macos-arm64-metal.tar.gz",
+   "path": "acemusic-server-8f5717dc-macos-arm64-metal.tar.gz",
+   "unzip_into": "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal",
+   "marker": "am-server",
+   "pick": [
+    "am-server",
+    "runtime.json"
+   ],
+   "contents": {
+    "runtime.json": "c290a6db8b69ffc5bde1fe56a62d4a2c758a08357d6ef386689c09d8418cfbb3",
+    "am-server": "2628187e1738eab19f2bdf7ae8420d9af9d47666d02c356e542f37e20acc79a0"
+   }
+  },
   "audiocpp-audiocpp@windows": {
    "kind": "runtime",
    "label": "audio.cpp a6aca20a · windows-x86_64-cuda13",
@@ -2619,6 +2658,22 @@
     "libggml-vulkan.so": "9445693db69bba88eb51b0764dc4018edc91ac120f1aae01408c4c763bd3a7ef",
     "libggml.so.0": "bca242a8003926cd5fc0c79aefb4cb96b57c2debc8d35f53203ff9f498409d4b",
     "libgomp.so.1": "544381767564b4b770c51855c0b1cb39ad46e3ff41f8c2e92978c42e3a7b4fa6"
+   }
+  },
+  "audiocpp-audiocpp-metal@macos": {
+   "kind": "runtime",
+   "label": "audio.cpp a6aca20a · macos-aarch64-metal",
+   "bytes": 23353378,
+   "sha256": "d777aa844c66da4fcab651f77fb0060dd5c826e2998b64461a99b7fb08bfd1b7",
+   "url": "https://github.com/timoncool/audio.cpp/releases/download/server-a6aca20a/audiocpp-server-macos-arm64-metal.tar.gz",
+   "path": "runtime/audiocpp-server-macos-arm64-metal.tar.gz",
+   "unzip_into": "audiocpp-metal",
+   "marker": "audiocpp_server",
+   "pick": [
+    "audiocpp_server"
+   ],
+   "contents": {
+    "audiocpp_server": "c03d4a0e9ef56bfc44a0075b0f5780a3f7b10d8a5b90d184fce5f77aab188a82"
    }
   },
   "analysis-ffmpeg@windows": {
@@ -4843,7 +4898,7 @@
      "hf_queries": [],
      "runtimes": {
       "macos-aarch64-metal": [
-       "recipe-acpp-098mr3-macos-aarch64-metal"
+       "recipe-acpp-a6aca20a-macos-aarch64-metal"
       ],
       "windows-x86_64-cpu": [
        "recipe-acpp-a6aca20a-windows-x86_64-cpu"
@@ -5371,7 +5426,7 @@
      "hf_queries": [],
      "runtimes": {
       "macos-aarch64-metal": [
-       "recipe-acpp-098mr3-macos-aarch64-metal"
+       "recipe-acpp-a6aca20a-macos-aarch64-metal"
       ],
       "windows-x86_64-cpu": [
        "recipe-acpp-a6aca20a-windows-x86_64-cpu"
@@ -5899,7 +5954,7 @@
      "hf_queries": [],
      "runtimes": {
       "macos-aarch64-metal": [
-       "recipe-acpp-098mr3-macos-aarch64-metal"
+       "recipe-acpp-a6aca20a-macos-aarch64-metal"
       ],
       "windows-x86_64-cpu": [
        "recipe-acpp-a6aca20a-windows-x86_64-cpu"
@@ -6950,6 +7005,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
       ]
      },
      "shared_cuda": true,
@@ -7727,6 +7785,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
       ]
      },
      "default_for_family": false,
@@ -8503,6 +8564,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-hotstep-d8a79c3e-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-hotstep-d8a79c3e-macos-aarch64-metal"
       ]
      },
      "shared_cuda": true,
@@ -9443,6 +9507,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
       ]
      },
      "default_for_family": true,
@@ -10209,6 +10276,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
       ]
      },
      "default_for_family": false,
@@ -10974,6 +11044,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
       ]
      },
      "default_for_family": false,
@@ -11740,6 +11813,9 @@
       ],
       "linux-x86_64-vulkan": [
        "recipe-acemusic-cpp-8f5717dc-linux-x86_64-vulkan"
+      ],
+      "macos-aarch64-metal": [
+       "recipe-acemusic-cpp-8f5717dc-macos-aarch64-metal"
       ]
      },
      "default_for_family": false,

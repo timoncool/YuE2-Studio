@@ -18,6 +18,11 @@ separate YuE2 model or engine.
 | **HOT-Step** | Can compose an ABC score during generation, but does not accept ABC input. Preview is available without LoRA when streaming is on. | **Low VRAM** uses a full-song render with streaming off. Native LM LoRA, and native DiT LoRA on profiles that advertise it, also render offline. Both need compatible CUDA and the Flash tools. |
 | **audio.cpp** | Can compose an internal ABC score but does not accept ABC input or expose an editable Flash score. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. No LoRA in this profile. |
 
+On **Apple silicon**, apply the catalogue update in **Models and engines** to
+see the Metal packages. Serveurperso requires macOS 13.0 or later. HOT-Step and
+audio.cpp require macOS 13.3 or later. These are arm64 builds, not Intel builds.
+The Flash trainer still requires CUDA.
+
 These are settings and catalogue estimates, not minimum hardware guarantees. Other
 applications, the runtime build and the selected quality affect what fits. If a profile
 is unavailable for the current platform or device, select an available one instead of

@@ -64,6 +64,11 @@ flags=(-DCMAKE_BUILD_TYPE=Release -DGGML_NATIVE=OFF -DGGML_LLAMAFILE=ON
 targets=("$target")
 if [[ $backend == metal ]]; then
     deployment=${MACOSX_DEPLOYMENT_TARGET:-$(node -p 'require(process.argv[1]).bundle.macOS.minimumSystemVersion' "$root/desktop/src-tauri/tauri.macos-release.conf.json")}
+    # HOT-Step's Lua bridge calls the floating-point std::to_chars from macOS 13.3.
+    # Keep the studio and the independent acemusic.cpp build on their own targets.
+    if [[ $target == ace-server && $deployment =~ ^13\.[012](\.|$) ]]; then
+        deployment=13.3
+    fi
     flags+=(-DCMAKE_OSX_DEPLOYMENT_TARGET="$deployment" -DCMAKE_INSTALL_RPATH=@executable_path
         -DCMAKE_PROJECT_TOP_LEVEL_INCLUDES="$root/scripts/macos-runtime-compat.cmake"
         -DGGML_CPU_ARM_ARCH=armv8.2-a+dotprod+fp16 -DGGML_METAL=ON -DGGML_METAL_EMBED_LIBRARY=ON
