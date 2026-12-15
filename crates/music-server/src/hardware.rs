@@ -108,7 +108,8 @@ pub(crate) fn cuda_unavailable_reason((major, minor): (u32, u32), driver: u32) -
 /// happened on with its architecture and driver (`NVIDIA GeForce GTX 1050,
 /// compute 6.1, driver 581, cuda12 build`); on a Vulkan card, the card the
 /// engine computes on and the memory it was found to have (`Intel Arc B580,
-/// Vulkan, 12.0 GB`); on Apple Silicon, the chip and its unified memory.
+/// Vulkan, 12.0 GB`), or the AMD card HIP computes on (`AMD Radeon RX 7900
+/// XTX, HIP, 24.0 GB`); on Apple Silicon, the chip and its unified memory.
 pub fn describe_card(hardware: &Hardware) -> Option<String> {
     describe_card_on(hardware, cfg!(target_os = "macos"))
 }
@@ -123,9 +124,11 @@ fn describe_card_on(hardware: &Hardware, macos: bool) -> Option<String> {
         });
     }
     if !hardware.nvidia {
+        // Off NVIDIA and the Mac, a named card that is not Vulkan's is the one HIP computes on.
+        let api = if hardware.vulkan { "Vulkan" } else { "HIP" };
         return Some(match hardware.total_vram_gb {
-            gib if gib > 0.0 => format!("{name}, Vulkan, {gib:.1} GB"),
-            _ => format!("{name}, Vulkan, memory size not published by its driver"),
+            gib if gib > 0.0 => format!("{name}, {api}, {gib:.1} GB"),
+            _ => format!("{name}, {api}, memory size not published by its driver"),
         });
     }
     let compute = hardware.compute_capability.map_or("unknown".to_string(), |(major, minor)| format!("{major}.{minor}"));
@@ -162,10 +165,10 @@ pub fn hardware() -> Hardware {
     });
     let plan = crate::cached_engine_gpu().ok();
     let cuda_gpu = plan.as_ref().and_then(|plan| plan.resolved_cuda_gpu.as_ref());
-    let vulkan_gpu = plan.as_ref().filter(|plan| plan.uses_vulkan()).and_then(|plan| plan.resolved_vulkan_gpu.as_ref());
+    let listed_card = plan.as_ref().and_then(|plan| plan.listed_card());
     let (gpu_name, total_vram_gb) = if let Some(card) = cuda_gpu {
         (Some(card.name.clone()), card.memory_mib as f64 / 1024.0)
-    } else if let Some(card) = vulkan_gpu {
+    } else if let Some((card, _)) = listed_card {
         (Some(card.name.clone()), card.memory_gib())
     } else if let Some((name, memory)) = metal {
         (Some(name.clone()), *memory)
@@ -175,7 +178,7 @@ pub fn hardware() -> Hardware {
     let nvidia = cuda_gpu.is_some();
     let cuda = cuda_gpu.and_then(|card| card.build);
     Hardware {
-        vulkan: vulkan_gpu.is_some(),
+        vulkan: listed_card.is_some_and(|(_, vulkan)| vulkan),
         on_processor: computes_on_processor(nvidia, total_vram_gb),
         short_of_smallest_set: short_of_smallest_set(nvidia, total_vram_gb),
         gpu_name,
@@ -819,6 +822,9 @@ mod tests {
         // reading as no card at all.
         let unsized_card = Hardware { total_vram_gb: 0.0, ..card.clone() };
         assert_eq!(describe_card_on(&unsized_card, false).as_deref(), Some("Intel Arc B580, Vulkan, memory size not published by its driver"));
+        // The AMD card HIP computes on is named with HIP, not Vulkan.
+        let hip = Hardware { gpu_name: Some("AMD Radeon RX 7900 XTX".into()), total_vram_gb: 23.98, vulkan: false, ..card.clone() };
+        assert_eq!(describe_card_on(&hip, false).as_deref(), Some("AMD Radeon RX 7900 XTX, HIP, 24.0 GB"));
         let mac = Hardware {
             gpu_name: Some("Apple M2 Max".into()),
             total_vram_gb: 32.0,

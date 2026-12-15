@@ -1433,6 +1433,17 @@ impl EngineOptions {
             && self.resolved_vulkan_gpu.is_some()
     }
 
+    /// The card the engine computes on as Vulkan lists it, and whether it computes there with Vulkan. HIP computes
+    /// on the AMD card chosen for it (`hip_choice`): that names the machine's card and its memory, but not Vulkan.
+    fn listed_card(&self) -> Option<(&VulkanGpu, bool)> {
+        let card = self.resolved_vulkan_gpu.as_ref()?;
+        if self.uses_vulkan() {
+            Some((card, true))
+        } else {
+            (self.backend == music_engine::yue_server::ComputeBackend::Hip).then_some((card, false))
+        }
+    }
+
     fn card_total_gib(&self) -> f64 {
         if let Some(card) = self.resolved_cuda_gpu.as_ref().filter(|_| self.cuda_build().is_some()) {
             return card.memory_mib as f64 / 1024.0;
@@ -23423,6 +23434,22 @@ mod tests {
         // Another backend never carries the HIP device.
         options.backend = music_engine::yue_server::ComputeBackend::Vulkan;
         assert_eq!(options.to_engine(Some(backbone)).hip_device, None);
+    }
+
+    #[test]
+    fn hip_names_its_card_in_the_hardware_summary_but_not_as_vulkan() {
+        use music_engine::yue_server::ComputeBackend::{Cpu, Hip, Vulkan};
+        let (cards, _) = hip_test_cards();
+        let listed = |backend, card: Option<&VulkanGpu>| {
+            let options = EngineOptions { backend, resolved_vulkan_gpu: card.cloned(), ..Default::default() };
+            options.listed_card().map(|(card, vulkan)| (card.name.clone(), vulkan))
+        };
+        // 6.0 found no card under HIP and said songs would be computed on the processor.
+        assert_eq!(listed(Hip, Some(&cards[0])), Some(("AMD Radeon RX 7900 XTX".into(), false)));
+        assert_eq!(listed(Vulkan, Some(&cards[0])), Some(("AMD Radeon RX 7900 XTX".into(), true)));
+        // No card chosen for HIP (none with a package and an address), and the processor, name none.
+        assert_eq!(listed(Hip, None), None);
+        assert_eq!(listed(Cpu, Some(&cards[0])), None);
     }
 
     #[test]
