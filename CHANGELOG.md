@@ -127,6 +127,9 @@ Windows build.
 - **Retry a damaged engine installation**: Studio checks the installed runtime files against the catalogue even when a damaged file has the expected size. Cancelling a replacement keeps the previous installation.
 - **Keep adapter searches separate for ACE-Step and MiniMax**: the search checks the selected family and declared base instead of inferring compatibility from generic file keys. Full models are not offered as adapters.
 
+- **See why YuE2 rejected a long request**: the engine now returns the reason for a failed job. For example, a prompt that exceeds the available context can be distinguished from an engine failure. Shorten the prompt before trying the same request again.
+- **Finish transcribing a recording cut off during its last note** ([#644](https://github.com/timoncool/YuE2-Studio/issues/644), [#676](https://github.com/timoncool/YuE2-Studio/issues/676), [#679](https://github.com/timoncool/YuE2-Studio/issues/679)): if the recording ends with less than one subdivision of that note, YuE2 drops the fragment instead of rejecting the score. Notes elsewhere can still fail to fit the grid. The error now includes pitch and timing to help locate them.
+
 ## 2026-12-02 — 5.5.0
 
 ### Added
