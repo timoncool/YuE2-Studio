@@ -95,6 +95,21 @@ function firstSentence(text) {
   return cut ?? text;
 }
 
+// Reuse the localized plain-text walkthrough. Only the fixed guide link is HTML.
+function flashStart(lang) {
+  const name = lang === 'en' ? 'README.md' : `README.${lang}.md`;
+  const source = readFileSync(join(docs, '..', name), 'utf8').replaceAll('\r', '');
+  const title = '6.0 · ACE Music V1 Flash';
+  const block = source.split(`### ${title}\n\n`)[1]?.split('\n\n').slice(0, 4);
+  const guide = 'guides/en/creating-music.md#ace-music-v1-flash';
+  if (block?.length !== 4 || !block[3].endsWith(`](${guide})`)) {
+    throw new Error(`Check Flash instructions and guide link in ${name}`);
+  }
+  const paragraphs = block.map(text => escape(text).replace(/\[([^\]]+)\]\([^)]+\)$/,
+    (_, label) => `<a href="${REPO}/blob/main/${guide}">${label}</a>`));
+  return [`<h3 id="flash-start">${title}</h3>`, ...paragraphs.map(p => `<p>${p}</p>`)].join('\n    ');
+}
+
 function page(lang) {
   const s = STRINGS[lang];
   const w = WORDS[lang];
@@ -328,6 +343,7 @@ ${speed}  <section id="start">
     <ol class="steps">
 ${steps}
     </ol>
+    ${flashStart(lang)}
     <div class="cta">${download}</div>
   </section>
 

@@ -4,13 +4,15 @@
 
 *All models. All engines. One studio.* · **ex YuE2 Studio**
 
-[English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Português**
+[English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Português** · [Magyar](README.hu.md)
 
-Crie música com YuE2, ACE-Step e MiniMax num único estúdio. Importe faixas e listas de reprodução, compare versões e experimente outras vozes com RVC.
+Crie música com YuE2, ACE Music V1 Flash, ACE-Step e MiniMax num único estúdio. Importe faixas e listas de reprodução, compare versões e experimente outras vozes com RVC.
 
 [Descarregar o Ultimate Music Studio](https://github.com/timoncool/YuE2-Studio/releases/latest) · [Site do projeto](https://timoncool.github.io/YuE2-Studio/pt.html) · [Apoiar o projeto](DONATE.pt.md)
 
 ## Crie a sua primeira canção
+
+Para Windows x64, estão disponíveis o instalador e o ZIP portátil; para Linux x86-64, o DEB e o AppImage; para Mac com Apple Silicon, o DMG. Na primeira execução, instale os componentes e os pesos necessários para o modelo escolhido.
 
 ### 6.0 · ACE Music V1 Flash
 
@@ -22,9 +24,7 @@ Ative ABC para compor primeiro a partitura ou desative para gerar diretamente o 
 
 Também na versão 6.0: Ruach FTW 4.6B v1 e v2 para YuE2, edição da letra em ecrã inteiro e análise local da dinâmica, do equilíbrio de frequências e da largura estéreo. [Guia do Flash (EN)](guides/en/creating-music.md#ace-music-v1-flash)
 
-Para Windows x64, estão disponíveis o instalador e o ZIP portátil; para Linux x86-64, o DEB e o AppImage; para Mac com Apple Silicon, o DMG. Na primeira execução, instale os componentes e os pesos necessários para o modelo escolhido.
-
-Abra **Criar**, escolha o YuE2 e um perfil instalado, introduza o estilo e a letra ou carregue um exemplo. Carregue em **Criar** e ouça a faixa pronta na **Biblioteca**.
+Abra **Criar**, escolha o ACE Music V1 Flash e um perfil instalado, introduza o estilo e a letra ou carregue um exemplo. Carregue em **Criar** e ouça a faixa pronta na **Biblioteca**.
 
 ## Migre a biblioteca
 

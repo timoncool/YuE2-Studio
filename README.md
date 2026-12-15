@@ -9,10 +9,10 @@
 
 *All models. All engines. One studio.* · **ex YuE2 Studio**
 
-**Create songs with YuE2, ACE-Step and MiniMax. Bring your tracks into one library and compare takes made with different engines.**
+**Create songs with YuE2, ACE Music V1 Flash, ACE-Step and MiniMax. Bring your tracks into one library and compare takes made with different engines.**
 
 [![Project page](https://img.shields.io/badge/Project_page-timoncool.github.io-7c3aed?style=for-the-badge)](https://timoncool.github.io/YuE2-Studio/)
-[![Download](https://img.shields.io/badge/Download-Windows_x64-0078D6?style=for-the-badge&logo=windows&logoColor=white)](https://github.com/timoncool/YuE2-Studio/releases/latest)
+[![Download](https://img.shields.io/badge/Download-Windows_·_Linux_·_macOS-0078D6?style=for-the-badge)](https://github.com/timoncool/YuE2-Studio/releases/latest)
 [![Donate](https://img.shields.io/badge/Support-Donate-ff69b4?style=for-the-badge)](DONATE.md)
 
 [![License](https://img.shields.io/github/license/timoncool/YuE2-Studio?style=flat-square)](LICENSE)
@@ -20,36 +20,74 @@
 [![Last commit](https://img.shields.io/github/last-commit/timoncool/YuE2-Studio?style=flat-square)](https://github.com/timoncool/YuE2-Studio/commits/main)
 [![Downloads](https://img.shields.io/github/downloads/timoncool/YuE2-Studio/total?style=flat-square)](https://github.com/timoncool/YuE2-Studio/releases)
 
-**English** · [Русский](https://timoncool.github.io/YuE2-Studio/ru.html) · [中文](https://timoncool.github.io/YuE2-Studio/zh.html) · [日本語](https://timoncool.github.io/YuE2-Studio/ja.html) · [한국어](https://timoncool.github.io/YuE2-Studio/ko.html) · [Português](https://timoncool.github.io/YuE2-Studio/pt.html) · [Magyar](https://timoncool.github.io/YuE2-Studio/hu.html) ([README](README.hu.md))
+**English** · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português](README.pt.md) · [Magyar](README.hu.md)
 
 ![Ultimate Music Studio](docs/screenshots/en-01-create.png)
 
 </div>
 
-Choose the model and engine in **Create**. With **YuE2**, describe a style and write the lyrics to get a song with an editable score. Change the melody or chords and render another take. You can also use native **ACE-Step** and **MiniMax Music 3**, choose a supported alternative engine, or generate with a music model from **OpenRouter**.
+[Quick start](#quick-start) · [Models](#models) · [Features](#what-you-can-do) · [GPU benchmarks](#how-fast-is-it) · [Samples](#samples) · [MCP](#drive-it-from-an-agent-mcp) · [Release notes](CHANGELOG.md)
 
-Songs from the older studios can join the same library with their playlists. Listen to the original recording, compare takes or try a different singing voice with RVC. Local engines run on your computer after their components and weights have been downloaded. On Windows, choose the installer with automatic updates or the portable package. [Import your existing library](guides/en/getting-started.md#bring-your-ace-step-or-minimax-library-into-yue2) · [GPU measurements](#how-fast-is-it)
+## Quick start
 
-**Guides:** [Get started](guides/en/getting-started.md) · [Create and edit music](guides/en/creating-music.md) · [Models and runtimes](guides/en/models-and-runtimes.md) · [MCP and development](guides/en/automation-and-development.md) · [Screenshots and samples](guides/en/showcase.md) · [Community](guides/en/community.md)
+1. [Download Studio](https://github.com/timoncool/YuE2-Studio/releases/latest). Choose the installer with automatic updates or portable ZIP for Windows x64, DEB or AppImage for Linux x86-64, or DMG for Apple Silicon. The Windows portable executable is still named **YuE2-Studio.exe**.
+2. Open **Create** and choose a model. Studio suggests a preset for your GPU and downloads only missing components after you confirm. Interrupted downloads can resume.
+3. Enter a style and lyrics or load an example. Press **Create** and find the recording in **Library**.
 
-## For AI agents
+Already using ACE-Step Studio or MiniMax Music3 Studio? [Copy your songs and playlists](guides/en/getting-started.md#bring-your-ace-step-or-minimax-library-into-ums) without changing the originals. For WebView2, custom storage and manual downloads, see [installation help](guides/en/getting-started.md).
 
-Given this repository, an agent can set everything up and drive the studio by itself:
+### 6.0 · ACE Music V1 Flash
 
-1. Install the studio from the [latest release](https://github.com/timoncool/YuE2-Studio/releases/latest) and start it,
-   with `--headless` to keep its window off the user's screen (see
-   [Drive it from an agent](#drive-it-from-an-agent-mcp)).
-2. Connect to its MCP server at `http://127.0.0.1:8791/mcp`:
-   `claude mcp add --transport http yue2-studio http://127.0.0.1:8791/mcp`
-3. Read the skill it serves (resource `studio://skill`, prompt `studio`), the same text as
-   [docs/mcp-skill.md](docs/mcp-skill.md), and start with the tool `studio_status`.
+Choose ACE Music V1 Flash in Create. Start with Serveurperso and Low VRAM on Auto. Install one preset, not all ten. HOT-Step and audio.cpp are alternatives.
 
-[llms.txt](llms.txt) says the same for tools that look for it. To keep the skill in Claude
-Code, save [docs/mcp-skill.md](docs/mcp-skill.md) as `~/.claude/skills/yue2-studio/SKILL.md`.
+Try 30 seconds. In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
+
+Enable ABC to compose a score first, or turn it off to go straight to audio. Use Serveurperso for your own ABC. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
+
+Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and local analysis of dynamics, frequency balance and stereo width. [Flash guide](guides/en/creating-music.md#ace-music-v1-flash)
+
+## Models
+
+Local engines run on your computer. OpenRouter is an optional cloud service. In **Models and engines**, apply catalogue updates to see new compatible packages and presets.
+
+- **Flash**: Serveurperso is the default. Auto can load stages one at a time to save VRAM at the cost of a later first sound. [Engine settings and memory requirements](guides/en/models-and-runtimes.md#ace-music-v1-flash)
+- **YuE2**: choose the original 3B sets below or Ruach FTW 4.6B v1/v2. The 4.6B models use their own presets; the table is for 3B only.
+
+The original YuE2 set includes the 3B model for the score and audio codes, a VAE for
+48 kHz stereo and SheetSage2 for covers. The [eight experimental Ruach adapters](https://huggingface.co/goldhub/Ruach_Studio_LoRAs)
+add six Russian voices, duduk and shofar. They target YuE2 3B, not Flash. Compatibility
+is unverified; the adapters are for non-commercial use only.
+
+| Your graphics card | Set | Download |
+| --- | --- | --- |
+| 12 GB and above | Original weights (BF16) | 9.9 GB |
+| 8 GB and above | Best (Q8_0) | 5.1 GB |
+| 7 GB and above | Balanced (Q6_K) | 4.3 GB |
+| 5.5 GB and above | Light (Q5_K_M) | 4.0 GB |
+
+The weights come from [Serveurperso/YuE2-GGUF](https://huggingface.co/Serveurperso/YuE2-GGUF), pinned
+and checked by SHA-256. ACE-Step, MiniMax and the other models offer their own sets in the same card
+of the create form. Every file with its direct link, where to put it by hand, your own and community
+models, and the engine's DLLs: [Models and runtimes](guides/en/models-and-runtimes.md).
+
+## What it needs
+
+- **Windows 10/11 x64.** Linux (.deb, AppImage) and macOS builds are experimental.
+- **A graphics card with 6 GB of video memory or more.** NVIDIA from the GTX 900 series on runs on
+  CUDA, the fastest path: CUDA 13 for Turing and newer with driver 580 or newer, CUDA 12 for older
+  cards and older drivers. AMD and Intel cards run through Vulkan, experimentally. Without a card
+  the studio works on the processor, many times slower.
+- **4–10 GB of disk** for one YuE2 model set; other models download only when you choose them.
+- **LoRA training** (optional): an NVIDIA RTX 30-series card or newer with 11 GB of video memory.
+
+Which card runs which part, Linux and AMD details: [Get started](guides/en/getting-started.md#what-it-needs) ·
+[What runs where](guides/en/models-and-runtimes.md#what-runs-where).
 
 ## What you can do
 
 ### Make songs
+
+- **ACE Music V1 Flash** — on Serveurperso, keep the original plan and music codes together to render another take without recomposing.
 
 - **YuE2** — a full song up to ten minutes from a style and lyrics, with the score it was sung from.
   Read the score as sheet music, change notes, chords or key and render again: the composition
@@ -64,12 +102,12 @@ Code, save [docs/mcp-skill.md](docs/mcp-skill.md) as `~/.claude/skills/yue2-stud
 - **Covers and continuations** — SheetSage2 writes down the melody of a recording and YuE2 sings it
   in your style; hum or write an opening and the model writes the rest; extend a song by up to two
   minutes.
-- **Exact replay** — every track keeps its request and audio codes: re-render it bit for bit, or with
-  other steps, a new seed or another format, without composing again.
 - **A writing assistant** — a local Gemma model, OpenRouter or your connected agent writes the style
   and lyrics from an idea; 110 ready examples load in one click.
 
 ### Edit and finish
+
+- **Tools → Compare sound** — select two or more library recordings and compare frequency balance, stereo width and dynamics. Follow a take across charts or hide it. The optional indices describe sound, not musical merit.
 
 - **Score, chords and MIDI** — a MIDI editor with tracks, instruments, drums and a MIDI keyboard; a
   chord bed in your tempo, key and meter; a songbook with chords, capo and transposition; any track
@@ -92,16 +130,52 @@ Code, save [docs/mcp-skill.md](docs/mcp-skill.md) as `~/.claude/skills/yue2-stud
 
 ### Train
 
-- **LoRA** — a catalogue of ready ones with their authors credited, a search on Hugging Face, and
+- **HOT-Step Flash training** — [train LM or supported DiT adapters on CUDA](guides/en/creating-music.md#hot-step-flash-lora). Studio generates training examples from styles and lyrics, not the original audio.
+- **LoRA on supported models** — a catalogue of ready ones with their authors credited, a search on Hugging Face, and
   training of your own from a folder of songs: lyrics from lyric databases or by ear, styles written
   by listening, a checkpoint in the library in one click.
 
-### Work with an agent
+**Guides:** [Get started](guides/en/getting-started.md) · [Create and edit music](guides/en/creating-music.md) · [Models and runtimes](guides/en/models-and-runtimes.md) · [MCP and development](guides/en/automation-and-development.md) · [Screenshots and samples](guides/en/showcase.md) · [Community](guides/en/community.md)
 
-- **MCP** — 162 tools: an agent such as Claude Code does everything the window does, sees it and
-  clicks it, and can run the studio without a window.
+## How fast is it
 
-Every feature in detail: [Create and edit music](guides/en/creating-music.md).
+How long a 3-minute song takes, by graphics card: averages that installations reported over 30 days
+(loading the models included; people run different model sets, so yours can differ).
+
+| Your graphics card | A 3-minute song | Speed |
+|---|---|---|
+| NVIDIA, 24 GB or more | about 1 minute | 2.7× faster than real time |
+| NVIDIA, 16 GB | about 2 minutes | 1.6× |
+| NVIDIA, 12 GB | about 2 minutes | 1.4× |
+| NVIDIA, 8 GB or less | about 5 minutes | 0.6× |
+| AMD, 16 GB or more (Vulkan) | 3–4 minutes | 0.9× |
+| Intel Arc, 12 GB (Vulkan) | about 7 minutes | 0.4× |
+| Apple silicon, 24 GB or more | about 8 minutes | 0.4× |
+| Apple silicon, 16 GB | about 15 minutes | 0.2× |
+| AMD, 8 GB or less (Vulkan) | about an hour | 0.05× |
+| No graphics card (processor) | about 2.5 hours | 0.02× |
+
+On our RTX 4090 with the models loaded:
+
+- **YuE2**, Q8_0 set — 30 seconds of a song in about 5 seconds; a 3:38 song in about 46 seconds.
+- **ACE-Step 1.5 Turbo** — 30 seconds of music in under half a second.
+- **MiniMax Music 3**, Minimal set — about three times faster than real time.
+- **RVC** — a new voice for a 30-second vocal in under 0.3 seconds.
+
+### ACE Music V1 Flash · RTX 4090 · Windows · CUDA 13.5
+
+Median time from launch to WAV (s) and increase in VRAM (GiB) across three 120-second requests. ABC writes the score before rendering. Low VRAM was off.
+
+| Engine | With ABC | Without ABC |
+| --- | ---: | ---: |
+| Serveurperso BF16 | 47.00 / 11.79 | 36.82 / 11.74 |
+| Serveurperso Q8_0 | 34.00 / 7.98 | 26.15 / 7.94 |
+| HOT-Step BF16 | 52.12 / 11.99 | 43.81 / 12.04 |
+| HOT-Step Q8_0 | 44.24 / 8.71 | 35.12 / 8.73 |
+| audio.cpp F16 | 54.79 / 11.64 | 43.29 / 11.45 |
+| audio.cpp Q8_0 | 44.41 / 8.23 | 33.88 / 8.08 |
+
+[Listen to all 36 recordings](https://timoncool.github.io/ACE-Music-Flash-Benchmark/)
 
 ## Screenshots
 
@@ -126,7 +200,7 @@ more in the [Showcase](guides/en/showcase.md).
 ## Samples
 
 Made in the released build on an RTX 4090 with the recommended BF16 set, nothing edited
-afterwards. Listen in the browser on the [project page](https://timoncool.github.io/YuE2-Studio/#samples)
+afterwards. Listen in the browser on the [project page](https://timoncool.github.io/YuE2-Studio/#listen)
 or download the MP3s from [docs/samples](docs/samples).
 
 | Song | How it was made | Style |
@@ -189,101 +263,7 @@ Eight more tutorials in English, Russian, Portuguese, Korean, Indonesian, French
 [Showcase](guides/en/showcase.md#community-reviews). **Made a review or tutorial?** Put a link to the
 project in the description and send it through [Issues](https://github.com/timoncool/YuE2-Studio/issues).
 
-## What it needs
-
-- **Windows 10/11 x64.** Linux (.deb, AppImage) and macOS builds are experimental.
-- **A graphics card with 6 GB of video memory or more.** NVIDIA from the GTX 900 series on runs on
-  CUDA, the fastest path: CUDA 13 for Turing and newer with driver 580 or newer, CUDA 12 for older
-  cards and older drivers. AMD and Intel cards run through Vulkan, experimentally. Without a card
-  the studio works on the processor, many times slower.
-- **4–10 GB of disk** for one YuE2 model set; other models download only when you choose them.
-- **LoRA training** (optional): an NVIDIA RTX 30-series card or newer with 11 GB of video memory.
-
-Which card runs which part, Linux and AMD details: [Get started](guides/en/getting-started.md#what-it-needs) ·
-[What runs where](guides/en/models-and-runtimes.md#what-runs-where).
-
-## Quick start
-
-### 6.0 · ACE Music V1 Flash
-
-Choose ACE Music V1 Flash in Create. Start with Serveurperso and Low VRAM on Auto. Install one preset, not all ten. HOT-Step and audio.cpp are alternatives.
-
-Try 30 seconds. In Style, describe the sound: “Synth-pop, 108 BPM, warm bass, glassy keys.” Add lyrics under [Verse] and [Chorus], or leave them empty for an instrumental.
-
-Enable ABC to compose a score first, or turn it off to go straight to audio. Use Serveurperso for your own ABC. To try an older song with Flash, reuse its prompt, switch models and create a new take. Re-render uses the original engine.
-
-Also in 6.0: Ruach FTW 4.6B v1 and v2 for YuE2, full-screen lyrics editing and local analysis of dynamics, frequency balance and stereo width. [Flash guide](guides/en/creating-music.md#ace-music-v1-flash)
-
-1. **Install** — run `YuE2.Studio_x.y.z_x64-setup.exe` from the
-   [latest release](https://github.com/timoncool/YuE2-Studio/releases/latest), or unzip the
-   portable archive anywhere and run `YuE2-Studio.exe`.
-2. **Choose a model set** — the first screen preselects the set your card can run. Press
-   download; it fetches only what is missing and resumes if interrupted.
-3. **Create** — write a style and lyrics, or load one of the examples, and press Create.
-   The engine starts automatically and saves the song to your library.
-
-Everything the studio owns stays in its own folder beside `YuE2-Studio.exe`; deleting the folder
-removes the studio. The installed version updates itself. When the installer stops on WebView2,
-for a custom data folder, an old ACE-Step or MiniMax library and downloads by hand, see
-[Get started](guides/en/getting-started.md#quick-start).
-
-## How fast is it
-
-How long a 3-minute song takes, by graphics card: averages that installations reported over 30 days
-(loading the models included; people run different model sets, so yours can differ).
-
-| Your graphics card | A 3-minute song | Speed |
-|---|---|---|
-| NVIDIA, 24 GB or more | about 1 minute | 2.7× faster than real time |
-| NVIDIA, 16 GB | about 2 minutes | 1.6× |
-| NVIDIA, 12 GB | about 2 minutes | 1.4× |
-| NVIDIA, 8 GB or less | about 5 minutes | 0.6× |
-| AMD, 16 GB or more (Vulkan) | 3–4 minutes | 0.9× |
-| Intel Arc, 12 GB (Vulkan) | about 7 minutes | 0.4× |
-| Apple silicon, 24 GB or more | about 8 minutes | 0.4× |
-| Apple silicon, 16 GB | about 15 minutes | 0.2× |
-| AMD, 8 GB or less (Vulkan) | about an hour | 0.05× |
-| No graphics card (processor) | about 2.5 hours | 0.02× |
-
-On our RTX 4090 with the models loaded:
-
-- **YuE2**, Q8_0 set — 30 seconds of a song in about 5 seconds; a 3:38 song in about 46 seconds.
-- **ACE-Step 1.5 Turbo** — 30 seconds of music in under half a second.
-- **MiniMax Music 3**, Minimal set — about three times faster than real time.
-- **RVC** — a new voice for a 30-second vocal in under 0.3 seconds.
-
-### ACE Music V1 Flash · RTX 4090 · Windows · CUDA 13.5
-
-Median time from launch to WAV (s) and increase in VRAM (GiB) across three 120-second requests. ABC writes the score before rendering. Low VRAM was off.
-
-| Engine | With ABC | Without ABC |
-| --- | ---: | ---: |
-| Serveurperso BF16 | 47.00 / 11.79 | 36.82 / 11.74 |
-| Serveurperso Q8_0 | 34.00 / 7.98 | 26.15 / 7.94 |
-| HOT-Step BF16 | 52.12 / 11.99 | 43.81 / 12.04 |
-| HOT-Step Q8_0 | 44.24 / 8.71 | 35.12 / 8.73 |
-| audio.cpp F16 | 54.79 / 11.64 | 43.29 / 11.45 |
-| audio.cpp Q8_0 | 44.41 / 8.23 | 33.88 / 8.08 |
-
-[Listen to all 36 recordings](https://timoncool.github.io/ACE-Music-Flash-Benchmark/)
-
-## Models
-
-A YuE2 set is the 3B model that writes the score and the audio codes, the VAE that turns them into
-48 kHz stereo, and SheetSage2 for covers. The studio detects your card and preselects a set; the
-download is always your decision.
-
-| Your graphics card | Set | Download |
-| --- | --- | --- |
-| 12 GB and above | Original weights (BF16) | 9.9 GB |
-| 8 GB and above | Best (Q8_0) | 5.1 GB |
-| 7 GB and above | Balanced (Q6_K) | 4.3 GB |
-| 5.5 GB and above | Light (Q5_K_M) | 4.0 GB |
-
-The weights come from [Serveurperso/YuE2-GGUF](https://huggingface.co/Serveurperso/YuE2-GGUF), pinned
-and checked by SHA-256. ACE-Step, MiniMax and the other models offer their own sets in the same card
-of the create form. Every file with its direct link, where to put it by hand, your own and community
-models, and the engine's DLLs: [Models and runtimes](guides/en/models-and-runtimes.md).
+<a id="for-ai-agents"></a>
 
 ## Drive it from an agent (MCP)
 
@@ -294,8 +274,7 @@ claude mcp add --transport http yue2-studio http://127.0.0.1:8791/mcp
 ```
 
 An agent that finds the studio closed starts it with `--headless`: no window, a tray icon, and it
-stops by itself after ten idle minutes. [docs/mcp-skill.md](docs/mcp-skill.md) is the skill the agent
-reads. Building from source and the architecture: [Automation and development](guides/en/automation-and-development.md).
+stops by itself after ten idle minutes. Start with **studio_status** and read the **studio://skill** resource or **studio** prompt. [llms.txt](llms.txt) links to the instructions. For Claude Code, save [the skill](docs/mcp-skill.md) as **~/.claude/skills/yue2-studio/SKILL.md**. Building from source and the architecture: [Automation and development](guides/en/automation-and-development.md).
 
 ## Anonymous statistics and news
 
@@ -336,6 +315,8 @@ statistics off entirely: no id exists and nothing is counted.
 - **Нейро-Софт** — [Telegram](https://t.me/neuroport) | portable neural networks
 
 ## Acknowledgements
+
+- [ACE Music](https://huggingface.co/ACE-Music/ACE-Music-V1-Flash) for Flash, [Serveurperso](https://github.com/ServeurpersoCom/acemusic.cpp) for acemusic.cpp and [goldhub](https://huggingface.co/goldhub) for Ruach.
 
 - [M-A-P](https://huggingface.co/m-a-p) for YuE2-3B, the YuE2 VAE and SheetSage2.
 - [Mothersuperior](https://huggingface.co/Mothersuperior) for the real-audio tokenizer head the trainer's codes come from and its paired decoder adapter, the decoder companion every render and every training runs on.

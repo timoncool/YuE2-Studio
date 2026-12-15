@@ -4,13 +4,15 @@
 
 *All models. All engines. One studio.* · **ex YuE2 Studio**
 
-[English](README.md) · [Русский](README.ru.md) · **中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português](README.pt.md)
+[English](README.md) · [Русский](README.ru.md) · **中文** · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português](README.pt.md) · [Magyar](README.hu.md)
 
-在同一款音乐工作室中使用 YuE2、ACE-Step 和 MiniMax。导入曲目和播放列表，比较不同版本，并通过 RVC 尝试其他音色。
+在同一款音乐工作室中使用 YuE2、ACE Music V1 Flash、ACE-Step 和 MiniMax。导入曲目和播放列表，比较不同版本，并通过 RVC 尝试其他音色。
 
 [下载 Ultimate Music Studio](https://github.com/timoncool/YuE2-Studio/releases/latest) · [项目网站](https://timoncool.github.io/YuE2-Studio/zh.html) · [支持项目](DONATE.zh.md)
 
 ## 制作第一首歌
+
+Windows x64 提供安装程序和便携 ZIP，Linux x86-64 提供 DEB 和 AppImage，Apple Silicon Mac 提供 DMG。首次启动时，安装所选模型需要的组件和权重。
 
 ### 6.0 · ACE Music V1 Flash
 
@@ -22,9 +24,7 @@
 
 6.0 还新增了 YuE2 的 Ruach FTW 4.6B v1 和 v2、全屏歌词编辑，以及本地动态、频率平衡和立体声宽度分析。 [Flash 指南（英文）](guides/en/creating-music.md#ace-music-v1-flash)
 
-Windows x64 提供安装程序和便携 ZIP，Linux x86-64 提供 DEB 和 AppImage，Apple Silicon Mac 提供 DMG。首次启动时，安装所选模型需要的组件和权重。
-
-打开 **创作**，选择 YuE2 和已安装的模型配置，输入风格和歌词，或载入示例。点击 **创作**，然后在 **音乐库** 中播放成品。
+打开 **创作**，选择 ACE Music V1 Flash 和已安装的模型配置，输入风格和歌词，或载入示例。点击 **创作**，然后在 **音乐库** 中播放成品。
 
 ## 迁移曲库
 

@@ -4,15 +4,17 @@
 
 *All models. All engines. One studio.* · **ex YuE2 Studio**
 
-[English](README.md) · [Русский](https://timoncool.github.io/YuE2-Studio/ru.html) · [中文](https://timoncool.github.io/YuE2-Studio/zh.html) · [日本語](https://timoncool.github.io/YuE2-Studio/ja.html) · [한국어](https://timoncool.github.io/YuE2-Studio/ko.html) · [Português](https://timoncool.github.io/YuE2-Studio/pt.html) · **Magyar**
+[English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · [Português](README.pt.md) · **Magyar**
 
-YuE2, ACE-Step és MiniMax egyetlen zenei stúdióban. Importálj dalokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj ki más énekhangokat az RVC segítségével.
+YuE2, ACE Music V1 Flash, ACE-Step és MiniMax egyetlen zenei stúdióban. Importálj dalokat és lejátszási listákat, hasonlítsd össze a felvételeket, és próbálj ki más énekhangokat az RVC segítségével.
 
 [Ultimate Music Studio letöltése](https://github.com/timoncool/YuE2-Studio/releases/latest) · [Projekt weboldala](https://timoncool.github.io/YuE2-Studio/hu.html) · [A projekt támogatása](DONATE.md)
 
 A **Létrehozás** lapon választhatsz modellt és motort. A **YuE2** stílusból és dalszövegből szerkeszthető kottával együtt készít dalt. A hangjegyek és akkordok átírása után új felvételt készíthetsz. Használhatod a natív **ACE-Step** és **MiniMax Music 3** motort, más támogatott motort vagy az **OpenRouter** zenei modelljeit is. A helyi motorok a szükséges összetevők és súlyok letöltése után a saját gépeden futnak.
 
 ## Az első dal elkészítése
+
+Windows x64-re telepítő és hordozható ZIP, Linux x86-64-re kísérleti DEB és AppImage, Apple silicon rendszerű Macre pedig kísérleti DMG csomag érhető el. Az első indításkor a stúdió előre kiválaszt egy, a videokártyádon futtatható modellcsomagot. A letöltés csak a hiányzó fájlokat tölti le, és megszakítás után folytatható.
 
 ### 6.0 · ACE Music V1 Flash
 
@@ -24,9 +26,7 @@ Az ABC bekapcsolásával először kotta készül, nélküle rögtön a zene. Sa
 
 A 6.0 újdonsága még a YuE2-höz készült Ruach FTW 4.6B v1 és v2, a teljes képernyős szövegszerkesztő, valamint a dinamika, a frekvenciaegyensúly és a sztereó szélesség helyi elemzése. [Flash útmutató (angol)](guides/en/creating-music.md#ace-music-v1-flash)
 
-Windows x64-re telepítő és hordozható ZIP, Linux x86-64-re kísérleti DEB és AppImage, Apple silicon rendszerű Macre pedig kísérleti DMG csomag érhető el. Az első indításkor a stúdió előre kiválaszt egy, a videokártyádon futtatható modellcsomagot. A letöltés csak a hiányzó fájlokat tölti le, és megszakítás után folytatható.
-
-Nyisd meg a **Létrehozás** fület, és válaszd ki a YuE2 motort, valamint egy telepített profilt. Add meg a stílust és a dalszöveget, vagy tölts be egy példát. Nyomd meg a **Létrehozás** gombot, és az elkészült dalt meghallgathatod a **Könyvtárban**.
+Nyisd meg a **Létrehozás** fület, és válaszd ki a ACE Music V1 Flash motort, valamint egy telepített profilt. Add meg a stílust és a dalszöveget, vagy tölts be egy példát. Nyomd meg a **Létrehozás** gombot, és az elkészült dalt meghallgathatod a **Könyvtárban**.
 
 ## Könyvtár migrálása
 
@@ -73,7 +73,7 @@ A részletes leírás a [Zenekészítés és -szerkesztés](guides/en/creating-m
 
 ## Vezérlés ügynökkel (MCP)
 
-Az MCP 162 eszközt kínál. Egy ügynök (például a Claude Code) látja és kezelheti az ablakot, illetve ablak nélkül is tudja futtatni a stúdiót.
+Az MCP-n keresztül egy ügynök (például a Claude Code) látja és kezelheti az ablakot, illetve ablak nélkül is tudja futtatni a stúdiót.
 
 1. Telepítsd és indítsd el a [legfrissebb kiadást](https://github.com/timoncool/YuE2-Studio/releases/latest). A `--headless` indítás elrejti az ablakot, csak az értesítési terület ikonja marad. A stúdió tíz perc tétlenség után leáll.
 2. Csatlakoztasd az ügynököt az MCP-kiszolgálóhoz:
