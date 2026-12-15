@@ -56,6 +56,7 @@ pub fn sha256(url: &str) -> Option<&'static str> {
     }
     if let Some(sha) = crate::engine_hip::archive_sha(url)
         .or_else(|| crate::native_music_runtime::sha256(url))
+        .or_else(|| crate::training::linux_trainer_url_sha256(url))
     {
         return Some(sha);
     }
@@ -255,6 +256,20 @@ mod tests {
         std::fs::write(&file, b"an earlier build").unwrap();
         assert!(!holds(&file, &today), "another size is hashed again");
         assert!(!holds(&root.path().join("missing.dll"), &today));
+    }
+
+    #[test]
+    fn both_linux_trainer_archives_match_the_source_pins() {
+        let source: serde_json::Value = serde_json::from_str(include_str!("../../../engines/music-train-source.json")).unwrap();
+        for prefix in ["linux", "linux_cuda12"] {
+            let file = source[format!("{prefix}_asset")].as_str().unwrap();
+            let tag = source["release_tag"].as_str().unwrap();
+            let hash = source[format!("{prefix}_sha256")].as_str().unwrap();
+            assert_eq!(hash.len(), 64);
+            let url = format!("https://github.com/timoncool/YuE2-Studio/releases/download/{tag}/{file}");
+            assert_eq!(sha256(&url), Some(hash));
+            assert_eq!(sha256(&format!("{url}.other")), None);
+        }
     }
 
     #[test]

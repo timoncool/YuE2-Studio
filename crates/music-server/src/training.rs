@@ -801,9 +801,16 @@ pub(super) fn linux_trainer_sha256(asset: &Asset) -> Option<&'static str> {
     if !cfg!(target_os = "linux") || asset.id != "music-train" || asset.kind != AssetKind::Runtime {
         return None;
     }
+    linux_trainer_url_sha256(asset.url)
+}
+
+pub(super) fn linux_trainer_url_sha256(url: &str) -> Option<&'static str> {
+    if !url.starts_with("https://github.com/timoncool/YuE2-Studio/releases/download/hotstep-tools-") {
+        return None;
+    }
     for source in [trainer_source(), retained_source()] {
         for (file, hash) in [(&source.linux_cuda12_asset, &source.linux_cuda12_sha256), (&source.linux_asset, &source.linux_sha256)] {
-            if asset.url == format!("https://github.com/timoncool/YuE2-Studio/releases/download/{}/{file}", source.release_tag) {
+            if !file.is_empty() && hash.len() == 64 && url == format!("https://github.com/timoncool/YuE2-Studio/releases/download/{}/{file}", source.release_tag) {
                 return Some(hash);
             }
         }
