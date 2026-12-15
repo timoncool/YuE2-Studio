@@ -59,6 +59,47 @@ export interface RecipeField {
   off_when?: FieldCondition;
 }
 
+type CatalogueText = Record<string, string> & { en: string };
+
+export interface TrainerRecipeField extends Pick<RecipeField, 'key' | 'kind' | 'min' | 'max' | 'step' | 'choices'> {
+  label: CatalogueText;
+  hint?: Partial<CatalogueText>;
+  default: Recipe[string];
+}
+
+export interface TrainerRecipeSchema {
+  schema: 1;
+  id: string;
+  revision: string;
+  fields: TrainerRecipeField[];
+}
+
+export interface TrainerRecipeSubmission {
+  schema: 1;
+  id: string;
+  revision: string;
+  values: Recipe;
+}
+
+export function trainerRecipeSubmission(schema?: TrainerRecipeSchema, draft?: TrainerRecipeSubmission): TrainerRecipeSubmission | undefined {
+  if (!schema) return undefined;
+  const edited = draft?.id === schema.id && draft.revision === schema.revision ? draft.values : undefined;
+  const values = Object.fromEntries(schema.fields.map(field => [field.key, edited?.[field.key] ?? field.default]));
+  return { schema: 1, id: schema.id, revision: schema.revision, values };
+}
+
+export interface TrainingTrainer {
+  id: string;
+  label: string;
+  version: string;
+  bytes: number;
+  installed: boolean;
+  installed_version?: string | null;
+  supports_native_bases?: boolean;
+  recipe_schema?: TrainerRecipeSchema;
+  recipe_presets?: { id: string; label: CatalogueText; values: Recipe }[];
+}
+
 export type RunStatus = 'running' | 'done' | 'failed' | 'cancelled' | 'interrupted';
 
 export interface TrainingRun {
@@ -117,12 +158,14 @@ export function stepsDone(lastStep: number | undefined, part: TrainingRun['step_
 export interface TrainingState {
   pack: PackFile[];
   pack_ready: boolean;
+  flash_trainer_ready?: boolean;
+  flash_limits?: { max_seconds: number; frames_per_second: number; dit_min_frames: number };
   trainer_weights_ready?: boolean;
   training_shared_weights_ready?: boolean;
-  training_bases?: { id: string; label: string; bytes: number; installed: boolean; note: string }[];
+  training_bases?: { id: string; label: string; bytes: number; installed: boolean; note: string; requires_native_bases?: boolean }[];
   training_base_download?: TrainingState['download'];
   training_own_base_folder?: string;
-  trainers?: { id: string; label: string; version: string; bytes: number; installed: boolean; installed_version?: string | null }[];
+  trainers?: TrainingTrainer[];
   /** The vocal separator the previous recipe's lyric timing needs. */
   separator_ready: boolean;
   recipe_defaults: Recipe;
@@ -205,10 +248,14 @@ export const updateItem = (id: string, item: string, patch: Partial<Pick<Dataset
   call<Dataset>(`/v1/training/datasets/${id}/items/${item}`, json('PATCH', patch));
 export const deleteItem = (id: string, item: string) => call<Dataset>(`/v1/training/datasets/${id}/items/${item}`, { method: 'DELETE' });
 
-export const startRun = (datasetId: string, name: string, recipe: Recipe, trainerId?: string, baseId?: string) =>
-  call<TrainingRun>('/v1/training/runs', json('POST', { dataset_id: datasetId, name, recipe, trainer_id: trainerId, base_id: baseId }));
-export const installTrainingBase = (baseId: string) =>
-  call<{ started: boolean }>(`/v1/training/bases/${encodeURIComponent(baseId)}/install`, { method: 'POST' });
+const recipePayload = (recipe: Recipe, extension?: TrainerRecipeSubmission) => extension ? { ...recipe, extension } : recipe;
+
+export const startRun = (datasetId: string, name: string, recipe: Recipe, trainerId?: string, baseId?: string, extension?: TrainerRecipeSubmission) =>
+  call<TrainingRun>('/v1/training/runs', json('POST', {
+    dataset_id: datasetId, name, recipe: recipePayload(recipe, extension), trainer_id: trainerId, base_id: baseId,
+  }));
+export const installTrainingBase = (baseId: string, trainerId?: string) =>
+  call<{ started: boolean }>(`/v1/training/bases/${encodeURIComponent(baseId)}/install${trainerId ? '?trainer_id=' + encodeURIComponent(trainerId) : ''}`, { method: 'POST' });
 export const cancelTrainingBase = () =>
   call<{ cancelled: boolean }>('/v1/training/bases/cancel', { method: 'POST' });
 export interface RvcBurnStatus {
@@ -224,6 +271,14 @@ export const startRvcBurnTraining = (datasetId: string, name: string, settings: 
   call<TrainingRun>('/v1/training/rvc-burn', json('POST', { dataset_id: datasetId, name, settings }));
 export const installRvcBurnVoice = (runId: string) =>
   call<{ id: string }>(`/v1/training/rvc-burn/${encodeURIComponent(runId)}/install`, { method: 'POST' });
+export const deleteInterruptedRvcRun = (runId: string) =>
+  call<void>(`/v1/training/runs/${encodeURIComponent(runId)}?interrupted_rvc=true`, { method: 'DELETE' });
+export const installFlashTraining = () => call<{ started: boolean }>('/v1/training/hotstep-flash/install', { method: 'POST' });
+export const startFlashTraining = (dataset: Dataset, profile: string, settings: Record<string, number | string>, confirmed: boolean) =>
+  call<TrainingRun>('/v1/training/hotstep-flash', json('POST', {
+    dataset_id: dataset.id, name: dataset.name, flash: { profile, settings }, generate_from_prompts: confirmed,
+  }));
+
 export interface Sa3TrainingStatus {
   cuda: boolean;
   installable: boolean;
@@ -293,7 +348,8 @@ export const prepareDataset = (id: string, request: PrepareRequest) => call<Prep
 export const takeAsIs = (id: string, items?: string[]) => call<Dataset>(`/v1/training/datasets/${id}/take-as-is`, json('POST', { items }));
 export const cancelPrepare = () => call<void>('/v1/training/prepare/cancel', { method: 'POST' });
 /** Starts this run once the preparation at work is done, or no run with null. */
-export const setTrainAfter = (train: { name: string; recipe: Recipe; base_id?: string } | null) => call<void>('/v1/training/prepare/train-after', json('POST', { train }));
+export const setTrainAfter = (train: { name: string; recipe: Recipe; base_id?: string; trainer_id?: string } | null, extension?: TrainerRecipeSubmission) =>
+  call<void>('/v1/training/prepare/train-after', json('POST', { train: train ? { ...train, recipe: recipePayload(train.recipe, extension) } : null }));
 
 /** A file picked or dropped, with the folder it came from inside what was chosen. */
 export interface PickedFile {

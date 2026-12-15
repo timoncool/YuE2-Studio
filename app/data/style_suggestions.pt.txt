@@ -359,6 +359,13 @@ trombone and baritone sax	trombone e saxofone barítono
 trumpet stabs	golpes de trompete
 UK garage bounce	balanço de UK garage
 UK pop rap	pop rap britânico
+dizi	dizi (flauta de bambu)
+erhu	erhu (violino chinês)
+guqin	guqin (cítara chinesa)
+guzheng	guzheng (cítara chinesa)
+hulusi	hulusi (flauta de cabaça)
+sheng	sheng (órgão de boca)
+suona	suona (oboé chinês)
 unhurried phrasing	fraseado sem pressa
 upbeat	animado
 upbeat but sad melody	melodia animada mas triste
@@ -394,5 +401,7 @@ water FX	efeitos de água
 wavesynth layers	camadas de wavesynth
 well-defined rhythm	ritmo bem definido
 wide stereo image	imagem estéreo ampla
+xiao	xiao (flauta vertical)
 xylophone	xilofone
+yangqin	yangqin (saltério chinês)
 youthful street energy	energia jovem de rua

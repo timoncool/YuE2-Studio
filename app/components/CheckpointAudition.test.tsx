@@ -9,6 +9,7 @@ import { TrainingPanel } from './TrainingPanel';
 vi.mock('../context/I18nContext', () => ({
   useI18n: () => ({ t: (key: string) => key, language: 'en', songCount: String }),
 }));
+vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 
 it('opens a newly created training playlist and plays the media for the selected checkpoint step', async () => {

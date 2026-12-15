@@ -4,6 +4,7 @@
     "targets": ["deb", "appimage"],
     "resources": {
       "resources/yue2-cpp": "resources/yue2-cpp",
+      "resources/analysis-tools-linux": "resources/analysis-tools",
       "resources/music-midi": "resources/music-midi"
     },
     "icon": [

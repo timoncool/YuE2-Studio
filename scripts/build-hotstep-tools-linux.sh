@@ -88,9 +88,16 @@ if [[ -z "$variants" ]]; then
     exit 1
 fi
 mapfile -t cpu_targets <<< "$variants"
-cmake --build "$build" --target "$target" ggml-cuda "${cpu_targets[@]}" --parallel "${YUE_BUILD_JOBS:-8}" >&2
+tools=("$target")
+if [[ -f "$checkout/$source_dir/tools/flash-corpus.cpp" ]]; then
+    tools+=(flash-corpus)
+fi
+cmake --build "$build" --target "${tools[@]}" ggml-cuda "${cpu_targets[@]}" --parallel "${YUE_BUILD_JOBS:-$(getconf _NPROCESSORS_ONLN)}" >&2
 
 install -D -m 755 "$build/$target" "$package/music-train"
+if (( ${#tools[@]} > 1 )); then
+    install -m 755 "$build/flash-corpus" "$package/flash-corpus"
+fi
 find "$build" -name 'libggml*.so*' -exec cp -a -t "$package" -- {} +
 if [[ ! -f "$package/libggml-cuda.so" ]]; then
     echo '[ERROR] the trainer build did not produce the ggml CUDA backend' >&2
@@ -105,7 +112,7 @@ for library in libcudart libcublas libcublasLt; do
     fi
     install -m 755 "$from" "$package/$soname"
 done
-for binary in "$package/music-train" "$package"/*.so*; do
+for binary in "$package"/*; do
     [[ ! -L "$binary" ]] || continue
     if [[ $(patchelf --print-rpath "$binary") != '$ORIGIN' ]]; then
         patchelf --set-rpath '$ORIGIN' "$binary"

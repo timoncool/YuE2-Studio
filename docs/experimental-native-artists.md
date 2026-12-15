@@ -1,0 +1,7 @@
+# Experimental native YuE2 artist references
+
+This is a no-training **continuation experiment**, not a verified speaker-cloning feature. The pinned engine (timoncool/yue2.cpp e368dc58bc5e1723458605dcab23fef7a85144d2) supports source_tokens, source_start and source_end. The reference audio is rendered at the beginning of the result; continuation may preserve musical content as well as voice. With no ABC score the engine uses cot=off. Its native semantic tokens are 25 Hz, and the source is a whole-song representation, not isolated singer identity.
+
+In Create, open Artist reference (experimental), select a generated native YuE2 song with replay codes, choose a 5–30 second section containing a clear lead vocal, name and save the reference. The profile is saved locally and depends on that song remaining in the library. Use new style/lyrics, no score or replay codes, one track per request, and a duration longer than the reference. Do not use RVC or instrumental mode. Clear the artist to restore ordinary generation.
+
+Test the same reference with different lyrics, genre and random seeds, at 5, 15 and 30 seconds. Listen to the section after the reference and compare singer timbre, melody, lyrics and quality against an unconditioned baseline. Do not claim reliable artist identity or remove the prefix automatically before verifying the actual transition. Imported audio and isolated vocal tokenization are not wired in this experiment. No model training or engine update is performed.

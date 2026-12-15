@@ -42,12 +42,12 @@ audio-post = { path = "../audio-post" }
 music-core = { path = "../music-core" }
 music-engine = { path = "../music-engine" }
 flate2.workspace = true
-lofty = "0.25.4"
+lofty = "0.26"
 # The pattern a track without a cover of its own wears (DiceBear, CC0 styles), and
 # the PNG it is written into the track as.
-dicebear-core = "=11.0.0-rc.3"
-dicebear-styles = { version = "=11.0.0-rc.3", default-features = false, features = ["waves", "squircles", "blobs", "constellation", "disco", "glass", "identicon", "landscape", "loops", "marbles", "patchwork", "planets", "rings", "shadows", "shape-grid", "shapes", "slice", "stack", "stripes", "triangles", "weave"] }
-resvg = { version = "0.50", default-features = false }
+dicebear-core = "=11.2.0"
+dicebear-styles = { version = "=11.2.0", default-features = false, features = ["waves", "squircles", "blobs", "constellation", "disco", "glass", "identicon", "landscape", "loops", "marbles", "patchwork", "planets", "rings", "shadows", "shape-grid", "shapes", "slice", "stack", "stripes", "triangles", "weave"] }
+resvg = { version = "0.51", default-features = false }
 reqwest.workspace = true
 hyper-util.workspace = true
 http.workspace = true
@@ -78,12 +78,15 @@ lzma-rust2.workspace = true
 
 [target.'cfg(unix)'.dependencies]
 # Loads system libsoxr on Unix and queries Vulkan video memory on Linux.
-libloading = "0.8"
+libloading = "0.9"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys = { workspace = true, features = ["Win32_Storage_FileSystem"] }
 # The model folders moved to another disk leave a junction where they were (model_storage).
 junction = "2.1"
+
+[target.'cfg(windows)'.dev-dependencies]
+windows-sys = { workspace = true, features = ["Win32_System_IO", "Win32_System_Ioctl"] }
 
 [dev-dependencies]
 roxmltree = "0.21"

@@ -195,7 +195,7 @@ pub fn tags(path: &Path) -> FileTags {
     found
 }
 
-fn open_format(path: &Path) -> Result<Box<dyn FormatReader>> {
+pub(super) fn open_format(path: &Path) -> Result<Box<dyn FormatReader>> {
     let file = File::open(path).with_context(|| format!("open {}", path.display()))?;
     probe(Box::new(file), path.extension().and_then(|value| value.to_str()))
 }

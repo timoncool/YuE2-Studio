@@ -5,8 +5,9 @@ import { NumberField } from '../NumberField';
 import { FieldLabel } from './FieldLabel';
 
 /** An empty value displays the engine default until the slider or value field is changed. */
-export function SliderField({ label, value, fallback, min, max, step, suffix, onChange, disabled, format }: {
+export function SliderField({ label, hint, value, fallback, min, max, step, suffix, onChange, disabled, format }: {
   label: string;
+  hint?: string;
   value: string;
   fallback: number;
   min: number;
@@ -25,7 +26,7 @@ export function SliderField({ label, value, fallback, min, max, step, suffix, on
   return (
     <div className={disabled ? 'opacity-50' : undefined}>
       <div className="flex items-baseline justify-between gap-2">
-        <FieldLabel>{label}</FieldLabel>
+        <FieldLabel hint={hint}>{label}</FieldLabel>
         <span className="flex items-center text-[11px] tabular-nums text-zinc-600 dark:text-zinc-300">
           <NumberField value={shown} min={min} max={max} step={step} label={label} disabled={disabled}
             format={format ?? (number => `${number.toFixed(decimals)}${suffix ?? ''}`)} onChange={number => onChange(String(number))} />

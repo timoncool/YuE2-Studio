@@ -1,10 +1,27 @@
 {
   "hub": {
     "yue2-cpp": {
-      "tags": [
-        "yue2",
-        "lora"
+      "search": ["yue2"],
+      "bases": ["m-a-p/YuE2-3B", "Comfy-Org/YuE2"],
+      "tags": ["yue2", "lora"]
+    },
+    "acestep-cpp": {
+      "search": ["ace-step", "acestep", "ace_step"],
+      "bases": [
+        "ACE-Step/Ace-Step1.5",
+        "ACE-Music/Ace-Step1.5",
+        "ACE-Music/acestep-v15-xl-base",
+        "ACE-Music/acestep-v15-xl-sft",
+        "ACE-Music/acestep-v15-xl-turbo"
       ]
+    },
+    "minimaxmusic-cpp": {
+      "search": ["minimax-music", "minimax_music", "minimaxmusic", "minimax music"],
+      "bases": ["MiniMaxAI/MiniMax-Music3"]
+    },
+    "ace-music-v1-flash": {
+      "search": ["ace-music-v1-flash", "ace_music_v1_flash", "acemusic-v1-flash"],
+      "bases": ["ACE-Music/ACE-Music-V1-Flash"]
     }
   },
   "version": 1,
@@ -327,7 +344,7 @@
         {
           "url": "https://huggingface.co/atomtanstudio/lora-library/resolve/b5727622224c267030be0054464d953188edba49/yue2/oldschoolhiphop/sv_oldschoolhiphop.safetensors",
           "file": "sv_oldschoolhiphop.safetensors",
-          "bytes": 234969024
+          "bytes": 234969032
         }
       ]
     },
@@ -1571,6 +1588,320 @@
           "url": "https://huggingface.co/ntc-ai/yue2-particle-sliders/resolve/31649319eee53e6da999cc4aff3e081d213f7911/distilled-rank8-v2/native/lofi_v2_distilled_rank8.safetensors",
           "file": "lofi_v2_distilled_rank8.safetensors",
           "bytes": 12891944
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-shofar",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/instruments/shofar-yt-r16",
+      "trigger": "shofar",
+      "name": {
+        "en": "Shofar",
+        "ru": "Шофар",
+        "zh": "羊角号",
+        "ja": "ショファー",
+        "ko": "쇼파르",
+        "pt": "Shofar",
+        "hu": "Sófár",
+        "de": "Schofar"
+      },
+      "description": {
+        "en": "Start the style description with shofar. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Начните описание стиля с shofar. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "在风格描述开头加上 shofar。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "スタイル説明の先頭に shofar を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "스타일 설명을 shofar(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Comece a descrição do estilo com shofar. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "A stílusleírás elejére írja be: shofar. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Beginne die Stilbeschreibung mit shofar. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 1,
+        "nar": 1
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/instruments/shofar-yt-r16/shofar-yt-r16-e110.safetensors",
+          "file": "shofar-yt-r16-e110.safetensors",
+          "bytes": 58780032,
+          "sha256": "a4a4d15e5417b1a6b92431d8f5cb54d33802619812847860e7910c11e95434c4"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-duduk",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/instruments/duduk-yt-r16",
+      "trigger": "duduk",
+      "name": {
+        "en": "Duduk",
+        "ru": "Дудук",
+        "zh": "杜杜克管",
+        "ja": "ドゥドゥク",
+        "ko": "두둑",
+        "pt": "Duduk",
+        "hu": "Duduk",
+        "de": "Duduk"
+      },
+      "description": {
+        "en": "Start the style description with duduk. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Начните описание стиля с duduk. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "在风格描述开头加上 duduk。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "スタイル説明の先頭に duduk を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "스타일 설명을 duduk(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Comece a descrição do estilo com duduk. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "A stílusleírás elejére írja be: duduk. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Beginne die Stilbeschreibung mit duduk. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 1,
+        "nar": 1
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/instruments/duduk-yt-r16/duduk-yt-r16-e140.safetensors",
+          "file": "duduk-yt-r16-e140.safetensors",
+          "bytes": 58780032,
+          "sha256": "bd774670dae5bb22248fcf215d3269d4e113e978bb83816bab54f9ef52ffec1d"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-f-contralto-154",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-154",
+      "name": {
+        "en": "Russian contralto · 154 Hz",
+        "ru": "Русское контральто · 154 Гц",
+        "zh": "俄语女低音 · 154 赫兹",
+        "ja": "ロシア語のコントラルト · 154 Hz",
+        "ko": "러시아어 콘트랄토 · 154 Hz",
+        "pt": "Contralto russo · 154 Hz",
+        "hu": "Orosz alt · 154 Hz",
+        "de": "Russischer Alt · 154 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-154/voice-ru-f-contralto-154-e026.safetensors",
+          "file": "voice-ru-f-contralto-154-e026.safetensors",
+          "bytes": 58780120,
+          "sha256": "6baf6ec96f3fc4c43949de3e3796cbbd481edbc87261ea20b2643edafb215422"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-f-contralto-167",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-167",
+      "name": {
+        "en": "Russian contralto · 167 Hz",
+        "ru": "Русское контральто · 167 Гц",
+        "zh": "俄语女低音 · 167 赫兹",
+        "ja": "ロシア語のコントラルト · 167 Hz",
+        "ko": "러시아어 콘트랄토 · 167 Hz",
+        "pt": "Contralto russo · 167 Hz",
+        "hu": "Orosz alt · 167 Hz",
+        "de": "Russischer Alt · 167 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-167/voice-ru-f-contralto-167-e029.safetensors",
+          "file": "voice-ru-f-contralto-167-e029.safetensors",
+          "bytes": 58780120,
+          "sha256": "f17086d2d64876ac44f962a4d9b9bef10ed98ef2cb57f4b0f79ee2b6bd314eb2"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-f-contralto-171",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-171",
+      "name": {
+        "en": "Russian contralto · 171 Hz",
+        "ru": "Русское контральто · 171 Гц",
+        "zh": "俄语女低音 · 171 赫兹",
+        "ja": "ロシア語のコントラルト · 171 Hz",
+        "ko": "러시아어 콘트랄토 · 171 Hz",
+        "pt": "Contralto russo · 171 Hz",
+        "hu": "Orosz alt · 171 Hz",
+        "de": "Russischer Alt · 171 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-f-contralto-171/voice-ru-f-contralto-171-e029.safetensors",
+          "file": "voice-ru-f-contralto-171-e029.safetensors",
+          "bytes": 58780120,
+          "sha256": "e3ba8a2b981ec502ac0d9f036ee3c5343bb6fffd67f56ecfd4cddb4c1f0ffda1"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-m-baritenor-117",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-baritenor-117",
+      "name": {
+        "en": "Russian baritenor · 117 Hz",
+        "ru": "Русский баритенор · 117 Гц",
+        "zh": "俄语男中高音 · 117 赫兹",
+        "ja": "ロシア語のバリテナー · 117 Hz",
+        "ko": "러시아어 바리테너 · 117 Hz",
+        "pt": "Baritenor russo · 117 Hz",
+        "hu": "Orosz baritenor · 117 Hz",
+        "de": "Russischer Baritenor · 117 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-baritenor-117/voice-ru-m-baritenor-117-e029.safetensors",
+          "file": "voice-ru-m-baritenor-117-e029.safetensors",
+          "bytes": 58780112,
+          "sha256": "a3e249d894c9c6e274a992a459f2d903d2cefd7decf73e77c8cfed37db296452"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-m-baritenor-127",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-baritenor-127",
+      "name": {
+        "en": "Russian baritenor · 127 Hz",
+        "ru": "Русский баритенор · 127 Гц",
+        "zh": "俄语男中高音 · 127 赫兹",
+        "ja": "ロシア語のバリテナー · 127 Hz",
+        "ko": "러시아어 바리테너 · 127 Hz",
+        "pt": "Baritenor russo · 127 Hz",
+        "hu": "Orosz baritenor · 127 Hz",
+        "de": "Russischer Baritenor · 127 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-baritenor-127/voice-ru-m-baritenor-127-e026.safetensors",
+          "file": "voice-ru-m-baritenor-127-e026.safetensors",
+          "bytes": 58780112,
+          "sha256": "4e19d4d8c47fef353efc3ac383dd372846b6834228dae3fdc5b843a3f62f3b65"
+        }
+      ]
+    },
+    {
+      "id": "yue2-ruach-voice-ru-m-bass-82",
+      "engine": "yue2-cpp",
+      "kind": "sound",
+      "author": "goldhub",
+      "page": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/tree/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-bass-82",
+      "name": {
+        "en": "Russian bass · 82 Hz",
+        "ru": "Русский бас · 82 Гц",
+        "zh": "俄语男低音 · 82 赫兹",
+        "ja": "ロシア語のバス · 82 Hz",
+        "ko": "러시아어 베이스 · 82 Hz",
+        "pt": "Baixo russo · 82 Hz",
+        "hu": "Orosz basszus · 82 Hz",
+        "de": "Russischer Bass · 82 Hz"
+      },
+      "description": {
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+      },
+      "scales": {
+        "ar": 0.45,
+        "nar": 0.35
+      },
+      "files": [
+        {
+          "url": "https://huggingface.co/goldhub/Ruach_Studio_LoRAs/resolve/20434a90765bf453181e7e852654d76d9b63dc0e/voices/voice-ru-m-bass-82/voice-ru-m-bass-82-e029.safetensors",
+          "file": "voice-ru-m-bass-82-e029.safetensors",
+          "bytes": 58780104,
+          "sha256": "b7b2f04f3df40855ef9b782979c39fe459397fd98fcd0954af52267367bae872"
         }
       ]
     }

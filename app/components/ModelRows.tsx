@@ -7,9 +7,10 @@ import { musicSourceStrings } from '../i18n/musicSource';
 import type { CatalogueModel } from '../services/studioQueries';
 import { AudioCppModelInstall } from './HeartMuLaControls';
 import { CatalogBadge } from './kit/Catalog';
+import { managedRecipe, type RecipeEngine } from '../services/musicRecipes';
 
 export type ModelVariant = {
-  engine: 'audio.cpp' | 'hotstep';
+  engine: RecipeEngine;
   engineName: string;
   catalogue: string;
   model: CatalogueModel & { description?: string };
@@ -23,8 +24,9 @@ export type ModelVariant = {
 };
 
 export function modelInstallPath(engine: ModelVariant['engine'], path?: string | null) {
+  if (managedRecipe(engine) && path === `/v1/music/recipes/${engine}/install`) return path;
   if (engine === 'audio.cpp' && path === '/v1/music/audio-cpp/models/install') return path;
-  if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9-]+\/)?install$/.test(path)) return path;
+  if (engine === 'hotstep' && path && /^\/v1\/music\/native\/hotstep\/(?:[a-z0-9_-]+\/)?install$/.test(path)) return path;
 }
 
 export function ModelRow({ engine, title, description, status, children }: {

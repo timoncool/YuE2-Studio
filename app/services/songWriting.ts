@@ -178,3 +178,18 @@ export function writerInstruction(idea: string, language: string, lines: string,
   return [idea.trim(), language.trim() && `Write the sung lyrics in ${language.trim()} and name that vocal language first in the style.`,
     lines && `Write exactly ${lines} sung lines in total, excluding section tags. Repeat the chorus where the song repeats it.`, extra.trim()].filter(Boolean).join('\n\n');
 }
+
+/** Continue numbered sections without rewriting the existing lyrics or filling gaps. */
+export function nextVerseTag(lyrics: string): string {
+  let highest = 0n;
+  let plain = false;
+  for (const match of lyrics.matchAll(/^[ \t]*\[verse(?:[ \t]+(\d+))?\][ \t]*\r?$/gim)) {
+    if (!match[1]) {
+      plain = true;
+      continue;
+    }
+    const number = BigInt(match[1]);
+    if (number > highest) highest = number;
+  }
+  return plain && highest === 0n ? '[Verse]' : `[Verse ${highest + 1n}]`;
+}

@@ -359,6 +359,13 @@ trombone and baritone sax	长号与上低音萨克斯
 trumpet stabs	小号短促重音
 UK garage bounce	英国车库律动
 UK pop rap	英国流行说唱
+dizi	笛子
+erhu	二胡
+guqin	古琴
+guzheng	古筝
+hulusi	葫芦丝
+sheng	笙
+suona	唢呐
 unhurried phrasing	从容的乐句
 upbeat	轻快
 upbeat but sad melody	轻快却忧伤的旋律
@@ -394,5 +401,7 @@ water FX	水声音效
 wavesynth layers	波形合成器层
 well-defined rhythm	清晰的节奏
 wide stereo image	宽广的立体声场
+xiao	箫
 xylophone	木琴
+yangqin	扬琴
 youthful street energy	青春街头活力

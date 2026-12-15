@@ -25,6 +25,16 @@ describe('YuE2 strings', () => {
 const SIBLING_STUDIOS = new Set(['studioMiniMax', 'legacyLibraryTitle']);
 
 describe('merged interface strings', () => {
+  it('describes the Simple mode writing assistant without promising the Studio score editor', async () => {
+    const { translations } = await import('./translations');
+    for (const [language, strings] of Object.entries(translations)) {
+      expect(strings.assistantHint, language).toContain('YuE2');
+      expect(strings.assistantOptionalPurpose?.trim(), language).toBeTruthy();
+      expect(`${strings.assistantHint} ${strings.assistantOptionalPurpose}`, language)
+        .not.toMatch(/score|partitur|партитур|乐谱|楽譜|악보|kott/i);
+    }
+  });
+
   it('nothing the interface shows names the forked-from model', async () => {
     const { translations } = await import('./translations');
     const leaks: string[] = [];

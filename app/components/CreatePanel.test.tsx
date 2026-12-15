@@ -1,8 +1,11 @@
 import React, { Activity, act } from 'react';
+import { readFileSync } from 'node:fs';
 import { createRoot, type Root } from 'react-dom/client';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { Song, YueRequest } from '../types';
+import type { MusicRecipe } from '../services/musicRecipes';
+import { mapNativeLibrarySong } from '../services/nativeLibrary';
 import { useGenerations } from '../services/generations';
 import { fetchAdapters } from '../services/adapters';
 import { afterGenerationPause } from '../services/generationPause';
@@ -27,6 +30,7 @@ const backingTempo = vi.fn();
 const backingHarmony = vi.fn();
 let scoreSeconds = 0;
 let ready = true;
+let panelLanguage = 'en';
 let enginePaused = false;
 let configured = false;
 let assistantAvailable = false;
@@ -35,7 +39,7 @@ let setupExtras: Record<string, unknown> = {};
 let useRealScoreSoundSource = false;
 vi.mock('../context/I18nContext', async original => ({
   ...await original<typeof import('../context/I18nContext')>(),
-  useI18n: () => ({ language: 'en', t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint'
+  useI18n: () => ({ language: panelLanguage, t: (key: string) => key === 'coverFromLibraryHint' || key === 'chordBedHint' || key === 'chordBedPickHint'
     || key === 'scoreVariant' || key === 'scoreStrayColonsFixed' || key === 'scoreHeaderFixedLines' ? yue2.en[key] : key,
     songCount: (count: number) => `${count} songs` }),
 }));
@@ -53,7 +57,8 @@ vi.mock('../services/studioQueries', async original => ({
 vi.mock('../services/mcpBridge', () => ({
   useBridgeCommand: (name: string, handler: (args: Record<string, unknown>) => unknown) => bridgeCommands.set(name, handler),
 }));
-vi.mock('../services/transcription', () => ({
+vi.mock('../services/transcription', async importOriginal => ({
+  ...await importOriginal<typeof import('../services/transcription')>(),
   composeScore: (...args: unknown[]) => composeScore(...args),
   composePlans: (...args: unknown[]) => composePlans(...args),
   transcribe: (...args: unknown[]) => transcribe(...args),
@@ -111,12 +116,17 @@ vi.mock('./midi/MidiEditor', () => ({
 vi.mock('./MidiImportDialog', () => ({
   MidiImportDialog: ({ initial, initialFile, onOpen }: React.ComponentProps<typeof import('./MidiImportDialog')['MidiImportDialog']>) =>
     <div role="dialog" aria-label="MIDI import">{initial?.name ?? initialFile?.name}
-      {initialFile && <button onClick={() => onOpen({ abc: 'X:1\nK:D\nDEFG|', lyrics: null, summary: '', mode: 'full' })}>Apply fixture MIDI</button>}
+      {initialFile && <button onClick={() => onOpen({
+        abc: 'X:1\nK:D\nDEFG|', lyrics: null, summary: '', mode: 'full',
+        editorMidi: initialFile.name === 'precise.mid' ? smf(0xff, 0x51, 3, 7, 0xa1, 0xff) : undefined,
+      })}>Apply fixture MIDI</button>}
     </div>,
 }));
 vi.mock('./kit/SoundSource', async original => {
-  const { SoundSource } = await original<typeof import('./kit/SoundSource')>();
+  const actual = await original<typeof import('./kit/SoundSource')>();
+  const { SoundSource } = actual;
   return {
+    ...actual,
     SoundSource: (props: React.ComponentProps<typeof SoundSource>) => {
       if (useRealScoreSoundSource || (props.place !== 'score-mic' && props.place !== 'score-track')) return <SoundSource {...props} />;
       return <div data-sound-sources={props.sources?.join(',')}>
@@ -162,6 +172,7 @@ const smf = (...values: number[]) => new Uint8Array(values).buffer;
 const bytesOf = (buffer: ArrayBuffer | null | undefined) => (buffer ? Array.from(new Uint8Array(buffer)) : null);
 
 beforeEach(() => {
+  panelLanguage = 'en';
   sent.length = 0;
   editorSources.length = 0;
   draftRecord.current = null;
@@ -201,14 +212,14 @@ afterEach(() => {
 
 const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
 
-type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: { song: Song; timestamp: number } | null; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
+type PanelProps = Pick<React.ComponentProps<typeof CreatePanel>, 'musicEngine' | 'onMusicEngineChange' | 'onOpenEngines' | 'onCancelJob' | 'activeJobCount' | 'queueBusy' | 'generationPaused'> & Partial<Pick<React.ComponentProps<typeof CreatePanel>, 'playlists' | 'playlistId' | 'onChoosePlaylist'>> & { initialData?: React.ComponentProps<typeof CreatePanel>['initialData']; visible?: boolean; request?: React.ComponentProps<typeof CreatePanel>['request']; onGenerate?: (request: YueRequest) => void };
 function ScoreQueueTestPanel(props: PanelProps) {
   const queueBusy = props.queueBusy ?? Boolean(props.activeJobCount);
   const queuedScoreComposition = useScoreCompositionQueue(queueBusy, true);
   return (
     <Activity mode={props.visible === false ? 'hidden' : 'visible'}>
       <CreatePanel musicEngine={props.musicEngine} onMusicEngineChange={props.onMusicEngineChange} onOpenEngines={props.onOpenEngines} onCancelJob={props.onCancelJob} onGenerate={props.onGenerate ?? (request => sent.push(request))} isGenerating={Boolean(props.activeJobCount)} queueBusy={queueBusy} queuedScoreComposition={queuedScoreComposition} activeJobCount={props.activeJobCount} request={props.request} initialData={props.initialData ?? null}
-        playlists={props.playlists ?? []} onCreatePlaylist={async () => null} playlistId={props.playlistId ?? ''} onChoosePlaylist={props.onChoosePlaylist ?? (() => undefined)} />
+        generationPaused={props.generationPaused} playlists={props.playlists ?? []} onCreatePlaylist={async () => null} playlistId={props.playlistId ?? ''} onChoosePlaylist={props.onChoosePlaylist ?? (() => undefined)} />
     </Activity>
   );
 }
@@ -393,6 +404,23 @@ it('inserts the keypad stress mark through native editing and syncs the undo inp
   } finally {
     Reflect.deleteProperty(document, 'execCommand');
   }
+});
+
+it('appends after the highest verse number without filling gaps or renumbering existing sections', async () => {
+  const lyrics = '[Verse 1]\nFirst\n\n[Chorus]\nRefrain\n\n[verse 2]\nSecond';
+  localStorage.setItem('studio.createDraft', JSON.stringify({ lyrics }));
+  act(() => root.render(panel({})));
+  await flush();
+  const box = field('textarea[aria-label="lyrics"]')!;
+  click(buttonNamed('[Verse 3]')!);
+  expect(box.value).toBe(`${lyrics}\n\n[Verse 3]\n`);
+  expect(buttonNamed('[Verse 4]')).toBeTruthy();
+  type(box, '[Verse 1]\nFirst\n[Verse 3]\nThird');
+  click(buttonNamed('[Verse 4]')!);
+  expect(box.value).toBe('[Verse 1]\nFirst\n[Verse 3]\nThird\n\n[Verse 4]\n');
+  type(box, '[Verse]\nPlain');
+  click(buttonNamed('[Verse]')!);
+  expect(box.value).toBe('[Verse]\nPlain\n\n[Verse]\n');
 });
 
 it('keeps appending quick tags after keyboard focus alone', async () => {
@@ -588,8 +616,10 @@ it('applies a measured backing tempo only when confirmed', async () => {
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: 'X:1\nK:C\nC|', lyrics: 'one line' } })));
   await flush();
   openScoreSource('bed');
-  expect(host.textContent).toContain('Not sure of the tempo or key? “Measure backing tempo” and “Analyze backing harmony” will suggest them.');
+  expect(host.textContent).toContain('Select a backing track below');
+  expect(host.textContent).not.toContain('Measure backing tempo');
   pickSong('Sing over a library backing track', 'Instrumental recording');
+  expect(host.textContent).toContain('Not sure of the tempo or key? “Measure backing tempo” and “Analyze backing harmony” will suggest them.');
   const bpm = field('input[inputmode="numeric"]')!;
   const previous = bpm.value;
   click(buttonNamed('Measure backing tempo')!);
@@ -628,6 +658,8 @@ it('queues the other five readings with exactly one score and one pair of seeds'
   act(() => root.render(panel({ request: { id: 1, kind: 'score', abc, lyrics: 'one line' } })));
   await flush();
   chooseOption('Performance', 'Tight');
+  const existing = buttonNamed('Create variations (5)');
+  if (!existing) click(buttonNamed('advanced')!);
   const button = buttonNamed('Create variations (5)')!;
   expect(button.disabled).toBe(false);
   click(button);
@@ -644,20 +676,19 @@ it('queues the other five readings with exactly one score and one pair of seeds'
 it('uses explicit controls for the YuE2 engine and follows the shared paused state', async () => {
   act(() => root.render(panel({ onMusicEngineChange: vi.fn() })));
   await flush();
-  openModelSettings();
-  click(buttonNamed('Pause YuE2 engine')!);
+  click(buttonNamed('Unload engine')!);
   await flush();
   expect(fetch).toHaveBeenCalledWith('/engine/pause', { method: 'POST' });
 
   enginePaused = true;
   act(() => root.render(panel({})));
-  expect(host.textContent).toContain('YuE2 engine paused');
-  click(buttonNamed('Resume YuE2 engine')!);
+  expect(host.textContent).toContain('Engine unloaded');
+  click(buttonNamed('Load engine')!);
   await flush();
   expect(fetch).toHaveBeenCalledWith('/engine/resume', { method: 'POST' });
 
   act(() => root.render(panel({ musicEngine: 'openrouter' })));
-  expect(buttonNamed('Resume YuE2 engine')).toBeUndefined();
+  expect(buttonNamed('Load engine')).toBeUndefined();
 });
 
 it.each([null, 'singer.index'])('snapshots the automatic voice replacement with index %s', async indexName => {
@@ -809,12 +840,13 @@ describe('pauses between repeated generations (#261)', () => {
     expect(sent).toHaveLength(1);
   });
 
-  it('hides the pause while the mode is off and shows the run only after Create', () => {
+  it('hides the pause while the mode is off and shows an armed state before Create', () => {
     click(foreverSwitch());
     expect(document.querySelector('[role="group"][aria-label="Pause"]')).toBeNull();
     click(foreverSwitch());
     expect(document.querySelector('[role="group"][aria-label="Pause"]')).not.toBeNull();
-    expect(host.textContent).not.toContain('Without stopping');
+    expect(host.textContent).toContain('Continuous generation armed');
+    expect(buttonNamed('Stop')).toBeDefined();
     click(buttonNamed('create')!);
     expect(host.textContent).toContain('Without stopping');
   });
@@ -1159,6 +1191,17 @@ describe('ACE source analysis', () => {
     const codes = [...host.querySelectorAll('label')].find(label => label.firstElementChild?.textContent === 'aceCodes');
     expect(codes?.querySelector('textarea')?.value).toBe('3,4');
   });
+});
+
+it('lets a MIDI file supply a cover score before installing the audio transcriber', async () => {
+  vi.stubGlobal('fetch', vi.fn(async () => Response.json({ catalog: { transcriber: false } })));
+  act(() => root.render(panel({})));
+  await flush();
+  click(buttonNamed('coverMode')!);
+  await flush();
+  expect(buttonNamed('coverPickMidi')?.disabled).toBe(false);
+  expect(buttonNamed('Finish fixture recording')?.disabled).toBe(true);
+  expect(host.textContent).toContain('transcriberMissing');
 });
 
 it('reads a captured window WAV through the existing cover transcription and score form', async () => {
@@ -1732,6 +1775,21 @@ describe('Create score card', () => {
       click(buttonNamed('close editor')!);
     };
 
+    it('keeps a locally applied MIDI and both exact seeds across genre and lyric edits', async () => {
+      draft({ lyrics: 'Original words' });
+      act(() => root.render(panel({})));
+      await flush();
+      const marked = opening + '\n%yue2-words 0123456789abcdef';
+      await applyFromEditor(smf(9, 7), marked);
+      act(() => { bridgeCommands.get('create_set')!({ fields: { seed: 0, lm_seed: 123, randomize_seed: false } }); });
+      type(field('textarea[aria-label="styleCardTitle"]')!, 'jazz');
+      type(field('textarea[aria-label="lyrics"]')!, 'Rewritten words');
+      await flush();
+      click(buttonNamed('create')!);
+      expect(sent.at(-1)).toMatchObject({ style: 'jazz', lyrics: 'Rewritten words', abc: marked + ' keep', seed: 0, lm_seed: 123 });
+      expect(bytesOf(draftRecord.current?.midi)).toEqual([9, 7]);
+    });
+
     it('keeps the complete MIDI beside the ABC across Apply and reopening, and sends only the ABC to the engine', async () => {
       draft();
       act(() => root.render(panel({})));
@@ -1752,6 +1810,33 @@ describe('Create score card', () => {
       expect(sent[0].abc).toBe(applied);
       expect(Object.keys(sent[0]).filter(key => /midi/i.test(key))).toEqual([]);
       expect(JSON.stringify(sent[0])).not.toContain('AQIDBA');
+    });
+
+    it('replaces the MIDI tempo even for identical ABC, restores it on undo, and drops it on a text edit (#667)', async () => {
+      draft();
+      act(() => root.render(panel({})));
+      await flush();
+      const importSong = async (name: string) => {
+        openScoreSource('midi');
+        await uploadScore(new File([another], name));
+        click(buttonNamed('Apply fixture MIDI')!);
+        await flush();
+      };
+      await importSong('precise.mid');
+      const first = draftRecord.current!;
+      expect(bytesOf((await openEditor()).midi)).toEqual([0xff, 0x51, 3, 7, 0xa1, 0xff]);
+      click(buttonNamed('close editor')!);
+      await importSong('ordinary.mid');
+      expect(draftRecord.current).toMatchObject({ abc: first.abc, midi: null });
+      expect(draftRecord.current!.draftId).not.toBe(first.draftId);
+      click(buttonNamed('scoreUndo')!);
+      await flush();
+      expect(bytesOf(draftRecord.current!.midi)).toEqual(bytesOf(first.midi));
+      type(abcField()!, another.replace('K:D', 'Q:1/4=144\nK:D'));
+      await flush();
+      const next = await openEditor();
+      expect(next.abc).toContain('Q:1/4=144');
+      expect(next.midi).toBeNull();
     });
 
     it('follows the record after a restart: its ABC and complete MIDI, not the older localStorage copy', async () => {
@@ -1871,6 +1956,46 @@ describe('Create score card', () => {
     expect(composeScore).not.toHaveBeenCalled();
   });
 
+  it.each(['styleCardTitle', 'lyrics'])('keeps an edited melody and the resolved seeds after changing %s', async label => {
+    const marked = opening.replace('K:C', '%yue2-words 0123456789abcdef\nK:C');
+    const song = { title: 'Take', style: 'folk', lyrics: 'Words', ditModel: 'yue2-cpp',
+      generationParams: { abc: marked, seed: 0, lm_seed: 4294967295 } } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    type(field(`textarea[aria-label="${label}"]`)!, 'New words');
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)).toMatchObject({
+      abc: marked.replace('0123456789abcdef', '0123456789abcdef keep'), seed: 0, lm_seed: 4294967295,
+    });
+  });
+
+  it('does not auto-approve a foreign score after changing genre or words', async () => {
+    draft({ lyrics: 'Own lyrics' });
+    act(() => root.render(panel({})));
+    await flush();
+    const marked = another + '\n%yue2-words 0123456789abcdef';
+    act(() => { bridgeCommands.get('score_open_abc')!({ abc: marked }); });
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'jazz');
+    type(field('textarea[aria-label="lyrics"]')!, 'Other lyrics');
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { abc: marked } });
+  });
+
+  it('respects an explicit Keep opt-out and a change of notation mode on reuse', async () => {
+    const marked = opening + '\n%yue2-words 0123456789abcdef';
+    const song = { title: 'Take', style: 'folk', lyrics: 'Words', ditModel: 'yue2-cpp',
+      generationParams: { abc: marked, seed: 7, lm_seed: 42, cot: 'full' } } as Song;
+    act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+    await flush();
+    act(() => { bridgeCommands.get('create_set')!({ fields: { cot: 'melody' } }); });
+    expect(notation()).toBe(marked);
+    act(() => { bridgeCommands.get('create_set')!({ fields: { cot: 'full', lyrics: 'New words' } }); });
+    expect(notation()).toBe(marked + ' keep');
+    const label = [...host.querySelectorAll('label')].find(node => node.textContent === 'Keep the edited score for new words');
+    act(() => label!.querySelector<HTMLInputElement>('input[type="checkbox"]')!.click());
+    type(field('textarea[aria-label="styleCardTitle"]')!, 'jazz');
+    expect(bridgeCommands.get('create_get')!({})).toMatchObject({ request: { abc: marked, seed: 7, lm_seed: 42 } });
+  });
+
   it('sets and removes the keep flag on an edited score without changing its notes', async () => {
     const marked = opening.replace('K:C', '%yue2-words 0123456789abcdef\nK:C');
     const kept = marked.replace('0123456789abcdef', '0123456789abcdef keep');
@@ -1918,6 +2043,29 @@ describe('Create score card', () => {
     expect(notation()).toBe(edited);
     expect(second.textContent).toContain('scoreVariantEdited');
     expect(JSON.parse(localStorage.getItem('studio.createDraft')!)).not.toHaveProperty('plans');
+  });
+
+  it.each([
+    [true, 'X:1\nK:C\nGABC|', 'X:1\nK:C\nGABC|'],
+    [true, 'X:1\nK:C\nC2DEF|', opening],
+    [true, 'X:1\nK:D\nGABC|', opening],
+    [true, 'X:1\nK:C\nGABC|\nw: new', opening],
+    [false, 'X:1\nK:C\nC2DEF|', 'X:1\nK:C\nC2DEF|'],
+  ] as const)('applies a score revision only within its selected scope (%s, %s)', async (locked, candidate, expected) => {
+    assistantAvailable = true;
+    act(() => root.render(panel({ request: { id: 1, kind: 'score', abc: opening, lyrics: 'one line' } })));
+    await flush();
+    const toggle = host.querySelector<HTMLInputElement>('input[aria-label="scorePitchOnly"]')!;
+    expect(toggle.checked).toBe(false);
+    if (locked) click(toggle);
+    type(field('[aria-label="scoreEditPlaceholder"]')!, 'Raise notes');
+    const reply = { draft: { abc: candidate, lyrics: 'other words' } };
+    vi.mocked(fetch).mockImplementation(async url => url === '/v1/assistant/write/stream'
+      ? new Response('data: ' + JSON.stringify(reply) + '\n\n') : Response.json({}));
+    click(buttonNamed('scoreEditApply')!);
+    await flush();
+    expect(notation()).toBe(expected);
+    if (locked) expect(field('textarea[aria-label="lyrics"]')!.value).toBe('one line');
   });
 
   it('locks editing for a kept composition and undo restores the lock', async () => {
@@ -2345,10 +2493,18 @@ it('keeps compatible native ACE LoRA separate and restores its saved scale', asy
   expect(field('input[aria-label="ACE XL Synthwave"]')).toBeTruthy();
 
   const saved = { ditModel: 'acestep-cpp', lmModel: 'balanced', title: 'Saved take',
-    style: 'bright folk', lyrics: 'verse', generationParams: { adapters: [{ name: 'ace-xl', scale: 0.35 }] } } as Song;
+    style: 'bright folk', lyrics: '[Verso]\n¿Dónde está el niño? (Aquí)\n¡Mi corazón!', durationSeconds: 38.8,
+    generationParams: { adapters: [{ name: 'ace-xl', scale: 0.35 }], seed: 0, duration_seconds: 40, steps: 22, vocal_language: 'es' } } as Song;
   await show('acestep-cpp', { song: saved, timestamp: 1 });
   click(create());
-  expect(sent[2]?.ace?.adapters).toEqual([{ name: 'ace-xl', scale: 0.35 }]);
+  click(create());
+  for (const request of sent.slice(2)) {
+    expect(request).toMatchObject({
+      lyrics: saved.lyrics, seed: 0, duration_seconds: 40, steps: 22,
+      ace: { vocal_language: 'es', adapters: [{ name: 'ace-xl', scale: 0.35 }] },
+    });
+  }
+  expect(sent).toHaveLength(4);
 });
 
 it('restores native MiniMax DiT and LM LoRA scales only in the MiniMax request', async () => {
@@ -2384,11 +2540,15 @@ it('restores native MiniMax DiT and LM LoRA scales only in the MiniMax request',
 
   const saved = { ditModel: 'minimaxmusic-cpp', lmModel: 'balanced', title: 'Migrated MiniMax take',
     style: 'warm piano', lyrics: 'short verse',
-    generationParams: { adapters: [{ name: 'mm3-lora', scale: 1, lm_scale: 0.3, dit_scale: 0.75 }] },
+    generationParams: { adapters: [{ name: 'mm3-lora', scale: 1, lm_scale: 0.3, dit_scale: 0.75 }, { id: 'mm3-lora', scales: { lm: 0 } }] },
   } as Song;
   await show('minimaxmusic-cpp', { song: saved, timestamp: 1 });
   click(create());
-  expect(sent[2]?.minimax?.adapters).toEqual([{ name: 'mm3-lora', lm_scale: 0.3, dit_scale: 0.75 }]);
+  expect(sent[2]?.minimax?.adapters).toEqual([{ name: 'mm3-lora', lm_scale: 0, dit_scale: 0.75 }]);
+  await show('acestep-cpp', { song: saved, timestamp: 1 });
+  click(create());
+  expect(sent[3]?.minimax).toBeUndefined();
+  expect(sent[3]?.ace?.adapters?.some(adapter => adapter.name === 'mm3-lora')).not.toBe(true);
 });
 
 it('posts the remembered MiniMax output format and keeps it out of ACE requests', async () => {
@@ -2640,6 +2800,403 @@ it('submits the same MuLaCover reference after switching engines in either direc
   await flush();
   click(buttonNamed('create')!);
   expect(sent[3]).toMatchObject({ cover_of: 'second-recording', abc: secondScore });
+});
+
+it('edits the same style and lyrics drafts full screen, remembers zoom and never submits from the editor', async () => {
+  act(() => root.render(panel({ musicEngine: 'local' })));
+  await flush();
+  const expand = (title: string) => click(host.querySelector(`button[aria-label="Open full screen editor — ${title}"]`)!);
+  expand('styleCardTitle');
+  const editor = field('dialog textarea')!;
+  type(editor, 'slow jazz');
+  const wheel = (shiftKey = false) => act(() => {
+    // happy-dom's WheelEvent inherits UIEvent, not MouseEvent, so it drops shiftKey.
+    const event = new WheelEvent('wheel', { bubbles: true, cancelable: true, deltaY: shiftKey ? 50 : -50 });
+    Object.defineProperty(event, 'shiftKey', { value: shiftKey });
+    editor.dispatchEvent(event);
+  });
+  wheel();
+  expect(editor.style.fontSize).toBe('20px');
+  wheel(true);
+  expect(editor.style.fontSize).toBe('20px');
+  expect(editor.scrollTop).toBe(50);
+  const key = new KeyboardEvent('keydown', { bubbles: true, cancelable: true, ctrlKey: true, key: 'Enter' });
+  act(() => { editor.dispatchEvent(key); });
+  expect(key.defaultPrevented).toBe(true);
+  expect(sent).toHaveLength(0);
+  act(() => { host.querySelector('dialog')!.dispatchEvent(new Event('cancel', { cancelable: true })); });
+  expect(host.querySelector('dialog')).toBeNull();
+  expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('slow jazz');
+  expand('lyrics');
+  const lyrics = field('dialog textarea')!;
+  expect(lyrics.style.fontSize).toBe('20px');
+  type(lyrics, 'One\nTwo');
+  click(host.querySelector('dialog [aria-label="Reset text size"]')!);
+  expect(lyrics.style.fontSize).toBe('18px');
+  click(host.querySelector('dialog [aria-label="close"]')!);
+  expect(field('textarea[aria-label="lyrics"]')?.value).toBe('One\nTwo');
+});
+
+it('opens the stored MiniMax Music3 engine in German without a blank screen', async () => {
+  panelLanguage = 'de';
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/native/minimaxmusic-cpp/profiles'
+    ? { engine: 'minimaxmusic-cpp', engine_installed: true, profiles: [{ id: 'quality-q8', label: 'Q8', ready: true, missing: [] }] }
+    : {})));
+  act(() => root.render(panel({ musicEngine: 'minimaxmusic-cpp' })));
+  await flush();
+  expect(host.textContent).toContain('Strukturierte Beschreibung');
+  expect(field('textarea[aria-label="Allgemeine Metadaten"]')).toBeTruthy();
+  click(host.querySelector('button[aria-label="Vollbildeditor öffnen — Strukturierte Beschreibung"]')!);
+  expect(host.querySelectorAll('dialog textarea')).toHaveLength(3);
+  type(field('dialog textarea[aria-label="Gesangsdetails"]')!, 'Duett');
+  click(host.querySelector('dialog [aria-label="close"]')!);
+  expect(field('textarea[aria-label="Gesangsdetails"]')?.value).toBe('Duett');
+});
+
+const nightRecipe = {
+  family: 'night', title: 'Night Singer', variant: 'Q4', lyrics: true, abc: false, adapters: false,
+  min_seconds: 1, max_seconds: 600, default_seconds: 120,
+  attribution: { name: 'Night', url: 'https://night.test', license: 'https://night.test/license' },
+  presets: [{ label: { en: 'Fast' }, parameters: { steps: 12, voice: 'warm' } }],
+  fields: [
+    { key: 'stream', label: { en: 'Stream' }, type: 'boolean', default: true },
+    { key: 'steps', label: { en: 'Denoise' }, type: 'integer', default: 15, min: 1, max: 100 },
+    { key: 'voice', label: { en: 'Voice style' }, type: 'select', default: 'warm', options: ['warm', 'bright'] },
+  ],
+};
+const nightNative = {
+  ...nightRecipe, engine_title: 'Night Runtime', variant: 'BF16', abc: true, adapters: true,
+  presets: [], hf_queries: ['night LoRA'],
+  fields: [
+    { key: 'adapter', type: 'select', default: '', label: { en: 'Adapter' } },
+    { key: 'adapter_scale', type: 'number', default: 1, min: 0, max: 2, label: { en: 'Strength' } },
+  ],
+};
+function nightCatalogues(recommendLow = false) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/audio-cpp/models' ? {
+    engine: 'audio.cpp', engine_installed: false, models: [
+      { id: 'night-low', recipe: nightRecipe, ready: false, missing: ['q4'], recommended: recommendLow },
+      { id: 'night-high', recipe: { ...nightRecipe, variant: 'Q8' }, ready: true, missing: [] },
+    ],
+  } : url === '/v1/music/native/hotstep/profiles' ? {
+    engine: 'hotstep', engine_installed: false, profiles: [
+      { id: 'night-custom', label: 'Custom', recipe: nightNative, ready: true, missing: [], adapters: ['soft'], model_directory: '/test/night' },
+    ],
+  } : {})));
+}
+
+it('opens the Re-back source in YuE2 instrumental mode with its existing score, without auto-generating', async () => {
+  const song = { id: 'old', title: 'Old track', style: 'vintage band', lyrics: 'Words',
+    generationParams: { abc: 'X:1\nM:4/4\nK:D\nDEF' } } as Song;
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('audio.cpp');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine,
+      request: { kind: 'transcribe', id: 1, song, melodyOnly: false, instrumental: true } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  expect(instrumentalSwitch()?.getAttribute('aria-checked')).toBe('true');
+  expect(field('textarea[aria-label="styleCardTitle"]')?.value).toBe('vintage band');
+  expect(field('textarea[aria-label="scoreCardTitle"]')?.value).toContain('DEF');
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(sent).toHaveLength(0);
+});
+
+it('sends a local excerpt as a continuation without leaking its saved name or id', async () => {
+  librarySongs = [{
+    id: 'clip-source', title: 'First take', audioUrl: '/test.wav', durationSeconds: 12,
+    ditModel: 'yue2-cpp', nativeReplayAvailable: true,
+  } as Song];
+  act(() => root.render(panel({})));
+  await flush();
+  type(field('textarea[aria-label="styleCardTitle"]')!, 'indie');
+  type(field('textarea[aria-label="lyrics"]')!, 'Swallow the sun');
+  const section = [...host.querySelectorAll('details')].find(el => el.textContent?.includes('Continue a YuE2 excerpt'))!;
+  click(section.querySelector('summary')!);
+  type(section.querySelector('input[maxlength="100"]')!, 'My local name');
+  pickSong('YuE2 song with replay data', 'First take');
+  const save = [...section.querySelectorAll('button')].find(button => button.textContent === 'save')!;
+  const start = section.querySelector<HTMLInputElement>('input[max="360"]')!;
+  type(start, '3');
+  expect(save.disabled).toBe(true);
+  type(start, '2');
+  expect(save.disabled).toBe(false);
+  click(save);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)?.artist_reference).toEqual({ song_id: 'clip-source', start_seconds: 2, length_seconds: 10 });
+});
+
+it('prepares an editable cross-model cover from saved ABC without transcribing the recording', async () => {
+  nightCatalogues();
+  const song = { id: 'old', title: 'Evening', style: 'indie', lyrics: 'Light',
+    generationParams: { abc: 'X:1\nK:D\nDEF' }, durationSeconds: 91 } as Song;
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('local');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, request: { kind: 'cross-model-cover', song, id: 13 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  click(buttonNamed('Night Singer · Night Runtime')!);
+  await flush();
+  expect(transcribe).not.toHaveBeenCalled();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('button[aria-label="scoreMore"]')).toBeTruthy();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: 'Light', abc: 'X:1\nK:D\nDEF', duration_seconds: 91, cover_of: 'old',
+    music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' },
+  });
+});
+
+it('offers one unknown family across runtimes and quants, and sends only declared fields', async () => {
+  nightCatalogues();
+  librarySongs = [{ id: 'old', title: 'Evening', generationParams: { abc: 'X:1\nK:D\nDEF' } } as Song];
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('local');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  click(modelPill());
+  const entries = [...document.querySelectorAll('[role="menuitemradio"]')].filter(node => node.textContent?.includes('Night Singer'));
+  expect(entries).toHaveLength(1);
+  click(entries[0]);
+  await flush();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('a[href="https://night.test/license"]')).toBeTruthy();
+  const routes = engineRadios();
+  expect(routes.map(radio => radio.textContent)).toEqual(['audio.cpp', 'Night Runtime']);
+  expect(createHeld()).toBe(true);
+  type(field('textarea[data-create-field="style"]')!, 'indie');
+  const steps = field('input[max="100"]')!;
+  click(buttonNamed('Fast')!);
+  expect(steps.value).toBe('12');
+  type(steps, '101');
+  expect(createHeld()).toBe(true);
+  type(steps, '19');
+  chooseOption('Voice style', 'bright');
+  click(host.querySelector('[role="switch"][aria-label="Stream"]')!);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: '', music_source: { kind: 'audio_cpp', model: 'night-high' },
+    parameters: { steps: 19, stream: false, voice: 'bright' },
+  });
+  expect(sent.at(-1)).not.toHaveProperty('steps');
+  expect(sent.at(-1)).not.toHaveProperty('cfg_scale');
+  chooseEngine(routes[1].dataset.value!);
+  await flush();
+  expect(host.querySelector('[role="switch"][aria-label="Stream"]')).toBeNull();
+  expect(field('input[max="2"]')).toBeNull();
+  expect(host.textContent).toContain('/test/night/adapters');
+  expect(host.querySelector('a[href="https://huggingface.co/models?search=night%20LoRA"]')).toBeTruthy();
+  pickSong('Score from the library', 'Evening');
+  chooseOption('Adapter', 'soft');
+  type(field('input[max="2"]')!, '0.25');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    style: 'indie', lyrics: '', music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' },
+    abc: 'X:1\nK:D\nDEF', parameters: { adapter: 'soft', adapter_scale: 0.25 },
+  });
+  expect(sent.at(-1)).not.toHaveProperty('cover_of');
+  chooseEngine(routes[0].dataset.value!);
+  await flush();
+  expect(field('input[max="100"]')?.value).toBe('19');
+  expect(field('input[max="600"]')?.placeholder).toBe('120');
+});
+
+it('switches between two previously unknown recipe-v1 engines without losing the favourite or leaking controls', async () => {
+  const profiles = ['orchid', 'dawn'].map((key, index) => ({
+    id: key + '-bf16', ready: true, missing: [], recipe: {
+      ...nightRecipe, variant: 'BF16', engine_key: key, engine_title: index ? 'Dawn' : 'Orchid',
+      fields: index ? [{ key: 'depth', type: 'integer', control: 'slider', min: 1, max: 17, step: 1, default: 3, label: { en: 'Depth' } }] : nightRecipe.fields,
+      presets: index ? [] : nightRecipe.presets,
+    },
+  }));
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => Response.json(url === '/v1/music/recipes/recipe-v1/profiles'
+    ? { engine: 'recipe-v1', profiles } : {})));
+  const song = { id: 'favourite', title: 'Saved', style: 'piano', lyrics: 'First light', ditModel: 'recipe-v1',
+    generationParams: { music_source: { kind: 'native', engine: 'recipe-v1', model: profiles[0].id },
+      recipe: profiles[0].recipe, seed: 0, duration_seconds: 147, parameters: { steps: 23 } } } as Song;
+  function Editor() {
+    // App.handleReuse selects the saved engine before passing the song to the editor.
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('recipe-v1');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, initialData: { song, timestamp: 1 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  const routes = engineRadios();
+  expect(routes.map(r => r.textContent)).toEqual(['Orchid', 'Dawn']);
+  expect(field('input[max="100"]')?.value).toBe('23');
+  chooseEngine(routes[1].dataset.value!);
+  await flush();
+  type(field('input[type="range"][aria-label="Depth"]')!, '8');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ style: 'piano', lyrics: 'First light', seed: 0, duration_seconds: 147,
+    music_source: { kind: 'native', engine: 'recipe-v1', model: 'dawn-bf16' }, parameters: { depth: 8 } });
+  expect(sent.at(-1)).not.toHaveProperty('parameters.steps');
+  chooseEngine(routes[0].dataset.value!);
+  await flush();
+  expect(field('input[max="100"]')?.value).toBe('23');
+});
+
+it('reuses a favourite on another catalogue engine without forcing an old score or redrawing the seed', async () => {
+  nightCatalogues();
+  const song = { id: 'favourite', title: 'Evening song', ditModel: 'yue2-cpp', style: 'dream pop', lyrics: 'Misty morning',
+    generationParams: { duration_seconds: 147, seed: 0, lm_seed: 42, abc: 'X:1\nK:C\nCDEF|', output_format: 'wav32' } } as Song;
+  const before = JSON.stringify(song);
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('local');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, initialData: { song, timestamp: 1 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  click(modelPill());
+  click([...document.querySelectorAll('[role="menuitemradio"]')].find(node => node.textContent?.includes('Night Singer'))!);
+  await flush();
+  chooseEngine(engineRadios()[1].dataset.value!);
+  await flush();
+  const score = host.querySelector('[role="switch"][aria-label="Use the saved score (ABC)"]')!;
+  expect(score?.getAttribute('aria-checked')).toBe('false');
+  expect(sent).toHaveLength(0);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ style: song.style, lyrics: song.lyrics, duration_seconds: 147, seed: 0,
+    output_format: 'wav32', music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' } });
+  expect(sent.at(-1)).not.toHaveProperty('abc');
+  const noVocals = host.querySelector('[role="switch"][aria-label="instrumentalOnly"]')!;
+  click(noVocals);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ lyrics: '', instrumental_only: true });
+  click(noVocals);
+  click(score);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)?.lyrics).toBe(song.lyrics);
+  expect(sent.at(-1)?.abc).toBe(song.generationParams?.abc);
+  expect(JSON.stringify(song)).toBe(before);
+});
+
+const flashTargets = [
+  ['audio.cpp', 'ace_music_f16'],
+  ['hotstep', 'hotstep-flash-bf16'],
+  ['acemusic-cpp', 'acemusic-flash-bf16'],
+] as const;
+it.each(flashTargets.flatMap(([target, profileId]) => (['acestep-cpp', 'local'] as const)
+  .map(origin => ({ origin, target, profileId }))))(
+  'submits an archived $origin take on Flash $target without old model-only fields', async ({ origin, target, profileId }) => {
+  const manifest = JSON.parse(readFileSync('../docs/components/1/components.json', 'utf8')) as
+    { sets: Record<string, { id: string; recipe: MusicRecipe }[]> };
+  const recipe = manifest.sets[target].find(entry => entry.id === profileId)!.recipe;
+  const flash = { id: profileId, ready: true, recommended: true, missing: [], adapters: [], recipe };
+  const ace = { id: 'legacy-ace', label: 'Legacy ACE', ready: true, missing: [], total_bytes: 1,
+    native_adapters: [{ id: 'legacy-voice', name: 'Legacy voice', engine: 'acestep-cpp', kind: 'sound', slots: ['dit'], scales: { dit: 1 }, origin: { type: 'imported' } }] };
+  vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+    if (url === '/v1/music/native/acestep-cpp/profiles') return Response.json({ engine: 'acestep-cpp', engine_installed: true, profiles: [ace] });
+    if (url === '/v1/music/audio-cpp/models') return Response.json({ engine: 'audio.cpp', models: target === 'audio.cpp' ? [flash] : [] });
+    if (url === '/v1/music/native/hotstep/profiles') return Response.json({ engine: 'hotstep', profiles: target === 'hotstep' ? [flash] : [] });
+    if (url === '/v1/music/recipes/acemusic-cpp/profiles') return Response.json({ engine: 'acemusic-cpp', profiles: target === 'acemusic-cpp' ? [flash] : [] });
+    return Response.json({});
+  }));
+  const localTake = origin === 'local';
+  const song = { id: 'archive', title: 'Old take', ditModel: localTake ? 'yue2-cpp' : origin, lmModel: localTake ? undefined : ace.id,
+    style: 'warm guitar', lyrics: '[Verso]\n¿Dónde está el niño?',
+    generationParams: { seed: 0, duration_seconds: 147, steps: 22, guidance_scale: 3, cot: 'off',
+      instrumental_only: !localTake, vocal_language: 'es',
+      adapters: localTake ? [] : [{ name: 'legacy-voice', dit_scale: 0.4 }], parameters: { adapter: 'legacy-voice', private_flag: true },
+      audio_codes: '1,2,3', cover_of: 'old-original' },
+  } as Song;
+  const original = JSON.stringify(song);
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>(origin);
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, initialData: { song, timestamp: 1 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  pickModel('ACE Music V1 Flash');
+  await flush();
+  const source = target === 'audio.cpp' ? { kind: 'audio_cpp', model: profileId } : { kind: 'native', engine: target, model: profileId };
+  const noVocals = instrumentalSwitch()!;
+  expect(noVocals.getAttribute('aria-checked')).toBe(String(!localTake));
+  if (localTake) click(noVocals);
+  click(buttonNamed('create')!);
+  const muted = sent.at(-1);
+  expect(muted).toMatchObject({ music_source: source, duration_seconds: 147, seed: 0, instrumental_only: true, lyrics: '', style: song.style });
+  expect(JSON.stringify(muted)).not.toMatch(/legacy-voice|private_flag|1,2,3|old-original/);
+  expect(muted).not.toHaveProperty('ace');
+  click(noVocals);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ lyrics: song.lyrics, style: song.style, seed: 0, duration_seconds: 147 });
+  expect(sent.at(-1)).not.toHaveProperty('instrumental_only');
+  if (target === 'audio.cpp') expect(sent.at(-1)?.parameters).toMatchObject({ language: 'es' });
+  else expect(sent.at(-1)?.parameters).not.toHaveProperty('language');
+
+  pickModel(localTake ? 'YuE2' : 'ACE-Step');
+  await flush();
+  expect(sent).toHaveLength(2);
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject(localTake ? {
+    music_source: { kind: 'local' }, style: song.style, lyrics: song.lyrics, duration_seconds: 147, seed: 0, steps: 22,
+  } : {
+    music_source: { kind: 'native', engine: 'acestep-cpp', model: ace.id }, duration_seconds: 147, seed: 0, steps: 22,
+    ace: { adapters: [{ name: 'legacy-voice', scale: 0.4 }] },
+  });
+  expect(JSON.stringify(song)).toBe(original);
+});
+
+it('returns to the restored variant instead of asking to download the recommended one', async () => {
+  nightCatalogues(true);
+  const music_source = { kind: 'audio_cpp', model: 'night-high' };
+  const song = { id: 'saved', title: 'Saved take', ditModel: 'audio.cpp', style: 'jazz', lyrics: 'Misty morning',
+    generationParams: { music_source, recipe: { ...nightRecipe, variant: 'Q8' }, duration_seconds: 120,
+      seed: 42, parameters: { steps: 19 } } } as Song;
+  function Editor() {
+    const [engine, setEngine] = React.useState<NonNullable<PanelProps['musicEngine']>>('audio.cpp');
+    return panel({ musicEngine: engine, onMusicEngineChange: setEngine, initialData: { song, timestamp: 1 } });
+  }
+  act(() => root.render(<Editor />));
+  await flush();
+  const routes = engineValues();
+  chooseEngine(routes[1]);
+  await flush();
+  expect(chosenEngine()).toBe(routes[1]);
+  chooseEngine(routes[0]);
+  await flush();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ music_source, seed: 42, duration_seconds: 120,
+    style: song.style, lyrics: song.lyrics, parameters: { steps: 19 } });
+});
+
+it('does not offer unrelated cover weights when restoring a recipe before the catalogue arrives', async () => {
+  vi.stubGlobal('fetch', vi.fn(() => new Promise<Response>(() => {})));
+  const song = {
+    title: 'Saved take', ditModel: 'hotstep', style: 'jazz', lyrics: 'Misty morning',
+    generationParams: { music_source: { kind: 'native', engine: 'hotstep', model: 'night-custom' },
+      recipe: nightNative, seed: 42, abc: 'X:1\nK:C\nC' },
+  } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
+  await flush();
+  expect(host.textContent).not.toContain('Cover score');
+  expect(host.textContent).not.toContain('Install HOT-Step and cover weights');
+});
+
+it('restores an unknown native model, its editable ABC, and only the saved controls still in the catalogue', async () => {
+  nightCatalogues();
+  const music_source = { kind: 'native', engine: 'hotstep', model: 'night-custom' };
+  const song = {
+    title: 'Saved take', ditModel: 'hotstep', style: 'jazz', lyrics: 'Misty morning',
+    generationParams: { music_source, recipe: nightNative, duration_seconds: 64, seed: 42, cfg_scale: 7,
+      abc: 'X:1\nK:C\nC', parameters: { adapter: 'soft', adapter_scale: 0.5, retired: 'old' } },
+  } as Song;
+  act(() => root.render(panel({ musicEngine: 'hotstep', onMusicEngineChange: vi.fn(), initialData: { song, timestamp: 1 } })));
+  await flush();
+  expect(modelPill().textContent).toContain('Night Singer');
+  expect(host.querySelector('button[aria-label="scoreMore"]')).toBeTruthy();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({
+    music_source, abc: 'X:1\nK:C\nC', seed: 42, duration_seconds: 64,
+    style: 'jazz', lyrics: 'Misty morning',
+  });
+  expect(sent.at(-1)?.parameters).toEqual({ adapter: 'soft', adapter_scale: 0.5 });
+  expect(sent.at(-1)).not.toHaveProperty('cfg_scale');
+  expect(sent.at(-1)).not.toHaveProperty('cot');
 });
 
 it('keeps focus, the song draft and pair settings when switching the MiniMax Music3 engine', async () => {
@@ -3076,7 +3633,7 @@ describe('selecting a second cover source', () => {
     const replies: ((response: Response) => void)[] = [];
     const signals: AbortSignal[] = [];
     vi.mocked(fetch).mockImplementation(async (url, options) => {
-      if (!String(url).endsWith('/describe-style')) return Response.json({});
+      if (!String(url).split('?')[0].endsWith('/describe-style')) return Response.json({});
       signals.push(options!.signal!);
       return new Promise(resolve => replies.push(resolve));
     });
@@ -3818,6 +4375,41 @@ describe('Reuse prompt (#216)', () => {
   });
 });
 
+describe('Describe by ear quality', () => {
+  it('uses Fast for cover songs by default and switches to Detailed only when requested', async () => {
+    const requests: string[] = [];
+    vi.stubGlobal('fetch', vi.fn(async (resource: string, options?: RequestInit) => {
+      const uri = String(resource);
+      requests.push(uri);
+      if (uri.includes('/describe-style/runtime')) {
+        return new Response(JSON.stringify({
+          device: 'GPU', reason: 'gpu', seconds: uri.includes('detailed') ? 60 : 20,
+          model: 'moss-lm-q8_0.gguf', quality: uri.includes('detailed') ? 'detailed' : 'fast',
+          installed: true, fast_model_installed: false,
+        }), { status: 200 });
+      }
+      if (uri.includes('/describe-style')) {
+        expect(options?.method).toBe('POST');
+        return new Response(JSON.stringify({ style: 'heard style' }), { status: 200 });
+      }
+      return new Response(JSON.stringify({}), { status: 200 });
+    }));
+    const song = { id: 'song-1', title: 'A song', style: '', lyrics: '', audioUrl: '/media/song-1' } as unknown as Song;
+    act(() => root.render(panel({ request: { id: 2, kind: 'midi', song } })));
+    await flush();
+    expect(host.querySelector('input[aria-label="describeByEarDetailed"]')).not.toBeNull();
+    click(buttonNamed('describeByEar')!);
+    await flush();
+    expect(requests).toContain('/v1/library/songs/song-1/describe-style?quality=fast');
+
+    click(host.querySelector('input[aria-label="describeByEarDetailed"]')!);
+    await flush();
+    click(buttonNamed('describeByEar')!);
+    await flush();
+    expect(requests).toContain('/v1/library/songs/song-1/describe-style?quality=detailed');
+  });
+});
+
 
 
 
@@ -4064,6 +4656,7 @@ it('shows the MuLaCover weights and resampler steps independently', async () => 
 });
 
 it('submits a MuLaCover library original and restores it for a new take', async () => {
+  localStorage.removeItem('studio.createFolded');
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({ engine: 'audio.cpp', models: [
     { id: 'mulacover', name: 'MuLaCover', profile_id: 'mulacover_q8_0', quantization: 'Q8_0', ready: true, missing: [] },
   ] })));
@@ -4071,7 +4664,7 @@ it('submits a MuLaCover library original and restores it for a new take', async 
     title: 'Cover take', ditModel: 'audio.cpp', style: 'warm piano', lyrics: '[verse] Morning',
     generationParams: {
       music_source: { kind: 'audio_cpp', model: 'mulacover' },
-      cover_of: 'original-track', duration_seconds: 3, seed: 2026, output_format: 'flac',
+      cover_of: 'original-track', duration_seconds: 20, seed: 0, output_format: 'flac',
     },
   } as Song;
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song, timestamp: 1 } })));
@@ -4081,8 +4674,18 @@ it('submits a MuLaCover library original and restores it for a new take', async 
   click(buttonNamed('create')!);
   expect(sent.at(-1)).toMatchObject({
     music_source: { kind: 'audio_cpp', model: 'mulacover' }, cover_of: 'original-track',
-    style: 'warm piano', lyrics: '[verse] Morning', duration_seconds: 3, seed: 2026, output_format: 'flac',
+    style: 'warm piano', lyrics: '[verse] Morning', duration_seconds: 20, seed: 0, output_format: 'flac',
   });
+  const duration = field('[data-create-field="parameters"] input[type="number"]')!;
+  expect(duration.value).toBe('20');
+  type(duration, '40');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ cover_of: 'original-track', duration_seconds: 40, seed: 0 });
+  type(duration, '');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ cover_of: 'original-track', seed: 0 });
+  expect(sent.at(-1)).not.toHaveProperty('duration_seconds');
+  expect(sent).toHaveLength(3);
 });
 
 describe('Auto max duration', () => {
@@ -4166,6 +4769,15 @@ describe('Auto max duration', () => {
     act(() => { set({ duration_seconds: 'auto' }); });
     expect(host.textContent).not.toContain('maxDurationScoreWarning');
     expect(read().request).not.toHaveProperty('duration_seconds');
+  });
+
+  it('blocks variation batches through the bridge while generation is paused', async () => {
+    act(() => root.render(panel({ generationPaused: true })));
+    await flush();
+    act(() => { bridgeCommands.get('create_set')!({ fields: { style: 'rock', cot: 'full', abc: 'X:1\nK:C\nCDEF|' } }); });
+    await flush();
+    expect(() => bridgeCommands.get('create_submit')!({ variations: true })).toThrow('Variations require');
+    expect(sent).toHaveLength(0);
   });
 
   it('sends the manual ceiling or omits it through the Create MCP bridge', async () => {
@@ -4275,7 +4887,8 @@ it('reuses a packed audio.cpp ACE-Step take without activating native ACE contro
   expect(sent.at(-1)).toMatchObject({ music_source, style: song.style, lyrics: song.lyrics,
     duration_seconds: 10, seed: 42, steps: 8 });
   expect(sent.at(-1)?.ace).toBeUndefined();
-  const invalid = { ...song, generationParams: { ...song.generationParams, duration_seconds: 301, seed: -1, steps: 101, cfg_scale: 0 } };
+  // -1 means draw a fresh seed; -2 is outside the supported range.
+  const invalid = { ...song, generationParams: { ...song.generationParams, duration_seconds: 301, seed: -2, steps: 101, cfg_scale: 0 } };
   act(() => root.render(panel({ musicEngine: 'audio.cpp', initialData: { song: invalid, timestamp: 2 } })));
   await flush();
   expect(host.querySelectorAll('input[type="number"][aria-invalid="true"]')).toHaveLength(4);
@@ -4558,10 +5171,9 @@ it.each(integratedPairs)('integrated U3 Create and Reuse $family × $engine', as
   click(buttonNamed('create')!);
   expect(sent.at(-1)).toMatchObject({ music_source: fixture.source, style: song.style,
     lyrics: song.lyrics, steps: 13, seed: 314,
-    ...(fixture.engine === 'local' ? {} : { duration_seconds: 12 }),
+    duration_seconds: 12,
     ...(fixture.family === 'local' ? { abc: 'X:1\nK:C\nCDEF|', cot: 'melody' } : {}),
   });
-  if (fixture.engine === 'local') expect(sent.at(-1)?.duration_seconds).toBeUndefined();
 });
 
 describe('the Create button', () => {
@@ -4663,4 +5275,69 @@ describe('the Create button', () => {
       .find(button => button.textContent?.includes('Into playlist'));
     expect(picker?.textContent).toContain('Don’t add');
   });
+});
+
+it('submits the exact listed YuE2 score and two resolved seeds twice without old audio codes', async () => {
+  const abc = 'X:1\nK:C\nCDEF|';
+  const song = mapNativeLibrarySong({
+    id: 'legacy', title: 'Repeat', engine_id: 'yue2-cpp', caption: 'folk', lyrics: 'Original',
+    created_at: '1', updated_at: '1', generation_settings: { seed: 0, lm_seed: '4294967295', abc },
+    metadata: { seed: 4 }, replay_available: true,
+  });
+  act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+  await flush();
+  for (let i = 0; i < 2; i++) {
+    click(buttonNamed('create')!);
+    await flush();
+    expect(sent).toHaveLength(i + 1);
+    expect(sent[i]).toMatchObject({ seed: 0, lm_seed: 4294967295, abc, lyrics: 'Original', style: 'folk' });
+    expect(sent[i]).not.toHaveProperty('semantic_tokens');
+  }
+});
+
+it('refuses an inexact seed before changing the MCP form or drawing a replacement', async () => {
+  act(() => root.render(panel({})));
+  await flush();
+  const set = (fields: Record<string, unknown>) => bridgeCommands.get('create_set')!({ fields });
+  const read = () => bridgeCommands.get('create_get')!({});
+  act(() => { set({ style: 'folk', seed: 0, lm_seed: 42, randomize_seed: false }); });
+  expect(() => set({ style: 'jazz', seed: '9007199254740993' })).toThrow('seed');
+  expect(read()).toMatchObject({ request: { style: 'folk', seed: 0, lm_seed: 42 } });
+  type(field('input[aria-label="lmSeedYue"]')!, '9007199254740993');
+  expect(read()).toMatchObject({ ready: false, request: null, error: expect.stringContaining('lmSeedYue') });
+  expect(() => bridgeCommands.get('create_submit')!({})).toThrow('lmSeedYue');
+  click(buttonNamed('create')!);
+  expect(sent).toHaveLength(0);
+  type(field('input[aria-label="lmSeedYue"]')!, '9007199254740991');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ seed: 0, lm_seed: Number.MAX_SAFE_INTEGER });
+});
+
+it('keeps saved duration and current library text when reusing a YuE2 song', async () => {
+  const song = { id: 'old', title: 'Old', ditModel: 'yue2-cpp', style: 'folk', lyrics: 'New words',
+    generationParams: { seed: 42, duration_seconds: 147, style: 'old style', lyrics: 'Old words' } } as Song;
+  act(() => root.render(panel({ initialData: { song, timestamp: 1 } })));
+  await flush();
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ seed: 42, duration_seconds: 147, style: 'folk', lyrics: 'New words' });
+});
+
+it('makes the random seed choice visible and reuses either saved or fresh seeds', async () => {
+  const song = { id: 'seed-test', title: 'Seed test', ditModel: 'yue2-cpp', style: 'folk', lyrics: '', generationParams: { seed: 0, lm_seed: 42, abc: 'X:1\nK:C\nCDEF|', cot: 'melody' } } as Song;
+  act(() => root.render(panel({ initialData: { song, timestamp: 1, seedMode: 'same' } })));
+  await flush();
+  const random = () => host.querySelector('[role="switch"][aria-label="randomizeSeed"]');
+  expect(random()?.getAttribute('aria-checked')).toBe('false');
+  click(buttonNamed('create')!);
+  expect(sent.at(-1)).toMatchObject({ seed: 0, lm_seed: 42 });
+  act(() => root.render(panel({ initialData: { song, timestamp: 2, seedMode: 'random' } })));
+  await flush();
+  expect(random()?.getAttribute('aria-checked')).toBe('true');
+  vi.spyOn(Math, 'random').mockReturnValue(0.5);
+  try {
+    click(buttonNamed('create')!);
+    expect(sent.at(-1)).toMatchObject({ seed: 0x80000000, lm_seed: 0x80000000 });
+    expect(sent.at(-1)).not.toHaveProperty('abc');
+    expect(sent.at(-1)).not.toHaveProperty('semantic_tokens');
+  } finally { vi.restoreAllMocks(); }
 });

@@ -1,7 +1,17 @@
 import { describe, expect, it } from 'vitest';
-import { cycleSection, editLyricLine, lyricSections, sectionText, setStyleRole, styleLint, styleRole, toggleLetterCase, writerInstruction } from './songWriting';
+import { cycleSection, editLyricLine, lyricSections, nextVerseTag, sectionText, setStyleRole, styleLint, styleRole, toggleLetterCase, writerInstruction } from './songWriting';
 import { STYLE_GLOSSES, STYLE_SUGGESTIONS } from './styleSuggestions';
 import { styleAdvice } from '../i18n/styleAdvice';
+
+it.each([
+  ['', '[Verse 1]'],
+  ['[Verse]\nHere are the words', '[Verse]'],
+  ['[Verse 1]\nFirst\n[Verse 3]\nThird', '[Verse 4]'],
+  ['[Verse 10]\r\nTenth\r\n[Verse 10]\r\nAgain', '[Verse 11]'],
+  ['[Verse]\n[Verse 10]\n[Verse 2]\n[Verse 99\nWords [Verse 100]\n[Verse 101] sung text', '[Verse 11]'],
+])('suggests the next verse tag without interpreting lyric text as a tag: %j', (lyrics, tag) => {
+  expect(nextVerseTag(lyrics)).toBe(tag);
+});
 
 describe('YuE2 style advice', () => {
   it('accepts every offered catalogue phrase including all translated suggestion keys', () => {

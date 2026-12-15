@@ -18,6 +18,23 @@ afterEach(() => {
 });
 
 describe('engine start poll', () => {
+  it.each([
+    ['engine_runtime_missing', 'Extract the entire portable archive', 'Local engine'],
+    ['yue2_runtime_missing', 'Local engine', 'portable archive'],
+  ])('explains %s without suggesting the wrong repair', async (code, expected, unrelated) => {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
+      ok: true,
+      json: async () => url === '/setup/status' ? { engine_error: 'startup failed', engine_error_code: code } : {},
+    })));
+    host = document.createElement('div');
+    document.body.append(host);
+    root = createRoot(host);
+    await act(async () => root.render(<EngineStarting />));
+    const text = host.querySelector('[role="alert"]')?.textContent;
+    expect(text).toContain(expected);
+    expect(text).not.toContain(unrelated);
+  });
+
   it('offers Diagnostics when the engine runtime cannot be installed', async () => {
     vi.stubGlobal('fetch', vi.fn(async (url: string) => ({
       ok: true,

@@ -2,6 +2,21 @@ import { describe, expect, it } from 'vitest';
 import { SCORE_STRENGTH_LIMIT, scoreStrength, usesFromSettings } from './adapters';
 
 describe('restoring adapter strengths', () => {
+  it('merges exact saved IDs in first-seen order, keeping the last finite value for each slot', () => {
+    const settings = Object.freeze({ adapters: Object.freeze([
+      Object.freeze({ id: 'voice', scales: Object.freeze({ ar: 1, nar: -2 }) }),
+      Object.freeze({ name: 'Voice', ar_scale: 2 }),
+      Object.freeze({ name: 'voice', ar_scale: 0, nar_scale: '7', lm_scale: false }),
+      Object.freeze({ id: 'voice', scales: Object.freeze({ nar: Infinity, ar: NaN, dit: 0.25 }) }),
+    ]) });
+    const expected = [{ id: 'voice', scales: { ar: 0, nar: -2, dit: 0.25 } }, { id: 'Voice', scales: { ar: 2 } }];
+    expect(usesFromSettings(settings)).toEqual(expected);
+    expect(usesFromSettings(settings)).toEqual(expected);
+    expect(usesFromSettings({ adapters: [{ id: 'single', scales: { ar: 0 } }] }))
+      .toEqual([{ id: 'single', scales: { ar: 0 } }]);
+    expect(usesFromSettings({})).toEqual([]);
+  });
+
   it('preserves zero slots and signed strengths from engine and prompt requests', () => {
     expect(usesFromSettings({ adapters: [{ name: 'voice', ar_scale: 0, nar_scale: -10 }] }))
       .toEqual([{ id: 'voice', scales: { ar: 0, nar: -10 } }]);

@@ -284,6 +284,12 @@ fn parse_bar(body: &str, voice: &mut Voice, unit: Q, context: &str) -> Result<()
     Ok(())
 }
 
+/// Match the native fields in order, tolerating spacing without rewriting the
+/// source. In particular, a different clef or a swapped part is not spacing.
+pub(super) fn voice_definition(line: &str, expected: &str) -> bool {
+    line.strip_prefix("V:").is_some_and(|fields| fields.split_ascii_whitespace().eq(expected[2..].split_ascii_whitespace()))
+}
+
 /// A score read into sounding notes, or the first thing in it the dialect
 /// does not hold.
 pub fn parse(text: &str) -> Result<Score, String> {
@@ -306,7 +312,7 @@ pub fn parse(text: &str) -> Result<Score, String> {
         return Err("Expected integer quarter-note tempo Q:1/4=<BPM>".into());
     };
     let bpm: u32 = tempo_found[1].parse().map_err(|_| "Expected integer quarter-note tempo Q:1/4=<BPM>".to_string())?;
-    fail(lines[5] != VOICE_LINES[0] || lines[6] != VOICE_LINES[1], || "Preserve native Vocal and Ins voice definitions".into())?;
+    fail(!voice_definition(lines[5], VOICE_LINES[0]) || !voice_definition(lines[6], VOICE_LINES[1]), || "Preserve native Vocal and Ins voice definitions".into())?;
     fail(!lines[7].starts_with("K:"), || "Missing header K:".into())?;
     let key = &lines[7][2..];
     key_accidentals(key)?;
@@ -323,7 +329,7 @@ pub fn parse(text: &str) -> Result<Score, String> {
         let mut counts = Vec::new();
         for (which, name) in VOICES.iter().enumerate() {
             let context = format!("group {group}, {name}");
-            fail(cursor >= lines.len() || lines[cursor] != format!("V: {name}"), || format!("{context}: expected V: {name}"))?;
+            fail(cursor >= lines.len() || lines[cursor].strip_prefix("V:").map(str::trim_ascii) != Some(*name), || format!("{context}: expected V: {name}"))?;
             cursor += 1;
             let voice = &mut voices[which];
             let mut fields = HashSet::new();
@@ -404,6 +410,50 @@ mod tests {
         assert_eq!(vocal.chords, vec![(Q::ZERO, "G".to_string())]);
         assert_eq!(vocal.bars.len(), 4);
         assert_eq!(score.voices[INS].notes, vec![Note { start: Q::int(8), pitch: 67, duration: Q::int(4) }]);
+    }
+
+    #[test]
+    fn both_voices_keep_short_notes_on_each_side_of_a_barline() {
+        use crate::score::notation;
+        let pattern = "z8z4z2zCz8z4z2zD|EzFz16z8z4z|z16z8z4z2zG|";
+        for (part, vocal, ins) in [(VOCAL, pattern, "Z3|"), (INS, "Z3|", pattern)] {
+            let text = format!("{HEADER}V: Vocal\n{vocal}\nV: Ins\n{ins}\n");
+            let sheet = notation::read(&text).unwrap();
+            let positions: Vec<_> = sheet.notes.part(part).iter().map(|n| (n.start, n.length)).collect();
+            assert_eq!(positions, [(15, 1), (31, 1), (32, 1), (34, 1), (95, 1)]);
+            let written = notation::write(&text, &serde_json::to_value(&sheet).unwrap()).unwrap();
+            assert_eq!(notation::read(&written.abc).unwrap(), sheet);
+        }
+    }
+
+    #[test]
+    fn a_missing_vocal_line_in_group_77_is_not_an_instrumental_rest() {
+        let previous = "V: Vocal\nZ|\nV: Ins\nC32|\n".repeat(76);
+        let partial = format!("{HEADER}{previous}V: Vocal\n");
+        let reason = parse(&partial).unwrap_err();
+        assert!(reason.contains("group 77, Vocal: missing music line"), "{reason}");
+        let complete = parse(&format!("{partial}Z|\nV: Ins\nD32|\n")).unwrap();
+        assert_eq!(complete.voices[INS].notes.len(), 77);
+        assert!(complete.voices[VOCAL].notes.is_empty());
+    }
+
+    #[test]
+    fn voice_spacing_does_not_make_different_parts_interchangeable() {
+        let music = "V: Vocal\nC32|\nV: Ins\nZ|\n";
+        let [vocal, ins] = VOICE_LINES;
+        let swapped = HEADER.replace(&format!("{vocal}\n{ins}"), &format!("{ins}\n{vocal}"));
+        for bad in [HEADER.replace(vocal, "V: Guest"), swapped, HEADER.replace("treble", "bass"), HEADER.replace(ins, vocal)] {
+            assert!(parse(&format!("{bad}{music}")).unwrap_err().contains("voice definitions"));
+        }
+        assert!(parse(&format!("{HEADER}{}", music.replace("V: Ins", "V: Guest"))).is_err());
+    }
+
+    #[test]
+    fn an_unfinished_plan_never_gains_a_part_or_a_barline() {
+        let start = format!("{HEADER}V: Vocal\nC32|\nV: Ins\nZ|\nV: Vocal\nZ|\n");
+        assert!(parse(&start).unwrap_err().contains("group 2, Ins: expected V: Ins"));
+        assert!(parse(&format!("{start}V: Ins\nC32")).unwrap_err().contains("group 2, Ins: music line must end"));
+        assert!(parse(&format!("{start}V: Ins\nC32|")).is_ok());
     }
 
     #[test]

@@ -7,13 +7,35 @@ function desktopInvoke(): Invoke | undefined {
   return (window as unknown as { __TAURI__?: { core?: { invoke?: Invoke } } }).__TAURI__?.core?.invoke;
 }
 
+const LEGACY_PREFERENCE = 'studio.notifications.songReady';
+let preferenceMigration: Promise<void> | undefined;
+
+async function migrateSongNotificationPreference(invoke: Invoke): Promise<void> {
+  let oldPreference: string | null;
+  try {
+    oldPreference = window.localStorage.getItem(LEGACY_PREFERENCE);
+  } catch {
+    return;
+  }
+  if (oldPreference !== '0' && oldPreference !== '1') return;
+  preferenceMigration ??= (async () => {
+    await invoke('set_song_notification_preference', { enabled: oldPreference === '1' });
+    try { window.localStorage.removeItem(LEGACY_PREFERENCE); } catch { /* unavailable storage */ }
+  })().finally(() => { preferenceMigration = undefined; });
+  await preferenceMigration;
+}
+
 export async function songNotificationsEnabled(): Promise<boolean> {
-  return await desktopInvoke()?.('song_notification_preference') === true;
+  const invoke = desktopInvoke();
+  if (!invoke) return false;
+  await migrateSongNotificationPreference(invoke);
+  return await invoke('song_notification_preference') === true;
 }
 
 export async function setSongNotificationsEnabled(enabled: boolean): Promise<boolean> {
   const invoke = desktopInvoke();
   if (!invoke) throw new Error('The native notification preference is unavailable');
+  await migrateSongNotificationPreference(invoke);
   return await invoke('set_song_notification_preference', { enabled }) === true;
 }
 

@@ -1,5 +1,42 @@
 [
   {
+    "id": "yue2-studio-6-0-0",
+    "date": "2026-12-15",
+    "title": {
+      "en": "ACE Music V1 Flash, local sound analysis and Ruach 4.6B",
+      "ru": "ACE Music V1 Flash, анализ звука и Ruach 4.6B",
+      "zh": "ACE Music V1 Flash、本地音频分析与 Ruach 4.6B",
+      "ja": "ACE Music V1 Flash、ローカル音声分析、Ruach 4.6B",
+      "ko": "ACE Music V1 Flash, 로컬 오디오 분석 및 Ruach 4.6B",
+      "pt": "ACE Music V1 Flash, análise de áudio local e Ruach 4.6B",
+      "hu": "ACE Music V1 Flash, helyi hangelemzés és Ruach 4.6B",
+      "de": "ACE Music V1 Flash, lokale Klanganalyse und Ruach 4.6B"
+    },
+    "body": {
+      "en": "Choose ACE Music V1 Flash in Create and listen while the song renders. Flash uses Serveurperso by default and selects precision based on free GPU memory. Open the model settings to change quality or switch to audio.cpp or HOT-Step. Your YuE2 default stays the same.\n\nOpen a song in the library and choose Analyze sound to inspect its dynamics, peaks, spectrum and stereo image. The analysis runs locally and leaves the recording untouched.\n\nYuE2 now includes Ruach Studio FTW 4.6B. In LoRA training you can choose the trainer version and a compatible base.\n\nIn Tools → Compare sound, select two or more tracks to see their measurements on shared scales.",
+      "ru": "Выберите ACE Music V1 Flash в разделе «Создать» и слушайте песню по мере генерации. По умолчанию Flash работает на Serveurperso. Студия подбирает точность модели по свободной видеопамяти. В настройках модели можно поменять качество или переключиться на audio.cpp и HOT-Step. Ваш выбор для YuE2 сохранится.\n\nОткройте карточку песни в медиатеке и нажмите «Анализировать звук». Студия покажет динамику, пики, спектр и стереопанораму. Анализ выполняется на компьютере и не меняет запись.\n\nВ YuE2 появилась Ruach Studio FTW 4.6B. Для обучения LoRA можно выбрать версию тренера и совместимую базу.\n\nВ разделе «Инструменты» выберите два трека или больше, чтобы сравнить их звучание на общих шкалах.",
+      "zh": "在创作页选择 ACE Music V1 Flash，边生成边试听。Flash 默认使用 Serveurperso，并根据可用显存自动选择模型精度。可在模型设置中调整音质或切换到 audio.cpp 或 HOT-Step，不会影响 YuE2 的默认设置。\n\n打开曲库中的歌曲，选择音频分析，查看动态、峰值、频谱和立体声声场。分析在本地完成，不会修改原始录音。\n\nYuE2 新增 Ruach Studio FTW 4.6B。训练 LoRA 时可选择训练器版本和兼容的基础模型。\n\n在工具中选择两首或更多曲目，即可在相同刻度上比较测量值。",
+      "ja": "作成画面で ACE Music V1 Flash を選ぶと、生成中の曲を試聴できます。Flash は既定で Serveurperso を使用し、GPU の空きメモリに応じてモデルの精度を選びます。モデル設定で音質を変えたり、audio.cpp や HOT-Step に切り替えたりしても、YuE2 の既定の設定は変わりません。\n\nライブラリで曲を開き、音声分析を選ぶと、ダイナミクス、ピーク、スペクトル、ステレオの広がりを確認できます。分析はこの端末で行われ、録音は変更されません。\n\nYuE2 に Ruach Studio FTW 4.6B が加わりました。LoRA の学習ではトレーナーのバージョンと互換性のあるベースモデルを選べます。\n\nツールで複数の曲を選ぶと、同じ目盛りで測定値を比較できます。",
+      "ko": "만들기에서 ACE Music V1 Flash를 선택하면 곡을 생성하는 동안 미리 들을 수 있습니다. Flash는 기본적으로 Serveurperso를 사용하며 사용 가능한 GPU 메모리에 따라 모델 정밀도를 선택합니다. 모델 설정에서 음질을 바꾸거나 audio.cpp 또는 HOT-Step로 전환해도 YuE2 기본값은 유지됩니다.\n\n라이브러리에서 곡을 열고 오디오 분석을 선택하면 다이내믹, 피크, 스펙트럼과 스테레오 이미지를 확인할 수 있습니다. 분석은 이 컴퓨터에서 실행되며 원본 녹음은 바뀌지 않습니다.\n\nYuE2에 Ruach Studio FTW 4.6B가 추가되었습니다. LoRA 학습 시 트레이너 버전과 호환되는 기반 모델을 선택할 수 있습니다.\n\n도구에서 두 개 이상의 트랙을 선택하면 같은 눈금으로 측정값을 비교할 수 있습니다.",
+      "pt": "Selecione ACE Music V1 Flash em Criar e ouça a música enquanto ela é gerada. Por padrão, o Flash usa o Serveurperso e escolhe a precisão de acordo com a memória livre da GPU. Nas configurações do modelo, altere a qualidade ou escolha audio.cpp ou HOT-Step sem mudar o padrão do YuE2.\n\nAbra uma música na biblioteca e escolha a análise de áudio para ver a dinâmica, os picos, o espectro e a imagem estéreo. A análise é local e não altera a gravação.\n\nO YuE2 agora oferece Ruach Studio FTW 4.6B. Para treinar uma LoRA, escolha a versão do treinador e uma base compatível.\n\nEm Ferramentas, selecione duas ou mais faixas para comparar as medições nas mesmas escalas.",
+      "hu": "Válaszd az ACE Music V1 Flash modellt a létrehozásnál, és hallgasd a dalt már generálás közben. A Flash alapértelmezés szerint a Serveurperso motort használja, és a szabad videomemória alapján választ pontosságot. A modell beállításaiban módosíthatod a minőséget, vagy válthatsz audio.cpp vagy HOT-Step motorra. A YuE2 alapbeállítása nem változik.\n\nNyiss meg egy dalt a médiatárban, és indítsd el a hangelemzést. A dinamika, a csúcsértékek, a spektrum és a sztereókép elemzése helyben történik, a felvétel nem változik.\n\nA YuE2 kínálatában megjelent a Ruach Studio FTW 4.6B. A LoRA tanításához kiválaszthatod a tanítóprogram verzióját és a kompatibilis alapmodellt.\n\nAz Eszközökben két vagy több felvétel mérési eredményeit közös skálán hasonlíthatja össze.",
+      "de": "Wähle beim Erstellen ACE Music V1 Flash und höre den Song schon während der Generierung. Flash verwendet standardmäßig Serveurperso und wählt die Präzision nach dem freien Grafikspeicher. In den Modelleinstellungen kannst du die Qualität ändern oder zu audio.cpp oder HOT-Step wechseln. Die Voreinstellung für YuE2 bleibt erhalten.\n\nÖffne einen Song in der Mediathek und starte die Klanganalyse. Sie zeigt Dynamik, Spitzenpegel, Spektrum und Stereobild. Die Analyse läuft lokal und verändert die Aufnahme nicht.\n\nFür YuE2 ist jetzt Ruach Studio FTW 4.6B verfügbar. Beim LoRA-Training kannst du die Trainerversion und ein kompatibles Basismodell auswählen.\n\nUnter Werkzeuge lassen sich die Messwerte von zwei oder mehr Titeln auf gemeinsamen Skalen vergleichen."
+    },
+    "tags": [
+      "ACE Music V1 Flash",
+      "YuE2",
+      "Ruach",
+      "LoRA",
+      "MixLens"
+    ],
+    "links": [
+      {
+        "label": "Ultimate Music Studio",
+        "url": "https://timoncool.github.io/YuE2-Studio/"
+      }
+    ]
+  },
+  {
     "id": "yue2-studio-5-5-0",
     "date": "2026-12-02",
     "title": {

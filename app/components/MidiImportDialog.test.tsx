@@ -48,6 +48,24 @@ it.each([false, true])('keeps MIDI lyrics only if the checkbox is selected (%s)'
   expect(fetcher).toHaveBeenCalledTimes(1);
 });
 
+it('passes the chosen score MIDI, not the raw input, to the score editor without text decoding (#667)', async () => {
+  const meta = [0, 0xff, 0x51, 3, 7, 0xa1, 0xff, 0, 0xff, 0x2f, 0];
+  const fetcher = vi.fn().mockResolvedValueOnce(Response.json({
+    ok: true, abc: 'X:1\nQ:1/4=120\nK:C\nC|', lyrics: '', parts: [], notices: [],
+    facts: { bpm: 120, meter: '4/4', bars: 1, seconds: 2, key: 'C', key_source: 'file', karaoke: false },
+    editor_midi: btoa(String.fromCharCode(...meta)),
+  }));
+  vi.stubGlobal('fetch', fetcher);
+  const onOpen = vi.fn();
+  await act(async () => root.render(
+    <I18nProvider><MidiImportDialog chordsWanted={false} preserveTempo initial={{ name: 'song.mid', data: 'TUlESQ==' }}
+      onCancel={vi.fn()} onOpen={onOpen} /></I18nProvider>,
+  ));
+  expect(JSON.parse(fetcher.mock.calls[0][1].body)).toMatchObject({ preserve_tempo: true });
+  act(() => button('Use as the score')!.click());
+  expect([...new Uint8Array(onOpen.mock.calls[0][0].editorMidi)]).toEqual(meta);
+});
+
 it('offers another file when a MIDI contains no notes', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => Response.json({
     ok: false, error: 'No score could be written from this file: the file has no notes.', parts: [],

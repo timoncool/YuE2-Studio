@@ -238,7 +238,7 @@ export const MidiPlayer: React.FC<Props> = ({ notes, sourceAudioUrl, live, chunk
 
   return (
     <div className="mt-3">
-      {sourceAudioUrl && <audio ref={audioRef} src={sourceAudioUrl} preload="metadata" />}
+      {sourceAudioUrl && <audio ref={audioRef} crossOrigin="anonymous" src={sourceAudioUrl} preload="metadata" />}
 
       {/* transport */}
       <div className="flex items-center gap-3 flex-wrap mb-2">

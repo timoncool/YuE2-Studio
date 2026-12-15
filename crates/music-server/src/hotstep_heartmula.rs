@@ -14,10 +14,11 @@ pub(super) struct Options {
     adapter_scale: Option<f32>,
 }
 
-pub(super) async fn profile(state: &AppState, installed: bool) -> Value {
+pub(super) async fn profile(state: &AppState, server: &runtime::Server) -> Value {
+    let installed = server.ready(state);
     let manager = &state.hotstep_cover;
     let files = assets::missing(manager, false);
-    let runtime_missing = runtime::missing_runtime(manager);
+    let installable = installed || server.revision.is_some();
     let mut adapters: Vec<_> = std::fs::read_dir(runtime::model_folder(manager).join(ADAPTERS))
         .into_iter()
         .flatten()
@@ -37,10 +38,10 @@ pub(super) async fn profile(state: &AppState, installed: bool) -> Value {
     }
     serde_json::json!({
         "id":PROFILE,"label":"HeartMuLa 3B · HOT-Step · Q8_0","ready":installed && files.is_empty() && !installing,
-        "installing":installing,"installable":installed || runtime_missing.is_some(),"missing":missing,
-        "install_path": (installed || runtime_missing.is_some()).then_some("/v1/music/native/hotstep/heartmula/install"),
-        "missing_bytes":files.iter().map(|item| item.bytes).sum::<u64>() + runtime_missing.map_or(0, |item| item.bytes),
-        "download":manager.active_for(SCOPE).await,"adapters":adapters,
+        "installing":installing,"installable":installable,"missing":missing,
+        "install_path": installable.then_some("/v1/music/native/hotstep/heartmula/install"),
+        "missing_bytes":files.iter().map(|item| item.bytes).sum::<u64>() + server.missing_bytes(state),
+        "download":runtime::progress(state,SCOPE).await,"adapters":adapters,
     })
 }
 
@@ -48,16 +49,10 @@ pub(super) async fn install(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let manager = state.hotstep_cover.clone();
-    let Ok(lease) = state.hotstep_sa3_install.try_lock_owned() else {
+    let Ok(lease) = state.hotstep_sa3_install.clone().try_lock_owned() else {
         return Ok(Json(serde_json::json!({"started":false,"installing":true})));
     };
-    let runtime_missing = runtime::missing_runtime(&manager);
-    if runtime_missing.is_none() && !runtime::server(&manager).is_some_and(|exe| exe.is_file()) {
-        return Err(api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Configure a HOT-Step server before installing HeartMuLa.".into(),
-        ));
-    }
+    let runtime_missing = runtime::prepare(&state, SCOPE).await?.missing(&manager);
     let mut missing = assets::missing(&manager, false);
     missing.extend(runtime_missing);
     hotstep_sa3_training::install_assets(manager, lease, SCOPE, missing).await
@@ -136,13 +131,21 @@ pub(super) async fn submit(
     };
     let manager = &state.hotstep_cover;
     let models = runtime::model_folder(manager);
-    let Some(exe) = runtime::server(manager)
-        .filter(|exe| exe.is_file() && assets::missing(manager, false).is_empty())
+    let server = match runtime::Server::resolve(&state).await {
+        Ok(value) => value,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
+    let Some(exe) = server.path.clone()
+        .filter(|_| server.ready(&state) && assets::missing(manager, false).is_empty())
     else {
         return reject(
             StatusCode::SERVICE_UNAVAILABLE,
             "Install the HOT-Step HeartMuLa profile in Create.".into(),
         );
+    };
+    let device = match server.launch_device(&state).await {
+        Ok(device) => device,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     };
     let (body, options) = match native_payload(&request, &models) {
         Ok(data) => data,
@@ -183,7 +186,7 @@ pub(super) async fn submit(
     request.hotstep_heartmula = Some(options);
     let generation_settings = serde_json::json!({
         "music_source":request.music_source,"family":"heartmula","profile_id":PROFILE,"model":MODEL,
-        "quantization":"Q8_0","runtime_revision":runtime::managed_revision(),
+        "quantization":"Q8_0","runtime_revision":server.revision,
         "hotstep_heartmula":request.hotstep_heartmula,"duration_seconds":request.duration_seconds,
         "steps":request.steps,"seed":request.seed,"cfg_scale":request.cfg_scale,"output_format":format,
         "fade_in":request.fade_in,"fade_out":request.fade_out,"mp3_bitrate":request.mp3_bitrate,
@@ -210,7 +213,7 @@ pub(super) async fn submit(
         playlist_id: request.playlist_id.clone(),
         laid: None,
         card_memory_short: false,
-        tracks_asked: Some(1),
+        tracks_asked: None,
         derived: None,
     };
     if let Err(error) =
@@ -238,7 +241,7 @@ pub(super) async fn submit(
     tokio::spawn(async move {
         let _lease = lease;
         let outcome = async {
-            let audio = hotstep_cover::render(&exe, &models, body, &stop, true).await?;
+            let audio = hotstep_cover::render(&exe, &models, body, &stop, true, device).await?;
             let fades = (
                 request.fade_in.unwrap_or_default(),
                 request.fade_out.unwrap_or_default(),

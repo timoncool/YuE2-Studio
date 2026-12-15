@@ -12,15 +12,19 @@ const RECORD = '';
 // The import of the MiniMax Music3 Studio base. The changelog starts after it:
 // a reader wants what happened to this studio, not the history it grew from.
 const BASE_COMMIT = '4c1529e';
+const pinned = process.argv[2] === '--revision';
+const revision = pinned ? process.argv[3] : 'HEAD';
+if (pinned && !/^[a-f0-9]{40}$/.test(revision)) throw new Error('Expected a full Git commit ID');
 
 let raw;
 try {
   raw = execFileSync(
     'git',
-    ['log', '--date=short', `--pretty=format:%h${FIELD}%ad${FIELD}%s${FIELD}%b${RECORD}`, `${BASE_COMMIT}..HEAD`],
-    { encoding: 'utf8' },
+    ['log', '--date=short', `--pretty=format:%h${FIELD}%ad${FIELD}%s${FIELD}%b${RECORD}`, `${BASE_COMMIT}..${revision}`],
+    { encoding: 'utf8', maxBuffer: 16 * 1024 * 1024 },
   );
-} catch {
+} catch (error) {
+  if (pinned) throw error;
   // A source archive carries no history, so the changelog cannot be built from it.
   // Keep the one already in app/data, or write an empty one so the frontend still builds.
   const target = new URL('../app/data/changelog.json', import.meta.url);
@@ -48,6 +52,7 @@ const entries = raw
   .filter((entry) => entry.subject && !entry.subject.startsWith('Merge '));
 
 const byDate = new Map();
+if (pinned && !entries.length) throw new Error('No changelog entries for the release archive');
 for (const entry of entries) {
   if (!byDate.has(entry.date)) byDate.set(entry.date, []);
   byDate.get(entry.date).push(entry);

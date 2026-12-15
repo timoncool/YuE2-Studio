@@ -94,16 +94,26 @@ impl std::error::Error for BackendFailure {}
 
 fn from_worker_failure(message: &str) -> anyhow::Error {
     let reason = message.to_ascii_lowercase();
+    // Older workers interpret a decimal string in Hz as kHz. Only recognize
+    // that exact 1000x diagnostic, not a genuine rate mismatch. The caller
+    // only retries in Auto with an already installed alternative backend.
+    let diagnostic = reason.split_ascii_whitespace().collect::<Vec<_>>().join(" ");
+    let diagnostic = diagnostic.strip_prefix("model error: ").unwrap_or(&diagnostic);
+    let legacy_hz_bug = [32000, 40000, 48000].into_iter().any(|hz| {
+        diagnostic == format!(
+            "unsupported rvc model: checkpoint sample rate {} does not match manifest {hz}", hz * 1000
+        )
+    });
     if !reason.contains("cancel")
         && !reason.contains("stopped")
-        && [
+        && (legacy_hz_bug || [
             "tensorrt-rtx api failed",
             "engine backend is unavailable",
             "cuda out of memory",
             "cuda runtime error",
         ]
         .iter()
-        .any(|diagnostic| reason.contains(diagnostic))
+        .any(|diagnostic| reason.contains(diagnostic)))
     {
         BackendFailure(message.to_owned()).into()
     } else {
@@ -559,6 +569,29 @@ mod failure_tests {
             assert_eq!(*slot.lock().unwrap(), Some(100));
             assert_eq!(std::fs::read_dir(stage.path()).unwrap().count(), 0);
             assert_eq!(std::fs::read_dir(cache.path()).unwrap().count(), 0);
+        }
+    }
+
+    #[test]
+    fn legacy_worker_hz_as_khz_is_not_a_bad_voice_checkpoint() {
+        for rate in [32000, 40000, 48000] {
+            let diagnostic = format!("unsupported RVC model:\ncheckpoint sample rate {} does not match manifest {rate}", rate * 1000);
+            assert!(from_worker_failure(&diagnostic).is::<BackendFailure>());
+            let message = format!("model error: {diagnostic}");
+            assert!(from_worker_failure(&message).is::<BackendFailure>());
+            assert!(!from_worker_failure(&format!("cancelled: {message}")).is::<BackendFailure>());
+            assert!(!from_worker_failure(&format!("invalid response quoted {diagnostic}")).is::<BackendFailure>());
+        }
+        for (found, expected) in [(48000, 40000), (40000000, 32000), (40000000, 40000000)] {
+            let message = format!("model error: unsupported RVC model: checkpoint sample rate {found} does not match manifest {expected}");
+            assert!(!from_worker_failure(&message).is::<BackendFailure>());
+        }
+        for message in [
+            "unable to open voice-40000.pth",
+            "unsupported RVC model: checkpoint sample rate 40 does not match manifest 40000",
+            "unsupported RVC model: checkpoint sample rate 40k does not match manifest 40000",
+        ] {
+            assert!(!from_worker_failure(message).is::<BackendFailure>());
         }
     }
 

@@ -1,5 +1,7 @@
 //! YuE2's engine preflight and header fill, ported from `score-check.h`.
 
+use super::abc::{self, VOICE_LINES, voice_definition};
+
 #[derive(Debug, PartialEq, Eq)]
 pub enum Problem {
     HeaderMissing { fields: Vec<&'static str> },
@@ -89,6 +91,11 @@ fn header(abc: &str) -> Header {
 }
 
 pub fn problem(abc: &str) -> Option<Problem> {
+    if let Some((_, added)) = fill_native_header(abc) {
+        return Some(Problem::HeaderMissing {
+            fields: added.into_iter().map(|line| line.split_once(" clef=").map_or(&line[..2], |(voice, _)| voice)).collect(),
+        });
+    }
     let Header { meter, length, key } = header(abc);
     let fields: Vec<_> = [(meter, "M:"), (length, "L:"), (key, "K:")]
         .into_iter()
@@ -127,7 +134,61 @@ pub fn problem(abc: &str) -> Option<Problem> {
     })
 }
 
+/// A native header has a fixed field order: M/L after T and K after the two
+/// declarations. The generic engine repair inserts its defaults elsewhere.
+fn fill_native_header(abc: &str) -> Option<(String, Vec<&'static str>)> {
+    let mut lines = abc.split_inclusive('\n').peekable();
+    let x = lines.next()?;
+    let title = lines.next()?;
+    let line_end = ['\r', '\n'];
+    if x.trim_end_matches(line_end) != "X:1" || title.trim_end_matches(line_end) != "T:" {
+        return None;
+    }
+    let meter = lines.next_if(|raw| raw.starts_with("M:"));
+    let length = lines.next_if(|raw| raw.starts_with("L:"));
+    let tempo = lines.next()?;
+    let vocal = lines.next_if(|raw| voice_definition(raw, VOICE_LINES[0]));
+    let ins = lines.next_if(|raw| voice_definition(raw, VOICE_LINES[1]));
+    let key = lines.next_if(|raw| raw.starts_with("K:"));
+    if !tempo.starts_with("Q:1/4=")
+        || (vocal.is_none() && ins.is_none())
+        || lines.peek().is_some_and(|raw| raw.starts_with("V:") && raw.contains("clef="))
+        || lines.peek().is_none()
+        || (meter.is_some() && length.is_some() && key.is_some() && vocal.is_some() && ins.is_some())
+    {
+        return None;
+    }
+    let newline = if x.ends_with("\r\n") { "\r\n" } else { "\n" };
+    let mut out = String::with_capacity(abc.len());
+    let mut added = Vec::new();
+    out.push_str(x);
+    out.push_str(title);
+    let mut field = |out: &mut String, found: Option<&str>, default: &'static str| {
+        out.push_str(found.unwrap_or(default));
+        if found.is_none() {
+            added.push(default);
+            out.push_str(newline);
+        }
+    };
+    field(&mut out, meter, "M:4/4");
+    field(&mut out, length, "L:1/16");
+    out.push_str(tempo);
+    field(&mut out, vocal, VOICE_LINES[0]);
+    field(&mut out, ins, VOICE_LINES[1]);
+    field(&mut out, key, "K:C");
+    out.extend(lines);
+    // A declaration may be missing from the header even though both parts
+    // exist. Never synthesize a voice to compensate for missing music.
+    if (vocal.is_none() || ins.is_none()) && abc::parse(&out).is_err() {
+        return None;
+    }
+    Some((out, added))
+}
+
 pub fn fill_header(abc: &str) -> (String, Vec<&'static str>) {
+    if let Some(native) = fill_native_header(abc) {
+        return native;
+    }
     let Header { meter, length, key } = header(abc);
     if meter && length && key {
         return (abc.to_owned(), Vec::new());

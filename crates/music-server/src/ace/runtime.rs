@@ -30,9 +30,43 @@ struct Running {
     child: Child,
     client: AceClient,
     lease: Weak<()>,
+    reached_ready: bool,
 }
 
 impl Running {
+    async fn wait_until_ready(mut self) -> Result<Self> {
+        let deadline = Instant::now() + Duration::from_secs(180);
+        loop {
+            self.check_startup_child()?;
+            let healthy = self.client.health().await;
+            self.check_startup_child()?;
+            if healthy {
+                self.reached_ready = true;
+                return Ok(self);
+            }
+            if Instant::now() >= deadline {
+                bail!("ACE-Step did not become ready. See {}", self.launch.log_path.display());
+            }
+            tokio::time::sleep(Duration::from_millis(200)).await;
+        }
+    }
+
+    fn check_startup_child(&mut self) -> Result<()> {
+        if let Some(status) = self.child.try_wait()? {
+            let stage = if self.reached_ready { "after readiness" } else { "while waiting for readiness" };
+            let backend = match &self.device {
+                Device::Cuda(_) => " (requested backend: CUDA0)".into(),
+                Device::Vulkan { index, .. } => format!(" (requested backend: Vulkan{index})"),
+                Device::Default if self.launch.device.as_deref() == Some("CPU") || !cfg!(target_os = "macos") => {
+                    " (requested backend: CPU)".into()
+                }
+                Device::Default => String::new(),
+            };
+            bail!("ACE-Step exited {stage}{backend} with {status}. See {}", self.launch.log_path.display());
+        }
+        Ok(())
+    }
+
     fn client_for_job(&mut self) -> AceClient {
         let lease = self.lease.upgrade().unwrap_or_else(|| Arc::new(()));
         self.lease = Arc::downgrade(&lease);
@@ -88,7 +122,14 @@ impl Runtime {
         if let Some(current) = running.as_mut() {
             if current.child.try_wait()?.is_none() {
                 if current.launch == launch && current.device == device {
-                    if current.lease.strong_count() > 0 || current.client.health().await {
+                    let healthy = current.lease.strong_count() > 0 || current.client.health().await;
+                    // Do not implicitly retry a PID lost during this request:
+                    // a new launch can fail differently and hide its exit.
+                    if let Err(error) = current.check_startup_child() {
+                        *running = None;
+                        return Err(error);
+                    }
+                    if healthy {
                         return Ok(current.client_for_job());
                     }
                 }
@@ -97,50 +138,52 @@ impl Runtime {
             current.stop()?;
         }
         *running = None;
-        let mut process = launch.spawn(device)?;
-        let deadline = Instant::now() + Duration::from_secs(180);
-        loop {
-            if let Some(status) = process.child.try_wait()? {
-                bail!(
-                    "ACE-Step exited with {status}. See {}",
-                    process.launch.log_path.display()
-                );
-            }
-            if process.client.health().await {
-                let client = process.client_for_job();
-                *running = Some(process);
-                return Ok(client);
-            }
-            if Instant::now() >= deadline {
-                bail!(
-                    "ACE-Step did not become ready. See {}",
-                    process.launch.log_path.display()
-                );
-            }
-            tokio::time::sleep(Duration::from_millis(200)).await;
-        }
+        let mut process = launch.spawn(device)?.wait_until_ready().await?;
+        let client = process.client_for_job();
+        *running = Some(process);
+        Ok(client)
     }
 
     pub async fn stop(&self) -> Result<()> {
         let mut running = self.running.lock().await;
         if let Some(current) = running.as_mut() {
-            current.idle()?;
-            current.stop()?;
+            if current.child.try_wait()?.is_none() {
+                current.idle()?;
+                current.stop()?;
+            }
         }
         *running = None;
         Ok(())
     }
 
     pub async fn health(&self) -> bool {
-        let client = self
-            .running
-            .lock()
-            .await
-            .as_ref()
-            .map(|current| current.client.clone());
-        match client {
-            Some(client) => client.health().await,
-            None => false,
+        let mut running = self.running.lock().await;
+        let Some(current) = running.as_mut() else {
+            return false;
+        };
+        let (pid, client) = match current.child.try_wait() {
+            Ok(Some(_)) => {
+                *running = None;
+                return false;
+            }
+            Ok(None) => (current.child.id(), current.client.clone()),
+            Err(_) => return false,
+        };
+        drop(running);
+        let healthy = client.health().await;
+        let mut running = self.running.lock().await;
+        let Some(current) = running.as_mut().filter(|current| {
+            current.child.id() == pid && current.client.base_url() == client.base_url()
+        }) else {
+            return false;
+        };
+        match current.child.try_wait() {
+            Ok(Some(_)) => {
+                *running = None;
+                false
+            }
+            Ok(None) => healthy,
+            Err(_) => false,
         }
     }
 }
@@ -195,7 +238,7 @@ impl Launch {
         let executable = self
             .executable
             .canonicalize()
-            .context("locate the ACE-Step executable")?;
+            .with_context(|| format!("locate the ACE-Step executable {}", self.executable.display()))?;
         let models_root = self
             .models_root
             .canonicalize()
@@ -203,14 +246,10 @@ impl Launch {
         if !executable.is_file() || !models_root.is_dir() {
             bail!("ACE-Step requires a server executable and a model directory");
         }
-        let cuda_backend = self
-            .cuda_backend
-            .as_ref()
-            .map(std::fs::canonicalize)
-            .transpose()
-            .context("locate the ACE-Step CUDA backend")?;
-        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))?
-            .local_addr()?
+        let port = TcpListener::bind((Ipv4Addr::LOCALHOST, 0))
+            .context("reserve a loopback port for ACE-Step")?
+            .local_addr()
+            .context("read the ACE-Step loopback port")?
             .port();
         let mut command = Command::new(&executable);
         command
@@ -235,12 +274,20 @@ impl Launch {
             }
             command.arg("--adapters").arg(adapters);
         }
-        let mut cuda_backend = cuda_backend;
-        if self.device.as_deref() == Some("CPU") {
+        let use_cuda = if self.device.as_deref() == Some("CPU") {
             command.args(["--device", "CPU"]);
-        } else if !device.apply(&mut command) {
-            cuda_backend = None;
-        }
+            false
+        } else {
+            device.apply(&mut command)
+        };
+        let cuda_backend = if use_cuda {
+            self.cuda_backend.as_ref()
+                .map(|path| std::fs::canonicalize(path)
+                    .with_context(|| format!("locate the ACE-Step CUDA backend {}", path.display())))
+                .transpose()?
+        } else {
+            None
+        };
         if let Some(path) = music_core::process::own_libraries_first(&executable) {
             command.env("LD_LIBRARY_PATH", path);
         }
@@ -287,6 +334,7 @@ impl Launch {
             child,
             client: AceClient::new(&format!("http://127.0.0.1:{port}")),
             lease: Weak::new(),
+            reached_ready: false,
         })
     }
 }
@@ -295,6 +343,85 @@ impl Launch {
 mod tests {
     use super::*;
     use axum::{routing::get, Router};
+
+    #[test]
+    #[ignore = "subprocess fixture for ACE-Step startup diagnostics"]
+    fn ace_early_exit_fixture() {
+        assert!(std::env::var_os("YUE_TEST_ACE_EARLY_EXIT").is_some());
+        std::process::exit(23);
+    }
+
+    #[tokio::test]
+    async fn ace_early_exit_identifies_only_the_current_stage_and_requested_backend() {
+        let exe = std::env::current_exe().unwrap();
+        for (device, argument, backend) in [
+            (Device::Cuda("private-gpu-id".into()), None, "CUDA0"),
+            (Device::Vulkan { index: 2, identity: "private-vulkan-id".into() }, None, "Vulkan2"),
+            (Device::Default, Some("CPU"), "CPU"),
+        ] {
+            let mut child = Command::new(&exe)
+                .args(["--ignored", "--exact", "ace::runtime::tests::ace_early_exit_fixture"])
+                .env("YUE_TEST_ACE_EARLY_EXIT", "1")
+                .stdin(Stdio::null())
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn().unwrap();
+            assert_eq!(child.wait().unwrap().code(), Some(23));
+            let process = Running {
+                launch: Launch {
+                    executable: exe.clone(),
+                    models_root: PathBuf::from("models"),
+                    adapters_root: None,
+                    device: argument.map(str::to_owned),
+                    cuda_backend: None,
+                    managed_data_root: None,
+                    log_path: PathBuf::from("ace-server.log"),
+                },
+                device,
+                child,
+                client: AceClient::new("http://127.0.0.1:1"),
+                lease: Weak::new(),
+                reached_ready: false,
+            };
+            let error = process.wait_until_ready().await.err().unwrap();
+            let detail = error.to_string();
+            let expected = format!("ACE-Step exited while waiting for readiness (requested backend: {backend})");
+            assert!(detail.starts_with(expected.as_str()), "{detail}");
+            assert!(detail.contains("23") && detail.contains("ace-server.log"), "{detail}");
+            assert!(!detail.contains("private-") && !detail.contains("127.0.0.1"), "{detail}");
+        }
+    }
+
+    #[test]
+    fn ace_start_diagnostics_name_the_missing_program_or_selected_backend() {
+        let folder = tempfile::tempdir().unwrap();
+        let executable = folder.path().join("ace-server.exe");
+        let backend = folder.path().join("ggml-cuda.dll");
+        let mut launch = Launch {
+            executable: executable.clone(),
+            models_root: folder.path().to_owned(),
+            adapters_root: None,
+            device: None,
+            cuda_backend: Some(backend),
+            managed_data_root: None,
+            // A directory cannot be opened as the append-only log. This
+            // prevents any spawn even when the CUDA library is not needed.
+            log_path: folder.path().to_owned(),
+        };
+        let cuda = || Device::Cuda("GPU-fixture".into());
+        let error = launch.clone().spawn(cuda()).err().unwrap();
+        assert!(error.to_string().contains("locate the ACE-Step executable"));
+        assert!(error.to_string().contains("ace-server.exe"));
+
+        std::fs::write(executable, []).unwrap();
+        let error = launch.clone().spawn(cuda()).err().unwrap();
+        assert!(error.to_string().contains("locate the ACE-Step CUDA backend"));
+        assert!(error.to_string().contains("ggml-cuda.dll"));
+
+        launch.device = Some("CPU".into());
+        let error = launch.spawn(cuda()).err().unwrap();
+        assert!(error.to_string().contains("open the ACE-Step log"));
+    }
 
     #[test]
     fn the_engine_gets_the_planned_card_and_only_cuda_keeps_its_backend_library() {
@@ -324,10 +451,23 @@ mod tests {
             .await
             .unwrap();
         let address = listener.local_addr().unwrap();
+        let entered = Arc::new(tokio::sync::Notify::new());
+        let release = Arc::new(tokio::sync::Notify::new());
+        let pause = Arc::new(std::sync::atomic::AtomicBool::new(false));
+        let (entered_http, release_http, pause_http) = (entered.clone(), release.clone(), pause.clone());
         let http = tokio::spawn(async move {
             axum::serve(
                 listener,
-                Router::new().route("/health", get(|| async { "ok" })),
+                Router::new().route("/health", get(move || {
+                    let (entered, release, pause) = (entered_http.clone(), release_http.clone(), pause_http.clone());
+                    async move {
+                        if pause.load(std::sync::atomic::Ordering::Relaxed) {
+                            entered.notify_one();
+                            release.notified().await;
+                        }
+                        "ok"
+                    }
+                })),
             )
             .await
             .unwrap();
@@ -368,6 +508,7 @@ mod tests {
                 child,
                 client: AceClient::new(&format!("http://{address}")),
                 lease: Weak::new(),
+                reached_ready: true,
             })),
         };
         let first = runtime.start_with_device(launch.clone(), selected).await.unwrap();
@@ -398,14 +539,82 @@ mod tests {
         );
         drop(retry);
         assert!(runtime.health().await);
+        pause.store(true, std::sync::atomic::Ordering::Relaxed);
+        let (healthy, ()) = tokio::join!(runtime.health(), async {
+            tokio::time::timeout(Duration::from_secs(1), entered.notified()).await.unwrap();
+            let mut running = runtime.running.lock().await;
+            running.as_mut().unwrap().stop().unwrap();
+            release.notify_one();
+        });
+        // Even a successful probe that started before the PID exited is stale.
+        assert!(!healthy);
+        assert!(runtime.running.lock().await.is_none());
+
+        let child = fixture.spawn().unwrap();
+        let pid = sysinfo::Pid::from_u32(child.id());
+        *runtime.running.lock().await = Some(Running {
+            launch: launch.clone(),
+            device: Device::from_plan(&plan),
+            child,
+            client: AceClient::new(&format!("http://{address}")),
+            lease: Weak::new(),
+            reached_ready: true,
+        });
+        let (reuse, ()) = tokio::join!(runtime.start_with_device(launch.clone(), selected), async {
+            tokio::time::timeout(Duration::from_secs(1), entered.notified()).await.unwrap();
+            // The reuse attempt holds the runtime lock. Terminate only its
+            // owned fixture PID, without reaping it on behalf of Child.
+            let mut processes = sysinfo::System::new().expect("sysinfo supports this platform");
+            processes.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+            assert!(processes.process(pid).unwrap().kill());
+            tokio::time::timeout(Duration::from_secs(1), async {
+                loop {
+                    processes.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+                    if processes.process(pid).is_none_or(|process| {
+                        process.status() == sysinfo::ProcessStatus::Zombie
+                    }) {
+                        break;
+                    }
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+            }).await.unwrap();
+            release.notify_one();
+        });
+        let error = reuse.err().unwrap();
+        let message = error.to_string();
+        assert!(message.contains("ACE-Step exited after readiness (requested backend: CUDA0)"), "{error:#}");
+        assert!(!message.contains(crate::gpu_plan_fixtures::UUID));
+        assert!(runtime.running.lock().await.is_none());
+
         let error = runtime
-            .start_with_device(launch, |_| Ok(Device::from_plan(&other_plan)))
+            .start_with_device(launch.clone(), |_| Ok(Device::from_plan(&other_plan)))
             .await
             .err()
             .unwrap();
         assert!(error.to_string().contains("locate the ACE-Step executable"));
         assert!(runtime.running.lock().await.is_none());
         assert!(!runtime.health().await);
+
+        let child = fixture.spawn().unwrap();
+        let pid = sysinfo::Pid::from_u32(child.id());
+        let pending_cpu = tokio::spawn(Running {
+            launch,
+            device: Device::Default,
+            child,
+            client: AceClient::new(&format!("http://{address}")),
+            lease: Weak::new(),
+            reached_ready: false,
+        }.wait_until_ready());
+        tokio::time::timeout(Duration::from_secs(1), entered.notified()).await.unwrap();
+        assert!(!pending_cpu.is_finished(), "a slow probe must leave the CPU child pending");
+        let mut processes = sysinfo::System::new().expect("sysinfo supports this platform");
+        processes.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        assert!(processes.process(pid).is_some(), "the slow CPU child was not alive before cancellation");
+        pending_cpu.abort();
+        assert!(pending_cpu.await.err().unwrap().is_cancelled());
+        processes.refresh_processes(sysinfo::ProcessesToUpdate::Some(&[pid]), true);
+        assert!(processes.process(pid).is_none(), "cancelled CPU child was not reaped");
+        release.notify_one();
         http.abort();
     }
 }

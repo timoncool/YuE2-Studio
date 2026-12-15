@@ -99,6 +99,7 @@ export class DjDeck {
   private scratchSources: AudioBufferSourceNode[] = [];
   private disposed = false;
   private playingRequested = false;
+  private pendingSeek: number | null = null;
   private loadingId = 0;
   private playAttempt = 0;
   private stemAttempt = 0;
@@ -150,11 +151,16 @@ export class DjDeck {
     this.delay.connect(this.wet).connect(this.output);
     this.output.connect(this.meter).connect(destination);
     this.audio.addEventListener('loadedmetadata', () => {
-      if (this.disposed) return;
+      if (this.disposed || this.audio.readyState === 0) return;
       this.state.duration = Number.isFinite(this.audio.duration) ? this.audio.duration : 0;
       this.state.loopIn = Math.min(this.state.loopIn, this.state.duration);
       this.state.loopOut = Math.min(this.state.loopOut || this.state.duration, this.state.duration);
       if (!this.hasLoop()) this.state.looping = false;
+      if (this.pendingSeek !== null) {
+        const position = this.pendingSeek;
+        this.pendingSeek = null;
+        try { this.seek(position); } catch { this.state.time = this.audio.currentTime; }
+      }
       this.changed();
     });
     this.audio.addEventListener('timeupdate', () => this.updateTime());
@@ -177,6 +183,7 @@ export class DjDeck {
   }
 
   private updateTime(): void {
+    if (this.pendingSeek !== null) return;
     this.state.time = this.audio.currentTime || 0;
     if (this.state.looping && this.state.loopOut > this.state.loopIn && this.state.time >= this.state.loopOut) {
       this.seek(this.state.loopIn);
@@ -190,6 +197,7 @@ export class DjDeck {
 
   load(song: Song, library: Song[]): void {
     if (this.disposed || !song.audioUrl) return;
+    this.pendingSeek = null;
     this.loadingId++;
     this.playAttempt++;
     this.stemAttempt++;
@@ -343,11 +351,15 @@ export class DjDeck {
 
   seek(seconds: number): void {
     if (!this.state.song) return;
-    const bound = this.state.duration || Number.MAX_SAFE_INTEGER;
-    const value = clamped(seconds, 0, bound);
-    this.audio.currentTime = value;
+    const waiting = this.audio.readyState === 0;
+    const duration = this.audio.duration;
+    const value = clamped(seconds, 0, !waiting && Number.isFinite(duration) ? duration : Number.MAX_SAFE_INTEGER);
+    this.pendingSeek = waiting ? value : null;
+    if (!waiting) {
+      this.audio.currentTime = value;
+      this.syncStemClock();
+    }
     this.state.time = value;
-    this.syncStemClock();
     this.changed();
   }
   private syncStemClock(): void {

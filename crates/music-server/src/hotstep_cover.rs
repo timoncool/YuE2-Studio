@@ -24,9 +24,14 @@ pub(super) async fn cancel_install(
     State(state): State<AppState>,
     Json(request): Json<audio_cpp_music::InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if let Some(profile) = music_recipes::find(ENGINE, &request.model) {
+        return Ok(profile.cancel(&state).await);
+    }
     let scope = install_scope(&request.model)
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "Unknown managed HOT-Step model.".into()))?;
-    Ok(Json(serde_json::json!({"cancelled": downloader(&state).cancel_for(scope).await})))
+    let shared = state.engine_runtime.downloader().cancel_for(scope).await;
+    let local = downloader(&state).cancel_for(scope).await;
+    Ok(Json(serde_json::json!({"cancelled": shared || local})))
 }
 
 fn runtime_supported(server: bool, managed_revision: Option<&str>) -> bool {
@@ -59,8 +64,11 @@ fn downloader(state: &AppState) -> Arc<downloads::Downloader> {
 
 pub(super) async fn profiles(State(state): State<AppState>) -> Json<Value> {
     let downloader = downloader(&state);
-    let server = assets::server(&downloader).is_some_and(|path| path.is_file());
-    let missing_assets = assets::missing(&downloader);
+    let resolved = assets::Server::resolve(&state).await;
+    let error = resolved.as_ref().err().map(ToString::to_string);
+    let runtime = resolved.unwrap_or_default();
+    let server = runtime.ready(&state);
+    let missing_assets = assets::missing(&downloader, &runtime);
     let mut missing: Vec<_> = missing_assets
         .iter()
         .map(|asset| asset.label)
@@ -68,35 +76,34 @@ pub(super) async fn profiles(State(state): State<AppState>) -> Json<Value> {
     if !server {
         missing.push("HOT-Step server");
     }
-    let download = downloader.active_for(INSTALL_SCOPE).await;
+    let download = assets::progress(&state, INSTALL_SCOPE).await;
     let installing = download.as_ref().is_some_and(|progress| !progress.done);
-    Json(serde_json::json!({
-        "engine": ENGINE, "engine_installed": server,
+    let mut catalogue = serde_json::json!({
+        "engine": ENGINE, "engine_installed": server, "runtime_error": error,
         "profiles": [{"id": PROFILE, "label": "MuLaCover · HOT-Step · BF16", "ready": missing.is_empty(), "missing": missing,
-            "missing_bytes": missing_assets.iter().map(|asset| asset.bytes).sum::<u64>(), "installing": installing, "download": download,
-            "install_path": runtime_supported(server, assets::managed_revision()).then_some("/v1/music/native/hotstep/install")},
-            crate::hotstep_sa3::profile(&state, server).await, crate::hotstep_heartmula::profile(&state, server).await,
-            hotstep_generation::profile(&state, server, Family::MiniMax).await,
-            hotstep_generation::profile(&state, server, Family::Ace).await,
-            hotstep_generation::profile(&state, server, Family::Yue).await]
-    }))
+            "missing_bytes": missing_assets.iter().filter(|a| a.kind == downloads::AssetKind::Model).map(|a| a.bytes).sum::<u64>() + runtime.missing_bytes(&state), "installing": installing, "download": download,
+            "install_path": runtime_supported(server, runtime.revision.as_deref()).then_some("/v1/music/native/hotstep/install")},
+            crate::hotstep_sa3::profile(&state, &runtime).await, crate::hotstep_heartmula::profile(&state, &runtime).await,
+            hotstep_generation::profile(&state, &runtime, Family::MiniMax).await,
+            hotstep_generation::profile(&state, &runtime, Family::Ace).await,
+            hotstep_generation::profile(&state, &runtime, Family::Yue).await]
+    });
+    catalogue["profiles"].as_array_mut().unwrap().extend(music_recipes::profiles(&state, ENGINE).await);
+    Json(catalogue)
 }
 
 pub(super) async fn install(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let downloader = downloader(&state);
-    let server = assets::server(&downloader).is_some_and(|path| path.is_file());
-    if !runtime_supported(server, assets::managed_revision()) {
-        return Err(api_error(StatusCode::SERVICE_UNAVAILABLE, "Configure a HOT-Step server before downloading the MuLaCover weights.".into()));
-    }
-    let missing = assets::missing(&downloader);
+    let runtime = assets::prepare(&state, INSTALL_SCOPE).await?;
+    let missing = assets::missing(&downloader, &runtime);
     downloader
         .install_all(INSTALL_SCOPE, &missing)
         .await
         .map_err(|error| api_error(StatusCode::SERVICE_UNAVAILABLE, format!("{error:#}")))?;
     Ok(Json(
-        serde_json::json!({"ready": assets::ready(&downloader)}),
+        serde_json::json!({"ready": runtime.ready(&state) && assets::missing(&downloader, &runtime).is_empty()}),
     ))
 }
 
@@ -175,12 +182,20 @@ pub(super) async fn submit(
         return reject(StatusCode::BAD_REQUEST, error);
     }
     let downloader = downloader(&state);
-    if !assets::ready(&downloader) {
+    let runtime = match assets::Server::resolve(&state).await {
+        Ok(value) => value,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
+    if !runtime.ready(&state) || !assets::missing(&downloader, &runtime).is_empty() {
         return reject(
             StatusCode::SERVICE_UNAVAILABLE,
             "Install the HOT-Step runtime and MuLaCover weights in Create.".into(),
         );
     }
+    let device = match runtime.launch_device(&state).await {
+        Ok(device) => device,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
     let Ok(lease) = state.engine_use.clone().try_write_owned() else {
         return reject(
             StatusCode::CONFLICT,
@@ -220,7 +235,7 @@ pub(super) async fn submit(
         duration_seconds: body["duration_s"].as_f64().unwrap_or_default(),
         generation_settings: serde_json::json!({
             "music_source":request.music_source, "family":"mulacover", "profile_id": PROFILE,
-            "quantization":"LM BF16 / Flow Q8_0", "runtime_revision": assets::managed_revision(),
+            "quantization":"LM BF16 / Flow Q8_0", "runtime_revision": runtime.revision,
             "cover_of":source, "abc":abc, "roll_version":1, "roll_length":body["rolls"]["length"],
             "duration_seconds":body["duration_s"], "steps":body["codec_steps"], "seed":body["seed"],
             "guidance_scale":body["cfg_scale"], "output_format":format,
@@ -233,7 +248,7 @@ pub(super) async fn submit(
         playlist_id: request.playlist_id.clone(),
         laid: None,
         card_memory_short: false,
-        tracks_asked: Some(1),
+        tracks_asked: None,
     };
     let mut stored = serde_json::json!(request);
     stored["abc"] = Value::String(abc.into());
@@ -251,12 +266,12 @@ pub(super) async fn submit(
         .insert(job.id.clone(), stop.clone());
     state.jobs.write().await.insert(job.id.clone(), job.clone());
     let accepted = job.clone();
-    let exe = assets::server(&downloader).expect("readiness checks the executable");
+    let exe = runtime.path.expect("readiness checks the executable");
     let directory = assets::model_folder(&downloader);
     let format = format.to_owned();
     tokio::spawn(async move {
         let _lease = lease;
-        let outcome = match render(&exe, &directory, body, &stop, false).await {
+        let outcome = match render(&exe, &directory, body, &stop, false, device).await {
             Ok(wav) => tokio::task::spawn_blocking(move || {
                 native_music_jobs::shape_output(wav, &format, None, (0.0, 0.0))
             })
@@ -279,9 +294,10 @@ pub(super) async fn render(
     request: Value,
     stop: &AtomicBool,
     synth: bool,
+    device: crate::hotstep_runtime::LaunchDevice,
 ) -> anyhow::Result<Vec<u8>> {
     let (_child, http, url, props) =
-        crate::hotstep_runtime::start(exe, models, "/heartmula/props", stop).await?;
+        crate::hotstep_runtime::start_on(exe, models, "/heartmula/props", stop, device).await?;
     anyhow::ensure!(
         props[if synth { "synth_ready" } else { "cover_ready" }] == true,
         "HOT-Step HeartMuLa profile is unavailable: {}",

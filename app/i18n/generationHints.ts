@@ -4,6 +4,7 @@ type Hints = Record<string, string>;
 
 // What each generation setting gives the listener and when to change it (design-audit rules R15-R16).
 const EN: Hints = {
+  cfg_lyrics: 'How closely the vocals follow the lyrics. Leave blank to use the style CFG.',
   duration_seconds: 'How long the song is. Leave it empty for the model\'s usual length.',
   steps: 'More steps take longer and polish the sound; fewer are faster and rougher.',
   seed: 'The same number with the same settings repeats the song. Change it for a new take.',
@@ -17,6 +18,7 @@ const EN: Hints = {
 };
 
 const RU: Hints = {
+  cfg_lyrics: 'Насколько точно вокал следует тексту. Оставьте поле пустым, чтобы использовать CFG стиля.',
   duration_seconds: 'Длина песни. Пусто — обычная длина для этой модели.',
   steps: 'Больше шагов — дольше и чище звук; меньше — быстрее и грубее.',
   seed: 'То же число с теми же настройками повторит песню. Смените его ради нового дубля.',
@@ -30,6 +32,7 @@ const RU: Hints = {
 };
 
 const ZH: Hints = {
+  cfg_lyrics: '人声遵循歌词的程度。留空时使用风格 CFG。',
   duration_seconds: '歌曲时长。留空则使用该模型的常规时长。',
   steps: '步数越多越慢、声音越精细；越少越快、越粗糙。',
   seed: '相同数字配合相同设置会重现这首歌。换个数字可得到新版本。',
@@ -43,6 +46,7 @@ const ZH: Hints = {
 };
 
 const JA: Hints = {
+  cfg_lyrics: '歌詞にどの程度忠実に歌うかを指定します。空欄にするとスタイルの CFG を使います。',
   duration_seconds: '曲の長さです。空欄ならこのモデルの標準の長さになります。',
   steps: 'ステップが多いほど時間がかかり音が整います。少ないほど速く粗くなります。',
   seed: '同じ数と同じ設定なら同じ曲になります。新しいテイクには数を変えてください。',
@@ -56,6 +60,7 @@ const JA: Hints = {
 };
 
 const KO: Hints = {
+  cfg_lyrics: '보컬이 가사를 따르는 정도입니다. 비워 두면 스타일 CFG를 사용합니다.',
   duration_seconds: '곡의 길이입니다. 비워 두면 이 모델의 보통 길이가 됩니다.',
   steps: '단계가 많을수록 오래 걸리고 소리가 다듬어지며, 적을수록 빠르고 거칩니다.',
   seed: '같은 숫자와 같은 설정이면 같은 곡이 나옵니다. 새 테이크를 원하면 숫자를 바꾸세요.',
@@ -69,6 +74,7 @@ const KO: Hints = {
 };
 
 const PT: Hints = {
+  cfg_lyrics: 'Quanto a voz segue a letra. Deixe em branco para usar o CFG do estilo.',
   duration_seconds: 'A duração da música. Vazio usa a duração habitual deste modelo.',
   steps: 'Mais passos demoram mais e apuram o som; menos são mais rápidos e mais crus.',
   seed: 'O mesmo número com as mesmas definições repete a música. Mude-o para uma nova versão.',
@@ -82,6 +88,7 @@ const PT: Hints = {
 };
 
 const HU: Hints = {
+  cfg_lyrics: 'Mennyire kövesse az ének a dalszöveget. Üresen a stílus CFG-értékét használja.',
   duration_seconds: 'A dal hossza. Üresen a modell szokásos hosszát használja.',
   steps: 'Több lépéssel tovább tart, de finomabb a hangzás; kevesebbel gyorsabb, de nyersebb.',
   seed: 'Azonos szám és beállítások mellett megismétli a dalt. Új felvételhez módosítsd a számot.',
@@ -95,6 +102,7 @@ const HU: Hints = {
 };
 
 const DE: Hints = {
+  cfg_lyrics: 'Wie genau der Gesang dem Text folgt. Leer lassen, um den CFG-Wert des Stils zu verwenden.',
   duration_seconds: 'Länge des Songs. Lass das Feld leer, um die übliche Länge des Modells zu verwenden.',
   steps: 'Mehr Schritte dauern länger und verfeinern den Klang. Weniger Schritte sind schneller, klingen aber rauer.',
   seed: 'Dieselbe Zahl mit denselben Einstellungen ergibt denselben Song. Ändere sie für eine neue Aufnahme.',

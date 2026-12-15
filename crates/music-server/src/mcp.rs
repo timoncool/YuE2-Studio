@@ -315,7 +315,7 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
                 "next_offset": (end < entries.len()).then_some(end),
             })
         },
-        "song_create" | "sound_effect_create" | "controlfoley_create" | "song_job_get" | "song_replay" if !detailed => compact_job(&value),
+        "song_create" | "sound_effect_create" | "controlfoley_create" | "song_job_get" | "song_job_recover" | "song_replay" if !detailed => compact_job(&value),
         "song_jobs_list" if !detailed => Value::Array(value.as_array().into_iter().flatten().map(compact_job).collect()),
         "library_song_get" if !detailed => compact_song(&value),
         "lora_list" if !detailed => compact_loras(&value),
@@ -383,6 +383,7 @@ fn shape(name: &str, args: &Value, value: Value) -> Value {
 pub(crate) async fn status_summary() -> Value {
     let (jobs, activity, training, processing, separation) = tokio::join!(fetch("/v1/music/jobs"), fetch("/v1/activity"), fetch("/v1/training"), fetch("/v1/processing"), fetch("/v1/separation/status"));
     let (midi, engine, own, restore) = tokio::join!(fetch("/v1/midi"), fetch("/engine/options"), fetch("/setup/own-model"), fetch("/v1/restore"));
+    let reback = fetch("/v1/reback").await;
     let running_activity: Vec<Value> = activity["activity"].as_array().into_iter().flatten().filter(|entry| entry["state"] == "running").cloned().collect();
     let active_run = training["runs"].as_array().into_iter().flatten().find(|run| Some(run["id"].as_str().unwrap_or_default()) == training["active"].as_str()).map(compact_run);
     json!({
@@ -393,6 +394,7 @@ pub(crate) async fn status_summary() -> Value {
         "stems": separation["run"],
         "midi": midi["run"],
         "restore": restore["run"],
+        "reback": reback["run"],
         "preparation": compact_preparation(&training["prepare"]),
         "training": active_run,
         "processing": processing["run"],
@@ -414,6 +416,7 @@ pub(crate) fn busy(summary: &Value) -> Vec<&'static str> {
         ("stems", unfinished(&summary["stems"])),
         ("processing", unfinished(&summary["processing"])),
         ("restore", unfinished(&summary["restore"])),
+        ("reback", unfinished(&summary["reback"])),
         ("midi", unfinished(&summary["midi"]) || summary["midi"]["batch"]["queued"].as_array().is_some_and(|queued| !queued.is_empty())),
         ("preparation", summary["preparation"].is_object() && summary["preparation"]["finished"] != true),
         ("training", !summary["training"].is_null()),
@@ -486,9 +489,9 @@ fn annotations(name: &str) -> Value {
     // a verb that changes something outweighs a noun that reads
     const CHANGES: &[&str] = &["install", "import", "remove", "delete", "refresh", "create", "update", "start", "cancel", "select", "download", "apply", "restart"];
     // reads whose names the rules above miss: create_form names the create page
-    const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "score_check", "score_fix", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
+    const READ_NAMES: &[&str] = &["engine_hip_status", "lyrics_syllables", "assistant_cli_agents", "system_gpus", "cover_scenes", "cover_photos_search", "video_backgrounds_search", "network_proxy_test", "journal_read", "score_to_midi", "score_instrumental", "score_vocal_octave", "score_from_midi", "score_mark", "score_check", "score_fix", "lyrics_find", "cover_prompt_render", "studio_wait", "engine_presets_get", "assistant_requests_wait", "ui_console", "song_defaults", "create_form_get", "library_liked", "library_song_sound_analysis", "score_chord_bed", "score_backing_tempo", "score_backing_harmony", "song_tokenize", "score_match_sections", "models_update_plan", "problem_preview", "library_migration_preview", "audio_cpp_music_models", "hotstep_cover_profiles", "hotstep_sa3_training_status", "hotstep_heartmula_training_status", "rvc_training_status"];
     // writes over what was stored, so the earlier content is gone: a client asks first
-    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "library_song_lyrics_set", "library_song_rate", "library_song_like", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
+    const OVERWRITES: &[&str] = &["library_song_rename", "library_song_update", "library_song_lyrics_set", "library_song_rate", "library_song_like", "playlist_update", "album_reorder", "dataset_update", "dataset_song_update", "dataset_song_describe_style", "dataset_prepare", "lora_update", "stems_split", "restore_start", "reback_start", "karaoke_make", "midi_transcribe", "cover_draw", "cover_set_from_file", "openrouter_set_key", "models_update_apply"];
     let changes = CHANGES.iter().any(|verb| name.split('_').any(|word| word == *verb));
     let read_only = READ_NAMES.contains(&name) || !changes && (READS.iter().any(|part| name.ends_with(part) || name.contains(&format!("{part}_"))) || name.starts_with("writing_"));
     let destructive = name.ends_with("_delete") || name.ends_with("_remove") || name == "processing_discard" || name.ends_with("_cancel") || name.contains("_cancel_") || OVERWRITES.contains(&name);
@@ -521,7 +524,11 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("sound_effect_create", "started", "generation"),
     ("song_replay", "started", "generation"),
     ("audio_cpp_music_model_install", "started", "download"),
+    ("hotstep_recipe_install", "started", "download"),
+    ("music_recipe_install", "started", "download"),
+    ("music_recipe_install_cancel", "cancelled", "download"),
     ("song_job_cancel", "cancelled", "generation"),
+    ("song_job_recover", "restored", "song"),
     ("library_song_rename", "updated", "song"),
     ("library_song_update", "updated", "song"),
     ("library_song_delete", "deleted", "song"),
@@ -544,6 +551,8 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("midi_transcribe", "started", "midi"),
     ("restore_start", "started", "restore"),
     ("restore_cancel", "cancelled", "restore"),
+    ("reback_start", "started", "reback"),
+    ("reback_cancel", "cancelled", "reback"),
     ("midi_cancel", "cancelled", "midi"),
     ("midi_delete", "deleted", "midi"),
     ("score_compose", "started", "score"),
@@ -577,9 +586,13 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("hotstep_sa3_training_install", "started", "download"),
     ("hotstep_sa3_training_start", "started", "training"),
     ("hotstep_heartmula_training_start", "started", "training"),
+    ("hotstep_flash_training_start", "started", "training"),
+    ("hotstep_flash_training_install", "started", "download"),
     ("hotstep_heartmula_training_install", "started", "download"),
     ("hotstep_heartmula_install", "started", "download"),
     ("seed_vc_install", "started", "download"),
+    ("sound_tools_install", "started", "download"),
+    ("sound_tools_cancel", "cancelled", "download"),
     ("seed_vc_install_cancel", "cancelled", "download"),
     ("training_continue", "started", "training"),
     ("training_checkpoints_listen", "started", "training"),
@@ -655,6 +668,7 @@ const JOURNAL: &[(&str, &str, &str)] = &[
     ("midi_remove", "deleted", "model"),
     ("models_select", "updated", "settings"),
     ("music_pair_select", "updated", "settings"),
+    ("music_pair_unload", "updated", "settings"),
     ("engine_hip_install", "started", "download"),
     ("engine_hip_cancel", "cancelled", "download"),
     ("models_preset", "updated", "settings"),
@@ -726,7 +740,7 @@ fn name_source(kind: &str, args: &Value) -> Option<NameSource> {
     let listed = |path: &str, list, id: &str| NameSource { path: path.into(), list: Some((list, id.to_string())), field: "name" };
     match kind {
         "playlist" => id("playlist_id").map(|id| itself(format!("/v1/library/playlists/{}", segment(id)), "name")),
-        "song" | "generation" | "version" | "stems" | "karaoke" | "midi" | "score" | "restore" | "processing" | "cover" => {
+        "song" | "generation" | "version" | "stems" | "karaoke" | "midi" | "score" | "restore" | "reback" | "processing" | "cover" => {
             id("song_id").map(|id| itself(format!("/v1/library/songs/{}", segment(id)), "title"))
         }
         "lora" => id("lora_id").map(|id| listed("/v1/adapters", "installed", id)),
@@ -1125,6 +1139,42 @@ fn id_only(name: &str, what: &str) -> Value {
     object(json!({ name: { "type": "string", "description": what } }), &[name])
 }
 
+fn hub_family_schema() -> Value {
+    json!({"type": "string", "enum": crate::adapters::hub_families().into_keys().collect::<Vec<_>>(),
+        "default": crate::PRIMARY_MUSIC_ENGINE_ID})
+}
+
+fn hub_family_query(args: &Value) -> Result<String, String> {
+    match args.get("family") {
+        None => Ok(String::new()),
+        Some(Value::String(s)) if crate::hub_family(Some(s)).is_ok() => Ok(format!("&family={}", segment(s))),
+        _ => Err("unknown adapter family".into()),
+    }
+}
+
+fn music_recipe_schema() -> Value {
+    object(json!({
+        "engine": { "type": "string", "enum": ["hotstep", "audio.cpp", "acemusic-cpp", "recipe-v1"] },
+        "model": { "type": "string", "pattern": "^[A-Za-z0-9_-]{1,128}$" }
+    }), &["engine", "model"])
+}
+
+fn music_recipe_call(args: &Value, method: Method) -> Result<Call, String> {
+    let engine = text(args, "engine")?;
+    let model = text(args, "model")?;
+    if !matches!(engine.as_str(), "hotstep" | "audio.cpp" | "acemusic-cpp" | "recipe-v1")
+        || model.is_empty() || model.len() > 128
+        || !model.bytes().all(|c| c.is_ascii_alphanumeric() || matches!(c, b'_' | b'-'))
+    {
+        return Err("Choose engine and model from music_recipe_list.".into());
+    }
+    if method == Method::GET {
+        get(format!("/v1/music/recipes/{engine}/profiles/{model}"))
+    } else {
+        send(method, format!("/v1/music/recipes/{engine}/install"), json!({"model":model}))
+    }
+}
+
 fn native_music_runtime_schema() -> Value {
     object(json!({ "engine": { "type": "string", "enum": ["acestep-cpp", "minimaxmusic-cpp"] } }), &["engine"])
 }
@@ -1207,6 +1257,7 @@ fn song_create_schema(mut properties: Value) -> Value {
     properties["hotstep_sa3"] = json!({"type":"object","description":"HOT-Step Stable Audio 3 Medium. Use an instrumental description as style.","properties":{"sampler":{"enum":["pingpong","euler"]},"adapter":{"type":"string","description":"Installed adapter name from hotstep_cover_profiles."},"adapter_scale":{"type":"number","minimum":0,"maximum":2}}});
     properties["stable_audio"] = json!({"type":"object","description":"Native Stable Audio 3 controls. Send the music prompt as style and leave lyrics empty.","properties":{"negative_prompt":{"type":"string"},"sampler_mode":{"enum":["pingpong","euler"]},"apg_scale":{"type":"number"},"duration_padding_sec":{"type":"number","minimum":0}}});
     properties["midasheng"] = json!({"type":"object","description":"MiDashengLM-Gen scene and sound layers.","properties":{"caption":{"type":"string"},"music":{"type":"string"},"speech_text":{"type":"string"},"speech_style":{"type":"string"},"effects":{"type":"string"},"environment":{"type":"string"}}});
+    properties["parameters"] = json!({"type":"object","description":"For ACE Music V1 Flash and other catalogue models, use music_recipe_list then music_recipe_get. Only send active recipe fields with their declared types and ranges. For classic HOT-Step YuE2 with lyrics_guidance=true and no saved semantic tokens, optional cfg_lyrics (0–20) separates lyrics from style CFG."});
     properties["magenta"] = json!({
         "type": "object", "description": "Magenta RealTime 2 instrumental style reference from the library.",
         "properties": { "reference_song_id": { "type": "string", "minLength": 1 } },
@@ -1320,8 +1371,8 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "studio_wait",
-                description: "Wait for work to finish instead of polling: a song or score job (job_id), or until one kind of work is over - song_jobs, covers_and_karaoke, stems, midi, restore, processing, preparation, training - or everything (until: idle, the default). Returns when it is done or after seconds (30 by default, at most 55, under the minute clients allow a call) with how far it got; call it again to keep waiting.",
-                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "song_jobs", "covers_and_karaoke", "stems", "midi", "restore", "processing", "preparation", "training"] }, "seconds": { "type": "integer" } }), &[]),
+                description: "Wait for work to finish instead of polling: a song or score job (job_id), or until one kind of work is over - song_jobs, covers_and_karaoke, stems, midi, restore, reback, processing, preparation, training - or everything (until: idle, the default). Returns when it is done or after seconds (30 by default, at most 55, under the minute clients allow a call) with how far it got; call it again to keep waiting.",
+                schema: || object(json!({ "job_id": { "type": "string" }, "until": { "type": "string", "enum": ["idle", "song_jobs", "covers_and_karaoke", "stems", "midi", "restore", "reback", "processing", "preparation", "training"] }, "seconds": { "type": "integer" } }), &[]),
                 call: |_| composite("wait"),
             },
             Tool {
@@ -1409,6 +1460,12 @@ fn tools() -> &'static [Tool] {
                 call: |args| post("/v1/music/pair".into(), args.clone()),
             },
             Tool {
+                name: "music_pair_unload",
+                description: "Release an idle local music source without interrupting a job. Select it again before generating.",
+                schema: || object(json!({"music_source":{"type":"object"}}), &["music_source"]),
+                call: |args| send(Method::DELETE, "/v1/music/pair".into(), args.clone()),
+            },
+            Tool {
                 name: "models_update_plan",
                 description: "The update screen's plan of this release: what is updated (from, to, bytes to download, reason), what is new, what former releases left that is no longer needed (paths, bytes freed, reason), the totals, show (whether the window shows the screen at start), and job, the screen's download while it runs and after. models_update_apply carries it out.",
                 schema: nothing,
@@ -1440,8 +1497,8 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "models_preset",
-                description: "Set the studio up the way others made it, in one step. id ruach: Ruach Studio's fine-tune (TW 2.0x0.75, the quantisation the card takes) sings in place of the set's model and their YuE2-VAE-RS x3 decoder turns the song into sound; the set chosen now keeps its VAE, transcriber and the rest. What is not on disk is downloaded (models_status and models_own_list show the progress) and the engine starts on each part as it arrives. The decoder takes about 4 GB of the card while it decodes, the VAE's own 2.5 GB. To go back: models_select with a set's profile_id, and models_own_select with no file.",
-                schema: || object(json!({ "id": { "type": "string", "enum": ["ruach"] } }), &["id"]),
+                description: "Set the studio up the way others made it, in one step. id ruach-ftw: FTW 4.6B, RS x3 v2, Q8_0 recommended (or Q6_K / BF16), FTW sampling, AB2 48 steps, single guidance 1.6; id ruach: Ruach Studio's fine-tune (TW 2.0x0.75, the quantisation the card takes) sings in place of the set's model and their YuE2-VAE-RS x3 decoder turns the song into sound; the set chosen now keeps its VAE, transcriber and the rest. What is not on disk is downloaded (models_status and models_own_list show the progress) and the engine starts on each part as it arrives. The decoder takes about 4 GB of the card while it decodes, the VAE's own 2.5 GB. To go back: models_select with a set's profile_id, and models_own_select with no file.",
+                schema: || object(json!({ "id": { "type": "string", "enum": ["ruach", "ruach-ftw"] }, "quant": { "type": "string", "enum": ["Q8_0", "Q6_K", "BF16"] } }), &["id"]),
                 call: |args| post("/setup/preset".into(), args.clone()),
             },
             Tool {
@@ -1452,8 +1509,8 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "models_own_select",
-                description: "Run the engine on one of your own YuE2 files (file, a name from models_own_list) in place of the set's backbone, or on the set's again (file empty or left out). A community model (community, its id from models_own_list; quant Q8_0 or Q6_K, else the card's) not on disk yet is downloaded into the folder first - models_own_list shows the download - and chosen once its digest matches the pin. The engine starts again. With your own model the decoder companion is off unless a song asks for it, and LoRA training still runs on the set's backbone.",
-                schema: || object(json!({ "file": { "type": "string" }, "community": { "type": "string" }, "quant": { "type": "string", "enum": ["Q8_0", "Q6_K"] } }), &[]),
+                description: "Run the engine on one of your own YuE2 files (file, a name from models_own_list) in place of the set's backbone, or on the set's again (file empty or left out). A community model (community, its id from models_own_list; quant as listed: Q8_0 or Q6_K, also BF16 on FTW, else the card's) not on disk yet is downloaded into the folder first - models_own_list shows the download - and chosen once its digest matches the pin. The engine starts again. With your own model the decoder companion is off unless a song asks for it, and choose a compatible LoRA training base separately.",
+                schema: || object(json!({ "file": { "type": "string" }, "community": { "type": "string" }, "quant": { "type": "string", "enum": ["Q8_0", "Q6_K", "BF16"] } }), &[]),
                 call: |args| send(Method::PUT, "/setup/own-model".into(), args.clone()),
             },
             Tool {
@@ -1465,7 +1522,7 @@ fn tools() -> &'static [Tool] {
             Tool {
                 name: "models_own_discard",
                 description: "Take away what a stopped download of a community model left in the folder (community, its id; quant, else the card's): its part file and the record of its pieces, partial_bytes in models_own_list. The next models_own_select downloads it from the start. A file that arrived whole is removed with models_own_remove; one downloading now is stopped with models_own_cancel first.",
-                schema: || object(json!({ "community": { "type": "string" }, "quant": { "type": "string", "enum": ["Q8_0", "Q6_K"] } }), &["community"]),
+                schema: || object(json!({ "community": { "type": "string" }, "quant": { "type": "string", "enum": ["Q8_0", "Q6_K", "BF16"] } }), &["community"]),
                 call: |args| post("/setup/own-model/discard".into(), args.clone()),
             },
             Tool {
@@ -1971,6 +2028,12 @@ fn tools() -> &'static [Tool] {
                 call: |_| get("/v1/music/jobs".into()),
             },
             Tool {
+                name: "song_job_recover",
+                description: "Retry importing a paid job's locally saved audio into the library. Does not request another generation.",
+                schema: || id_only("job_id", "the job whose complete audio Studio saved locally"),
+                call: |args| post(format!("/v1/music/jobs/{}/recover", segment(&text(args, "job_id")?)), json!({})),
+            },
+            Tool {
                 name: "song_job_cancel",
                 description: "Stop a queued or running song job.",
                 schema: || id_only("job_id", "the job to stop"),
@@ -2033,7 +2096,7 @@ fn tools() -> &'static [Tool] {
             Tool {
                 name: "score_compose",
                 description: "Write score plans (ABC notation) for a style and lyrics. lm_batch_size chooses the number up to the configured engine song limit. Returns a job; poll score_job_get for plans, each with its abc and lm_seed. Read and choose a plan, then pass its abc to song_create.",
-                schema: || object(json!({ "style": { "type": "string" }, "lyrics": { "type": "string" }, "cot": { "type": "string", "enum": ["full", "melody"] }, "lm_seed": { "type": "integer" }, "lm_batch_size": { "type": "integer", "minimum": 1, "maximum": 8 }, "abc": { "type": "string", "description": "an opening the plan goes on from; the plans begin with it" }, "harmony": { "type": "object", "description": "chord variety and section order of the score the model plans (with an abc opening, of the rest it writes): strength 0-64 lowers chords heard among the recent changes (about 6-10 breaks a looping progression), identity root (C, Cmaj7, C/E one chord) or spelling, window 1-512 recent changes, hold_limit 0-64 symbols one root holds for free, outside_bonus 0-20 favours roots outside the key (root identity) while fewer than outside_limit 0-1 of the changes are outside, section_strength 0-64 keeps a section from opening like the one before, section_open 1-16 chords compared, follow_lyrics true holds the plan to the lyrics' sections in order", "properties": { "identity": { "type": "string", "enum": ["root", "spelling"] }, "strength": { "type": "number" }, "window": { "type": "integer" }, "hold_limit": { "type": "integer" }, "outside_bonus": { "type": "number" }, "outside_limit": { "type": "number" }, "section_strength": { "type": "number" }, "section_open": { "type": "integer" }, "follow_lyrics": { "type": "boolean" } } } }), &["style"]),
+                schema: || object(json!({ "style": { "type": "string" }, "lyrics": { "type": "string" }, "cot": { "type": "string", "enum": ["full", "melody"] }, "duration_seconds": { "type": "number", "minimum": 1, "maximum": 600, "description": "Target song length for the score budget only" }, "abc_sampling": { "type": "object" }, "lm_seed": { "type": "integer" }, "lm_batch_size": { "type": "integer", "minimum": 1, "maximum": 8 }, "abc": { "type": "string", "description": "an opening the plan goes on from; the plans begin with it" }, "harmony": { "type": "object", "description": "chord variety and section order of the score the model plans (with an abc opening, of the rest it writes): strength 0-64 lowers chords heard among the recent changes (about 6-10 breaks a looping progression), identity root (C, Cmaj7, C/E one chord) or spelling, window 1-512 recent changes, hold_limit 0-64 symbols one root holds for free, outside_bonus 0-20 favours roots outside the key (root identity) while fewer than outside_limit 0-1 of the changes are outside, section_strength 0-64 keeps a section from opening like the one before, section_open 1-16 chords compared, follow_lyrics true holds the plan to the lyrics' sections in order", "properties": { "identity": { "type": "string", "enum": ["root", "spelling"] }, "strength": { "type": "number" }, "window": { "type": "integer" }, "hold_limit": { "type": "integer" }, "outside_bonus": { "type": "number" }, "outside_limit": { "type": "number" }, "section_strength": { "type": "number" }, "section_open": { "type": "integer" }, "follow_lyrics": { "type": "boolean" } } } }), &["style"]),
                 call: |args| post("/v1/scores".into(), args.clone()),
             },
             Tool {
@@ -2165,6 +2228,37 @@ fn tools() -> &'static [Tool] {
                 description: "The songs the user liked, the latest like first, with their stored rating (1 to 5 or null). With library_songs_list since today it gives today's best. The like is kept with the song, so no window has to be open.",
                 schema: nothing,
                 call: |_| get("/v1/library/liked".into()),
+            },
+            Tool {
+                name: "sound_tools_status",
+                description: "Check the optional FFmpeg package size, free disk space, installation and download progress for stereo analysis.",
+                schema: nothing,
+                call: |_| get("/v1/sound-tools".into()),
+            },
+            Tool {
+                name: "sound_tools_install",
+                description: "After the user confirms the download size, install FFmpeg locally for stereo analysis.",
+                schema: nothing,
+                call: |_| send(Method::POST, "/v1/sound-tools".into(), json!({})),
+            },
+            Tool {
+                name: "sound_tools_cancel",
+                description: "Stop the FFmpeg download without cancelling other studio downloads.",
+                schema: nothing,
+                call: |_| send(Method::DELETE, "/v1/sound-tools".into(), json!({})),
+            },
+            Tool {
+                name: "library_song_sound_analysis",
+                description: "Measure the technical sound of a local stereo recording (optionally a particular audio version) without modifying it. Returns mastering and richness indices, band measurements and listening cues; not a musical judgement.",
+                schema: || object(json!({"song_id":{"type":"string"}, "audio_version":{"type":"string"}}), &["song_id"]),
+                call: |args| {
+                    let id = segment(&text(args, "song_id")?);
+                    let mut url = format!("/v1/library/songs/{id}/sound-analysis");
+                    if args.get("audio_version").is_some() {
+                        url.push_str(&format!("?audioVersion={}", segment(&text(args, "audio_version")?)));
+                    }
+                    send(Method::POST, url, json!({}))
+                },
             },
             Tool {
                 name: "library_song_like",
@@ -2373,6 +2467,35 @@ fn tools() -> &'static [Tool] {
                 schema: nothing,
                 call: |_| post("/v1/restore/cancel".into(), json!({})),
             },
+            // ---------------------------------------------------------------- re-back
+            Tool {
+                name: "reback_status",
+                description: "Re-back: whether HT-Demucs is installed to split a track that has no stems yet (separator_ready), and the re-back at work or the last one (run: song_id, cover_id, title, stage - stems, tuning, aligning, stretching, mixing, saving, done, stopped - error, report with tuning_cents, slowest, fastest and the time map, library_song).",
+                schema: nothing,
+                call: |_| get("/v1/reback".into()),
+            },
+            Tool {
+                name: "reback_start",
+                description: "Put an old recording's own vocals over a new backing track: song_id is the original, cover_id its instrumental cover made beforehand (song_create with cover_of and the instrumental score). The original's vocal stem is taken from its stems (split with HT-Demucs first when it has none); the cover is tuned to the original (tuning_cents to give it, tune false to leave it), time-warped to the original's drifting tempo by dynamic time warping on harmony and attacks (align_on stems: the original without its voice, or mix), stretched without changing pitch, and mixed under the untouched vocals (vocal_gain_db, backing_gain_db). The result becomes a new library track '<title> · re-backed' (made_from, made_by reback); the same original with the same cover again replaces it. Wait with studio_wait until reback; reback_status run.library_song names the new track.",
+                schema: || object(json!({
+                    "song_id": { "type": "string", "description": "the original recording" },
+                    "cover_id": { "type": "string", "description": "its instrumental cover" },
+                    "align_on": { "type": "string", "enum": ["stems", "mix"] },
+                    "vocal_gain_db": { "type": "number" },
+                    "backing_gain_db": { "type": "number" },
+                    "tune": { "type": "boolean" },
+                    "tuning_cents": { "type": "number", "minimum": -2400, "maximum": 2400, "description": "cents the original sits above the cover, instead of measuring it" },
+                    "onset_weight": { "type": "number", "description": "how much attacks count beside harmony, 0.5 by default" },
+                    "smoothing_seconds": { "type": "number", "description": "tempo changes slower than this are followed, 1 by default" }
+                }), &["song_id", "cover_id"]),
+                call: |args| post("/v1/reback/start".into(), args.clone()),
+            },
+            Tool {
+                name: "reback_cancel",
+                description: "Stop the re-back at work.",
+                schema: nothing,
+                call: |_| post("/v1/reback/cancel".into(), json!({})),
+            },
             // ---------------------------------------------------------------- audio to MIDI
             Tool {
                 name: "midi_status",
@@ -2418,8 +2541,11 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "processing_start",
-                description: "Run audio processing on a library song: any of denoise, lifter (Spectral Lifter), naturalize (vocal naturaliser), vst (plugin chain), master (to a reference), normalize (peak normalization). The optional region in seconds applies the effects only to that part. Each stage is an object of its settings; processing_get shows the result, then processing_keep or processing_discard.",
+                description: "Process a song or a separated stem: denoise, lifter, naturalize, harmonize, vst, master, normalize. A region in seconds restricts effects to that part. Use remix only with a stem to put it back into the mix. Poll processing_get, then processing_keep or processing_discard.",
                 schema: || object(json!({ "song_id": { "type": "string" }, "denoise": { "type": "object" }, "lifter": { "type": "object" }, "naturalize": { "type": "object" }, "vst": { "type": "array" }, "master": { "type": "object" }, "normalize": { "type": "object" },
+                    "source": { "oneOf": [{"enum":["mix"]},{"type":"object","properties":{"stem":{"type":"string"}},"required":["stem"]}] },
+                    "harmonize": { "type":"object", "properties":{"preset":{"enum":["mixture","satb","thirds","none","custom"]},"voices":{"type":"array"},"lead_gain":{"type":"number"},"limit":{"type":"boolean"}} },
+                    "remix": { "type":"object", "properties":{"levels":{"type":"object","additionalProperties":{"type":"number","minimum":0,"maximum":2}},"limit":{"type":"boolean"}} },
                     "region": { "type": "object", "properties": { "start_seconds": { "type": "number", "minimum": 0 }, "end_seconds": { "type": "number", "exclusiveMinimum": 0 } }, "required": ["start_seconds", "end_seconds"] } }), &["song_id"]),
                 call: |args| post(format!("/v1/library/songs/{}/process", segment(&text(args, "song_id")?)), body_without(args, &["song_id"])),
             },
@@ -2456,20 +2582,20 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "lora_search_hf",
-                description: "Search Hugging Face for LoRA for this model.",
-                schema: || object(json!({ "q": { "type": "string" } }), &[]),
-                call: |args| get(format!("/v1/adapters/hub?q={}", segment(args.get("q").and_then(Value::as_str).unwrap_or_default()))),
+                description: "Search Hugging Face for LoRA by family. Check the files with the same family before installation.",
+                schema: || object(json!({ "q": { "type": "string" }, "family": hub_family_schema() }), &[]),
+                call: |args| get(format!("/v1/adapters/hub?q={}{}", segment(args.get("q").and_then(Value::as_str).unwrap_or_default()), hub_family_query(args)?)),
             },
             Tool {
                 name: "lora_hf_files",
                 description: "The adapter files in one Hugging Face repository.",
-                schema: || id_only("repo", "owner/name"),
-                call: |args| get(format!("/v1/adapters/hub/files?repo={}", segment(&text(args, "repo")?))),
+                schema: || object(json!({ "repo": { "type": "string", "description": "owner/name" }, "family": hub_family_schema() }), &["repo"]),
+                call: |args| get(format!("/v1/adapters/hub/files?repo={}{}", segment(&text(args, "repo")?), hub_family_query(args)?)),
             },
             Tool {
                 name: "lora_install_hf",
                 description: "Download adapter files from a Hugging Face repository into the studio.",
-                schema: || object(json!({ "repo": { "type": "string" }, "paths": { "type": "array", "items": { "type": "string" } } }), &["repo", "paths"]),
+                schema: || object(json!({ "repo": { "type": "string" }, "family": hub_family_schema(), "revision": { "type": "string", "description": "Commit SHA returned by the file listing" }, "paths": { "type": "array", "items": { "type": "string" } } }), &["repo", "paths"]),
                 call: |args| post("/v1/adapters/hub/install".into(), args.clone()),
             },
             Tool {
@@ -2599,6 +2725,42 @@ fn tools() -> &'static [Tool] {
                 },
             },
             Tool {
+                name: "music_recipe_list",
+                description: "List catalogue music profiles including ACE Music V1 Flash. Returns current engine, model, music_source, variant, family default and installation state.",
+                schema: nothing,
+                call: |_| get("/v1/music/recipes".into()),
+            },
+            Tool {
+                name: "music_recipe_profiles",
+                description: "List full profiles, presets and the current installation state for one catalogue engine.",
+                schema: || object(json!({"engine":music_recipe_schema()["properties"]["engine"]}), &["engine"]),
+                call: |args| {
+                    let engine = text(args, "engine")?;
+                    if !matches!(engine.as_str(), "hotstep" | "audio.cpp" | "acemusic-cpp" | "recipe-v1") {
+                        return Err("Choose an engine from music_recipe_list.".into());
+                    }
+                    get(format!("/v1/music/recipes/{engine}/profiles"))
+                },
+            },
+            Tool {
+                name: "music_recipe_get",
+                description: "Read one profile before song_create: prompt_guide, examples, presets, options, score input, adapter compatibility, duration range and download progress. Copy its exact music_source.",
+                schema: music_recipe_schema,
+                call: |args| music_recipe_call(args, Method::GET),
+            },
+            Tool {
+                name: "music_recipe_install",
+                description: "Install the selected catalogue profile's signed runtime and required files. Poll music_recipe_get until ready.",
+                schema: music_recipe_schema,
+                call: |args| music_recipe_call(args, Method::POST),
+            },
+            Tool {
+                name: "music_recipe_install_cancel",
+                description: "Cancel the selected profile's installation, not other downloads.",
+                schema: music_recipe_schema,
+                call: |args| music_recipe_call(args, Method::DELETE),
+            },
+            Tool {
                 name: "audio_cpp_music_models",
                 description: "List audio.cpp music models with experimental status, runtime readiness and installation progress. Manual profiles include the weight source, license, data-root-relative directory and missing bytes.",
                 schema: nothing,
@@ -2661,8 +2823,14 @@ fn tools() -> &'static [Tool] {
             Tool {
                 name: "audio_cpp_music_model_install",
                 description: "Start installation of a managed audio.cpp music model. Poll audio_cpp_music_models for progress.",
-                schema: || object(json!({"model": {"type": "string", "enum": ["heartmula", "stable_audio", "soulx_singer", "soulx_singer_svc"]}}), &["model"]),
+                schema: || object(json!({"model": {"type": "string"}}), &["model"]),
                 call: |args| post("/v1/music/audio-cpp/models/install".into(), args.clone()),
+            },
+            Tool {
+                name: "hotstep_recipe_install",
+                description: "Install a signed HOT-Step recipe by model ID from hotstep_cover_profiles, including runtime and all declared assets.",
+                schema: || object(json!({"model": {"type": "string"}}), &["model"]),
+                call: |args| post("/v1/music/native/hotstep/recipes/install".into(), args.clone()),
             },
             Tool {
                 name: "audio_cpp_music_model_install_cancel",
@@ -3132,7 +3300,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "components_refresh",
-                description: "Download the published component catalogue, check its signature and use it when it is newer than the one in use.",
+                description: "Check the published component catalogue and verify its signature. A newer pending_sequence awaits user acceptance under Models and engines. No runtime or weights are installed by this check.",
                 schema: nothing,
                 call: |_| post("/v1/components/refresh".into(), json!({})),
             },
@@ -3391,7 +3559,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "training_own_base_reveal",
-                description: "Open the folder of your own training bases (models/yue2-cpp/own, the base choice's own:<file> entries) in the file explorer for the user, making it first when it is not there.",
+                description: "Open training/models/own for custom YuE2 INT8 ConvRot Safetensors (own:<file>), creating the folder if needed. Do not copy generation GGUFs there: trainers with supports_native_bases use gguf:<file> in place from installed model sets or models/yue2-cpp/own. See training_status with response_format detailed for the exact base IDs.",
                 schema: nothing,
                 call: |_| post("/v1/training/own-base/reveal".into(), json!({})),
             },
@@ -3601,6 +3769,34 @@ fn tools() -> &'static [Tool] {
                 call: |_| post("/v1/training/hotstep-heartmula/install".into(), json!({})),
             },
             Tool {
+                name: "hotstep_flash_training_install",
+                description: "Install HOT-Step Flash training tools and CUDA dependencies without the YuE2 base or separator. Check training_status and use training_pack_cancel to cancel.",
+                schema: nothing,
+                call: |_| post("/v1/training/hotstep-flash/install".into(), json!({})),
+            },
+            Tool {
+                name: "hotstep_flash_training_start",
+                description: "Train a Flash LM or DiT LoRA on new synthetic songs, not source recordings. Only after explicit user approval. Use a ready hotstep_cover_profiles entry with recipe.trainer=flash-lm-train. Monitor with training_status.",
+                schema: || object(json!({
+                    "dataset_id":{"type":"string"}, "name":{"type":"string"},
+                    "generate_from_prompts":{"type":"boolean","const":true},
+                    "flash":{"type":"object","required":["profile","settings"],"properties":{
+                        "profile":{"type":"string"},
+                        "settings":{"type":"object","additionalProperties":false,"properties":{
+                            "target":{"type":"string","enum":["lm","dit"],"default":"lm"},
+                            "accum":{"type":"integer","minimum":1,"description":"DiT only: windows per step"},
+                            "holdout":{"type":"integer","minimum":0,"description":"LM only"},"rank":{"type":"integer","minimum":1},
+                            "alpha":{"type":"number"},"lr":{"type":"number"},"wd":{"type":"number"},
+                            "steps":{"type":"integer","minimum":1},"save_every":{"type":"integer","minimum":1},
+                            "warmup":{"type":"integer","minimum":0},"window":{"type":"integer","minimum":2},
+                            "chunk":{"type":"integer","minimum":1},"depth":{"type":"integer","minimum":1,"maximum":3},
+                            "seed":{"type":"integer","minimum":0,"maximum":u32::MAX},"caption_filter":{"type":"string"}
+                        }}
+                    }}
+                }), &["dataset_id","flash","generate_from_prompts"]),
+                call: |args| post("/v1/training/hotstep-flash".into(), args.clone()),
+            },
+            Tool {
                 name: "hotstep_heartmula_training_start",
                 description: "Prepare HeartCodec samples and train a HeartMuLa 3B LoRA (set style for all samples and lyrics for vocal samples). Read the resulting adapter in training_status.",
                 schema: || object(json!({"dataset_id":{"type":"string"},"name":{"type":"string"},"settings":{"type":"object","properties":{"steps":{"type":"integer","minimum":1},"rank":{"type":"integer","minimum":1},"alpha":{"type":"number"},"learning_rate":{"type":"number"},"duration_seconds":{"type":"number","minimum":1,"maximum":384},"seed":{"type":"integer","minimum":0}}}}), &["dataset_id"]),
@@ -3748,7 +3944,7 @@ fn tools() -> &'static [Tool] {
             },
             Tool {
                 name: "system_gpus",
-                description: "The NVIDIA cards of this computer and the one the studio computes on, as Settings - Local engine lists them.",
+                description: "The CUDA or Vulkan cards for the selected backend, the chosen card and the one the engine is running on.",
                 schema: nothing,
                 call: |_| get("/v1/system/gpus".into()),
             },
@@ -4599,6 +4795,23 @@ mod tests {
     }
 
     #[test]
+    fn hub_family_is_explicit_on_both_queries_and_defaults_to_yue2() {
+        for name in ["lora_search_hf", "lora_hf_files"] {
+            let tool = tools().iter().find(|t| t.name == name).unwrap();
+            let mut input = json!({"repo":"owner/model", "q":"demo"});
+            let old = (tool.call)(&input).unwrap().path;
+            assert!(!old.contains("family="));
+            for family in ["yue2-cpp", "acestep-cpp", "minimaxmusic-cpp", "ace-music-v1-flash"] {
+                input["family"] = json!(family);
+                assert_eq!((tool.call)(&input).unwrap().path, format!("{old}&family={family}"));
+            }
+            input["family"] = json!("unknown");
+            assert!((tool.call)(&input).is_err());
+        }
+        assert_eq!(crate::hub_family(None).ok(), Some("yue2-cpp"));
+    }
+
+    #[test]
     fn every_tool_has_a_unique_name_and_an_object_schema() {
         let mut names: Vec<&str> = tools().iter().map(|tool| tool.name).collect();
         let count = names.len();
@@ -4900,6 +5113,18 @@ mod tests {
 
     /// Routes an agent is not given, and why.
     const NOT_TOOLS: &[(&str, &str, &str)] = &[
+        ("POST", "/v1/components/apply/{sequence}", "the user accepts the displayed catalogue in Models and engines; components_refresh only checks"),
+        ("GET", "/v1/music/jobs/{job_id}/saved-audio", "binary download for Save As; song_job_recover imports the same saved audio into the library"),
+        ("GET", "/v1/music/jobs/{job_id}/preview", "live unbounded WAV stream for a player; agents use the completed song"),
+        ("GET", "/v1/describe-style/runtime", "quality diagnostics for the cover form; runtime_install_status reports the listening pack"),
+        ("POST", "/v1/describe-style/fast-model", "the cover form's explicit download of the optional Q4 model"),
+        ("GET", "/v1/library/location", "the desktop Music Location settings show the effective and pending library locations"),
+        ("PUT", "/v1/library/location", "the person schedules a library and media migration for the next launch"),
+        ("POST", "/v1/library/location/pick", "the desktop folder dialog for the location of the person's music library"),
+        ("POST", "/v1/processing/vst/folders", "the user selects trusted VST3 folders in a local native dialog"),
+        ("DELETE", "/v1/processing/vst/folders", "the user clears the custom VST3 list in the desktop window"),
+        ("GET", "/v1/music/generation/pause", "the local generation queue's active suspension indicator"),
+        ("POST", "/v1/music/generation/pause", "the person suspends or resumes the owned engine without restarting its active jobs"),
         ("POST", "/v1/openrouter/defaults", "openrouter_set_key applies these defaults right after storing the key"),
         ("GET", "/v1/mic", "the person's microphone: an agent never turns it on; a recording reaches it as a library song"),
         ("POST", "/v1/mic/start", "the person's microphone: an agent never turns it on, and the route refuses one"),

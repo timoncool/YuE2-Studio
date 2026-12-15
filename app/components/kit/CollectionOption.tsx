@@ -5,9 +5,10 @@ import { Check, Music, Plus } from 'lucide-react';
  * One playlist or album in every list that sends songs somewhere: the Create button's destination, "Add to playlist"
  * on a song, the album picker. The same row, cover, wording and check mark everywhere.
  */
-export function CollectionOption({ name, cover, meta, selected, onPick, value, role = 'menuitemradio', trailing, className = '', ...rest }: {
+export function CollectionOption({ name, cover, artwork, meta, selected, onPick, value, role = 'menuitemradio', trailing, className = '', ...rest }: {
   name: React.ReactNode;
   cover?: string;
+  artwork?: React.ReactNode;
   meta?: React.ReactNode;
   selected?: boolean;
   onPick: () => void;
@@ -20,9 +21,9 @@ export function CollectionOption({ name, cover, meta, selected, onPick, value, r
     <button type="button" role={role === 'button' ? undefined : role} aria-checked={role === 'button' ? undefined : Boolean(selected)}
       tabIndex={role === 'button' ? undefined : -1} data-value={value} onClick={onPick} {...rest}
       className={`group flex w-full min-w-0 items-center gap-3 rounded-lg px-2 py-2 text-left outline-none transition-colors focus-visible:ring-2 focus-visible:ring-pink-500 ${selected ? 'bg-pink-500/10' : 'hover:bg-zinc-100 focus:bg-zinc-100 dark:hover:bg-white/5 dark:focus:bg-white/5'} ${className}`}>
-      <span className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-200 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
-        {cover ? <img src={cover} className="size-full object-cover" alt="" /> : <Music size={18} aria-hidden />}
-      </span>
+      <div className="flex size-10 shrink-0 items-center justify-center overflow-hidden rounded-md bg-zinc-200 text-zinc-500 dark:bg-zinc-800 dark:text-zinc-400">
+        {artwork ?? (cover ? <img src={cover} className="size-full object-cover" alt="" /> : <Music size={18} aria-hidden />)}
+      </div>
       <span className="min-w-0 flex-1">
         <span className={`block truncate text-sm font-medium ${selected ? 'text-pink-600 dark:text-pink-300' : 'text-zinc-900 dark:text-white'}`}>{name}</span>
         {meta && <span className="block truncate text-xs text-zinc-500 dark:text-zinc-400">{meta}</span>}

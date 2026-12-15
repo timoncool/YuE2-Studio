@@ -4,8 +4,18 @@ import { Loader2, Pause, Play, Scissors } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { soundSourceStrings } from '../../i18n/soundSource';
 import { SecondaryButton } from './Buttons';
+import { PreviewVolume, usePreviewVolume } from './PreviewVolume';
 
 const BARS = 160;
+
+function releasePreview(player: { current: HTMLAudioElement | null }) {
+  const audio = player.current;
+  player.current = null;
+  if (!audio) return;
+  audio.ontimeupdate = null;
+  audio.onended = null;
+  audio.pause();
+}
 
 /** Speech Studio's RefTrim: a recording's waveform with a start and an end to keep; listen to the piece, then keep it.
  * `limit` is the longest piece the place takes and `min` the shortest; `initial` is the piece kept now. */
@@ -20,9 +30,13 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
   const [error, setError] = useState<Failure | null>(null);
   const [playing, setPlaying] = useState(false);
   const player = useRef<HTMLAudioElement | null>(null);
+  const [previewVolume, setPreviewVolume] = usePreviewVolume(player);
   const [from, to] = initial ?? [null, null];
   useEffect(() => {
     let alive = true;
+    setPlaying(false);
+    setPeaks(null);
+    setError(null);
     const ctx = new AudioContext();
     fetch(url)
       .then(response => { if (!response.ok) throw new Error(`${response.status} ${response.statusText}`); return response.arrayBuffer(); })
@@ -44,20 +58,26 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
       })
       .catch((failure: unknown) => { if (alive) setError(failureOf('referenceRead', failure)); })
       .finally(() => { void ctx.close(); });
-    return () => { alive = false; player.current?.pause(); };
+    return () => { alive = false; releasePreview(player); };
   }, [url, limit, from, to]);
   const [start, end] = range;
   const length = end - start;
   const listen = () => {
-    player.current?.pause();
+    releasePreview(player);
     if (playing) { setPlaying(false); return; }
     const audio = new Audio(url);
+    audio.volume = previewVolume;
     player.current = audio;
     audio.currentTime = start;
     audio.ontimeupdate = () => { if (audio.currentTime >= end) { audio.pause(); setPlaying(false); } };
     audio.onended = () => setPlaying(false);
     setPlaying(true);
-    audio.play().catch((failure: unknown) => { setPlaying(false); setError(failureOf('playAudio', failure)); });
+    audio.play().catch((failure: unknown) => {
+      if (player.current !== audio) return;
+      releasePreview(player);
+      setPlaying(false);
+      setError(failureOf('playAudio', failure));
+    });
   };
   const bars = useMemo(() => peaks?.map((peak, index) => {
     const at = (index / BARS) * duration;
@@ -80,11 +100,12 @@ export function RefTrim({ url, limit, min = 3, initial, busy, onApply }: {
       </label>
       <div className="flex flex-wrap items-center gap-2">
         <SecondaryButton onClick={listen} aria-label={playing ? text.trimStop : text.trimListen}>{playing ? <Pause size={13} /> : <Play size={13} />}{playing ? text.trimStop : text.trimListen}</SecondaryButton>
+        <PreviewVolume value={previewVolume} onChange={setPreviewVolume} />
         <span className={`tabular-nums ${long || short ? 'text-rose-700 dark:text-rose-300' : 'text-zinc-600 dark:text-zinc-400'}`}>
           {text.trimLength(length.toFixed(1))}{long ? ` · ${text.trimTooLong(String(limit))}` : short ? ` · ${text.trimTooShort}` : ''}
         </span>
         <span className="ml-auto">
-          <SecondaryButton onClick={() => { player.current?.pause(); onApply(start, end); }}
+          <SecondaryButton onClick={() => { releasePreview(player); setPlaying(false); onApply(start, end); }}
             disabled={busy || long || short || (initial != null && start === initial[0] && end === initial[1])}>
             {busy ? <Loader2 size={12} className="animate-spin" /> : <Scissors size={12} />}{text.trimApply}
           </SecondaryButton>

@@ -2,21 +2,22 @@
 //! folder of the person's own models (`models/yue2-cpp/own`), where they are chosen like any own file
 //! (`config/community-models.json`).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::sync::OnceLock;
 
 use serde::Deserialize;
 
 use crate::downloads::{Asset, AssetKind};
 
-#[derive(Deserialize)]
-struct CatalogFile {
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
+pub(crate) struct CatalogFile {
+    version: u32,
     repository: String,
     revision: String,
     models: Vec<ModelFile>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 struct ModelFile {
     id: String,
     author: String,
@@ -31,10 +32,12 @@ struct ModelFile {
     files: Vec<FileEntry>,
 }
 
-#[derive(Deserialize)]
+#[derive(Debug, Clone, Deserialize, serde::Serialize)]
 struct FileEntry {
     quant: String,
     file: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    remote_file: Option<String>,
     bytes: u64,
     sha256: String,
 }
@@ -62,10 +65,43 @@ fn leak(text: String) -> &'static str {
 
 /// The catalog, in its file's order: the authors' choice first.
 pub fn catalog() -> &'static [Model] {
-    static CATALOG: OnceLock<Vec<Model>> = OnceLock::new();
-    CATALOG.get_or_init(|| {
+    static CATALOG: OnceLock<&'static [Model]> = OnceLock::new();
+    crate::components::community_models().unwrap_or_else(|| CATALOG.get_or_init(|| {
         let parsed: CatalogFile = serde_json::from_str(include_str!("../../../config/community-models.json")).expect("config/community-models.json is valid");
-        parsed
+        parsed.into_models()
+    }))
+}
+
+impl CatalogFile {
+    pub(crate) fn validate(&self) -> anyhow::Result<()> {
+        use anyhow::ensure;
+        let segment = |s: &str| !s.is_empty() && !s.starts_with('.') && s.bytes().all(|b| b.is_ascii_alphanumeric() || b"._-".contains(&b));
+        let mut ids = HashSet::new();
+        let mut names = HashSet::new();
+        ensure!(self.version == 1 && !self.models.is_empty(), "invalid community catalogue");
+        for model in &self.models {
+            let repo = model.repository.as_ref().unwrap_or(&self.repository);
+            let revision = model.revision.as_ref().unwrap_or(&self.revision);
+            ensure!(repo.split('/').count() == 2 && repo.split('/').all(segment), "invalid community repository");
+            ensure!(revision.len() == 40 && revision.bytes().all(|b| b.is_ascii_hexdigit()), "unpinned community model");
+            ensure!(segment(&model.id) && ids.insert(&model.id) && !model.files.is_empty(), "invalid or duplicate community model");
+            ensure!(model.page.starts_with("https://huggingface.co/") && model.name.get("en").is_some_and(|s| !s.trim().is_empty()), "invalid community card");
+            let mut quants = HashSet::new();
+            for file in &model.files {
+                ensure!(segment(&file.file) && file.file.ends_with(".gguf") && names.insert(file.file.to_ascii_lowercase()), "invalid or duplicate community filename");
+                if let Some(remote) = &file.remote_file {
+                    ensure!(segment(remote) && remote.ends_with(".gguf"), "invalid community remote filename");
+                }
+                ensure!(segment(&file.quant) && quants.insert(file.quant.to_ascii_lowercase()), "invalid or duplicate community quant");
+                ensure!(file.bytes > 0 && file.sha256.len() == 64 && file.sha256.bytes().all(|b| b.is_ascii_hexdigit()), "invalid community digest");
+            }
+        }
+        Ok(())
+    }
+
+    pub(crate) fn into_models(self) -> &'static [Model] {
+        let parsed = self;
+        let models = parsed
             .models
             .into_iter()
             .map(|model| {
@@ -81,16 +117,19 @@ pub fn catalog() -> &'static [Model] {
                     .files
                     .into_iter()
                     .map(|entry| {
-                        let url = format!("https://huggingface.co/{repository}/resolve/{revision}/{}", entry.file);
+                        let url = format!("https://huggingface.co/{repository}/resolve/{revision}/{}", entry.remote_file.as_ref().unwrap_or(&entry.file));
                         let file = leak(entry.file);
+                        let url = leak(url);
+                        let sha256 = leak(entry.sha256.to_ascii_lowercase());
+                        crate::components::register_pin(url, crate::components::AssetPin { sha256, bytes: entry.bytes });
                         File {
                             quant: leak(entry.quant),
-                            sha256: leak(entry.sha256),
+                            sha256,
                             asset: Asset {
                                 id: file,
                                 label: file,
                                 kind: AssetKind::Model,
-                                url: leak(url),
+                                url,
                                 relative_path: file,
                                 bytes: entry.bytes,
                                 unzip_into: None,
@@ -104,8 +143,9 @@ pub fn catalog() -> &'static [Model] {
                     .collect(),
                 }
             })
-            .collect()
-    })
+            .collect::<Vec<_>>();
+        Box::leak(models.into_boxed_slice())
+    }
 }
 
 /// The SHA-256 a community download is pinned to, by its URL.
@@ -116,9 +156,14 @@ pub fn sha256(url: &str) -> Option<&'static str> {
 /// The download of `id` in `quant`, or in the quantisation the card holds when none is named: Q8_0 from 8 GB of
 /// video memory, Q6_K below, as the model sets.
 pub fn file(id: &str, quant: Option<&str>, vram_gb: f64) -> Option<&'static File> {
-    let model = catalog().iter().find(|model| model.id == id)?;
+    file_in(catalog(), id, quant, vram_gb)
+}
+
+pub fn file_in(models: &'static [Model], id: &str, quant: Option<&str>, vram_gb: f64) -> Option<&'static File> {
+    let model = models.iter().find(|model| model.id == id)?;
     let wanted = quant.unwrap_or(if vram_gb >= 8.0 { "Q8_0" } else { "Q6_K" });
     model.files.iter().find(|file| file.quant.eq_ignore_ascii_case(wanted))
+        .or_else(|| if quant.is_none() { model.files.iter().min_by_key(|f| f.asset.bytes) } else { None })
 }
 
 /// What choosing community model `id` in `quant` (none: the card's) does, given the GGUF files of the own-models
@@ -132,8 +177,13 @@ pub enum Choice {
     Unknown,
 }
 
-pub fn choice(on_disk: &[String], id: &str, quant: Option<&str>, vram_gb: f64) -> Choice {
-    match file(id, quant, vram_gb) {
+#[cfg(test)]
+fn choice(on_disk: &[String], id: &str, quant: Option<&str>, vram_gb: f64) -> Choice {
+    choice_for_file(on_disk, file(id, quant, vram_gb))
+}
+
+pub fn choice_for_file(on_disk: &[String], file: Option<&File>) -> Choice {
+    match file {
         None => Choice::Unknown,
         Some(file) if on_disk.iter().any(|name| name == file.asset.relative_path) => Choice::Select(file.asset.relative_path),
         Some(file) => Choice::Download(file.asset.relative_path),
@@ -153,15 +203,26 @@ mod tests {
     #[test]
     fn the_catalog_reads_with_a_pinned_revision_and_a_digest_for_every_file() {
         let models = catalog();
-        assert_eq!(models.len(), 15);
+        assert_eq!(models.len(), 17);
         assert_eq!(models[0].id, "rs-tw-2.0x0.75", "the authors' choice comes first");
         for model in models {
             for language in ["en", "ru", "zh", "ja", "ko", "pt", "hu", "de"] {
                 assert!(model.name.get(language).is_some_and(|name| !name.trim().is_empty()), "{} has no {language} name", model.id);
             }
-            assert_eq!(model.files.len(), 2, "{}", model.id);
+            let ftw = model.id == "rs-ftw-4.6b";
+            assert_eq!(model.files.len(), if ftw || model.id == "rs-ftw-4.6b-v2" || model.id.starts_with("rs-ira") { 3 } else { 2 }, "{}", model.id);
             for file in &model.files {
-                let revision = if model.id.starts_with("rs-ira") { "17356b21966375be05fe6c0afe6adb80653177dd" } else { "b371be93fe7320c7084813b4f5967a6820756a06" };
+                let revision = if ftw {
+                    "10499d2518ef77a73deee0a5e161c9993bc62ecf"
+                } else if model.id == "rs-ftw-4.6b-v2" {
+                    assert!(file.asset.relative_path.contains("-v2-"));
+                    assert!(!file.asset.url.contains("-v2-"));
+                    "989cd2a56cdf68c3c4eb0da0831c5e0cdafa1f59"
+                } else if model.id.starts_with("rs-ira") {
+                    "c89825964c1f35f1d27e28e38c5a1c01a3bda447"
+                } else {
+                    "b371be93fe7320c7084813b4f5967a6820756a06"
+                };
                 assert!(file.asset.url.contains(&format!("/resolve/{revision}/")), "{}", file.asset.url);
                 assert!(file.sha256.len() == 64 && file.sha256.bytes().all(|byte| byte.is_ascii_hexdigit()), "{}", file.asset.id);
                 assert_eq!(sha256(file.asset.url), Some(file.sha256));
@@ -172,6 +233,10 @@ mod tests {
 
     #[test]
     fn the_card_picks_the_quantisation_unless_one_is_named() {
+        assert_eq!(file("rs-ftw-4.6b", None, 24.0).unwrap().quant, "Q8_0");
+        assert_eq!(file("rs-ftw-4.6b", Some("bf16"), 24.0).unwrap().asset.bytes, 9_179_529_344);
+        assert_eq!(file("rs-ftw-4.6b", Some("Q6_K"), 24.0).unwrap().asset.bytes, 3_769_449_792);
+        assert!(file("rs-ftw-4.6b", Some("Q4_0"), 24.0).is_none());
         assert_eq!(file("rs-tw-2.0x0.75", None, 24.0).map(|file| file.quant), Some("Q8_0"));
         assert_eq!(file("rs-tw-2.0x0.75", None, 6.0).map(|file| file.quant), Some("Q6_K"));
         assert_eq!(file("rs-tw-2.0x0.75", Some("Q6_K"), 24.0).map(|file| file.asset.relative_path), Some("YuE2-3B-RS-TW-2.0x0.75-Q6_K.gguf"));

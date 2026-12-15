@@ -283,7 +283,7 @@ export const VideoGeneratorModal: React.FC<VideoGeneratorModalProps> = ({ isOpen
     if (song) {
         setTextLayers([
             { id: '1', text: song.title, x: 50, y: 85, size: 48, color: '#ffffff', font: 'Inter' },
-            { id: '2', text: song.creator || 'YuE2 Studio', x: 50, y: 92, size: 24, color: '#a1a1aa', font: 'Inter' }
+            { id: '2', text: song.creator || 'Ultimate Music Studio', x: 50, y: 92, size: 24, color: '#a1a1aa', font: 'Inter' }
         ]);
         // Parse LRC
         if (song.lrcContent) {

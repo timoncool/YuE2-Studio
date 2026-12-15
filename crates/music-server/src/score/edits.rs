@@ -84,6 +84,21 @@ pub fn attach(score: &str, words: Option<&str>, keep: bool) -> String {
     }
 }
 
+/// A transfer removes the words, not the sections. Only a matching source can
+/// authorize a new mark, and only for its own tags (the UI's sectionTagsOnly).
+/// A stale or explicitly kept mark follows the original rules unchanged.
+pub fn instrumental_mark(edit: &Edit, style: &str, lyrics: &str, cot: &str) -> Option<String> {
+    let words = edit.words.as_ref()?;
+    if edit.keep || *words != mark(style, lyrics, cot) {
+        return Some(words.clone());
+    }
+    let tags: Vec<_> = lyrics.split(['\r', '\n']).map(str::trim).filter(|line| {
+        line.strip_prefix('[').and_then(|text| text.strip_suffix(']')).is_some_and(|tag| !tag.is_empty() && !tag.contains(']'))
+    }).collect();
+    let target = if tags.is_empty() { "[instrumental]".to_string() } else { tags.join("\n\n") };
+    Some(mark(style, &target, cot))
+}
+
 /// Why an edit is not sung with these words, or `None` when nothing stops it.
 pub fn mismatch(edit: &Edit, style: &str, lyrics: &str, cot: &str) -> Option<&'static str> {
     if edit.score.is_empty() {
@@ -126,6 +141,31 @@ mod tests {
         let strict = Edit { keep: false, ..edit };
         assert_eq!(mismatch(&strict, "s", "other", "full"), Some("other_words"));
         assert_eq!(mismatch(&strict, "s", "l", "off"), Some("cot_off"));
+    }
+
+    #[test]
+    fn transfer_rebinds_only_the_copy_and_only_to_its_own_tags() {
+        let lyrics = "[Verse]\nHello\n [Chorus] \nAgain";
+        let tags = "[Verse]\n\n[Chorus]";
+        let original = attach("X:1\nK:C", Some(&mark("pop", lyrics, "full")), false);
+        let source = read(&original);
+        let copy = |style, text, cot| {
+            let words = instrumental_mark(&source, style, text, cot);
+            read(&attach("moved", words.as_deref(), source.keep))
+        };
+        let moved = copy("pop", lyrics, "full");
+        assert_eq!(mismatch(&moved, "pop", tags, "full"), None);
+        assert_eq!(mismatch(&moved, "pop", "Other", "full"), Some("other_words"));
+        assert_eq!(mismatch(&source, "pop", tags, "full"), Some("other_words"));
+        assert_eq!(attach(&source.score, source.words.as_deref(), source.keep), original);
+        for (style, text, cot) in [("rock", lyrics, "full"), ("pop", "Other", "full"), ("pop", lyrics, "melody")] {
+            assert_eq!(copy(style, text, cot).words, source.words);
+        }
+        let kept = read(&format!("{original} keep"));
+        assert_eq!(instrumental_mark(&kept, "pop", lyrics, "full"), kept.words);
+        assert_eq!(instrumental_mark(&read("legacy"), "pop", lyrics, "full"), None);
+        let plain = read(&attach("score", Some(&mark("pop", "Hello", "full")), false));
+        assert_eq!(instrumental_mark(&plain, "pop", "Hello", "full"), Some(mark("pop", "[instrumental]", "full")));
     }
 
     #[test]

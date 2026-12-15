@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useState } from 'react';
+import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Hint } from './kit/Hint';
 import { formatSize } from '../services/fileSize';
 import { FolderCog, Loader2, RotateCcw, X } from 'lucide-react';
@@ -12,6 +12,7 @@ import type { FailureKey } from '../i18n/failures';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { modelPageLabels } from '../i18n/enginePage';
 import { settingsTails } from '../i18n/settingsTails';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 
 interface FolderUse { name: string; bytes: number; elsewhere: boolean }
 interface Storage {
@@ -61,24 +62,57 @@ export const ModelStorageCard: React.FC<{
   const [picked, setPicked] = useState<Picked | null>(null);
   const [error, setError] = useState<Failure | null>(null);
   const [asking, setAsking] = useState(false);
+  const [starting, setStarting] = useState(false);
+  const startPending = useRef(false);
+  const nextRead = useRef(0);
+  const appliedRead = useRef(0);
+  const confirmedDirectory = useRef<string | null>(null);
+  const moveObserved = useRef(false);
 
   const load = useCallback(async () => {
-    const body = await answer(await fetch(apiUrl('/v1/storage')));
-    setStorage(body.storage as Storage);
-    setMove(body.move as Move);
-  }, []);
+    if (startPending.current) return;
+    const read = ++nextRead.current;
+    try {
+      const body = await answer(await fetch(apiUrl('/v1/storage')));
+      if (read <= appliedRead.current) return;
+      appliedRead.current = read;
+      const snapshot = body.storage as Storage;
+      const transfer = body.move as Move;
+      setStorage(snapshot);
+      setMove(transfer);
+      const previousDirectory = confirmedDirectory.current;
+      const finishedMove = moveObserved.current && !transfer.running;
+      moveObserved.current = transfer.running;
+      if (previousDirectory === null || !transfer.running) {
+        confirmedDirectory.current = snapshot.directory;
+        if (previousDirectory !== null && (previousDirectory !== snapshot.directory
+          || finishedMove && transfer.moved.some(folder => !folder.error))) {
+          // A retry can move the remaining folders to the previously
+          // confirmed destination without changing the displayed directory.
+          window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED));
+        }
+      }
+      setError(current => current?.key === 'engineStatus' ? null : current);
+    } catch (reason) {
+      // An old HTTP error is no more authoritative than an old status snapshot.
+      if (read <= appliedRead.current) return;
+      appliedRead.current = read;
+      if (modelsPage && !(reason instanceof TypeError)) setError(failureOf('engineStatus', reason));
+    }
+  }, [modelsPage]);
 
   useEffect(() => {
     if (offline) return;
-    void load().catch(reason => { if (modelsPage && !(reason instanceof TypeError)) setError(failureOf('engineStatus', reason)); });
-  }, [load, modelsPage, offline]);
+    void load();
+    return () => { appliedRead.current = nextRead.current; };
+  }, [load, offline]);
 
   const running = move?.running === true;
   useEffect(() => {
     if (!running || offline) return;
-    const timer = window.setInterval(() => void load().catch(reason => { if (modelsPage && !(reason instanceof TypeError)) setError(failureOf('engineStatus', reason)); }), 700);
+    const timer = window.setInterval(() => void load(), 700);
     return () => window.clearInterval(timer);
-  }, [running, load, modelsPage, offline]);
+  }, [running, load, offline]);
 
   const guarded = async (key: FailureKey, work: () => Promise<void>) => {
     setError(null);
@@ -100,10 +134,24 @@ export const ModelStorageCard: React.FC<{
   });
 
   const start = (directory: string | null) => guarded('storageMove', async () => {
-    const body = await answer(await fetch(apiUrl('/v1/storage'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ directory }) }));
-    setPicked(null);
-    setMove(body.move as Move);
-    if ((body.move as Move).running !== true) await load();
+    if (startPending.current) return;
+    startPending.current = true;
+    setStarting(true);
+    // Any outstanding read described storage before this operation. Don't
+    // let it replace the last confirmed directory while a PUT is pending.
+    appliedRead.current = nextRead.current;
+    let requested: Move;
+    try {
+      const body = await answer(await fetch(apiUrl('/v1/storage'), { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ directory }) }));
+      requested = body.move as Move;
+      moveObserved.current = true;
+      setPicked(null);
+      setMove(requested);
+    } finally {
+      startPending.current = false;
+      setStarting(false);
+    }
+    if (!requested.running) await load();
   });
 
   const stop = () => guarded('storageStop', async () => {
@@ -166,20 +214,20 @@ export const ModelStorageCard: React.FC<{
           </p>
           {tight && <div className="mt-1"><Notice variant="plain" text={t('storageTight')} /></div>}
           <div className="mt-2 flex justify-end gap-2">
-            <SecondaryButton onClick={() => setPicked(null)}><X size={13} />{t('cancel')}</SecondaryButton>
-            <PrimaryButton disabled={tight} onClick={() => void start(picked.path)}>{t('storageMove')}</PrimaryButton>
+            <SecondaryButton disabled={starting} onClick={() => setPicked(null)}><X size={13} />{t('cancel')}</SecondaryButton>
+            <PrimaryButton disabled={tight || starting} onClick={() => void start(picked.path)}>{t('storageMove')}</PrimaryButton>
           </div>
         </div>
       )}
 
       {!running && !picked && (
         <div className="mt-2 flex flex-wrap gap-2">
-          {storage && <SecondaryButton disabled={asking} onClick={() => void choose()}>
+          {storage && <SecondaryButton disabled={asking || starting} onClick={() => void choose()}>
             {asking ? <Loader2 size={13} className="animate-spin" /> : <FolderCog size={13} />}{translations[language].storageChange}
           </SecondaryButton>}
           {modelsPage && dataDirectory && <SecondaryButton onClick={() => void openFolder()}>{t('openFolder')}</SecondaryButton>}
           {modelsPage && adoptAction}
-          {storage?.chosen && <SecondaryButton onClick={() => void start(null)}><RotateCcw size={13} />{t('storageBack')}</SecondaryButton>}
+          {storage?.chosen && <SecondaryButton disabled={starting} onClick={() => void start(null)}><RotateCcw size={13} />{t('storageBack')}</SecondaryButton>}
         </div>
       )}
 

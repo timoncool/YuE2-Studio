@@ -28,6 +28,7 @@ afterEach(() => {
   act(() => root.unmount());
   document.body.replaceChildren();
   window.localStorage.clear();
+  window.sessionStorage.clear();
   vi.unstubAllGlobals();
 });
 

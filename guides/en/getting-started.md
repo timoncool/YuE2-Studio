@@ -1,6 +1,9 @@
-# Get started with YuE2 Studio
+# Get started with Ultimate Music Studio
 
-[Back to YuE2 Studio](../../README.md)
+[Back to Ultimate Music Studio](../../README.md)
+
+Ultimate Music Studio (UMS, formerly YuE2 Studio) keeps the existing installer and
+executable names, update channel and data locations. Use the same release link to update.
 
 ## What it needs
 
@@ -44,13 +47,13 @@ its data in `~/.local/share/yue2-studio` (`$XDG_DATA_HOME`).
    [latest release](https://github.com/timoncool/YuE2-Studio/releases/latest): on Windows,
    run `YuE2.Studio_x.y.z_x64-setup.exe` or unpack the portable ZIP and run
    `YuE2-Studio.exe`; on Linux x86-64, install the `.deb` or make the AppImage executable
-   and launch it; on Apple Silicon, open the `.dmg`, move YuE2 Studio to Applications and
+   and launch it; on Apple Silicon, open the `.dmg`, move `YuE2 Studio.app` to Applications and
    launch it. Linux packages are experimental; there is no Intel Mac build.
 2. **Choose a model set** — on first launch, pick the recommended set and press **Download**.
    Studio downloads only missing files and resumes an interrupted download.
 3. **Create** — open **Create**. In **Simple**, describe the song in **DESCRIBE YOUR SONG**;
    or choose **Custom** and enter a style and lyrics. Press **Create**. The song appears in
-   **Library** with its score.
+   **Library**. Whether a score is available depends on the model you chose.
 
 Everything the studio owns stays in its own folder: models, songs, settings, logs,
 temporary files and the WebView2 profile, beside `YuE2-Studio.exe`. That holds for the
@@ -66,8 +69,13 @@ YOUR SONG**, write a short idea such as “a warm acoustic folk song about comin
 press **Create**. For more control, choose **Custom**, fill in **STYLE OF MUSIC** and
 **LYRICS**, then press **Create**. To start from a working example, click the dice icon
 beside **Style** and choose a sample; it fills in the request for you.
-The finished song appears in **Library** while its editable score is available from the
-song view.
+The finished song appears in **Library**. If the chosen engine returned a score, open it
+from the song view.
+
+To try **ACE Music V1 Flash** instead, choose that family in **Create** and start with the
+recommended **Serveurperso · acemusic.cpp** variant and **Low VRAM: Auto** when available.
+Install only the selected variant. The [Flash walkthrough](creating-music.md#ace-music-v1-flash)
+has a starting prompt and shows which engine takes an ABC score or a LoRA.
 
 Next: [create and edit music](creating-music.md) · [choose models and engines](models-and-runtimes.md) ·
 [browse sample tracks](showcase.md) · [report a problem](community.md#report-a-problem).
@@ -81,7 +89,7 @@ studio's installer again.
 
 ### Upgrade a custom Studio data folder
 
-If your launcher sets `YUE_STUDIO_DATA_ROOT`, YuE2 Studio 5.0 uses that folder for the library and for the default settings and model paths. Earlier desktop versions could store the settings and models in the installation's ordinary data folder while the library went to your custom folder.
+If your launcher sets `YUE_STUDIO_DATA_ROOT`, UMS uses that folder for the library and for the default settings and model paths, as YuE2 Studio has done since 5.0. Earlier desktop versions could store the settings and models in the installation's ordinary data folder while the library went to your custom folder.
 
 Look for your previous `studio-settings.json` and `models/yue2-cpp` directory under `data` beside the executable. If the installation used the per-user location, check `$XDG_DATA_HOME/yue2-studio` (usually `~/.local/share/yue2-studio`) on Linux, `%LOCALAPPDATA%\YuE2 Studio` on Windows, or `~/Library/Application Support/YuE2 Studio` on macOS.
 
@@ -97,9 +105,11 @@ export YUE_MODELS_ROOT="$legacy/models/yue2-cpp"
 
 For AppImage use the AppImage path in the last line. In PowerShell use `$env:YUE_STUDIO_SETTINGS_PATH` and `$env:YUE_MODELS_ROOT` with the paths you located. Use a separate settings file when two profiles previously shared that directory and you want independent preferences. After backing up your settings, you can copy that small JSON into your custom data folder and remove only the settings override. Keep the model override if you want the studio to use the existing weights in place.
 
-### Bring your ACE-Step or MiniMax library into YuE2
+<a name="bring-your-ace-step-or-minimax-library-into-yue2"></a>
 
-In YuE2 Studio 5.0, open **Library → Import → ACE-Step or MiniMax library**. Select the old studio from the list, or use **Choose old Studio folder** to locate it yourself.
+### Bring your ACE-Step or MiniMax library into UMS
+
+Open **Library → Import → ACE-Step or MiniMax library**. Select the old studio from the list, or use **Choose old Studio folder** to locate it yourself.
 
 ![Preview an ACE-Step or MiniMax library before importing it](../../docs/screenshots/en-24-library-import.png)
 
@@ -109,7 +119,7 @@ The preview shows the source folder, songs, playlists and space needed on the de
 
 Open an imported song in **Library** to play the original recording. To make a new song with the familiar engine, open **Create** and select the native ACE-Step or MiniMax engine and model.
 
-Keep the old ACE-Step or MiniMax studio with its models, components, LoRA and songs until the import has finished and the songs play in YuE2; remove or uninstall it only after that.
+Keep the old ACE-Step or MiniMax studio with its models, components, LoRA and songs until the import has finished and the songs play in UMS; remove or uninstall it only after that.
 
 **Which model to start with on a small machine.** On a Mac with an M chip and 16 GB of memory, or a graphics card with 8 GB or less, start with the ACE-Step **light** set; with 24 GB or more on a Mac, or a card with 16 GB or more, YuE2 and MiniMax Music3 run well too. On a MacBook Air with an M3 and 16 GB, a YuE2 light song took 20–30 minutes (sometimes 60–120), an ACE-Step light song 10–20 minutes. This advice comes from [pull request #575](https://github.com/timoncool/YuE2-Studio/pull/575) by john-data-chen.
 
@@ -130,5 +140,5 @@ the SHA-256 pinned for this release, extracts it and records the installation. I
 downloads other missing dependencies separately. When setting up both training and
 style by ear, install the full training runtime first. It includes the matching captioner.
 
-Next: [back to YuE2 Studio](../../README.md) · [create and edit music](creating-music.md) ·
+Next: [back to Ultimate Music Studio](../../README.md) · [create and edit music](creating-music.md) ·
 [choose models and engines](models-and-runtimes.md) · [get help](community.md#report-a-problem).

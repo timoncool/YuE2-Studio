@@ -359,6 +359,13 @@ trombone and baritone sax	트롬본과 바리톤 색소폰
 trumpet stabs	트럼펫 스탭
 UK garage bounce	UK 개러지 바운스
 UK pop rap	UK 팝 랩
+dizi	디쯔
+erhu	얼후
+guqin	구친
+guzheng	구정
+hulusi	후루쓰
+sheng	성
+suona	쒀나
 unhurried phrasing	여유로운 프레이징
 upbeat	경쾌한
 upbeat but sad melody	경쾌하지만 슬픈 멜로디
@@ -394,5 +401,7 @@ water FX	물소리 효과
 wavesynth layers	웨이브신스 레이어
 well-defined rhythm	또렷한 리듬
 wide stereo image	넓은 스테레오 이미지
+xiao	샤오
 xylophone	실로폰
+yangqin	양친
 youthful street energy	젊은 거리의 에너지

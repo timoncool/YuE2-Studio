@@ -36,7 +36,7 @@ pub(super) async fn listen(
         .await
         .map_err(|message| api_error(StatusCode::CONFLICT, message))?;
     if let Some(base) = &run.training_base
-        && (!base.matching_backbone(&backbone) || base.companion_sha256 != companion)
+        && !base.matches_render(&backbone, &companion)
     {
         return Err(api_error(StatusCode::CONFLICT, "Select the training run's matching YuE2 backbone and companion before comparing checkpoints".into()));
     }

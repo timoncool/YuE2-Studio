@@ -53,6 +53,7 @@ class GraphNode {
 
 class GraphContext {
   currentTime = 0;
+  close() { return Promise.resolve(); }
   destination = new GraphNode();
   recording = new GraphNode();
   grains: GraphNode[] = [];
@@ -143,6 +144,39 @@ it('allows retry after the DJ context or recorder fails to start', async () => {
   expect(mix.recording).toBe(false);
   await mix.startRecording();
   expect(await (await mix.stopRecording()).text()).toBe('recorded mix');
+});
+
+it('restores the saved position if seeking had to wait for metadata', () => {
+  const { deck, media } = mixer();
+  Object.assign(media, { readyState: 0 });
+  deck.seek(7);
+  media.currentTime = 0;
+  Object.assign(media, { readyState: 1 });
+  media.dispatchEvent(new Event('loadedmetadata'));
+  expect(media.currentTime).toBe(7);
+  expect(deck.state.time).toBe(7);
+});
+
+it('keeps deck A when reloading B and ignores B stems returned for an older source', () => {
+  const { mix, deck: a } = mixer();
+  const b = mix.decks[1];
+  const old = { id: 'old-b', audioUrl: '/old-b' } as Song;
+  const current = { id: 'current-b', audioUrl: '/current-b' } as Song;
+  try {
+    a.seek(4);
+    b.load(old, [old, current]);
+    b.load(current, [current, old]);
+    b.seek(3);
+    b.attachNativeStems(current.id, ['drums']);
+    b.attachNativeStems(old.id, ['vocals']);
+    expect(a.state.song?.id).toBe('song');
+    expect(a.state.time).toBe(4);
+    expect(b.state.song?.id).toBe(current.id);
+    expect(b.state.time).toBe(3);
+    expect(b.state.stems.map(stem => stem.label)).toEqual(['drums']);
+  } finally {
+    mix.dispose();
+  }
 });
 
 it('refuses a too-short tail and loops valid points at the end of the track', async () => {

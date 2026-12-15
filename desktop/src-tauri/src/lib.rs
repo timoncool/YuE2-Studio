@@ -19,9 +19,34 @@ use std::{
 
 mod song_notifications;
 
-const SERVER_PORT: u16 = music_server::DEFAULT_STUDIO_PORT;
+const STUDIO_PORT_VARIABLE: &str = "YUE_STUDIO_PORT";
+static STUDIO_PORT: std::sync::OnceLock<u16> = std::sync::OnceLock::new();
 const RELEASES_URL: &str = "https://github.com/timoncool/YuE2-Studio/releases/latest";
 const STUDIO_DATA_DIRECTORY: &str = "YuE2 Studio";
+
+fn configured_studio_port(value: Option<&str>) -> u16 {
+    // Port 0 would bind a random port, not the one the clients were told to use.
+    value.and_then(|port| port.parse::<u16>().ok()).filter(|port| *port != 0)
+        .unwrap_or(music_server::DEFAULT_STUDIO_PORT)
+}
+
+fn studio_port() -> u16 {
+    *STUDIO_PORT.get_or_init(|| configured_studio_port(std::env::var(STUDIO_PORT_VARIABLE).ok().as_deref()))
+}
+
+/// Runs before the first frontend module, including the MCP window bridge.
+/// A null port makes the offline window fail closed instead of using its fallback.
+fn service_initialization_script(port: Option<u16>, dev_origin: Option<&str>) -> String {
+    let port = serde_json::json!(port);
+    let dev_origin = serde_json::json!(dev_origin);
+    format!(r#"if (window === window.top && (
+        location.hostname === 'tauri.localhost' ||
+        (location.protocol === 'tauri:' && location.hostname === 'localhost') ||
+        location.origin === {dev_origin}
+    )) {{
+        Object.defineProperty(window, '__YUE_STUDIO_SERVICE_PORT__', {{ value: {port} }});
+    }}"#)
+}
 
 /// Mutable studio data must not be derived from the process working directory
 /// or from the installed executable directory: a Start Menu shortcut is free
@@ -197,11 +222,11 @@ fn is_yue2_health(body: &str) -> bool {
 }
 
 fn service_is_ready() -> bool {
-    service_readiness(SERVER_PORT) == ServiceReadiness::YuE2
+    service_readiness(studio_port()) == ServiceReadiness::YuE2
 }
 
 fn occupied_service_port(port: u16) -> String {
-    format!("YuE2 Studio could not use 127.0.0.1:{port}. A process is listening there but is not responding as YuE2 Studio. Close the application using that port, then reopen YuE2 Studio.")
+    format!("Ultimate Music Studio could not use 127.0.0.1:{port}. A process is listening there but is not responding as Ultimate Music Studio. Close the application using that port, or set {STUDIO_PORT_VARIABLE} to a free port before reopening Ultimate Music Studio.")
 }
 
 fn wait_until_ready(timeout: Duration) -> bool {
@@ -241,6 +266,41 @@ fn directory_is_writable(path: &std::path::Path) -> bool {
     written
 }
 
+const SERVICE_START_TIMEOUT: Duration = Duration::from_secs(30);
+
+#[derive(Debug, PartialEq, Eq)]
+enum StartupPoll {
+    Ready,
+    WorkerStopped,
+    Wait,
+    TimedOut,
+}
+
+struct StartupWait {
+    deadline: Instant,
+    migrating: bool,
+}
+
+impl StartupWait {
+    fn new(now: Instant) -> Self {
+        Self { deadline: now + SERVICE_START_TIMEOUT, migrating: false }
+    }
+
+    fn poll(&mut self, now: Instant, ready: bool, worker_stopped: bool, migrating: bool) -> StartupPoll {
+        if ready { return StartupPoll::Ready; }
+        if worker_stopped { return StartupPoll::WorkerStopped; }
+        if migrating {
+            self.migrating = true;
+            return StartupPoll::Wait;
+        }
+        if self.migrating {
+            self.migrating = false;
+            self.deadline = now + SERVICE_START_TIMEOUT;
+        }
+        if now >= self.deadline { StartupPoll::TimedOut } else { StartupPoll::Wait }
+    }
+}
+
 /// Hosts the studio service inside this process.
 ///
 /// A release is one executable: there is no second binary to locate, no
@@ -248,15 +308,16 @@ fn directory_is_writable(path: &std::path::Path) -> bool {
 /// closed. The service is started on its own runtime thread and the window
 /// only opens once it answers on loopback.
 fn start_service() -> Result<(), String> {
-    match service_readiness(SERVER_PORT) {
+    let port = studio_port();
+    match service_readiness(port) {
         ServiceReadiness::YuE2 => return Ok(()),
-        ServiceReadiness::UnknownListener => return Err(occupied_service_port(SERVER_PORT)),
+        ServiceReadiness::UnknownListener => return Err(occupied_service_port(port)),
         ServiceReadiness::NotListening => {}
     }
 
     let worker = std::thread::Builder::new()
         .name("music-server".into())
-        .spawn(|| {
+        .spawn(move || {
             let runtime = tokio::runtime::Builder::new_multi_thread().enable_all().build()
                 .map_err(|error| format!("could not create the studio service runtime: {error}"))?;
             // Closing the studio and opening it again leaves the previous
@@ -265,7 +326,7 @@ fn start_service() -> Result<(), String> {
             // except restarting the application.
             let deadline = Instant::now() + Duration::from_secs(20);
             loop {
-                match runtime.block_on(music_server::serve_on_port(SERVER_PORT)) {
+                match runtime.block_on(music_server::serve_on_port(port)) {
                     Ok(()) => return Ok(()),
                     Err(error) if Instant::now() < deadline && error.downcast_ref::<std::io::Error>()
                         .is_some_and(|cause| cause.kind() == std::io::ErrorKind::AddrInUse) => {
@@ -274,41 +335,41 @@ fn start_service() -> Result<(), String> {
                     }
                     Err(error) => {
                         music_server::studio_log!("studio service stopped: {error:#}");
-                        return Err(format!("The YuE2 Studio service could not run: {error:#}"));
+                        return Err(format!("The Ultimate Music Studio service could not run on 127.0.0.1:{port}: {error:#}. If this port is blocked or reserved, choose a free one with {STUDIO_PORT_VARIABLE}."));
                     }
                 }
             }
         })
         .map_err(|error| format!("could not start the studio service thread: {error}"))?;
 
-    let deadline = Instant::now() + Duration::from_secs(30);
+    let mut waiting = StartupWait::new(Instant::now());
     loop {
-        if service_is_ready() {
-            return Ok(());
-        }
-        if worker.is_finished() {
-            return match worker.join() {
+        let ready = service_is_ready();
+        match waiting.poll(Instant::now(), ready, worker.is_finished(), music_server::migration_active()) {
+            StartupPoll::Ready => return Ok(()),
+            StartupPoll::WorkerStopped => return match worker.join() {
                 Ok(Err(error)) => Err(error),
-                Ok(Ok(())) => Err("The YuE2 Studio service stopped during startup.".into()),
-                Err(_) => Err("The YuE2 Studio service thread panicked during startup.".into()),
-            };
+                Ok(Ok(())) => Err("The Ultimate Music Studio service stopped during startup.".into()),
+                Err(_) => Err("The Ultimate Music Studio service thread panicked during startup.".into()),
+            },
+            StartupPoll::TimedOut => return Err(format!("The Ultimate Music Studio service has not answered on 127.0.0.1:{port} within 30 seconds.")),
+            StartupPoll::Wait => std::thread::sleep(Duration::from_millis(120)),
         }
-        if Instant::now() >= deadline {
-            return Err(format!("The YuE2 Studio service has not answered on 127.0.0.1:{SERVER_PORT} within 30 seconds."));
-        }
-        std::thread::sleep(Duration::from_millis(120));
     }
 }
 
+struct StudioServiceStartup { connected: bool }
+
 /// The offline window can recover a stopped embedded service by restarting its owning process.
 #[tauri::command]
-async fn restart_offline_studio(app: tauri::AppHandle) -> Result<(), String> {
-    let ready = tauri::async_runtime::spawn_blocking(|| service_readiness(SERVER_PORT)).await
+async fn restart_offline_studio(app: tauri::AppHandle, startup: tauri::State<'_, StudioServiceStartup>) -> Result<(), String> {
+    let port = studio_port();
+    let ready = tauri::async_runtime::spawn_blocking(move || service_readiness(port)).await
         .map_err(|error| error.to_string())?;
     match ready {
-        ServiceReadiness::YuE2 => Ok(()),
-        ServiceReadiness::UnknownListener => Err(occupied_service_port(SERVER_PORT)),
-        ServiceReadiness::NotListening => {
+        ServiceReadiness::YuE2 if startup.connected => Ok(()),
+        ServiceReadiness::UnknownListener => Err(occupied_service_port(port)),
+        ServiceReadiness::YuE2 | ServiceReadiness::NotListening => {
             app.request_restart();
             Ok(())
         }
@@ -318,7 +379,12 @@ async fn restart_offline_studio(app: tauri::AppHandle) -> Result<(), String> {
 /// One request to the studio's own service: its body; `Err(true)` when it took
 /// the request and gave nothing readable back, `Err(false)` when nothing listens.
 fn service_call(method: &str, path: &str, wait: Duration) -> Result<String, bool> {
-    service_call_at(SERVER_PORT, method, path, wait).map(|(_, body)| body)
+    let port = studio_port();
+    match service_readiness(port) {
+        ServiceReadiness::YuE2 => service_call_at(port, method, path, wait).map(|(_, body)| body),
+        ServiceReadiness::NotListening => Err(false),
+        ServiceReadiness::UnknownListener => Err(true),
+    }
 }
 
 fn service_call_at(port: u16, method: &str, path: &str, wait: Duration) -> Result<(u16, String), bool> {
@@ -428,6 +494,22 @@ fn quit_studio(app: tauri::AppHandle) {
 const TRAY_ID: &str = "studio";
 const TRAY_OPEN: &str = "tray-open";
 const TRAY_QUIT: &str = "tray-quit";
+const TRAY_PREVIOUS: &str = "tray-previous";
+const TRAY_TOGGLE: &str = "tray-play-pause";
+const TRAY_NEXT: &str = "tray-next";
+
+/// Playback is owned by the original main webview even while its window is hidden.
+/// The tray only reflects its state and sends it playback commands.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+struct TrayPlayback {
+    title: String,
+    playing: bool,
+    playable: bool,
+}
+
+#[derive(Default)]
+struct TrayPlaybackState(std::sync::Mutex<TrayPlayback>);
+
 /// The choices only the shell needs, beside window-state.json: the service never sees them.
 const SHELL_SETTINGS_FILE: &str = "shell-settings.json";
 
@@ -510,14 +592,18 @@ enum WindowClose {
 /// the tray for a look. Either way only with the icon there to bring it back: a window with no
 /// way back would be a studio nobody can reach. Explicit quits (tray Quit, Cmd+Q, the update
 /// install, `--stop`, the idle stop) never come through the close button, so they never reach this.
-fn decide_window_close(close_to_tray: bool, tray_present: bool, headless_owned: bool) -> WindowClose {
-    if tray_present && (close_to_tray || headless_owned) { WindowClose::HideToTray } else { WindowClose::Quit }
+fn decide_window_close(close_to_tray: bool, runtime_player: bool, tray_present: bool, headless_owned: bool) -> WindowClose {
+    if tray_present && (close_to_tray || runtime_player || headless_owned) { WindowClose::HideToTray } else { WindowClose::Quit }
 }
 
 /// The tray icon is there while the setting keeps it, and in a studio started headless, where
 /// it is the only way to the window.
-fn tray_wanted(close_to_tray: bool, headless_owned: bool) -> bool {
-    close_to_tray || headless_owned
+fn tray_wanted(close_to_tray: bool, runtime_player: bool, headless_owned: bool) -> bool {
+    close_to_tray || runtime_player || headless_owned
+}
+
+fn hide_minimised_runtime_window(runtime_player: bool, tray_present: bool, minimised: bool) -> bool {
+    runtime_player && tray_present && minimised
 }
 
 /// What `--stop` does with the running studio.
@@ -594,6 +680,34 @@ fn write_close_to_tray(path: &Path, enabled: bool) -> Result<(), String> {
 fn close_to_tray_enabled() -> bool {
     read_close_to_tray(&studio_data_directory().join(SHELL_SETTINGS_FILE))
 }
+
+/// Independent of the old close-to-tray option, so disabling the mini-player
+/// restores the original behaviour rather than silently changing that setting.
+fn read_runtime_player(path: &Path) -> bool {
+    std::fs::read_to_string(path)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Value>(&body).ok())
+        .is_some_and(|saved| saved.get("runtimePlayer").and_then(serde_json::Value::as_bool) == Some(true))
+}
+
+fn write_runtime_player(path: &Path, enabled: bool) -> Result<(), String> {
+    let mut saved = std::fs::read_to_string(path)
+        .ok()
+        .and_then(|body| serde_json::from_str::<serde_json::Map<String, serde_json::Value>>(&body).ok())
+        .unwrap_or_default();
+    saved.insert("runtimePlayer".into(), enabled.into());
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent).map_err(|error| error.to_string())?;
+    }
+    let temporary = path.with_extension("json.part");
+    std::fs::write(&temporary, serde_json::to_vec_pretty(&saved).map_err(|error| error.to_string())?).map_err(|error| error.to_string())?;
+    std::fs::rename(temporary, path).map_err(|error| error.to_string())
+}
+
+fn runtime_player_enabled() -> bool {
+    read_runtime_player(&studio_data_directory().join(SHELL_SETTINGS_FILE))
+}
+
 
 /// The main window in front of the person, from the tray, a second launch, or a quit question that is drawn in it.
 fn show_main_window(app: &tauri::AppHandle) {
@@ -703,44 +817,89 @@ fn quit_from_tray(app: tauri::AppHandle) {
     });
 }
 
-/// The tray menu's two items.
+/// The main webview owns the audio; never create a second audio element in
+/// the tray (which would double-play or desynchronise the queue).
 fn tray_menu_event(app: &tauri::AppHandle, event: tauri::menu::MenuEvent) {
     match event.id().as_ref() {
         TRAY_OPEN => show_main_window(app),
         TRAY_QUIT => quit_from_tray(app.clone()),
+        TRAY_PREVIOUS | TRAY_TOGGLE | TRAY_NEXT if runtime_player_enabled() => {
+            use tauri::Emitter;
+            let action = match event.id().as_ref() {
+                TRAY_PREVIOUS => "previous",
+                TRAY_TOGGLE => "toggle",
+                _ => "next",
+            };
+            let _ = app.emit_to("main", "studio://tray-player-control", serde_json::json!({ "action": action }));
+        }
         _ => {}
     }
 }
 
-fn build_tray(app: &tauri::AppHandle) -> Result<(), String> {
-    use tauri::{
-        menu::{Menu, MenuItem},
-        tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent},
-    };
-    let icon = app.default_window_icon().cloned().ok_or("the studio has no icon for the tray")?;
+fn tray_menu(app: &tauri::AppHandle) -> Result<tauri::menu::Menu<tauri::Wry>, String> {
+    use tauri::menu::{Menu, MenuItem};
+    use tauri::Manager;
     let failed = |error: tauri::Error| error.to_string();
-    let open = MenuItem::with_id(app, TRAY_OPEN, "Open YuE2 Studio", true, None::<&str>).map_err(failed)?;
+    let open = MenuItem::with_id(app, TRAY_OPEN, "Open Ultimate Music Studio", true, None::<&str>).map_err(failed)?;
     let quit = MenuItem::with_id(app, TRAY_QUIT, "Quit", true, None::<&str>).map_err(failed)?;
-    let menu = Menu::with_items(app, &[&open, &quit]).map_err(failed)?;
+    if !runtime_player_enabled() {
+        return Menu::with_items(app, &[&open, &quit]).map_err(failed);
+    }
+    let state = app.state::<TrayPlaybackState>();
+    let playback = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).clone();
+    let title = if playback.playable { format!("Now: {}", playback.title) } else { "No song loaded".to_string() };
+    let label = MenuItem::with_id(app, "tray-track-info", title, false, None::<&str>).map_err(failed)?;
+    let previous = MenuItem::with_id(app, TRAY_PREVIOUS, "⏮ Previous track", playback.playable, None::<&str>).map_err(failed)?;
+    let play_pause = MenuItem::with_id(app, TRAY_TOGGLE, if playback.playing { "⏸ Pause" } else { "▶ Play" }, playback.playable, None::<&str>).map_err(failed)?;
+    let next = MenuItem::with_id(app, TRAY_NEXT, "⏭ Next track", playback.playable, None::<&str>).map_err(failed)?;
+    Menu::with_items(app, &[&label, &previous, &play_pause, &next, &open, &quit]).map_err(failed)
+}
+
+fn refresh_tray_menu(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::Manager;
+    if let Some(tray) = app.tray_by_id(TRAY_ID) {
+        let menu = tray_menu(app)?;
+        tray.set_menu(Some(menu)).map_err(|error| error.to_string())?;
+        let state = app.state::<TrayPlaybackState>();
+        let playback = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+        let tooltip = if runtime_player_enabled() && playback.playable {
+            format!("Ultimate Music Studio · {}", playback.title)
+        } else {
+            "Ultimate Music Studio".into()
+        };
+        let _ = tray.set_tooltip(Some(tooltip));
+    }
+    Ok(())
+}
+
+fn build_tray(app: &tauri::AppHandle) -> Result<(), String> {
+    use tauri::tray::{MouseButton, MouseButtonState, TrayIconBuilder, TrayIconEvent};
+    let icon = app.default_window_icon().cloned().ok_or("the studio has no icon for the tray")?;
+    let menu = tray_menu(app)?;
     TrayIconBuilder::with_id(TRAY_ID)
         .icon(icon)
-        .tooltip("YuE2 Studio")
+        .tooltip("Ultimate Music Studio")
         .menu(&menu)
-        // a click brings the window back; the menu is for the right button
+        // Left-click restores the studio. Right-click opens a native menu
+        // that Windows automatically dismisses on outside click or Escape.
         .show_menu_on_left_click(false)
-        // The menu's items are answered by `tray_menu_event`, registered once at setup: Tauri keeps a tray's menu
-        // handler among the app's global ones and never drops it, so one given here would be answered once more
-        // each time the setting brings the icon back.
+        // Register menu events globally only once at setup.
         .on_tray_icon_event(|tray, event| {
-            if let TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
-            | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } = event
-            {
-                show_main_window(tray.app_handle());
+            match event {
+                TrayIconEvent::Click { button: MouseButton::Left, button_state: MouseButtonState::Up, .. }
+                | TrayIconEvent::DoubleClick { button: MouseButton::Left, .. } => show_main_window(tray.app_handle()),
+                // Do not open a native Windows context menu on mouse hover.
+                // show_menu() bypasses the normal click-driven menu lifecycle,
+                // leaving the menu stuck even after the pointer leaves or the
+                // user clicks elsewhere. Tauri's built-in right-click handler
+                // provides standard Windows dismissal behaviour. Hover still
+                // shows the current-track tooltip set by refresh_tray_menu().
+                _ => {}
             }
         })
         .build(app)
         .map(|_| ())
-        .map_err(failed)
+        .map_err(|error| error.to_string())
 }
 
 /// The tray icon there or gone. Called on the main thread only, where the icon lives.
@@ -762,7 +921,7 @@ fn apply_tray(app: &tauri::AppHandle, wanted: bool) -> Result<(), String> {
 fn sync_tray(app: &tauri::AppHandle) -> Result<(), String> {
     use tauri::Manager;
     let headless_owned = app.state::<Session>().headless_owned();
-    apply_tray(app, tray_wanted(close_to_tray_enabled(), headless_owned))
+    apply_tray(app, tray_wanted(close_to_tray_enabled(), runtime_player_enabled(), headless_owned))
 }
 
 #[tauri::command]
@@ -788,6 +947,48 @@ fn set_close_to_tray(app: tauri::AppHandle, enabled: bool) -> Result<bool, Strin
         sync_tray(&app)?;
     }
     Ok(enabled)
+}
+
+/// Keeps YuE2 playing without a taskbar button, with controls in its
+/// notification-area icon. The old "Close to tray" choice remains independent.
+#[tauri::command]
+fn runtime_player() -> bool {
+    runtime_player_enabled()
+}
+
+#[tauri::command]
+fn set_runtime_player(app: tauri::AppHandle, enabled: bool) -> Result<bool, String> {
+    let path = studio_data_directory().join(SHELL_SETTINGS_FILE);
+    if enabled {
+        apply_tray(&app, true)?;
+        if let Err(error) = write_runtime_player(&path, true) {
+            let _ = sync_tray(&app);
+            return Err(error);
+        }
+    } else {
+        write_runtime_player(&path, false)?;
+        sync_tray(&app)?;
+    }
+    refresh_tray_menu(&app)?;
+    Ok(enabled)
+}
+
+/// A read-only mirror of the main player for the tray's menu labels and tooltip.
+#[tauri::command]
+fn set_tray_player_state(app: tauri::AppHandle, title: Option<String>, playing: bool, playable: bool) -> Result<(), String> {
+    use tauri::Manager;
+    let state = app.state::<TrayPlaybackState>();
+    let mut data = state.0.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    let next = TrayPlayback {
+        title: title.unwrap_or_default().chars().take(75).collect(),
+        playing: playable && playing,
+        playable,
+    };
+    if *data == next { return Ok(()); }
+    *data = next;
+    drop(data);
+    if runtime_player_enabled() { refresh_tray_menu(&app)?; }
+    Ok(())
 }
 
 /// The update found at start, for a window that loaded after the event went out.
@@ -832,6 +1033,7 @@ fn spawn_update_check(app: tauri::AppHandle) {
             music_server::net::Fixed::Through(proxy) => app.updater_builder().proxy(proxy),
         };
         let updater = match builder
+            .configure_client(music_server::net::download_timeouts)
             .installer_arg(install_directory)
             .on_before_exit(move || {
                 cleanup.cleanup_before_exit();
@@ -995,8 +1197,12 @@ async fn open_audio_editor_window(app: tauri::AppHandle, url: String) -> Result<
     use tauri::Manager as _;
     let target: tauri::Url = url.parse().map_err(|error| format!("Not an editor address: {error}"))?;
     // the editor is a page of the studio's own service: no other address gets a window of the app
-    if !matches!(target.host_str(), Some("127.0.0.1" | "localhost")) {
-        return Err(format!("The audio editor opens pages of the studio's own service only, not {}", target.host_str().unwrap_or("an address without a host")));
+    let port = studio_port();
+    if target.scheme() != "http" || !matches!(target.host_str(), Some("127.0.0.1" | "localhost")) || target.port_or_known_default() != Some(port) {
+        return Err(format!("The audio editor opens pages of the studio's own service on port {port} only."));
+    }
+    if !tauri::async_runtime::spawn_blocking(service_is_ready).await.map_err(|error| error.to_string())? {
+        return Err(format!("The studio's own service is not available on port {port}."));
     }
     if let Some(window) = app.get_webview_window("audio-editor") {
         window.show().map_err(|error| error.to_string())?;
@@ -1131,6 +1337,7 @@ fn point_gstreamer_inside_the_appimage() {
 pub fn run() {
     let arguments: Vec<String> = std::env::args_os().map(|argument| argument.to_string_lossy().into_owned()).collect();
     let launch = parse_launch(&arguments);
+    let port = studio_port();
 
     #[cfg(windows)]
     console_without_window();
@@ -1182,8 +1389,7 @@ pub fn run() {
     // It hands its flags to the first one and ends - a plain launch brings the window forward, the one hidden to the
     // tray or never shown included; `--headless` and `--stop` show nothing. Registered first: the plugin ends a second
     // launch while `build` initialises the plugins, before the service below is started or any window is made.
-    // There is no exception for a development run: the shell always talks to the service on 8791, so a second shell
-    // beside a running studio would only have been a second window on the same service.
+    // The winning launch owns the port for this session. A later launch cannot change it.
     let mut builder = tauri::Builder::default()
         .plugin(tauri_plugin_single_instance::init(|app, arguments, _directory| second_launch(app, parse_launch(&arguments))))
         .plugin(tauri_plugin_dialog::init())
@@ -1199,6 +1405,7 @@ pub fn run() {
         .manage(Prompts::default())
         .manage(window_audio::WindowAudio::default())
         .manage(Session::new(launch.headless))
+        .manage(TrayPlaybackState::default())
         .invoke_handler(tauri::generate_handler![
             window_audio::audio_capture_windows,
             window_audio::record_window_audio,
@@ -1212,6 +1419,9 @@ pub fn run() {
             quit_studio,
             close_to_tray,
             set_close_to_tray,
+            runtime_player,
+            set_runtime_player,
+            set_tray_player_state,
             song_notifications::notify_song_ready,
             song_notifications::song_notification_preference,
             song_notifications::set_song_notification_preference,
@@ -1224,6 +1434,10 @@ pub fn run() {
 
     let app = builder
         .setup(move |app| {
+            use tauri::Manager as _;
+            if launch.stop {
+                return Ok(());
+            }
             // the window's own files, for a browser on another computer when
             // access from the network is on
             let resolver = app.asset_resolver();
@@ -1249,6 +1463,13 @@ pub fn run() {
                 }
                 dialog.blocking_save_file().and_then(|path| path.into_path().ok())
             }));
+            // A failed probe must not give the WebView an API address, even if
+            // Vite would normally proxy its first request to the default port.
+            let startup = start_service();
+            let connected = startup.is_ok();
+            app.manage(StudioServiceStartup { connected });
+            let dev_origin = app.config().build.dev_url.as_ref().map(|url| url.origin().ascii_serialization());
+            let service_script = service_initialization_script(connected.then_some(port), dev_origin.as_deref());
             // The window is built here rather than from the configuration so
             // the WebView2 arguments can be extended: Tauri passes its own, and
             // WebView2 then ignores WEBVIEW2_ADDITIONAL_BROWSER_ARGUMENTS
@@ -1263,14 +1484,14 @@ pub fn run() {
                 .cloned()
                 .expect("the main window is declared in tauri.conf.json");
             let title = format!("{} {}{}", window_config.title, app.package_info().version, if is_portable() { " Portable" } else { "" });
-            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?.title(title);
+            let window = tauri::WebviewWindowBuilder::from_config(app.handle(), &window_config)?.title(title)
+                .initialization_script(service_script);
             // Started for an agent: the page is made, as parts of the studio run in it, but the window never comes up
             // or takes the focus - no taskbar button, nothing taken from what the person is doing. The size, place and
             // maximised state window-state restores into it wait, hidden, for the first show: tao moves and sizes a
             // hidden window without showing it, and on Windows keeps a maximise for the show (it calls
             // ShowWindow(SW_MAXIMIZE) only on a visible window), so the restore needs no deferring.
-            // `--stop` with nothing running ends right after this: its window never comes up either
-            let window = if launch.headless || launch.stop { window.visible(false).focused(false) } else { window };
+            let window = if launch.headless { window.visible(false).focused(false) } else { window };
             // WebView2 leaves a microphone request with no answer and no prompt: the window's own bundled page
             // (tauri.localhost on Windows, tauri://localhost elsewhere) - recording in the audio editor - waited for ever
             let window = window.on_permission_request(|webview, kind| match kind {
@@ -1292,11 +1513,18 @@ pub fn run() {
             };
 
             window.build()?;
+            if let Err(error) = startup {
+                music_server::studio_log!("failed to start the studio service: {error}");
+                if !launch.headless {
+                    use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
+                    app.dialog().message(error).title("Ultimate Music Studio could not start").kind(MessageDialogKind::Error).show(|_| {});
+                }
+            }
             app.on_menu_event(tray_menu_event);
             // The icon is there from the start when the person chose to keep the studio in the tray, and in a studio
             // started headless, where it is the only way to the window. Without it the close button quits, as it does
             // with the setting off; a headless studio is then still reached by starting it again.
-            if tray_wanted(close_to_tray_enabled(), launch.headless) {
+            if tray_wanted(close_to_tray_enabled(), runtime_player_enabled(), launch.headless) {
                 if let Err(error) = apply_tray(app.handle(), true) {
                     eprintln!("[ERROR] the tray icon could not be made, so closing the window quits: {error}");
                 }
@@ -1319,7 +1547,7 @@ pub fn run() {
                             if let MenuItemKind::Predefined(predefined) = &entry {
                                 if predefined.text()?.starts_with("Quit") {
                                     submenu.remove(predefined)?;
-                                    submenu.append(&MenuItem::with_id(app.handle(), "quit-confirm", "Quit YuE2 Studio", true, Some("CmdOrCtrl+Q"))?)?;
+                                    submenu.append(&MenuItem::with_id(app.handle(), "quit-confirm", "Quit Ultimate Music Studio", true, Some("CmdOrCtrl+Q"))?)?;
                                 }
                             }
                         }
@@ -1337,13 +1565,8 @@ pub fn run() {
             if updater_configured {
                 spawn_update_check(app.handle().clone());
             }
-            // The webview starts loading the moment the window exists, and the
-            // service can finish binding a fraction of a second later. That is
-            // enough for the browser to keep its own connection error on screen
-            // for good - checking readiness once here is not enough, because the
-            // race is already lost by then. So the page is reloaded whenever it
-            // is still empty, for the first half minute of the session.
-            {
+            // Recover an empty window during startup without reloading a working form.
+            if connected {
                 let handle = app.handle().clone();
                 std::thread::spawn(move || {
                     use tauri::Manager as _;
@@ -1367,19 +1590,12 @@ pub fn run() {
             Ok(())
         })
         .build(context)
-        .expect("error while building YuE2 Studio");
+        .expect("error while building Ultimate Music Studio");
 
     // A second launch ended inside `build`, its flags handed to the running studio; this process is the only studio
     // from here on. `--stop` with nothing running has nothing to stop and starts nothing.
     if launch.stop {
         return;
-    }
-    if let Err(error) = start_service() {
-        music_server::studio_log!("failed to start the studio service: {error}");
-        if !launch.headless {
-            use tauri_plugin_dialog::{DialogExt, MessageDialogKind};
-            app.dialog().message(error).title("YuE2 Studio could not start").kind(MessageDialogKind::Error).show(|_| {});
-        }
     }
 
     app.run(|app, event| {
@@ -1396,7 +1612,7 @@ pub fn run() {
                 use tauri::Manager as _;
                 api.prevent_close();
                 let headless_owned = app.state::<Session>().headless_owned();
-                match decide_window_close(close_to_tray_enabled(), app.tray_by_id(TRAY_ID).is_some(), headless_owned) {
+                match decide_window_close(close_to_tray_enabled(), runtime_player_enabled(), app.tray_by_id(TRAY_ID).is_some(), headless_owned) {
                     // hidden, not closed: the page and what is typed in it survive
                     WindowClose::HideToTray => {
                         if let Some(window) = app.get_webview_window("main") {
@@ -1406,6 +1622,21 @@ pub fn run() {
                     WindowClose::Quit => {
                         let app = app.clone();
                         std::thread::spawn(move || confirm_quit(&app));
+                    }
+                }
+            }
+            // On Windows Runtime also treats the minimise button as "send to tray".
+            // The underlying webview stays alive, preserving the audio queue.
+            #[cfg(target_os = "windows")]
+            tauri::RunEvent::WindowEvent { label, event: tauri::WindowEvent::Resized(_), .. } if label == "main" => {
+                use tauri::Manager as _;
+                if let Some(window) = app.get_webview_window("main") {
+                    if hide_minimised_runtime_window(
+                        runtime_player_enabled(),
+                        app.tray_by_id(TRAY_ID).is_some(),
+                        window.is_minimized().unwrap_or(false),
+                    ) {
+                        let _ = window.hide();
                     }
                 }
             }
@@ -1432,6 +1663,19 @@ pub fn run() {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn startup_waits_for_a_live_migration_then_grants_the_usual_startup_window() {
+        let start = Instant::now();
+        let at = |seconds| start + Duration::from_secs(seconds);
+        let mut wait = StartupWait::new(start);
+        assert_eq!(wait.poll(at(31), false, false, true), StartupPoll::Wait);
+        assert_eq!(wait.poll(at(60), false, false, false), StartupPoll::Wait);
+        assert_eq!(wait.poll(at(62), true, false, false), StartupPoll::Ready);
+        assert_eq!(StartupWait::new(start).poll(at(31), false, false, false), StartupPoll::TimedOut);
+        assert_eq!(wait.poll(at(61), false, true, true), StartupPoll::WorkerStopped);
+        assert_eq!(wait.poll(at(90), false, false, false), StartupPoll::TimedOut);
+    }
 
     #[test]
     fn desktop_runtime_paths_follow_data_root() {
@@ -1502,30 +1746,61 @@ mod tests {
             assert_eq!(service_readiness(port), expected);
             peer.join().unwrap();
         }
-        let message = occupied_service_port(SERVER_PORT);
-        assert!(message.contains(&format!("127.0.0.1:{SERVER_PORT}")));
+        let port = 18791;
+        let message = occupied_service_port(port);
+        assert!(message.contains(&format!("127.0.0.1:{port}")));
         assert!(message.contains("Close the application using that port"));
+        assert!(message.contains(STUDIO_PORT_VARIABLE));
+    }
+
+    #[test]
+    fn studio_service_port_uses_one_valid_override_or_the_default() {
+        for value in [None, Some(""), Some("garbage"), Some("0"), Some("65536")] {
+            assert_eq!(configured_studio_port(value), music_server::DEFAULT_STUDIO_PORT);
+        }
+        assert_eq!(configured_studio_port(Some("18791")), 18791);
+        assert_eq!(configured_studio_port(Some("65535")), 65535);
+    }
+
+    #[test]
+    fn studio_service_port_bootstrap_distinguishes_a_verified_service_from_an_offline_window() {
+        let chosen = service_initialization_script(Some(18791), Some("http://127.0.0.1:3791"));
+        assert!(chosen.contains("'__YUE_STUDIO_SERVICE_PORT__', { value: 18791 }"));
+        assert!(chosen.contains("location.origin === \"http://127.0.0.1:3791\""));
+        assert!(chosen.contains("window === window.top"));
+        let offline = service_initialization_script(None, None);
+        assert!(offline.contains("'__YUE_STUDIO_SERVICE_PORT__', { value: null }"));
     }
 
     #[test]
     fn the_close_button_hides_with_the_setting_on_or_for_the_agent_and_only_with_the_tray_there() {
-        // close_to_tray, tray_present, headless_owned
-        assert_eq!(decide_window_close(true, true, false), WindowClose::HideToTray);
-        assert_eq!(decide_window_close(true, false, false), WindowClose::Quit, "no icon, no way back");
-        assert_eq!(decide_window_close(false, true, false), WindowClose::Quit);
-        assert_eq!(decide_window_close(false, false, false), WindowClose::Quit);
-        assert_eq!(decide_window_close(false, true, true), WindowClose::HideToTray, "the agent's studio stays, setting or not");
-        assert_eq!(decide_window_close(true, true, true), WindowClose::HideToTray);
-        assert_eq!(decide_window_close(false, false, true), WindowClose::Quit, "no icon, no way back, headless or not");
-        assert_eq!(decide_window_close(true, false, true), WindowClose::Quit);
+        // close_to_tray, runtime_player, tray_present, headless_owned
+        assert_eq!(decide_window_close(true, false, true, false), WindowClose::HideToTray);
+        assert_eq!(decide_window_close(false, true, true, false), WindowClose::HideToTray, "runtime mode hides the taskbar window");
+        assert_eq!(decide_window_close(false, true, false, false), WindowClose::Quit, "no icon, no way back");
+        assert_eq!(decide_window_close(true, false, false, false), WindowClose::Quit, "no icon, no way back");
+        assert_eq!(decide_window_close(false, false, true, false), WindowClose::Quit);
+        assert_eq!(decide_window_close(false, false, false, false), WindowClose::Quit);
+        assert_eq!(decide_window_close(false, false, true, true), WindowClose::HideToTray, "the agent's studio stays");
+        assert_eq!(decide_window_close(true, true, true, true), WindowClose::HideToTray);
+        assert_eq!(decide_window_close(false, false, false, true), WindowClose::Quit);
     }
 
     #[test]
-    fn the_tray_is_there_for_the_setting_or_for_a_headless_studio() {
-        assert!(tray_wanted(true, false));
-        assert!(tray_wanted(false, true));
-        assert!(tray_wanted(true, true));
-        assert!(!tray_wanted(false, false));
+    fn the_tray_is_there_for_close_to_tray_runtime_or_the_headless_session() {
+        assert!(tray_wanted(true, false, false));
+        assert!(tray_wanted(false, true, false));
+        assert!(tray_wanted(false, false, true));
+        assert!(tray_wanted(true, true, true));
+        assert!(!tray_wanted(false, false, false));
+    }
+
+    #[test]
+    fn runtime_minimise_hides_only_if_an_icon_can_restore_it() {
+        assert!(hide_minimised_runtime_window(true, true, true));
+        assert!(!hide_minimised_runtime_window(false, true, true));
+        assert!(!hide_minimised_runtime_window(true, false, true));
+        assert!(!hide_minimised_runtime_window(true, true, false));
     }
 
     #[test]
@@ -1584,6 +1859,23 @@ mod tests {
         assert!(!read_close_to_tray(&path), "an unreadable file is off");
         std::fs::write(&path, r#"{"closeToTray":"yes"}"#).unwrap();
         assert!(!read_close_to_tray(&path), "only a true counts");
+        std::fs::remove_dir_all(&directory).ok();
+    }
+
+    #[test]
+    fn runtime_setting_is_off_by_default_and_preserves_existing_close_to_tray() {
+        let directory = std::env::temp_dir().join(format!("yue2-runtime-settings-{}", std::process::id()));
+        let path = directory.join(SHELL_SETTINGS_FILE);
+        assert!(!read_runtime_player(&path));
+        write_close_to_tray(&path, true).unwrap();
+        write_runtime_player(&path, true).unwrap();
+        assert!(read_close_to_tray(&path));
+        assert!(read_runtime_player(&path));
+        write_runtime_player(&path, false).unwrap();
+        assert!(read_close_to_tray(&path), "disabling Runtime must not change the old preference");
+        assert!(!read_runtime_player(&path));
+        std::fs::write(&path, r#"{"runtimePlayer":"true"}"#).unwrap();
+        assert!(!read_runtime_player(&path), "only a JSON boolean is accepted");
         std::fs::remove_dir_all(&directory).ok();
     }
 

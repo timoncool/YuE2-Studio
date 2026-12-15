@@ -2,7 +2,7 @@ import React, { useCallback, useEffect, useImperativeHandle, useMemo, useRef, us
 import { formatSize } from '../services/fileSize';
 import { SELF_READ, assistantStatusChanged, queryClient, useStudioConnection } from '../services/studioQueries';
 import { saveOpenRouterKey } from '../services/openRouterKey';
-import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Square, Trash2 } from 'lucide-react';
+import { Check, ChevronDown, Download, FolderDown, FolderOpen, Loader2, Play, Trash2 } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { nativeModelSetStrings } from '../i18n/nativeModelSet';
 import { settingsTails } from '../i18n/settingsTails';
@@ -16,9 +16,10 @@ import { AssistantExtras } from './AssistantSettings';
 import { AssistantRules } from './AssistantRules';
 import { KaraokeExtras } from './KaraokeSettings';
 import { HubTelemetryPreview } from './HubTelemetryPreview';
+import { useCatalogueRevision } from '../services/nativeMusicProfiles';
 import { OwnModelPanel } from './OwnModelPanel';
 import { ModelStorageCard } from './ModelStorageCard';
-import { PrimaryButton, SecondaryButton } from './kit/Buttons';
+import { PrimaryButton, SecondaryButton, CancelWorkButton } from './kit/Buttons';
 import { CatalogBadge } from './kit/Catalog';
 import { FieldLabel } from './kit/FieldLabel';
 import { modelPageLabels } from '../i18n/enginePage';
@@ -68,8 +69,11 @@ type SetupStatus = {
   ready: boolean;
   selected_profile_id?: string | null;
   selected_component_ids?: string[] | null;
-  /** The preset the studio runs as now: `ruach`, or none. */
+  /** Active community backbone + decoder pair, not just the requested download. */
   preset?: string | null;
+  preset_quant?: string | null;
+  ftw_quants?: { quant: string; bytes: number }[];
+  ftw_v2_quants?: { quant: string; bytes: number }[];
   hardware?: { gpuName?: string; totalVramGb?: number; totalRamGb?: number; vulkan?: boolean; onProcessor?: boolean; shortOfSmallestSet?: number | null; recommended?: string; reason?: string };
   engine_ready: boolean;
   engine_id: string;
@@ -408,7 +412,8 @@ export const OptionalGroup: React.FC<{
     if (engine === 'open_router') return false;
     return true;
   });
-  const chosenModel = model || models.find((asset) => asset.installed)?.id || models[0]?.id || '';
+  const chosenModel = (models.some(asset => asset.id === model) ? model : '')
+    || models.find((asset) => asset.installed)?.id || models[0]?.id || '';
   /// Engines that run here and therefore have something to download.
   const localEngines = (engines ?? []).filter((choice) => choice.device !== false);
 
@@ -601,14 +606,7 @@ export const OptionalGroup: React.FC<{
                   <>
                     <span className="w-10 shrink-0 text-right text-[11px] tabular-nums text-pink-500">{percent}%</span>
                     {cancelUrl && (
-                      <SideButton
-                        type="button"
-                        onClick={() => void cancelDownload()}
-                        title={t('cancelDownload')}
-                        className={modelPage ? undefined : "shrink-0 rounded-md border border-zinc-300 p-1.5 text-zinc-500 transition-colors hover:border-rose-400 hover:bg-rose-500/10 hover:text-rose-600 dark:border-white/15 dark:text-zinc-400"}
-                      >
-                        <Square size={13} />
-                      </SideButton>
+                      <CancelWorkButton label={t('cancelDownload')} onClick={() => void cancelDownload()} />
                     )}
                   </>
                 ) : (
@@ -735,10 +733,7 @@ export const OptionalGroup: React.FC<{
                   </SideButton>
                 )}
                 {active && cancelUrl && (
-                  <SideButton type="button" onClick={() => void cancelDownload()} title={t('cancelDownload')} aria-label={t('cancelDownload')}
-                    className={modelPage ? undefined : "rounded-md border border-zinc-300 p-1.5 text-zinc-500 hover:text-rose-600 dark:border-white/15"}>
-                    <Square size={13} />
-                  </SideButton>
+                  <CancelWorkButton label={t('cancelDownload')} onClick={() => void cancelDownload()} />
                 )}
               </div>
             </div>
@@ -823,8 +818,8 @@ export const OptionalGroup: React.FC<{
 // render of the page would start the poll again each time
 const SEPARATION_ENGINES: EngineChoice[] = [{ id: 'htdemucs', label: 'HT-Demucs' }, { id: 'roformer', label: 'Mel-Band RoFormer' }];
 const KARAOKE_ENGINES: EngineChoice[] = [
+  { id: 'whisper', label: 'CrisperWhisper 2.0 Turbo' },
   { id: 'parakeet', label: 'Parakeet' },
-  { id: 'whisper', label: 'CrisperWhisper' },
   { id: 'open_router', label: 'OpenRouter', device: false },
 ];
 const TRAINING_ENGINES: EngineChoice[] = [{ id: 'music-train', label: 'HOT-Step', devicePicker: false }];
@@ -866,6 +861,7 @@ export const SetupGate: React.FC<{
     // eslint-disable-next-line react-hooks/exhaustive-deps
   ], [language]);
   const [status, setStatus] = useState<SetupStatus | null>(null);
+  const catalogueRevision = useCatalogueRevision();
   const [catalog, setCatalog] = useState<Catalog | null>(null);
   const [choice, setChoice] = useState<Record<string, string>>({});
   const choiceEdited = useRef(false);
@@ -945,7 +941,7 @@ export const SetupGate: React.FC<{
       .then(next => { if (!abort.signal.aborted) setCatalog(next); })
       .catch(reason => { if (!abort.signal.aborted) showReadFailure(reason); });
     return () => abort.abort();
-  }, [offline, showReadFailure]);
+  }, [offline, showReadFailure, catalogueRevision]);
 
   useEffect(() => {
     if (offline) return;
@@ -1339,7 +1335,7 @@ export const SetupGate: React.FC<{
           {takenNotice}
         </div>
       </Disclosure>
-      <ModelPreset inUse={status?.preset === 'ruach'} disabled={jobRunning} onDone={() => void refresh().catch(showReadFailure)} />
+      <ModelPreset ftwQuants={status?.ftw_quants} ftwV2Quants={status?.ftw_v2_quants} active={status?.preset} quant={status?.preset_quant} disabled={jobRunning} onDone={() => void refresh().catch(showReadFailure)} />
       <OwnModelPanel />
     </>;
     return renderSettings({
@@ -1349,7 +1345,7 @@ export const SetupGate: React.FC<{
         profileId: active.profile_id,
         controls: <div className="space-y-2">
           <WorkProgress label={`${t('downloading')} · ${bytes(active.downloaded_bytes)} / ${bytes(active.total_bytes)}`} percent={progress} />
-          <SecondaryButton onClick={() => void cancel()}>{t('cancelDownload')}</SecondaryButton>
+          <CancelWorkButton label={t('cancelDownload')} showLabel onClick={() => void cancel()} />
         </div>,
       } : undefined,
       storage: <ModelStorageCard modelsPage offline={offline} dataDirectory={status?.data_directory} portable={status?.portable}
@@ -1532,9 +1528,7 @@ export const SetupGate: React.FC<{
 
         <div className="mt-6 flex flex-wrap items-center gap-3">
           {active?.status === 'downloading' ? (
-            <button type="button" onClick={() => void cancel()} className="inline-flex items-center gap-2 rounded-xl border border-zinc-300 px-4 py-2.5 text-sm font-semibold text-zinc-700 hover:border-rose-400 hover:text-rose-600 dark:border-white/15 dark:text-zinc-200">
-              <Square size={15} />{t('cancelDownload')}
-            </button>
+            <CancelWorkButton label={t('cancelDownload')} showLabel onClick={() => void cancel()} />
           ) : (
             <button
               type="button"

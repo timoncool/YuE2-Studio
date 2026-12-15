@@ -4,6 +4,7 @@
     "targets": ["dmg"],
     "resources": {
       "resources/yue2-cpp": "resources/yue2-cpp",
+      "resources/analysis-tools-darwin": "resources/analysis-tools",
       "resources/music-midi": "resources/music-midi"
     },
     "icon": [

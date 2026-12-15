@@ -359,6 +359,13 @@ trombone and baritone sax
 trumpet stabs
 UK garage bounce
 UK pop rap
+dizi
+erhu
+guqin
+guzheng
+hulusi
+sheng
+suona
 unhurried phrasing
 upbeat
 upbeat but sad melody
@@ -394,5 +401,7 @@ water FX
 wavesynth layers
 well-defined rhythm
 wide stereo image
+xiao
 xylophone
+yangqin
 youthful street energy

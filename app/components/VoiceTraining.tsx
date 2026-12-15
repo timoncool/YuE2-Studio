@@ -6,9 +6,10 @@ import { rvcVoiceStrings } from '../i18n/rvcVoices';
 import type { Language } from '../i18n/translations';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import {
-  addLibrarySongs, addPicked, cancelRun, createDataset, deleteItem, getRvcBurnTraining, installRvcBurnVoice, nameFromPicked,
+  addLibrarySongs, addPicked, cancelRun, createDataset, deleteInterruptedRvcRun, deleteItem, getRvcBurnTraining, installRvcBurnVoice, nameFromPicked,
   type Dataset, type PickedFile, type TrainingRun, type TrainingState,
 } from '../services/training';
+import { ConfirmDialog } from './ConfirmDialog';
 import { RvcBurnTraining } from './RvcBurnTraining';
 import { RvcCodedNote, codedOf } from './RvcCodedNote';
 import { VoiceRecordings } from './VoiceRecordings';
@@ -26,10 +27,11 @@ const told = (language: Language, problem: unknown) => {
 const VOICE_ENGINE = 'rvc-burn';
 
 /** One voice training: where it stands, and what to do with its result. */
-function VoiceRun({ run, onChanged, onError, onSingWith, showProgress }: {
+function VoiceRun({ run, active, onChanged, onError, onSingWith, showProgress }: {
   run: TrainingRun;
+  active: boolean;
   onChanged: () => void;
-  onError: (message: string) => void;
+  onError: (message: string | null) => void;
   onSingWith: (voiceId: string) => void;
   showProgress: boolean;
 }) {
@@ -38,6 +40,10 @@ function VoiceRun({ run, onChanged, onError, onSingWith, showProgress }: {
   const tt = t as unknown as (key: string) => string;
   const [installing, setInstalling] = useState(false);
   const [stopping, setStopping] = useState(false);
+  const [confirmRemoval, setConfirmRemoval] = useState(false);
+  const [removing, setRemoving] = useState(false);
+  const labels = rvcVoiceStrings[language];
+  const removable = !active && (run.status === 'cancelled' || run.status === 'interrupted');
   const last = run.steps[run.steps.length - 1];
   const planned = Number(run.recipe.steps) || 0;
   const retryInstall = () => {
@@ -47,6 +53,15 @@ function VoiceRun({ run, onChanged, onError, onSingWith, showProgress }: {
   const stop = () => {
     setStopping(true);
     void cancelRun(run.id).then(onChanged).catch(problem => onError(errorText(problem))).finally(() => setStopping(false));
+  };
+  const removeRun = () => {
+    setConfirmRemoval(false);
+    if (!removable || removing) return;
+    onError(null);
+    setRemoving(true);
+    void deleteInterruptedRvcRun(run.id).then(onChanged)
+      .catch(problem => onError(`${labels.removeRunFailed} ${errorText(problem)}`))
+      .finally(() => setRemoving(false));
   };
   const singable = run.status === 'done' && run.rvc_voice_id && !run.install_error;
   return (
@@ -74,6 +89,10 @@ function VoiceRun({ run, onChanged, onError, onSingWith, showProgress }: {
           action={{ label: words.retryInstall, run: retryInstall, disabled: installing }} />
       )}
       {singable && <div><SecondaryButton onClick={() => onSingWith(run.rvc_voice_id!)}>{words.singWith}</SecondaryButton></div>}
+      {removable && <div><SecondaryButton disabled={removing} onClick={() => setConfirmRemoval(true)}>{labels.removeRun}</SecondaryButton></div>}
+      <ConfirmDialog isOpen={confirmRemoval && removable} title={labels.removeRun}
+        message={labels.confirmRemoveRun.replace('{name}', () => run.name)}
+        confirmLabel={t('delete')} onCancel={() => setConfirmRemoval(false)} onConfirm={removeRun} />
     </div>
   );
 }
@@ -149,31 +168,29 @@ export function VoiceTraining({ training, onRefresh, onSingWith, onSample }: {
   };
 
   if (!training) return <Loading />;
-  if (cuda === false) {
-    return (
-      <div className={`${CARD} grid justify-items-start gap-3`}>
-        <p className="text-sm">{words.trainNoNvidia}</p>
-        <PrimaryButton onClick={onSample}>{words.trainSingBySample}</PrimaryButton>
-      </div>
-    );
-  }
-
   const placeholder: Dataset = { id: '', name: words.trainNewSet, trigger: '', created_at: '', items: [] };
   return (
     <div className="grid gap-4">
       {cudaFailure && <ErrorNote compact text={cudaFailure} action={{ label: rvcVoiceStrings[language].retry, run: () => setCudaRead(count => count + 1) }} />}
-      <RvcBurnTraining key={dataset?.id ?? 'new'} dataset={dataset ?? placeholder}
-        busy={trainingNow || Boolean(adding)}
-        records={<VoiceRecordings datasets={datasets} dataset={dataset} adding={adding} disabled={Boolean(headline?.status === 'running')}
-          onSelect={select} onFiles={files => void addFiles(files)} onLibrary={ids => void addSongs(ids)} onRemove={remove} />}
-        onStarted={onRefresh} onError={setError} />
+      {cuda === false ? (
+        <div className={`${CARD} grid justify-items-start gap-3`}>
+          <p className="text-sm">{words.trainNoNvidia}</p>
+          <PrimaryButton onClick={onSample}>{words.trainSingBySample}</PrimaryButton>
+        </div>
+      ) : (
+        <RvcBurnTraining key={dataset?.id ?? 'new'} dataset={dataset ?? placeholder}
+          busy={trainingNow || Boolean(adding)}
+          records={<VoiceRecordings datasets={datasets} dataset={dataset} adding={adding} disabled={Boolean(headline?.status === 'running')}
+            onSelect={select} onFiles={files => void addFiles(files)} onLibrary={ids => void addSongs(ids)} onRemove={remove} />}
+          onStarted={onRefresh} onError={setError} />
+      )}
       {elsewhere && <RvcCodedNote failure={{ code: 'training_already_running', detail: null }} name={elsewhere.name} />}
-      {headline && <section className={CARD}><VoiceRun run={headline} showProgress onChanged={onRefresh} onError={setError} onSingWith={onSingWith} /></section>}
+      {headline && <section className={CARD}><VoiceRun key={headline.id} run={headline} active={training.active === headline.id} showProgress onChanged={onRefresh} onError={setError} onSingWith={onSingWith} /></section>}
       {error && <ErrorNote text={error} onClose={() => setError(null)} />}
       {past.length > 0 && (
         <Disclosure title={words.trainPast}>
           <ul className="grid gap-3">
-            {past.map(run => <li key={run.id}><VoiceRun run={run} showProgress={false} onChanged={onRefresh} onError={setError} onSingWith={onSingWith} /></li>)}
+            {past.map(run => <li key={run.id}><VoiceRun run={run} active={training.active === run.id} showProgress={false} onChanged={onRefresh} onError={setError} onSingWith={onSingWith} /></li>)}
           </ul>
         </Disclosure>
       )}

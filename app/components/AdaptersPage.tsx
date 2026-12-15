@@ -6,6 +6,7 @@ import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { Check, CheckSquare, ChevronDown, Download, ExternalLink, FileUp, FolderOpen, Heart, Layers, Loader2, Pencil, Search, Square, Trash2, X } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { poll } from '../services/poll';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import { openExternal } from '../services/externalLinks';
 import { ConfirmDialog } from './ConfirmDialog';
 import { TrainingPanel } from './TrainingPanel';
@@ -22,6 +23,9 @@ import {
   InstalledAdapter,
   OfferedAdapter,
   HubListing,
+  HUB_FAMILIES,
+  type HubFamily,
+  type HubFile,
   HubRepo,
   cancelAdapterDownload,
   hubFiles,
@@ -50,6 +54,7 @@ const CONTROL = FIELD_CONTROL;
 const OUTLINE =
   'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 disabled:cursor-not-allowed disabled:opacity-50 dark:border-white/10 dark:text-zinc-200';
 const KIND_ORDER = ['trained', 'quality', 'style', 'artist', 'composition', 'sound', 'slider', 'other'];
+const CATALOGUE_SOURCES = { hugging_face: 'Hugging Face', kaggle: 'Kaggle' } as const;
 
 type Tab = 'installed' | 'catalog' | 'hub' | 'training';
 
@@ -137,7 +142,10 @@ const CatalogCard: React.FC<{
     <KitCatalogCard
       selected={selected}
       title={localized(entry.name, language)}
-      meta={<><span>{entry.author}{entry.trigger ? ` · ${entry.trigger}` : ''}</span><Popularity likes={entry.likes} downloads={entry.downloads} /></>}
+      meta={<>
+        <span>{[entry.author, entry.trigger, ...(entry.sources ?? []).map(source => CATALOGUE_SOURCES[source])].filter(Boolean).join(' · ')}</span>
+        <Popularity likes={entry.likes} downloads={entry.downloads} />
+      </>}
       badges={<><FamilyBadge model={entry.model} current={current} /><KindBadge kind={entry.kind} /></>}
       description={localized(entry.description, language)}
       note={<FamilyNote model={entry.model} current={current} />}
@@ -285,7 +293,30 @@ const InstalledCard: React.FC<{
  * link pasted straight in. A repository opens into its weight files; the
  * ticked ones download together, each becoming its own adapter.
  */
-const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onStarted: () => void }> = ({ current, downloading, onStarted }) => {
+type HubProps = { current?: DitFamily | null; downloading: boolean; onStarted: () => void };
+const HubPanel: React.FC<HubProps & { families?: Record<string, string>; sequence?: number }> = ({ families = HUB_FAMILIES, sequence, ...props }) => {
+  const [selected, setFamily] = useState<HubFamily>('yue2-cpp');
+  const ids = Object.keys(families);
+  const family = ids.includes(selected) ? selected : ids[0];
+  if (!family) return null;
+  return (
+    <>
+      <div className="flex flex-wrap gap-2">
+        {ids.map(id => (
+          <button type="button" key={id} aria-pressed={family === id} onClick={() => setFamily(id)}
+            className={`${OUTLINE} aria-pressed:border-pink-500 aria-pressed:bg-pink-500/10 aria-pressed:text-pink-600 dark:aria-pressed:text-pink-300`}>
+            {families[id] || HUB_FAMILIES[id] || id}
+          </button>
+        ))}
+      </div>
+      <HubResults key={JSON.stringify([family, sequence])} family={family} {...props} />
+    </>
+  );
+};
+
+const selectable = (file: HubFile) => !file.installed && !file.built_in && !file.problem && !!file.slots?.length;
+
+const HubResults: React.FC<HubProps & { family: HubFamily }> = ({ family, current, downloading, onStarted }) => {
   const { t } = useStrings();
   const { language } = useI18n();
   const [query, setQuery] = useState('');
@@ -297,50 +328,58 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
   const [picked, setPicked] = useState<string[]>([]);
   const [starting, setStarting] = useState(false);
 
+  const serial = useRef(0);
   const openRepo = useCallback(async (reference: string) => {
+    const request = ++serial.current;
     setOpening(reference);
+    setOpen(null);
+    setPicked([]);
+    setSearching(false);
     setError(null);
     try {
-      const { listing, file } = await hubFiles(reference);
+      const { listing, file } = await hubFiles(reference, family);
+      if (request !== serial.current) return;
       setOpen(listing);
-      setPicked(file && listing.files.some(entry => entry.path === file && !entry.installed) ? [file] : []);
+      setPicked(file && listing.files.some(entry => entry.path === file && selectable(entry)) ? [file] : []);
     } catch (problem) {
-      setError(failureOf('hubOpen', problem));
+      if (request === serial.current) setError(failureOf('hubOpen', problem));
     } finally {
-      setOpening(null);
+      if (request === serial.current) setOpening(null);
     }
-  }, []);
+  }, [family]);
 
   const search = useCallback(async (text: string) => {
-    if (looksLikeHubReference(text)) {
-      await openRepo(text.trim());
-      return;
-    }
+    if (looksLikeHubReference(text)) return openRepo(text.trim());
+    const request = ++serial.current;
+    setOpening(null);
     setSearching(true);
     setError(null);
     try {
-      setRepos(await searchHub(text));
+      const rows = await searchHub(text, family);
+      if (request === serial.current) setRepos(rows);
     } catch (problem) {
-      setError(failureOf('hubSearch', problem));
+      if (request === serial.current) setError(failureOf('hubSearch', problem));
     } finally {
-      setSearching(false);
+      if (request === serial.current) setSearching(false);
     }
-  }, [openRepo]);
+  }, [family, openRepo]);
 
-  // searches as the user types or pastes, once the text settles
   useEffect(() => {
+    setOpen(null);
+    setPicked([]);
+    setRepos(null);
     const timer = window.setTimeout(() => void search(query), query ? 400 : 0);
-    return () => window.clearTimeout(timer);
+    return () => { ++serial.current; window.clearTimeout(timer); };
   }, [query, search]);
 
   const files = open?.files ?? [];
-  const chosen = files.filter(file => picked.includes(file.path));
+  const chosen = files.filter(file => selectable(file) && picked.includes(file.path));
   const download = async () => {
-    if (!open) return;
+    if (!open || !chosen.length || starting || downloading) return;
     setStarting(true);
     setError(null);
     try {
-      await installHubAdapters(open.repo, chosen.map(file => file.path));
+      await installHubAdapters(open.repo, chosen.map(file => file.path), family, open.revision);
       setPicked([]);
       onStarted();
     } catch (problem) {
@@ -390,20 +429,21 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
                 <div className="mt-3 space-y-1.5 border-t border-zinc-200 pt-3 dark:border-white/10">
                   {files.length === 0 && <p className="text-xs text-zinc-500">{t('adaptersHubNoFiles')}</p>}
                   {/* said once for the repository, the amber size on each file marks which */}
-                  <FamilyNote model={files.find(file => !file.problem && file.model && file.model !== 'lm' && file.model !== current)?.model} current={current} />
+                  {family === 'acestep-cpp' && <FamilyNote model={files.find(file => !file.problem && file.model && file.model !== 'lm' && file.model !== current)?.model} current={current} />}
                   {files.map(file => (
                     <div key={file.path} className="flex items-center justify-between gap-3">
                       <span className="min-w-0 flex-1">
                         <span className="flex min-w-0 items-center gap-1.5">
                           <span className="min-w-0 truncate text-xs text-zinc-700 dark:text-zinc-200" title={file.path}>{file.path}</span>
-                          <FamilyBadge model={file.model} current={current} />
+                          {family === 'acestep-cpp' && <FamilyBadge model={file.model} current={current} />}
+                          {!!file.slots?.length && <span className="shrink-0 text-xs uppercase">{file.slots.join(' + ')}</span>}
                           {file.format && <span className="shrink-0 text-[10px] uppercase text-zinc-400">{file.format}</span>}
                         </span>
                         {file.problem ? (
                           <span className="mt-0.5 block"><ErrorNote compact text={t('adaptersHubProblem')} detail={file.problem} /></span>
                         ) : file.model === 'lm' ? (
                           <span className="mt-0.5 block text-[11px] text-zinc-500">{t('adaptersHubPlanner')}</span>
-                        ) : !file.model ? (
+                        ) : !file.model && !file.slots?.length ? (
                           <span className="mt-0.5 block text-[11px] text-zinc-500">{t('adaptersHubUnknown')}</span>
                         ) : null}
                       </span>
@@ -416,6 +456,7 @@ const HubPanel: React.FC<{ current?: DitFamily | null; downloading: boolean; onS
                           type="button"
                           role="checkbox"
                           aria-checked={picked.includes(file.path)}
+                          disabled={!selectable(file) || starting}
                           onClick={() => setPicked(current => (current.includes(file.path) ? current.filter(path => path !== file.path) : [...current, file.path]))}
                           className={`${OUTLINE} shrink-0 ${picked.includes(file.path) ? 'border-pink-400 text-pink-600 dark:border-pink-500/60 dark:text-pink-300' : ''}`}
                         >
@@ -458,10 +499,29 @@ export function AdaptersPage(): React.ReactElement {
   const [catalogQuery, setCatalogQuery] = useState('');
   const [family, setFamily] = useState<DitFamily | 'all'>('all');
   const filePicker = useRef<HTMLInputElement | null>(null);
+  const latestRefresh = useRef(0);
 
   const refresh = useCallback(async () => {
-    setState(await fetchAdapters());
+    const request = ++latestRefresh.current;
+    try {
+      const next = await fetchAdapters();
+      if (latestRefresh.current === request) setState(next);
+    } catch (problem) {
+      if (latestRefresh.current === request) throw problem;
+    }
   }, []);
+
+  useEffect(() => {
+    const applied = () => {
+      setSelected([]);
+      void refresh().catch(problem => setError(failureOf('loraLoad', problem)));
+    };
+    window.addEventListener(MUSIC_CATALOGUE_CHANGED, applied);
+    return () => {
+      ++latestRefresh.current;
+      window.removeEventListener(MUSIC_CATALOGUE_CHANGED, applied);
+    };
+  }, [refresh]);
 
   const downloading = Boolean(state?.download && !state.download.done);
   useEffect(() => {
@@ -557,7 +617,8 @@ export function AdaptersPage(): React.ReactElement {
   const offered = (state?.catalog ?? [])
     .filter(entry => family === 'all' || entry.model === family)
     .filter(entry => {
-      const text = [localized(entry.name, language), localized(entry.description, language), entry.author ?? '', entry.trigger ?? '', tt(`adapterKind_${entry.kind}`)].join(' ').toLowerCase();
+      const sources = (entry.sources ?? []).map(source => CATALOGUE_SOURCES[source]);
+      const text = [localized(entry.name, language), localized(entry.description, language), entry.author, entry.trigger, tt(`adapterKind_${entry.kind}`), ...sources].join(' ').toLowerCase();
       return words.every(word => text.includes(word));
     })
     .sort((a, b) =>
@@ -743,7 +804,7 @@ export function AdaptersPage(): React.ReactElement {
 
         {tab === 'training' && <TrainingPanel />}
 
-        {tab === 'hub' && <HubPanel current={current} downloading={downloading} onStarted={() => void refresh()} />}
+        {tab === 'hub' && <HubPanel families={state?.hub_families} sequence={state?.catalogue_sequence} current={current} downloading={downloading} onStarted={() => void refresh()} />}
 
         {error && <FailureNote failure={error} onClose={() => setError(null)} />}
       </div>

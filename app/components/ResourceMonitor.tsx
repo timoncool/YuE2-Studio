@@ -33,13 +33,31 @@ interface ResourceSnapshot {
   cpu_percent: number;
   ram_used_mb: number;
   ram_total_mb: number;
-  gpus: GpuSnapshot[];
+  gpus?: GpuSnapshot[] | null;
   engine_process?: { name: string; memory_mb: number; cpu_percent: number } | null;
   studio_process_mb: number;
 }
 
 const POSITION_KEY = 'music3.resourceMonitor.position';
 const gb = (megabytes: number, language: string) => formatSize(megabytes * 1024 ** 2, language);
+
+// The same AMD card carries a RADV suffix in Vulkan and a PCI slot in DRM.
+// Do not guess by list index, largest memory or load when names are ambiguous.
+function cardName(name: string): string {
+  return name.trim().replace(/ \([0-9a-f]{4}:[0-9a-f]{2}:[0-9a-f]{2}\.[0-7]\)$/i, '')
+    .replace(/ \(RADV [^)]+\)$/i, '').replace(/^AMD /i, '').toLowerCase();
+}
+
+function monitoredCard(cards: GpuSnapshot[], name?: string | null): GpuSnapshot | undefined {
+  if (!name) return cards.length === 1 ? cards[0] : undefined;
+  const target = cardName(name);
+  const matches = cards.filter(card => cardName(card.name) === target);
+  return matches.length === 1 ? matches[0] : undefined;
+}
+
+function memoryPercent(gpu: GpuSnapshot): number {
+  return gpu.vram_total_mb > 0 ? (gpu.vram_used_mb / gpu.vram_total_mb) * 100 : 0;
+}
 
 function heat(percent: number): string {
   if (percent >= 90) return '#ef4444';
@@ -83,7 +101,7 @@ function storedPosition(): { x: number; y: number } {
 
 export const ResourceMonitor: React.FC<{ isOpen?: boolean }> = ({ isOpen = true }) => {
   const { t, language } = useI18n();
-  const resources = useSystemResources<{ poll_interval_ms?: number; resources: ResourceSnapshot }>();
+  const resources = useSystemResources<{ poll_interval_ms?: number; monitor_gpu_name?: string | null; resources: ResourceSnapshot }>();
   const snapshot = resources.data?.resources ?? null;
   const unavailable = resources.isError;
   const [floating, setFloating] = useState(false);
@@ -116,21 +134,25 @@ export const ResourceMonitor: React.FC<{ isOpen?: boolean }> = ({ isOpen = true 
 
   if (unavailable || !snapshot) return null;
 
-  const gpu = snapshot.gpus[0];
-  const vramPercent = gpu && gpu.vram_total_mb > 0 ? (gpu.vram_used_mb / gpu.vram_total_mb) * 100 : 0;
+  const inventory = snapshot.gpus ?? [];
+  const gpu = monitoredCard(inventory, resources.data?.monitor_gpu_name);
+  const cards = gpu ? [gpu] : inventory;
   const ramPercent = snapshot.ram_total_mb > 0 ? (snapshot.ram_used_mb / snapshot.ram_total_mb) * 100 : 0;
-  const lead = gpu?.utilization_percent ?? Math.round(vramPercent || ramPercent);
-  const powerPercent = gpu?.power_draw_w && gpu?.power_limit_w ? (gpu.power_draw_w / gpu.power_limit_w) * 100 : null;
+  const lead = gpu?.utilization_percent ?? Math.round(gpu && gpu.vram_total_mb > 0 ? memoryPercent(gpu) : ramPercent);
+  const memory = (card: GpuSnapshot) => `${gb(card.vram_used_mb, language)} / ${gb(card.vram_total_mb, language)}`;
 
   const body = (
     <div className="space-y-2.5">
-      {gpu && (
-        <>
-          {typeof gpu.utilization_percent === 'number' && <Bar label="GPU" percent={gpu.utilization_percent} value={`${gpu.utilization_percent}%`} />}
-          <Bar label="VRAM" percent={vramPercent} value={`${gb(gpu.vram_used_mb, language)} / ${gb(gpu.vram_total_mb, language)}`} />
-          {powerPercent !== null && <Bar label={t('power')} percent={powerPercent} value={`${Math.round(gpu.power_draw_w!)} / ${Math.round(gpu.power_limit_w!)} W`} />}
-        </>
-      )}
+      {cards.map((card, index) => (
+        <React.Fragment key={`${card.name}-${index}`}>
+          {!gpu && <div className="truncate text-[10px] font-semibold" title={card.name}>{card.name}</div>}
+          {typeof card.utilization_percent === 'number' && <Bar label="GPU" percent={card.utilization_percent} value={`${card.utilization_percent}%`} />}
+          {card.vram_total_mb > 0 && <Bar label="VRAM" percent={memoryPercent(card)} value={memory(card)} />}
+          {card.power_draw_w != null && card.power_limit_w != null && card.power_limit_w > 0 && (
+            <Bar label={t('power')} percent={(card.power_draw_w / card.power_limit_w) * 100} value={`${Math.round(card.power_draw_w)} / ${Math.round(card.power_limit_w)} W`} />
+          )}
+        </React.Fragment>
+      ))}
       <Bar label="RAM" percent={ramPercent} value={`${gb(snapshot.ram_used_mb, language)} / ${gb(snapshot.ram_total_mb, language)}`} />
       <Bar label="CPU" percent={snapshot.cpu_percent} value={`${Math.round(snapshot.cpu_percent)}%`} />
       <div className="flex items-center justify-between text-[10px] text-zinc-500 dark:text-zinc-400">
@@ -172,7 +194,7 @@ export const ResourceMonitor: React.FC<{ isOpen?: boolean }> = ({ isOpen = true 
       <button
         type="button"
         onClick={() => setFloating(true)}
-        title={`${gpu ? `${gpu.name}: ` : ''}VRAM ${gb(gpu?.vram_used_mb ?? 0, language)} / ${gb(gpu?.vram_total_mb ?? 0, language)}`}
+        title={cards.map(card => card.vram_total_mb > 0 ? `${card.name}: VRAM ${memory(card)}` : card.name).join('\n') || ruFixSettings[language].systemResources}
         className="flex w-full justify-center py-2"
       >
         <Dot percent={lead} />

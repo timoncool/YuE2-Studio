@@ -38,6 +38,40 @@ fn a_named_score_and_lyrics_without_a_sung_line_are_sung_as_they_come() {
 }
 
 #[test]
+fn a_chinese_chorus_counts_adjacent_latin_words_without_needing_spaces() {
+    let compact = "你好，世界hello！";
+    let spaced = "你好，世界 hello！";
+    assert_eq!(syllables(compact), 4 + syllables("hello"));
+    assert_eq!(syllables(compact), syllables(spaced));
+    assert_eq!(syllables("你好世界"), 4);
+    assert_eq!(syllables("，！"), 0);
+
+    use crate::score::{abc, schedule};
+    let lyrics = format!("[Chorus]\n{compact}\n\n[Chorus]\n{compact}");
+    let characters: Vec<_> = lyrics.chars().collect();
+    for (vocal, crowded) in [("C2D2E2F2G2A6", false), ("C16", true)] {
+        let input = format!(
+            "X:1\nT:\nM:4/4\nL:1/16\nQ:1/4=120\n{}\n{}\nK:C\nV: Vocal\n{vocal}|\nV: Ins\nZ|\n",
+            abc::VOICE_LINES[0], abc::VOICE_LINES[1],
+        );
+        let first = lay(&input, &lyrics).unwrap();
+        let second = lay(&input, &lyrics).unwrap();
+        assert_eq!(first.score, second.score);
+        assert_eq!(first.notices, second.notices);
+        assert_eq!(first.notices.iter().any(|(level, text)| *level == "warn" && text.contains("more syllables")), crowded);
+        let timed = schedule::schedule(&first.score, &lyrics).unwrap();
+        assert_eq!(timed.len(), 2);
+        assert_eq!((timed[0].start_sec, timed[1].start_sec), (0.0, 2.0));
+        for entry in timed {
+            let words = characters[entry.lyric.0..entry.lyric.1].iter().collect::<String>();
+            assert_eq!(words, format!("[Chorus]\n{compact}"));
+        }
+        assert!(lay(&first.score, &lyrics).is_none());
+        assert!(lay(&input, "[Chorus]\n  \n").is_none());
+    }
+}
+
+#[test]
 fn syllables_and_labels_are_counted_as_the_reference_counts_them() {
     let expected = expected();
     for (word, count) in expected["syllables"].as_object().unwrap() {

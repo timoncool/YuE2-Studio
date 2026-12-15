@@ -24,6 +24,7 @@ export const FilesPanel: React.FC = () => {
   const panel = useFloatable('files', { x: window.innerWidth - 360, y: 64 });
   const shown = useRef(0);
   const opener = useRef<HTMLButtonElement | null>(null);
+  const expiration = useRef(new Map<string, number>());
 
   const focusMinimizeButton = useCallback((button: HTMLButtonElement | null) => {
     if (button && opener.current) button.focus();
@@ -36,7 +37,13 @@ export const FilesPanel: React.FC = () => {
     button.focus();
   }, []);
 
-  useEffect(() => onSaving((change) => {
+  useEffect(() => {
+    const stop = onSaving((change) => {
+    if (change.state === 'error') {
+      const previous = expiration.current.get(change.id);
+      if (previous !== undefined) window.clearTimeout(previous);
+      expiration.current.delete(change.id);
+    }
     if (change.state === 'error' && change.error) {
       setError({ name: change.name, detail: change.error });
     }
@@ -46,7 +53,20 @@ export const FilesPanel: React.FC = () => {
       if (known.state !== 'saving' && change.state !== 'done' && change.state !== 'error') return current;
       return current.map((file) => (file.id === change.id ? { ...file, ...change } : file));
     });
-  }), []);
+    if (change.state === 'done' && !expiration.current.has(change.id)) {
+      const timer = window.setTimeout(() => {
+        expiration.current.delete(change.id);
+        setFiles(current => current.filter(file => file.id !== change.id || file.state !== 'done'));
+      }, 2000);
+      expiration.current.set(change.id, timer);
+    }
+    });
+    return () => {
+      stop();
+      expiration.current.forEach(timer => window.clearTimeout(timer));
+      expiration.current.clear();
+    };
+  }, []);
 
   // the sidebar's slot exists once the sidebar has drawn
   useEffect(() => { redraw((n) => n + 1); }, []);
@@ -56,6 +76,18 @@ export const FilesPanel: React.FC = () => {
     if (shown.current === 0 && files.length > 0 && !panel.floating) panel.pop();
     shown.current = files.length;
   }, [files.length]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  useEffect(() => {
+    if (files.length === 0 && panel.floating) panel.dock();
+  }, [files.length, panel.floating]); // eslint-disable-line react-hooks/exhaustive-deps
+
+  const dismiss = () => {
+    expiration.current.forEach(timer => window.clearTimeout(timer));
+    expiration.current.clear();
+    setFiles(current => current.filter(file => file.state === 'saving'));
+    setError(undefined);
+    panel.dock();
+  };
 
   if (!files.length) return null;
   const notice = error && createPortal(
@@ -108,9 +140,12 @@ export const FilesPanel: React.FC = () => {
             <Move size={12} />
             {t('filesTitle')}
           </span>
+          <div className="flex items-center gap-2">
           <button type="button" ref={focusMinimizeButton} onClick={panel.dock} title={t('filesDock')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
             <Minimize2 size={14} />
           </button>
+          <button type="button" onClick={dismiss} title={t('close')} aria-label={t('close')} className="text-zinc-400 hover:text-zinc-900 dark:hover:text-white"><X size={16} /></button>
+          </div>
         </div>
         <div className="max-h-[calc(var(--vh)*52)] space-y-1.5 overflow-y-auto p-2">
           {files.map((file) => {

@@ -359,6 +359,13 @@ trombone and baritone sax	harsona és baritonszaxofon
 trumpet stabs	szaggatott trombitaakcentusok
 UK garage bounce	UK garage lüktetés
 UK pop rap	brit pop-rap
+dizi	dizi (bambuszfuvola)
+erhu	erhu (kínai hegedű)
+guqin	guqin (kínai citera)
+guzheng	guzheng (kínai citera)
+hulusi	hulusi (töksíp)
+sheng	sheng (szájorgona)
+suona	suona (kínai oboa)
 unhurried phrasing	ráérős frazeálás
 upbeat	vidám, lendületes
 upbeat but sad melody	lendületes, mégis szomorú dallam
@@ -394,5 +401,7 @@ water FX	víz hangeffekt
 wavesynth layers	hullámzó szintirétegek
 well-defined rhythm	jól definiált ritmus
 wide stereo image	széles sztereókép
+xiao	xiao (hosszúfuvola)
 xylophone	xilofon
+yangqin	yangqin (kínai cimbalom)
 youthful street energy	fiatalos utcai energia

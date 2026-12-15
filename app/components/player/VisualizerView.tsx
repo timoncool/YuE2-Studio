@@ -9,6 +9,7 @@ import { loadButterchurn } from '../../services/butterchurn';
 import { blackHoleDrive, createBlackHoleVisualizer, VisualizerWebGLError, type BlackHoleDrive, type BlackHoleVisualizer } from '../../services/blackHole';
 import { createTunnelVisualizer, tunnelDrive, type TunnelDrive, type TunnelVisualizer } from '../../services/tunnel';
 import { ErrorNote } from '../kit/ErrorNote';
+import { createShaderVisualizer, SHADER_LOOKS } from '../../services/visualizerShaders';
 
 /**
  * One picture of the music, from a Web Audio source: MilkDrop through
@@ -110,6 +111,7 @@ export const VisualizerView: React.FC<{
   const analyser = useRef<AudioMotionAnalyzer | null>(null);
   const hole = useRef<BlackHoleVisualizer | null>(null);
   const tunnel = useRef<TunnelVisualizer | null>(null);
+  const shader = useRef<ReturnType<typeof createShaderVisualizer> | null>(null);
   const blended = useRef(false);
   const failureId = useRef(0);
   const [view, setView] = useState<VisualizerState>(visualizer);
@@ -128,10 +130,15 @@ export const VisualizerView: React.FC<{
       ? t('vizBlackHole')
       : engine === 'tunnel'
         ? t('vizTunnel')
-        : t(`vizLook_${SPECTRUM_LOOKS[lookIndex].id}` as never);
+        : engine === 'shaders' ? view.shaderLook : t(`vizLook_${SPECTRUM_LOOKS[lookIndex].id}` as never);
 
   const step = useCallback((direction: 1 | -1) => {
     if (engine === 'blackhole' || engine === 'tunnel') return;
+    if (engine === 'shaders') {
+      const index = SHADER_LOOKS.indexOf(visualizer().shaderLook);
+      setVisualizer({ shaderLook: SHADER_LOOKS[(index + direction + SHADER_LOOKS.length) % SHADER_LOOKS.length] });
+      return;
+    }
     if (engine === 'spectrum') {
       setVisualizer({ look: SPECTRUM_LOOKS[(lookIndex + direction + SPECTRUM_LOOKS.length) % SPECTRUM_LOOKS.length].id });
       return;
@@ -190,6 +197,35 @@ export const VisualizerView: React.FC<{
         cancelAnimationFrame(frame);
         if (milkdrop.current) milkdrop.current.disconnectAudio(source);
         milkdrop.current = null;
+      };
+    }
+    if (engine === 'shaders') {
+      let frame = 0;
+      let tap: AnalyserNode | null = null;
+      const bins = new Uint8Array(1024);
+      const started = performance.now();
+      try {
+        if (!canvas.current || !box.current) return undefined;
+        shader.current = createShaderVisualizer(canvas.current);
+        shader.current.resize(box.current.clientWidth || 640, box.current.clientHeight || 360);
+        tap = context.createAnalyser();
+        tap.fftSize = 2048;
+        tap.smoothingTimeConstant = 0.65;
+        source.connect(tap);
+        setReady(true);
+        const draw = () => {
+          if (!shader.current || !tap) return;
+          tap.getByteFrequencyData(bins);
+          shader.current.render((performance.now() - started) / 1000, bins, context.sampleRate, visualizer().shaderLook);
+          frame = requestAnimationFrame(draw);
+        };
+        frame = requestAnimationFrame(draw);
+      } catch (error) { recordProblem(error); }
+      return () => {
+        cancelAnimationFrame(frame);
+        if (tap) { try { source.disconnect(tap); } catch { /* already gone */ } }
+        shader.current?.destroy();
+        shader.current = null;
       };
     }
     if (engine === 'blackhole') {
@@ -315,7 +351,7 @@ export const VisualizerView: React.FC<{
     setFlash(name);
     const hide = window.setTimeout(() => setFlash(null), 2500);
     return () => window.clearTimeout(hide);
-  }, [ready, engine, preset, lookIndex, presets]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [ready, engine, preset, lookIndex, presets, view.shaderLook]); // eslint-disable-line react-hooks/exhaustive-deps
 
   // MilkDrop moves on by itself unless held
   useEffect(() => {
@@ -337,6 +373,7 @@ export const VisualizerView: React.FC<{
       }
       hole.current?.resize(node.clientWidth, node.clientHeight);
       tunnel.current?.resize(node.clientWidth, node.clientHeight);
+      shader.current?.resize(node.clientWidth, node.clientHeight);
     });
     observer.observe(node);
     return () => observer.disconnect();
@@ -364,7 +401,7 @@ export const VisualizerView: React.FC<{
       onDoubleClick={onFullscreen}
       className="relative h-full w-full overflow-hidden bg-black outline-hidden"
     >
-      {(engine === 'milkdrop' || engine === 'blackhole' || engine === 'tunnel') && (
+      {(engine === 'milkdrop' || engine === 'blackhole' || engine === 'tunnel' || engine === 'shaders') && (
         <canvas key={engine} ref={canvas} data-webgl className="absolute inset-0 h-full w-full" />
       )}
       {showName && flash && (

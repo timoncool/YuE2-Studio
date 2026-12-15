@@ -1,0 +1,506 @@
+diff --git a/src/dit.h b/src/dit.h
+index 89fe625..7f4e9af 100644
+--- a/src/dit.h
++++ b/src/dit.h
+@@ -116,7 +116,7 @@ static bool dit_load(DiT * m, const char * path) {
+     m->backend     = bp.backend;
+     m->cpu_backend = bp.cpu_backend;
+     m->sched       = backend_sched_new(bp, DIT_GRAPH_NODES);
+-    wctx_init(&m->wctx, (int) gguf_get_n_tensors(gf.gguf));
++    wctx_init(&m->wctx, gf_tensor_count(gf));
+     WeightCtx * w = &m->wctx;
+ 
+     qwen35_load_tower(&m->backbone, w, gf, "model.transformer.", "model.final_norm.weight");
+diff --git a/src/flash-checkpoint.h b/src/flash-checkpoint.h
+new file mode 100644
+index 0000000..69279dc
+--- /dev/null
++++ b/src/flash-checkpoint.h
+@@ -0,0 +1,184 @@
++#pragma once
++// Direct, read-only ACE Music checkpoint backend. GGML tensor descriptors own
++// no model data; raw tensors point into a mapping until the backend upload.
++#ifndef NOMINMAX
++#define NOMINMAX
++#endif
++#include "safetensors.h"
++#include "ggml-backend.h"
++#include "yyjson.h"
++#include "ggml.h"
++#include <memory>
++#include <fstream>
++#include <unordered_map>
++#include <stdexcept>
++#include <cstring>
++#include <algorithm>
++#include <cmath>
++
++namespace flash_ckpt {
++inline std::string parent(const std::string &path) {
++    auto i = path.find_last_of("/\\");
++    return i == std::string::npos ? "" : path.substr(0,i+1);
++}
++inline bool is_st(const char *path) {
++    if (!path || !*path) return false;
++    std::ifstream in(path,std::ios::binary);
++    uint8_t h[9] = {};
++    if(!in.read(reinterpret_cast<char *>(h),9) || !memcmp(h,"GGUF",4)) return false;
++    return h[8]=='{' && h[7]==0 && h[6]==0 && h[5]==0 && h[4]==0;
++}
++inline void check(bool ok,const std::string &what) {
++    if(!ok) throw std::runtime_error("Flash checkpoint: "+what);
++}
++inline std::string json_file(const std::string &path) {
++    std::ifstream in(path,std::ios::binary|std::ios::ate);
++    auto n = in.tellg();
++    check(n>0 && n<=(64<<20),path);
++    std::string data(size_t(n),'\0');
++    in.seekg(0); check(!!in.read(&data[0],n),path);
++    return data;
++}
++using Doc = std::unique_ptr<yyjson_doc,decltype(&yyjson_doc_free)>;
++inline Doc parse(const std::string &s) {
++    Doc d(yyjson_read(s.data(),s.size(),0),yyjson_doc_free);
++    check(d!=nullptr,"invalid JSON");
++    return d;
++}
++struct Mapping {
++    STFile file={};
++    explicit Mapping(const std::string &path) {check(st_open(&file,path.c_str()),path);}
++    ~Mapping(){st_close(&file);}
++    Mapping(const Mapping&)=delete;
++};
++struct Compressed {
++    const uint8_t *words;
++    const ggml_bf16_t *scales;
++    const uint32_t *zeros;
++    size_t cols,rows;
++    int bits;
++    // compressed-tensors WNA16, as in the publisher's nanovllm backend.
++    // Only the current upload tile is decoded; no checkpoint is written.
++    void upload(ggml_tensor *target) const {
++        constexpr size_t batch=128;
++        std::vector<ggml_bf16_t> tile(batch*cols);
++        std::vector<float> tmp(batch*cols);
++        const size_t groups=cols/32;
++        for(size_t start=0;start<rows;start+=batch){
++            const size_t count=std::min(batch,rows-start);
++            for(size_t j=0;j<count;j++){
++                const size_t row=start+j;
++                for(size_t g=0;g<groups;g++){
++                    const float scale=ggml_bf16_to_fp32(scales[row*groups+g]);
++                    float *dst=tmp.data()+j*cols+32*g;
++                    if(bits==8){
++                        const uint8_t *p=words+row*cols+32*g;
++                        for(size_t i=0;i<32;i++) dst[i]=(int(p[i])-128)*scale;
++                    }else{
++                        const uint8_t *p=words+row*(cols/2)+16*g;
++                        int z=int((zeros[(row/8)*groups+g]>>(4*(row%8)))&15u);
++                        for(size_t i=0;i<16;i++){
++                            dst[2*i]=(int(p[i]&15)-z)*scale;
++                            dst[2*i+1]=(int(p[i]>>4)-z)*scale;
++                        }
++                    }
++                }
++            }
++            ggml_fp32_to_bf16_row(tmp.data(),tile.data(),count*cols);
++            ggml_backend_tensor_set(target,tile.data(),start*cols*sizeof(ggml_bf16_t),count*cols*sizeof(ggml_bf16_t));
++        }
++    }
++};
++struct Source {
++    std::unique_ptr<Mapping> main,loop;
++    std::string config,loop_config;
++    std::map<std::string,const void *> data;
++    std::map<std::string,Compressed> packed;
++    int count=0;
++    int bits=0;
++    void add(ggml_context *ctx,const std::string &key,ggml_type ty,int dims,const int64_t *shape,const void *p,size_t bytes){
++        check(!key.empty() && key.size()<GGML_MAX_NAME && !data.count(key) && dims>=0 && dims<=4,key);
++        int64_t ne[4]={1,1,1,1};
++        size_t n=1;
++        for(int d=0;d<dims;d++){
++            const auto k=shape[dims-1-d];
++            check(k>0 && k<=1000000 && n<=(size_t(1)<<30)/k,key);
++            ne[d]=k;n*=k;
++        }
++        check(ggml_type_size(ty)*n==bytes,key+" wrong byte length");
++        auto *t=ggml_new_tensor(ctx,ty,std::max(dims,1),ne);
++        ggml_set_name(t,key.c_str());
++        data.emplace(key,p);++count;
++    }
++    void index(ggml_context *ctx,const STFile &st,const std::string &prefix) {
++        std::map<std::string,const STEntry *> entries;
++        for(const auto &e:st.entries) check(entries.emplace(e.name,&e).second,"duplicate "+e.name);
++        for(const auto &e:st.entries){
++            std::string name=prefix+e.name;
++            auto end=e.name.rfind(".weight_packed");
++            if(end!=std::string::npos && end+14==e.name.size()){
++                const auto base=e.name.substr(0,end);
++                auto field=[&](const char *suffix,const char *dtype)->const STEntry&{
++                    auto i=entries.find(base+suffix);
++                    check(i!=entries.end() && i->second->dtype==dtype,base+suffix);
++                    return *i->second;
++                };
++                auto &shape=field(".weight_shape","I64");
++                auto &sc=field(".weight_scale","BF16");
++                int64_t sz[2];
++                check(shape.data_end-shape.data_start==sizeof(sz) && e.n_dims==2 && e.dtype=="I32",base);
++                memcpy(sz,st_data(st,shape),sizeof(sz));
++                check(sz[0]>0 && sz[0]<=65536 && sz[1]>0 && sz[1]<=65536 && sz[1]%32==0,base);
++                const size_t r=sz[0],c=sz[1],g=c/32;
++                check((bits==4||bits==8) && e.shape[0]==sz[0] && e.shape[1]==sz[1]*bits/32 &&
++                      e.data_end-e.data_start==r*c*bits/8 && sc.n_dims==2 && sc.shape[0]==sz[0] &&
++                      sc.shape[1]==sz[1]/32 && sc.data_end-sc.data_start==r*g*2,base+" packing");
++                const uint32_t *zp=nullptr;
++                if(bits==4){
++                    auto &z=field(".weight_zero_point","I32");
++                    check(z.n_dims==2 && r%8==0 && z.shape[0]==sz[0]/8 && z.shape[1]==sz[1]/32 &&
++                          z.data_end-z.data_start==r*g/2,base+" zero points");
++                    zp=static_cast<const uint32_t *>(st_data(st,z));
++                }
++                name=prefix+base+".weight";
++                packed.emplace(name,Compressed{static_cast<const uint8_t*>(st_data(st,e)),static_cast<const ggml_bf16_t*>(st_data(st,sc)),zp,c,r,bits});
++                add(ctx,name,GGML_TYPE_BF16,2,sz,nullptr,r*c*2);
++                continue;
++            }
++            if(bits && (e.name.find(".weight_shape")!=std::string::npos || e.name.find(".weight_scale")!=std::string::npos ||
++                        e.name.find(".weight_zero_point")!=std::string::npos)) continue;
++            auto type=e.dtype=="F32"?GGML_TYPE_F32:e.dtype=="BF16"?GGML_TYPE_BF16:e.dtype=="F16"?GGML_TYPE_F16:GGML_TYPE_COUNT;
++            check(type!=GGML_TYPE_COUNT,"unsupported dtype for "+name);
++            add(ctx,name,type,e.n_dims,e.shape,st_data(st,e),e.data_end-e.data_start);
++        }
++    }
++    void open(ggml_context *&ctx,const std::string &path) {
++        const auto root=parent(path);
++        main=std::make_unique<Mapping>(path);
++        config=json_file(root+"config.json");
++        auto doc=parse(config);auto *cfg=yyjson_doc_get_root(doc.get());
++        bool lm=yyjson_obj_get(cfg,"text_config")!=nullptr;
++        if(lm){
++            loop=std::make_unique<Mapping>(root+"loop/weights.safetensors");
++            loop_config=json_file(root+"loop/config.json");
++            auto *qc=yyjson_obj_get(cfg,"quantization_config");
++            if(yyjson_is_obj(qc)){
++                auto *w=yyjson_obj_get(yyjson_obj_get(yyjson_obj_get(qc,"config_groups"),"group_0"),"weights");
++                bits=yyjson_get_int(yyjson_obj_get(w,"num_bits"));
++                check(yyjson_equals_str(yyjson_obj_get(qc,"format"),"pack-quantized") &&
++                    yyjson_get_int(yyjson_obj_get(w,"group_size"))==32 &&
++                    ((bits==8 && yyjson_is_true(yyjson_obj_get(w,"symmetric")))||
++                    (bits==4 && yyjson_is_false(yyjson_obj_get(w,"symmetric")))),"unsupported packing");
++            }
++        }
++        const size_t n=main->file.entries.size()+(loop?loop->file.entries.size():0);
++        check(n && n<10000,"unexpected tensor count");
++        ctx=ggml_init({n*ggml_tensor_overhead()+1024,nullptr,true});
++        check(ctx!=nullptr,"no descriptor memory");
++        index(ctx,main->file,"");
++        if(loop) index(ctx,loop->file,"loop.");
++        check(!bits || !packed.empty(),"no packed projections");
++        fprintf(stderr,"[Flash] read-only %s: %d tensors, INT%d packed projections: %zu\n",path.c_str(),count,bits,packed.size());
++    }
++};
++}
+diff --git a/src/flash-tokenizer.h b/src/flash-tokenizer.h
+new file mode 100644
+index 0000000..3454bb6
+--- /dev/null
++++ b/src/flash-tokenizer.h
+@@ -0,0 +1,50 @@
++#pragma once
++#include "bpe.h"
++#include "flash-checkpoint.h"
++static bool load_flash_bpe(BPETokenizer *tok, const char *path) {
++    using namespace flash_ckpt;
++    try {
++        const auto dir=parent(path);
++        const bool dit=!std::ifstream(dir+"tokenizer.json").good();
++        auto doc=parse(json_file(dir+(dit?"tokenizer/tokenizer.json":"tokenizer.json")));
++        auto *root=yyjson_doc_get_root(doc.get()), *model=yyjson_obj_get(root,"model");
++        auto *vocab=yyjson_obj_get(model,"vocab"), *merges=yyjson_obj_get(model,"merges");
++        auto *added=yyjson_obj_get(root,"added_tokens");
++        auto *pt=yyjson_obj_get(yyjson_obj_get(root,"pre_tokenizer"),"pretokenizers");
++        auto *rx=yyjson_obj_get(yyjson_obj_get(yyjson_arr_get_first(pt),"pattern"),"Regex");
++        check(yyjson_is_str(rx) && yyjson_is_obj(vocab) && yyjson_is_arr(added) && yyjson_is_arr(merges),"BPE structure");
++        tok->marks_in_words=strstr(yyjson_get_str(rx),"\\p{M}")!=nullptr;
++        build_byte_encoder(tok->byte2str);
++        size_t i,n; yyjson_val *k,*v;
++        yyjson_obj_foreach(vocab,i,n,k,v){
++            check(yyjson_is_int(v),"BPE id");
++            tok->vocab[yyjson_get_str(k)]=yyjson_get_int(v);
++        }
++        tok->added_max=0;
++        yyjson_arr_foreach(added,i,n,v){
++            auto *s=yyjson_obj_get(v,"content"), *id=yyjson_obj_get(v,"id");
++            check(yyjson_is_str(s) && yyjson_get_len(s)>0 && yyjson_is_int(id),"special token");
++            std::string token=yyjson_get_str(s);
++            tok->vocab[token]=tok->added[token]=yyjson_get_int(id);
++            tok->added_max=std::max(tok->added_max,token.size());
++        }
++        yyjson_arr_foreach(merges,i,n,v){
++            if(yyjson_is_str(v)) tok->merges[yyjson_get_str(v)]=(int)i;
++            else {
++                auto *a=yyjson_arr_get(v,0), *b=yyjson_arr_get(v,1);
++                check(yyjson_is_str(a)&&yyjson_is_str(b),"merge pair");
++                tok->merges[std::string(yyjson_get_str(a))+" "+yyjson_get_str(b)]=(int)i;
++            }
++        }
++        tok->n_vocab=(int)tok->vocab.size();
++        check(tok->n_vocab>0 && tok->n_vocab<1000000 && !tok->merges.empty(),"BPE size");
++        tok->id_to_str.resize(tok->n_vocab);
++        for(auto &kv:tok->vocab){
++            check(kv.second>=0 && kv.second<tok->n_vocab && tok->id_to_str[kv.second].empty(),"token id out of sequence");
++            tok->id_to_str[kv.second]=kv.first;
++        }
++        tok->eos_id=tok->vocab.at("<|endoftext|>");
++        fprintf(stderr,"[BPE] tokenizer.json: %d vocab (%zu added), %zu merges, marks=%d\n",tok->n_vocab,tok->added.size(),tok->merges.size(),int(tok->marks_in_words));
++        return true;
++    }catch(const std::exception &ex){fprintf(stderr,"[BPE] %s\n",ex.what());return false;}
++}
+diff --git a/src/gguf-weights.h b/src/gguf-weights.h
+index a756f9f..edbb1f3 100644
+--- a/src/gguf-weights.h
++++ b/src/gguf-weights.h
+@@ -39,7 +39,10 @@
+ #    include <unistd.h>
+ #endif
+ 
++#include "flash-checkpoint.h"
++
+ struct GGUFModel {
++    std::shared_ptr<flash_ckpt::Source> checkpoint;
+     struct gguf_context * gguf;         // parsed header (KV + tensor metadata)
+     struct ggml_context * meta;         // tensor descriptors (no data)
+     uint8_t *             mapping;      // mmapped file
+@@ -54,6 +57,11 @@ struct GGUFModel {
+ };
+ 
+ static void gf_close(GGUFModel * gf) {
++    if (gf->checkpoint) {
++        if(gf->meta) ggml_free(gf->meta);
++        *gf = {};
++        return;
++    }
+     if (gf->gguf) {
+         gguf_free(gf->gguf);
+     }
+@@ -83,6 +91,15 @@ static void gf_close(GGUFModel * gf) {
+ 
+ static bool gf_load(GGUFModel * gf, const char * path) {
+     *gf = {};
++    if(flash_ckpt::is_st(path)){
++        try {
++            gf->checkpoint=std::make_shared<flash_ckpt::Source>();
++            gf->checkpoint->open(gf->meta,path);
++            return true;
++        }catch(const std::exception &ex){
++            fprintf(stderr,"[Flash] %s\n",ex.what()); gf_close(gf); return false;
++        }
++    }
+ 
+     // mmap the file
+ #ifdef _WIN32
+@@ -163,6 +180,10 @@ static bool gf_load(GGUFModel * gf, const char * path) {
+     return true;
+ }
+ 
++static int gf_tensor_count(const GGUFModel &gf) {
++    return gf.checkpoint ? gf.checkpoint->count : (int)gguf_get_n_tensors(gf.gguf);
++}
++
+ // Load a tensor from GGUF into the weight context.
+ // Returns ggml_tensor (not yet backed by memory; call wctx_alloc after all loads).
+ // Tensor shapes are already in ggml order (ne[0]=innermost).
+@@ -171,7 +192,7 @@ static struct ggml_tensor * gf_load_tensor(WeightCtx *         wctx,
+                                            const std::string & name,
+                                            const int64_t *     shape_override  = nullptr,
+                                            int                 n_dims_override = 0) {
+-    int64_t idx = gguf_find_tensor(gf.gguf, name.c_str());
++    int64_t idx = gf.checkpoint ? 0 : gguf_find_tensor(gf.gguf, name.c_str());
+     if (idx < 0) {
+         fprintf(stderr, "[GGUF] FATAL: tensor '%s' not found\n", name.c_str());
+         exit(1);
+@@ -202,6 +223,18 @@ static struct ggml_tensor * gf_load_tensor(WeightCtx *         wctx,
+     struct ggml_tensor * tensor = ggml_new_tensor(wctx->ctx, src->type, n_dims, ne);
+     ggml_set_name(tensor, name.c_str());
+ 
++    if(gf.checkpoint){
++        const auto &source=*gf.checkpoint;
++        flash_ckpt::check(ggml_nbytes(src)==ggml_nbytes(tensor),name+" shape mismatch");
++        auto it=source.packed.find(name);
++        if(it!=source.packed.end()){
++            wctx->pending.push_back({tensor,nullptr,ggml_nbytes(src),0,[w=it->second](ggml_tensor *t){w.upload(t);}});
++        }else{
++            wctx->pending.push_back({tensor,source.data.at(name),ggml_nbytes(src),0});
++        }
++        return tensor;
++    }
++
+     size_t       offset = gguf_get_tensor_offset(gf.gguf, idx);
+     const void * data   = gf.mapping + gf.data_offset + offset;
+     size_t       nbytes = ggml_nbytes(src);
+@@ -214,6 +247,10 @@ static struct ggml_tensor * gf_load_tensor(WeightCtx *         wctx,
+ // Useful for CPU-side operations (e.g. bf16 embed lookup for lyrics).
+ // Returns NULL if not found.
+ static const void * gf_get_data(const GGUFModel & gf, const char * name) {
++    if(gf.checkpoint){
++        auto it=gf.checkpoint->data.find(name);
++        return it==gf.checkpoint->data.end()?nullptr:it->second;
++    }
+     int64_t idx = gguf_find_tensor(gf.gguf, name);
+     if (idx < 0) {
+         return NULL;
+@@ -225,7 +262,7 @@ static const void * gf_get_data(const GGUFModel & gf, const char * name) {
+ // Load tensor, converting to F32 at load time (eliminates runtime cast nodes).
+ // Best for small tensors: norms [H], QK-norms [D], scale_shift_table [H,6], biases.
+ static struct ggml_tensor * gf_load_tensor_f32(WeightCtx * wctx, const GGUFModel & gf, const std::string & name) {
+-    int64_t idx = gguf_find_tensor(gf.gguf, name.c_str());
++    int64_t idx = gf.checkpoint ? (gf_get_data(gf,name.c_str()) ? 0 : -1) : gguf_find_tensor(gf.gguf, name.c_str());
+     if (idx < 0) {
+         fprintf(stderr, "[GGUF] FATAL: tensor '%s' not found\n", name.c_str());
+         exit(1);
+@@ -260,8 +297,7 @@ static struct ggml_tensor * gf_load_tensor_f32(WeightCtx * wctx, const GGUFModel
+     auto    buf  = std::make_unique<float[]>(n);
+     float * data = buf.get();
+ 
+-    size_t       offset = gguf_get_tensor_offset(gf.gguf, idx);
+-    const void * raw    = gf.mapping + gf.data_offset + offset;
++    const void * raw    = gf_get_data(gf,name.c_str());
+ 
+     traits->to_float(raw, data, (int64_t) n);
+ 
+@@ -350,6 +386,7 @@ static struct ggml_tensor * gf_load_pair_fused(WeightCtx *         wctx,
+ 
+ // Read a string KV value (returns "" if not found)
+ static const char * gf_get_str(const GGUFModel & gf, const char * key) {
++    if(gf.checkpoint) return !strcmp(key,"acemusic-lm.loop_json")?gf.checkpoint->loop_config.c_str():gf.checkpoint->config.c_str();
+     int64_t idx = gguf_find_key(gf.gguf, key);
+     if (idx < 0) {
+         return "";
+@@ -359,6 +396,12 @@ static const char * gf_get_str(const GGUFModel & gf, const char * key) {
+ 
+ // Read a uint32 KV value (returns 0 if not found)
+ static uint32_t gf_get_u32(const GGUFModel & gf, const char * key) {
++    if(gf.checkpoint) {
++        auto field=strrchr(key,'.');
++        auto v=st_json_number(gf.checkpoint->config,field?field+1:key);
++        flash_ckpt::check(v>0 && v<1000000,key);
++        return (uint32_t)v;
++    }
+     int64_t idx = gguf_find_key(gf.gguf, key);
+     if (idx < 0) {
+         return 0;
+diff --git a/src/langid.h b/src/langid.h
+index 3e44fcc..00c4a6e 100644
+--- a/src/langid.h
++++ b/src/langid.h
+@@ -31,6 +31,15 @@ struct LangID {
+ 
+ // Point the tables into a mapped GGUF, which has to outlive them
+ static bool langid_load(LangID * m, const GGUFModel & gf) {
++    if (gf.checkpoint) {
++        const char *lang = getenv("ACEMUSIC_LYRICS_LANGUAGE");
++        if(!lang || !*lang || strlen(lang)>12 || strspn(lang,"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ-")!=strlen(lang)){
++            fprintf(stderr,"[Flash] Set ACEMUSIC_LYRICS_LANGUAGE to the lyric language when using the official DiT.\n");
++            return false;
++        }
++        m->languages={lang};
++        return true;
++    }
+     m->next         = (const uint16_t *) gf_get_data(gf, "langid.next");
+     m->output_start = (const int32_t *) gf_get_data(gf, "langid.output_start");
+     m->output       = (const int16_t *) gf_get_data(gf, "langid.output");
+@@ -51,6 +60,7 @@ static bool langid_load(LangID * m, const GGUFModel & gf) {
+ 
+ // The most likely language of a UTF-8 text
+ static const std::string & langid_classify(const LangID & m, const std::string & text) {
++    if(m.languages.size()==1) return m.languages.front();
+     // the counts wrap as the 16 bit feature vector of the reference does
+     std::vector<uint16_t> counts((size_t) m.n_features, 0);
+     int                   state = 0;
+diff --git a/src/lm.h b/src/lm.h
+index f3e40da..69f0701 100644
+--- a/src/lm.h
++++ b/src/lm.h
+@@ -158,7 +158,7 @@ static bool lm_load(LM * m, const char * path) {
+     m->backend     = bp.backend;
+     m->cpu_backend = bp.cpu_backend;
+     m->sched       = backend_sched_new(bp, LM_GRAPH_NODES);
+-    wctx_init(&m->wctx, (int) gguf_get_n_tensors(gf.gguf));
++    wctx_init(&m->wctx, gf_tensor_count(gf));
+ 
+     qwen35_load_tower(&m->tower, &m->wctx, gf, "model.language_model.", "model.language_model.norm.weight");
+     m->tower.use_flash_attn = bp.has_gpu;
+diff --git a/src/model-store.cpp b/src/model-store.cpp
+index af2e8f6..6ea08ad 100644
+--- a/src/model-store.cpp
++++ b/src/model-store.cpp
+@@ -11,6 +11,7 @@
+ // keying scheme minus the eviction logic.
+ 
+ #include "model-store.h"
++#include "flash-tokenizer.h"
+ 
+ #include "timer.h"
+ 
+@@ -305,7 +306,7 @@ BPETokenizer * store_bpe(ModelStore * s, const char * gguf_path) {
+         return static_cast<BPETokenizer *>(it->second.ptr);
+     }
+     auto * bpe = new BPETokenizer();
+-    if (!load_bpe_from_gguf(bpe, gguf_path)) {
++    if (!(flash_ckpt::is_st(gguf_path) ? load_flash_bpe(bpe, gguf_path) : load_bpe_from_gguf(bpe, gguf_path))) {
+         delete bpe;
+         return nullptr;
+     }
+diff --git a/src/qwen35.h b/src/qwen35.h
+index b962365..ee7358e 100644
+--- a/src/qwen35.h
++++ b/src/qwen35.h
+@@ -209,7 +209,7 @@ static void qwen35_load_tower(Qwen35Tower *       t,
+         l.gate          = gf_load_tensor(wctx, gf, p + "mlp.gate_proj.weight");
+         l.up            = gf_load_tensor(wctx, gf, p + "mlp.up_proj.weight");
+         l.down          = gf_load_tensor(wctx, gf, p + "mlp.down_proj.weight");
+-        if (gguf_find_tensor(gf.gguf, (p + "self_attn.q_proj.weight").c_str()) >= 0) {
++        if (ggml_get_tensor(gf.meta, (p + "self_attn.q_proj.weight").c_str())) {
+             l.q      = gf_load_tensor(wctx, gf, p + "self_attn.q_proj.weight");
+             l.k      = gf_load_tensor(wctx, gf, p + "self_attn.k_proj.weight");
+             l.v      = gf_load_tensor(wctx, gf, p + "self_attn.v_proj.weight");
+@@ -229,7 +229,7 @@ static void qwen35_load_tower(Qwen35Tower *       t,
+             l.gdn_norm = qwen35_load_f32(wctx, gf, p + "norm.weight", qwen35_identity);
+         }
+         p = prefix + "layers." + std::to_string(i) + ".";
+-        if (gguf_find_tensor(gf.gguf, (p + "refiner_key").c_str()) >= 0) {
++        if (ggml_get_tensor(gf.meta, (p + "refiner_key").c_str())) {
+             const int64_t dim = l.q ? c.head_dim : c.gdn_head_dim;
+             l.refiner_key     = qwen35_load_refiner(wctx, gf, p + "refiner_key", dim);
+             l.refiner_value   = qwen35_load_refiner(wctx, gf, p + "refiner_value", dim);
+diff --git a/src/weight-ctx.h b/src/weight-ctx.h
+index e43f573..ccace54 100644
+--- a/src/weight-ctx.h
++++ b/src/weight-ctx.h
+@@ -16,6 +16,7 @@
+ #include <cstddef>
+ #include <cstdio>
+ #include <memory>
++#include <functional>
+ #include <vector>
+ 
+ struct WeightCtx {
+@@ -27,6 +28,7 @@ struct WeightCtx {
+         const void *         src;
+         size_t               nbytes;
+         size_t               offset;  // byte offset into dst tensor (0 for regular loads)
++        std::function<void(ggml_tensor *)> upload = {};
+     };
+ 
+     std::vector<PendingCopy> pending;
+@@ -61,7 +63,8 @@ static bool wctx_alloc(WeightCtx * wctx, ggml_backend_t backend) {
+     ggml_backend_buffer_set_usage(wctx->buffer, GGML_BACKEND_BUFFER_USAGE_WEIGHTS);
+     size_t total = 0;
+     for (auto & pc : wctx->pending) {
+-        ggml_backend_tensor_set(pc.tensor, pc.src, pc.offset, pc.nbytes);
++        if (pc.upload) pc.upload(pc.tensor);
++        else ggml_backend_tensor_set(pc.tensor, pc.src, pc.offset, pc.nbytes);
+         total += pc.nbytes;
+     }
+     fprintf(stderr, "[WeightCtx] Loaded %zu tensors, %.1f MB into backend\n", wctx->pending.size(),

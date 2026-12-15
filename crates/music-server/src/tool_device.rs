@@ -66,16 +66,22 @@ impl Device {
     }
 }
 
-/// Whether the tool's model runs on audio.cpp's Vulkan build. MuScriptor was checked note for note on CUDA only, so
-/// on a card of another make it transcribes on the processor.
+/// MuScriptor is not enabled on Vulkan. Metal is a separate backend.
 pub fn runs_on_vulkan(tool: &str) -> bool {
     tool != "midi"
 }
 
 /// The audio.cpp build a tool computes on for a device.
 pub fn build(tool: &str, device: Device) -> anyhow::Result<Build> {
-    let build = crate::acpp::build_for(device.choice())?;
-    Ok(if build == Build::Vulkan && !runs_on_vulkan(tool) { Build::Cpu } else { build })
+    resolve_build(tool, device, crate::acpp::build_for(device.choice())?)
+}
+
+fn resolve_build(tool: &str, device: Device, build: Build) -> anyhow::Result<Build> {
+    if build == Build::Vulkan && !runs_on_vulkan(tool) {
+        anyhow::ensure!(device != Device::Card, "MIDI transcription does not support Vulkan; choose Auto or the processor");
+        return Ok(Build::Cpu);
+    }
+    Ok(build)
 }
 
 /// The name of a build as the window shows it.
@@ -118,6 +124,12 @@ mod tests {
     fn only_the_transcriber_leaves_vulkan_for_the_processor() {
         assert!(!runs_on_vulkan("midi"));
         assert!(TOOLS.iter().filter(|tool| **tool != "midi").all(|tool| runs_on_vulkan(tool)));
+        assert_eq!(resolve_build("midi", Device::Auto, Build::Vulkan).unwrap(), Build::Cpu);
+        assert!(resolve_build("midi", Device::Card, Build::Vulkan).unwrap_err().to_string().contains("Vulkan"));
+        for backend in [Build::Cuda12, Build::Cuda13, Build::Metal] {
+            assert_eq!(resolve_build("midi", Device::Card, backend).unwrap(), backend);
+        }
+        assert_eq!(resolve_build("stems", Device::Card, Build::Vulkan).unwrap(), Build::Vulkan);
     }
 
     #[test]

@@ -163,13 +163,14 @@ fn sounded_i(text: &[char]) -> usize {
 }
 
 fn word_syllables(word: &str) -> usize {
+    let wide_count = word.chars().filter(|character| wide(*character)).count();
+    if wide_count > 0 {
+        // A regex word can join a CJK phrase directly to a Latin or Cyrillic word.
+        return wide_count + word.split(wide).map(syllables).sum::<usize>();
+    }
     let lowered = word.to_lowercase();
     if lowered.chars().any(|character| ('\u{400}'..='\u{4ff}').contains(&character)) {
         return lowered.chars().filter(|character| CYRILLIC_VOWELS.contains(character)).count().max(1);
-    }
-    let wide_count = lowered.chars().filter(|character| wide(*character)).count();
-    if wide_count > 0 {
-        return wide_count;
     }
     let mut parted = String::new();
     let mut previous: Option<char> = None;
@@ -530,6 +531,19 @@ fn write(parsed: &abc::Score, runs: &[Run]) -> Result<String, String> {
         }
     }
     rows.keys = intervals(&merged, now).into_iter().map(|(low, high, key)| (seconds(low), seconds(high), key)).collect();
+    // The ABC writer suppresses consecutive identical section labels. Keep
+    // repeated lyric blocks distinct without changing their kind for timing.
+    let mut previous = String::new();
+    let mut repeat = 0;
+    for (_, label) in &mut labels {
+        if *label == previous {
+            repeat += 1;
+            *label = format!("{label} {repeat}");
+        } else {
+            previous.clone_from(label);
+            repeat = 1;
+        }
+    }
     rows.structures = intervals(&labels, now).into_iter().map(|(low, high, label)| (seconds(low), seconds(high), label)).collect();
     rows.notes.sort_by(|a, b| a.0.total_cmp(&b.0).then(a.1.total_cmp(&b.1)).then(a.2.cmp(&b.2)).then(a.3.cmp(&b.3)));
     let smallest = runs.iter().flat_map(|run| vocal.bars[run.first..=run.last].iter().map(|bar| bar.meter.1 as i64)).min().expect("a run holds a bar");

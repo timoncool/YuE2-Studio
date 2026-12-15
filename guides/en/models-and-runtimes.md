@@ -1,6 +1,57 @@
 # Models and runtimes
 
-[Back to YuE2 Studio](../../README.md)
+[Back to Ultimate Music Studio](../../README.md)
+
+## ACE Music V1 Flash
+
+Ultimate Music Studio (UMS, formerly YuE2 Studio) groups the Flash choices under one model.
+On first use it recommends **Serveurperso · acemusic.cpp** when available. The BF16
+recommendation uses a resident estimate of **12,900 MB plus 1 GiB** of headroom, not the
+card's advertised size. If the memory budget is unknown, Q8_0 is the catalogue default.
+Open model settings to select an available engine and quality manually; UMS remembers a
+usable choice. You only need one installed variant, and the choice does not change the
+separate YuE2 model or engine.
+
+| Flash runtime | Scores and playback | Memory and adapters |
+| --- | --- | --- |
+| **Serveurperso · acemusic.cpp** | Accepts your ABC or can compose a score. Supports preview while rendering. | **Low VRAM: Auto / On / Off**. Auto uses the available GPU budget; On stages generation so audio starts after composition. Decoder tile size can also be set manually. No LoRA in this profile. |
+| **HOT-Step** | Can compose an ABC score during generation, but does not accept ABC input. Preview is available without LoRA when streaming is on. | **Low VRAM** uses a full-song render with streaming off. Native LM LoRA, and native DiT LoRA on profiles that advertise it, also render offline. Both need compatible CUDA and the Flash tools. |
+| **audio.cpp** | Can compose an internal ABC score but does not accept ABC input or expose an editable Flash score. Preview is available when streaming is on. | **Low VRAM** keeps streaming, uses CPU text encoding and 64-frame decoder tiles. No LoRA in this profile. |
+
+These are settings and catalogue estimates, not minimum hardware guarantees. Other
+applications, the runtime build and the selected quality affect what fits. If a profile
+is unavailable for the current platform or device, select an available one instead of
+reusing archives or options from another engine. See [Create and edit music](creating-music.md#ace-music-v1-flash)
+for a prompt, ABC input and repeat renders.
+
+## Updating models and engines without reinstalling Studio
+
+Open **Models and engines** when its update badge appears. Check the list of changes
+and select **Apply catalogue**. This activates the signed definitions, not a download
+of every model. The catalogue is checked again at startup, even offline. If the
+weights are already installed, the missing engine is offered once for all variants
+that share it. Otherwise choose a model and variant to install its required files.
+
+Compatible runtimes can supply a new family, engine name, controls, ranges,
+presets and download choices through the catalogue. A new protocol or a control
+Studio cannot render needs a compatible runtime adapter or a Studio update.
+Incompatible entries are listed separately. The catalogue cannot supply UI scripts.
+
+## Updating fine-tunes and LoRA suggestions
+
+The signed catalogue can add YuE2 fine-tunes and their GGUF variants to the
+community list without replacing the app. The training base picker reads the same
+list. A listed model still needs a compatible trainer. Updating the catalogue
+does not replace files you already own or change the base of a saved training run.
+
+The signed component catalogue also supplies the curated LoRA list and its Hugging Face
+search rules. Updating the list does not install weights or change your existing adapters.
+Choose the family whose engine will load the adapter; searching for YuE2, ACE-Step, MiniMax
+Music3 or Flash is not interchangeable. Results are candidates. Open the files in a result
+to check the detected slots and any compatibility problem. The file list is tied to the
+repository revision it inspected. Refresh it if the repository changed before you install.
+For Flash, choose only a compatible native HOT-Step LM or DiT file, not a full checkpoint,
+a similarly named LoRA, or a file that needs a separate merge tool.
 
 ## What runs where
 

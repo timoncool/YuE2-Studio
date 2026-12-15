@@ -1,3 +1,4 @@
+import { Select } from './kit/Select';
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { PrimaryButton } from './kit/Buttons';
 import { Dialog } from './kit/Dialog';
@@ -46,6 +47,11 @@ interface VstPlugin {
   name: string;
   vendor: string;
   path: string;
+}
+
+function vstModuleKey(path: string): string {
+  // The system scan may return the binary inside a bundle previously picked as a folder.
+  return path.replace(/\\/g, '/').toLowerCase().replace(/\/([^/]+\.vst3)\/contents\/[^/]+-win\/\1$/, '/$1');
 }
 
 /** One plugin of the chain, with the settings its window saved. */
@@ -101,12 +107,21 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [punch, setPunch] = useState(0);
   const [naturalizeOn, setNaturalizeOn] = useState(false);
   const [naturalizeAmount, setNaturalizeAmount] = useState(0.5);
+  const [harmonizeOn, setHarmonizeOn] = useState(false);
+  const [harmonizePreset, setHarmonizePreset] = useState('mixture');
+  const [harmonizeLead, setHarmonizeLead] = useState(1);
+  const [stems, setStems] = useState<string[]>([]);
+  const [stemSource, setStemSource] = useState('');
+  const [remixOn, setRemixOn] = useState(true);
+  const [stemLevels, setStemLevels] = useState<Record<string, number>>({});
   const [vstOn, setVstOn] = useState(false);
   const [vstAvailable, setVstAvailable] = useState(false);
   const [vstPlugins, setVstPlugins] = useState<VstPlugin[] | null>(null);
   const [vstChain, setVstChain] = useState<VstSlot[]>([]);
   const [vstPick, setVstPick] = useState('');
+  const [customVst, setCustomVst] = useState(false);
   const [scanning, setScanning] = useState(false);
+  const vstScan = useRef<AbortController | null>(null);
   const [masterOn, setMasterOn] = useState(false);
   const [regionOn, setRegionOn] = useState(false);
   const [regionStart, setRegionStart] = useState('0');
@@ -123,31 +138,81 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const [keeping, setKeeping] = useState(false);
   const kept = useRef(false);
 
+  // Which stems this track already has: the choice of what the stages read
+  // only exists once a split has been made.
+  useEffect(() => {
+    const controller = new AbortController();
+    setStems([]);
+    setStemSource('');
+    setStemLevels({});
+    setRemixOn(true);
+    void fetch(`/v1/library/songs/${encodeURIComponent(song.id)}/stems`, { signal: controller.signal })
+      .then(async response => {
+        if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
+        return response.json() as Promise<{ stems: string[] }>;
+      })
+      .then(body => { if (!controller.signal.aborted) setStems(body.stems || []); })
+      .catch(() => { /* no selectable stems */ });
+    return () => controller.abort();
+  }, [song.id]);
+
   useEffect(() => {
     void fetch('/v1/processing/vst')
       .then(async response => {
         if (!response.ok) throw new Error(`${response.status} ${await response.text()}`);
-        return response.json() as Promise<{ available: boolean; plugins: VstPlugin[] | null }>;
+        return response.json() as Promise<{ available: boolean; custom?: boolean; plugins: VstPlugin[] | null }>;
       })
       .then(body => {
         setVstAvailable(body.available);
+        setCustomVst(!!body.custom);
         setVstPlugins(body.plugins);
       })
       .catch((problem: unknown) => setError(problem instanceof Error ? problem.message : String(problem)));
   }, []);
 
-  const scanVst = async () => {
+  useEffect(() => () => vstScan.current?.abort(), []);
+
+  const cancelVstScan = () => {
+    vstScan.current?.abort();
+    vstScan.current = null;
+    setScanning(false);
+  };
+
+  const scanVst = async (action: 'scan' | 'add' | 'clear' = 'scan') => {
+    if (scanning || vstScan.current) return;
+    const controller = action === 'scan' ? new AbortController() : null;
+    vstScan.current = controller;
     setScanning(true);
     setError(null);
     try {
-      const response = await fetch('/v1/processing/vst/scan', { method: 'POST' });
+      const response = controller
+        ? await fetch('/v1/processing/vst/scan', { method: 'POST', signal: controller.signal })
+        : await fetch('/v1/processing/vst/folders', { method: action === 'clear' ? 'DELETE' : 'POST' });
       const body = await response.json().catch(() => ({}));
+      if (controller?.signal.aborted) return;
       if (!response.ok) throw new Error(body.error || `HTTP ${response.status}`);
-      setVstPlugins(body.plugins);
+      if (body.plugins !== null && !Array.isArray(body.plugins)) throw new Error('The VST3 response did not contain a plugin list.');
+      const plugins: VstPlugin[] | null = body.plugins;
+      setVstPlugins(plugins);
+      setVstPick(pick => {
+        if (!pick || !plugins) return '';
+        const exact = plugins.find(plugin => plugin.path === pick);
+        if (exact) return exact.path;
+        const module = vstModuleKey(pick);
+        return plugins.find(plugin => vstModuleKey(plugin.path) === module)?.path ?? '';
+      });
+      if (action !== 'scan') {
+        setCustomVst(!!body.custom);
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : String(problem));
+      if (!controller?.signal.aborted) {
+        setError(problem instanceof Error ? problem.message : String(problem));
+      }
     } finally {
-      setScanning(false);
+      if (!controller?.signal.aborted) {
+        vstScan.current = null;
+        setScanning(false);
+      }
     }
   };
 
@@ -200,7 +265,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   const reference = referencePick && { type: 'song', song_id: referencePick.songId };
   const referenceTitle = referencePick?.title;
   const vstReady = vstChain.some(slot => slot.enabled);
-  const nothing = !denoiseOn && !lifterOn && !naturalizeOn && !(vstOn && vstReady) && !masterOn && !normalizeOn;
+  const nothing = !denoiseOn && !lifterOn && !naturalizeOn && !(vstOn && vstReady) && !masterOn && !normalizeOn && !harmonizeOn && !(remixOn && stemSource && !regionOn);
   const startSeconds = Number(regionStart);
   const endSeconds = Number(regionEnd);
   const regionValid = regionStart !== '' && regionEnd !== '' && Number.isFinite(startSeconds) &&
@@ -213,10 +278,21 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
     setError(null);
     setRunLabel(label());
     const request: Record<string, unknown> = {};
+    // a stem chosen is the source; a remix is only ever sent with one, which
+    // is the arrangement the stages above are meant for
+    if (stemSource) request.source = { stem: stemSource };
     if (denoiseOn) request.denoise = { strength: denoiseStrength };
     if (lifterOn) request.lifter = { denoise_strength: lifterGate, shimmer_reduction_db: shimmer, hf_mix: highBand, transient_boost: punch };
     if (naturalizeOn) request.naturalize = { amount: naturalizeAmount };
+    if (harmonizeOn) request.harmonize = { preset: harmonizePreset, lead_gain: harmonizeLead, limit: true };
     if (vstOn && vstReady) request.vst = vstChain;
+    if (remixOn && stemSource && !regionOn) {
+      // only the stems that were actually moved are sent, so a level left
+      // alone keeps the level the separator gave it
+      const levels: Record<string, number> = {};
+      for (const [stem, level] of Object.entries(stemLevels)) if (level !== 1) levels[stem] = level;
+      request.remix = { levels, limit: true };
+    }
     if (masterOn && reference) request.master = reference;
     if (regionOn) request.region = { start_seconds: startSeconds, end_seconds: endSeconds };
     if (normalizeOn) request.normalize = { peak_clip: peakClip };
@@ -237,6 +313,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
   // names the version, its downloaded file and the line above the comparison
   const label = () => {
     const parts: string[] = [];
+    if (stemSource) parts.push(`${t('processStems')}: ${t(`stem_${stemSource}` as never) || stemSource}`);
     if (denoiseOn) parts.push(`${t('processDenoise')} ${denoiseStrength.toFixed(2)}`);
     if (lifterOn) {
       const values = [lifterGate.toFixed(2), `${shimmer.toFixed(1)} dB`];
@@ -245,6 +322,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
       parts.push(`${t('processLifter')} (${values.join(', ')})`);
     }
     if (naturalizeOn) parts.push(`${t('processNaturalize')} ${naturalizeAmount.toFixed(2)}`);
+    if (harmonizeOn) parts.push(`${t('processHarmonize')} ${t(harmonizePreset === 'satb' ? 'processPresetSatb' : harmonizePreset === 'thirds' ? 'processPresetThirds' : 'processPresetMixture')}`);
     if (vstOn && vstReady) parts.push(`VST (${vstChain.filter(slot => slot.enabled).map(slot => slot.name).join(', ')})`);
     if (masterOn) parts.push(referenceTitle ? `${t('processStage_master')} · ${referenceTitle}` : t('processStage_master'));
     if (normalizeOn) parts.push(`${t('processStage_normalize')} (${t('peakClipLabel').toLowerCase()} ${peakClip} ${processingUnitStrings[language].perMillion})`);
@@ -290,6 +368,39 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
 
           {!preview && (
             <fieldset disabled={running} className="space-y-3 disabled:opacity-60">
+              {stems.length > 0 && (
+                <section className={CARD}>
+                  <p className="text-xs font-semibold text-zinc-800 dark:text-zinc-100">{t('processStems')}</p>
+                  <p className="mt-1 text-[11px] leading-4 text-zinc-500 dark:text-zinc-400">{t('processStemsHint')}</p>
+                  <label className="mt-3 block text-xs font-medium text-zinc-700 dark:text-zinc-200">
+                    {t('processProcessWhat')}
+                    <Select className="mt-1 w-full" value={stemSource} label={t('processProcessWhat')} onChange={setStemSource}
+                      options={[{ value: '', label: t('processWholeMix') },
+                        ...stems.map(stem => ({ value: stem, label: t(`stem_${stem}` as never) || stem }))]} />
+                  </label>
+                  {stemSource && !regionOn && (
+                    <div className="mt-3 space-y-2">
+                      <Toggle
+                        checked={remixOn}
+                        onChange={setRemixOn}
+                        label={t('processRemix')}
+                        hint={t('processRemixHint')}
+                      />
+                      {remixOn && stems.map(stem => (
+                        <Slider
+                          key={stem}
+                          label={`${t('processStemLevel')} · ${t(`stem_${stem}` as never) || stem}`}
+                          value={stemLevels[stem] ?? 1}
+                          min={0}
+                          max={1.5}
+                          step={0.05}
+                          onChange={level => setStemLevels(levels => ({ ...levels, [stem]: level }))}
+                        />
+                      ))}
+                    </div>
+                  )}
+                </section>
+              )}
               <section className={CARD}>
                 <Toggle checked={regionOn} onChange={setRegionOn} label={t('processRegion')} hint={t('processRegionHint')} />
                 {regionOn && <>
@@ -337,15 +448,41 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
               </section>
 
               <section className={CARD}>
+                <Toggle checked={harmonizeOn} onChange={setHarmonizeOn} label={t('processHarmonize')} hint={t('processHarmonizeHint')} />
+                {harmonizeOn && (
+                  <div className="mt-3 space-y-2">
+                    <label className="block text-xs font-medium text-zinc-700 dark:text-zinc-200">
+                      {t('processRegistration')}
+                      <Select className="mt-1 w-full" value={harmonizePreset} onChange={setHarmonizePreset}
+                        label={t('processRegistration')} options={[
+                          { value: 'mixture', label: t('processPresetMixture') },
+                          { value: 'satb', label: t('processPresetSatb') },
+                          { value: 'thirds', label: t('processPresetThirds') },
+                        ]} />
+                    </label>
+                    <Slider label={t('processLeadLevel')} value={harmonizeLead} min={0.2} max={1} step={0.05} onChange={setHarmonizeLead} />
+                  </div>
+                )}
+              </section>
+
+              <section className={CARD}>
                 <Toggle checked={vstOn} onChange={setVstOn} label={t('processVst')} hint={t('processVstHint')} />
                 {vstOn && (
                   <div className="mt-3 space-y-2">
+                    {vstAvailable && <div className="flex flex-wrap gap-3 text-xs">
+                      <button type="button" className="font-semibold hover:text-pink-500" onClick={() => void scanVst('add')} disabled={scanning}>
+                        + {t('processVstFolder')}
+                      </button>
+                      {customVst && <button type="button" className="text-zinc-500 hover:text-pink-500" onClick={() => void scanVst('clear')} disabled={scanning}>
+                        {t('processVstForget')}
+                      </button>}
+                    </div>}
                     {!vstAvailable ? (
                       <Notice variant="plain" role={null} text={t('processVstMissing')} />
                     ) : vstPlugins === null ? (
-                      <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
+                      <button type="button" onClick={() => vstScan.current ? cancelVstScan() : void scanVst()} disabled={scanning && !vstScan.current} className="inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-3 py-1.5 text-xs font-semibold text-zinc-700 hover:border-pink-400 hover:text-pink-600 dark:border-white/10 dark:text-zinc-200">
                         {scanning ? <Loader2 size={13} className="animate-spin" /> : <Search size={13} />}
-                        {scanning ? t('processVstScanning') : t('processVstScan')}
+                        {vstScan.current ? t('processVstCancelScan') : scanning ? t('processVstScanning') : t('processVstScan')}
                       </button>
                     ) : (
                       <>
@@ -373,8 +510,8 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
                             </button>
                           </div>
                         )}
-                        <button type="button" onClick={() => void scanVst()} disabled={scanning} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
-                          {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{scanning ? t('processVstScanning') : t('processVstRescan')}
+                        <button type="button" onClick={() => vstScan.current ? cancelVstScan() : void scanVst()} disabled={scanning && !vstScan.current} className="inline-flex items-center gap-1 text-[11px] font-semibold text-zinc-500 hover:text-pink-500">
+                          {scanning ? <Loader2 size={12} className="animate-spin" /> : <RefreshCw size={12} />}{vstScan.current ? t('processVstCancelScan') : scanning ? t('processVstScanning') : t('processVstRescan')}
                         </button>
                         {!vstReady && <Notice variant="plain" text={t('processVstEmpty')} />}
                       </>
@@ -403,7 +540,7 @@ export const ProcessingModal: React.FC<ProcessingModalProps> = ({ song, onClose,
           {running && (
             <p className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200">
               <Loader2 size={15} className="animate-spin text-pink-500" />
-              {run?.stage ? tt(`processStage_${run.stage}`) : t('processTitle')}
+              {run?.stage === 'harmonize' ? t('processHarmonize') : run?.stage === 'remix' ? t('processRemix') : run?.stage ? tt(`processStage_${run.stage}`) : t('processTitle')}
             </p>
           )}
 

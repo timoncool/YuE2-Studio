@@ -23,7 +23,7 @@ const GALLERY = { ...GALLERY_BY_LANGUAGE, hu: HU_SITE.gallery };
 // The studio family as tabs over the page: the same language on each site, English where a site lacks it.
 const FAMILY_LANGUAGES = ['en', 'ru', 'zh', 'ja', 'ko'];
 const FAMILY = [
-  ['yue2', 'YuE2 Studio', 'https://timoncool.github.io/YuE2-Studio/', ORDER],
+  ['yue2', NAME, 'https://timoncool.github.io/YuE2-Studio/', ORDER],
   ['minimax', 'MiniMax Music3 Studio', 'https://timoncool.github.io/MiniMax-Music3-Studio/', FAMILY_LANGUAGES],
   ['ace', 'ACE-Step Studio', 'https://timoncool.github.io/ACE-Step-Studio/', FAMILY_LANGUAGES],
 ];
@@ -158,6 +158,7 @@ ${SAMPLES.slice(6).map(sampleCard).join('\n')}
     .join('\n');
 
   const sp = lang === 'hu' ? HU_SITE.speed : STUDIO.speed?.[lang];
+  const [engine, withABC, withoutABC, conditions, listen] = STUDIO.flash.labels[lang];
   const speed = sp ? `  <section id="speed">
     <h2>${escape(sp.title)}</h2>
     <p class="sub">${escape(sp.sub)}</p>
@@ -168,6 +169,14 @@ ${sp.rows.map((row) => `          <tr>${row.map((cell) => `<td>${escape(cell)}</
           </tbody>
         </table></div>
     <p class="note">${escape(sp.note)}</p>
+    <h3 id="flash">ACE Music V1 Flash · RTX 4090 · Windows · CUDA 13.5</h3>
+    <p class="sub">${escape(conditions)}</p>
+    <div class="scroll benchmark-scroll" tabindex="0" role="region" aria-labelledby="flash"><table>
+      <thead><tr>${[engine, withABC, withoutABC].map(cell => `<th scope="col">${escape(cell)}</th>`).join('')}</tr></thead>
+      <tbody>${STUDIO.flash.rows.map(([model, on, off]) =>
+        `<tr><th scope="row">${escape(model)}</th><td>${escape(on)}</td><td>${escape(off)}</td></tr>`).join('\n')}</tbody>
+    </table></div>
+    <p><a href="${escape(STUDIO.flash.url)}">${escape(listen)}</a></p>
   </section>
 
 ` : '';
@@ -290,7 +299,8 @@ ${nav}
 
 <main class="wrap">
   <section class="hero">
-    <h1>${escape(s.heroTitle)}</h1>
+    <h1>${escape(NAME)} (UMS)</h1>
+    <p><em>All models. All engines. One studio.</em> · ex YuE2 Studio</p>
     <p class="lead">${escape(firstSentence(s.heroLead))}</p>
     <div class="cta">
       ${download}

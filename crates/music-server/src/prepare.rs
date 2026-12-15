@@ -18,7 +18,7 @@ use std::sync::{Arc, Mutex};
 
 use anyhow::Context;
 use axum::{
-    extract::{Path, State},
+    extract::{Path, Query, State},
     http::StatusCode,
     Json,
 };
@@ -46,6 +46,8 @@ pub struct TrainAfter {
     pub recipe: training::Recipe,
     #[serde(default)]
     pub base_id: Option<String>,
+    #[serde(default)]
+    pub trainer_id: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -292,7 +294,7 @@ fn launch(state: &AppState, current: &mut Option<PrepareStatus>, mut job: Job) -
         }
         if let (true, Writer::Studio, Some(train)) = (clean, job.writer, train) {
             stage(&shared, "training", Vec::new());
-            match crate::start_training_run(&background, &id, &train.name, train.recipe, None, train.base_id.as_deref()).await {
+            match crate::start_training_run(&background, &id, &train.name, train.recipe, train.trainer_id.as_deref(), train.base_id.as_deref()).await {
                 Ok(run) => update(&shared, |status| status.run = Some(run.id)),
                 Err(error) => fail(&shared, "", "training", error),
             }
@@ -333,17 +335,23 @@ pub async fn set_train_after(State(state): State<AppState>, Json(request): Json<
 /// measured, and the assistant writes the style line from both - or, with no
 /// assistant, the style is what MOSS heard. For a cover of a song that came
 /// without one, an imported recording.
-pub async fn describe_song_style(State(state): State<AppState>, Path(song_id): Path<String>) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+#[derive(Clone, Copy, Debug, Default, Deserialize)]
+pub struct DescribeOptions {
+    #[serde(default)]
+    pub quality: listen::DescribeQuality,
+}
+
+pub async fn describe_song_style(State(state): State<AppState>, Path(song_id): Path<String>, Query(options): Query<DescribeOptions>) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
     let song = state.library.get_song(&song_id).map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("{error:#}")))?
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("no library song {song_id}")))?;
     crate::refuse_trashed(&song)?;
     let audio = state.library.media_path_for_song(&song).ok_or_else(|| api_error(StatusCode::BAD_REQUEST, format!("{} has no audio", song.title)))?;
-    describe_style_of(state, audio, song.lyrics).await.map(|description| Json(serde_json::json!(description)))
+    describe_style_of(state, audio, song.lyrics, Some(options.quality)).await.map(|description| Json(serde_json::json!(description)))
 }
 
 /// The style of a recording the cover form took from disk (`audio` part), by
 /// ear as for a library song; `lyrics` are the form's words.
-pub async fn describe_recording_style(State(state): State<AppState>, mut multipart: axum::extract::Multipart) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+pub async fn describe_recording_style(State(state): State<AppState>, Query(options): Query<DescribeOptions>, mut multipart: axum::extract::Multipart) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
     let mut audio = None;
     let mut lyrics = String::new();
     while let Some(field) = multipart.next_field().await.map_err(|error| api_error(StatusCode::BAD_REQUEST, error.to_string()))? {
@@ -365,7 +373,7 @@ pub async fn describe_recording_style(State(state): State<AppState>, mut multipa
     let path = tempfile::Builder::new().prefix("yue2-describe-").suffix(&format!(".{extension}")).tempfile()
         .map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?.into_temp_path();
     tokio::fs::write(&path, bytes).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, format!("write {}: {error}", path.display())))?;
-    describe_style_of(state, path, lyrics).await.map(|description| Json(serde_json::json!(description)))
+    describe_style_of(state, path, lyrics, Some(options.quality)).await.map(|description| Json(serde_json::json!(description)))
 }
 
 pub async fn describe_dataset_item(State(state): State<AppState>, Path((dataset, item)): Path<(String, String)>) -> Result<Json<training::Dataset>, (StatusCode, Json<ApiError>)> {
@@ -374,7 +382,7 @@ pub async fn describe_dataset_item(State(state): State<AppState>, Path((dataset,
         .into_iter().find(|song| song.id == item)
         .ok_or_else(|| api_error(StatusCode::NOT_FOUND, format!("no song {item} in the dataset")))?;
     let lyrics = if song.instrumental { String::new() } else { song.lyrics };
-    let description = describe_style_of(state.clone(), audio, lyrics).await?;
+    let description = describe_style_of(state.clone(), audio, lyrics, None).await?;
     state.training.update_item(&dataset, &item, training::ItemPatch {
         style: Some(description.style),
         style_state: Some(if description.written { training::StyleState::Done } else { training::StyleState::Heard }),
@@ -391,18 +399,88 @@ struct StyleDescription {
     written: bool,
 }
 
-async fn describe_style_of(state: AppState, audio: impl AsRef<std::path::Path> + Send + 'static, lyrics: String) -> Result<StyleDescription, (StatusCode, Json<ApiError>)> {
-    if !state.training.listen_ready() {
+fn style_description(
+    note: training::HeardNote,
+    attempt: Option<Result<Result<String, String>, tokio::time::error::Elapsed>>,
+) -> StyleDescription {
+    match attempt {
+        Some(Ok(Ok(style))) => return StyleDescription { style, heard: note, written: true },
+        Some(Ok(Err(error))) => {
+            studio_log!("[describe by ear] writing assistant failed ({error}); using the heard caption");
+        }
+        Some(Err(_)) => {
+            studio_log!("[describe by ear] writing assistant timed out; using the heard caption");
+        }
+        None => {}
+    }
+    StyleDescription { style: heard_style(&note), heard: note, written: false }
+}
+
+/// Keep the existing listening-pack runtime stable for the model installer.
+pub async fn describe_style_runtime(State(state): State<AppState>) -> Json<serde_json::Value> {
+    describe_runtime(&state, listen::DescribeQuality::Fast).await
+}
+
+pub async fn describe_style_runtime_for_quality(
+    State(state): State<AppState>,
+    Query(options): Query<DescribeOptions>,
+) -> Json<serde_json::Value> {
+    describe_runtime(&state, options.quality).await
+}
+
+async fn describe_runtime(state: &AppState, quality: listen::DescribeQuality) -> Json<serde_json::Value> {
+    let hardware = crate::hardware::hardware();
+    let chosen_processor = crate::processor_chosen(state).await;
+    let q4_installed = state.training.caption_model_installed(listen::FAST_MOSS_MODEL);
+    let q8_installed = state.training.caption_model_installed(listen::FULL_MOSS_MODEL);
+    let runtime = listen::interactive_hearing(&hardware, chosen_processor, quality, q4_installed, q8_installed);
+    let reason = if runtime.on_card { "gpu" }
+        else if chosen_processor { "processor_selected" }
+        else if hardware.nvidia && hardware.card_cuda != Some(crate::hardware::CudaBuild::Cuda13) { "cuda13_unavailable" }
+        else { "gpu_memory_or_backend" };
+    Json(serde_json::json!({
+        "quality": if quality == listen::DescribeQuality::Fast { "fast" } else { "detailed" },
+        "device": if runtime.on_card { "GPU" } else { "CPU" },
+        "reason": reason,
+        "gpu_name": hardware.gpu_name,
+        "driver_major": hardware.driver_major,
+        "model": runtime.lm,
+        "seconds": runtime.seconds,
+        "fast_model_installed": q4_installed,
+        "installed": state.training.listening_support_ready() && state.training.caption_model_installed(runtime.lm),
+    }))
+}
+
+/// Only downloads Q4 after an explicit request from the user. The fast mode
+/// still works with an already installed Q8 while waiting for this download.
+pub async fn install_fast_describe_model(State(state): State<AppState>) -> Result<Json<serde_json::Value>, (StatusCode, Json<ApiError>)> {
+    state.training.install_fast_caption_model().await
+        .map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("install fast MOSS model: {error:#}")))?;
+    Ok(Json(serde_json::json!({ "installed": true })))
+}
+
+async fn describe_style_of(state: AppState, audio: impl AsRef<std::path::Path> + Send + 'static, lyrics: String, quality: Option<listen::DescribeQuality>) -> Result<StyleDescription, (StatusCode, Json<ApiError>)> {
+    let fast = state.training.caption_model_installed(listen::FAST_MOSS_MODEL);
+    let full = state.training.caption_model_installed(listen::FULL_MOSS_MODEL);
+    let hardware = crate::hardware::hardware();
+    let processor = crate::processor_chosen(&state).await;
+    let hearing = match quality {
+        Some(quality) => listen::interactive_hearing(&hardware, processor, quality, fast, full),
+        None => listen::hearing(&hardware, processor),
+    };
+    if !state.training.listening_support_ready() || !state.training.caption_model_installed(hearing.lm) {
         return Err(api_error(StatusCode::CONFLICT, "auto-describe (MOSS-Music) is not installed; install it on the training page".into()));
     }
     let Some(exclusive) = wait_for_idle_card(&state, || false).await else { unreachable!("a description has no stop flag") };
     // A disconnected window must not release the engine while the blocking captioner is still running.
     tokio::spawn(async move {
-        hear_style(&state, audio.as_ref().to_owned(), &lyrics, exclusive).await
+        let description = hear_style(&state, audio.as_ref().to_owned(), &lyrics, exclusive, hearing, quality).await;
+        drop(audio);
+        description
     }).await.map_err(|error| api_error(StatusCode::INTERNAL_SERVER_ERROR, error.to_string()))?
 }
 
-async fn hear_style(state: &AppState, audio: std::path::PathBuf, lyrics: &str, exclusive: tokio::sync::OwnedRwLockWriteGuard<()>) -> Result<StyleDescription, (StatusCode, Json<ApiError>)> {
+async fn hear_style(state: &AppState, audio: std::path::PathBuf, lyrics: &str, exclusive: tokio::sync::OwnedRwLockWriteGuard<()>, hearing: listen::Hearing, quality: Option<listen::DescribeQuality>) -> Result<StyleDescription, (StatusCode, Json<ApiError>)> {
     // the tempo is measured on the processor, on the studio's ONNX Runtime
     state.lyrics_sync.bind_ort().map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))?;
     if state.training.active_run().await.is_some() || state.prepare.lock().unwrap_or_else(|poisoned| poisoned.into_inner()).as_ref().is_some_and(|job| !job.finished) {
@@ -415,7 +493,7 @@ async fn hear_style(state: &AppState, audio: std::path::PathBuf, lyrics: &str, e
         crate::free_the_card_for_the_engine(state).await;
         false
     };
-    let hearing = listen::hearing(&crate::hardware::hardware(), crate::processor_chosen(state).await);
+    studio_log!("[describe by ear] {:?}: {} via {}, analysing up to {} seconds", quality, hearing.lm, if hearing.on_card { "GPU" } else { "CPU" }, hearing.seconds);
     let heard = async {
         if hearing.on_card && crate::hardware::hardware().card_cuda == Some(crate::hardware::CudaBuild::Cuda13) {
             state.engine_runtime.install_missing(Some(crate::hardware::CudaBuild::Cuda13)).await.context("install cuBLAS for the captioner")?;
@@ -426,7 +504,7 @@ async fn hear_style(state: &AppState, audio: std::path::PathBuf, lyrics: &str, e
             let facts = audio_facts::Measurer::load(&facts_dir)?.measure_mono(&audio_facts::decode(&audio)?)?;
             let cancel = AtomicBool::new(false);
             let mut caption: Option<anyhow::Result<String>> = None;
-            listen::hear_batch(&captioner, &moss, &hearing, libraries.as_deref(), std::slice::from_ref(&audio), &cancel, |_, heard| caption = Some(heard))?;
+            listen::hear_batch_bounded(&captioner, &moss, &hearing, libraries.as_deref(), std::slice::from_ref(&audio), &cancel, std::time::Duration::from_secs(if quality == Some(listen::DescribeQuality::Fast) { 150 } else { 240 }), |_, heard| caption = Some(heard))?;
             let caption = caption.context("MOSS-Music wrote nothing for the song")??;
             Ok((listen::heard(&caption, &facts)?, facts))
         })
@@ -440,16 +518,19 @@ async fn hear_style(state: &AppState, audio: std::path::PathBuf, lyrics: &str, e
     let (heard, facts) = heard.map_err(|error| api_error(StatusCode::BAD_GATEWAY, format!("{error:#}")))?;
 
     let note = training::HeardNote { genre: heard.genre.clone(), caption: heard.caption.clone(), bpm: facts.bpm };
-    let written = state.assistant.read().await.available();
-    let style = if written {
+    let can_write = quality != Some(listen::DescribeQuality::Fast) && state.assistant.read().await.available();
+    let attempt = if can_write {
         let instrumental = lyrics.trim().is_empty();
-        let written = write_style(state, &heard, &facts, lyrics, instrumental).await;
+        let result = tokio::time::timeout(
+            std::time::Duration::from_secs(90),
+            write_style(state, &heard, &facts, lyrics, instrumental),
+        ).await;
         crate::release_assistant_unless_kept(state).await;
-        written.map_err(|error| api_error(StatusCode::BAD_GATEWAY, error))?
+        Some(result)
     } else {
-        heard_style(&note)
+        None
     };
-    Ok(StyleDescription { style, heard: note, written })
+    Ok(style_description(note, attempt))
 }
 
 /// The notice of a preparation that found songs to write and no assistant.
@@ -1349,6 +1430,37 @@ async fn write_style(state: &AppState, heard: &listen::Heard, facts: &audio_fact
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn describe_by_ear_is_fast_by_default_and_accepts_detailed_mode() {
+        let default: DescribeOptions = serde_json::from_value(serde_json::json!({})).unwrap();
+        assert_eq!(default.quality, listen::DescribeQuality::Fast);
+        let detailed: DescribeOptions = serde_json::from_value(serde_json::json!({"quality": "detailed"})).unwrap();
+        assert_eq!(detailed.quality, listen::DescribeQuality::Detailed);
+        assert!(serde_json::from_value::<DescribeOptions>(serde_json::json!({"quality": "bad"})).is_err());
+    }
+
+    #[tokio::test]
+    async fn only_the_successful_writer_marks_a_description_as_written() {
+        let note = training::HeardNote { genre: "jazz".into(), caption: "A short acoustic trio.".into(), bpm: 95 };
+        let fallback = heard_style(&note);
+        let written = style_description(note.clone(), Some(Ok(Ok("Assistant style".into()))));
+        assert!(written.written);
+        assert_eq!(written.style, "Assistant style");
+        assert_eq!(written.heard, note);
+
+        let timed_out = tokio::time::timeout(
+            std::time::Duration::ZERO,
+            std::future::pending::<Result<String, String>>(),
+        ).await;
+        assert!(timed_out.is_err());
+        for attempt in [Some(Ok(Err("writer failed".into()))), Some(timed_out), None] {
+            let description = style_description(note.clone(), attempt);
+            assert!(!description.written);
+            assert_eq!(description.style, fallback);
+            assert_eq!(description.heard, note);
+        }
+    }
 
     #[test]
     fn silence_and_sub_floor_leakage_are_not_audible_vocals() {

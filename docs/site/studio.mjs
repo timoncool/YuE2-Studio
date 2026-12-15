@@ -2,10 +2,96 @@
 // its tiles show (places in each language's features list, with the screenshot each shows), and the answers it points to.
 export const STUDIO = {
   id: 'yue2',
-  name: 'YuE2 Studio',
+  name: 'Ultimate Music Studio',
   repo: 'https://github.com/timoncool/YuE2-Studio',
   site: 'https://timoncool.github.io/YuE2-Studio/',
-  updated: '2026-11-21',
+  updated: '2026-12-15',
+  flash: {
+    url: 'https://timoncool.github.io/ACE-Music-Flash-Benchmark/',
+    rows: [
+      [
+        "Serveurperso BF16",
+        "47.00 / 11.79",
+        "36.82 / 11.74"
+      ],
+      [
+        "Serveurperso Q8_0",
+        "34.00 / 7.98",
+        "26.15 / 7.94"
+      ],
+      [
+        "HOT-Step BF16",
+        "52.12 / 11.99",
+        "43.81 / 12.04"
+      ],
+      [
+        "HOT-Step Q8_0",
+        "44.24 / 8.71",
+        "35.12 / 8.73"
+      ],
+      [
+        "audio.cpp F16",
+        "54.79 / 11.64",
+        "43.29 / 11.45"
+      ],
+      [
+        "audio.cpp Q8_0",
+        "44.41 / 8.23",
+        "33.88 / 8.08"
+      ]
+    ],
+    labels: {
+      "en": [
+        "Engine",
+        "With ABC",
+        "Without ABC",
+        "Median time from launch to WAV (s) and increase in VRAM (GiB) across three 120-second requests. ABC writes the score before rendering. Low VRAM was off.",
+        "Listen to all 36 recordings"
+      ],
+      "ru": [
+        "Движок",
+        "С ABC",
+        "Без ABC",
+        "В каждой ячейке — время от запуска до WAV в секундах и прирост видеопамяти в ГиБ. Медианы трёх запросов на 120 секунд. С ABC движок сначала пишет партитуру. Low VRAM выключен.",
+        "Послушать все 36 записей"
+      ],
+      "zh": [
+        "引擎",
+        "启用 ABC",
+        "关闭 ABC",
+        "每格为从启动到生成 WAV 的时间（秒）与显存增量（GiB），取三个 120 秒请求的中位数。启用 ABC 时先生成乐谱。未启用低显存模式。",
+        "试听全部 36 首歌曲"
+      ],
+      "ja": [
+        "エンジン",
+        "ABC あり",
+        "ABC なし",
+        "各欄は起動から WAV 保存までの秒数と VRAM 増加量（GiB）です。120 秒の曲を 3 回生成した中央値です。ABC ありでは先に楽譜を作ります。省メモリモードはオフです。",
+        "全 36 曲を聴く"
+      ],
+      "ko": [
+        "엔진",
+        "ABC 사용",
+        "ABC 미사용",
+        "각 칸은 시작부터 WAV 저장까지 걸린 시간(초)과 VRAM 증가량(GiB)입니다. 120초 곡을 세 번 요청한 중앙값입니다. ABC를 켜면 악보를 먼저 만듭니다. 저메모리 모드는 껐습니다.",
+        "36곡 모두 듣기"
+      ],
+      "pt": [
+        "Motor",
+        "Com ABC",
+        "Sem ABC",
+        "Tempo desde a inicialização até o WAV (s) e aumento de VRAM (GiB). Medianas de três pedidos de 120 segundos. Com ABC, o motor cria a partitura primeiro. Modo de pouca VRAM desativado.",
+        "Ouvir as 36 gravações"
+      ],
+      "hu": [
+        "Motor",
+        "ABC-vel",
+        "ABC nélkül",
+        "A cellákban az indítástól a WAV mentéséig eltelt idő (s) és a VRAM növekménye (GiB) látható. Három 120 másodperces kérés mediánja. ABC-vel először a kotta készül el. A memóriatakarékos mód ki volt kapcsolva.",
+        "Mind a 36 felvétel meghallgatása"
+      ]
+    },
+  },
   speed: {
     en: {
       title: 'How fast is it',

@@ -15,6 +15,7 @@
                    "useLocalToolsDir": true,
                    "resources":  {
                                      "resources/yue2-cpp":  "resources/yue2-cpp",
+                                     "resources/analysis-tools-win32":  "resources/analysis-tools",
                                      "resources/vst-host":  "resources/vst-host"
                                  },
                    "targets":  [

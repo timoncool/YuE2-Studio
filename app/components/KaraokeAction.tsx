@@ -15,8 +15,13 @@ import { readOk } from '../services/toolStatus';
 import type { NativeLibrarySong, Song } from '../types';
 
 type Step = 'turn-on' | 'download' | 'words' | 'make';
+type ActionFailure = { songId: string } & (
+    | { kind: 'recogniser'; provider: string; model: string | null }
+    | { kind: 'other'; text: string; detail: string }
+);
 
 const lyricsConflictText = {
+    de: 'Der erkannte Text wurde nicht übernommen, weil der Song bereits einen Text hat.',
     en: 'The recognised words were not applied because the song already has lyrics.',
     ru: 'Распознанные слова не применены: у песни уже есть текст.',
     zh: '这首歌已有歌词，因此未应用识别出的歌词。',
@@ -40,11 +45,11 @@ export const KaraokeAction: React.FC<{
     onSongChange?: (song: Song) => void;
 }> = ({ song, onDone, onSongChange }) => {
     const { t, language } = useI18n();
-    const status = useKaraokeStatus().data;
+    const { data: status, refetch } = useKaraokeStatus();
     const [step, setStep] = useState<Step | null>(null);
     const [starting, setStarting] = useState(false);
-    const [failure, setFailure] = useState<{ text: string; detail: string } | null>(null);
-    const [trainingBusy, setTrainingBusy] = useState(false);
+    const [failure, setFailure] = useState<ActionFailure | null>(null);
+    const [trainingBusySongId, setTrainingBusySongId] = useState<string | null>(null);
     const [nothingHeardSongId, setNothingHeardSongId] = useState<string | null>(null);
     const [lyricsConflictSongId, setLyricsConflictSongId] = useState<string | null>(null);
     const [updatedLyrics, setUpdatedLyrics] = useState<{ songId: string; previous: string; lyrics: string; fromMix: boolean } | null>(null);
@@ -66,28 +71,52 @@ export const KaraokeAction: React.FC<{
     const songLyrics = song.lyrics ?? '';
     const update = updatedLyrics?.songId === song.id ? updatedLyrics : null;
     const lyrics = update?.previous === songLyrics ? update.lyrics : songLyrics;
+    const provider = status.provider ?? 'none';
+    const model = status.openrouter_model ?? null;
 
     const attempt = async (next: Step, work: () => Promise<void>) => {
         setStep(next);
         setFailure(null);
-        setTrainingBusy(false);
+        setTrainingBusySongId(null);
         setNothingHeardSongId(null);
         setLyricsConflictSongId(null);
         try {
             await work();
         } catch (reason) {
             const message = reason instanceof Error ? reason.message : String(reason);
-            if (message === 'card_busy_training') setTrainingBusy(true);
+            if (message === 'card_busy_training') setTrainingBusySongId(song.id);
             else if (next === 'words' && message === 'karaoke.no-words') setNothingHeardSongId(song.id);
-            else setFailure({ text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
+            else if ((next === 'words' || next === 'make') && message === 'karaoke.no-recogniser') {
+                setFailure({ kind: 'recogniser', songId: song.id, provider, model });
+                void refetch();
+            } else {
+                setFailure({ kind: 'other', songId: song.id, text: knownKaraokeReason(t, message, song.title) ?? failureStrings[language].karaoke, detail: message });
+            }
         } finally {
             setStep(null);
         }
     };
 
-    const provider = status.provider ?? 'none';
     const local = provider === 'parakeet' || provider === 'whisper';
-    const note = failure && <ErrorNote compact text={failure.text} detail={failure.detail} onClose={() => setFailure(null)} />;
+    const openSettings = (
+        <SecondaryButton className="w-full"
+            onClick={() => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models:karaoke' }))}>
+            {t('karaokeOpenSettings')}
+        </SecondaryButton>
+    );
+    const chooseRecogniser = (
+        <div className="space-y-1">
+            <Notice tone="info" variant="plain" text={t('karaokeNoRecogniser')} />
+            {openSettings}
+        </div>
+    );
+    const currentFailure = failure?.songId === song.id ? failure : null;
+    const note = currentFailure?.kind === 'other' &&
+        <ErrorNote compact text={currentFailure.text} detail={currentFailure.detail} onClose={() => setFailure(null)} />;
+    const actionNote = currentFailure?.kind === 'recogniser' && currentFailure.provider === provider && currentFailure.model === model
+        ? chooseRecogniser
+        : note;
+    const trainingBusy = trainingBusySongId === song.id;
     const lyricsConflict = lyricsConflictSongId === song.id && <Notice tone="info" variant="plain" text={lyricsConflictText[language]} />;
 
     if (status.enabled === false) {
@@ -103,14 +132,8 @@ export const KaraokeAction: React.FC<{
         );
     }
 
-    if (provider === 'none' || (provider === 'open_router' && status.ready !== true)) {
-        return (
-            <SecondaryButton className="w-full"
-                onClick={() => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models:karaoke' }))}>
-                {t('karaokeOpenSettings')}
-            </SecondaryButton>
-        );
-    }
+    if (provider === 'none') return chooseRecogniser;
+    if (provider === 'open_router' && status.ready !== true) return openSettings;
 
     if (local && status.ready !== true) {
         const install = () => attempt('download', async () => {
@@ -192,7 +215,7 @@ export const KaraokeAction: React.FC<{
                     )}
                 {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
                 {lyricsConflict}
-                {note}
+                {actionNote}
             </div>
         );
     }
@@ -219,7 +242,7 @@ export const KaraokeAction: React.FC<{
             {update?.fromMix && update.lyrics === lyrics && <Notice tone="info" variant="plain" text={toolResultStrings[language].heardFromMix} />}
             {trainingBusy && <Notice tone="info" text={t('karaokeBusyTraining')} />}
             {lyricsConflict}
-            {note}
+            {actionNote}
         </div>
     );
 };

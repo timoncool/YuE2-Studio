@@ -2,6 +2,7 @@ export const rvcVoiceStrings = {
   en: {
     playSample: 'Play source demo', sampleUnavailable: 'No published demo', sampleError: 'Demo unavailable. Try again.', withSample: 'With a source demo',
     refresh: 'Update catalog', refreshing: 'Updating catalog…', refreshed: 'Catalog updated', refreshFailed: 'Could not update the catalog.',
+    removeRun: 'Remove training run', confirmRemoveRun: 'Remove “{name}” and its saved checkpoints? Recordings and installed voices will stay.', removeRunFailed: 'Could not remove the training run.',
     remove: 'Remove voice', confirmRemove: 'Remove {name} and its retrieval index? Finished songs will stay in the library.',
     title: 'Replace vocal…', intro: 'Put another voice on a song: pick one from the catalogue, listen to a fragment and save it as a new take. The original stays as it is.', song: 'Song', voice: 'Voice', noSong: 'Choose a song at the top of the page.', ownFiles: 'Add your own voice from files', seedVc: 'Another way: Seed-VC voice conversion', choose: 'Voice', none: 'Choose a voice',
     model: 'Voice checkpoint (.pth or .pt)', index: 'Retrieval index (.index, optional)',
@@ -22,6 +23,7 @@ export const rvcVoiceStrings = {
   ru: {
     playSample: 'Прослушать образец источника', sampleUnavailable: 'Образец не опубликован', sampleError: 'Образец недоступен. Повторите попытку.', withSample: 'С образцом источника',
     refresh: 'Обновить каталог', refreshing: 'Обновляем каталог…', refreshed: 'Каталог обновлён', refreshFailed: 'Не удалось обновить каталог.',
+    removeRun: 'Удалить обучение', confirmRemoveRun: 'Удалить обучение «{name}» и его сохранённые чекпоинты? Записи и установленные голоса останутся.', removeRunFailed: 'Не удалось удалить обучение.',
     remove: 'Удалить голос', confirmRemove: 'Удалить голос {name} и его поисковый индекс? Готовые песни останутся в библиотеке.',
     title: 'Заменить вокал…', intro: 'Спеть песню другим голосом: выберите голос из каталога, послушайте фрагмент и сохраните новый дубль. Оригинал останется как есть.', song: 'Песня', voice: 'Голос', noSong: 'Выберите песню вверху страницы.', ownFiles: 'Добавить свой голос из файлов', seedVc: 'Другой способ: замена голоса Seed-VC', choose: 'Голос', none: 'Выберите голос',
     model: 'Веса голоса (.pth или .pt)', index: 'Поисковый индекс (.index, необязательно)',
@@ -42,6 +44,7 @@ export const rvcVoiceStrings = {
   zh: {
     playSample: '播放来源示例', sampleUnavailable: '未发布示例', sampleError: '示例无法播放，请重试。', withSample: '有来源示例',
     refresh: '更新目录', refreshing: '正在更新目录…', refreshed: '目录已更新', refreshFailed: '无法更新目录。',
+    removeRun: '删除训练任务', confirmRemoveRun: '删除「{name}」及其已保存的检查点？录音和已安装的声音将保留。', removeRunFailed: '无法删除训练任务。',
     remove: '删除声音', confirmRemove: '删除 {name} 及其检索索引？已完成的歌曲将保留在曲库中。',
     title: '替换人声…', intro: '用另一个声音演唱歌曲：从目录中选择声音，试听片段，并保存为新版本。原曲保持不变。', song: '歌曲', voice: '声音', noSong: '请在页面顶部选择歌曲。', ownFiles: '从文件添加自己的声音', seedVc: '另一种方式：Seed-VC 换声', choose: '声音', none: '选择声音',
     model: '声音权重（.pth 或 .pt）', index: '检索索引（.index，可选）',
@@ -62,6 +65,7 @@ export const rvcVoiceStrings = {
   ja: {
     playSample: '公開デモを再生', sampleUnavailable: '公開デモなし', sampleError: 'デモを再生できません。再試行してください。', withSample: '公開デモあり',
     refresh: 'カタログを更新', refreshing: 'カタログを更新しています…', refreshed: 'カタログを更新しました', refreshFailed: 'カタログを更新できませんでした。',
+    removeRun: '学習を削除', confirmRemoveRun: '「{name}」と保存済みチェックポイントを削除しますか？録音とインストール済みの音声は残ります。', removeRunFailed: '学習を削除できませんでした。',
     remove: '音声を削除', confirmRemove: '{name} とその検索インデックスを削除しますか？完成した曲はライブラリに残ります。',
     title: 'ボーカルを置き換え…', intro: '曲を別の声で歌わせます。カタログから声を選び、一部を試聴して、新しいテイクとして保存します。元の曲はそのまま残ります。', song: '曲', voice: '声', noSong: 'ページ上部で曲を選んでください。', ownFiles: 'ファイルから自分の声を追加', seedVc: '別の方法: Seed-VC の声変換', choose: '音声', none: '音声を選択',
     model: '音声の重み（.pth または .pt）', index: '検索インデックス（.index、任意）',
@@ -82,6 +86,7 @@ export const rvcVoiceStrings = {
   ko: {
     playSample: '출처 데모 듣기', sampleUnavailable: '공개 데모 없음', sampleError: '데모를 재생할 수 없습니다. 다시 시도하세요.', withSample: '출처 데모 있음',
     refresh: '카탈로그 업데이트', refreshing: '카탈로그 업데이트 중…', refreshed: '카탈로그 업데이트 완료', refreshFailed: '카탈로그를 업데이트하지 못했습니다.',
+    removeRun: '학습 작업 삭제', confirmRemoveRun: '‘{name}’ 및 저장된 체크포인트를 삭제할까요? 녹음과 설치된 음성은 그대로 남습니다.', removeRunFailed: '학습 작업을 삭제하지 못했습니다.',
     remove: '음성 삭제', confirmRemove: '{name} 및 검색 인덱스를 삭제할까요? 완성된 곡은 라이브러리에 남습니다.',
     title: '보컬 바꾸기…', intro: '곡을 다른 목소리로 부르게 합니다. 카탈로그에서 목소리를 고르고, 일부를 들어 본 뒤 새 테이크로 저장하세요. 원곡은 그대로 남습니다.', song: '곡', voice: '목소리', noSong: '페이지 위쪽에서 곡을 고르세요.', ownFiles: '파일에서 내 목소리 추가', seedVc: '다른 방법: Seed-VC 목소리 변환', choose: '음성', none: '음성 선택',
     model: '음성 가중치(.pth 또는 .pt)', index: '검색 인덱스(.index, 선택 사항)',
@@ -102,6 +107,7 @@ export const rvcVoiceStrings = {
   pt: {
     playSample: 'Ouvir amostra da fonte', sampleUnavailable: 'Sem amostra publicada', sampleError: 'A amostra está indisponível. Tente novamente.', withSample: 'Com amostra da fonte',
     refresh: 'Atualizar catálogo', refreshing: 'Atualizando catálogo…', refreshed: 'Catálogo atualizado', refreshFailed: 'Não foi possível atualizar o catálogo.',
+    removeRun: 'Remover treinamento', confirmRemoveRun: 'Remover “{name}” e seus pontos de controle salvos? As gravações e as vozes instaladas serão mantidas.', removeRunFailed: 'Não foi possível remover o treinamento.',
     remove: 'Remover voz', confirmRemove: 'Remover {name} e seu índice de busca? As músicas prontas permanecerão na biblioteca.',
     title: 'Trocar o vocal…', intro: 'Cante uma música com outra voz: escolha uma voz do catálogo, ouça um trecho e salve como nova versão. O original fica como está.', song: 'Música', voice: 'Voz', noSong: 'Escolha uma música no topo da página.', ownFiles: 'Adicionar sua voz a partir de arquivos', seedVc: 'Outra forma: troca de voz com Seed-VC', choose: 'Voz', none: 'Escolha uma voz',
     model: 'Pesos da voz (.pth ou .pt)', index: 'Índice de busca (.index, opcional)',
@@ -122,6 +128,7 @@ export const rvcVoiceStrings = {
   hu: {
     playSample: 'Forrásminta lejátszása', sampleUnavailable: 'Nincs közzétett minta', sampleError: 'A minta nem érhető el. Próbáld újra.', withSample: 'Forrásmintával',
     refresh: 'Gyűjtemény frissítése', refreshing: 'Gyűjtemény frissítése…', refreshed: 'A gyűjtemény frissült', refreshFailed: 'Nem sikerült frissíteni a gyűjteményt.',
+    removeRun: 'Tanítási feladat eltávolítása', confirmRemoveRun: 'Eltávolítod a(z) „{name}” feladatot és a mentett ellenőrzőpontjait? A felvételek és a telepített hangok megmaradnak.', removeRunFailed: 'Nem sikerült eltávolítani a tanítási feladatot.',
     remove: 'Hang eltávolítása', confirmRemove: 'Eltávolítod a(z) {name} hangot és a keresési indexét? A kész dalok a könyvtárban maradnak.',
     title: 'Énekhang cseréje…', intro: 'Adj másik hangot a dalnak: válassz a gyűjteményből, hallgass meg egy részletet, majd mentsd új felvételként. Az eredeti nem változik.', song: 'Dal', voice: 'Hang', noSong: 'Válassz dalt az oldal tetején.', ownFiles: 'Saját hang hozzáadása fájlból', seedVc: 'Másik lehetőség: Seed-VC hangátalakítás', choose: 'Hang', none: 'Válassz hangot',
     model: 'Mentett hangmodell (.pth vagy .pt)', index: 'Keresési index (.index, választható)',
@@ -145,6 +152,7 @@ export const rvcVoiceStrings = {
   de: {
     playSample: 'Demo der Quelle abspielen', sampleUnavailable: 'Keine Demo veröffentlicht', sampleError: 'Demo nicht verfügbar. Versuch es erneut.', withSample: 'Mit Demo der Quelle',
     refresh: 'Katalog aktualisieren', refreshing: 'Katalog wird aktualisiert …', refreshed: 'Katalog aktualisiert', refreshFailed: 'Der Katalog konnte nicht aktualisiert werden.',
+    removeRun: 'Trainingsauftrag entfernen', confirmRemoveRun: '„{name}“ und seine gespeicherten Checkpoints entfernen? Aufnahmen und installierte Stimmen bleiben erhalten.', removeRunFailed: 'Der Trainingsauftrag konnte nicht entfernt werden.',
     remove: 'Stimme entfernen', confirmRemove: '{name} und seinen Retrieval-Index entfernen? Fertige Songs bleiben in der Bibliothek.',
     title: 'Gesang ersetzen …', intro: 'Gib einem Song eine andere Stimme: Wähle eine aus dem Katalog, hör dir einen Ausschnitt an und speichere ihn als neue Aufnahme. Das Original bleibt unverändert.',
     song: 'Song', voice: 'Stimme', noSong: 'Wähle oben auf der Seite einen Song.', ownFiles: 'Eigene Stimme aus Dateien hinzufügen', seedVc: 'Alternative: Stimmumwandlung mit Seed-VC', choose: 'Stimme', none: 'Stimme wählen',

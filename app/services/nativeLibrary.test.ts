@@ -18,6 +18,13 @@ const nativeSong: NativeLibrarySong = {
   created_at: '1',
 };
 
+it('recovers a catalogue song duration without copying replay-only fields', () => {
+  const song = mapNativeLibrarySong({ ...nativeSong, engine_id: 'recipe-v1',
+    generation_settings: { recipe: { title: 'Orchid' } },
+    replay_request: { duration_seconds: 147, tokens: 'not reusable' } });
+  expect(song.generationParams).toEqual({ recipe: { title: 'Orchid' }, duration_seconds: 147 });
+});
+
 describe('song reactions in the library cache', () => {
   const library = { queryKey: ['library', 'songs'], exact: true };
   const emptyReaction = { liked: false, liked_at: null, rating: null, revision: 'unlike' };
@@ -441,6 +448,41 @@ describe('mapNativeLibrarySong', () => {
   it('leaves the rating unset without metadata', () => {
     expect(mapNativeLibrarySong(nativeSong).rating).toBeUndefined();
     expect(mapNativeLibrarySong({ ...nativeSong, metadata: null }).rating).toBeUndefined();
+  });
+
+  it('recovers resolved seeds and score for legacy YuE2 songs without replaying the old voice', () => {
+    const record = { ...nativeSong, engine_id: 'yue2-cpp',
+      generation_settings: { seed: -1, lm_seed: null, abc: '', steps: 17 },
+      replay_request: { seed: '0', abc: 'X:1\nK:C\nCDE', semantic_tokens: 'do not restore' },
+      metadata: { lm_seed: 4294967295 },
+    };
+    expect(mapNativeLibrarySong(record).generationParams).toEqual({
+      seed: 0, lm_seed: 4294967295, abc: record.replay_request.abc, steps: 17,
+    });
+    const settings = { seed: 22, lm_seed: 42, abc: 'Edited' };
+    expect(mapNativeLibrarySong({ ...record, generation_settings: settings }).generationParams).toEqual(settings);
+    expect(mapNativeLibrarySong({ ...record, engine_id: 'audio.cpp' }).generationParams).toEqual(record.generation_settings);
+  });
+
+  it('recovers legacy ACE timing and seed without copying the original render inputs', () => {
+    const settings = Object.freeze({ seed: -1, duration: 0, inference_steps: 12 });
+    const replay = Object.freeze({ seed: '0', duration: 148.5, audio_codes: 'old performance', abc: 'old score' });
+    const record = { ...nativeSong, engine_id: 'acestep-cpp', caption: 'Edited prompt', lyrics: 'Edited lyrics',
+      generation_settings: settings, replay_request: replay, metadata: { duration_seconds: 141.3 } };
+    const song = mapNativeLibrarySong(record);
+    expect(song).toMatchObject({ style: 'Edited prompt', lyrics: 'Edited lyrics', durationSeconds: 141.3 });
+    expect(song.generationParams).toEqual({ ...settings, seed: 0, duration_seconds: 148.5 });
+    expect(mapNativeLibrarySong({ ...record, replay_request: null }).generationParams).toEqual({ ...settings, duration_seconds: 141.3 });
+    expect(settings.seed).toBe(-1);
+    expect(replay.audio_codes).toBe('old performance');
+  });
+
+  it('keeps the exact listed YuE2 seed instead of substituting different metadata', () => {
+    const song = mapNativeLibrarySong({ ...nativeSong, engine_id: 'yue2-cpp',
+      generation_settings: { seed: '9007199254740993', lm_seed: ' 0 ', abc: 'X:1\nK:C\nC|' },
+      metadata: { seed: 44, lm_seed: 43 },
+    });
+    expect(song.generationParams).toMatchObject({ seed: '9007199254740993', lm_seed: 0 });
   });
 
   it('uses the native media route only when the library record has audio', () => {

@@ -15,6 +15,7 @@ has_deployment_target() {
 }
 # Optional runtime-only cache for offline setup. Its contents stay outside the installer.
 node "$root/scripts/check-native-runtime-cache.mjs"
+node "$root/scripts/stage-mixlens.mjs"
 engine="$root/desktop/src-tauri/resources/yue2-cpp"
 commit="$(sed -n 's/.*"commit": "\(.*\)".*/\1/p' "$root/engines/yue2-cpp-source.json")"
 

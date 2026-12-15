@@ -1,11 +1,11 @@
 import { CollectionOption, NewCollectionOption } from './kit/CollectionOption';
 import React, { useState } from 'react';
 import { createPortal } from 'react-dom';
-import { X, Plus, Music, GripVertical } from 'lucide-react';
+import { X, Plus, GripVertical } from 'lucide-react';
 import { Playlist } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { useLibrarySongs, useLibraryTrashedSongs } from '../services/studioQueries';
-import { collectionSongAvailability } from './PlaylistEditor';
+import { collectionSongAvailability, PlaylistCover } from './PlaylistEditor';
 
 interface CreatePlaylistModalProps {
   isOpen: boolean;
@@ -142,7 +142,7 @@ export const AddToPlaylistModal: React.FC<AddToPlaylistModalProps> = ({ isOpen, 
                 role="button"
                 value={playlist.id}
                 name={playlist.name}
-                cover={playlist.coverUrl}
+                artwork={<PlaylistCover playlist={playlist} songs={availability.active} className="h-full w-full" />}
                 meta={<>
                   {playlist.kind === 'album' ? t('album') : t('playlist')} · {library.isSuccess ? songCount(availability.active.length) : '…'}
                   {bin.isSuccess && availability.inBin.length > 0 && <span className="text-amber-600 dark:text-amber-400"> · {t('collectionInBin').replace('{count}', String(availability.inBin.length))}</span>}

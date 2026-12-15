@@ -1,9 +1,18 @@
 import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
-import { useMusicPair, type PairSource, type PairStatus } from './musicPair';
+import { selectedPairBadge, useMusicPair, type PairSource, type PairStatus } from './musicPair';
 
 globalThis.IS_REACT_ACT_ENVIRONMENT = true;
+
+it('keeps the ACE badge independent from YuE2 and drops it on engine or service changes', () => {
+  const ace = { engine: 'acestep-cpp', instance: 'one', label: 'ACE', detail: 'Ready', state: 'ready' } as const;
+  expect(selectedPairBadge('acestep-cpp', 'one', ace)).toBe(ace);
+  expect(selectedPairBadge('acestep-cpp', 'two', ace)).toBeUndefined();
+  expect(selectedPairBadge('hotstep', 'one', ace)).toBeUndefined();
+  expect(selectedPairBadge('local', 'one', ace)).toBeUndefined();
+  expect(selectedPairBadge('acestep-cpp', 'one')).toBeUndefined();
+});
 
 it('reopens the running transition and ignores a late answer for an older choice', async () => {
   const A = { kind: 'local' } as const;

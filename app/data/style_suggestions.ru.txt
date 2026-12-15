@@ -359,6 +359,13 @@ trombone and baritone sax	тромбон и баритон-саксофон
 trumpet stabs	акценты трубы
 UK garage bounce	грув британского гэриджа
 UK pop rap	британский поп-рэп
+dizi	дицзы
+erhu	эрху
+guqin	гуцинь
+guzheng	гучжэн
+hulusi	хулусы
+sheng	шэн
+suona	сона
 unhurried phrasing	неспешная фразировка
 upbeat	бодро
 upbeat but sad melody	бодрая, но грустная мелодия
@@ -394,5 +401,7 @@ water FX	звуки воды
 wavesynth layers	слои волнового синтезатора
 well-defined rhythm	чёткий ритм
 wide stereo image	широкая стереопанорама
+xiao	сяо
 xylophone	ксилофон
+yangqin	янцинь
 youthful street energy	юная уличная энергия

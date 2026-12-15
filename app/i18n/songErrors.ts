@@ -8,6 +8,18 @@ import { serviceErrorStrings } from './ruFixServiceErrors';
 // code has a line in every window language. The codes are the same in every music studio; YuE2 adds
 // its own engine's (adapter_missing … score_unsingable_adapters).
 
+// Local-only recovery: never describe this as another generation.
+export const paidCopy: Record<Language, { pending: string; memory: string; save: string; discard: string; failed: string }> = {
+  en: { pending: 'Audio received, not saved to the library', memory: 'Only in memory. Save the WAV before closing.', save: 'Save to library', discard: 'Delete the unsaved audio? This cannot be undone.', failed: 'Could not save the local copy' },
+  ru: { pending: 'Аудио получено, но не сохранено в библиотеке', memory: 'Только в памяти. Сохраните WAV до закрытия.', save: 'В библиотеку', discard: 'Удалить несохранённое аудио? Восстановить его будет нельзя.', failed: 'Не удалось сохранить локальную копию' },
+  de: { pending: 'Audio erhalten, noch nicht in der Bibliothek', memory: 'Nur im Speicher. WAV vor dem Schließen sichern.', save: 'In Bibliothek speichern', discard: 'Ungesichertes Audio endgültig löschen?', failed: 'Lokale Kopie konnte nicht gespeichert werden' },
+  zh: { pending: '已收到音频，尚未存入音乐库', memory: '仅保存在内存中。请在关闭前保存 WAV。', save: '保存到音乐库', discard: '永久删除未保存的音频？此操作无法撤销。', failed: '无法保存本地副本' },
+  ja: { pending: '音声を受信しましたが、ライブラリには未保存です', memory: 'メモリ内のみ。閉じる前に WAV を保存してください。', save: 'ライブラリに保存', discard: '未保存の音声を削除しますか？元には戻せません。', failed: 'ローカルコピーを保存できませんでした' },
+  ko: { pending: '오디오 수신 완료, 라이브러리에 저장되지 않음', memory: '메모리에만 있습니다. 닫기 전에 WAV를 저장하세요.', save: '라이브러리에 저장', discard: '저장하지 않은 오디오를 삭제할까요? 복구할 수 없습니다.', failed: '로컬 사본을 저장하지 못했습니다' },
+  pt: { pending: 'Áudio recebido, ainda não guardado na biblioteca', memory: 'Só na memória. Guarde o WAV antes de fechar.', save: 'Guardar na biblioteca', discard: 'Eliminar definitivamente o áudio não guardado?', failed: 'Não foi possível guardar a cópia local' },
+  hu: { pending: 'A hang megérkezett, de nincs a könyvtárban', memory: 'Csak a memóriában van. Bezárás előtt mentse a WAV-fájlt.', save: 'Mentés a könyvtárba', discard: 'Végleg törli a nem mentett hangot?', failed: 'Nem sikerült menteni a helyi másolatot' },
+};
+
 type ErrorTexts = Record<string, string>;
 
 const EN: ErrorTexts = {
@@ -277,6 +289,7 @@ const HU: ErrorTexts = {
 const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
 
 const SUMMARY_KEYS = {
+  card_busy_training: 'card_busy_training',
   lost_device: 'generationLostDevice',
   engine_unreachable: 'generationEngineUnreachable',
   import_failed: 'generationImportFailed',
@@ -370,6 +383,8 @@ export interface SongFailure {
 /** A localized reason. A supplied summary keeps free-form service text out of the main message. */
 export function songErrorText(failure: SongFailure | null | undefined, language: Language, summary?: string): string {
   const code = failure?.code;
+  if (code === 'paid_audio_pending') return paidCopy[language].pending;
+  if (code === 'paid_audio_in_memory') return paidCopy[language].memory;
   if (code && Object.hasOwn(SUMMARY_KEYS, code)) return serviceErrorStrings[language][SUMMARY_KEYS[code as keyof typeof SUMMARY_KEYS]];
   const templates = BY_LANGUAGE[language];
   const template = code && Object.hasOwn(templates, code) ? templates[code] : undefined;

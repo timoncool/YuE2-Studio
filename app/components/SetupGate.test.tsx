@@ -1,6 +1,7 @@
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { afterEach, describe, expect, it, vi } from 'vitest';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import { OptionalGroup, SetupGate } from './SetupGate';
 import { WHERE_IT_RUNS } from './WhereItRuns';
 import { SettingsModal } from './SettingsModal';
@@ -240,6 +241,8 @@ it('leaves connection notes to the settings window and reloads the setup catalog
     await act(async () => render());
     expect(reads()).toBe(2);
     expect(host.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => { window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED)); });
+    expect(reads()).toBe(3);
   } finally {
     connection.mockImplementation(() => ({ offline: false, failedPolls: 0 }));
   }
@@ -543,7 +546,11 @@ describe('saving a model set from Settings', () => {
       if (url === '/v1/covers/look') return response({ photo: false, pattern: 'waves', unique: false, keep: false });
       if (url === '/v1/components/updates') return response({ mode: 'notify', updates: [] });
       if (url === '/setup/select') return save();
-      if (url === '/v1/music/audio-cpp/models' || url === '/v1/music/native/hotstep/profiles') return response({ engine_installed: false, models: [] });
+      if (url === '/v1/music/audio-cpp/models') return response({ engine_installed: false, models: [] });
+      if (url === '/v1/music/recipes/acemusic-cpp/profiles' || url === '/v1/music/recipes/recipe-v1/profiles') {
+        return response({ engine_installed: false, profiles: [] });
+      }
+      if (url.startsWith('/v1/music/native/') && url.endsWith('/profiles')) return response({ engine_installed: false, profiles: [] });
       return response({});
     }));
     host = document.createElement('div');
@@ -577,6 +584,12 @@ describe('saving a model set from Settings', () => {
     await act(async () => [...document.querySelectorAll<HTMLElement>(`[role="listbox"][aria-label="${role.getAttribute('aria-label')}"] [role="option"]`)]
       .find(option => option.textContent?.startsWith('Q6_K'))!.click());
   }
+
+  it.each([['none', 'CrisperWhisper 2.0 Turbo'], ['parakeet', 'Parakeet']])('selects the karaoke engine for %s without replacing a saved choice', async (provider, label) => {
+    await mountSettings({ initialTarget: 'models:karaoke', karaoke: { provider, openrouter_model: null } });
+    const active = [...host.querySelectorAll('button[aria-pressed="true"]')];
+    expect(active.some(button => button.textContent?.includes(label))).toBe(true);
+  });
 
   it('opens the karaoke group of Models and scrolls to it for the models:karaoke target', async () => {
     const scroll = vi.fn();

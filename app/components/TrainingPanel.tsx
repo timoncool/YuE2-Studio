@@ -21,12 +21,15 @@ import { StemPlayer } from './kit/StemPlayer';
 import { TrainingGuide } from './TrainingGuide';
 import { DropZone, LibraryPicker } from './TrainingSources';
 import { Select } from './kit/Select';
+import { Switch } from './kit/Switch';
 import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { RvcCodedNote } from './RvcCodedNote';
 import { voiceReplaceStrings } from '../i18n/voiceReplace';
 import { HotStepSa3Training, sa3TrainingText } from './HotStepSa3Training';
+import { FlashTraining } from './FlashTraining';
+import { MUSIC_CATALOGUE_CHANGED } from '../services/nativeMusicProfiles';
 import {
   Dataset,
   DatasetItem,
@@ -36,6 +39,8 @@ import {
   PrepareStatus,
   Recipe,
   RecipeField,
+  TrainerRecipeSchema,
+  TrainerRecipeSubmission,
   TrainingRun,
   TrainingState,
   addLibrarySongs,
@@ -69,6 +74,7 @@ import {
   startRun,
   stepsDone,
   takeAsIs,
+  trainerRecipeSubmission,
   updateDataset,
   updateItem,
 } from '../services/training';
@@ -753,19 +759,50 @@ const SongsStep: React.FC<{
 };
 
 /** Step two: what will be trained, checked, and the button that starts it. */
-const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; ownModelFile: string | null }> = ({ state, recipe, setRecipe, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError, ownModelFile }) => {
+const TrainerRecipeForm: React.FC<{ schema: TrainerRecipeSchema; draft: TrainerRecipeSubmission; onChange: (draft: TrainerRecipeSubmission) => void; disabled: boolean }> = ({ schema, draft, onChange, disabled }) => {
+  const { language } = useI18n();
+  return <div className="mt-3 grid gap-3 sm:grid-cols-2">
+    {schema.fields.map(field => {
+      const label = field.label[language] ?? field.label.en;
+      const hint = field.hint?.[language] ?? field.hint?.en;
+      const update = (value: Recipe[string]) => onChange({ ...draft, values: { ...draft.values, [field.key]: value } });
+      const value = draft.values[field.key];
+      if (field.kind === 'toggle') {
+        return <Switch key={field.key} label={label} hint={hint} checked={value === true} disabled={disabled} onChange={update} />;
+      }
+      if (field.kind === 'choice') {
+        return <div key={field.key}>
+          <span className={LABEL}>{label}</span>
+          <Select<string> label={label} value={String(value)} onChange={update} disabled={disabled}
+            className="mt-1" inputClassName={CONTROL} options={(field.choices ?? []).map(id => ({ value: id, label: id }))} />
+          {hint && <FieldHint>{hint}</FieldHint>}
+        </div>;
+      }
+      return <NumberField key={field.key} label={label} value={Number(value)} onChange={update} min={field.min} max={field.max}
+        step={field.step ?? (field.kind === 'integer' ? 1 : undefined)} integer={field.kind === 'integer'} hint={hint} disabled={disabled} />;
+    })}
+  </div>;
+};
+
+const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (recipe: Recipe) => void; extension?: TrainerRecipeSubmission; setExtension: (extension: TrainerRecipeSubmission) => void; trainerId: string; setTrainerId: (id: string) => void; baseId: string; setBaseId: (id: string) => void; dataset: Dataset; job: PrepareStatus | null; onBack: () => void; onStarted: () => void; onChanged: (dataset: Dataset) => void; onRefresh: () => void; onError: (message: string) => void; ownModelFile: string | null }> = ({ state, recipe, setRecipe, extension, setExtension, trainerId, setTrainerId, baseId, setBaseId, dataset, job, onBack, onStarted, onChanged, onRefresh, onError, ownModelFile }) => {
   const { t, tt, songs } = useStrings();
   const [advanced, setAdvanced] = useState(false);
   const [starting, setStarting] = useState(false);
   const { language } = useI18n();
   const words = trainingPanelStrings[language];
-  const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula'>('yue2');
+  const [trainingEngine, setTrainingEngine] = useState<'yue2' | 'sa3' | 'heartmula' | 'flash'>('yue2');
   const [installingBase, setInstallingBase] = useState(false);
   const [revealError, setRevealError] = useState<string | null>(null);
-  const base = state.training_bases?.find(option => option.id === baseId);
-  const alternateBase = Boolean(base && base.id !== 'stock');
-  const baseDownload = state.training_base_download;
   const trainers = state.trainers ?? [];
+  const selectedTrainer = trainerId ? trainers.find(option => option.id === trainerId) : trainers[0];
+  const versionedInstall = Boolean(selectedTrainer && selectedTrainer.id !== trainers[0]?.id);
+  const availableBases = (state.training_bases ?? [])
+    .filter(option => !option.requires_native_bases || selectedTrainer?.supports_native_bases)
+    .sort((a, b) => Number(b.id === 'stock' || b.installed) - Number(a.id === 'stock' || a.installed));
+  const base = availableBases.find(option => option.id === baseId);
+  // Never silently train on stock if a selected GGUF disappeared between refreshes.
+  const alternateBase = baseId !== 'stock';
+  const baseDownload = state.training_base_download;
   const unsung = dataset.items.filter(item => item.lyrics_state === 'wanted').length;
   const unlaid = dataset.items.filter(item => item.lyrics_state === 'found').length;
   const unstyled = dataset.items.filter(item => item.style_state === 'wanted').length;
@@ -777,8 +814,8 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const blocker = !dataset.items.length ? t('trainingNeedSongs') : lyricsProblem ? lyricsProblem : preparing ? t('trainingWaitPrepare') : state.active ? t('trainingBusy') : null;
   // only the previous recipe's lyric timing reads separated vocals
   const selectedPackReady = alternateBase
-    ? base?.installed && state.training_shared_weights_ready && trainers[0]?.installed
-    : state.pack_ready;
+    ? base?.installed && state.training_shared_weights_ready && selectedTrainer?.installed
+    : (state.trainer_weights_ready ?? state.pack_ready) && (selectedTrainer?.installed ?? (!trainerId && !trainers.length));
   const packReady = selectedPackReady
     && (state.separator_ready || String(recipe.preset) !== 'tuned' || recipe.lyric_timing !== true);
   const revealOwnBase = async () => {
@@ -793,7 +830,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const installBase = async (id: string) => {
     setInstallingBase(true);
     try {
-      await installTrainingBase(id);
+      await installTrainingBase(id, versionedInstall ? selectedTrainer?.id : undefined);
       onRefresh();
     } catch (problem) {
       onError(errorText(problem));
@@ -804,7 +841,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
   const start = async () => {
     setStarting(true);
     try {
-      await startRun(dataset.id, dataset.name, recipe, undefined, base?.id);
+      await startRun(dataset.id, dataset.name, recipe, trainers.length > 1 ? selectedTrainer?.id : undefined, base?.id, extension);
       onStarted();
     } catch (problem) {
       onError(errorText(problem));
@@ -820,24 +857,35 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
       <label className="block max-w-sm">
         <span className={LABEL}>{(sa3TrainingText[language] ?? sa3TrainingText.en)[0]}</span>
         <Select<string> label={(sa3TrainingText[language] ?? sa3TrainingText.en)[0]} className="mt-1" inputClassName={CONTROL} value={trainingEngine}
-          onChange={engine => setTrainingEngine(engine === 'heartmula' ? 'heartmula' : engine === 'sa3' ? 'sa3' : 'yue2')}
-          options={[{ value: 'yue2', label: 'YuE2' }, { value: 'heartmula', label: 'HeartMuLa 3B · HOT-Step' }, { value: 'sa3', label: 'Stable Audio 3 Medium · HOT-Step' }]} />
+          onChange={engine => setTrainingEngine(engine === 'heartmula' || engine === 'sa3' || engine === 'flash' ? engine : 'yue2')}
+          options={[{ value: 'yue2', label: 'YuE2' }, { value: 'flash', label: 'ACE Music V1 Flash · HOT-Step' }, { value: 'heartmula', label: 'HeartMuLa 3B · HOT-Step' }, { value: 'sa3', label: 'Stable Audio 3 Medium · HOT-Step' }]} />
       </label>
       {trainingEngine !== 'yue2' ? <>
-        <HotStepSa3Training target={trainingEngine} key={dataset.id + trainingEngine} dataset={dataset} busy={Boolean(state.active || preparing)} language={language}
+        {trainingEngine === 'flash' ? <FlashTraining key={dataset.id} dataset={dataset} state={state} busy={Boolean(state.active || preparing)} language={language}
+          labels={{ start: t('trainingStart'), steps: t('trainingSteps'), rank: t('loraRank'), alpha: t('loraAlpha'), lr: t('learningRate'), seed: t('seed') }}
+          card={CARD} control={CONTROL} primary={PRIMARY_BUTTON} onStarted={onStarted} onRefresh={onRefresh} onError={onError} />
+        : <HotStepSa3Training target={trainingEngine} key={dataset.id + trainingEngine} dataset={dataset} busy={Boolean(state.active || preparing)} language={language}
           labels={{ start: t('trainingStart'), steps: t('trainingSteps'), rank: t('loraRank'), alpha: t('loraAlpha'), learning_rate: t('learningRate'), seed: t('seed') }}
-          card={CARD} control={CONTROL} primary={PRIMARY_BUTTON} onStarted={onStarted} onError={onError} />
+          card={CARD} control={CONTROL} primary={PRIMARY_BUTTON} onStarted={onStarted} onError={onError} />}
         <button type="button" onClick={onBack} className={OUTLINE}><ChevronLeft size={14} />{t('trainingBackSongs')}</button>
       </> : <>
-      {(state.training_bases?.length ?? 0) > 1 && <div className={CARD}>
-        <label className="block max-w-sm">
+      {(trainers.length > 1 || Boolean(trainerId && !selectedTrainer && trainers.length)) && <label className="block max-w-sm">
+        <span className={LABEL}>{t('trainingTrainer')}</span>
+        <Select<string> label={t('trainingTrainer')} className="mt-1" inputClassName={CONTROL} value={selectedTrainer?.id ?? ''}
+          disabled={starting || installingBase || Boolean(baseDownload && !baseDownload.done)}
+          onChange={id => { setTrainerId(id); setBaseId('stock'); }}
+          options={trainers.map(option => ({ value: option.id, label: option.label }))} />
+      </label>}
+      {(availableBases.length > 1 || alternateBase || state.training_own_base_folder || versionedInstall) && <div className={CARD}>
+        {(availableBases.length > 1 || alternateBase || state.training_own_base_folder) && <label className="block max-w-sm">
           <span className={LABEL}>{t('trainingBase')}</span>
           {ownModelFile && <FieldHint>{tt('trainingOnSetModel').replace('{file}', ownModelFile.split(/[\\/]/).pop()!.replace(/\.gguf$/i, ''))}</FieldHint>}
           <Select<string> label={t('trainingBase')} className="mt-1" inputClassName={CONTROL} value={baseId}
             disabled={starting || installingBase || Boolean(baseDownload && !baseDownload.done)}
             onChange={setBaseId}
-            options={(state.training_bases ?? []).map(option => ({ value: option.id, label: option.label }))} />
-        </label>
+            options={availableBases.map(option => ({ value: option.id, label: option.label }))} />
+        </label>}
+        {alternateBase && !base && <p role="alert" className={HINT}>{words.baseUnavailable}</p>}
         {alternateBase && base?.note && <p className={HINT}>{base.note}</p>}
         {state.training_own_base_folder && (
           <>
@@ -848,10 +896,11 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
             {revealError !== null && <div className="mt-2"><ErrorNote compact text={words.revealFailed} detail={revealError} /></div>}
           </>
         )}
-        {alternateBase && base && !selectedPackReady && !(baseDownload && !baseDownload.done) &&
+        {(alternateBase || versionedInstall) && base && !packReady && !(baseDownload && !baseDownload.done) &&
           <button type="button" className={`${OUTLINE} mt-2`}
             disabled={installingBase || !state.card_trains} onClick={() => void installBase(base.id)}>
             <Download size={14} />{t('trainingDownload')}{!base.installed && ` · ${downloadSize(base.bytes, language)}`}
+            {selectedTrainer && !selectedTrainer.installed && ` · ${selectedTrainer.label} (${downloadSize(selectedTrainer.bytes, language)})`}
           </button>}
         {baseDownload && !baseDownload.done && <div className="mt-2 flex items-center gap-2">
           <progress aria-label={t('trainingBase')} className="w-full" value={baseDownload.downloaded_bytes} max={Math.max(1, baseDownload.total_bytes)} />
@@ -860,7 +909,7 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
         </div>}
         {baseDownload?.error && <div className="mt-2"><ErrorNote text={failureStrings[language].trainingBase} detail={baseDownload.error} /></div>}
       </div>}
-      {!alternateBase && !packReady && <PackCard state={state} onError={onError} onChanged={onRefresh} />}
+      {!alternateBase && !versionedInstall && !packReady && <PackCard state={state} onError={onError} onChanged={onRefresh} />}
       <section className={CARD}>
         <div className="grid gap-3 sm:grid-cols-2">
           <label>
@@ -886,6 +935,12 @@ const TrainStep: React.FC<{ state: TrainingState; recipe: Recipe; setRecipe: (re
           </button>
         )}
         <RecipeForm recipe={recipe} defaults={state.recipe_defaults} fields={state.recipe_fields} onChange={setRecipe} only={['stop']} />
+        {Boolean(selectedTrainer?.recipe_presets?.length) && <div className="mt-3 flex flex-wrap gap-2">
+          {selectedTrainer?.recipe_presets?.map(preset => <SecondaryButton key={preset.id} disabled={starting}
+            onClick={() => setRecipe({ ...recipe, ...preset.values })}>{preset.label[language] ?? preset.label.en}</SecondaryButton>)}
+        </div>}
+        {selectedTrainer?.recipe_schema && extension && <TrainerRecipeForm key={extension.revision}
+          schema={selectedTrainer.recipe_schema} draft={extension} disabled={starting} onChange={setExtension} />}
         {recipe.stop === 'epochs' && (
           <p className={HINT}>
             {t('trainingEpochSteps')
@@ -1082,7 +1137,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{run.name}</p>
-          <p className="mt-0.5 text-[11px] text-zinc-500">{run.dataset_name}{rvc ? ' · RVC · Burn CUDA' : ''}{run.engine === 'hotstep' ? (run.recipe.preset === 'hotstep-heartmula' ? ' · HeartMuLa 3B · HOT-Step' : ' · Stable Audio 3 Medium · HOT-Step') : ''}{run.trigger ? ` · ${run.trigger}` : ''} · {tunedRun
+          <p className="mt-0.5 text-[11px] text-zinc-500">{run.dataset_name}{rvc ? ' · RVC · Burn CUDA' : ''}{run.engine === 'hotstep' ? (run.recipe.preset === 'hotstep-flash' ? ` · ACE Music V1 Flash · HOT-Step ${run.stages.includes('flash-dit-train') ? 'DiT' : 'LM'}` : run.recipe.preset === 'hotstep-heartmula' ? ' · HeartMuLa 3B · HOT-Step' : ' · Stable Audio 3 Medium · HOT-Step') : ''}{run.trigger ? ` · ${run.trigger}` : ''} · {tunedRun
             ? <>{target > 0 ? `KL ${target} · ≤ ` : ''}{cap} {t('trainingSteps')}</>
             : (run.engine === 'hotstep' || rvc) ? <>{cap} {t('trainingSteps')}</> : <>{tt(`trainingPresetName_${run.recipe.preset}`)} · {cap} {t('trainingSteps')} · {t('trainingSongsPerStep')}: {Number(run.recipe.grad_accum ?? 1)}</>}</p>
         </div>
@@ -1104,7 +1159,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
               index < stageIndex ? 'bg-emerald-500/10 text-emerald-600 dark:text-emerald-400' : index === stageIndex ? 'bg-pink-500/15 text-pink-600 dark:text-pink-300' : 'bg-zinc-200/60 text-zinc-500 dark:bg-white/5'
             }`}
           >
-            {tt(`trainingStage_${stage === 'sa3-train' || stage === 'heartmula-train' || stage === 'rvc-burn' ? 'train' : stage === 'heartmula-prepare' ? 'prepare' : stage}`)}
+            {tt(`trainingStage_${stage === 'sa3-train' || stage === 'heartmula-train' || stage === 'flash-lm-train' || stage === 'flash-dit-train' || stage === 'rvc-burn' ? 'train' : stage === 'heartmula-prepare' || stage === 'flash-corpus' ? 'prepare' : stage}`)}
           </span>
         ))}
       </div>
@@ -1161,7 +1216,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
         </div>
       )}
       {run.trainer && <p className="mt-2 text-xs">{t('trainingTrainer')} · {run.trainer.id} · {run.trainer.version.slice(0, 12)}</p>}
-      {run.training_base && <p className="text-xs">{t('trainingBase')} · {run.training_base.id}</p>}
+      {run.training_base && <p className="break-all text-xs">{t('trainingBase')} · {run.training_base.id.replace(/^gguf:/, '')}</p>}
       {run.output_adapter && <p className="mt-3 text-xs">{t('trainingLoraName')}: <code>{run.output_adapter}</code></p>}
       {run.checkpoints.length > 0 && (
         <div className="mt-3">
@@ -1237,7 +1292,9 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const [openId, setOpenId] = useState<string | null>(null);
   const [step, setStep] = useState<Step>('songs');
   const [recipes, setRecipes] = useState<Record<string, Recipe>>({});
+  const [extensionDrafts, setExtensionDrafts] = useState<Record<string, TrainerRecipeSubmission>>({});
   const [bases, setBases] = useState<Record<string, string>>({});
+  const [trainerIds, setTrainerIds] = useState<Record<string, string>>({});
   const [adding, setAdding] = useState<{ done: number; total: number } | null>(null);
   const [importing, setImporting] = useState(false);
   const [deleting, setDeleting] = useState<{ kind: 'dataset' | 'run'; id: string } | null>(null);
@@ -1275,6 +1332,11 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   useEffect(() => {
     return poll(refresh, busy ? 1500 : 5000);
   }, [refresh, busy]);
+  useEffect(() => {
+    const catalogueChanged = () => void refresh();
+    window.addEventListener(MUSIC_CATALOGUE_CHANGED, catalogueChanged);
+    return () => window.removeEventListener(MUSIC_CATALOGUE_CHANGED, catalogueChanged);
+  }, [refresh]);
 
   // a run that starts by itself after preparation is shown where it runs
   useEffect(() => {
@@ -1282,6 +1344,10 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   }, [job?.run, job?.dataset, openId]);
 
   const dataset = state?.datasets.find(entry => entry.id === openId) ?? null;
+  const chosenTrainerId = dataset ? trainerIds[dataset.id] : undefined;
+  const selectedTrainer = chosenTrainerId ? state?.trainers?.find(trainer => trainer.id === chosenTrainerId) : state?.trainers?.[0];
+  const extensionKey = JSON.stringify([dataset?.id, selectedTrainer?.id]);
+  const extension = trainerRecipeSubmission(selectedTrainer?.recipe_schema, extensionDrafts[extensionKey]);
   const replace = (next: Dataset) => setState(current => (current ? { ...current, datasets: current.datasets.map(entry => (entry.id === next.id ? next : entry)) } : current));
 
   const addAndPrepare = async (id: string, files: PickedFile[]) => {
@@ -1353,7 +1419,8 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
   const trainAfter = async (on: boolean) => {
     if (!dataset || !state) return;
     try {
-      await setTrainAfter(on ? { name: dataset.name, recipe: recipes[dataset.id] ?? state.recipe_defaults, base_id: bases[dataset.id] } : null);
+      await setTrainAfter(on ? { name: dataset.name, recipe: recipes[dataset.id] ?? state.recipe_defaults,
+        base_id: bases[dataset.id], trainer_id: chosenTrainerId } : null, extension);
       await refresh();
     } catch (problem) {
       setError(errorText(problem));
@@ -1385,9 +1452,10 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
     : [];
   const selectedBase = dataset && bases[dataset.id];
   const canTrainAfter = !selectedBase || selectedBase === 'stock'
-    ? state.pack_ready
-    : Boolean(state.training_shared_weights_ready && state.trainers?.[0]?.installed
-      && state.training_bases?.some(base => base.id === selectedBase && base.installed));
+    ? (state.trainer_weights_ready ?? state.pack_ready) && (selectedTrainer?.installed ?? (!chosenTrainerId && !state.trainers?.length))
+    : Boolean(state.training_shared_weights_ready && selectedTrainer?.installed
+      && state.training_bases?.some(base => base.id === selectedBase && base.installed
+        && (!base.requires_native_bases || selectedTrainer?.supports_native_bases)));
   const runs = dataset ? state.runs.filter(run => run.dataset_id === dataset.id) : [];
   // one step after another: training once there are songs, the result once there was a run
   const steps: { id: Step; label: string; open: boolean }[] = [
@@ -1469,7 +1537,13 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
           onError={setError}
         />
       )}
-      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults} setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))} baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))} dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }} onChanged={replace} onRefresh={() => void refresh()} onError={setError} ownModelFile={ownModelNames ? null : ownModel} />}
+      {dataset && step === 'train' && <TrainStep state={state} recipe={recipes[dataset.id] ?? state.recipe_defaults}
+        setRecipe={next => setRecipes(current => ({ ...current, [dataset.id]: next }))}
+        extension={extension} setExtension={next => setExtensionDrafts(current => ({ ...current, [extensionKey]: next }))}
+        trainerId={chosenTrainerId ?? ''} setTrainerId={id => setTrainerIds(current => ({ ...current, [dataset.id]: id }))}
+        baseId={bases[dataset.id] ?? 'stock'} setBaseId={next => setBases(current => ({ ...current, [dataset.id]: next }))}
+        dataset={dataset} job={job} onBack={() => setStep('songs')} onStarted={() => { setStep('result'); void refresh(); }}
+        onChanged={replace} onRefresh={() => void refresh()} onError={setError} ownModelFile={ownModelNames ? null : ownModel} />}
       {dataset && step === 'result' && (
         <div className="space-y-3">
           {runs.length === 0 && <p className="text-sm text-zinc-500">{t('trainingNoRuns')}</p>}

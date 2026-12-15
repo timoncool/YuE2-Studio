@@ -7,14 +7,14 @@ import { errorNoteStrings } from '../i18n/errorNote';
 import { useQuery } from '@tanstack/react-query';
 import { RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
-import { componentCatalogueStrings, engineCardStrings, enginePageStrings, modelPageLabels } from '../i18n/enginePage';
+import { catalogueActions, componentCatalogueStrings, engineCardStrings, enginePageStrings, modelPageLabels } from '../i18n/enginePage';
 import { apiUrl } from '../services/apiBase';
 import type { PairStatus } from '../services/musicPair';
 import { queryClient, SELF_READ, useCatalogue, useSetupStatus, useStudioConnection, type CatalogueModel } from '../services/studioQueries';
 import { restartOrRecheck } from '../services/studioRestart';
 import { isDesktop } from '../services/externalLinks';
 import { engineCardText } from '../i18n/engineCards';
-import { useNativeMusicProfiles } from '../services/nativeMusicProfiles';
+import { MUSIC_CATALOGUE_CHANGED, useNativeMusicProfiles } from '../services/nativeMusicProfiles';
 import { NativeModelSetPicker } from './NativeModelSetPicker';
 import { YueModelSetPicker, type YueActiveDownload } from './YueModelSetPicker';
 import { ModelRow, CatalogueModelRow, modelInstallPath, type ModelVariant } from './ModelRows';
@@ -25,17 +25,23 @@ import { SecondaryButton } from './kit/Buttons';
 import { Disclosure } from './kit/Disclosure';
 import { Switch } from './kit/Switch';
 import { ReasonDetails } from './kit/ReasonDetails';
+import { RecipeAttribution } from './MusicRecipeControls';
+import { recipeCatalogue, recipeEngineName, recipeKey, type MusicRecipe } from '../services/musicRecipes';
 import { ruFixSettings } from '../i18n/ruFixSettings';
 import { settingsTails } from '../i18n/settingsTails';
 
 const audioCppCatalogue = '/v1/music/audio-cpp/models';
 const hotstepCatalogue = '/v1/music/native/hotstep/profiles';
+const aceMusicCatalogue = recipeCatalogue('acemusic-cpp');
+const bridgeCatalogue = recipeCatalogue('recipe-v1');
 const engineNames = {
   local: 'yue2.cpp',
   'acestep-cpp': 'acestep.cpp',
   'minimaxmusic-cpp': 'minimaxmusic.cpp',
   'audio.cpp': 'audio.cpp',
   hotstep: 'HOT-Step',
+  'acemusic-cpp': 'Serveurperso · acemusic.cpp',
+  'recipe-v1': 'Studio Runtime',
   rvc: 'RVC',
 };
 type EngineId = keyof typeof engineNames;
@@ -49,7 +55,7 @@ const heading = 'text-sm font-semibold text-zinc-900 dark:text-white';
 const modelGroups = ['vocals', 'instrumental', 'covers'] as const;
 type ModelGroup = typeof modelGroups[number];
 type Family = { name: string; group: ModelGroup; primary: EngineId; ids: readonly string[] };
-type MusicCatalogueModel = CatalogueModel & { description?: string; task?: string; supported?: boolean; installable?: boolean; profile_id?: string; quantization?: string };
+type MusicCatalogueModel = CatalogueModel & { recipe?: MusicRecipe; description?: string; task?: string; supported?: boolean; installable?: boolean; profile_id?: string; quantization?: string };
 
 const families: readonly Family[] = [
   { name: 'YuE2', group: 'vocals', primary: 'local', ids: ['yue2', 'hotstep-yue2-q4-k-m'] },
@@ -108,6 +114,7 @@ type EngineStatus = {
   reason?: string | null;
 };
 type ComponentsState = { sequence: number; published: string; source: 'built-in' | 'downloaded'; checked_at?: number | null; refresh_error?: string | null;
+  pending_sequence?: number | null; pending_changes?: string[]; skipped?: string[];
   refresh_problem?: 'unreachable' | 'not_found' | 'rejected' | null };
 type CatalogueRefresh = { problem: ComponentsState['refresh_problem']; detail?: string | null } | 'unreachable';
 async function read<T>(path: string, signal: AbortSignal): Promise<T> {
@@ -215,9 +222,15 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   const labels = modelPageLabels[language];
   const card = engineCardStrings[language];
   const text = engineCardText[language];
-  const setup = useSetupStatus<{ ready?: boolean; engine_ready?: boolean }>(false);
+  const setup = useSetupStatus<{ ready?: boolean; engine_ready?: boolean; pending_catalogue?: number | null }>(false);
+  const [applyFailed, setApplyFailed] = useState(false);
+  const [newCatalogue, applyLabel, downloadsNote, skippedNote, applyError] = catalogueActions[language];
   const [audioCppPending, setAudioCppPending] = useState(0);
   const [hotstepPending, setHotstepPending] = useState(0);
+  const [aceMusicPending, setAceMusicPending] = useState(0);
+  const [bridgePending, setBridgePending] = useState(0);
+  const aceMusic = useCatalogue(aceMusicCatalogue, { idleMs: aceMusicPending > 0 ? 1_000 : 10_000, enabled: !offline });
+  const bridge = useCatalogue(bridgeCatalogue, { idleMs: bridgePending > 0 ? 1_000 : 10_000, enabled: !offline });
   const audioCpp = useCatalogue(audioCppCatalogue, { idleMs: audioCppPending > 0 ? 1_000 : 10_000, enabled: !offline });
   const hotstep = useCatalogue(hotstepCatalogue, { idleMs: hotstepPending > 0 ? 1_000 : 10_000, enabled: !offline });
   const pair = useQuery({
@@ -260,6 +273,11 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   const pairFailure = pair.error && !(pair.error instanceof TypeError) ? failureOf('engineStatus', pair.error) : undefined;
   const componentsFailure = engineFailure(data?.components);
   const { refetch } = catalogue;
+  const pending = setup.data?.pending_catalogue;
+  useEffect(() => {
+    if (!offline && pending !== undefined && pending !== components?.pending_sequence && components)
+      void refetch({ cancelRefetch: false });
+  }, [offline, pending, refetch, components?.pending_sequence]);
   useEffect(() => {
     if (wasOffline.current && !offline) {
       void refetch({ cancelRefetch: false });
@@ -285,14 +303,23 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
     }
   }
 
-  async function refreshCatalogue(reloadPlan = false) {
+  async function refreshCatalogue(reloadPlan = false, sequence?: number) {
+    setApplyFailed(false);
     setRefreshingCatalogue(true);
     let attempt: { status: number; ok: boolean; body: (Partial<ComponentsState> & { error?: string }) | null } | undefined;
     try {
-      const response = await fetch(apiUrl('/v1/components/refresh'), { method: 'POST', headers: SELF_READ });
+      const path = sequence === undefined ? 'refresh' : 'apply/' + sequence;
+      const response = await fetch(apiUrl('/v1/components/' + path), { method: 'POST', headers: SELF_READ });
       attempt = { status: response.status, ok: response.ok, body: await response.json() };
     } catch (error) {
       if (!(error instanceof TypeError)) console.error('[ERROR] Could not check the component catalogue:', error);
+    }
+    void setup.refetch();
+    if (sequence !== undefined && !attempt?.ok) {
+      setApplyFailed(true);
+      await refetch();
+      setRefreshingCatalogue(false);
+      return;
     }
     if (reloadPlan) void updatePlan.current?.reload();
     void refetchPair({ cancelRefetch: false });
@@ -301,12 +328,18 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
     let outcome: CatalogueRefresh;
     if (attempt?.ok && attempt.body) {
       outcome = { problem: attempt.body.refresh_problem, detail: attempt.body.refresh_error };
+      if (!attempt.body.refresh_problem && !attempt.body.pending_sequence) {
+        window.dispatchEvent(new Event(MUSIC_CATALOGUE_CHANGED));
+      }
     } else if (attempt?.status === 502 && typeof attempt.body?.error === 'string' && next?.refresh_problem && attempt.body.error === next.refresh_error) {
       // The 502 body and catalogue status contain the same error for this attempt.
       outcome = { problem: next.refresh_problem, detail: next.refresh_error };
     } else {
       outcome = 'unreachable';
     }
+    // Read the profiles once, after the refreshed snapshot has become active.
+    // If the network failed, recheck the local installs against the previous snapshot.
+    void queryClient.invalidateQueries({ queryKey: ['catalogue'] });
     setRefreshOutcome({ readId: result.data?.componentsReadId, outcome });
     setRefreshingCatalogue(false);
   }
@@ -322,7 +355,7 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   const inUse = <CatalogBadge tone="accent">{text.inUse}</CatalogBadge>;
   const activePair = pair.data?.active;
   const activeId = activePair?.kind === 'native' ? activePair.engine : activePair?.kind;
-  const variants = new Map<string, { name: string; group: ModelGroup; variants: ModelVariant[] }>();
+  const variants = new Map<string, { name: string; group: ModelGroup; recipe?: MusicRecipe; variants: ModelVariant[] }>();
   const nativeEngines = profileEngines.map((engine, index) => {
     const profileRead = data?.profiles[index];
     const runtimeRead = data?.runtimes[index];
@@ -348,32 +381,37 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   for (const [engine, engineName, path, result, setPendingInstalls] of [
     ['audio.cpp', engineNames['audio.cpp'], audioCppCatalogue, audioCpp, setAudioCppPending],
     ['hotstep', engineNames.hotstep, hotstepCatalogue, hotstep, setHotstepPending],
+    ['acemusic-cpp', engineNames['acemusic-cpp'], aceMusicCatalogue, aceMusic, setAceMusicPending],
+    ['recipe-v1', engineNames['recipe-v1'], bridgeCatalogue, bridge, setBridgePending],
   ] as const) {
     if (!result.data) continue;
     const models: MusicCatalogueModel[] = result.data.models;
     let unavailableModels = 0;
     for (const model of models) {
       const [catalogueTitle, ...parts] = (model.label ?? model.name ?? model.id).split(' · ');
-      const family = familyOf(model, catalogueTitle);
+      const recipe = model.recipe;
+      const family = recipe ? undefined : familyOf(model, catalogueTitle);
       const focused = focusModel !== undefined && engine === modelFocus && (focusModel === model.id || focusModel === model.profile_id);
       const unsupported = model.supported === false || (!model.ready && !model.installing && (model.installable === false || (engine === 'hotstep' && model.install_path === null)));
       if (unsupported) unavailableModels += 1;
-      if (unsupported && family) unsupportedCount += 1;
-      if (unsupported && !showUnsupported && family && !focused) continue;
-      const name = family?.name ?? catalogueTitle;
+      if (unsupported && (family || recipe)) unsupportedCount += 1;
+      if (unsupported && !showUnsupported && (family || recipe) && !focused) continue;
+      const name = recipe?.title ?? family?.name ?? catalogueTitle;
       const title = model.profile_id?.startsWith('stable_audio_3_small_') && catalogueTitle === name ? `${name} Small` : catalogueTitle;
-      const key = family?.name ?? model.id;
+      const key = recipe ? recipeKey(recipe) : family?.name ?? model.id;
       if (focused) {
         const primary = family?.primary;
         focusedFamily = family?.name;
         modelAnchor = primary === 'local' || profileEngines.some(entry => entry.id === primary) ? primary : key;
       }
-      const entry = variants.get(key) ?? { name, group: family?.group ?? catalogueGroup(model.task), variants: [] };
+      const entry = variants.get(key) ?? { name, recipe, group: family?.group ?? (recipe?.lyrics ? 'vocals' : catalogueGroup(model.task)), variants: [] };
       if (!variants.has(key)) variants.set(key, entry);
       const quant = (parts.filter(part => part !== engineName).join(' · ') || model.quantization || '').replace(/\s*\(experimental\)/i, '')
         .replace(/\b[A-Z][a-z]+\b/g, word => text.words[word] ?? word);
-      entry.variants.push({ engine, engineName, catalogue: path, model, familyId: family?.ids[0], title, quant, unsupported, setPendingInstalls,
-        installPath: modelInstallPath(engine, model.install_path),
+      entry.variants.push({ engine, engineName: recipe ? recipeEngineName(engine, recipe) : engineName,
+        catalogue: path, model, familyId: family?.ids[0], title: recipe?.variant ?? title,
+        quant: recipe ? '' : quant, unsupported, setPendingInstalls,
+        installPath: modelInstallPath(engine, model.install_path ?? (recipe && engine === 'audio.cpp' && model.installable ? '/v1/music/audio-cpp/models/install' : undefined)),
         inUse: (activePair?.kind === 'audio_cpp' && engine === 'audio.cpp' || activePair?.kind === 'native' && activePair.engine === engine)
           && (activePair.model === model.id || activePair.model === model.profile_id),
       });
@@ -410,11 +448,23 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   };
   const checkUpdates = () => {
     void refreshCatalogue(true);
-    void setup.refetch();
-    void queryClient.invalidateQueries({ queryKey: ['catalogue', audioCppCatalogue], exact: true });
-    void queryClient.invalidateQueries({ queryKey: ['catalogue', hotstepCatalogue], exact: true });
   };
-  const upToDate = plan !== null && plan.updated.length + plan.added.length + plan.retired.length === 0;
+  // Different quants often share the same executable. Offer it once, only if
+  // all model files are already present, and use the normal install/progress UI.
+  const runtimeRows = new Map<string, ModelVariant>();
+  for (const entry of variants.values()) {
+    for (const variant of entry.variants) {
+      const { model, engine } = variant;
+      if (!model.weights_installed || model.runtime_installed !== false || !model.runtime_files?.length
+        || variant.unsupported || !variant.installPath || model.catalogue_sequence !== components?.sequence) continue;
+      const key = JSON.stringify([engine, ...model.runtime_files]);
+      const prior = runtimeRows.get(key);
+      if (!prior || (!prior.model.installing && (model.installing || variant.inUse))) {
+        runtimeRows.set(key, { ...variant, title: entry.name });
+      }
+    }
+  }
+  const upToDate = !components?.pending_sequence && !runtimeRows.size && plan !== null && plan.updated.length + plan.added.length + plan.retired.length === 0;
   const engineUpdates = plan ? [...plan.updated, ...plan.added].filter(row =>
     row.part === 'native_music_runtime' || row.part === 'engine' || row.part === 'audiocpp').length : 0;
   const localInstalled = local ? Boolean(local.executable || setup.data?.engine_ready) : setup.data?.engine_ready;
@@ -427,13 +477,26 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
   }, [rvcNeedsInstall, rvcControls, tab]);
   const audioCppFailure = !offline && audioCpp.error && !(audioCpp.error instanceof TypeError) ? failureOf('audioCppModels', audioCpp.error) : undefined;
   const hotstepFailure = !offline && hotstep.error && !(hotstep.error instanceof TypeError) ? failureOf('audioCppModels', hotstep.error) : undefined;
-  const engineRows: { id: EngineId; status: EngineStatus; failure?: Failure }[] = [
+  const managed = new Map<string, { id: EngineId; key: string; title: string; status: EngineStatus }>();
+  for (const [id, catalogue] of [['acemusic-cpp', aceMusic], ['recipe-v1', bridge]] as const) {
+    for (const model of (catalogue.data?.models ?? []) as (MusicCatalogueModel & { runtime_installed?: boolean })[]) {
+      if (!model.recipe) continue;
+      const key = id + ':' + (model.recipe.engine_key ?? id);
+      const previous = managed.get(key);
+      managed.set(key, { id, key, title: recipeEngineName(id, model.recipe), status: {
+        installed: Boolean(previous?.status.installed || model.runtime_installed || model.ready),
+        unsupported: (previous?.status.unsupported ?? true) && !model.ready && model.installable === false,
+      } });
+    }
+  }
+  const engineRows: { id: EngineId; key?: string; title?: string; status: EngineStatus; failure?: Failure }[] = [
     { id: 'local', status: { installed: localInstalled, builtIn: local?.executable_source === 'bundled',
       executable: local?.executable ?? local?.running_executable, ownBuild: local?.executable_source === 'settings' || local?.executable_source === 'environment',
       environment: local?.executable_source === 'environment', backend: local?.in_effect?.backend }, failure: localFailure },
     ...nativeEngines.map(({ id, status, failure }) => ({ id, status, failure })),
     { id: 'audio.cpp', status: { installed: audioCpp.data?.engine_installed, unsupported: unsupportedCatalogues.has('audio.cpp') }, failure: audioCppFailure },
     { id: 'hotstep', status: { installed: hotstep.data?.engine_installed, unsupported: unsupportedCatalogues.has('hotstep') }, failure: hotstepFailure },
+    ...managed.values(),
     { id: 'rvc', status: { installed: rvc?.installed, unsupported: rvc?.supported === false, reason: rvc?.reason }, failure: rvcFailure },
   ];
   const storageTitle = settingsTails[language].storage;
@@ -456,6 +519,18 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
       {offline && restartFailure && <FailureNote compact failure={restartFailure} onClose={() => setRestartFailure(null)} />}
       {skeleton ? <Skeleton lines={4} /> :
         <fieldset disabled={offline} className={`min-w-0 space-y-5 ${offline ? '[&_.animate-spin]:animate-none [&_.animate-pulse]:animate-none [&_[role=progressbar]>div]:transition-none' : ''}`}>
+          {applyFailed && <Notice role="alert" text={applyError} />}
+          {components?.pending_sequence != null && <Notice tone="info" title={newCatalogue + ' · ' + components.pending_sequence}
+            text={downloadsNote} action={{ primary: true, label: applyLabel, disabled: refreshingCatalogue,
+              run: () => void refreshCatalogue(true, components.pending_sequence!) }}>
+            {components.pending_changes?.join(' · ')}
+          </Notice>}
+          {!!components?.skipped?.length && <Notice text={skippedNote}><details>
+            <summary>{labels.details}</summary>{components.skipped.map(item => <div key={item}>{item}</div>)}
+          </details></Notice>}
+          {!!runtimeRows.size && <Notice tone="info" title={labels.engines} text={labels.needsDownload}>
+            {rows(labels.updates, [...runtimeRows.values()])}
+          </Notice>}
           <UpdatePlanView ref={updatePlan} connection="window" offline={offline} windowTitle={labels.updates}
             onPlan={setPlan} onDone={updateFinished} />
           <CatalogSegments<PageTab> value={tab} label={title} onChange={setTab} options={[
@@ -464,6 +539,11 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
             { value: 'storage', label: storageTitle },
           ]} />
 
+          {!offline && tab !== 'storage' && ([['acemusic-cpp', aceMusic], ['recipe-v1', bridge]] as const).map(([id, result]) =>
+            result.error && !(result.error instanceof TypeError) ? <div key={id}>
+              <span className={heading}>{engineNames[id]}</span>
+              <FailureNote compact failure={failureOf('engineStatus', result.error)} />
+            </div> : null)}
           <section ref={modelPanel} aria-label={labels.shortNav} hidden={tab !== 'models'} className="space-y-5">
             {pairFailure && <FailureNote compact failure={pairFailure} />}
             {modelGroups.map(group => (
@@ -494,7 +574,8 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
                     .sort(([a], [b]) => familyOrder(a) - familyOrder(b))
                     .map(([key, entry]) => (
                       <li key={key} data-model={key} className="rounded-xl border border-zinc-200 dark:border-white/10">
-                        {entry.variants.length > 1 && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
+                        {(entry.recipe || entry.variants.length > 1) && <h4 className="px-3 pt-2 text-sm font-semibold">{entry.name}</h4>}
+                        {entry.recipe?.attribution && <div className="px-3 pt-1"><RecipeAttribution recipe={entry.recipe} /></div>}
                         {rows(entry.name, entry.variants)}
                       </li>
                     ))}
@@ -518,12 +599,12 @@ export function EnginesAndUpdates({ focus = '', ownStatus, ownDetails, storage, 
 
           <section ref={enginePanel} aria-label={labels.engines} hidden={tab !== 'engines'} className="space-y-3">
             <ul className="divide-y divide-zinc-100 rounded-xl border border-zinc-200 px-3 dark:divide-white/10 dark:border-white/10">
-              {engineRows.map(({ id, status, failure }) => {
+              {engineRows.map(({ id, key, title, status, failure }) => {
                 if (status.unsupported && !showUnsupported && engineFocus !== id) return null;
                 const hasDetails = status.executable || status.backend || status.unsupported || id === 'rvc' && rvcNeedsInstall;
-                return <li key={id} data-engine={id} className="space-y-2 py-3">
+                return <li key={key ?? id} data-engine={id} className="space-y-2 py-3">
                   <div className="flex flex-wrap items-center gap-2">
-                    <h3 className={heading}>{engineNames[id]}</h3>
+                    <h3 className={heading}>{title ?? engineNames[id]}</h3>
                     <CatalogBadge tone={status.installed && !status.unsupported ? 'good' : 'muted'}>
                       {status.unsupported ? labels.unsupportedEngine : status.installed === undefined ? unknownStatus : status.installed ? text.ready : text.notInstalled}
                     </CatalogBadge>

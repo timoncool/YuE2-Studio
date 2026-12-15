@@ -15,6 +15,8 @@ use serde::{Deserialize, Serialize};
 
 use crate::downloads::{Asset, Downloader};
 
+pub(crate) mod vocal;
+
 /// One size of the model.
 #[derive(Debug, Clone, Copy, Serialize)]
 pub struct Size {
@@ -318,6 +320,8 @@ pub struct Run {
     pub notes: usize,
     /// When this track's run began, in milliseconds since the Unix epoch.
     pub started_ms: u64,
+    #[serde(skip)]
+    pub finished_ms: Option<u64>,
     pub done: bool,
     pub error: Option<String>,
     /// The MIDI file on this computer, once written.
@@ -339,8 +343,12 @@ pub struct Batch {
 }
 
 impl Run {
+    pub fn elapsed_ms(&self, now: u64) -> u64 {
+        self.finished_ms.unwrap_or(now).saturating_sub(self.started_ms)
+    }
+
     pub fn progress(&self) -> f64 {
-        if self.done && self.error.is_none() {
+        if self.done && self.stage == "done" && self.error.is_none() {
             1.0
         } else if self.chunks_total == 0 {
             0.0
@@ -458,6 +466,23 @@ impl Events {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stopped_midi_keeps_the_actual_fraction_and_elapsed_time() {
+        let mut run = Run {
+            song_id: None, title: String::new(), size: "vocal", stage: "transcribing",
+            chunks_done: 1, chunks_total: 2, notes: 331, started_ms: 1000, finished_ms: None,
+            done: false, error: None, file: None, batch: None,
+        };
+        assert_eq!(run.elapsed_ms(1200), 200);
+        run.done = true;
+        run.stage = "stopped";
+        run.finished_ms = Some(1500);
+        assert_eq!(run.progress(), 0.5);
+        assert_eq!(run.elapsed_ms(17000), 500);
+        run.stage = "done";
+        assert_eq!(run.progress(), 1.);
+    }
 
     #[test]
     fn the_transcribers_events_become_notes() {

@@ -874,6 +874,12 @@ pub fn profile_components(profile_id: &str) -> Vec<String> {
 /// the fine-tune they call their choice.
 pub const PRESET_DECODER: &str = "vae-rs-x3-v1";
 pub const PRESET_MODEL: &str = "rs-tw-2.0x0.75";
+pub const FTW_MODEL: &str = "rs-ftw-4.6b";
+pub const FTW_V2_MODEL: &str = "rs-ftw-4.6b-v2";
+pub fn is_ftw(id: &str) -> bool {
+    matches!(id, FTW_MODEL | FTW_V2_MODEL)
+}
+pub const FTW_DECODER: &str = "vae-rs-x3-v2";
 
 /// `ids` with `decoder` as their one decoder: any other decoder among them gives way to it.
 pub fn with_decoder(ids: &[String], decoder: &str) -> Vec<String> {
@@ -1032,6 +1038,26 @@ fn precision(filename: &str) -> &str {
 mod tests {
     use super::*;
 
+    // These fixtures exercise file length only. Unlike Unix, NTFS reserves the
+    // entire length unless the file is marked sparse before extending it.
+    fn sized_fixture(path: std::path::PathBuf, bytes: u64) {
+        let file = fs::File::create(path).unwrap();
+        #[cfg(windows)]
+        {
+            use std::os::windows::io::AsRawHandle;
+            use windows_sys::Win32::System::{IO::DeviceIoControl, Ioctl::FSCTL_SET_SPARSE};
+            let mut returned = 0;
+            // SAFETY: live synchronous file handle, no input or output buffer.
+            // On a filesystem without sparse support set_len still works.
+            unsafe {
+                let _ = DeviceIoControl(file.as_raw_handle(), FSCTL_SET_SPARSE,
+                    std::ptr::null(), 0, std::ptr::null_mut(), 0, &mut returned, std::ptr::null_mut());
+            }
+        }
+        file.set_len(bytes).unwrap();
+        assert_eq!(file.metadata().unwrap().len(), bytes);
+    }
+
     #[test]
     fn a_hand_picked_set_equal_to_a_declared_one_is_that_set() {
         let ids = |list: &[&str]| list.iter().map(|id| id.to_string()).collect::<Vec<_>>();
@@ -1111,7 +1137,7 @@ mod tests {
             hub: Arc::default(),
         };
         for component in components().iter().filter(|component| ["backbone-q8", "vae-f32", COMPANION].contains(&component.id)) {
-            fs::File::create(root.join(component.filename)).unwrap().set_len(component.bytes).unwrap();
+            sized_fixture(root.join(component.filename), component.bytes);
         }
         fs::write(root.join("SheetSage2-Q8_0.gguf"), b"the single-file release").unwrap();
         let files = manager.installed_profile_files("quality-q8").unwrap();
@@ -1119,7 +1145,7 @@ mod tests {
         let status = status_snapshot(root.clone(), None, Some(InstallRequest { profile_id: Some("quality-q8".into()), component_ids: vec![] }));
         assert!(status.ready && status.download_pending > 0);
         let head = components().into_iter().find(|component| component.id == "transcriber-q8").unwrap();
-        fs::File::create(root.join(head.filename)).unwrap().set_len(head.bytes).unwrap();
+        sized_fixture(root.join(head.filename), head.bytes);
         let status = status_snapshot(root.clone(), None, None);
         assert!(!status.components.iter().any(|component| component.id == "transcriber-q8" && component.installed), "SheetSage2 without its MERT transcribes nothing");
         assert!(manager.installed_profile_files("quality-q8").unwrap().transcriber.is_none());
@@ -1142,7 +1168,7 @@ mod tests {
             hub: Arc::default(),
         };
         for component in components().iter().filter(|component| ["backbone-q8", "vae-f32", COMPANION].contains(&component.id)) {
-            fs::File::create(root.join(component.filename)).unwrap().set_len(component.bytes).unwrap();
+            sized_fixture(root.join(component.filename), component.bytes);
         }
         assert!(profiles().iter().all(|profile| !profile.components.iter().any(|id| id.starts_with("vae-rs"))), "no set carries the decoder");
         assert_eq!(manager.installed_profile_files("quality-q8").unwrap().vae_decoder, None);
@@ -1159,7 +1185,7 @@ mod tests {
         let decoder = components().into_iter().find(|component| component.id == "vae-rs-x3-v1").unwrap();
         assert_eq!(decoder.kind, "vae-decoder");
         fs::create_dir_all(root.join(decoder.filename).parent().unwrap()).unwrap();
-        fs::File::create(root.join(decoder.filename)).unwrap().set_len(decoder.bytes).unwrap();
+        sized_fixture(root.join(decoder.filename), decoder.bytes);
         assert_eq!(manager.installed_component_files(&with_decoder).unwrap().vae_decoder.as_deref(), Some(decoder.filename));
         assert!(manager.decoder_to_fetch(None, Some(&with_decoder)).is_none());
         assert_eq!(manager.arrived_bytes("vae-rs-x3-v1"), decoder.bytes);
@@ -1192,9 +1218,9 @@ mod tests {
     fn the_single_file_transcriber_is_cleared_and_a_head_goes_with_its_mert() {
         let root = std::env::temp_dir().join(format!("yue2-retired-{}", uuid::Uuid::now_v7()));
         fs::create_dir_all(&root).unwrap();
-        fs::File::create(root.join("SheetSage2-Q8_0.gguf")).unwrap().set_len(957571488).unwrap();
+        sized_fixture(root.join("SheetSage2-Q8_0.gguf"), 957571488);
         fs::write(root.join("SheetSage2-Q6_K.gguf"), b"old").unwrap();
-        fs::File::create(root.join("SheetSage2-F32.gguf")).unwrap().set_len(228738176).unwrap();
+        sized_fixture(root.join("SheetSage2-F32.gguf"), 228738176);
         remove_retired_files(&root);
         assert!(!root.join("SheetSage2-Q8_0.gguf").exists() && !root.join("SheetSage2-Q6_K.gguf").exists());
         assert!(root.join("SheetSage2-F32.gguf").exists(), "the current head keeps its name and size");
@@ -1228,8 +1254,8 @@ mod tests {
         let size = |id: &str| catalog.iter().find(|component| component.id == id).unwrap().bytes;
         fs::write(root.join("YuE2-3B-Q6_K.gguf"), b"weights").unwrap();
         assert!(!manager.picked_components_installed(&picked), "a file of another size is not the published one");
-        fs::File::create(root.join("YuE2-3B-Q6_K.gguf")).unwrap().set_len(size("backbone-q6")).unwrap();
-        fs::File::create(root.join("YuE2-Vae-F32.gguf")).unwrap().set_len(size("vae-f32")).unwrap();
+        sized_fixture(root.join("YuE2-3B-Q6_K.gguf"), size("backbone-q6"));
+        sized_fixture(root.join("YuE2-Vae-F32.gguf"), size("vae-f32"));
         assert!(manager.picked_components_installed(&picked));
         assert!(manager.installed_component_files(&picked).is_err());
         let _ = fs::remove_dir_all(root);

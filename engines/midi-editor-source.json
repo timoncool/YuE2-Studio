@@ -1,7 +1,7 @@
 {
   "repository": "https://github.com/timoncool/signal.git",
   "branch": "studio",
-  "commit": "d40becac58cc4845a503fe5dff40649700ac0623",
+  "commit": "0ae55fa3a0f4b91d9a040692fad3cfa1c5d0f6a9",
   "upstream": "https://github.com/ryohey/signal",
   "license": "MIT (code); A320U SoundFonts GPL-2.0",
   "shipped_as": "app/public/midi-editor"

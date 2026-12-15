@@ -25,7 +25,7 @@ const run = (over: Record<string, unknown>) => ({
 });
 const state = (over: Record<string, unknown> = {}) => ({ datasets: [], runs: [], active: null, ...over }) as never;
 
-function studio(cuda = true, extra: Record<string, (init?: RequestInit) => Response> = {}) {
+function studio(cuda = true, extra: Record<string, (init?: RequestInit) => Response | Promise<Response>> = {}) {
   const request = vi.fn(async (url: string, init?: RequestInit) => {
     if (url === '/v1/training/rvc-burn' && !init?.method) {
       return Response.json({ ready: true, cuda, missing: [], installable: true, missing_bytes: 0, download: null });
@@ -113,6 +113,67 @@ it('removes a recording from the set', async () => {
   await flush();
   expect(request.mock.calls.some(([url, init]) => url === '/v1/training/datasets/one/items/a' && init?.method === 'DELETE')).toBe(true);
   expect(host.textContent).not.toContain('Collected');
+});
+
+it('confirms removing an interrupted run without targeting its recording set or installed voice', async () => {
+  const route = 'DELETE /v1/training/runs/interrupted?interrupted_rvc=true';
+  const request = studio(false, { [route]: () => new Response(null, { status: 204 }) });
+  const interrupted = run({ id: 'interrupted', status: 'interrupted', rvc_voice_id: 'installed-voice' });
+  const { onRefresh } = await render(state({
+    datasets: [set('one', 'Anna', '2', [item('a', 40)])],
+    runs: [interrupted, run({ id: 'singable', rvc_voice_id: 'installed-voice', created_at: '3' })],
+  }));
+  host.querySelector('details')!.open = true;
+  click(button('Remove training run'));
+  expect(host.textContent).toContain('Recordings and installed voices will stay');
+  click(button('cancel'));
+  expect(request.mock.calls.some(([, init]) => init?.method === 'DELETE')).toBe(false);
+
+  click(button('Remove training run'));
+  click(button('delete'));
+  await flush();
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE').map(([url]) => url))
+    .toEqual(['/v1/training/runs/interrupted?interrupted_rvc=true']);
+  expect(onRefresh).toHaveBeenCalledTimes(1);
+  expect(button('Sing with this voice')).toBeDefined();
+});
+
+it('never offers removal for active, successful, failed or non-RVC runs', async () => {
+  studio();
+  const runs = [
+    run({ id: 'active', status: 'interrupted' }),
+    run({ id: 'running', status: 'running' }),
+    run({ id: 'done' }),
+    run({ id: 'completed', status: 'completed' }),
+    run({ id: 'failed', status: 'failed' }),
+    run({ id: 'lora', engine: 'yue2-cpp', status: 'cancelled' }),
+  ];
+  await render(state({ runs, active: 'active' }));
+  expect(button('Remove training run')).toBeUndefined();
+});
+
+it('keeps the cancelled run and reports a rejected deletion from a stale list', async () => {
+  let respond!: (value: Response) => void;
+  const pending = new Promise<Response>(resolve => { respond = resolve; });
+  const route = 'DELETE /v1/training/runs/cancelled?interrupted_rvc=true';
+  const request = studio(true, { [route]: () => pending });
+  const { onRefresh } = await render(state({
+    runs: [run({ id: 'cancelled', status: 'cancelled', name: 'Old attempt' })],
+    active: 'other-run',
+  }));
+  host.querySelector('details')!.open = true;
+  click(button('Remove training run'));
+  click(button('delete'));
+  expect(button('Remove training run').disabled).toBe(true);
+  expect(request.mock.calls.filter(([, init]) => init?.method === 'DELETE')).toHaveLength(1);
+
+  respond(Response.json({ error: 'stop the run before removing it' }, { status: 400 }));
+  await flush();
+  expect(host.textContent).toContain('Could not remove the training run.');
+  expect(host.textContent).toContain('stop the run before removing it');
+  expect(host.textContent).toContain('Old attempt');
+  expect(button('Remove training run').disabled).toBe(false);
+  expect(onRefresh).not.toHaveBeenCalled();
 });
 
 it('shows the running training with its progress and cancels it', async () => {

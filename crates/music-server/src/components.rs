@@ -85,6 +85,10 @@ pub(crate) struct ModelSet {
     pub advanced: bool,
     /// File ids by the role the engine gives them (`dit`, `lm`, ...).
     pub roles: BTreeMap<String, String>,
+    /// Optional versioned, declarative music profile. Unknown schemas are ignored
+    /// independently, so an older client can still use the rest of this snapshot.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub recipe: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Clone, Serialize)]
@@ -100,6 +104,12 @@ pub(crate) struct Catalogue {
     /// The RVC voice catalogue, checked by `rvc_catalog` when it is read.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub voices: Option<serde_json::Value>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub adapter_catalog: Option<crate::adapters::CatalogFileFormat>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub community_models: Option<crate::community::CatalogFile>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub training_schemas: Option<serde_json::Value>,
     /// Entries this studio cannot use (an unknown kind, a set without a role it needs), left out.
     #[serde(skip)]
     pub skipped: Vec<String>,
@@ -108,6 +118,8 @@ pub(crate) struct Catalogue {
 #[derive(Debug, Clone, Serialize)]
 pub(crate) struct State {
     pub sequence: u64,
+    pub pending_sequence: Option<u64>,
+    pub pending_changes: Vec<String>,
     pub published: String,
     /// Where the catalogue in use came from: `built-in` or `downloaded`.
     pub source: &'static str,
@@ -158,6 +170,8 @@ fn worst(problems: &[RefreshProblem]) -> RefreshProblem {
 }
 
 struct Loaded {
+    community: std::sync::OnceLock<&'static [crate::community::Model]>,
+    adapters: std::sync::OnceLock<Arc<crate::adapters::AdapterIndex>>,
     catalogue: Catalogue,
     source: &'static str,
     assets: Mutex<HashMap<String, &'static Asset>>,
@@ -175,16 +189,38 @@ pub(crate) struct AssetPin {
 // catalogue is replaced. Equal URL text can name different files in different snapshots.
 static ASSET_PINS: LazyLock<Mutex<HashMap<(usize, usize), AssetPin>>> = LazyLock::new(Mutex::default);
 
+pub(crate) fn register_pin(url: &'static str, pin: AssetPin) {
+    ASSET_PINS.lock().expect("component asset pins").insert((url.as_ptr() as usize, url.len()), pin);
+}
+
 pub(crate) fn asset_pin(url: &str) -> Option<AssetPin> {
     ASSET_PINS.lock().expect("component asset pins").get(&(url.as_ptr() as usize, url.len())).copied()
 }
 
+#[derive(Clone)]
 pub(crate) struct ModelSets {
     loaded: Arc<Loaded>,
     engine: &'static str,
 }
 
 impl ModelSets {
+    #[cfg(test)]
+    pub(crate) fn fixture(engine: &'static str, mut table: serde_json::Value) -> Self {
+        table["product"] = serde_json::json!(PRODUCT);
+        table["sequence"] = serde_json::json!(123);
+        table["published"] = serde_json::json!("2026-12-14");
+        let catalogue = parse(&serde_json::to_vec(&table).unwrap()).unwrap();
+        assert!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
+        Self { loaded: Loaded::new(catalogue, "fixture"), engine }
+    }
+    pub(crate) fn asset(&self, id: &str) -> Result<&'static Asset> {
+        self.loaded.asset(id)?.with_context(|| format!("Missing catalogue component {id}"))
+    }
+
+    pub(crate) fn sequence(&self) -> u64 {
+        self.loaded.catalogue.sequence
+    }
+
     pub(crate) fn same_snapshot(&self, other: &Self) -> bool {
         Arc::ptr_eq(&self.loaded, &other.loaded)
     }
@@ -204,7 +240,17 @@ impl ModelSets {
 
 impl Loaded {
     fn new(catalogue: Catalogue, source: &'static str) -> Arc<Self> {
-        Arc::new(Self { catalogue, source, assets: Default::default(), shas: Default::default(), contents: Default::default() })
+        Arc::new(Self { catalogue, source, community: Default::default(), adapters: Default::default(), assets: Default::default(), shas: Default::default(), contents: Default::default() })
+    }
+
+    fn community_models(&self) -> Option<&'static [crate::community::Model]> {
+        let data = self.catalogue.community_models.as_ref()?;
+        Some(*self.community.get_or_init(|| data.clone().into_models()))
+    }
+
+    fn adapter_index(&self) -> Option<Arc<crate::adapters::AdapterIndex>> {
+        let data = self.catalogue.adapter_catalog.as_ref()?;
+        Some(self.adapters.get_or_init(|| Arc::new(data.clone().into_index())).clone())
     }
 
     fn asset(&self, id: &str) -> Result<Option<&'static Asset>> {
@@ -229,7 +275,7 @@ impl Loaded {
             note: leak(&file.note),
         }));
         let pin = AssetPin { sha256: leak(&file.sha256.to_ascii_lowercase()), bytes: file.bytes };
-        ASSET_PINS.lock().expect("component asset pins").insert((asset.url.as_ptr() as usize, asset.url.len()), pin);
+        register_pin(asset.url, pin);
         assets.insert(id.to_owned(), asset);
         Ok(Some(asset))
     }
@@ -322,6 +368,12 @@ fn parse(json: &[u8]) -> Result<Catalogue> {
         #[serde(default)]
         voices: Option<serde_json::Value>,
         #[serde(default)]
+        adapter_catalog: Option<crate::adapters::CatalogFileFormat>,
+        #[serde(default)]
+        community_models: Option<crate::community::CatalogFile>,
+        #[serde(default)]
+        training_schemas: Option<serde_json::Value>,
+        #[serde(default)]
         engines: Option<serde_json::Value>,
     }
     let raw: Raw = serde_json::from_slice(json).context("read the component catalogue")?;
@@ -365,13 +417,32 @@ fn parse(json: &[u8]) -> Result<Catalogue> {
                 skipped.push(format!("set {engine}/{}: no model files", set.id));
             } else if !set.label.contains_key("en") {
                 skipped.push(format!("set {engine}/{}: no English name", set.id));
+            } else if let Err(error) = crate::music_recipes::validate_set(&engine, &set) {
+                skipped.push(format!("recipe {engine}/{}: {error}", set.id));
             } else {
                 usable.push(set);
             }
         }
         sets.insert(engine, usable);
     }
-    Ok(Catalogue { product: raw.product, sequence: raw.sequence, published: raw.published, files, sets, engines: raw.engines, voices: raw.voices, skipped })
+    if let Some(data) = &raw.adapter_catalog {
+        data.validate()?;
+    }
+    if let Some(data) = &raw.community_models {
+        data.validate()?;
+    }
+    let training_schemas = raw.training_schemas.filter(|data| {
+        if crate::training::valid_catalogue(data) {
+            return true;
+        }
+        skipped.push("training_schemas: unsupported or ambiguous trainer definitions".into());
+        false
+    });
+    Ok(Catalogue { product: raw.product, sequence: raw.sequence, published: raw.published, files, sets, engines: raw.engines, voices: raw.voices, adapter_catalog: raw.adapter_catalog, community_models: raw.community_models, training_schemas, skipped })
+}
+
+pub(crate) fn training_schemas() -> Option<serde_json::Value> {
+    current().catalogue.training_schemas.clone()
 }
 
 /// The signed copy built into this binary.
@@ -383,10 +454,19 @@ fn built_in() -> Arc<Loaded> {
 }
 
 struct CatalogueStore {
+    pending: Mutex<Option<Pending>>,
     current: RwLock<Option<Arc<Loaded>>>,
     publication: tokio::sync::Mutex<()>,
     checked: Mutex<Option<(i64, &'static str)>>,
     refresh_status: Mutex<RefreshStatus>,
+}
+
+#[derive(Clone)]
+struct Pending {
+    sequence: u64,
+    changes: Vec<String>,
+    json: axum::body::Bytes,
+    signature: axum::body::Bytes,
 }
 
 #[derive(Debug, PartialEq, Eq)]
@@ -405,6 +485,7 @@ struct RefreshStatus {
 impl CatalogueStore {
     const fn new() -> Self {
         Self {
+            pending: Mutex::new(None),
             current: RwLock::new(None),
             publication: tokio::sync::Mutex::const_new(()),
             checked: Mutex::new(None),
@@ -520,6 +601,22 @@ impl CatalogueStore {
         Ok(if changed { Publication::Published } else { Publication::Current })
     }
 
+    fn pending_sequence(&self) -> Option<u64> {
+        let active = self.current().catalogue.sequence;
+        self.pending.lock().unwrap().as_ref().map(|p| p.sequence).filter(|seq| *seq > active)
+    }
+
+    async fn accept(&self, sequence: u64, directory: impl FnOnce() -> Result<PathBuf>) -> Result<()> {
+        let pending = self.pending.lock().unwrap().as_ref().filter(|p| p.sequence == sequence)
+            .cloned().context("Check the available catalogue version again.")?;
+        let verified = verify(&pending.json, &pending.signature)?;
+        ensure!(verified.sequence == sequence, "Different catalogue version");
+        let result = self.publish(&pending.json, &pending.signature, verified, directory).await?;
+        ensure!(!matches!(result, Publication::Stale { .. }), "An older catalogue cannot replace this version");
+        self.pending.lock().unwrap().take_if(|p| p.sequence == sequence);
+        Ok(())
+    }
+
     async fn refresh_from<F>(
         &self,
         urls: &[&'static str],
@@ -551,6 +648,24 @@ impl CatalogueStore {
             let attempt = (chrono::Utc::now().timestamp(), url);
             checked.get_or_insert(attempt);
             let sequence = catalogue.sequence;
+            // Checking for updates (including the periodic watcher and RVC)
+            // never activates a new engine or a new form on the user's behalf.
+            // A same-version repair still uses the normal publication path.
+            if sequence > self.current().catalogue.sequence {
+                {
+                    let mut pending = self.pending.lock().unwrap();
+                    if pending.as_ref().is_none_or(|p| p.sequence < sequence) {
+                        let before = self.current();
+                        let changes = catalogue_changes(&before.catalogue, &catalogue);
+                        *pending = Some(Pending { sequence, changes, json, signature });
+                    }
+                }
+                *self.checked.lock().unwrap() = Some(attempt);
+                let mut status = self.refresh_status.lock().unwrap();
+                status.problem = None;
+                status.code = None;
+                return Ok(());
+            }
             match self.publish(&json, &signature, catalogue, &directory).await {
                 Ok(Publication::Published) => {
                     *self.checked.lock().expect("component check") = Some(attempt);
@@ -624,12 +739,33 @@ pub(crate) const REQUIRED: &[&str] = &[
     "llama-cuda", "llama-cuda-runtime", "llama-cuda12", "llama-cuda12-runtime", "llama-vulkan", "llama-cpu",
     "htdemucs-6s", "roformer", "apollo", "rvc-f16",
     "yue2-convrot-base", "yue2-vae-encoder", "yue2-semantic-tokenizer", "yue2-sheetsage", "yue2-lyric-aligner",
-    "moss-audio", "moss-lm", "moss-lm-q4", "beat-this", "ruach-rs-tw-2.0x0.75", "ruach-rs-fw-2.4x0.75",
+    "moss-audio", "moss-lm", "moss-lm-q4", "beat-this", "ruach-rs-tw-2.0x0.75", "ruach-rs-fw-2.4x0.75", "ruach-rs-ftw-4.6b", "ruach-rs-ftw-4.6b-v2",
     "muscriptor-small-config", "muscriptor-small-model", "muscriptor-medium-config", "muscriptor-medium-model",
     "muscriptor-large-config", "muscriptor-large-model", "rosvot",
 ];
 
 /// A file this build downloads by id: one of `REQUIRED`.
+/// A small immutable pack lives as long as the download tasks using it. Only
+/// replace the cached slice when the signed snapshot actually changes.
+pub(crate) struct Pack(std::sync::Mutex<Option<(Arc<Loaded>, &'static [Asset])>>);
+
+impl Pack {
+    pub(crate) const fn new() -> Self { Self(std::sync::Mutex::new(None)) }
+
+    pub(crate) fn get(&self, assemble: impl FnOnce(&dyn Fn(&str) -> &'static Asset) -> Vec<Asset>) -> &'static [Asset] {
+        let mut saved = self.0.lock().expect("component pack");
+        let loaded = current();
+        if let Some((old, files)) = saved.as_ref() && Arc::ptr_eq(old, &loaded) { return files; }
+        let resolve = |id: &str| {
+            debug_assert!(REQUIRED.contains(&id), "{id} is not in components::REQUIRED");
+            loaded.asset(id).ok().flatten().or_else(|| built_in().asset(id).ok().flatten()).expect("required component")
+        };
+        let pack: &'static [Asset] = Box::leak(assemble(&resolve).into_boxed_slice());
+        *saved = Some((loaded, pack));
+        pack
+    }
+}
+
 pub(crate) fn required(id: &str) -> &'static Asset {
     debug_assert!(REQUIRED.contains(&id), "{id} is not in components::REQUIRED");
     asset(id).unwrap_or_else(|error| panic!("{error:#}"))
@@ -707,6 +843,14 @@ pub(crate) fn files_under(prefix: &str) -> Vec<(String, FileEntry)> {
 }
 
 
+pub(crate) fn community_models() -> Option<&'static [crate::community::Model]> {
+    both().into_iter().find_map(|loaded| loaded.community_models())
+}
+
+pub(crate) fn adapter_index() -> Option<Arc<crate::adapters::AdapterIndex>> {
+    both().into_iter().find_map(|loaded| loaded.adapter_index())
+}
+
 /// The RVC voice catalogue in use, as JSON.
 pub(crate) fn voices() -> Option<String> {
     both().into_iter().find_map(|loaded| loaded.catalogue.voices.as_ref().map(serde_json::Value::to_string))
@@ -727,11 +871,65 @@ pub(crate) fn sequence() -> u64 {
     current().catalogue.sequence
 }
 
+pub(crate) fn pending_sequence() -> Option<u64> {
+    CATALOGUES.pending_sequence()
+}
+
+fn catalogue_changes(before: &Catalogue, after: &Catalogue) -> Vec<String> {
+    let changed = |id: &str| before.files.get(id).map(|f| &f.sha256) != after.files.get(id).map(|f| &f.sha256);
+    let mut labels = std::collections::BTreeSet::new();
+    for (engine, sets) in &after.sets {
+        for set in sets {
+            let old = before.sets.get(engine).and_then(|items| items.iter().find(|s| s.id == set.id));
+            let recipe = set.recipe.as_ref();
+            let runtime = recipe.and_then(|r| r["runtimes"].as_object()).into_iter().flat_map(|r| r.values())
+                .filter_map(|ids| ids.as_array()).flatten().filter_map(|id| id.as_str()).any(changed);
+            if runtime || set.roles.values().any(|id| changed(id))
+                || old.is_none_or(|s| s.recipe != set.recipe || s.roles != set.roles || s.label != set.label) {
+                let title = recipe.and_then(|r| r["title"].as_str()).unwrap_or(&set.label["en"]);
+                let name = recipe.and_then(|r| r["engine_title"].as_str()).unwrap_or(engine);
+                labels.insert(format!("{title} · {name}"));
+            }
+        }
+    }
+    for (engine, sets) in &before.sets {
+        for set in sets {
+            if after.sets.get(engine).is_some_and(|items| items.iter().any(|s| s.id == set.id)) {
+                continue;
+            }
+            let recipe = set.recipe.as_ref();
+            let title = recipe.and_then(|r| r["title"].as_str()).unwrap_or(&set.label["en"]);
+            let name = recipe.and_then(|r| r["engine_title"].as_str()).unwrap_or(engine);
+            labels.insert(format!("− {title} · {name}"));
+        }
+    }
+    if before.voices != after.voices { labels.insert("RVC".into()); }
+    if serde_json::to_value(&before.community_models).ok() != serde_json::to_value(&after.community_models).ok() {
+        labels.insert("Community".into());
+    }
+    // An explicitly empty section offers the same trainers as an absent
+    // section. A skipped section is already removed by parse().
+    fn trainer_rows(catalogue: &Catalogue) -> Option<&[serde_json::Value]> {
+        catalogue.training_schemas.as_ref()?.as_array().filter(|rows| !rows.is_empty()).map(Vec::as_slice)
+    }
+    if trainer_rows(before) != trainer_rows(after) { labels.insert("Training".into()); }
+    if serde_json::to_value(&before.adapter_catalog).ok() != serde_json::to_value(&after.adapter_catalog).ok() {
+        labels.insert("LoRA".into());
+    }
+    if before.engines != after.engines { labels.insert("Runtime".into()); }
+    labels.into_iter().collect()
+}
+
 pub(crate) fn state() -> State {
     let loaded = current();
+    let (pending_sequence, pending_changes) = CATALOGUES.pending.lock().unwrap().as_ref()
+        .filter(|p| p.sequence > loaded.catalogue.sequence)
+        .map(|p| (Some(p.sequence), p.changes.clone())).unwrap_or_default();
     let checked = *CATALOGUES.checked.lock().expect("component check");
     let refresh = CATALOGUES.refresh_status.lock().expect("component refresh status");
     State {
+        pending_sequence,
+        pending_changes,
         sequence: loaded.catalogue.sequence,
         published: loaded.catalogue.published.clone(),
         source: loaded.source,
@@ -822,7 +1020,7 @@ pub(crate) fn load_downloaded() {
 
 /// Download the published catalogue, check its signature and keep it when it is newer.
 /// The addresses are tried in order until a verified catalogue advances the sequence or repairs the cache.
-pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
+async fn fetch_signed(http: &reqwest::Client, url: &str) -> Result<(axum::body::Bytes, axum::body::Bytes, Catalogue)> {
     let fetch = |url: String| async move {
         let response = http.get(&url).header("Cache-Control", "no-cache").send().await
             .with_context(|| format!("download {url}"))?.error_for_status()?;
@@ -830,12 +1028,14 @@ pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
         ensure!(bytes.len() <= LIMIT, "{url} is larger than {LIMIT} bytes");
         anyhow::Ok(bytes)
     };
-    let read = |url: &'static str| async move {
-        let json = fetch(url.to_owned()).await?;
-        let signature = fetch(format!("{url}.sig")).await?;
-        let catalogue = verify(&json, &signature)?;
-        Ok((json, signature, catalogue))
-    };
+    let json = fetch(url.to_owned()).await?;
+    let signature = fetch(format!("{url}.sig")).await?;
+    let catalogue = verify(&json, &signature)?;
+    Ok((json, signature, catalogue))
+}
+
+pub(crate) async fn refresh(http: &reqwest::Client) -> Result<State> {
+    let read = |url: &'static str| fetch_signed(http, url);
     let directory = || crate::studio_data_root().map(|root| cache_dir(&root)).context("missing studio data folder");
     CATALOGUES.refresh_from(URLS, read, directory).await?;
     Ok(state())
@@ -864,6 +1064,14 @@ pub(crate) async fn status() -> axum::Json<State> {
     axum::Json(state())
 }
 
+pub(crate) async fn apply_pending(axum::extract::Path(sequence): axum::extract::Path<u64>)
+    -> Result<axum::Json<State>, (axum::http::StatusCode, axum::Json<crate::ApiError>)> {
+    CATALOGUES.accept(sequence, || crate::studio_data_root().map(|root| cache_dir(&root))
+        .context("missing studio data folder")).await
+        .map_err(|e| crate::api_error(axum::http::StatusCode::CONFLICT, format!("{e:#}")))?;
+    Ok(axum::Json(state()))
+}
+
 pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::StatusCode, axum::Json<crate::ApiError>)> {
     refresh(&crate::net::download_client())
         .await
@@ -874,6 +1082,10 @@ pub(crate) async fn refresh_now() -> Result<axum::Json<State>, (axum::http::Stat
             (axum::http::StatusCode::BAD_GATEWAY, axum::Json(crate::ApiError { error, code }))
         })
 }
+
+#[cfg(all(test, windows))]
+#[path = "recipe_release.rs"]
+mod recipe_release;
 
 #[cfg(test)]
 mod tests {
@@ -1073,6 +1285,12 @@ mod tests {
             }
             store.refresh_from(&SOURCES, read, directory).await?;
 
+            if !repair_pending {
+                assert_eq!(store.pending_sequence(), Some(24));
+                assert!(!dir.path().join(SNAPSHOT).exists());
+                assert_eq!(store.checked.lock().unwrap().unwrap().1, "raw");
+                continue;
+            }
             assert_eq!(store.current().catalogue.sequence, 24);
             assert_eq!(store.checked.lock().unwrap().unwrap().1, "raw");
             let bytes = std::fs::read(dir.path().join(SNAPSHOT))?;
@@ -1192,13 +1410,216 @@ mod tests {
     }
 
     #[test]
+    fn community_snapshot_keeps_the_original_download_and_rejects_duplicate_paths() -> Result<()> {
+        let mut raw: serde_json::Value = serde_json::from_slice(BUILT_IN)?;
+        raw["community_models"] = serde_json::from_str(include_str!("../../../config/community-models.json"))?;
+        let load = |raw: &serde_json::Value| -> Result<_> {
+            Ok(Loaded::new(parse(&serde_json::to_vec(raw)?)?, "test"))
+        };
+        let models = load(&raw)?.community_models().unwrap();
+        let first = &models[0].files[0];
+        raw["community_models"]["models"][0]["files"][0]["sha256"] = "a".repeat(64).into();
+        let next = load(&raw)?.community_models().unwrap();
+        let changed = &next[0].files[0];
+        assert_eq!(first.asset.url, changed.asset.url);
+        assert_ne!(first.sha256, changed.sha256);
+        assert_eq!(asset_pin(first.asset.url).unwrap().sha256, first.sha256);
+        assert_eq!(asset_pin(changed.asset.url).unwrap().sha256, changed.sha256);
+        for bad in ["../bad.gguf".to_owned(), first.asset.id.to_ascii_uppercase().replace(".GGUF", ".gguf")] {
+            raw["community_models"]["models"][0]["files"][1]["file"] = bad.into();
+            assert!(load(&raw).is_err());
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn adapter_index_tracks_the_snapshot_and_rejects_bad_pins() -> Result<()> {
+        let mut raw: serde_json::Value = serde_json::from_slice(BUILT_IN)?;
+        raw.as_object_mut().unwrap().remove("adapter_catalog");
+        let load = |raw: &serde_json::Value| -> Result<_> {
+            Ok(Loaded::new(parse(&serde_json::to_vec(raw)?)?, "test"))
+        };
+        assert!(load(&raw)?.adapter_index().is_none());
+        raw["adapter_catalog"] = serde_json::from_str(include_str!("../../../config/adapter-catalog.json"))?;
+        let first = load(&raw)?;
+        let held = first.adapter_index().unwrap();
+        assert!(Arc::ptr_eq(&held, &first.adapter_index().unwrap()));
+        raw["adapter_catalog"]["adapters"][0]["id"] = "new-adapter".into();
+        let next = load(&raw)?;
+        assert!(!Arc::ptr_eq(&held, &next.adapter_index().unwrap()));
+        let mut invalid = raw.clone();
+        invalid["adapter_catalog"]["adapters"][0]["files"][0]["file"] = "../bad.safetensors".into();
+        assert!(load(&invalid).is_err());
+        raw["adapter_catalog"]["adapters"][0]["files"][0]["url"] =
+            "https://huggingface.co/artist/repo/resolve/main/file.safetensors".into();
+        assert!(load(&raw).is_err());
+        Ok(())
+    }
+
+    #[test]
     fn the_built_in_catalogue_verifies_and_leaves_nothing_out() {
         let catalogue = verify(BUILT_IN, BUILT_IN_SIGNATURE).unwrap();
+        crate::music_recipes::check_catalogue(&catalogue).unwrap();
         assert!(catalogue.sequence >= 1);
         assert!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
         for (engine, sets) in &catalogue.sets {
             assert!(!sets.is_empty(), "{engine} lost its sets");
         }
+    }
+
+    #[tokio::test]
+    #[ignore = "requires YUE_FLASH_CATALOGUES with previous and candidate signed pairs"]
+    async fn signed_flash_update_survives_restart_and_rejects_rollback() -> Result<()> {
+        let root = PathBuf::from(std::env::var_os("YUE_FLASH_CATALOGUES").context("YUE_FLASH_CATALOGUES")?);
+        let dir = tempfile::tempdir()?;
+        let read = |name: &str| -> Result<_> {
+            let json = std::fs::read(root.join(name).join("components.json"))?;
+            let sig = std::fs::read(root.join(name).join("components.json.sig"))?;
+            let catalogue = verify(&json, &sig)?;
+            ensure!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
+            Ok((json, sig, catalogue))
+        };
+        let (old, old_sig, previous) = read("previous")?;
+        let (new, new_sig, candidate) = read("candidate")?;
+        let next = candidate.sequence;
+        assert!(next > previous.sequence);
+        let store = CatalogueStore::new();
+        stage_snapshot(dir.path(), &old, &old_sig)?.persist(dir.path().join(SNAPSHOT))?;
+        store.install(previous);
+        let original = store.current();
+        assert!(!original.catalogue.sets.contains_key("acemusic-cpp"));
+        assert!(original.adapter_index().is_none());
+        assert!(original.community_models().is_none());
+        let directory = || Ok(dir.path().to_owned());
+        // Exercise the same HTTP client, detached signature check and mirror
+        // fallback as a running studio. Never publish the candidate to test it.
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await?;
+        let addr = listener.local_addr()?;
+        let serve = |bytes: Vec<u8>| axum::routing::get(move || async move { bytes });
+        let routes = axum::Router::new()
+            .route("/partial", serve(new.clone()))
+            .route("/partial.sig", serve(old_sig.clone()))
+            .route("/candidate", serve(new))
+            .route("/candidate.sig", serve(new_sig));
+        let server = tokio::spawn(async move { axum::serve(listener, routes).await });
+        let http = reqwest::Client::builder().no_proxy().build()?;
+        let load = |source: &'static str| {
+            let client = http.clone();
+            async move { fetch_signed(&client, &format!("http://{addr}/{source}")).await }
+        };
+        assert!(store.refresh_from(&["partial"], load, directory).await.is_err());
+        assert_eq!(store.current().catalogue.sequence, original.catalogue.sequence);
+        store.refresh_from(&["partial", "candidate"], load, directory).await?;
+        server.abort();
+        assert_eq!(store.current().catalogue.sequence, original.catalogue.sequence);
+        assert_eq!(store.pending_sequence(), Some(next));
+        assert!(store.accept(next + 1, directory).await.is_err());
+        assert_eq!(store.current().catalogue.sequence, original.catalogue.sequence);
+        store.accept(next, directory).await?;
+        assert_eq!(store.pending_sequence(), None);
+        assert_eq!(store.current().catalogue.sequence, next);
+        crate::music_recipes::check_catalogue(&store.current().catalogue)?;
+        assert!(store.current().adapter_index().is_some());
+        assert!(store.current().community_models().unwrap().iter().any(|m| m.id == crate::model_manager::FTW_MODEL));
+        for engine in ["hotstep", "audio.cpp", "acemusic-cpp"] {
+            let sets = store.model_sets(engine)?;
+            assert_eq!(sets.sequence(), next);
+            assert!(sets.sets()?.iter().filter(|set| set.recipe.is_some()).count() >= 3);
+        }
+        assert!(store.hotstep_set_files("hotstep-flash-q8_0")?.len() >= 3);
+        let native = store.model_sets("acemusic-cpp")?;
+        for variant in ["Q8_0", "BF16", "Q6_K", "Q5_K_M"] {
+            let id = format!("acemusic-flash-{}", variant.to_ascii_lowercase());
+            let set = native.sets()?.iter().find(|set| set.id == id).context("missing Serveurperso set")?;
+            let recipe = set.recipe.as_ref().context("missing Serveurperso recipe")?;
+            assert_eq!(recipe["variant"], variant);
+            assert_eq!(recipe["recommended"], variant == "Q8_0");
+            assert_eq!(recipe["default_for_family"], variant == "Q8_0");
+            assert_eq!(recipe["presets"][0]["label"]["ru"], format!("Serveurperso · {variant}"));
+            assert_eq!(set.roles.len(), 3);
+            for (role, q) in [("lm", variant), ("dit", variant), ("decoder", "F32")] {
+                let file = native.role_file(set, role)?;
+                let name = format!("ACE-Music-V1-Flash-{role}-{q}.gguf");
+                assert!(file.url.starts_with("https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/"));
+                assert!(file.url.ends_with(&name) && file.path.ends_with(&name));
+            }
+        }
+        assert!(matches!(store.publish(&old, &old_sig, verify(&old, &old_sig)?, directory).await?,
+            Publication::Stale { accepted } if accepted == next));
+        let restarted = CatalogueStore::new();
+        restarted.load_cached(dir.path(), &dir.path().join("retired"))?;
+        assert_eq!(restarted.current().catalogue.sequence, next);
+        assert_eq!(restarted.current().source, "downloaded");
+        assert!(restarted.current().adapter_index().is_some());
+        assert!(restarted.current().community_models().is_some());
+        let (backup, _) = read_snapshot(&dir.path().join(PREVIOUS_SNAPSHOT))?.unwrap();
+        assert_eq!(backup.sequence, original.catalogue.sequence);
+        Ok(())
+    }
+
+    fn analysis_source() -> Result<Arc<Loaded>> {
+        let mut source: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../distribution/components-src/analysis.json"
+        ))?;
+        source["sequence"] = serde_json::json!(1);
+        source["product"] = serde_json::json!(PRODUCT);
+        source["published"] = serde_json::json!("2026-12-14");
+        let catalogue = parse(&serde_json::to_vec(&source)?)?;
+        assert!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
+        for platform in ["windows", "linux", "macos"] {
+            let file = &catalogue.files[&format!("analysis-ffmpeg@{platform}")];
+            let name = if platform == "windows" { "ffmpeg.exe" } else { "ffmpeg" };
+            assert_eq!(file.pick, [name]);
+            assert_eq!(file.marker.as_deref(), Some(name));
+            assert!(file.bytes > 0);
+        }
+        Ok(Loaded::new(catalogue, "test"))
+    }
+
+    #[test]
+    fn analysis_uses_a_pinned_native_executable_on_each_platform() -> Result<()> {
+        let loaded = analysis_source()?;
+        let asset = loaded.asset("analysis-ffmpeg")?.unwrap();
+        assert_eq!(asset.marker, format!("ffmpeg{}", std::env::consts::EXE_SUFFIX));
+        assert_eq!(asset_pin(asset.url).unwrap().bytes, asset.bytes);
+        Ok(())
+    }
+
+    #[tokio::test]
+    #[ignore = "requires YUE_ANALYSIS_ARCHIVE for the host platform"]
+    async fn analysis_archive_installs_without_path() -> Result<()> {
+        let loaded = analysis_source()?;
+        let archive = PathBuf::from(std::env::var_os("YUE_ANALYSIS_ARCHIVE").unwrap());
+        let temp = tempfile::tempdir()?;
+        let dl = crate::downloads::Downloader::new(temp.path().join("Анализ звука"));
+        let asset = loaded.asset("analysis-ffmpeg")?.unwrap();
+        assert!(!dl.is_verified_install(asset));
+        dl.install_local_archive("sound-tools", asset, &archive).await?;
+        assert!(dl.is_verified_install(asset));
+        let exe = dl.picked_into(asset).join(asset.marker);
+        let result = dub_core::proc::host_command(&exe).arg("-version").output()?;
+        assert!(result.status.success());
+        assert!(result.stdout.starts_with(b"ffmpeg version "));
+        std::fs::remove_file(exe)?;
+        assert!(!dl.is_verified_install(asset));
+        Ok(())
+    }
+
+    #[test]
+    fn recipe_sources_check_other_platforms_before_signing() -> Result<()> {
+        let mut source: serde_json::Value = serde_json::from_str(include_str!(
+            "../../../distribution/components-src/ace-music.json"
+        ))?;
+        source["sequence"] = serde_json::json!(1);
+        source["product"] = serde_json::json!(PRODUCT);
+        source["published"] = serde_json::json!("2026-12-14");
+        let mut catalogue = parse(&serde_json::to_vec(&source)?)?;
+        assert!(catalogue.skipped.is_empty(), "{:?}", catalogue.skipped);
+        crate::music_recipes::check_catalogue(&catalogue)?;
+        let key = catalogue.files.keys().find(|k| k.ends_with("-windows-x86_64-vulkan")).unwrap().clone();
+        catalogue.files.remove(&key);
+        assert!(crate::music_recipes::check_catalogue(&catalogue).unwrap_err().to_string().contains(&key));
+        Ok(())
     }
 
     #[test]
@@ -1299,6 +1720,102 @@ mod tests {
             "files": {"known": file("model"), "future": file(kind)},
             "sets": {crate::ace::ENGINE_ID: [{"id": "s", "label": {"en": "S"}, "vram_gb": 4.0, "roles": roles}]}
         })).unwrap()
+    }
+
+    fn complete_sample() -> serde_json::Value {
+        let roles = serde_json::json!({"dit": "known", "lm": "known", "text_encoder": "known", "vae": "known"});
+        serde_json::from_slice(&sample(PRODUCT, "model", roles)).unwrap()
+    }
+
+    fn sample_training_schema() -> serde_json::Value {
+        serde_json::json!({
+            "schema": 1, "id": "training-test", "trainer_id": crate::training::BUILTIN_TRAINER,
+            "trainer_version": "fixture-1"
+        })
+    }
+
+    #[test]
+    fn one_invalid_training_schema_skips_the_whole_section_without_dropping_a_model_set() {
+        let mut source = complete_sample();
+        let supported = sample_training_schema();
+        source["training_schemas"] = serde_json::json!([supported.clone()]);
+        let valid = parse(&serde_json::to_vec(&source).unwrap()).unwrap();
+        assert_eq!(valid.training_schemas, Some(serde_json::json!([supported.clone()])));
+        assert!(valid.skipped.is_empty());
+
+        source["training_schemas"] = serde_json::json!([supported, { "schema": 2, "id": "future" }]);
+        let mixed = parse(&serde_json::to_vec(&source).unwrap()).unwrap();
+        assert!(mixed.training_schemas.is_none());
+        assert_eq!(mixed.skipped, ["training_schemas: unsupported or ambiguous trainer definitions"]);
+        let retired = serde_json::to_value(&mixed).unwrap();
+        assert!(retired.get("training_schemas").is_none());
+        assert!(mixed.files.contains_key("known"));
+        assert_eq!(mixed.sets[crate::ace::ENGINE_ID][0].id, "s");
+    }
+
+    #[test]
+    fn training_change_labels_follow_effective_definitions_not_skipped_sections() {
+        let mut source = complete_sample();
+        let parse_sample = |value: &serde_json::Value| parse(&serde_json::to_vec(value).unwrap()).unwrap();
+        let absent = parse_sample(&source);
+        assert!(absent.training_schemas.is_none() && absent.skipped.is_empty());
+
+        source["sequence"] = serde_json::json!(10);
+        source["training_schemas"] = serde_json::json!([]);
+        let empty = parse_sample(&source);
+        assert_eq!(empty.training_schemas, Some(serde_json::json!([])));
+        assert!(empty.skipped.is_empty());
+        assert!(catalogue_changes(&absent, &empty).is_empty());
+
+        source["training_schemas"] = serde_json::json!([sample_training_schema()]);
+        let supported = parse_sample(&source);
+        source["sequence"] = serde_json::json!(11);
+        source["training_schemas"].as_array_mut().unwrap().push(serde_json::json!({ "schema": 2 }));
+        let skipped = parse_sample(&source);
+        assert_eq!(skipped.skipped.len(), 1);
+        assert!(catalogue_changes(&absent, &skipped).is_empty());
+        assert!(catalogue_changes(&skipped, &absent).is_empty());
+        assert!(catalogue_changes(&empty, &skipped).is_empty());
+        assert_eq!(catalogue_changes(&supported, &skipped), ["Training"]);
+        assert_eq!(catalogue_changes(&skipped, &supported), ["Training"]);
+    }
+
+    #[test]
+    fn catalogue_change_labels_cover_deleted_sets_engines_and_voice_only_updates() {
+        let mut before = parse(&serde_json::to_vec(&complete_sample()).unwrap()).unwrap();
+        let engine = crate::ace::ENGINE_ID;
+        let models = before.sets.get_mut(engine).unwrap();
+        models[0].recipe = Some(serde_json::json!({ "title": "Studio preset", "engine_title": "Studio engine" }));
+        let mut second = models[0].clone();
+        second.id = "other".into();
+        second.label.insert("en".into(), "Second preset".into());
+        second.recipe = None;
+        models.push(second);
+        assert!(catalogue_changes(&before, &before.clone()).is_empty());
+
+        let mut one_removed = before.clone();
+        one_removed.sets.get_mut(engine).unwrap().remove(0);
+        assert_eq!(catalogue_changes(&before, &one_removed), ["− Studio preset · Studio engine"]);
+
+        let mut engine_removed = before.clone();
+        engine_removed.sets.remove(engine);
+        let mut removed = vec![format!("− Second preset · {engine}"), "− Studio preset · Studio engine".into()];
+        removed.sort();
+        assert_eq!(catalogue_changes(&before, &engine_removed), removed);
+
+        let mut duplicate = before.sets[engine][0].clone();
+        duplicate.id = "duplicate-label".into();
+        before.sets.get_mut(engine).unwrap().push(duplicate);
+        assert_eq!(catalogue_changes(&before, &engine_removed), removed, "identical descriptions appear once");
+
+        let mut voices_only = before.clone();
+        voices_only.voices = Some(serde_json::json!([{"id": "voice-one"}]));
+        assert_eq!(catalogue_changes(&before, &voices_only), ["RVC"]);
+        assert_eq!(catalogue_changes(&voices_only, &before), ["RVC"]);
+        engine_removed.voices = voices_only.voices;
+        removed.push("RVC".into());
+        removed.sort();
+        assert_eq!(catalogue_changes(&before, &engine_removed), removed);
     }
 
     #[test]

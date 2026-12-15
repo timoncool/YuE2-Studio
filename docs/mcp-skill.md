@@ -1,9 +1,49 @@
 ---
 name: yue2-studio
-description: Drive YuE2 Studio on this computer through its MCP server - write and make songs with YuE2 (style, lyrics, scores, covers of recordings), manage the library, draw covers, split stems, turn any track into MIDI, time karaoke, process audio, make video clips, play songs, install LoRA, and build a LoRA from a folder of songs end to end, writing the lyrics layout and styles yourself instead of the studio's small assistant. Sees and works the studio's window like a user. Use whenever the user asks for anything the studio does.
+description: Drive YuE2 Studio on this computer through its MCP server - write and make songs with YuE2, ACE Music V1 Flash and catalogue models (style, lyrics, scores, covers of recordings), manage the library, draw covers, split stems, turn any track into MIDI, time karaoke, process audio, make video clips, play songs, install LoRA, and build a LoRA from a folder of songs end to end, writing the lyrics layout and styles yourself instead of the studio's small assistant. Sees and works the studio's window like a user. Use whenever the user asks for anything the studio does.
 ---
 
 # YuE2 Studio through MCP
+
+## Music models delivered through the component catalogue
+
+1. Use `music_recipe_list` for the current model × engine combinations, not a remembered list of model IDs. Respect an explicit choice. Otherwise prefer the installable family default. Never silently substitute another engine, precision or an online service.
+2. Call `music_recipe_get` with the row's `engine` and `model`. Read its `recipe.prompt_guide`, `examples`, `fields`, `presets`, duration range and actual capabilities. For an installation requested by the user, call `music_recipe_install` with the same two keys, then poll `music_recipe_get` until ready. Check download errors; `music_recipe_install_cancel` cancels just this profile. If not installable, report the current device/runtime limitation. Refresh the profile after a catalogue or device change.
+3. Copy the returned `music_source` unchanged to `music_pair_select` and `song_create`. Do not turn `engine_key` into a transport name. Use top-level `style`, `lyrics`, `duration_seconds`, `seed` and supported `abc`; put only active recipe field keys in `parameters`. Use their public keys, not wire names. Omitted values use the profile defaults. Apply a preset's parameters, then requested changes. Omit a field if any entry in its `when` differs from the effective controls. Do not pass model paths, download URLs or command lines.
+4. Poll `song_job_get` by ID. Check the saved song and actual duration before reporting success. Keep its engine, model, parameters, plan and score with it. `song_job_cancel` stops a job. `music_pair_unload` frees an idle pair; reselect before the next job.
+
+For all presets on one engine use `music_recipe_profiles` with its engine key. The older
+`hotstep_recipe_install` still accepts a HOT-Step model ID. Prefer the common installation
+tools above for catalogue models. To inspect a finished or imported song locally, use
+`library_song_sound_analysis` with `song_id` and optionally `audio_version`. If FFmpeg is
+missing, check `sound_tools_status`, show download and free bytes and wait for confirmation.
+Use `sound_tools_install`, poll status and retry once installed. Use `sound_tools_cancel` to stop
+only that download. Report the
+measured characteristics and relevant time marks; the experimental indices do not rank
+melodies, genres or performances. Missing measurements are not zeroes.
+
+## ACE Music V1 Flash
+
+This is not ACE-Step 1.5 or YuE2. The initial Flash choice is Serveurperso Q8_0. Leave low_vram on auto unless the user requests on or off. Here is a short example of a `song_create` request **after** discovery and installation:
+
+```json
+{
+  "music_source": {"kind":"native","engine":"acemusic-cpp","model":"acemusic-flash-q8_0"},
+  "style": "Night-drive synth-pop. A low, intimate male voice over pulsing bass. A glassy synth answers the verses and the chorus opens into close harmonies.",
+  "lyrics": "[Verse 1 - Quiet vocal, bass only]\nЗа стеклом мелькают фонари,\nГород засыпает до зари.\n\n[Chorus - Full drums, harmonies]\nНе глуши мотор, ещё один квартал,\nЯ тебе не всё ещё сказал.",
+  "duration_seconds": 30
+}
+```
+
+Follow the [model authors' prompting guide](https://github.com/ACE-Music/ACE-Music-V1-Flash/blob/main/docs/PROMPTING.md):
+
+- Describe audible details in one or two English sentences or a concise tag list: specific genre, vocal register and delivery, lead instruments, energy arc and production. Write the words in the requested singing language. Keep caption plus lyrics within 4,096 characters. Do not put the internal caption/lyric headers in the text.
+- Use one singable phrase per line, number verses, mark sections like `[Verse 1 - Piano only]`, `[Chorus - Stacked harmonies]`, `[Bridge]`. Write every returning chorus in full. Put backing vocals in parentheses. Match the amount of text to the requested duration. For instrumental music describe an instrumental and leave lyrics empty.
+- Keep the evaluated stage sampling defaults unless asked to experiment. Use `language` only where declared; set it to the language of the vocals, not the description. Set precise tempo, key or metre in fields where provided. Do not invent CFG, steps or YuE2-specific options. A seed is not a guarantee of identical music across runtimes.
+- Score composition and score **input** are different. Use the profile defaults to compose a new song. For a cover or an edited melody select a profile with `recipe.abc: true` (Serveurperso), supply the ABC in the top-level `abc` field, and describe the new arrangement. Do not send a WAV path as ABC. Never claim support for direct audio conditioning, retakes, training or LoRAs based on the family name alone.
+- On Serveurperso, omit `steps` when switching `sampler_mode` unless the user specified a step count. The catalogue's `default_when` selects 15 for AB3 and 16 for Euler. Leave `parameters.lm_seed` at -1 to follow the song seed; zero is a real independent seed. The `low_vram` switch controls server startup, not sampling.
+- Keep `plan`, ABC and `music_tokens` separate. A plan describes structure; ABC supplies notes. Music codes reuse a previous performance, so omit them when changing lyrics or melody. Never invent codes or reuse them across engines.
+- The same discovery procedure applies to later models. For classic profiles outside this list, keep using their engine-specific tools below.
 
 YuE2 Studio serves MCP at `http://127.0.0.1:8791/mcp` while it is open (Streamable HTTP,
 stateless JSON-RPC). Every tool runs the same code as a button of the studio, and the user
@@ -203,6 +243,9 @@ For YuE2 on HOT-Step, call `hotstep_yue2_install` and read progress in
 `hotstep_cover_profiles`. Once `hotstep-yue2-q4-k-m` is ready, pass
 `music_source: {"kind":"native","engine":"hotstep","model":"hotstep-yue2-q4-k-m"}`
 to `song_create` with style and optional lyrics, ABC and planning mode.
+Only when the profile reports `lyrics_guidance: true`, you can set
+`parameters.cfg_lyrics` (0–20) separately from `cfg_scale` for style.
+Omit it for shared guidance or when reusing semantic tokens.
 `song_replay` makes one new take from the saved request.
 
 For ACE-Step 1.5 Turbo on HOT-Step, start `hotstep_ace_install` and check
@@ -229,6 +272,31 @@ and an instrumental description in `style`. Use `hotstep_sa3` to choose
 adapter. Wait for the job, then call `library_song_get` to read its engine,
 profile, seed and settings. Use `song_replay` with the saved library song ID
 to create another take with the same parameters.
+
+### Flash LM and DiT training (HOT-Step)
+
+Only proceed on an explicit request for **synthetic** training. This is not
+voice cloning or training from the original recordings. HOT-Step generates
+new songs from styles, lyrics (or instrumental flags) and durations. It then
+trains an LM adapter from tokens or a DiT adapter from the corresponding latent frames. Check `training_status` for
+`card_trains` and `flash_trainer_ready`. If needed, install only the tools
+and CUDA runtime with `hotstep_flash_training_install`. Select a ready profile from
+`hotstep_cover_profiles` with `recipe.trainer = "flash-lm-train"`.
+Pass `dataset_id`, `generate_from_prompts: true` and
+`flash: {profile: "<profile id>", settings: {}}` to
+`hotstep_flash_training_start` for the LM defaults. These require at
+least four matching songs (three held out) and 512 tokens per song at 25 Hz.
+For DiT, require `recipe.dit_adapter_format = "flash-dit-lora-v1"` and set `flash.settings.target` to `"dit"`. It uses at least one matching song,
+a 768-frame window (minimum 8) and `accum: 1`. Do not send `holdout` or `chunk`
+for DiT, or `accum` for LM. Monitor both stages via `training_status`. For inference, refresh
+`hotstep_cover_profiles` and use only a name returned in the profile's
+`adapters` list. If `recipe.adapter_runtime` is `flash-corpus`, pass
+`parameters: {adapter: "<name>", adapter_scale: 1, stream: false}` to
+`song_create`. This uses the installed CUDA tools for one offline render,
+not a training request. Never pass a path. Omit both adapter parameters to
+return to the streaming server.
+
+### Stable Audio 3 Medium training
 
 For Stable Audio 3 Medium training, check `hotstep_sa3_training_status` and
 use `hotstep_sa3_training_install` to fetch the CUDA trainer and training
@@ -496,7 +564,8 @@ move around. Check the result with `ui_screenshot`.
 - **processing**: `processing_start`, `processing_get`, `processing_keep`, `processing_discard`, `processing_set_reference`.
 - **vst**: `vst_list`, `vst_scan`, `vst_open_editor`.
 - **lora**: `lora_list`, `lora_install_catalog`, `lora_search_hf`, `lora_hf_files`, `lora_install_hf`, `lora_update`, `lora_delete`, `lora_import_folder` (every LoRA of a folder, linked without a copy), `lora_import_files`, `lora_cancel_download`, `lora_export_comfyui` (a trained LoRA as one file for ComfyUI's native YuE2).
-- **Component catalogue**: `components_status` names the catalogue the studio downloads its engines, models, runtimes and RVC voices from (its sequence, date, built-in or downloaded, and the last refresh error). `components_refresh` fetches the published one, checks its signature and keeps it only when it is newer; the studio also checks at start and once a day.
+- **Component catalogue**: `components_status` reports the active catalogue and any pending version and changes. `components_refresh` verifies the published catalogue without activating a newer version. The user accepts it under Models and engines. Studio also checks at startup and once a day.
+- **Saved paid audio**: `song_job_recover` retries local import by job ID, without starting another paid generation. Use it only when Studio has saved the complete response.
 - **RVC voices**: `rvc_voices_list` lists the voices installed in Studio Tools. `rvc_voice_import` takes an exported inference checkpoint at `model_path` and an optional filled FAISS `index_path`. `rvc_catalog_list` shows up to 20 curated voices with source and license. Filter by `query` (name and source labels), `vocal_style`, `rvc_version`, `sample_rate_hz`, and `has_index`; `total` counts the matching voices. Continue with the same filters and `offset` set to the returned `next_offset`. `rvc_catalog_refresh` checks the component catalogue for newer voices. Listing and installing use the catalogue in use, which works offline. `rvc_catalog_install` verifies and installs the chosen ID. `rvc_catalog_progress_get` follows the active transfer or verification. `rvc_voice_remove` removes a voice and any index by its installed ID, keeping rendered songs. `rvc_backend_status` reports availability without starting the worker. `rvc_apply_install` installs audio.cpp and its RVC support weights. Use `rvc_apply_install_cancel` without arguments to cancel that download. On Apple Silicon with macOS 13 or newer, the managed vocal-fast-rs runtime uses CPU. Compatible NVIDIA RTX hosts on Windows and Linux use TensorRT-RTX. `rvc_native_runtime_install` starts the verified download, `rvc_native_runtime_status` shows its `backend` and progress, and `rvc_native_runtime_cancel` cancels it. Pass `metal: true` to the native runtime tools to select the separate experimental Metal component. Request `backend: "vocal-fast-metal"` when applying a voice. Metal executes supported projections on the GPU and keeps other graph operators on the CPU. The worker checks for a usable Metal device at startup. Use `rvc_apply` with the song and installed voice IDs after separation. It saves a new song with the converted vocal and the existing accompaniment. Use `backend` to choose `auto`, `vocal-fast-rs`, or `audio.cpp`. Auto tries the native worker when available and can use installed audio.cpp after a native backend failure. The returned take includes the requested and effective backend and any fallback diagnostic. Use `rvc_voice_select` to remember the voice used by `rvc_quick_start`. Read the remembered choice with `rvc_voice_selection_get`. Quick RVC separates missing stems and reuses the saved take on repeat. Set `song_create.rvc_after` to a voice and optional backend to save a second take after successful generation. Follow work with `rvc_quick_list` or `rvc_quick_get` and cancel before saving with `rvc_quick_cancel`.
 - **dataset**: `dataset_import_folder`, `dataset_reveal`, `training_own_base_reveal`, `dataset_song_files`, `dataset_prepare_train_after`, `dataset_get`, `dataset_create`, `dataset_add_folder`, `dataset_add_library_songs`, `dataset_update`, `dataset_delete`, `dataset_song_update`, `dataset_song_describe_style` (wait for an active song, then listen and save the style), `dataset_song_delete`, `lyrics_syllables` (each sung line with its syllables, as the score counts them), `lyrics_find`, `dataset_prepare`, `dataset_take_as_is` (no assistant: found lyrics and heard styles kept as they are), `dataset_prepare_cancel`.
 - **training**: `training_pack_cancel`, `training_status`, `training_pack_install`, `training_listen_pack_install`, `training_listen_pack_cancel`, `training_start`, `training_continue`, `training_cancel`, `training_checkpoint_install`, `training_run_delete`.
@@ -509,6 +578,7 @@ move around. Check the result with `ui_screenshot`.
 - **video**: `video_open`, `video_get`, `video_set`, `video_render`, `video_play`, `video_pause`, `video_seek`, `video_close`.
 - **openrouter**: `openrouter_status`, `openrouter_set_key`, `openrouter_catalog`, `openrouter_catalog_refresh`, `openrouter_log`, `openrouter_complete`, `openrouter_cover`, `openrouter_transcribe`.
 - **restore**: `restore_status`, `restore_start` (a track or a file compressed to MP3, restored with Apollo into a new track `<title> · restored`), `restore_install`, `restore_remove`, `restore_cancel`.
+- **reback**: `reback_status`, `reback_start` (an old recording's own vocals over its instrumental cover: tuned, time-warped to the original's tempo, stretched, mixed into a new track `<title> · re-backed`), `reback_cancel`.
 
 ## RVC catalog demos
 

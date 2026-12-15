@@ -15,7 +15,7 @@
 use std::fs;
 use std::net::TcpListener;
 use std::path::{Path, PathBuf};
-use std::process::{Child, Command, Stdio};
+use std::process::{Child, Command, ExitStatus, Stdio};
 use std::sync::Arc;
 use std::time::{Duration, Instant};
 
@@ -208,6 +208,7 @@ struct RuntimeState {
     download: Option<DownloadProgress>,
     server: Option<RunningServer>,
     generation: u64,
+    last_connection_exit: Option<ExitStatus>,
 }
 
 struct RunningServer {
@@ -785,6 +786,28 @@ impl AssistantRuntime {
         self.state.lock().await.server = None;
     }
 
+    pub(crate) async fn managed_connection_failure(&self, expected_base: &str) -> String {
+        let mut state = self.state.lock().await;
+        let Some(server) = state.server.as_mut() else {
+            return "The local writing assistant is no longer running. It will start on the next request.".into();
+        };
+        // Compare API bases, including the /v1 suffix used when starting the sidecar.
+        if server.base_url.trim_end_matches('/') != expected_base.trim_end_matches('/') {
+            return "The local writing assistant changed while the request was in progress. Try your request again.".into();
+        }
+
+        match server.child.try_wait() {
+            Ok(Some(status)) => {
+                state.last_connection_exit = Some(status);
+                state.server = None;
+                eprintln!("[assistant] the local sidecar exited after a connection failure: {status}");
+                "The local writing assistant exited. It will restart on the next request.".into()
+            }
+            Ok(None) => "The local writing assistant is running but could not be reached. Try your request again.".into(),
+            Err(_) => "The local writing assistant could not be reached, and Studio could not check whether it is still running.".into(),
+        }
+    }
+
     /// The base URL of the running sidecar, if any.
     pub async fn base_url(&self) -> Option<String> {
         let mut state = self.state.lock().await;
@@ -908,6 +931,83 @@ mod tests {
     use super::*;
 
     #[test]
+    #[ignore = "spawned by the managed connection failure test"]
+    fn assistant_connection_failure_fixture() {
+        if std::env::var_os("YUE_ASSISTANT_TEST_STAY_ALIVE").is_some() {
+            std::thread::sleep(Duration::from_secs(30));
+        } else {
+            std::process::exit(23);
+        }
+    }
+
+    fn connection_failure_server(base_url: &str, stay_alive: bool) -> RunningServer {
+        let binary = std::env::current_exe().unwrap();
+        let mut command = Command::new(&binary);
+        command.args(["--ignored", "--exact", "assistant_runtime::tests::assistant_connection_failure_fixture"])
+            .stdin(Stdio::null())
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .env_remove("YUE_ASSISTANT_TEST_STAY_ALIVE");
+        if stay_alive {
+            command.env("YUE_ASSISTANT_TEST_STAY_ALIVE", "1");
+        }
+        #[cfg(windows)]
+        hide_console(&mut command);
+        RunningServer {
+            child: command.spawn().unwrap(),
+            model_path: PathBuf::from("fixture.gguf"),
+            binary,
+            context_size: 0,
+            reasoning: String::new(),
+            ready: true,
+            model_id: String::new(),
+            base_url: base_url.into(),
+        }
+    }
+
+    #[tokio::test]
+    async fn managed_connection_failure_only_invalidates_the_matching_exited_child() {
+        let directory = tempfile::tempdir().unwrap();
+        let runtime = AssistantRuntime::new(directory.path());
+        let current = "http://127.0.0.1:12345/v1";
+        let previous = "http://127.0.0.1:12346/v1";
+        assert!(runtime.managed_connection_failure(current).await.contains("no longer running"));
+        assert!(runtime.state.lock().await.server.is_none());
+
+        let live = connection_failure_server(current, true);
+        let live_id = live.child.id();
+        runtime.state.lock().await.server = Some(live);
+        assert!(runtime.managed_connection_failure(&format!("{current}/")).await.contains("is running"));
+        {
+            let mut state = runtime.state.lock().await;
+            let server = state.server.as_mut().unwrap();
+            assert_eq!(server.child.id(), live_id);
+            assert!(server.child.try_wait().unwrap().is_none());
+            assert!(state.last_connection_exit.is_none());
+        }
+
+        // A delayed failure for the old address must not even clear an already
+        // exited replacement; only that replacement's own request may do it.
+        let mut replacement = connection_failure_server(previous, false);
+        let replacement_id = replacement.child.id();
+        assert_eq!(replacement.child.wait().unwrap().code(), Some(23));
+        runtime.state.lock().await.server = Some(replacement);
+        assert!(runtime.managed_connection_failure(current).await.contains("changed"));
+        {
+            let state = runtime.state.lock().await;
+            assert_eq!(state.server.as_ref().unwrap().child.id(), replacement_id);
+            assert!(state.last_connection_exit.is_none());
+        }
+
+        let message = runtime.managed_connection_failure(previous).await;
+        assert!(message.contains("restart on the next request"), "{message}");
+        assert!(!message.contains(previous));
+        let state = runtime.state.lock().await;
+        assert!(state.server.is_none());
+        assert_eq!(state.last_connection_exit.and_then(|status| status.code()), Some(23));
+    }
+
+    #[test]
     fn llama_server_gets_the_planned_card_of_its_runtime() {
         use crate::EngineOptions;
         use crate::gpu_plan_fixtures::{UUID, args, cuda, env, vulkan};
@@ -1009,7 +1109,7 @@ mod tests {
     }
 
     /// llama.cpp is pinned to one build so a working setup keeps working.
-    const LLAMA_BUILD: &str = "b12887";
+    const LLAMA_BUILD: &str = "b13269";
     /// The Windows CUDA runtimes carry no build number in their names and are
     /// byte-identical to the b12887 assets: each stays at the build that first shipped
     /// it, so an update of llama.cpp does not fetch 390 or 426 MB of the same files.

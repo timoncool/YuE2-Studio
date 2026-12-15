@@ -1,12 +1,26 @@
-# YuE2 Studio
+<img src="docs/logo.png" alt="" width="112" height="112" />
+
+# Ultimate Music Studio (UMS)
+
+*All models. All engines. One studio.* · **ex YuE2 Studio**
 
 [English](README.md) · [Русский](README.ru.md) · [中文](README.zh.md) · [日本語](README.ja.md) · [한국어](README.ko.md) · **Português**
 
 Crie música com YuE2, ACE-Step e MiniMax num único estúdio. Importe faixas e listas de reprodução, compare versões e experimente outras vozes com RVC.
 
-[Descarregar o YuE2 Studio](https://github.com/timoncool/YuE2-Studio/releases/latest) · [Site do projeto](https://timoncool.github.io/YuE2-Studio/pt.html) · [Apoiar o projeto](DONATE.pt.md)
+[Descarregar o Ultimate Music Studio](https://github.com/timoncool/YuE2-Studio/releases/latest) · [Site do projeto](https://timoncool.github.io/YuE2-Studio/pt.html) · [Apoiar o projeto](DONATE.pt.md)
 
 ## Crie a sua primeira canção
+
+### 6.0 · ACE Music V1 Flash
+
+Em Criar, escolha ACE Music V1 Flash. Comece com Serveurperso e Low VRAM em Auto. Basta instalar uma das dez predefinições. Também pode usar HOT-Step ou audio.cpp.
+
+Experimente 30 segundos. Em Estilo, escreva «synth-pop, 108 BPM, baixo quente, teclas cristalinas». Escreva a letra sob [Verse] e [Chorus]. Para um instrumental, deixe a letra em branco.
+
+Ative ABC para compor primeiro a partitura ou desative para gerar diretamente o áudio. Para usar a sua própria ABC, escolha Serveurperso. Para experimentar uma música antiga com Flash, reutilize o prompt, mude o modelo e crie uma nova versão. Voltar a renderizar usa o motor original.
+
+Também na versão 6.0: Ruach FTW 4.6B v1 e v2 para YuE2, edição da letra em ecrã inteiro e análise local da dinâmica, do equilíbrio de frequências e da largura estéreo. [Guia do Flash (EN)](guides/en/creating-music.md#ace-music-v1-flash)
 
 Para Windows x64, estão disponíveis o instalador e o ZIP portátil; para Linux x86-64, o DEB e o AppImage; para Mac com Apple Silicon, o DMG. Na primeira execução, instale os componentes e os pesos necessários para o modelo escolhido.
 

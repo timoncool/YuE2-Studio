@@ -1,7 +1,7 @@
 import type { Language } from './translations';
 
 const en = {
-  studioWindowTitle: 'YuE2 Studio - Local AI Songs with Editable Scores',
+  studioWindowTitle: 'Ultimate Music Studio - Local AI Songs with Editable Scores',
   winampStartFailed: 'Could not start Winamp',
   eqPreset_flat: 'Flat',
   eqPreset_classical: 'Classical',
@@ -39,7 +39,7 @@ export type EqPresetLabelKey = Extract<keyof typeof en, `eqPreset_${string}`>;
 export const ruFixPlayerDj: Record<Language, typeof en> = {
   en,
   de: {
-    studioWindowTitle: 'YuE2 Studio – Lokale KI-Songs mit bearbeitbaren Partituren',
+    studioWindowTitle: 'Ultimate Music Studio – Lokale KI-Songs mit bearbeitbaren Partituren',
     winampStartFailed: 'Winamp konnte nicht gestartet werden',
     eqPreset_flat: 'Neutral',
     eqPreset_classical: 'Klassik',
@@ -72,7 +72,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'Das WebGL-Programm für die Visualisierung konnte nicht vorbereitet werden',
   },
   ru: {
-    studioWindowTitle: 'YuE2 Studio — локальная генерация песен ИИ с редактируемыми партитурами',
+    studioWindowTitle: 'Ultimate Music Studio — локальная генерация песен ИИ с редактируемыми партитурами',
     winampStartFailed: 'Не удалось запустить Winamp',
     eqPreset_flat: 'Ровный',
     eqPreset_classical: 'Классика',
@@ -105,7 +105,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'Не удалось подготовить программу WebGL для визуализатора',
   },
   zh: {
-    studioWindowTitle: 'YuE2 Studio — 本地 AI 歌曲生成与可编辑乐谱',
+    studioWindowTitle: 'Ultimate Music Studio — 本地 AI 歌曲生成与可编辑乐谱',
     winampStartFailed: '无法启动 Winamp',
     eqPreset_flat: '平直',
     eqPreset_classical: '古典',
@@ -138,7 +138,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '无法准备可视化器的 WebGL 程序',
   },
   ja: {
-    studioWindowTitle: 'YuE2 Studio — 編集可能な楽譜付きのローカルAI楽曲生成',
+    studioWindowTitle: 'Ultimate Music Studio — 編集可能な楽譜付きのローカルAI楽曲生成',
     winampStartFailed: 'Winamp を起動できませんでした',
     eqPreset_flat: 'フラット',
     eqPreset_classical: 'クラシック',
@@ -171,7 +171,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'ビジュアライザーの WebGL プログラムを準備できませんでした',
   },
   ko: {
-    studioWindowTitle: 'YuE2 Studio — 편집 가능한 악보를 제공하는 로컬 AI 노래 생성',
+    studioWindowTitle: 'Ultimate Music Studio — 편집 가능한 악보를 제공하는 로컬 AI 노래 생성',
     winampStartFailed: 'Winamp를 시작하지 못했습니다',
     eqPreset_flat: '플랫',
     eqPreset_classical: '클래식',
@@ -204,7 +204,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: '시각화 도구의 WebGL 프로그램을 준비하지 못했습니다',
   },
   pt: {
-    studioWindowTitle: 'YuE2 Studio — Geração local de músicas com IA e partituras editáveis',
+    studioWindowTitle: 'Ultimate Music Studio — Geração local de músicas com IA e partituras editáveis',
     winampStartFailed: 'Não foi possível iniciar o Winamp',
     eqPreset_flat: 'Plano',
     eqPreset_classical: 'Clássica',
@@ -237,7 +237,7 @@ export const ruFixPlayerDj: Record<Language, typeof en> = {
     vizProgramFailed: 'Não foi possível preparar o programa WebGL do visualizador',
   },
   hu: {
-    studioWindowTitle: 'YuE2 Studio — Helyi MI-dalok szerkeszthető kottával',
+    studioWindowTitle: 'Ultimate Music Studio — Helyi MI-dalok szerkeszthető kottával',
     winampStartFailed: 'Nem sikerült elindítani a Winampot',
     eqPreset_flat: 'Semleges',
     eqPreset_classical: 'Klasszikus',

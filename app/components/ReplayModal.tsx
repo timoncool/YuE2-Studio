@@ -7,9 +7,12 @@ import { Loader2, Repeat, X } from 'lucide-react';
 import { Song } from '../types';
 import { useI18n } from '../context/I18nContext';
 import { nativeMusicSourceStrings } from '../i18n/musicSource';
+import { recipeText } from '../i18n/musicRecipes';
 import { createTextStrings } from '../i18n/ruFixCreateText';
 import { nativeMusicEngineName, parseDuration } from '../services/nativeLibrary';
-import { isNativeMusicEngine } from '../services/nativeMusicProfiles';
+import { pinnedGenerationSeed } from '../services/generationInputs';
+import { activeRecipeFields, recipeDefault, songRecipe, type RecipeParameters } from '../services/musicRecipes';
+import { isNativeMusicEngine, isProfileMusicEngine, savedMusicProfile } from '../services/nativeMusicProfiles';
 import { Select } from './kit/Select';
 
 /**
@@ -41,16 +44,25 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
     typeof settings[key] === 'number' ? (settings[key] as number) : fallback;
 
   const native = isNativeMusicEngine(song.ditModel);
-  const audioCppFamily = song.ditModel === 'audio.cpp' ? settings.family : null;
+  const audioCpp = song.ditModel === 'audio.cpp';
+  const savedProfile = isProfileMusicEngine(song.ditModel) ? savedMusicProfile(song.ditModel, song.lmModel, settings) : undefined;
+  const saved = songRecipe(song);
+  const recipeReplay = saved?.label;
+  const parameters = (settings.parameters ?? {}) as RecipeParameters;
+  const stepControl = saved && activeRecipeFields(saved.recipe, parameters).find(field => field.key === 'steps');
+  const supportsSteps = !recipeReplay || Boolean(stepControl);
+  const audioCppFamily = audioCpp ? savedProfile : null;
   const audioCppLabel = audioCppFamily === 'heartmula' ? 'HeartMuLa' : audioCppFamily === 'yue2' ? 'YuE2' : audioCppFamily === 'ace_step' ? 'ACE-Step 1.5' : null;
   const hotStepReplayLabel = song.ditModel === 'hotstep' ? ({
     'hotstep-yue2-q4-k-m': 'YuE2', 'hotstep-ace-step-1.5': 'ACE-Step 1.5', 'hotstep-minimax-music3': 'MiniMax Music3',
-  } as Record<string, string>)[String(settings.profile_id)] : undefined;
-  const maximumSteps = settings.profile_id === 'hotstep-yue2-q4-k-m' || audioCppFamily === 'yue2' || audioCppFamily === 'ace_step' ? 100 : 200;
-  const supportsVariations = song.ditModel !== 'minimaxmusic-cpp' && !hotStepReplayLabel && !audioCppLabel;
-  const minimumSteps = song.ditModel === 'minimaxmusic-cpp' ? 2 : 1;
-  const originalSteps = settings.inference_steps ?? settings.steps;
-  const [steps, setSteps] = useState<number | ''>(typeof originalSteps === 'number' ? originalSteps : native || hotStepReplayLabel || audioCppLabel ? '' : 32);
+  } as Record<string, string>)[savedProfile ?? ''] : undefined;
+  const maximumSteps = recipeReplay ? stepControl?.max : savedProfile === 'hotstep-yue2-q4-k-m' || audioCppFamily === 'yue2' || audioCppFamily === 'ace_step' ? 100 : 200;
+  const supportsVariations = !recipeReplay && song.ditModel !== 'minimaxmusic-cpp' && !hotStepReplayLabel && !audioCpp;
+  const minimumSteps = recipeReplay ? stepControl?.min : song.ditModel === 'minimaxmusic-cpp' ? 2 : 1;
+  const originalSteps = saved && stepControl
+    ? parameters.steps ?? settings.steps ?? recipeDefault(stepControl, saved.recipe, parameters)
+    : settings.inference_steps ?? settings.steps;
+  const [steps, setSteps] = useState<number | ''>(typeof originalSteps === 'number' ? originalSteps : recipeReplay || native || audioCpp ? '' : 32);
   const [variations, setVariations] = useState<number>(1);
   // Empty keeps the track's own sound seed exactly as the service stored it:
   // the engine draws 64-bit seeds, which a JavaScript number cannot hold.
@@ -61,14 +73,18 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
   // seconds composed on after the last frame; 0 renders the track as it is
   const [extend, setExtend] = useState(0);
   // the service makes songs up to ten minutes long
-  const room = 600 - (parseDuration(song.duration) ?? 0);
+  const room = 600 - (song.durationSeconds ?? parseDuration(song.duration) ?? 0);
   const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<Failure | 'seed' | null>(null);
+  const [error, setError] = useState<Failure | 'seed' | 'steps' | null>(null);
 
   const submit = async () => {
-    const parsedSeed = seed.trim() === '' ? undefined : Number(seed);
-    if (parsedSeed !== undefined && (!Number.isSafeInteger(parsedSeed) || parsedSeed < 0)) {
+    const parsedSeed = pinnedGenerationSeed(seed);
+    if (seed.trim() && (parsedSeed === undefined || (recipeReplay && parsedSeed > 0xffffffff))) {
       setError('seed');
+      return;
+    }
+    if (supportsSteps && steps !== '' && (!Number.isInteger(steps) || steps < (minimumSteps ?? 1) || steps > (maximumSteps ?? 0xffffffff))) {
+      setError('steps');
       return;
     }
     setBusy(true);
@@ -80,7 +96,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
         body: JSON.stringify({
           song_id: song.id,
           client_ref: clientRef,
-          steps: steps === '' ? undefined : steps,
+          steps: supportsSteps && steps !== '' ? steps : undefined,
           seed: parsedSeed,
           synth_batch_size: supportsVariations ? variations : undefined,
           output_format: format,
@@ -89,6 +105,10 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
         }),
       });
       const body = await response.json().catch(() => null);
+      if (response.status === 409 && body?.code === 'card_busy_training') {
+        setError(failureOf('replay', body.error, { code: 'card_busy_training' }));
+        return;
+      }
       if (!response.ok) throw new Error(body?.error || body?.message || `HTTP ${response.status}`);
       onQueued(body.id);
       onClose();
@@ -113,7 +133,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
 
         <div className="space-y-3 p-5">
           <p className="truncate text-sm font-semibold text-zinc-900 dark:text-white">{song.title}</p>
-          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native ? nativeMusicEngineName(song.ditModel) : <>{t('replayHint')}{' '}<Hint text={t('replayHintMore')} /></>}</p>
+          <p className="text-xs leading-5 text-zinc-500 dark:text-zinc-400">{recipeReplay ? recipeReplay : hotStepReplayLabel ? hotStepReplayLabel + ' · HOT-Step' : audioCppLabel ? audioCppLabel + ' · audio.cpp' : native || audioCpp ? nativeMusicEngineName(song.ditModel) : <>{t('replayHint')}{' '}<Hint text={t('replayHintMore')} /></>}</p>
           {(song.lmModel || song.replayModelFiles?.length) && (
             <div className="break-all text-xs leading-5 text-zinc-500 dark:text-zinc-400">
               <p>{[nativeMusicSourceStrings[language].model, song.lmModel].filter(Boolean).join(' · ')}</p>
@@ -124,10 +144,13 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
           )}
 
           <div className="grid grid-cols-2 gap-3">
-            <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            {supportsSteps && <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('flowSteps')}</span>
-              <input type="number" min={minimumSteps} max={maximumSteps} value={steps} onChange={event => setSteps(event.target.value === '' ? '' : Math.min(maximumSteps, Math.max(minimumSteps, Number(event.target.value))))} className={CONTROL} />
-            </label>
+              <input type="number" min={minimumSteps} max={maximumSteps} step={1} value={steps}
+                aria-invalid={error === 'steps' || undefined}
+                onChange={event => setSteps(event.target.value === '' ? '' : Math.min(maximumSteps ?? Infinity, Math.max(minimumSteps ?? 1, Number(event.target.value))))}
+                className={CONTROL} />
+            </label>}
             {supportsVariations && <label className="block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('variationsPerRender')}</span>
               <input type="number" min={1} max={9} value={variations} onChange={event => setVariations(Math.min(9, Math.max(1, Number(event.target.value) || 1)))} className={CONTROL} />
@@ -141,10 +164,10 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
               <Select<string> label={t('outputFormat')} value={format} onChange={value => setFormat(value as typeof format)} inputClassName={CONTROL}
                 options={[{ value: 'flac', label: 'FLAC' }, { value: 'mp3', label: 'MP3' }, { value: 'wav32', label: text.audioFormatWavFloat32 }]} />
             </label>
-            {!native && !hotStepReplayLabel && !audioCppLabel && <label className="col-span-2 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
+            {!recipeReplay && !native && !audioCpp && <label className="col-span-2 block text-xs font-medium text-zinc-600 dark:text-zinc-300">
               <span className="mb-1.5 block">{t('replayExtend')}</span>
               <Select<string> label={t('replayExtend')} value={String(extend)} onChange={value => setExtend(Number(value))} inputClassName={CONTROL}
-                options={[0, 15, 30, 60, 90, 120].filter(seconds => seconds <= room).map(seconds => ({ value: String(seconds), label: seconds === 0 ? t('replayExtendNone') : `+${seconds} ${t('secondsShort')}` }))} />
+                options={[0, 15, 30, 60, 90, 120].filter(seconds => seconds === 0 || seconds <= room).map(seconds => ({ value: String(seconds), label: seconds === 0 ? t('replayExtendNone') : `+${seconds} ${t('secondsShort')}` }))} />
               {extend > 0 && <span className="mt-1 block text-[11px] leading-4 text-zinc-500">{t('replayExtendHint')}</span>}
             </label>}
             {format === 'mp3' && (
@@ -157,6 +180,7 @@ export const ReplayModal: React.FC<ReplayModalProps> = ({ song, clientRef, onClo
           </div>
 
           {error === 'seed' ? <ErrorNote compact text={text.replaySeedInvalid} onClose={() => setError(null)} />
+            : error === 'steps' ? <ErrorNote compact text={recipeText[language].replayStepsInvalid} onClose={() => setError(null)} />
             : error && <FailureNote failure={error} onClose={() => setError(null)} />}
         </div>
 

@@ -100,6 +100,9 @@ try {
         if ($LASTEXITCODE -ne 0) { throw "the VST host build failed with exit code $LASTEXITCODE" }
     }
 
+    node (Join-Path $PSScriptRoot 'stage-mixlens.mjs')
+    if ($LASTEXITCODE -ne 0) { throw 'MixLens staging failed.' }
+
     # After the engine: one test reads the staged bundle's import tables and
     # fails if it names a library neither shipped nor downloaded on first start.
     cargo test --workspace
@@ -149,6 +152,7 @@ try {
     Copy-Item $engineResourceRoot (Join-Path $portableRoot 'resources\yue2-cpp') -Recurse -Force
     Get-ChildItem (Join-Path $portableRoot 'resources\yue2-cpp') -Filter '*.pdb' | Remove-Item -Force
     Copy-Item $vstResourceRoot (Join-Path $portableRoot 'resources\vst-host') -Recurse -Force
+    Copy-Item (Join-Path $tauriRoot 'resources\analysis-tools-win32') (Join-Path $portableRoot 'resources\analysis-tools') -Recurse -Force
     New-Item -ItemType File -Path (Join-Path $portableRoot 'portable.flag') -Force | Out-Null
     $portableZip = Join-Path $releaseDir "YuE2-Studio-$Version-portable-windows-x64.zip"
     if (Test-Path $portableZip) { Remove-Item -Force $portableZip }

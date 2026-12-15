@@ -15,14 +15,15 @@ vi.mock('../services/studioQueries', () => ({
   useKaraokeStatus: () => ({ data: { ready: false } }),
   useLibraryPlaylists: () => ({ data: reads.playlists }),
   useLibrarySongs: () => ({ data: reads.songs }),
+  useLibraryTrashedSongs: () => ({ data: { songs: [] }, isSuccess: true }),
   updateLibraryPlaylists: (change: (playlists: Playlist[]) => Playlist[]) => { reads.playlists = change(reads.playlists); },
 }));
 vi.mock('./AlbumCover', () => ({ AlbumCover: () => null, SongCover: () => null }));
 vi.mock('./SongDropdownMenu', async () => {
   const { useSongActions } = await import('../context/SongActionsContext');
-  return { SongDropdownMenu: ({ song }: { song: Song }) => {
+  return { SongDropdownMenu: ({ song, isOpen, onClose }: { song: Song; isOpen: boolean; onClose: () => void }) => {
     const actions = useSongActions();
-    return <button onClick={() => actions.reusePrompt?.(song)}>reusePrompt</button>;
+    return isOpen ? <button onClick={() => { actions.reusePrompt?.(song); onClose(); }}>reusePrompt</button> : null;
   } };
 });
 
@@ -221,7 +222,7 @@ it('opens the selected take’s songbook in its workspace and only removes its m
     expect(reuseHere).toHaveBeenCalledWith(duplicate);
     expect(globalReuse).not.toHaveBeenCalled();
 
-    await act(async () => row(duplicate).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await click(row(duplicate).querySelector('button[aria-label="songDetails"]')!);
     await click(exactButton('Songbook'));
     const sheet = () => document.querySelector<HTMLDialogElement>('dialog[aria-label="Songbook"]')!;
     expect(sheet().open).toBe(true);
@@ -232,7 +233,7 @@ it('opens the selected take’s songbook in its workspace and only removes its m
     await click(row(duplicate).querySelector('button[aria-label="removeFromPlaylist"]')!);
     render();
     expect(row(duplicate)).toBeNull();
-    await act(async () => row(source).dispatchEvent(new MouseEvent('click', { bubbles: true })));
+    await click(row(source).querySelector('button[aria-label="songDetails"]')!);
     await click(exactButton('Songbook'));
     expect(sheet().querySelector('strong')?.textContent).toBe('C');
     expect(sheet().textContent).toContain('Or-');

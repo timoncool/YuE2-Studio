@@ -417,7 +417,7 @@ async fn build(state: &AppState, family: Family) -> anyhow::Result<Build> {
     }
 }
 
-async fn engine_build(state: &AppState) -> anyhow::Result<Build> {
+pub(super) async fn engine_build(state: &AppState) -> anyhow::Result<Build> {
     use music_engine::yue_server::ComputeBackend;
     match state.engine_options.read().await.backend {
         ComputeBackend::Auto | ComputeBackend::Hip => acpp::build_for_with_plan("auto", cached_engine_gpu),
@@ -493,6 +493,8 @@ pub(super) async fn models(State(state): State<AppState>) -> Json<Value> {
     for model in &mut models {
         describe_install(&state, model).await;
     }
+    let mut models = Vec::from(models);
+    models.extend(music_recipes::profiles(&state, ENGINE).await);
     Json(serde_json::json!({
         "engine": ENGINE,
         "engine_installed": runtime_ready,
@@ -509,6 +511,9 @@ pub(super) async fn cancel_install(
     State(state): State<AppState>,
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if let Some(profile) = music_recipes::find(ENGINE, &request.model) {
+        return Ok(profile.cancel(&state).await);
+    }
     let managed = Family::parse(&request.model).and_then(|family| managed_model(family))
         .ok_or_else(|| api_error(StatusCode::BAD_REQUEST, "This audio.cpp music model has no managed installation.".into()))?;
     Ok(Json(serde_json::json!({"cancelled": cancel_acpp_download(&state, managed.scope).await})))
@@ -518,6 +523,9 @@ pub(super) async fn install(
     State(state): State<AppState>,
     Json(request): Json<InstallModel>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
+    if let Some(profile) = music_recipes::find(ENGINE, &request.model) {
+        return profile.install(&state).await;
+    }
     let Some(managed) =
         Family::parse(&request.model).and_then(|family| managed_model(family))
     else {
@@ -1068,7 +1076,7 @@ async fn submit_with_source(
         playlist_id: request.playlist_id.clone(),
         laid: None,
         card_memory_short: false,
-        tracks_asked: Some(1),
+        tracks_asked: None,
     };
     if let Err(error) =
         state
@@ -1133,7 +1141,7 @@ async fn submit_with_source(
     (StatusCode::ACCEPTED, Json(accepted))
 }
 
-fn shape(reply: &Value, settings: &Value) -> anyhow::Result<native_music_jobs::ShapedOutput> {
+pub(super) fn shape(reply: &Value, settings: &Value) -> anyhow::Result<native_music_jobs::ShapedOutput> {
     let encoded = reply["audio"]
         .as_str()
         .context("audio.cpp returned no song audio")?;
@@ -1155,6 +1163,16 @@ fn save(
     output: native_music_jobs::ShapedOutput,
 ) -> anyhow::Result<library::ImportedSong> {
     let mut settings = job.generation_settings.clone();
+    // Re-render codes belong in the dedicated private column. The list and
+    // file tags must not carry a copy of up to 15,000 tokens per song.
+    let audio_codes = if job.engine_id == music_recipes::ACEMUSIC {
+        if let Some(parameters) = settings.get_mut("parameters").and_then(Value::as_object_mut) {
+            parameters.remove("music_tokens");
+        }
+        settings.as_object_mut().and_then(|o| o.remove("audio_codes"))
+    } else {
+        None
+    };
     settings["fade_in"] = Value::from(output.fades.0);
     settings["fade_out"] = Value::from(output.fades.1);
     library.import_generated_song(library::GeneratedSongInput {
@@ -1165,7 +1183,7 @@ fn save(
             "output_format": settings["output_format"], "cover_prompt": job.cover_prompt, "derived": job.derived}),
         generation_settings: settings,
         replay_request: None,
-        audio_codes: None,
+        audio_codes,
         engine_id: job.engine_id.clone(),
         profile_id: Some(profile.into()),
         source: "local_generation".into(),
@@ -1174,7 +1192,16 @@ fn save(
     })
 }
 
+pub(super) struct RecipeRun {
+    pub(super) engine: &'static str,
+    /// Primary component ID. The model set itself is the resolved profile.
+    pub(super) set: &'static str,
+    pub(super) elapsed: std::time::Duration,
+    pub(super) backend: Option<&'static str>,
+}
+
 enum LocalRun {
+    Recipe(RecipeRun),
     AudioCpp(Family, Build, std::time::Instant),
     HotStep(&'static str, std::time::Instant),
 }
@@ -1191,6 +1218,42 @@ pub(super) async fn complete_local(
     complete(state, id, name, profile, LocalRun::HotStep(set, submitted), outcome, None).await;
 }
 
+pub(super) async fn complete_recipe(
+    state: &AppState, id: &str, name: &str, profile: &str,
+    run: RecipeRun, outcome: anyhow::Result<native_music_jobs::ShapedOutput>, stop: &AtomicBool,
+) {
+    // The one render task owns completion. The cancel route only requests stop
+    // and updates UI state; it never records a second outcome.
+    complete(state, id, name, profile, LocalRun::Recipe(run), outcome, Some(stop)).await;
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum LocalCompletion {
+    Finish,
+    Stop,
+    AlreadyStopped,
+    Ignore,
+}
+
+fn local_completion(status: &MusicJobStatus, stop: bool, recipe: bool) -> LocalCompletion {
+    match status {
+        MusicJobStatus::Running if stop => LocalCompletion::Stop,
+        MusicJobStatus::Running => LocalCompletion::Finish,
+        MusicJobStatus::Cancelled if recipe => LocalCompletion::AlreadyStopped,
+        _ => LocalCompletion::Ignore,
+    }
+}
+
+#[test]
+fn a_recipe_reports_cancellation_after_the_route_has_already_stopped_it() {
+    use LocalCompletion::*;
+    assert_eq!(local_completion(&MusicJobStatus::Cancelled, true, true), AlreadyStopped);
+    assert_eq!(local_completion(&MusicJobStatus::Running, true, true), Stop);
+    assert_eq!(local_completion(&MusicJobStatus::Running, false, true), Finish);
+    assert_eq!(local_completion(&MusicJobStatus::Cancelled, true, false), Ignore);
+    assert_eq!(local_completion(&MusicJobStatus::Completed, true, true), Ignore);
+}
+
 async fn complete(
     state: &AppState,
     id: &str,
@@ -1202,16 +1265,34 @@ async fn complete(
 ) {
     let mut jobs = state.jobs.write().await;
     let Some(job) = jobs.get_mut(id) else { return };
-    if !matches!(job.status, MusicJobStatus::Running) {
-        return;
+    let stopped = stop.is_some_and(|flag| flag.load(Ordering::SeqCst));
+    let completion = local_completion(&job.status, stopped, matches!(&telemetry, LocalRun::Recipe(_)));
+    match completion {
+        LocalCompletion::Ignore => return,
+        LocalCompletion::Stop | LocalCompletion::AlreadyStopped => {
+            if completion == LocalCompletion::Stop {
+                stop_on_request(job);
+                job.message = format!("Stopped; {name} has released the engine.");
+                persist(state, job);
+            }
+            drop(jobs);
+            if let LocalRun::Recipe(run) = telemetry {
+                native_music_jobs::SongReport::Cancelled
+                    .record(state, run.engine, run.set, run.elapsed).await;
+            }
+            return;
+        }
+        LocalCompletion::Finish => {}
     }
-    if stop.is_some_and(|flag| flag.load(Ordering::SeqCst)) {
-        stop_on_request(job);
-        job.message = "Stopped; the audio.cpp generation process has released the engine.".into();
-        persist(state, job);
-        return;
-    }
-    let song_id = match outcome.and_then(|output| save(&state.library, job, profile, output)) {
+    use native_music_jobs::RecipeFailure;
+    let (outcome, failure) = match outcome {
+        Ok(output) => (save(&state.library, job, profile, output), RecipeFailure::Import),
+        Err(error) => {
+            let reason = RecipeFailure::from_error(&error);
+            (Err(error), reason)
+        }
+    };
+    let song_id = match outcome {
         Ok(imported) => {
             let id = imported.song.id.clone();
             if let Some(playlist) = &job.playlist_id
@@ -1247,9 +1328,17 @@ async fn complete(
     let seconds = songs_seconds(&job.songs);
     let completed = song_id.is_some();
     let report = native_music_jobs::SongReport::from_job(job);
+    let recipe_model = match &telemetry {
+        LocalRun::Recipe(run) => Some(native_music_jobs::ReportModel::recipe(
+            run.engine, profile, run.set, &job.generation_settings["roles"],
+        )),
+        _ => None,
+    };
     drop(jobs);
-    if let LocalRun::HotStep(set, submitted) = telemetry {
+    if let LocalRun::HotStep(set, submitted) = &telemetry {
         report.record(state, hotstep_cover::ENGINE, set, submitted.elapsed()).await;
+    } else if let (LocalRun::Recipe(run), Some(model)) = (&telemetry, recipe_model) {
+        report.record_on(state, model, run.elapsed, run.backend, Some(failure)).await;
     }
     if let LocalRun::AudioCpp(family, build, submitted) = telemetry
         && let Some(hub) = state.hub.clone().filter(|hub| hub.telemetry_on())

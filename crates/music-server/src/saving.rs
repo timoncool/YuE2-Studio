@@ -270,6 +270,27 @@ mod tests {
     use super::*;
 
     #[tokio::test]
+    async fn midi_save_as_writes_binary_body_verbatim_even_across_status_bytes() {
+        let folder = tempfile::tempdir().unwrap();
+        let target = folder.path().join("Экспорт партитуры.mid");
+        let bytes = include_bytes!("score/import/fixtures/roundtrip.mid");
+        let id = uuid::Uuid::now_v7().to_string();
+        saving().lock().unwrap().chosen.insert(id.clone(), target.clone());
+        let mut headers = HeaderMap::new();
+        headers.insert("content-type", "application/octet-stream".parse().unwrap());
+        headers.insert("content-length", bytes.len().to_string().parse().unwrap());
+        let stream = futures_util::stream::iter(bytes.chunks(1).map(|chunk| {
+            Ok::<_, std::io::Error>(axum::body::Bytes::copy_from_slice(chunk))
+        }));
+        let Json(reply) = write(Path(id), headers, Body::from_stream(stream)).await.unwrap();
+        assert_eq!(reply["written"], bytes.len());
+        let saved = std::fs::read(&target).unwrap();
+        assert_eq!(saved.as_slice(), bytes);
+        assert!(saved.windows(6).any(|w| w == [0xff, 0x51, 3, 9, 0x89, 0x68]));
+        saving().lock().unwrap().written.retain(|p| p != &target);
+    }
+
+    #[tokio::test]
     async fn concurrent_exports_to_one_path_each_publish_their_own_bytes() {
         use axum::body::Bytes;
         use futures_util::stream;

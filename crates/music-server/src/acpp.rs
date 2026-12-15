@@ -77,6 +77,21 @@ pub const BUILDS: [Build; 5] = [Build::Cuda13, Build::Cuda12, Build::Vulkan, Bui
 
 /// The server archive of a build, as the studio's downloader fetches it into `runtime/<build folder>`.
 fn server_asset(build: Build) -> Option<&'static Asset> {
+    // A signed update can advance the tools without requiring an update of
+    // every studio using the shared client. Never let an alias replace the
+    // GPU libraries, executable name or the install record of a music recipe.
+    if let Some(pin) = build.server() {
+        if let Ok(asset) = crate::components::asset(&format!("audiocpp-{}", build.folder())) {
+            if asset.kind == AssetKind::Runtime && asset.marker == exe_name()
+                && asset.unzip_into == Some(build.folder())
+                && asset.relative_path == format!("runtime/{}", pin.file)
+                && asset.url.ends_with(&format!("/{}", pin.file))
+                && asset.pick.contains(&exe_name())
+            {
+                return Some(asset);
+            }
+        }
+    }
     static ASSETS: OnceLock<Vec<(Build, Asset)>> = OnceLock::new();
     let all = ASSETS.get_or_init(|| {
         BUILDS
@@ -211,6 +226,17 @@ const SOXR: Asset = Asset {
 /// Every download a build of the server needs, the program first.
 pub fn assets(build: Build) -> Vec<&'static Asset> {
     let mut assets: Vec<&'static Asset> = server_asset(build).into_iter().collect();
+    assets.extend(cuda_dependencies(build));
+    #[cfg(windows)]
+    assets.push(&SOXR);
+    assets
+}
+
+/// A catalogue server has its own executable and ggml, but can reuse the
+/// NVIDIA runtime already installed for the studio's audio tools.
+pub(super) fn cuda_dependencies(build: Build) -> Vec<&'static Asset> {
+    #[allow(unused_mut)]
+    let mut assets = Vec::new();
     #[cfg(windows)]
     match build {
         Build::Cuda13 => assets.push(&CUFFT13),
@@ -219,8 +245,6 @@ pub fn assets(build: Build) -> Vec<&'static Asset> {
     }
     #[cfg(target_os = "linux")]
     assets.extend(LINUX_CUDA.iter().filter(|(of, _)| *of == build).map(|(_, asset)| asset));
-    #[cfg(windows)]
-    assets.push(&SOXR);
     assets
 }
 
@@ -429,6 +453,10 @@ impl Acpp {
             let exe_dir = config.exe.parent().context("the audio.cpp server has no executable directory")?;
             let mut libraries = vec![exe_dir.to_owned()];
             if !build.libraries().is_empty() {
+                let packaged = self.folder(build);
+                if exe_dir != packaged {
+                    libraries.push(packaged);
+                }
                 libraries.extend(self.cuda13_libraries.get().cloned());
             }
             libraries.push(self.downloader.runtime_dir("audiocpp-soxr"));
@@ -467,6 +495,7 @@ impl Acpp {
         let packaged = exe == beside.join(exe_name());
         let mut candidates = Vec::new();
         if !required.is_empty() {
+            if !packaged { candidates.extend(exe.parent()); }
             candidates.push(beside.as_path());
             candidates.extend(self.cuda13_libraries.get().map(PathBuf::as_path));
         } else if !packaged {
@@ -505,6 +534,14 @@ impl Acpp {
         &self, build: Build, model: ModelEntry, body: Value, stop: &AtomicBool,
         gpu_plan: impl FnOnce() -> Result<crate::EngineOptions, String>, keep_weights: bool, on_synthesis: impl FnOnce(),
     ) -> Result<Value> {
+        self.music_task(build, model, body, stop, gpu_plan, keep_weights, on_synthesis, None)
+    }
+
+    pub(super) fn music_task(
+        &self, build: Build, model: ModelEntry, body: Value, stop: &AtomicBool,
+        gpu_plan: impl FnOnce() -> Result<crate::EngineOptions, String>, keep_weights: bool, on_synthesis: impl FnOnce(),
+        recipe: Option<(&Path, Option<&super::music_recipes::Preview>)>,
+    ) -> Result<Value> {
         let mut music = self.music.lock().unwrap_or_else(|error| error.into_inner());
         self.music_evict.store(false, Ordering::SeqCst);
         anyhow::ensure!(!stop.load(Ordering::SeqCst), "stopped");
@@ -512,7 +549,13 @@ impl Acpp {
         let mut config = self.config(build, vec![model])?;
         let cuda_uuid = configure_acpp_gpu(build, &mut config, gpu_plan)?;
         config.data_dir.push("music");
-        self.check_runtime(build, &config)?;
+        if let Some((exe, _)) = recipe {
+            // The recipe pins its own complete runtime, separate from the tools.
+            config.exe = std::path::absolute(exe)?;
+            anyhow::ensure!(config.exe.is_file(), "Missing catalogue runtime");
+        } else {
+            self.check_runtime(build, &config)?;
+        }
         if music.as_ref().is_none_or(|(server, _, running_uuid)| {
             running_uuid != &cuda_uuid || !matches_launch(&config, server.config()) || !server.alive()
         }) {
@@ -523,7 +566,19 @@ impl Acpp {
             *music = Some((server, log_lock, cuda_uuid));
         }
         let (server, _, cuda_uuid) = music.as_ref().expect("The music server has started.");
-        let reply = if stop.load(Ordering::SeqCst) { Err(AcppError::Cancelled) } else {
+        let reply = if stop.load(Ordering::SeqCst) { Err(AcppError::Cancelled) }
+        else if let Some((_, Some(preview))) = recipe {
+            on_synthesis();
+            let result = tokio::runtime::Handle::current().block_on(preview.acpp(server, &id, body, stop));
+            match result {
+                Ok(value) => Ok(value),
+                Err(error) => {
+                    drop(music.take());
+                    self.set_music_keep(None);
+                    return Err(error);
+                }
+            }
+        } else {
             on_synthesis();
             server.run_task(&id, body, stop)
         };
@@ -951,7 +1006,11 @@ mod tests {
             if cfg!(windows) {
                 let path = path.unwrap().1.unwrap();
                 let inherited = std::env::var_os("PATH");
-                let mut expected = vec![exe_dir.clone(), shared_cuda.clone(), acpp.downloader.runtime_dir("audiocpp-soxr")];
+                // The recipe EXE has its own ggml but reuses the packaged cuFFT.
+                let mut expected = vec![
+                    exe_dir.clone(), acpp.folder(build), shared_cuda.clone(),
+                    acpp.downloader.runtime_dir("audiocpp-soxr"),
+                ];
                 expected.extend(inherited.iter().flat_map(std::env::split_paths));
                 assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), expected);
             } else {
@@ -961,7 +1020,7 @@ mod tests {
             {
                 let path = command.get_envs().find(|(key, _)| *key == "LD_LIBRARY_PATH").unwrap().1.unwrap();
                 assert_eq!(std::env::split_paths(path).collect::<Vec<_>>(), [
-                    acpp.folder(build), shared_cuda.clone(), PathBuf::from(SYSTEM_LIBRARIES),
+                    exe_dir.clone(), acpp.folder(build), shared_cuda.clone(), PathBuf::from(SYSTEM_LIBRARIES),
                 ]);
             }
         };
@@ -1190,7 +1249,9 @@ mod tests {
         for build in BUILDS {
             let Some(pinned) = build.server() else { continue };
             let downloads = assets(build);
-            assert_eq!(downloads[0].url, pinned.url);
+            assert!(downloads[0].url.ends_with(&format!("/{}", pinned.file)));
+            assert_eq!(downloads[0].relative_path, format!("runtime/{}", pinned.file));
+            assert!(crate::pin_sha::sha256(downloads[0].url).is_some());
             assert_eq!(downloads[0].unzip_into, Some(build.folder()));
             #[cfg(windows)]
             for library in build.libraries() {

@@ -1,6 +1,60 @@
 # Create and edit music
 
-[Back to YuE2 Studio](../../README.md)
+[Back to Ultimate Music Studio](../../README.md)
+
+## ACE Music V1 Flash
+
+In Ultimate Music Studio (UMS, formerly YuE2 Studio), open **Create** and choose
+**ACE Music V1 Flash**. Start with **Serveurperso · acemusic.cpp** and leave
+**Low VRAM** on **Auto**. Install just the selected quality variant. The model settings
+let you choose another quality or switch to HOT-Step or audio.cpp; see the
+[Flash runtime comparison](models-and-runtimes.md#ace-music-v1-flash).
+
+Pick a prompt example or try this one from the catalogue:
+
+> Night-drive synth-pop, 108 BPM. An intimate low male vocal over a pulsing analog bass and clipped drum-machine beat. A glassy synth answers the verses. The chorus opens wide with layered harmonies and a rising arpeggio.
+
+Put that description in **Style**, not in **Lyrics**. Add words on separate lines beneath
+tags such as `[Verse]` and `[Chorus]`. For an instrumental, leave the lyrics empty and
+describe the instruments instead of a voice. Try 30 seconds for a first take; the default
+is 120 seconds. **Listen while generating** enables a preview when the selected mode supports it.
+On audio.cpp, **Vocal language code** can override automatic language selection.
+
+### Scores, covers and repeat renders
+
+To supply or edit an ABC score, use **Serveurperso**. Paste ABC in the score card or choose
+a score from the library. A cover made this way follows the supplied score; it does not
+send the original recording to Flash as an audio reference. With no input score, **Compose
+an ABC score first** lets the engine write one. HOT-Step and audio.cpp can compose as part
+of generation, but they do not take an ABC score as input in UMS. audio.cpp uses its score
+internally rather than returning an editable score to the library.
+
+Leave **Music codes (CSV) · reuse with original plan** empty for a new composition. If providing
+codes manually, include their original plan. On Serveurperso the default step count follows the sampler
+(AB3: 15, Euler: 16) unless you set it yourself. An LM seed of `-1` follows the song seed;
+use a separate nonnegative value to control it independently.
+
+From a completed song, choose **Re-render** to use the saved engine and profile. When a
+Serveurperso take saved both the plan and music tokens, re-rendering can reuse them instead
+of running the language model again. Otherwise UMS sends the saved settings to the same
+profile. Re-rendering makes one take, is not an extension or a switch to another engine,
+and requires the saved profile and any selected adapter to remain available. For a different
+engine, start a new take.
+
+### HOT-Step Flash LoRA
+
+Use a compatible NVIDIA CUDA device and install the Flash tools under **Training**. Installing
+the tools does not start training. Choose an installed HOT-Step Flash model set and select
+**LM** (music tokens) or **DiT** (audio latents, when the profile offers it). Confirm the
+option to generate new songs from styles and lyrics before starting. Flash training uses
+that synthetic corpus, not the source recordings, and does not clone their performances.
+
+For an existing native Flash LoRA, use the **ACE Music V1 Flash** family in the LoRA search,
+or put a compatible `.safetensors` in the adapter folder shown in Create and refresh. The
+supported layouts are `flash-lm-lora-v1` and `flash-dit-lora-v1` on a DiT-capable profile.
+Select one adapter and its strength. This mode renders a complete track before playback;
+clear the adapter and turn streaming back on for a live preview. Other `.safetensors`
+formats, including adapters requiring external merge or conversion, are not interchangeable.
 
 ## What you can do
 
@@ -109,6 +163,8 @@
 
 - **Compare takes** — choose two versions in a playlist and A/B them at the same playback
   position, then mark the preferred take or open it in the library.
+- **[Analyse sound](#analyse-sound)** — check a finished song or an imported recording for
+  changes in tone, loudness and stereo width, and listen at the marked times.
 
 ![Compare two takes](../../docs/screenshots/en-21-take-comparison.png)
 
@@ -230,6 +286,41 @@
   renders; video export from 1080p to 240p with AAC from 128 to 320 kbps; quitting while a song is
   made asks first, and a song the studio was closed on starts again; karaoke can recognise words
   with Parakeet Ultra, Moondream's fine-tune of Parakeet.
+
+## Analyse sound
+
+1. Open **Song Details** for a finished song or a recording you imported into the Library.
+   If the song has **Versions**, choose the recording to measure first.
+2. Select **Analyse sound**. The analysis runs locally, without a reference upload. It
+   reads the recording as it is, without changing the original or applying player effects.
+   Use stereo audio at 44.1 or 48 kHz with at least three seconds of audible sound.
+3. Under **Places to check**, select a time to hear that passage in the Studio player.
+   Look for the loudest and densest passages, the highest peak, the brightest passage and
+   the largest change in timbre. A flat peak or negative stereo correlation gets a marker
+   only when detected. A marker is a reason to listen, not proof of a defect.
+
+**Richness** and **Mastering** are experimental indices from 0 to 100, not percentages or
+judgements of the music. Each averages four equally weighted groups:
+
+- **Richness** compares frequency coverage, variation in timbre, high-frequency energy
+  and stereo width against 72 FLAC recordings, mostly metal. A high rank means more of
+  that attribute. Brighter or wider is not necessarily better.
+- **Mastering** checks dynamics, peaks, stereo and tone. A higher score means fewer
+  measured risks. For example, check true peak (dBTP) and peaks over 0 dBTP alongside
+  integrated loudness (LUFS), not just the overall score.
+
+**Measurements** shows the observed range for each calibrated feature, not a recommended
+target. High-frequency levels are relative to power below 20 kHz, not absolute dBFS.
+**Stereo by band** shows six bands from 0 to 20 kHz. Side/Mid in dB compares the difference
+between the channels with their sum. A dash means there was no usable reading.
+
+**Cancel** stops the request. Switching songs or versions clears the report; select
+**Analyse sound** again for the new recording. The service measures one recording at a
+time. If it reports missing tools, open the error details to identify the missing program.
+Make MixLens and FFmpeg available to Studio in its `analysis-tools` directory or on
+`PATH`, then retry. Use matching tool versions when comparing recordings: **How to read
+this** shows the FFmpeg build and MixLens digest. A failed measurement gives an error,
+not a score of zero.
 
 ## Compose and edit MIDI
 

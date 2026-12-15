@@ -13,13 +13,16 @@ pub fn capture(pid: u32, stop: &AtomicBool, timeout: Duration) -> Result<Vec<u8>
     wasapi::initialize_mta()
         .ok()
         .map_err(|error| error.to_string())?;
-    struct Apartment;
+    struct Apartment(std::marker::PhantomData<std::rc::Rc<()>>);
     impl Drop for Apartment {
         fn drop(&mut self) {
-            wasapi::deinitialize();
+            // SAFETY: only constructed after initialize_mta succeeds (including
+            // S_FALSE). The guard cannot leave this thread and is declared
+            // before all WASAPI objects, so they drop first on every return.
+            unsafe { wasapi::deinitialize() };
         }
     }
-    let _apartment = Apartment;
+    let _apartment = Apartment(std::marker::PhantomData);
     let format = WaveFormat::new(
         32,
         32,

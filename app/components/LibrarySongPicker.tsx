@@ -6,6 +6,7 @@ import { FieldLabel } from './kit/FieldLabel';
 import { useI18n } from '../context/I18nContext';
 import { formCardStrings } from '../i18n/formCards';
 import { nativeMusicEngineName } from '../services/nativeLibrary';
+import { songRecipe } from '../services/musicRecipes';
 import { relativeMoment } from '../services/dates';
 
 /** Finished songs of the library: the ones a form can take as an original, a voice or a melody. */
@@ -36,7 +37,7 @@ export function LibrarySongPicker({ label, value, onChange, placeholder, none, m
   const { language } = useI18n();
   const options: ComboOption[] = songs.filter(song => !exclude?.includes(song.id)).map(song => ({
     value: song.id, label: song.title || '—', cover: song.coverUrl || null, search: song.style,
-    hint: [song.ditModel === 'imported-audio' ? '' : song.ditModel === 'openrouter' ? 'OpenRouter' : nativeMusicEngineName(song.ditModel), song.duration, song.createdAt && relativeMoment(new Date(song.createdAt), language)].filter(Boolean).join(' · '),
+    hint: [song.ditModel === 'imported-audio' ? '' : song.ditModel === 'openrouter' ? 'OpenRouter' : songRecipe(song)?.label ?? nativeMusicEngineName(song.ditModel), song.duration, song.createdAt && relativeMoment(new Date(song.createdAt), language)].filter(Boolean).join(' · '),
   }));
   if (value && !exclude?.includes(value) && !songs.some(song => song.id === value)) options.unshift({ value, label: missing ?? formCardStrings[language].missingSong, disabled: true });
   if (none) options.unshift({ value: '', label: none });

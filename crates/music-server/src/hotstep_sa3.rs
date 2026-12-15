@@ -11,7 +11,8 @@ pub(super) const PROFILE: &str = "stable-audio-3-medium";
 const MODEL: &str = "Stable Audio 3 Medium";
 pub(super) const INSTALL_SCOPE: &str = "hotstep-stable-audio-3";
 
-pub(super) async fn profile(state: &AppState, engine_installed: bool) -> Value {
+pub(super) async fn profile(state: &AppState, server: &hotstep_cover_assets::Server) -> Value {
+    let engine_installed = server.ready(state);
     let downloader = &state.hotstep_cover;
     let weights = hotstep_sa3_assets::missing(downloader);
     let models = hotstep_cover_assets::model_folder(downloader);
@@ -31,15 +32,15 @@ pub(super) async fn profile(state: &AppState, engine_installed: bool) -> Value {
     if !engine_installed {
         missing.push("HOT-Step server");
     }
-    let runtime = hotstep_cover_assets::missing_runtime(downloader);
+    let installable = engine_installed || server.revision.is_some();
     let installing = state.hotstep_sa3_install.try_lock().is_err();
     serde_json::json!({
         "id": PROFILE, "label": "Stable Audio 3 Medium · HOT-Step · BF16",
         "ready": missing.is_empty() && !installing, "missing": missing, "installing": installing,
-        "download": downloader.active_for(INSTALL_SCOPE).await,
-        "missing_bytes": weights.iter().map(|asset| asset.bytes).sum::<u64>() + runtime.map_or(0, |asset| asset.bytes),
-        "installable": engine_installed || runtime.is_some(), "adapters": adapters,
-        "install_path": (engine_installed || runtime.is_some()).then_some("/v1/music/native/hotstep/stable-audio-3/install"),
+        "download": hotstep_cover_assets::progress(state, INSTALL_SCOPE).await,
+        "missing_bytes": weights.iter().map(|asset| asset.bytes).sum::<u64>() + server.missing_bytes(state),
+        "installable": installable, "adapters": adapters,
+        "install_path": installable.then_some("/v1/music/native/hotstep/stable-audio-3/install"),
     })
 }
 
@@ -47,21 +48,12 @@ pub(super) async fn install(
     State(state): State<AppState>,
 ) -> Result<Json<Value>, (StatusCode, Json<ApiError>)> {
     let downloader = &state.hotstep_cover;
-    let Ok(lease) = state.hotstep_sa3_install.try_lock_owned() else {
+    let Ok(lease) = state.hotstep_sa3_install.clone().try_lock_owned() else {
         return Ok(Json(
             serde_json::json!({"started": false, "installing": true}),
         ));
     };
-    let runtime = hotstep_cover_assets::missing_runtime(downloader);
-    if runtime.is_none()
-        && !hotstep_cover_assets::server(downloader).is_some_and(|path| path.is_file())
-    {
-        return Err(api_error(
-            StatusCode::SERVICE_UNAVAILABLE,
-            "Configure a HOT-Step server before downloading the weights.".into(),
-        ));
-    }
-    let mut missing: Vec<_> = runtime.into_iter().collect();
+    let mut missing = hotstep_cover_assets::prepare(&state, INSTALL_SCOPE).await?.missing(downloader);
     let weights = hotstep_sa3_assets::missing(downloader);
     missing.extend(weights.iter().copied());
     if missing.is_empty() {
@@ -278,12 +270,20 @@ async fn submit_with_source(
     };
     let downloader = &state.hotstep_cover;
     let models = hotstep_cover_assets::model_folder(downloader);
-    let exe = hotstep_cover_assets::server(downloader).filter(|path| path.is_file());
+    let server = match hotstep_cover_assets::Server::resolve(&state).await {
+        Ok(value) => value,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
+    };
+    let exe = server.path.clone().filter(|_| server.ready(&state));
     let Some(exe) = exe.filter(|_| hotstep_sa3_assets::missing(downloader).is_empty()) else {
         return reject(
             StatusCode::SERVICE_UNAVAILABLE,
             "Install the HOT-Step runtime and Stable Audio 3 Medium in Create.".into(),
         );
+    };
+    let device = match server.launch_device(&state).await {
+        Ok(device) => device,
+        Err(error) => return reject(StatusCode::SERVICE_UNAVAILABLE, error.to_string()),
     };
     let inputs = match Inputs::from_request(&request, &models) {
         Ok(inputs) => inputs,
@@ -325,7 +325,7 @@ async fn submit_with_source(
     };
     let generation_settings = serde_json::json!({
         "music_source": request.music_source, "family": "stable_audio", "profile_id": PROFILE,
-        "model": MODEL, "quantization": "BF16", "runtime_revision": hotstep_cover_assets::managed_revision(),
+        "model": MODEL, "quantization": "BF16", "runtime_revision": server.revision,
         "hotstep_sa3": options, "duration_seconds": inputs.duration, "steps": inputs.steps,
         "seed": inputs.seed, "cfg_scale": inputs.guidance, "output_format": format,
         "fade_in": request.fade_in, "fade_out": request.fade_out, "mp3_bitrate": request.mp3_bitrate,
@@ -359,7 +359,7 @@ async fn submit_with_source(
         playlist_id: request.playlist_id.clone(),
         laid: None,
         card_memory_short: false,
-        tracks_asked: Some(1),
+        tracks_asked: None,
     };
     request.duration_seconds = Some(inputs.duration);
     request.steps = Some(inputs.steps);
@@ -394,7 +394,7 @@ async fn submit_with_source(
             let weights = models.clone();
             let prompt = request.style;
             let (tokens, count) = tokio::task::spawn_blocking(move || hotstep_sa3_tokenizer::encode(&weights, &prompt)).await??;
-            let (_child, http, url, props) = hotstep_runtime::start(&exe, &models, "/sa3/props", &stop).await?;
+            let (_child, http, url, props) = hotstep_runtime::start_on(&exe, &models, "/sa3/props", &stop, device).await?;
             ensure!(props["synth_ready"] == true, "HOT-Step cannot load the Stable Audio 3 generation pack.");
             let synthesis = async {
                 let reply = http.post(format!("{url}/sa3-synth"))

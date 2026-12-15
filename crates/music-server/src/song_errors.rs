@@ -628,6 +628,17 @@ mod tests {
         let other = SongError::from_fatal("lyric_schedule needs cfg_scale 1".into());
         assert_eq!(other.code(), Some("engine_fatal"));
         assert_eq!(other.to_string(), "lyric_schedule needs cfg_scale 1");
+
+        for line in [
+            "Ins: MIDI note pitch=48 at 97.010000-97.018000 cannot be represented on the decoded subbeat grid",
+            "Vocal: MIDI note pitch=67 at 299.990000-300.008000 cannot be represented on the decoded subbeat grid",
+            "Vocal: MIDI note cannot be represented on the decoded subbeat grid",
+        ] {
+            let grid = SongError::from_fatal(line.into());
+            assert_eq!(grid.code(), Some("engine_fatal"));
+            assert_eq!(grid.params(), Map::from_iter([("line".into(), json!(line))]));
+            assert_eq!(grid.to_string(), line);
+        }
     }
 
     /// A score lost to LoRA past the limit on the score half names their summed strength; at or under the limit, or

@@ -252,7 +252,10 @@ pub fn read(data: &[u8]) -> Result<Song, String> {
     while at + 8 <= data.len() && song.tracks.len() < count {
         let kind = &data[at..at + 4];
         let length = u32::from_be_bytes([data[at + 4], data[at + 5], data[at + 6], data[at + 7]]) as usize;
-        let body = &data[at + 8..(at + 8 + length).min(data.len())];
+        let Some(body) = data.get(at + 8..).and_then(|remaining| remaining.get(..length)) else {
+            let chunk = if kind == b"MTrk" { format!("track {}", song.tracks.len() + 1) } else { "MIDI chunk".into() };
+            return Err(format!("the file's {chunk} is cut short"));
+        };
         at += 8 + length;
         if kind != b"MTrk" {
             continue;
@@ -260,6 +263,9 @@ pub fn read(data: &[u8]) -> Result<Song, String> {
         let index = song.tracks.len();
         let track = read_track(body, index, &mut song)?;
         song.tracks.push(track);
+    }
+    if song.tracks.len() != count {
+        return Err(format!("the MIDI file declares {count} tracks but holds only {}", song.tracks.len()));
     }
     if song.tracks.is_empty() {
         return Err("the MIDI file holds no track".into());
@@ -340,6 +346,9 @@ fn rank(event: &[u8]) -> u8 {
 /// same pitch starts again is not cut short by a player pairing by pitch;
 /// every track runs to `end`, so closing bars of rest stay in the file.
 pub fn write(tracks: &[Vec<(u64, Vec<u8>)>], division: u32, end: u64) -> Result<Vec<u8>, String> {
+    if !(1..=0x7fff).contains(&division) {
+        return Err(format!("{division} ticks per quarter does not fit a MIDI division"));
+    }
     let mut out = b"MThd".to_vec();
     out.extend(6u32.to_be_bytes());
     out.extend(1u16.to_be_bytes());
@@ -399,6 +408,21 @@ mod tests {
         let song = read(&data).unwrap();
         let notes = &song.tracks[0].notes;
         assert_eq!(notes.iter().map(|note| (note.start, note.end, note.pitch)).collect::<Vec<_>>(), vec![(0, 192, 60), (96, 288, 62)]);
+    }
+
+    #[test]
+    fn truncated_tracks_are_refused_even_after_complete_notes() {
+        // A valid first track with both note events, followed by a second
+        // complete track. Do not accept either interrupted prefix as a song.
+        let bytes = [
+            b'M', b'T', b'h', b'd', 0, 0, 0, 6, 0, 1, 0, 2, 1, 0xe0,
+            b'M', b'T', b'r', b'k', 0, 0, 0, 12,
+            0, 0x90, 60, 80, 0, 0x80, 60, 0, 0, 0xff, 0x2f, 0,
+            b'M', b'T', b'r', b'k', 0, 0, 0, 4, 0, 0xff, 0x2f, 0,
+        ];
+        assert!(read(&bytes).is_ok());
+        assert!(read(&bytes[..30]).unwrap_err().contains("track 1 is cut short"));
+        assert!(read(&bytes[..34]).unwrap_err().contains("declares 2 tracks"));
     }
 
     #[test]
