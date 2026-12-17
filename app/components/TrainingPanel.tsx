@@ -48,6 +48,7 @@ import {
   cancelPrepare,
   cancelRun,
   continueRun,
+  retryLowVram,
   cancelListenPack,
   cancelTrainingPack,
   clock,
@@ -159,10 +160,13 @@ const RecipeForm: React.FC<{ recipe: Recipe; defaults: Recipe; fields: RecipeFie
     const value = recipe[field.key];
     if (field.kind === 'toggle') {
       return (
-        <label key={field.key} className="flex items-center gap-2 pb-2 text-sm text-zinc-700 dark:text-zinc-200">
-          <input type="checkbox" checked={value === true} onChange={event => onChange({ ...recipe, [field.key]: event.target.checked })} className="accent-pink-500" />
-          {label}
-        </label>
+        <div key={field.key} className="pb-2">
+          <label className="flex items-center gap-2 text-sm text-zinc-700 dark:text-zinc-200">
+            <input type="checkbox" checked={value === true} onChange={event => onChange({ ...recipe, [field.key]: event.target.checked })} className="accent-pink-500" />
+            {label}
+          </label>
+          {field.key === 'low_vram' && <p className={HINT}>{t('trainingHint_low_vram')}</p>}
+        </div>
       );
     }
     if (field.kind === 'choice') {
@@ -1089,7 +1093,28 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
   );
 };
 
-const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, onChanged, onError, onDelete }) => {
+const RetryLowVram: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => void; onError: (message: string) => void }> = ({ run, busy, onChanged, onError }) => {
+  const { t } = useStrings();
+  const [starting, setStarting] = useState(false);
+  if (run.status !== 'failed' || !run.low_vram_retry_ready) return null;
+  const start = () => {
+    if (busy || starting) return;
+    setStarting(true);
+    void retryLowVram(run.id).then(onChanged).catch(problem => onError(errorText(problem)))
+      .finally(() => setStarting(false));
+  };
+  return (
+    <div className="mt-3 space-y-1">
+      <button type="button" disabled={busy || starting} className={OUTLINE} onClick={start}>
+        {starting ? <Loader2 size={13} className="animate-spin" /> : <Play size={13} />}
+        {t('trainingRetryLowVram')}
+      </button>
+      <p className={HINT}>{t('trainingRetryLowVramHint')}</p>
+    </div>
+  );
+};
+
+const RunCard: React.FC<{ run: TrainingRun; busy: boolean; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, busy, onChanged, onError, onDelete }) => {
   const { t, tt } = useStrings();
   const [preparingTakes, setPreparingTakes] = useState(false);
   const compareCheckpoints = async () => {
@@ -1263,6 +1288,7 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
       {!running && <ContinueRun run={run} onChanged={onChanged} onError={onError} />}
 
       {run.error && <div className="mt-3"><ErrorNote text={failureStrings[language].trainingStopped} detail={run.error} /></div>}
+      <RetryLowVram run={run} busy={busy} onChanged={onChanged} onError={onError} />
       {run.log && run.log.length > 0 && (
         <Disclosure className="mt-2" title={t('trainingLog')}>
           <pre className="mt-1 max-h-40 overflow-auto whitespace-pre-wrap rounded-lg bg-zinc-100 p-2 text-[10px] leading-4 text-zinc-600 dark:bg-black/30 dark:text-zinc-400">{run.log.join('\n')}</pre>
@@ -1547,7 +1573,7 @@ export const TrainingPanel: React.FC<{ onSingWith?: (voiceId: string) => void }>
       {dataset && step === 'result' && (
         <div className="space-y-3">
           {runs.length === 0 && <p className="text-sm text-zinc-500">{t('trainingNoRuns')}</p>}
-          {runs.map(run => <RunCard key={run.id} run={run} onChanged={() => void refresh()} onError={setError} onDelete={() => setDeleting({ kind: 'run', id: run.id })} />)}
+          {runs.map(run => <RunCard key={run.id} run={run} busy={Boolean(state.active)} onChanged={() => void refresh()} onError={setError} onDelete={() => setDeleting({ kind: 'run', id: run.id })} />)}
         </div>
       )}
 

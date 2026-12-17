@@ -231,6 +231,48 @@ pub enum RunStatus {
     Interrupted,
 }
 
+/// The restart request cannot alter the training recipe when recovering from a GPU OOM.
+#[derive(Clone, Copy)]
+pub enum RestartTraining {
+    Continue(u32),
+    RetryLowVram,
+}
+
+fn yue2_memory_failure(error: &str) -> bool {
+    let line = error.to_ascii_lowercase();
+    line.contains("out of memory") || line.contains("block workspace allocation failed")
+        || line.contains("device tape backend allocation failed")
+}
+
+fn yue2_train_command_memory(command: &mut std::process::Command, stage: &yue_train::TrainingStage, low_vram: bool) {
+    if !stage.args.first().is_some_and(|arg| arg == "yue2-joint-train") {
+        return;
+    }
+    if low_vram {
+        command.env("YUE2_AITK_HOST_TAPE", "1");
+    } else {
+        command.env_remove("YUE2_AITK_HOST_TAPE");
+    }
+}
+
+#[cfg(test)]
+#[test]
+fn low_vram_switch_only_changes_the_yue2_training_child() {
+    fn mode(stage: &str, enabled: bool) -> Option<Option<std::ffi::OsString>> {
+        let mut command = std::process::Command::new("unused");
+        let invocation = yue_train::TrainingStage { id: "unused", args: vec![stage.into()] };
+        yue2_train_command_memory(&mut command, &invocation, enabled);
+        command.get_envs().find(|(key, _)| *key == "YUE2_AITK_HOST_TAPE").map(|(_, value)| value.map(|s| s.to_owned()))
+    }
+    assert_eq!(mode("yue2-joint-train", true), Some(Some("1".into())));
+    assert_eq!(mode("yue2-joint-train", false), Some(None));
+    assert_eq!(mode("yue2-preprocess", true), None);
+    assert_eq!(mode("sa3-train", true), None);
+    assert!(yue2_memory_failure("ace-train yue2-joint-train: block workspace allocation failed"));
+    assert!(yue2_memory_failure("CUDA error: out of memory"));
+    assert!(!yue2_memory_failure("checkpoint publication failed"));
+}
+
 fn training_gpu_command(command: &mut std::process::Command, card: &crate::CudaLaunchGpu) {
     use music_engine::yue_server::{ChildGpu, apply_child_gpu};
     apply_child_gpu(command, ChildGpu::Cuda(&card.uuid));
@@ -968,7 +1010,7 @@ impl TrainerFailure {
     }
 
     fn observe(&mut self, line: &str) {
-        if line.starts_with("[STWrite]") {
+        if line.starts_with("[STWrite]") || line.to_ascii_lowercase().contains("out of memory") {
             self.file_error = Some(line.to_owned());
         } else if line.contains("FATAL") || line.to_ascii_lowercase().contains("error") || line.starts_with("ace-train ") && line.contains("failed") {
             self.summary = line.to_owned();
@@ -2366,19 +2408,39 @@ impl Training {
         yue_train::resume_point(&dir).ok_or("no_checkpoint")
     }
 
-    /// Trains a run further, up to `steps` in all, from its latest checkpoint:
-    /// the same recipe, the same prepared songs, the steps and the chart go on
-    /// where they stopped. Stops by steps only - a likeness target would be
-    /// judged on a window the resumed trainer starts empty.
-    pub async fn continue_run(self: &Arc<Self>, libraries: Option<PathBuf>, companion: PathBuf, run_id: &str, steps: u32, card: CardHooks) -> Result<Run> {
+    /// Only offer a retry for YuE2 training-stage allocation failures with the
+    /// original prepared data. Do not silently discard a published checkpoint
+    /// whose optimizer state is missing.
+    pub fn low_vram_retry_ready(&self, run: &Run) -> bool {
+        if run.status != RunStatus::Failed || run.engine != self.engine || run.stage.as_deref() != Some("train")
+            || run.recipe.low_vram || run.training_base.is_none()
+            || !run.error.as_deref().is_some_and(yue2_memory_failure) {
+            return false;
+        }
+        let Ok(dir) = self.run_dir(&run.id) else { return false };
+        if !dir.join("prepared/dataset.json").is_file() {
+            return false;
+        }
+        match yue_train::resume_point(&dir) {
+            Some((step, _)) => step < run.recipe.steps,
+            None => self.checkpoints(&run.id).is_empty(),
+        }
+    }
+
+    /// Continue with a new cap, or retry a memory failure without preparing again.
+    pub async fn restart_run(self: &Arc<Self>, libraries: Option<PathBuf>, companion: PathBuf, run_id: &str, request: RestartTraining, card: CardHooks) -> Result<Run> {
         let saved = self.run(run_id)?;
+        let retry = matches!(request, RestartTraining::RetryLowVram);
+        anyhow::ensure!(!retry || self.low_vram_retry_ready(&saved), "this run cannot be retried in Low VRAM mode");
         let (trainer, trainer_identity) = self.select_trainer(None, saved.trainer.as_ref(), true).await?;
         check_catalogue_trainer_abi(&trainer, libraries.as_deref(), &trainer_identity).await?;
         let (checkpoint, training_base) = self.resolve_training_base(None, saved.training_base.as_ref(), &companion, None, &trainer_identity).await?;
-        let (from, state) = self.resume_point(run_id).map_err(|code| anyhow::anyhow!(refusal(code)))?;
-        if steps <= from {
-            bail!("set the steps above {from}, the checkpoint the run goes on from");
-        }
+        let resume = if retry {
+            self.resume_point(run_id).ok()
+        } else {
+            Some(self.resume_point(run_id).map_err(|code| anyhow::anyhow!(refusal(code)))?)
+        };
+        let from = resume.as_ref().map_or(0, |(step, _)| *step);
         let mut active = self.active.write().await;
         if active.is_some() {
             bail!("a training run is already going");
@@ -2388,12 +2450,27 @@ impl Training {
         let mut run = self.run(run_id)?;
         let mut recipe = run.recipe.clone();
         resolve_recipe_extension(&mut recipe, &trainer_identity, true)?;
-        recipe.steps = steps;
-        recipe.target_kl = 0.0;
-        recipe.stop = "kl".into();
+        match request {
+            RestartTraining::Continue(steps) => {
+                if steps <= from {
+                    bail!("set the steps above {from}, the checkpoint the run goes on from");
+                }
+                recipe.steps = steps;
+                recipe.target_kl = 0.0;
+                recipe.stop = "kl".into();
+            }
+            RestartTraining::RetryLowVram => {
+                anyhow::ensure!(self.low_vram_retry_ready(&run), "this run cannot be retried in Low VRAM mode");
+                recipe.low_vram = true;
+            }
+        }
         let output = run_dir.join(format!("output-{}", new_id()));
         let decoder = if training_base.needs_companion() { companion.as_path() } else { Path::new("") };
-        let stage = yue_train::continuation_stage(&checkpoint, decoder, &run_dir, &recipe, &output, &state);
+        let stage = match resume {
+            Some((_, state)) => yue_train::continuation_stage(&checkpoint, decoder, &run_dir, &recipe, &output, &state),
+            None => yue_train::prepared_training_stage(&checkpoint, decoder, &run_dir, &recipe, &output),
+        };
+        let steps = recipe.steps;
         run.recipe = recipe;
         run.trainer = Some(trainer_identity);
         run.training_base = Some(training_base);
@@ -2404,7 +2481,9 @@ impl Training {
         run.finished_at = None;
         // steps past the checkpoint are trained again; the chart keeps the new ones
         run.steps.retain(|record| record.step <= from);
-        run.continuations.push(Continuation { from, to: steps, at: now() });
+        if from > 0 {
+            run.continuations.push(Continuation { from, to: steps, at: now() });
+        }
         self.save_run(&run)?;
         drop(edit);
         let cancel = Arc::new(tokio::sync::Notify::new());
@@ -2534,7 +2613,7 @@ impl Training {
         for stage in stages {
             #[cfg(windows)]
             let stage = joint_checkpoint_paths(stage)?;
-            let (trainer_identity, linux_package, extension) = {
+            let (trainer_identity, linux_package, extension, low_vram) = {
                 let _edit = self.edits.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
                 let mut run = self.run(run_id)?;
                 run.stage = Some(stage.id.to_string());
@@ -2544,6 +2623,7 @@ impl Training {
                     identity.filter(|identity| identity.generation.is_some()).cloned(),
                     identity.filter(|_| cfg!(target_os = "linux")).and_then(TrainerIdentity::builtin_package),
                     recipe_schema::stage_settings(&stage, identity, &run.recipe)?,
+                    run.recipe.low_vram,
                 )
             };
             log.write_all(format!("==== {}\n", stage.id).as_bytes()).await?;
@@ -2615,6 +2695,10 @@ impl Training {
             // The pack carries ggml's processor builds beside CUDA; without this
             // a card whose CUDA does not load would train on the processor.
             training_gpu_command(command.as_std_mut(), card);
+            yue2_train_command_memory(command.as_std_mut(), &stage, low_vram);
+            if low_vram && stage.id == "train" {
+                log.write_all(b"[studio] Low VRAM: storing saved layer activations in system RAM.\n").await?;
+            }
             if stage.id == crate::rvc_burn::STAGE {
                 let folder = trainer.parent().context("RVC Burn runtime folder")?.to_owned();
                 command.envs(crate::rvc_burn::Runtime::from_folder(folder).environment(run_dir));
@@ -3015,6 +3099,32 @@ pub fn plain_lyrics(text: &str) -> String {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn low_vram_retry_requires_a_failed_yue2_training_stage_and_prepared_data() {
+        let root = tempfile::tempdir().unwrap();
+        let training = Training::new(root.path(), "yue2");
+        let mut run: Run = serde_json::from_value(serde_json::json!({
+            "id": "test-run", "engine": "yue2", "dataset_id": "d", "dataset_name": "d",
+            "name": "n", "trigger": "t", "recipe": { "preset": "balanced" },
+            "training_base": { "id": "stock", "checkpoint_sha256": "base", "companion_sha256": "companion" },
+            "status": "failed", "stage": "train", "stages": ["train"],
+            "error": "ace-train yue2-joint-train: block workspace allocation failed", "created_at": "0"
+        })).unwrap();
+        let prepared = training.run_dir(&run.id).unwrap().join("prepared");
+        assert!(!training.low_vram_retry_ready(&run));
+        fs::create_dir_all(&prepared).unwrap();
+        fs::write(prepared.join("dataset.json"), b"fixture").unwrap();
+        assert!(training.low_vram_retry_ready(&run));
+        run.recipe.low_vram = true;
+        assert!(!training.low_vram_retry_ready(&run));
+        run.recipe.low_vram = false;
+        run.stage = Some("encode".into());
+        assert!(!training.low_vram_retry_ready(&run));
+        run.stage = Some("train".into());
+        run.engine = "hotstep".into();
+        assert!(!training.low_vram_retry_ready(&run));
+    }
 
     #[test]
     fn independently_installed_bases_do_not_share_the_stock_path() {

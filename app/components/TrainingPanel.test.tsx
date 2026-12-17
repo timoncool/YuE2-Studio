@@ -123,8 +123,8 @@ it('shows a failed preparation download and retries that job', async () => {
 it.each([false, true])('uses the selected recipe after revisiting songs (automatic start: %s)', async automatic => {
   const state = {
     pack: [], pack_ready: true, card_trains: true, listen: { ready: true }, runs: [],
-    recipe_defaults: { preset: 'balanced', seed: 42 },
-    recipe_fields: [{ key: 'preset', kind: 'choice', group: 'stop', choices: ['fast', 'balanced'] }],
+    recipe_defaults: { preset: 'balanced', seed: 42, low_vram: false },
+    recipe_fields: [{ key: 'preset', kind: 'choice', group: 'stop', choices: ['fast', 'balanced'] }, { key: 'low_vram', kind: 'toggle', group: 'stop' }],
     datasets: [{ id: 'set', name: 'Test songs', items: [{
       id: 'track', source: 'track.wav', title: 'Track', seconds: 10, lyrics_state: 'done', style_state: 'done',
     }] }],
@@ -148,8 +148,12 @@ it.each([false, true])('uses the selected recipe after revisiting songs (automat
     await press('Test songs');
     await press('2 · trainingStepTrain');
     await pick(host, 'trainingField_preset', 'trainingChoice_fast');
+    const toggle = [...host.querySelectorAll('label')].find(label => label.textContent?.includes('trainingField_low_vram'))!.querySelector('input')!;
+    expect(toggle.checked).toBe(false);
+    expect(host.textContent).toContain('trainingHint_low_vram');
+    await act(async () => toggle.click());
     await press('1 · trainingStepSongs');
-    const recipe = { preset: 'fast', seed: 42 };
+    const recipe = { preset: 'fast', seed: 42, low_vram: true };
     if (automatic) {
       const label = Array.from(host.querySelectorAll('label')).find(node => node.textContent?.includes('trainingTrainWhenReady'));
       await act(async () => label!.querySelector('input')!.click());
@@ -502,6 +506,45 @@ it.each(['sa3', 'heartmula'])('starts %s training with its native defaults', asy
   } finally {
     await act(async () => root.unmount());
     host.remove();
+    vi.unstubAllGlobals();
+  }
+});
+
+it.each([false, true])('offers cached Low VRAM retry for an eligible failure (busy: %s)', async busy => {
+  const failed = {
+    id: 'oom', engine: 'yue2-cpp', dataset_id: 'set', dataset_name: 'Test songs',
+    name: 'Failed CUDA run', recipe: { preset: 'balanced', steps: 100 },
+    status: 'failed', stage: 'train', stages: ['train'], steps: [], error: 'CUDA out of memory',
+    checkpoints: [], installed: [], low_vram_retry_ready: true,
+  };
+  const state = {
+    pack: [], pack_ready: true, card_trains: true, listen: { ready: true },
+    active: busy ? 'other-run' : null,
+    runs: [failed, { ...failed, id: 'other', low_vram_retry_ready: false }],
+    recipe_defaults: {}, recipe_fields: [],
+    datasets: [{ id: 'set', name: 'Test songs', items: [{ id: 'track', source: 'track.wav', title: 'Track', seconds: 10, lyrics_state: 'done', style_state: 'done' }] }],
+  };
+  const retry = vi.fn();
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/training/runs/oom/retry-low-vram') retry(init?.method);
+    return Response.json(url === '/v1/training' ? state : {});
+  });
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const query = new QueryClient();
+  try {
+    await act(async () => root.render(<QueryClientProvider client={query}><TrainingPanel /></QueryClientProvider>));
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('Test songs'))!.click());
+    await act(async () => [...host.querySelectorAll('button')].find(button => button.textContent?.includes('trainingStepResult'))!.click());
+    const buttons = [...host.querySelectorAll('button')].filter(button => button.textContent === 'trainingRetryLowVram');
+    expect(buttons).toHaveLength(1);
+    expect(host.textContent).toContain('trainingRetryLowVramHint');
+    expect(buttons[0].disabled).toBe(busy);
+    await act(async () => buttons[0].click());
+    expect(retry.mock.calls).toEqual(busy ? [] : [['POST']]);
+  } finally {
+    await act(async () => root.unmount());
+    query.clear();
     vi.unstubAllGlobals();
   }
 });

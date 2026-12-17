@@ -208,6 +208,14 @@ formats, including adapters requiring external merge or conversion, are not inte
     failed or was stopped has a button that finishes just that song.
   - **Picks up after a restart** — each song keeps what it has; a preparation cut off by a
     crash or a restart carries on by itself and redoes nothing.
+  - **Low VRAM for training** — turn it on below the preset if YuE2 training runs out of
+    graphics memory. HOT-Step keeps saved layer activations in system RAM while the GPU
+    still does the training. This uses more RAM and can be slower, but it does not change
+    the preset, the model, or the songs. Low VRAM is off by default and is separate from
+    the generation settings.
+    After a training memory error, **Retry with Low VRAM** reuses the prepared songs.
+    It continues from the latest usable checkpoint, or starts at step one if no
+    checkpoint was saved.
   - **Stop by drift or by epochs** — stop when the composition half drifts too far from
     the base, or after a set number of passes over the songs.
   - **A trigger word from the start** — every dataset gets a rare word made from its name,
