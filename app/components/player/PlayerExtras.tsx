@@ -1,6 +1,7 @@
 import React, { useEffect, useState } from 'react';
 import { useBridgeCommand } from '../../services/mcpBridge';
-import { EQ_BANDS, EQ_RANGE_DB, equalizer, setEqualizer } from '../../services/audioGraph';
+import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerHeard, setEqualizer } from '../../services/audioGraph';
+import { setWebAudioOutputChoice, webAudioOutputReport, type WebAudioOutputChoice } from '../../services/webAudioOutput';
 import { SITUATION_PRESETS, WINAMP_PRESETS, ownPresets, readEqf, storeOwnPresets, writeEqf, type EqPreset } from '../../services/equalizerPresets';
 import { equalizerPanelOpen, onEqualizerPanel, setEqualizerPanelOpen } from '../../services/playerPanels';
 import { immersiveVisualizer, onImmersiveVisualizer, onVisualizer, setVisualizer, visualizer, visualizerCommand, type VisualizerState } from '../../services/visualizerState';
@@ -55,6 +56,9 @@ function equalizerReport() {
     preset: eq.preset,
     balance: eq.balance,
     mono: eq.mono,
+    // false where the player plays straight to the speakers: the settings are kept and change nothing heard
+    heard: equalizerHeard(),
+    web_audio_output: webAudioOutputReport(),
     panel_open: equalizerPanelOpen(),
     presets: {
       winamp: WINAMP_PRESETS.map((preset) => preset.name),
@@ -149,6 +153,10 @@ export const PlayerExtras: React.FC<Props> = ({ transport, queue, currentSong, c
     if (typeof args.enabled === 'boolean') change.enabled = args.enabled;
     if (args.balance !== undefined) change.balance = Math.max(-1, Math.min(1, Number(args.balance) || 0));
     if (typeof args.mono === 'boolean') change.mono = args.mono;
+    if (args.web_audio_output !== undefined) {
+      if (!['auto', 'on', 'off'].includes(String(args.web_audio_output))) throw new Error('web_audio_output is auto, on or off.');
+      setWebAudioOutputChoice(args.web_audio_output as WebAudioOutputChoice);
+    }
     setEqualizer(change);
     if (typeof args.panel_open === 'boolean') setEqualizerPanelOpen(args.panel_open);
     const eqPlace = args.panel_position as { x?: number; y?: number } | undefined;

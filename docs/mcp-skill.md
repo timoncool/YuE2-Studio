@@ -517,7 +517,11 @@ started with `--headless` until the user opens it.
 
 - Equalizer: `equalizer_get` names every preset; `equalizer_set` with `preset` ("Rock",
   "Vocal Booster"...), or `bands` / `preamp_db`, `balance`, `mono`, `panel_open`,
-  `save_preset`. `.EQF` files: `equalizer_import`, `equalizer_export`.
+  `save_preset`. `.EQF` files: `equalizer_import`, `equalizer_export`. When
+  `equalizer_get` says `heard: false` (WebKitGTK on Linux, where Web Audio can play as
+  silence), the player plays straight to the speakers and the equalizer changes nothing
+  heard: point the user to the system's equalizer. `web_audio_output` switches that
+  after a window reload.
 - Visualiser: `visualizer_set` with `place` (panel, window), `fullscreen`, `engine`
   (milkdrop, spectrum, blackhole, tunnel), `preset` (`visualizer_presets` searches them),
   `look`, `step`, `jump_at` (how loud a note makes the tunnel jump).

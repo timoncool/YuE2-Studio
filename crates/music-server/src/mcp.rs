@@ -1751,13 +1751,13 @@ fn tools() -> &'static [Tool] {
             // ---------------------------------------------------------------- the equalizer, the visualiser, the Winamp mode
             Tool {
                 name: "equalizer_get",
-                description: "The player's ten-band equalizer (Winamp's bands, 60 Hz to 16 kHz, -12..+12 dB): on or off, preamp, every band, the preset it came from, balance, mono, whether its panel is open, and every preset by name - Winamp's, ones for common situations (Bass Booster, Vocal Booster, Night Listening...), the user's own. Balance and mono apply with the equalizer off too. In the Winamp mode, winamp_get shows Winamp's own equalizer.",
+                description: "The player's ten-band equalizer (Winamp's bands, 60 Hz to 16 kHz, -12..+12 dB): on or off, preamp, every band, the preset it came from, balance, mono, whether its panel is open, and every preset by name - Winamp's, ones for common situations (Bass Booster, Vocal Booster, Night Listening...), the user's own. Balance and mono apply with the equalizer off too. heard: false when this window does not send the player through Web Audio (WebKitGTK on Linux, where Web Audio can play as silence): the player plays straight to the speakers and the equalizer, balance and mono change nothing heard - the system's own equalizer is the way; web_audio_output names the choice (auto, on, off) and whether a reload is waiting. In the Winamp mode, winamp_get shows Winamp's own equalizer.",
                 schema: nothing,
                 call: |args| window("equalizer_get", args, 15),
             },
             Tool {
                 name: "equalizer_set",
-                description: "Set the player's equalizer, as its panel does; what is not given stays. preset: a preset by name (turns the equalizer on). bands: ten values in dB from 60 Hz up, or an object hz -> dB for some. preamp_db. enabled. balance: -1 all left .. 1 all right. mono. panel_open: show or hide the equalizer panel. panel_position: {x, y} of the panel in the window, in pixels. save_preset: keep the current curve as the user's preset under this name. delete_preset: remove a preset of the user's. Returns the equalizer as equalizer_get does.",
+                description: "Set the player's equalizer, as its panel does; what is not given stays. preset: a preset by name (turns the equalizer on). bands: ten values in dB from 60 Hz up, or an object hz -> dB for some. preamp_db. enabled. balance: -1 all left .. 1 all right. mono. panel_open: show or hide the equalizer panel. panel_position: {x, y} of the panel in the window, in pixels. save_preset: keep the current curve as the user's preset under this name. delete_preset: remove a preset of the user's. web_audio_output: auto (Web Audio everywhere but WebKitGTK), on or off - whether the player sounds through Web Audio; it takes effect when the window reloads, so tell the user before choosing it. Returns the equalizer as equalizer_get does.",
                 schema: || object(json!({
                     "preset": { "type": "string" },
                     "bands": { "anyOf": [{ "type": "array", "items": { "type": "number" }, "minItems": 10, "maxItems": 10 }, { "type": "object" }] },
@@ -1768,7 +1768,8 @@ fn tools() -> &'static [Tool] {
                     "panel_open": { "type": "boolean" },
                     "panel_position": { "type": "object", "properties": { "x": { "type": "number" }, "y": { "type": "number" } } },
                     "save_preset": { "type": "string" },
-                    "delete_preset": { "type": "string" }
+                    "delete_preset": { "type": "string" },
+                    "web_audio_output": { "type": "string", "enum": ["auto", "on", "off"] }
                 }), &[]),
                 call: |args| window("equalizer_set", args, 15),
             },
