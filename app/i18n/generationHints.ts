@@ -115,12 +115,26 @@ const DE: Hints = {
   fade_out: 'Ausblendung am Ende des Songs, in Sekunden.',
 };
 
-const BY_LANGUAGE: Record<Language, Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
+const SL: Hints = {
+  cfg_lyrics: 'Kako natančno vokal sledi besedilu. Pustite prazno, da se uporabi CFG sloga.',
+  duration_seconds: 'Kako dolga je pesem. Pustite prazno za običajno dolžino modela.',
+  steps: 'Več korakov traja dlje in izbrusi zvok; manj jih je hitrejših in bolj grobih.',
+  seed: 'Isto število z istimi nastavitvami ponovi pesem. Za novo različico ga spremenite.',
+  guidance_scale: 'Kako natančno glasba sledi opisu: višje se ga drži tesneje, nižje modelu dovoli improvizacijo.',
+  lm_seed: 'Ponovi načrt pesmi, njeno zgradbo in melodijo, ko število ostane enako.',
+  lm_cfg: 'Kako natančno načrt pesmi sledi opisu: višje se ga drži tesneje, nižje je svobodnejše.',
+  lm_top_k: 'Med koliko verjetnimi nadaljevanji načrt izbira: manj je varneje, več je raznoliko.',
+  dit_cfg: 'Kako natančno zvok sledi načrtu: višje se ga drži tesneje, nižje mu dovoli odstopanje.',
+  fade_in: 'Sekunde postopnega vklopa na začetku pesmi.',
+  fade_out: 'Sekunde postopnega izklopa na koncu pesmi.',
+};
+
+const BY_LANGUAGE: Record<Language, Hints> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE, sl: SL };
 
 export function generationHint(key: string, language: Language): string | undefined {
   return BY_LANGUAGE[language]?.[key] ?? EN[key];
 }
 
 export const randomSeedPlaceholder: Record<Language, string> = {
-  en: 'Random', ru: 'Случайно', zh: '随机', ja: 'ランダム', ko: '무작위', pt: 'Aleatório', hu: 'Véletlenszerű', de: 'Zufällig',
+  en: 'Random', ru: 'Случайно', zh: '随机', ja: 'ランダム', ko: '무작위', pt: 'Aleatório', hu: 'Véletlenszerű', de: 'Zufällig', sl: 'Naključno',
 };

@@ -1246,6 +1246,7 @@ export const ru = {
     tracksReady_one: '{count} трек готов',
     tracksReady_few: '{count} трека готовы',
     tracksReady_many: '{count} треков готовы',
+    tracksReady_two: '{count} трека готовы',
     tracksReady_other: '{count} трека готовы',
     stageGeneratingAudio: 'Генерация аудио…',
     searchLocalHint: 'Поиск по локальной медиатеке Music3: названия, описания, текст и теги.',

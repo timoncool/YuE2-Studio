@@ -266,7 +266,8 @@
      "ko": "빠름",
      "pt": "Rápida",
      "hu": "Gyors",
-     "de": "Schnell"
+     "de": "Schnell",
+     "sl": "Hiter"
     },
     "vram_gb": 4.0,
     "requires": [],
@@ -287,7 +288,8 @@
      "ko": "가벼움",
      "pt": "Leve",
      "hu": "Könnyű",
-     "de": "Leicht"
+     "de": "Leicht",
+     "sl": "Lahek"
     },
     "vram_gb": 7.5,
     "requires": [],
@@ -308,7 +310,8 @@
      "ko": "균형",
      "pt": "Equilibrada",
      "hu": "Kiegyensúlyozott",
-     "de": "Ausgewogen"
+     "de": "Ausgewogen",
+     "sl": "Uravnotežen"
     },
     "vram_gb": 9.5,
     "requires": [],
@@ -329,7 +332,8 @@
      "ko": "균형 · RTX 50용",
      "pt": "Equilibrada · para RTX 50",
      "hu": "Kiegyensúlyozott · RTX 50-hez",
-     "de": "Ausgewogen · für RTX 50"
+     "de": "Ausgewogen · für RTX 50",
+     "sl": "Uravnotežen · za RTX 50"
     },
     "vram_gb": 8.0,
     "requires": [],
@@ -351,7 +355,8 @@
      "ko": "최고",
      "pt": "Máxima",
      "hu": "Legjobb",
-     "de": "Maximal"
+     "de": "Maximal",
+     "sl": "Najboljši"
     },
     "vram_gb": 13.0,
     "requires": [],
@@ -372,7 +377,8 @@
      "ko": "최고 · RTX 50용",
      "pt": "Máxima · para RTX 50",
      "hu": "Legjobb · RTX 50-hez",
-     "de": "Maximal · für RTX 50"
+     "de": "Maximal · für RTX 50",
+     "sl": "Najboljši · za RTX 50"
     },
     "vram_gb": 13.0,
     "requires": [],
@@ -394,7 +400,8 @@
      "ko": "원본 가중치",
      "pt": "Pesos originais",
      "hu": "Eredeti súlyok",
-     "de": "Originalgewichte"
+     "de": "Originalgewichte",
+     "sl": "Izvirne uteži"
     },
     "vram_gb": 23.5,
     "requires": [],
@@ -418,7 +425,8 @@
      "ko": "빠름",
      "pt": "Rápida",
      "hu": "Gyors",
-     "de": "Schnell"
+     "de": "Schnell",
+     "sl": "Hiter"
     },
     "vram_gb": 7.0,
     "requires": [],
@@ -440,7 +448,8 @@
      "ko": "가벼움",
      "pt": "Leve",
      "hu": "Könnyű",
-     "de": "Leicht"
+     "de": "Leicht",
+     "sl": "Lahek"
     },
     "vram_gb": 9.5,
     "requires": [],
@@ -462,7 +471,8 @@
      "ko": "균형",
      "pt": "Equilibrada",
      "hu": "Kiegyensúlyozott",
-     "de": "Ausgewogen"
+     "de": "Ausgewogen",
+     "sl": "Uravnotežen"
     },
     "vram_gb": 11.5,
     "requires": [],
@@ -484,7 +494,8 @@
      "ko": "최고",
      "pt": "Máxima",
      "hu": "Legjobb",
-     "de": "Maximal"
+     "de": "Maximal",
+     "sl": "Najboljši"
     },
     "vram_gb": 15.0,
     "requires": [],
@@ -506,7 +517,8 @@
      "ko": "최고 · RTX 50용",
      "pt": "Máxima · para RTX 50",
      "hu": "Legjobb · RTX 50-hez",
-     "de": "Maximal · für RTX 50"
+     "de": "Maximal · für RTX 50",
+     "sl": "Najboljši · za RTX 50"
     },
     "vram_gb": 11.5,
     "requires": [
@@ -531,7 +543,8 @@
      "ko": "균형 · RTX 50용",
      "pt": "Equilibrada · para RTX 50",
      "hu": "Kiegyensúlyozott · RTX 50-hez",
-     "de": "Ausgewogen · für RTX 50"
+     "de": "Ausgewogen · für RTX 50",
+     "sl": "Uravnotežen · za RTX 50"
     },
     "vram_gb": 9.5,
     "requires": [
@@ -556,7 +569,8 @@
      "ko": "원본 가중치",
      "pt": "Pesos originais",
      "hu": "Eredeti súlyok",
-     "de": "Originalgewichte"
+     "de": "Originalgewichte",
+     "sl": "Izvirne uteži"
     },
     "vram_gb": 30.0,
     "requires": [],

@@ -47,6 +47,7 @@ const labels = {
   pt: ['Prompt negativo', 'Amostrador', 'Escala APG', 'Duração adicional (s)', 'Padrão', 'Digite um prompt musical.'],
   hu: ['Negatív prompt', 'Mintavételező', 'APG-skála', 'További időtartam (mp)', 'Alapértelmezett', 'Írd le a kívánt zenét.'],
   de: ['Negativ-Prompt', 'Sampler', 'APG-Skala', 'Längenpuffer (s)', 'Standard', 'Gib einen Musik-Prompt ein.'],
+  sl: ['Negativni poziv', 'Vzorčevalnik', 'Merilo APG', 'Varovalo dolžine (s)', 'Privzeto', 'Vnesite glasbeni poziv.'],
 } as const;
 
 function text(language: string) {

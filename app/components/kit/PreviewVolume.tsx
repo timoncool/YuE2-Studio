@@ -8,6 +8,7 @@ const labels = {
   ru: 'Громкость прослушивания',
   en: 'Preview volume',
   de: 'Vorschau-Lautstärke',
+  sl: 'Glasnost predogleda',
   hu: 'Előnézet hangereje',
   ja: '試聴音量',
   ko: '미리 듣기 음량',

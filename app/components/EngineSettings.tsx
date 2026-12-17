@@ -123,6 +123,7 @@ interface GpuInventory {
 
 const gpuText = {
   de: { next: 'Die neue Grafikkarte gilt ab dem nächsten Start', reselect: 'Wähle deine Grafikkarte erneut', running: 'Läuft auf', save: 'Speichern' },
+  sl: { next: 'Nova grafična kartica velja od naslednjega zagona', reselect: 'Znova izberite grafično kartico', running: 'Teče na', save: 'Shrani' },
   en: { next: 'The new card applies from the next start', reselect: 'Choose your graphics card again', running: 'Running on', save: 'Save' },
   ru: { next: 'Новая карта — со следующего запуска', reselect: 'Выберите карту заново', running: 'Работает на карте', save: 'Сохранить' },
   zh: { next: '新显卡将在下次启动时启用', reselect: '请重新选择显卡', running: '运行设备', save: '保存' },

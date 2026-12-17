@@ -132,6 +132,7 @@ export function startupBrowserView(): StartupBrowserView {
 export const persistentLibraryStrings: Record<Language, { label: string; hint: string; reset: string }> = {
   en: { label: 'Persistent filter', hint: 'Remember song filters, searches, library tabs and the Create browser across restarts. Reopen the last Create or Library page.', reset: 'Clear filters and search' },
   de: { label: 'Dauerhafte Filter', hint: 'Songfilter, Suche, Bibliotheksregister und die Erstellen-Ansicht über Neustarts hinweg behalten.', reset: 'Filter und Suche zurücksetzen' },
+  sl: { label: 'Trajni filtri', hint: 'Filtre pesmi, iskanje, zavihek knjižnice in pogled Ustvari ohrani med ponovnimi zagoni.', reset: 'Ponastavi filtre in iskanje' },
   ru: { label: 'Сохранять фильтры', hint: 'Сохранять фильтры, поиск, вкладки библиотеки и вид создания между запусками.', reset: 'Сбросить фильтры и поиск' },
   zh: { label: '持久筛选', hint: '重启后保留歌曲筛选、搜索、曲库标签和创作浏览视图。', reset: '清除筛选和搜索' },
   ja: { label: 'フィルターを保持', hint: '再起動後も曲のフィルター、検索、ライブラリタブ、作成画面の表示を保持します。', reset: 'フィルターと検索を解除' },

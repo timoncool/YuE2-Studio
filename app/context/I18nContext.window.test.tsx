@@ -92,3 +92,16 @@ it('updates the open visualizer when another window changes the saved language',
   expect(document.title).toBe('Визуализатор');
   expect(document.documentElement.lang).toBe('ru');
 });
+
+function ShowLanguage() {
+  const { language } = useI18n();
+  return <output>{language}</output>;
+}
+
+it.each(['sl', 'sl-SI'])('follows a Slovenian system language (%s) when none is stored', systemLanguage => {
+  localStorage.removeItem('language');
+  vi.stubGlobal('navigator', { ...navigator, language: systemLanguage });
+  act(() => root.render(<I18nProvider><ShowLanguage /></I18nProvider>));
+  expect(host.querySelector('output')?.textContent).toBe('sl');
+  expect(document.documentElement.lang).toBe('sl');
+});

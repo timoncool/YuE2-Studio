@@ -17,4 +17,5 @@ export const preferredTakeStrings: Record<Language, typeof en> = {
   pt: { openInLibrary: 'Abrir na biblioteca', compare: 'Comparar versões', choose: 'Marcar como versão preferida', preferred: 'Versão preferida', pausePlayer: 'Coloque o leitor da biblioteca em pausa para comparar versões.' },
   hu: { compare: 'Felvételek összehasonlítása', choose: 'Megjelölés elsődleges felvételként', preferred: 'Elsődleges felvétel', openInLibrary: 'Megnyitás a könyvtárban', pausePlayer: 'Az összehasonlításhoz szüneteltesd a könyvtár lejátszóját.' },
   de: { openInLibrary: 'In der Bibliothek öffnen', compare: 'Aufnahmen vergleichen', choose: 'Als bevorzugte Aufnahme markieren', preferred: 'Bevorzugte Aufnahme', pausePlayer: 'Pausiere den Bibliotheks-Player, um Aufnahmen zu vergleichen.' },
+  sl: { openInLibrary: 'Odpri v knjižnici', compare: 'Primerjaj različice', choose: 'Označi kot prednostno različico', preferred: 'Prednostna različica', pausePlayer: 'Za primerjavo različic ustavite predvajalnik knjižnice.' },
 };

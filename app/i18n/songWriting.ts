@@ -9,6 +9,7 @@ export const songTokenStrings = {
   pt: ptSongTokenStrings,
   hu: { tokens: 'token', tokenLoading: 'A modell tokenizálójának beolvasása…' },
   de: { tokens: 'Tokens', tokenLoading: 'Der Tokenizer des Checkpoints wird gelesen …' },
+  sl: { tokens: 'Žetoni', tokenLoading: 'Berem tokenizator kontrolne točke …' },
 };
 const tokenProblemsEn = {
   songTokenizeFailed: 'Could not read the model tokenizer.',
@@ -60,6 +61,12 @@ export const songTokenProblemStrings: Record<Language, typeof tokenProblemsEn> =
     tokenizerUnsupported: 'Aktualisiere die Musik-Engine, um genaue Token-Grenzen zu sehen.',
     lyricsNormalized: 'Das Modell ändert die Unicode-Normalisierung dieses Songtexts. Deshalb lassen sich keine genauen Token-Grenzen anzeigen.',
   },
+  sl: {
+    songTokenizeFailed: 'Tokenizatorja modela ni bilo mogoče prebrati.',
+    engineOffline: 'Meje žetonov so na voljo, ko teče glasbeni pogon. Besedilo lahko kljub temu urejate.',
+    tokenizerUnsupported: 'Za natančne meje žetonov posodobite glasbeni pogon.',
+    lyricsNormalized: 'Model spremeni normalizacijo Unicode tega besedila. Zato natančnih mej žetonov ni mogoče prikazati.',
+  },
 };
 
 const sectionPresetsEn = {
@@ -104,6 +111,11 @@ export const songSectionPresetStrings: Record<Language, typeof sectionPresetsEn>
     section_chorus: 'Chorus', section_hook: 'Hook', section_bridge: 'Bridge', section_refrain: 'Refrain',
     section_outro: 'Outro', section_instrumental: 'Instrumental', section_interlude: 'Zwischenspiel',
   },
+  sl: {
+    section_intro: 'Uvod', section_verse: 'Kitica', section_preChorus: 'Predrefren',
+    section_chorus: 'Refren', section_hook: 'Hook', section_bridge: 'Most', section_refrain: 'Pripev',
+    section_outro: 'Zaključek', section_instrumental: 'Instrumental', section_interlude: 'Vmesni del',
+  },
 };
 
 const en = { parts: 'Edit style parts', sections: 'Edit sections', add: 'Add', duplicate: 'Duplicate', remove: 'Delete', up: 'Move up', down: 'Move down', tag: 'Section tag', words: 'Words', language: 'Vocal language', auto: 'Automatic', lines: 'Sung lines', instructions: 'Additional instructions', descriptor: 'Style descriptor' };
@@ -116,6 +128,7 @@ export const songWritingStrings: Record<Language, typeof en> = {
   pt: ptSongWritingStrings,
   hu: { parts: 'Stíluselemek szerkesztése', sections: 'Szakaszok szerkesztése', add: 'Hozzáadás', duplicate: 'Másolat', remove: 'Törlés', up: 'Feljebb', down: 'Lejjebb', tag: 'Szakaszcímke', words: 'Szöveg', language: 'Ének nyelve', auto: 'Automatikus', lines: 'Énekelt sorok', instructions: 'További utasítások', descriptor: 'Stílusleírás' },
   de: { parts: 'Stilteile bearbeiten', sections: 'Abschnitte bearbeiten', add: 'Hinzufügen', duplicate: 'Duplizieren', remove: 'Löschen', up: 'Nach oben', down: 'Nach unten', tag: 'Abschnitts-Tag', words: 'Wörter', language: 'Gesangssprache', auto: 'Automatisch', lines: 'Gesungene Zeilen', instructions: 'Zusätzliche Anweisungen', descriptor: 'Stilbeschreibung' },
+  sl: { parts: 'Uredi dele sloga', sections: 'Uredi dele', add: 'Dodaj', duplicate: 'Podvoji', remove: 'Izbriši', up: 'Navzgor', down: 'Navzdol', tag: 'Oznaka dela', words: 'Besede', language: 'Jezik petja', auto: 'Samodejno', lines: 'Zapete vrstice', instructions: 'Dodatna navodila', descriptor: 'Opis sloga' },
 };
 export const songDetailStrings = {
   en: { tempo: 'Tempo', voice: 'Voices', preset: 'Section preset', cycle: 'Next section tag', lineEditor: 'Edit lines and letter case', addLine: 'Add line', duplicateStanza: 'Duplicate stanza', deleteStanza: 'Delete stanza', flipCase: 'Flip letter case', sound: 'Sound / genre', caseHint: 'Click a letter to change its case. The model receives the edited letters.' },
@@ -126,6 +139,7 @@ export const songDetailStrings = {
   pt: ptSongDetailStrings,
   hu: { tempo: 'Tempó', voice: 'Énekhangok', preset: 'Szakasztípus', cycle: 'Következő szakaszcímke', lineEditor: 'Sorok, kis- és nagybetűk szerkesztése', addLine: 'Sor hozzáadása', duplicateStanza: 'Versszak másolása', deleteStanza: 'Versszak törlése', flipCase: 'Kis- és nagybetű váltása', sound: 'Hangzás / műfaj', caseHint: 'Kattints egy betűre a kis- és nagybetű váltásához. A modell a módosított betűket kapja.' },
   de: { tempo: 'Tempo', voice: 'Stimmen', preset: 'Abschnittsvorlage', cycle: 'Nächstes Abschnitts-Tag', lineEditor: 'Zeilen und Groß-/Kleinschreibung bearbeiten', addLine: 'Zeile hinzufügen', duplicateStanza: 'Strophe duplizieren', deleteStanza: 'Strophe löschen', flipCase: 'Groß-/Kleinschreibung umkehren', sound: 'Klang / Genre', caseHint: 'Klick auf einen Buchstaben, um Groß-/Kleinschreibung zu ändern. Das Modell bekommt die bearbeiteten Buchstaben.' },
+  sl: { tempo: 'Tempo', voice: 'Glasovi', preset: 'Predloga delov', cycle: 'Naslednja oznaka dela', lineEditor: 'Uredi vrstice in velike/male črke', addLine: 'Dodaj vrstico', duplicateStanza: 'Podvoji kitico', deleteStanza: 'Izbriši kitico', flipCase: 'Obrni velike/male črke', sound: 'Zvok / žanr', caseHint: 'Kliknite črko, da spremenite veliko/malo začetnico. Model dobi urejene črke.' },
 };
 /** One line under each field of the style's parts: what it sets, what Automatic leaves to the model, what to type. */
 export const songPartHints = {
@@ -171,5 +185,11 @@ export const songPartHints = {
     tempoHint: 'Schläge pro Minute, in den Stil geschrieben. Automatisch: Das Modell wählt ein Tempo passend zum Genre; stell es ein, wenn der Song ein bestimmtes Tempo braucht.',
     voiceHint: 'Wer singt, in englischen Wörtern: "sweet female vocal", "raspy male voice". Automatisch: Das Modell leitet die Stimme aus dem Genre ab.',
     soundHint: 'Noch ein Teil des Stils: ein Genre, eine Stimmung oder ein Instrument, in englischen Wörtern, die das Modell kennt ("lo-fi", "warm piano").',
+  },
+  sl: {
+    languageHint: 'Jezik, v katerem se poje besedilo. Samodejno: model ga prepozna iz besedila.',
+    tempoHint: 'Udarci na minuto, zapisani v slog. Samodejno: model izbere tempo, ki ustreza žanru; nastavite ga, če pesem potrebuje določen tempo.',
+    voiceHint: 'Kdo poje, z angleškimi besedami: "sweet female vocal", "raspy male voice". Samodejno: model glas izpelje iz žanra.',
+    soundHint: 'Še en del sloga: žanr, razpoloženje ali inštrument, z angleškimi besedami, ki jih model pozna ("lo-fi", "warm piano").',
   },
 };

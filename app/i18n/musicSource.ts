@@ -1,6 +1,6 @@
 export const savedSwitch = {
   en: ['No', 'Yes'], ru: ['Нет', 'Да'], zh: ['否', '是'], ja: ['いいえ', 'はい'],
-  ko: ['아니요', '예'], pt: ['Não', 'Sim'], hu: ['Nem', 'Igen'], de: ['Nein', 'Ja'],
+  ko: ['아니요', '예'], pt: ['Não', 'Sim'], hu: ['Nem', 'Igen'], de: ['Nein', 'Ja'], sl: ['Ne', 'Da'],
 } as const;
 
 export const musicSourceStrings = {
@@ -107,6 +107,34 @@ export const musicSourceStrings = {
     modelSettings: 'Modelleinstellungen', createOptions: 'Erstellungsoptionen',
     groupCloud: 'In der Cloud · OpenRouter', findModel: 'Modell suchen', noModels: 'Kein Modell mit diesem Namen',
   },
+  sl: {
+    updateModel: 'Posodobi', transferStages: { verifying: 'Preverjam …', downloading: 'Prenašam …', activating: 'Aktiviram …' },
+    modelFamily: 'Model', refreshPackages: 'Osveži modele za namestitev', installModel: 'Namesti', installing: 'Nameščam …', engine: 'Glasbeni pogon', local: 'Lokalni YuE2', model: 'Glasbeni model OpenRouter', choose: 'Izberite model',
+    loading: 'Nalagam modele OpenRouter …', empty: 'Glasbeni modeli OpenRouter niso na voljo.',
+    catalogError: 'Glasbenih modelov OpenRouter ni bilo mogoče naložiti.', refresh: 'Osveži modele',
+    keyMissing: 'Za ustvarjanje glasbe vnesite ključ API za OpenRouter.', openCloudSettings: 'Odpri nastavitve oblaka',
+    openResources: 'Namesti lokalne modele',
+    groupLocal: 'Na tem računalniku', otherModels: 'Drugi modeli',
+    hintYue: 'Pesem z vokalom in ustreznim notnim zapisom',
+    hintAce: 'Hitro od zamisli do pesmi, tudi za priredbe in urejanje',
+    hintMiniMax: 'Dolgi posnetki iz podrobnega opisa',
+    hintCloud: 'Modeli v oblaku z vašim ključem, brez grafične kartice',
+    hintModels: {
+      heartmula: 'Pesem z vokalom iz besedila in oznak',
+      mulacover: 'Nova različica posnetka iz knjižnice',
+      'stable-audio-3-medium': 'Instrumentalna glasba in zanke iz opisa, večji model',
+      stable_audio: 'Instrumentalna glasba in zanke iz opisa',
+      minimax_h3: 'Instrumentalna glasba iz opisa',
+      midashenglm_gen: 'Zvočni prizor z neobveznim govorom',
+      magenta_realtime_2: 'Instrumentalna glasba v opisanem slogu ali v slogu posnetka',
+      vevo2: 'Zapoje vaše besedilo z glasom iz knjižnice',
+      soulx_singer: 'Petje iz usklajenih not in fonemov',
+      soulx_singer_svc: 'Prenese vokalno stezo na drug glas',
+    },
+    needsDownload: 'Potreben je prenos', experimental: 'poskusno', engineShort: 'Pogon',
+    modelSettings: 'Nastavitve modela', createOptions: 'Možnosti ustvarjanja',
+    groupCloud: 'V oblaku · OpenRouter', findModel: 'Poišči model', noModels: 'Ni modela s tem imenom',
+  },
 };
 
 export const miDashengDurationStrings = {
@@ -118,6 +146,7 @@ export const miDashengDurationStrings = {
   pt: { limit: 'Limite de duração (segundos)', hint: 'O modelo arredonda o limite em blocos de áudio e pode terminar antes.', requested: 'Limite de duração solicitado', effective: 'Duração do áudio', default: 'Padrão do modelo' },
   hu: { limit: 'Időtartamkorlát (mp)', hint: 'A modell hangblokkokra kerekíti a korlátot, és hamarabb is végezhet.', requested: 'Kért időtartamkorlát', effective: 'A hang időtartama', default: 'Modell alapértéke' },
   de: { limit: 'Längengrenze (Sekunden)', hint: 'Das Modell rundet die Grenze auf Audioblöcke und kann früher fertig sein.', requested: 'Angefragte Längengrenze', effective: 'Audiodauer', default: 'Modellstandard' },
+  sl: { limit: 'Omejitev dolžine (sekunde)', hint: 'Model omejitev zaokroži na zvočne bloke in lahko konča prej.', requested: 'Zahtevana omejitev dolžine', effective: 'Trajanje zvoka', default: 'Privzeto za model' },
 };
 
 export const nativeMusicSourceStrings = {
@@ -200,5 +229,15 @@ export const nativeMusicSourceStrings = {
     h3PromptRequired: 'Gib für MiniMax-H3 einen Prompt für Instrumentalmusik ein.',
     settings: 'Generierungseinstellungen', default: 'Automatisch', duration: 'Dauer (Sekunden)', steps: 'Schritte',
     seed: 'Seed', lmSeed: 'Seed des Sprachmodells', scoreKept: 'Der Entwurf behält deine ABC-Partitur. Dieses Modell verwendet sie nicht.',
+  },
+  sl: {
+    model: 'Lokalni model', loading: 'Preverjam razpoložljivost modela …', error: 'Razpoložljivosti modela ni bilo mogoče preveriti.',
+    engineMissing: 'Ta pogon ni nameščen.', empty: 'Ni razpoložljivih profilov.', unavailable: 'Ni na voljo',
+    chooseLegacyProfile: 'Za nov posnetek izberite profil. Ta pesem je uporabila te datoteke modela.',
+    styleAndLyricsRequired: 'Za MiniMax Music3 vnesite slog in besedilo.',
+    experimental: 'Poskusno', manualWeights: 'Manjkajoče uteži prenesite ročno', modelDirectory: 'Datoteke postavite v podatkovno mapo studia pod', modelLicense: 'Licenca modela',
+    h3PromptRequired: 'Za MiniMax-H3 vnesite poziv za instrumentalno glasbo.',
+    settings: 'Nastavitve ustvarjanja', default: 'Samodejno', duration: 'Trajanje (sekunde)', steps: 'Koraki',
+    seed: 'Seme', lmSeed: 'Seme jezikovnega modela', scoreKept: 'Osnutek obdrži vaš notni zapis ABC. Ta model ga ne uporablja.',
   },
 };

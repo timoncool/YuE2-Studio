@@ -95,6 +95,7 @@ const local = {
   pt: { invalid: 'Selecione uma origem e use valores válidos para a tarefa.', installBase: 'Esta tarefa precisa de um DiT base. Baixe um na lista de DiT acima (Base ou Base XL) e escolha-o aqui.' },
   hu: { invalid: 'Válassz forrást, és adj meg érvényes értékeket a feladathoz.', installBase: 'Ehhez a feladathoz Base DiT kell. Tölts le egyet a fenti DiT-listából (Base vagy Base XL), majd válaszd ki itt.' },
   de: { invalid: 'Wähle eine Quelle und gültige Werte für die gewählte Aufgabe.', installBase: 'Für diese Aufgabe brauchst du ein Base-DiT. Lade eines aus der DiT-Liste oben herunter (Base oder Base XL) und wähle es hier aus.' },
+  sl: { invalid: 'Izberite vir in veljavne vrednosti za izbrano nalogo.', installBase: 'Za to nalogo potrebujete Base-DiT. Prenesite enega s seznama DiT zgoraj (Base ali Base XL) in ga izberite tukaj.' },
 };
 
 const ACTION = 'inline-flex items-center gap-1.5 rounded-lg border border-zinc-200 px-2.5 py-1.5 text-[11px] font-semibold text-zinc-600 hover:border-pink-400 hover:text-pink-600 disabled:opacity-50 dark:border-white/10 dark:text-zinc-300';

@@ -1240,6 +1240,7 @@ export const ja = {
     tracksReady_one: '{count} トラック完成',
     tracksReady_few: '{count} トラック完成',
     tracksReady_many: '{count} トラック完成',
+    tracksReady_two: '{count} トラック完成',
     tracksReady_other: '{count} トラック完成',
     stageGeneratingAudio: 'オーディオを生成中…',
     searchLocalHint: 'このマシンの Music3 ライブラリを検索します：タイトル、説明、歌詞、タグ。',

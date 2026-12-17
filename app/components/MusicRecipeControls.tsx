@@ -127,7 +127,7 @@ export function MusicRecipeControls({ recipe, draft, adapters, adapterSlots, inv
     }
     if (key === 'low_vram' && (value === 'on' || value === 'off')) {
       const modes = { en: ['On', 'Off'], ru: ['Вкл.', 'Выкл.'], zh: ['开启', '关闭'], ja: ['オン', 'オフ'],
-        ko: ['켜기', '끄기'], pt: ['Ativado', 'Desativado'], hu: ['Be', 'Ki'], de: ['Ein', 'Aus'] };
+        ko: ['켜기', '끄기'], pt: ['Ativado', 'Desativado'], hu: ['Be', 'Ki'], de: ['Ein', 'Aus'], sl: ['Vklopljeno', 'Izklopljeno'] };
       return modes[language][value === 'on' ? 0 : 1];
     }
     if (value === 'auto') return t('auto');

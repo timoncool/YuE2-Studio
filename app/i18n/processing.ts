@@ -502,6 +502,7 @@ export const processingStrings = { en, ru, zh, ja, ko, hu };
 /** The unit of the peak clip: how many samples in a million may stay above full scale. */
 export const processingUnitStrings: Record<import('./translations').Language, { perMillion: string }> = {
   de: { perMillion: 'pro Million' },
+  sl: { perMillion: 'na milijon' },
   en: { perMillion: 'per million' },
   ru: { perMillion: 'на миллион' },
   zh: { perMillion: '每百万' },

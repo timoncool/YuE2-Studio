@@ -21,6 +21,15 @@ export const restoreToolStrings: Record<Language, typeof en> = {
     stemAdvice: 'War der Song eine MP3-Datei, stell ihn wieder her und trenn ihn danach erneut.',
     chooseSource: 'Originalsong wählen',
   },
+  sl: {
+    description: 'Za posnetke iz datotek MP3: odstrani artefakte stiskanja. Vrzeli zaradi ločevanja na steze se ne zapolnijo. Rezultat je nov posnetek poleg izvirnika.',
+    modelHint: 'Za stisnjene datoteke MP3',
+    stemTitle: name => `To je steza: ${name}`,
+    stemTitleNoName: 'To je steza',
+    stemText: 'Obnova ne zapolni vrzeli, nastalih pri ločevanju, in lahko poslabša zvok.',
+    stemAdvice: 'Če je bila pesem datoteka MP3, jo obnovite in nato znova ločite.',
+    chooseSource: 'Izberite izvirno pesem',
+  },
   ru: {
     description: 'Для треков из MP3: убирает призвуки сжатия. Провалы после разделения на стемы не заполняет. Результат — новый трек рядом с исходным.',
     modelHint: 'Для сжатых MP3',

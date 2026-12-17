@@ -30,6 +30,15 @@ export const soundComparisonWords = {
     minimum: 'Wähle mindestens zwei Titel zum Vergleichen.', compare: 'Titel vergleichen',
     measuring: 'Messung läuft:', measured: 'Gemessen', retry: 'Erneut versuchen',
   },
+  sl: {
+    title: 'Primerjaj zvok',
+    intro: 'Primerjajte bogatost zvoka in meritve masteringa posnetkov v vaši knjižnici.',
+    search: 'Iskanje posnetkov', library: 'Posnetki iz knjižnice', addCurrent: 'Dodaj trenutni posnetek',
+    noMatches: 'Za to iskanje ni posnetkov.', selected: 'Izbrani posnetki', remove: 'Odstrani iz primerjave',
+    version: 'Različica zvoka', original: 'Izvirnik', activeVersion: 'Uporabi aktivno različico',
+    minimum: 'Za primerjavo izberite vsaj dva posnetka.', compare: 'Primerjaj posnetke',
+    measuring: 'Merjenje poteka:', measured: 'Izmerjeno', retry: 'Poskusi znova',
+  },
   pt: {
     title: 'Comparar som',
     intro: 'Compare as medições de riqueza sonora e masterização das gravações da sua biblioteca.',

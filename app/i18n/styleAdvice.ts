@@ -47,6 +47,15 @@ export const styleAdvice: Record<Language, Record<StyleRule | 'title', string>> 
     instruments: 'Wähle vier bis sechs Instrumente, die im Vordergrund stehen.', voice: 'Beschreib Lage, Klangfarbe oder Vortrag der Stimme.',
     lyrics: 'Verschieb Textzeilen und Abschnittsmarken in den Songtext.',
   },
+  sl: {
+    title: 'Nasveti za slog', language: 'Začnite z jezikom petja ali „instrumental“.',
+    tempo: 'Za določen tempo končajte z oznako, kot je „120 BPM“.', length: 'Za popoln slog poskusite z 12–50 besedami.',
+    numbers: 'Zvok mer ali števil opišite z glasbenimi izrazi.', negative: 'Navedite zvok, ki ga želite, na primer „solo piano“.',
+    instruction: 'Navodila spremenite v kratke glasbene opise.', artist: 'Opišite zvok ali podajanje izvajalca.',
+    genres: 'Izberite en glavni žanr, da ima aranžma jasno smer.', quality: 'Navedite inštrument ali teksturo, ki ustvarja ta zvok.',
+    instruments: 'Izberite štiri do šest inštrumentov, ki so v ospredju.', voice: 'Opišite lego, barvo ali podajanje glasu.',
+    lyrics: 'Vrstice besedila in oznake delov premaknite v besedilo.',
+  },
   ja: {
     title: 'スタイルのヒント', language: '冒頭に歌唱言語、または「instrumental」を指定します。',
     tempo: 'テンポを指定するには末尾に「120 BPM」などと入力します。', length: 'スタイルは 12～50 語を目安に記述します。',

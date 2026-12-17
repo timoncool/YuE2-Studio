@@ -16,6 +16,14 @@ export const settingsTails: Record<Language, {
     storage: 'Speicherort',
     needsCuda13: 'Benötigt einen NVIDIA-Treiber mit CUDA 13.',
   },
+  sl: {
+    coverModel: 'Model za slike naslovnic',
+    coverNeedsKey: 'Za ustvarjanje naslovnic prek OpenRouterja dodajte ključ pod „Oblak in omrežje“.',
+    coverLoading: 'Nalagam seznam modelov …',
+    ownSet: 'Lasten nabor modelov po vlogah: kvantizacije, Ruach, lasten model',
+    storage: 'Mesto shranjevanja',
+    needsCuda13: 'Potrebuje gonilnik NVIDIA s CUDA 13.',
+  },
   en: {
     coverModel: 'What draws the covers',
     coverNeedsKey: 'To draw covers through OpenRouter, add a key in Cloud and network.',
