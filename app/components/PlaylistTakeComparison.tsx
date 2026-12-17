@@ -19,7 +19,7 @@ export const PlaylistTakeComparison: React.FC<{
 }> = ({ playlist, songs, playerIsPlaying, onOpenLibraryTake, onError }) => {
   const { language } = useI18n();
   const labels = preferredTakeStrings[language];
-  const [open, setOpen] = useState(playlist.id.startsWith('checkpoint-listen-v1-'));
+  const [open, setOpen] = useState(/^checkpoint-listen-v[12]-/.test(playlist.id));
   const [leftId, setLeftId] = useState('');
   const [rightId, setRightId] = useState('');
   const pending = useRef(false);

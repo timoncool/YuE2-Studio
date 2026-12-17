@@ -1846,7 +1846,7 @@ impl Library {
             "INSERT OR REPLACE INTO music_jobs(id,submitted_at,engine_id,title,style,lyrics,duration_seconds,playlist_id,generation_settings_json,request_json,status,message,attempt,resumed_as) VALUES(?1,?2,?3,?4,?5,?6,?7,?8,?9,?10,?11,?12,?13,?14)",
             params![job.id, job.submitted_at as i64, job.engine_id, job.title, job.style, job.lyrics, job.duration_seconds, job.playlist_id, job.generation_settings.to_string(), job.request.to_string(), job.status, job.message, job.attempt, job.resumed_as],
         )?;
-        if let Some(playlist) = job.playlist_id.as_deref().filter(|id| id.starts_with("checkpoint-listen-v1-"))
+        if let Some(playlist) = job.playlist_id.as_deref().filter(|id| crate::checkpoint_listening::is_playlist(id))
             && let Some(reference) = job.request["client_ref"].as_str().filter(|value| value.starts_with(playlist))
         {
             connection.execute(
@@ -1977,9 +1977,14 @@ mod stored_job_tests {
 
     #[test]
     fn checkpoint_audio_remains_reusable_after_the_finished_job_is_evicted() {
+        for playlist in ["checkpoint-listen-v1-run1", "checkpoint-listen-v2-hash"] {
+            checkpoint_audio_remains_reusable(playlist);
+        }
+    }
+
+    fn checkpoint_audio_remains_reusable(playlist: &str) {
         let dir = tempfile::tempdir().unwrap();
         let library = Library::open_at(dir.path().join("db"), dir.path().join("media")).unwrap();
-        let playlist = "checkpoint-listen-v1-run1";
         let reference = format!("{playlist}/Base");
         library.ensure_checkpoint_playlist(playlist, "Audition").unwrap();
         let mut job = stored("job", "queued", 10);

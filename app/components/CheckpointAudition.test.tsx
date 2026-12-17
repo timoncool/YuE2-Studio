@@ -12,8 +12,8 @@ vi.mock('../context/I18nContext', () => ({
 vi.mock('../context/AuthContext', () => ({ useAuth: () => ({ user: null }) }));
 vi.mock('./AudioWaveform', () => ({ AudioWaveform: () => null }));
 
-it('opens a newly created training playlist and plays the media for the selected checkpoint step', async () => {
-  const playlistId = 'checkpoint-listen-v1-run-id';
+it('cancels without queueing, optionally refines the style, then opens and plays the chosen checkpoint', async () => {
+  const playlistId = 'checkpoint-listen-v2-run-id';
   const takes = ['Base', 'Step 1', 'Step 2'].map((title, step) => ({
     id: `take-${step}`, title, lyrics: 'Same lyrics', caption: 'Same style',
     audio_path: `take-${step}.flac`, updated_at: '1', created_at: '1',
@@ -31,12 +31,19 @@ it('opens a newly created training playlist and plays the media for the selected
   let finishPlaylists: ((response: Response) => void) | undefined;
   const refresh = vi.fn(() => new Promise<Response>(resolve => { finishPlaylists = resolve; }));
   const compare = vi.fn();
+  const assistant = vi.fn();
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
   vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
     if (url === '/v1/training') return Response.json(state);
+    if (url === '/v1/assistant/status') return Response.json({ available: true });
+    if (url === '/v1/assistant/write/stream') {
+      expect(init?.method).toBe('POST');
+      assistant(JSON.parse(init?.body as string));
+      return new Response('data: {"draft":{"style":"English, synth-pop, bright drums, 112 BPM"}}\n\n');
+    }
     if (url === '/v1/training/runs/run-id/checkpoints/listen') {
       expect(init?.method).toBe('POST');
-      compare();
+      compare(JSON.parse(init?.body as string));
       return Response.json({ playlist_id: playlistId });
     }
     if (url === '/v1/library/playlists') return refresh();
@@ -61,6 +68,7 @@ it('opens a newly created training playlist and plays the media for the selected
       onSelect={vi.fn()} onOpenLibraryTake={vi.fn()} notify={vi.fn()} onError={vi.fn()} /> : <TrainingPanel />;
   }
   const host = document.createElement('div');
+  document.body.append(host);
   const root = createRoot(host);
   const path = window.location.pathname;
   const press = async (text: string) => {
@@ -69,13 +77,49 @@ it('opens a newly created training playlist and plays the media for the selected
     await act(async () => button!.click());
   };
   const flush = () => act(async () => { await new Promise(resolve => setTimeout(resolve, 0)); });
+  const typeStyle = async (value: string) => {
+    const field = host.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+    await act(async () => {
+      Object.getOwnPropertyDescriptor(HTMLTextAreaElement.prototype, 'value')!.set!.call(field, value);
+      field.dispatchEvent(new Event('input', { bubbles: true }));
+    });
+    return field;
+  };
+  const submitButton = () => host.querySelector<HTMLButtonElement>('[role="dialog"] button[type="submit"]')!;
   queryClient.setQueryData(['library', 'playlists'], []);
   try {
     await act(async () => root.render(<QueryClientProvider client={queryClient}><Window /></QueryClientProvider>));
     await press('Training songs');
     await press('3 · trainingStepResult');
     await press('Compare all checkpoints');
-    expect(compare).toHaveBeenCalledOnce();
+    await typeStyle('synth-pop, upbeat, English');
+    expect(assistant).not.toHaveBeenCalled();
+    expect(compare).not.toHaveBeenCalled();
+    await press('cancel');
+    expect(host.querySelector('[role="dialog"]')).toBeNull();
+    expect(compare).not.toHaveBeenCalled();
+
+    await press('Compare all checkpoints');
+    expect(submitButton().disabled).toBe(true);
+    const example = host.querySelector<HTMLTextAreaElement>('[role="dialog"] textarea')!;
+    expect(example.placeholder).toBe('English, upbeat synth-pop, bright female vocals, shimmering synths, punchy drums, catchy chorus, 112 BPM');
+    expect(example.value).toBe('');
+    const field = await typeStyle('synth-pop, upbeat, English');
+    expect(submitButton().disabled).toBe(false);
+    expect(assistant).not.toHaveBeenCalled();
+    const wand = host.querySelector<HTMLButtonElement>('[aria-label="writeStyle"]')!;
+    expect(wand.disabled).toBe(false);
+    await act(async () => wand.click());
+    await flush();
+    expect(assistant).toHaveBeenCalledExactlyOnceWith({
+      target: 'style', style: 'synth-pop, upbeat, English', duration_seconds: 35, locale: 'en',
+    });
+    expect(field.value).toBe('English, synth-pop, bright drums, 112 BPM');
+    await typeStyle('  English, modern pop, 110 BPM  ');
+    expect(compare).not.toHaveBeenCalled();
+    expect(submitButton().disabled).toBe(false);
+    await act(async () => submitButton().click());
+    expect(compare).toHaveBeenCalledExactlyOnceWith({ style: 'English, modern pop, 110 BPM' });
     expect(refresh).toHaveBeenCalledOnce();
     expect(window.location.pathname).toBe(path);
     await act(async () => finishPlaylists!(Response.json([playlist])));
@@ -93,6 +137,7 @@ it('opens a newly created training playlist and plays the media for the selected
     expect(audioStarted).toHaveBeenCalledTimes(1);
   } finally {
     await act(async () => root.unmount());
+    host.remove();
     queryClient.clear();
     window.history.replaceState({}, '', path);
     play.mockRestore();
