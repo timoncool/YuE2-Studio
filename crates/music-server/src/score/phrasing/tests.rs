@@ -81,3 +81,30 @@ fn syllables_and_labels_are_counted_as_the_reference_counts_them() {
         assert_eq!(label_of(tag), label.as_str().unwrap(), "{tag}");
     }
 }
+
+#[test]
+fn tags_with_a_description_keep_the_section_they_name() {
+    for (tag, label) in [
+        ("INTRO – Soft piano, intimate female vocal", "intro"),
+        ("VERSE 1", "verse"),
+        ("PRE-CHORUS – Gentle emotional build", "pre-chorus"),
+        ("CHORUS – Powerful, emotional, memorable", "chorus"),
+        ("INSTRUMENTAL – Emotional accordion and violin", "instrumental"),
+        ("Instrumental Break", "instrumental"),
+        ("BRIDGE – Almost whispered, emotional female vocal", "bridge"),
+        ("FINAL CHORUS – Explosive emotional vocal climax", "chorus"),
+        ("OUTRO – Soft accordion and piano", "outro"),
+        ("Chorus: everyone sings", "chorus"),
+        ("Accordion solo", "instrumental"),
+        ("Pre Chorus (build)", "pre-chorus"),
+        ("Verse - rap over the bridge", "verse"),
+        ("Куплет", "verse"),
+        ("Spoken", "verse"),
+    ] {
+        assert_eq!(label_of(tag), label, "{tag}");
+    }
+    assert_eq!(
+        super::section_labels("[INTRO – piano]\n\n[VERSE 1]\nfirst line\n\n[CHORUS – big]\nhook line\n\n[BRIDGE – quiet]\nquiet line\n\n[FINAL CHORUS – explosive]\nhook line\n\n[OUTRO – accordion]"),
+        ["intro", "verse", "chorus", "bridge", "chorus", "outro"],
+    );
+}
