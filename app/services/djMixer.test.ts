@@ -44,6 +44,7 @@ class GraphNode {
   ratio = new Parameter();
   attack = new Parameter();
   release = new Parameter();
+  playbackRate = new Parameter();
   buffer?: ReturnType<GraphContext['createBuffer']>;
   connect(destination: GraphNode) { this.connections.push(destination); return destination; }
   disconnect() { this.connections = []; }
@@ -97,7 +98,11 @@ class FakeRecorder extends EventTarget {
   stop() { this.dispatchEvent(new Event('stop')); }
 }
 
-function mixer() {
+const CHROMIUM = 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/130.0 Safari/537.36';
+const WEBKITGTK = 'Mozilla/5.0 (X11; Ubuntu; Linux x86_64) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/18.0 Safari/605.1.15';
+
+function mixer(agent = CHROMIUM) {
+  vi.spyOn(navigator, 'userAgent', 'get').mockReturnValue(agent);
   vi.stubGlobal('Audio', FakeAudio);
   vi.stubGlobal('AudioContext', GraphContext);
   vi.stubGlobal('fetch', async (url: string) => ({
@@ -235,4 +240,19 @@ it('routes original and stem scratch grains through the audible and recording mi
   expect(reaches(drums, graph.recording)).toBe(true);
   deck.updateStem('song:drums', { mute: true });
   expect(reaches(drums, graph.recording)).toBe(false);
+});
+
+it('plays decoded buffers on WebKitGTK, where a media element fed into Web Audio falls silent', async () => {
+  const { deck, graph } = mixer(WEBKITGTK);
+  expect(graph.media).toHaveLength(0);
+  await deck.play();
+  expect(deck.state.playing).toBe(true);
+  expect(graph.grains).toHaveLength(1);
+  expect(graph.grains[0].buffer?.getChannelData(0)[0]).toBe(1);
+  deck.seek(2);
+  expect(graph.grains).toHaveLength(2);
+  expect(deck.state.time).toBe(2);
+  deck.pause();
+  expect(deck.state.playing).toBe(false);
+  expect(graph.grains[1].connections).toHaveLength(0);
 });
