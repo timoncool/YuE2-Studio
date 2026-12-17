@@ -71,6 +71,38 @@ const sections: Record<Language, Pick<Guide, 'title' | 'intro' | 'sections'>> = 
       ] },
     ],
   },
+  sl: {
+    title: 'Navodila za treniranje glasu',
+    intro: 'Glas (model RVC) se barve glasu osebe nauči iz njenih čistih posnetkov petja. Nato lahko v razdelku „Zamenjava vokala“ katerokoli pesem zapojete s tem glasom. Melodija in besedilo ostaneta, spremeni se barva glasu.',
+    sections: [
+      { title: 'Kaj potrebujete', list: [
+        'Vsaj 10 minut čistega petja ene same osebe. 15–40 minut je bolje: glas postane vsestranskejši in zveni bolj naravno.',
+        'Samo glas: brez glasbe, brez odmeva ali jeke, brez spremljevalnega petja in brez podvojenih stez.',
+        'Različne višine, glasnosti in fraziranja – model poje le to, kar je slišal.',
+        'Najboljša sta WAV ali FLAC. Dobra datoteka MP3 tudi gre.',
+      ] },
+      { title: 'Priprava posnetkov', steps: [
+        'Če glas obstaja le v pesmi, odprite Orodja → Loči na steze, izberite „Vokal in spremljava“ in vzemite stezo vokala.',
+        'Izrežite dolge premore, kašljanje, motnje in mesta, kjer poje nekdo drug.',
+        'Ne dodajajte kompresije ali učinkov: sicer se jih model nauči skupaj z glasom.',
+        'Datoteke ali mapo povlecite na zavihek za treniranje.',
+      ] },
+      { title: 'Kako poteka treniranje', text: [
+        'Studio posnetke razdeli na kratke kose in glas trenira na grafični kartici NVIDIA. Vrstica kaže napredek. Med treniranjem se ohrani najboljša različica.',
+        'Pri 10–15 minutah posnetkov običajno zadošča 200–300 epoh, pri 30–40 minutah 100–200. Večji kot je nabor, dlje traja vsaka epoha.',
+      ] },
+      { title: 'Kako prepoznate pretreniran glas', list: [
+        'Pri tonih, ki jih v posnetkih ni, glas zveni kovinsko, robotsko ali hreščeče.',
+        'Shranjene različice primerjajte na neznani pesmi in obdržite najbolj naravno – ne nujno zadnje.',
+      ] },
+      { title: 'Pred začetkom', checklist: [
+        'Poje ena oseba',
+        'Brez glasbe, odmeva in spremljevalnega petja',
+        'Vsaj 10 minut posnetkov',
+        'Dolgi premori in motnje odstranjeni',
+      ] },
+    ],
+  },
   en: {
     title: 'Voice training guide',
     intro: 'A voice (an RVC model) learns one person’s timbre from their clean singing. Then the Voices section sings any song in that voice: the melody and words stay, the timbre changes.',

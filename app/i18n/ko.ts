@@ -1242,6 +1242,7 @@ export const ko = {
     tracksReady_one: '{count}개 트랙 완료',
     tracksReady_few: '{count}개 트랙 완료',
     tracksReady_many: '{count}개 트랙 완료',
+    tracksReady_two: '{count}개 트랙 완료',
     tracksReady_other: '{count}개 트랙 완료',
     stageGeneratingAudio: '오디오 생성 중…',
     searchLocalHint: '이 컴퓨터의 Music3 라이브러리를 검색합니다: 제목, 설명, 가사, 태그.',

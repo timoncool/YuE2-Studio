@@ -67,4 +67,12 @@ export const songListBadges: Record<Language, typeof en> = {
     import: 'Import',
     own: 'Eigen',
   },
+  sl: {
+    full: 'Polni',
+    balanced: 'Uravnotežen',
+    light: 'Lahek',
+    fast: 'Hiter',
+    import: 'Uvoz',
+    own: 'Lasten',
+  },
 };

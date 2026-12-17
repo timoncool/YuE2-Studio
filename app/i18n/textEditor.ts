@@ -20,6 +20,11 @@ export const textEditorStrings: Record<Language, Text> = {
     reset: 'Schriftgröße zurücksetzen', characters: 'Zeichen',
     help: 'Mausrad: Schriftgröße ändern · Umschalt + Mausrad: scrollen · Esc: schließen',
   },
+  sl: {
+    open: 'Odpri celozaslonski urejevalnik', smaller: 'Pomanjšaj pisavo', larger: 'Povečaj pisavo',
+    reset: 'Ponastavi velikost pisave', characters: 'znakov',
+    help: 'Kolešček miške: velikost pisave · Shift + kolešček: drsenje · Esc: zapri',
+  },
   zh: {
     open: '打开全屏编辑器', smaller: '缩小字号', larger: '放大字号',
     reset: '重置字号', characters: '字符数',

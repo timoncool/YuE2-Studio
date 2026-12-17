@@ -1113,7 +1113,7 @@ mod tests {
                     let Some(label) = set.get("label") else {
                         continue;
                     };
-                    for language in ["en", "ru", "zh", "ja", "ko", "pt", "hu", "de"] {
+                    for language in ["en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl"] {
                         assert!(
                             label[language].as_str().is_some_and(|text| !text.trim().is_empty()),
                             "{}: {engine}/{} has no nonempty label for {language}",

@@ -59,4 +59,11 @@ export const songbookStrings: Record<Language, typeof en> = {
     lyricLanguage: 'Sprache des Songtexts', approximate: 'Geschätzte Zuordnung von Text zu Noten',
     unaligned: 'Songtext ohne Zuordnung zu den Noten', noShape: 'Kein unterstütztes Griffbild für',
   },
+  sl: {
+    title: 'Pesmarica', transpose: 'Transponiraj (poltoni)', capo: 'Prečka kapodastra', instrument: 'Prijemi',
+    guitar: 'Kitara', ukulele: 'Ukulele', numbered: 'Številčni zapis (Jianpu)', print: 'Natisni A4',
+    close: 'Zapri pesmarico', key: 'Tonaliteta', unavailable: 'Tega notnega zapisa ni bilo mogoče odpreti.',
+    lyricLanguage: 'Jezik besedila', approximate: 'Ocenjena uskladitev besedila z notami',
+    unaligned: 'Besedilo brez uskladitve z notami', noShape: 'Ni podprtega prijema za',
+  },
 };

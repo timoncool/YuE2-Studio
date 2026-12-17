@@ -127,6 +127,7 @@ const writtenRevision = (run: DjSeparationStatus['run'], song: string) =>
   run?.done && run.stems.length > 0 && encodeURIComponent(run.song_id) === song ? run.started_ms : null;
 const LONG_TRACK_NOTICE: Record<Language, string> = {
   de: 'Der Track ist zu lang für eine exakte Mischung – die Stems werden getrennt abgespielt.',
+  sl: 'Posnetek je predolg za natančno mešanje – steze se predvajajo ločeno.',
   ru: 'Трек слишком длинный для точного сведения — дорожки играют по отдельности.',
   en: 'The track is too long for exact mixing - stems play separately.',
   zh: '曲目太长，无法精确混音，各分轨将单独播放。',

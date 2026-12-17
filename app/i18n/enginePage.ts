@@ -11,6 +11,7 @@ export const catalogueActions: Record<Language, [string, string, string, string,
   pt: ['Novo catálogo', 'Aplicar catálogo', 'Atualiza os modelos disponíveis e as configurações. Baixe os motores e os pesos separadamente.', 'Alguns itens são incompatíveis com esta versão.', 'Não foi possível aplicar esta versão. Confira o catálogo e tente novamente.'],
   hu: ['Új katalógus', 'Katalógus alkalmazása', 'Frissíti a modelllistát és a beállításokat. A motorok és súlyok külön tölthetők le.', 'Egyes elemek nem kompatibilisek ezzel a verzióval.', 'Az alkalmazás sikertelen. Ellenőrizze a katalógust, majd próbálja újra.'],
   de: ['Neuer Katalog', 'Katalog übernehmen', 'Aktualisiert Modellliste und Einstellungen. Engines und Gewichte separat herunterladen.', 'Einige Einträge sind mit dieser Version nicht kompatibel.', 'Übernahme fehlgeschlagen. Katalog prüfen und erneut versuchen.'],
+  sl: ['Nov katalog', 'Uporabi katalog', 'Posodobi seznam modelov in nastavitve. Pogone in uteži prenesite posebej.', 'Nekateri vnosi niso združljivi s to različico.', 'Uporaba ni uspela. Preverite katalog in poskusite znova.'],
 };
 
 export const modelPageLabels: Record<Language, {
@@ -59,6 +60,11 @@ export const modelPageLabels: Record<Language, {
     needsDownload: 'Download erforderlich', unsupported: 'Auf diesem Computer nicht verfügbar', showUnsupported: 'Auf diesem Computer nicht verfügbare Modelle anzeigen', shortNav: 'Modelle',
     storageUsage: '{free} von {total} frei · Modelle belegen {used}', engines: 'Engines', builtIn: 'Integriert',
     unsupportedEngine: 'Auf diesem Computer nicht verfügbar', noEngineDetails: 'Keine Informationen zur Engine-Version.' },
+  sl: { updates: 'Posodobitve', current: 'Vse je posodobljeno', vocals: 'Pesmi z vokalom', instrumental: 'Instrumentalna glasba in zvok', covers: 'Priredbe in glas',
+    otherEngines: 'Drugi pogoni · poskusno', experimental: 'Poskusno', details: 'Podrobnosti', ownRoles: 'Lasten nabor po vlogah',
+    needsDownload: 'Potreben je prenos', unsupported: 'Na tem računalniku ni na voljo', showUnsupported: 'Pokaži modele, ki na tem računalniku niso na voljo', shortNav: 'Modeli',
+    storageUsage: 'Prosto {free} od {total} · modeli zasedajo {used}', engines: 'Pogoni', builtIn: 'Vgrajeno',
+    unsupportedEngine: 'Na tem računalniku ni na voljo', noEngineDetails: 'Ni podatkov o različici pogona.' },
 };
 
 export const showUnsupportedEngines: Record<Language, string> = {
@@ -70,6 +76,7 @@ export const showUnsupportedEngines: Record<Language, string> = {
   pt: 'Mostrar motores incompatíveis',
   hu: 'Nem támogatott motorok megjelenítése',
   de: 'Nicht unterstützte Engines anzeigen',
+  sl: 'Pokaži nepodprte pogone',
 };
 
 
@@ -128,6 +135,12 @@ export const componentCatalogueStrings: Record<Language, {
     checked: when => `geprüft: ${when}`,
     failed: reason => `Eine neuere Liste konnte nicht geprüft werden: ${reason}. Die gespeicherte Liste wird verwendet.`,
   },
+  sl: {
+    list: (sequence, date) => `Katalog komponent št. ${sequence} z dne ${date}`,
+    builtIn: 'vključeno v to različico',
+    checked: when => `preverjeno: ${when}`,
+    failed: reason => `Novejšega seznama ni bilo mogoče preveriti: ${reason}. Uporablja se shranjeni seznam.`,
+  },
 };
 
 /** The engine cards: their details, the models line, and a catalogue check that could not reach the site. */
@@ -140,6 +153,7 @@ export const engineCardStrings: Record<Language, { retry: string; offline: strin
   pt: { retry: 'Tentar de novo', offline: 'Não foi possível verificar se há uma lista de downloads mais recente: o site não respondeu. A lista guardada está em uso.', unsupported: 'Indisponível' },
   hu: { retry: 'Újra', offline: 'Nem sikerült frissebb letöltési listát keresni: a webhely nem válaszolt. A mentett lista van használatban.', unsupported: 'Nem érhető el' },
   de: { retry: 'Erneut versuchen', offline: 'Es konnte nicht nach einer neueren Downloadliste gesucht werden: Die Website hat nicht geantwortet. Die gespeicherte Liste wird verwendet.', unsupported: 'Nicht verfügbar' },
+  sl: { retry: 'Poskusi znova', offline: 'Novejšega seznama prenosov ni bilo mogoče poiskati: spletno mesto se ni odzvalo. Uporablja se shranjeni seznam.', unsupported: 'Ni na voljo' },
 };
 
 export const enginePageStrings: Record<Language, readonly [string, string, string]> = {
@@ -151,4 +165,5 @@ export const enginePageStrings: Record<Language, readonly [string, string, strin
   pt: ['Modelos e motores', 'A verificar…', 'Estado indisponível'],
   hu: ['Modellek és motorok', 'Ellenőrzés…', 'Az állapot nem érhető el'],
   de: ['Modelle und Engines', 'Wird geprüft …', 'Status nicht verfügbar'],
+  sl: ['Modeli in pogoni', 'Preverjam …', 'Stanje ni na voljo'],
 };

@@ -970,4 +970,139 @@ const de: Guide = {
   ],
 };
 
-export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide, hu, de };
+const sl: Guide = {
+  title: 'Navodila za treniranje LoRA',
+  intro: 'LoRA je majhen dodatek k modelu, ki se nauči zveneti kot vaše pesmi: slog, petje, aranžmaji, produkcija. To okno premikate tako, da ga povlečete za naslov, velikost pa spremenite v spodnjem desnem kotu.',
+  expandAll: 'Razširi vse',
+  collapseAll: 'Strni vse',
+  close: 'Zapri',
+  resize: 'Povlecite za spremembo velikosti',
+  sections: [
+    {
+      title: 'Potek',
+      steps: [
+        'Na strani za treniranje spustite mapo s pesmimi enega izvajalca ali enega sloga ali z gumbi izberite mapo ali datoteke. Studio ustvari podatkovni nabor z imenom mape. Delujejo WAV, MP3, FLAC, OGG in M4A; album v eni datoteki z .cue se razdeli na pesmi, besedila v .txt ali .lrc ob pesmi pa se prevzamejo takšna, kot so.',
+        'Korak 1 · Pesmi: priprava se začne sama. Studio poišče besedila v zbirkah, loči vokal in razpozna le pesmi, ki jih tam ne poznajo, posluša vsako pesem in zapiše njen slog z izmerjenim tempom. Vsaka pesem kaže svoje stanje, skupni napredek je zgoraj.',
+        'Vsaka pesem si zapomni, kje je ostala. Če se studio med pripravo zapre ali sesuje, se delo ob naslednjem zagonu samo nadaljuje na istem mestu in nič opravljenega se ne ponovi. Neuspela pesem ima gumb „Poskusi znova“, nedokončana „Dokončaj to pesem“: obdelata le to eno pesem.',
+        'Preverite rezultat: kliknite pesem in odpre se s predvajalnikom, slogom in besedilom. Popravite, kar je treba; „Opiši znova“ in „Poišči znova“ ponovita le to pesem.',
+        'Korak 2 · Treniranje: ime LoRA, sprožilna beseda (studio iz imena podatkovnega nabora sestavi redko besedo, npr. nrmnkhffn za „Нейромонах Феофан“; spremenite ali izbrišite jo po želji), preverjanje pripravljenosti in gumb Treniraj. Datoteke za treniranje (približno 8,6 GB, enkrat) se prenesejo kar tam. Potrebujete kartico NVIDIA serije RTX 30 ali novejšo in približno 11 GB grafičnega pomnilnika.',
+        'Ni treba čakati: med pripravo označite „Samodejno začni treniranje, ko je vsaka pesem pripravljena“.',
+        'Korak 3 · Rezultat: poslušajte kontrolne točke in pod najboljšo pritisnite „V LoRA“; prikaže se na strani LoRA. Med treniranjem ustvarjanje, pomočnik, karaoke in ločevanje stez niso na voljo.',
+      ],
+    },
+    {
+      title: 'Samodejni opis pesmi',
+      text: [
+        'Neobvezen paket (približno 10,5 GB), ki se enkrat prenese s kartico „Samodejni opis pesmi“ v koraku „Pesmi“. Brez njega studio vseeno razpozna besedila, slog pa napišete sami.',
+        'Vsak model se naloži enkrat za ves podatkovni nabor in sprosti, ko je njegova stopnja končana: zbirke besedil, nato vokal in razpoznavanje za tisto, česar tam ni, nato poslušanje, nato pomočnik. Kartica naenkrat drži le en model. Podatkovni nabor s petdesetimi pesmimi zato ne traja petdesetkrat dlje kot nabor z eno.',
+      ],
+      list: [
+        'MOSS-Music-8B je model, ki pesem posluša in opiše, kaj je v njej: žanr, petje, inštrumente, razpoloženje, produkcijo. Avtor trenerja HOT-Step dela enako: opis po posluhu je veliko natančnejši od opisa po naslovu.',
+        'Beat This! je mreža, ki v posnetku najde udarce; iz njih studio izračuna tempo. Pri pesmih Monetočke je bil znotraj 1 BPM od Tunebat in SongBPM.',
+        'Pomočnik studia iz tega naredi vrstico sloga YuE2 in na konec doda izmerjeni tempo. MOSS se pri tempu pogosto zmoti, zato se njegovo število vedno nadomesti z izmerjenim. Tonaliteta se v slog YuE2 ne zapiše: model jo izbere sam, ko piše notni zapis.',
+        'MOSS posluša do 7 minut pesmi in dlje kot posluša, več grafičnega pomnilnika potrebuje: od 11 GB za minuto do 18 GB za sedem. Na manjši kartici posluša toliko sredine pesmi, kolikor gre; na kartici pod 12 GB svojo manjšo gradnjo Q4_K_M; na kartici pod 8 GB ali brez CUDA 13 teče na procesorju, nekaj minut na pesem. Na RTX 4090 je pesem opisana v 6–7 sekundah. Vse teče na vašem računalniku, nič se nikamor ne pošilja.',
+        'Rezultat vedno preverite: model lahko napačno prepozna žanr ali inštrumente; vrstico popravite ročno.',
+      ],
+    },
+    {
+      title: 'Katere pesmi vzeti',
+      list: [
+        'En izvajalec ali ozek slog. Pisana mešanica ne nauči ničesar določenega.',
+        'Običajno 5 do 20 pesmi. Avtor trenerja ni opazil zanesljive razlike med 10 in 20 posnetki; albume z veliko besedila ali mešanimi slogi se je težje naučiti.',
+        'Enakomerna kakovost posnetkov: studijske različice, brez hrupa v živo, brez radijskih džinglov ali odrezanih delčkov.',
+        'Cele pesmi: trener jih sam razreže na 10-sekundne kose.',
+        'Iste pesmi ne vzemite dvakrat (izvirnik in remaster) – to LoRA potegne k njej.',
+      ],
+    },
+    {
+      title: 'Slog – kaj napišete',
+      text: [
+        'En angleški stavek s približno 35–70 besedami, v tem vrstnem redu: jezik → žanr in obdobje → petje → inštrumenti → razpoloženje → produkcija → tempo kot „N BPM“.',
+        'Ne navajajte izvajalca ali pesmi, ne podajajte tonalitete ali taktovskega načina, ne citirajte besedila. Pri instrumentalu namesto jezika napišite „instrumental“.',
+        'BPM vzemite iz orodja za analizo ali zbirke posnetkov, namesto da ugibate: napačen tempo nauči napačno.',
+        'Sprožilne besede ne pišite v slog – studio jo doda sam.',
+      ],
+      examples: [
+        {
+          label: 'Primer',
+          body: 'Russian-language 2010s indie pop with bright synth pop touches, young female lead vocal with a playful ironic delivery and light doubled harmonies, analog synths, drum machine and clean electric guitar, carefree yet slightly melancholic mood, crisp modern bedroom-pop production with a warm low end, 120 BPM',
+        },
+      ],
+    },
+    {
+      title: 'Besedilo',
+      list: [
+        'Natanko besede, ki se pojejo, brez akordov, povezav ali opomb. Besedila s spletnih strani vedno preverite ob posnetku.',
+        'Označite dele: [Verse 1], [Chorus], [Verse 2], [Bridge], [Outro], vsak del v novi vrstici.',
+        'Datoteka .txt ali .lrc z enakim imenom kot zvok se prevzame ob dodajanju pesmi; časovne oznake iz .lrc se odstranijo.',
+        'Kjer besedila ni, ga studio poišče v odprtih zbirkah besedil – LRCLIB, QQ Music, Kugou – po izvajalcu, naslovu in dolžini (izvajalec in naslov prideta iz oznak datoteke ali iz njenega imena in map). Le če pesmi ne pozna nobena zbirka, se vokal loči in besedilo razpozna Whisper, kar je precej manj natančno. Nad besedilom piše, od kod izvira. Rezultat vedno preverite.',
+        'Če razpoznavanje ne sliši besed, se pesem označi kot instrumentalna. Če to ne drži, odstranite kljukico pri „Instrumental“ in pritisnite „Poišči znova“.',
+      ],
+    },
+    {
+      title: 'Kaj studio naredi sam',
+      list: [
+        'Vse pretvori v WAV 48 kHz in razreže na 10-sekundne kose.',
+        'Za vsako pesem ustvari notni zapis (SheetSage2).',
+        'Sprožilno besedo vnese v treniranje in v slog, ko to LoRA izberete za pesem.',
+        'Kontrolno točko shrani vsakih 10 korakov in ob koncu treniranja.',
+        'Pri receptu „Kot prej“ poleg tega loči vokal pesmi z besedilom, besede časovno uskladi s petjem (model se nauči, kje se poje vsaka beseda) in treniranje samo ustavi, ko je LoRA dovolj blizu (po meri KL).',
+      ],
+    },
+    {
+      title: 'Kaj morate narediti sami',
+      list: [
+        'Izbrati pesmi in preveriti njihovo kakovost.',
+        'Preveriti sloge in besedila, ki jih napiše studio: model in razpoznavanje delata napake. Brez paketa za samodejni opis se slog piše ročno.',
+        'Brez paketa za samodejni opis ugotoviti tempo (BPM); z njim ga studio izmeri sam.',
+        'Po posluhu izbrati kontrolno točko.',
+      ],
+    },
+    {
+      title: 'Nastavitve zagona',
+      text: [
+        'Privzet je recept, usklajen z osnovo, od 27. septembra 2026 glavni recept avtorja trenerja HOT-Step: LoRA se uči tako, kot je bil po tehničnem poročilu treniran osnovni model sam. Nastavitev ne spreminjajte, če nimate razloga.',
+      ],
+      list: [
+        'Recept določa velikost: „Hitro“ je 100 korakov po 4 pesmi, „Uravnoteženo“ 200 korakov po 4 pesmi (privzeto), „Temeljito“ 300 korakov po 8 pesmi, približno trikrat dlje kot „Uravnoteženo“.',
+        'V receptu: AdamW z 1e-4 in kratkim ogrevanjem, do konca upade na 10 % hitrosti; kompozicija se uči z utežjo 0,25 in le na tem, kar model ustvari sam; 10 % korakov izpusti slog, 10 % besedilo, 10 % oboje; zvočna polovica vidi celo pesem. Časovna uskladitev besedila ni potrebna, zato odpadeta ločevanje vokala in poravnava, posnetki pa ohranijo glasnost.',
+        'LoKr 64 / faktor 4 / alfa 256 – lahek adapter (približno 106 MB); namesto njega lahko izberete LoRA.',
+        '„Kot prej: ustavi po KL“ je prejšnji recept studia: Prodigy, ustavitev pri KL = 1,4 (podobnost se začne okoli 1,25, od približno 1,9 se model slabša), zgornja meja 750 korakov, kontrolna točka vsakih 50 korakov, časovna uskladitev besedila (potrebuje ločevalnik vokala); ustavitev lahko preklopite na „po epohah“.',
+        'Zagon, začet v prejšnji različici studia, se trenira naprej z receptom, s katerim se je začel.',
+      ],
+    },
+    {
+      title: 'Izbira kontrolne točke in ustvarjanje',
+      list: [
+        'Izbirajte po posluhu, ne po krivulji izgube: isto pesem ustvarite z različnimi kontrolnimi točkami.',
+        'Pod želenim korakom pritisnite „V LoRA“ – LoRA se na strani LoRA prikaže kot „zagon · korak“.',
+        'Ko LoRA izberete na strani Ustvari, se sprožilec doda sam.',
+        'LoRA ima dve moči: kompozicija (AR) in zvok (NAR), privzeto 1 in 1. Avtor trenerja je najboljši zvok slišal z NAR okoli 2.',
+      ],
+    },
+    {
+      title: 'Če kaj ni v redu',
+      list: [
+        'Pesmi se vrtijo v zanki, nimajo konca, petje razpada – LoRA je pretrenirana: vzemite zgodnejšo kontrolno točko ali znižajte moč.',
+        'LoRA skoraj nič ne spremeni – vzemite poznejšo kontrolno točko ali recept „Temeljito“, preverite sloge in besedila, dodajte pesmi.',
+        'Pri „Kot prej“ besede odplavajo od glasbe – preverite besedila: dodatne vrstice in ponovitve, ki jih v posnetku ni, zmešajo časovno uskladitev.',
+        'Treniranje s „Kot prej“ se ne začne in javi napako ločevalnika – namestite ločevalnik vokala ali izklopite časovno uskladitev besedila.',
+      ],
+    },
+    {
+      title: 'Kontrolni seznam pred zagonom',
+      checklist: [
+        'Pesmi enega izvajalca ali sloga, 5–20, v dobri kakovosti.',
+        'Brez dvojnikov ali delčkov.',
+        'Vsaka pesem ima angleški slog v enem stavku z BPM, brez izvajalca ali naslova.',
+        'Besedila preverjena ob posnetku in označena z [Verse] / [Chorus].',
+        'Instrumentali označeni, pesmi s petjem ne.',
+        'Brez rumenih trikotnikov.',
+        'Nastavljena je redka sprožilna beseda.',
+        'Prostih približno 11 GB VRAM, ustvarjanje ustavljeno.',
+      ],
+    },
+  ],
+};
+
+export const trainingGuide: Record<Language, Guide> = { en, ru, zh, ja, ko, pt: ptTrainingGuide, hu, de, sl };

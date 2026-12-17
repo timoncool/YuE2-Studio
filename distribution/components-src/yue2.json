@@ -122,7 +122,8 @@
           "ko": "가벼움",
           "pt": "Leve",
           "hu": "Könnyű",
-          "de": "Leicht"
+          "de": "Leicht",
+          "sl": "Lahek"
         },
         "roles": {
           "backbone": "yue2/backbone-q5",
@@ -143,7 +144,8 @@
           "ko": "균형",
           "pt": "Equilibrada",
           "hu": "Kiegyensúlyozott",
-          "de": "Ausgewogen"
+          "de": "Ausgewogen",
+          "sl": "Uravnotežen"
         },
         "roles": {
           "backbone": "yue2/backbone-q6",
@@ -164,7 +166,8 @@
           "ko": "최고",
           "pt": "Máxima",
           "hu": "Legjobb",
-          "de": "Maximal"
+          "de": "Maximal",
+          "sl": "Najboljši"
         },
         "roles": {
           "backbone": "yue2/backbone-q8",
@@ -186,7 +189,8 @@
           "ko": "원본 가중치",
           "pt": "Pesos originais",
           "hu": "Eredeti súlyok",
-          "de": "Originalgewichte"
+          "de": "Originalgewichte",
+          "sl": "Izvirne uteži"
         },
         "roles": {
           "backbone": "yue2/backbone-bf16",

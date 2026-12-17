@@ -201,6 +201,16 @@ mod tests {
     use super::*;
 
     #[test]
+    fn the_bundled_catalog_names_every_model_in_every_window_language() {
+        let parsed: CatalogFile = serde_json::from_str(include_str!("../../../config/community-models.json")).expect("valid");
+        for model in &parsed.models {
+            for language in ["en", "ru", "zh", "ja", "ko", "pt", "hu", "de", "sl"] {
+                assert!(model.name.get(language).is_some_and(|name| !name.trim().is_empty()), "{} has no {language} name", model.id);
+            }
+        }
+    }
+
+    #[test]
     fn the_catalog_reads_with_a_pinned_revision_and_a_digest_for_every_file() {
         let models = catalog();
         assert_eq!(models.len(), 17);

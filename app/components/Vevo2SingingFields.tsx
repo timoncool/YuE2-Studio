@@ -19,6 +19,7 @@ const lengthAdvice = {
   pt: 'Comece com um trecho curto. O Vevo2 gera passo a passo e uma música inteira pode levar horas.',
   hu: 'Először próbálj ki egy rövid részletet. A Vevo2 lépésenként generál, így egy teljes dal órákig is eltarthat.',
   de: 'Teste zuerst einen kurzen Ausschnitt. Vevo2 erzeugt die Musik schrittweise. Ein ganzer Song kann Stunden dauern.',
+  sl: 'Najprej preizkusite kratek izsek. Vevo2 glasbo ustvarja postopoma. Cela pesem lahko traja več ur.',
 };
 
 export const vevo2SingingStrings = {
@@ -30,6 +31,7 @@ export const vevo2SingingStrings = {
   pt: { voice: 'Referência de voz', melody: 'Referência de melodia (opcional)', choose: 'Escolha na biblioteca', none: 'Sem referência de melodia', empty: 'Importe uma gravação de voz para a biblioteca.', required: 'Digite o texto para cantar e selecione uma referência de voz.' },
   hu: { voice: 'Hangreferencia', melody: 'Dallamreferencia (választható)', choose: 'Válassz a könyvtárból', none: 'Nincs dallamreferencia', empty: 'Importálj egy hangfelvételt a könyvtárba.', required: 'Írd be az eléneklendő szöveget, és válassz hangreferenciát.' },
   de: { voice: 'Stimmreferenz', melody: 'Melodiereferenz (optional)', choose: 'Aus der Bibliothek wählen', none: 'Keine Melodiereferenz', empty: 'Importiere eine Gesangsaufnahme in die Bibliothek.', required: 'Gib einen zu singenden Text ein und wähle eine Stimmreferenz.' },
+  sl: { voice: 'Referenca glasu', melody: 'Referenca melodije (neobvezno)', choose: 'Izberite iz knjižnice', none: 'Brez reference melodije', empty: 'V knjižnico uvozite posnetek vokala.', required: 'Vnesite besedilo za petje in izberite referenco glasu.' },
 };
 
 const modelStrings = {
@@ -41,6 +43,7 @@ const modelStrings = {
   pt: { folder: 'Pasta dos pesos', set: 'Escolher pasta', reset: 'Usar a pasta do Studio', terms: 'Termos do modelo original', have: 'Já tem os pesos?', failure: 'Não foi possível salvar a pasta do Vevo2.' },
   hu: { folder: 'Súlyok mappája', set: 'Mappa kiválasztása', reset: 'A stúdió mappájának használata', terms: 'Az eredeti modell feltételei', have: 'Már megvannak a súlyok?', failure: 'Nem sikerült menteni a Vevo2 mappáját.' },
   de: { folder: 'Gewichtsordner', set: 'Ordner wählen', reset: 'Studio-Ordner verwenden', terms: 'Bedingungen des Originalmodells', have: 'Hast du die Gewichte schon?', failure: 'Der Vevo2-Ordner konnte nicht gespeichert werden.' },
+  sl: { folder: 'Mapa uteži', set: 'Izberite mapo', reset: 'Uporabi mapo studia', terms: 'Pogoji izvirnega modela', have: 'Ali uteži že imate?', failure: 'Mape Vevo2 ni bilo mogoče shraniti.' },
 };
 
 export function Vevo2ModelDirectory({ directory, licenseUrl, onChanged }: {

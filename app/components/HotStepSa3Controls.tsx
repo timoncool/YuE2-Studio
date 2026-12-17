@@ -16,6 +16,7 @@ const labels: Record<Language, [string, string, string, string]> = {
   pt: ['Amostrador', 'Adaptador', 'Sem adaptador', 'Intensidade do adaptador'],
   hu: ['Mintavételező', 'Adaptáló', 'Nincs', 'Adaptáló erőssége'],
   de: ['Sampler', 'Adapter', 'Keiner', 'Adapter-Stärke'],
+  sl: ['Vzorčevalnik', 'Adapter', 'Brez', 'Moč adapterja'],
 };
 
 export function HotStepSa3Controls({ value, onChange, adapters, control, language, hasSampler = true }: {

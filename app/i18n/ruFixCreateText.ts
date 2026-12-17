@@ -178,4 +178,26 @@ const de: typeof en = {
   playlistCover_read: 'Das Cover-Bild konnte nicht gelesen werden.',
 };
 
-export const createTextStrings: Record<Language, CreateTextStrings> = { en, ru, zh, ja, ko, pt, hu, de };
+const sl: typeof en = {
+  createTopP: 'Top-P (kumulativna verjetnost)',
+  createTopK: 'Top-K (število kandidatov)',
+  createCfgScale: 'Merilo CFG',
+  audioFormatWavFloat32: 'WAV (32-bitno s plavajočo vejico)',
+  samplerPingPong: 'Ping-pong',
+  samplerEuler: 'Euler',
+  sliderEngineDefault: 'Privzeto za pogon',
+  chooseStyleSuggestion: 'Izberite predlog',
+  replaySeedInvalid: 'Za seme vnesite nenegativno celo število.',
+  assistantRequestFailed: 'Pomočnik zahteve ni mogel dokončati.',
+  createModelCatalogueInvalid: 'Katalog modelov je vrnil neveljavne podatke.',
+  createStressMarkFailed: 'Znaka za naglas ni bilo mogoče vstaviti v besedilo.',
+  scoreNoVariants: 'Pri sestavljanju ni nastala nobena različica notnega zapisa.',
+  scoreInstrumentalFailed: 'Notnega zapisa ni bilo mogoče pretvoriti v instrumentalno različico.',
+  playlistCover_type: 'Uporabite sliko v enem od teh formatov: {formats}.',
+  playlistCover_size: 'Slika je lahko velika največ {maxMb} MB.',
+  playlistCover_unavailable: 'Urejanje slik ni na voljo.',
+  playlistCover_resizedSize: 'Slika naslovnice je po spremembi velikosti še vedno prevelika.',
+  playlistCover_read: 'Slike naslovnice ni bilo mogoče prebrati.',
+};
+
+export const createTextStrings: Record<Language, CreateTextStrings> = { en, ru, zh, ja, ko, pt, hu, de, sl };

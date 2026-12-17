@@ -1242,6 +1242,7 @@ export const zh = {
     tracksReady_one: '{count} 首曲目已完成',
     tracksReady_few: '{count} 首曲目已完成',
     tracksReady_many: '{count} 首曲目已完成',
+    tracksReady_two: '{count} 首曲目已完成',
     tracksReady_other: '{count} 首曲目已完成',
     stageGeneratingAudio: '正在生成音频…',
     searchLocalHint: '搜索本机的 Music3 曲库：标题、描述、歌词和标签。',

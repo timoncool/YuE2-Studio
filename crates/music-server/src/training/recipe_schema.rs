@@ -109,7 +109,7 @@ fn digest(value: &str) -> bool {
 
 fn labels(value: &Labels, required: bool) -> bool {
     (!required || value.contains_key("en")) && value.iter().all(|(lang, text)| {
-        matches!(lang.as_str(), "en" | "ru" | "de" | "pt" | "hu" | "zh" | "ja" | "ko")
+        matches!(lang.as_str(), "en" | "ru" | "de" | "pt" | "hu" | "zh" | "ja" | "ko" | "sl")
             && !text.trim().is_empty() && text.len() <= 512 && !text.chars().any(char::is_control)
     })
 }

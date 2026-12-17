@@ -178,4 +178,26 @@ const de: typeof en = {
     `Hör dir diese KI-Musik an: „${title}“ – Erstellt mit Ultimate Music Studio. #AIMusic #MusicTech #OpenSource`,
 };
 
-export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt, hu, de };
+const sl: typeof en = {
+  shareEmail: 'E-pošta',
+  shareEmailTooltip: 'Deli po e-pošti',
+  shareEmailSubject: 'Poslušajte to pesem, narejeno z UI',
+  shareEmailBody: (title, creator, genreLine, url) =>
+    `Pozdravljeni!\n\nTo pesem sem ustvaril z UI in mislim, da vam bo všeč:\n\n„${title}“, avtor ${creator}${genreLine}\n\nPoslušajte tukaj: ${url}\n\nNarejeno z Ultimate Music Studio.`,
+  shareOriginal: 'Izvirnik',
+  shareUnknownArtist: 'Neznan izvajalec',
+  shareText_default: (title, style) =>
+    `„${title}“${style ? ` (${style})` : ''} – narejeno z Ultimate Music Studio`,
+  shareText_x: (title, styleTag) =>
+    `Pravkar ustvarjeno z Ultimate Music Studio: „${title}“! ${styleTag}#AIMusic #YuE2`,
+  shareText_reddit: (title, style) =>
+    `[Glasba UI] ${title} – ${style} | Ustvarjeno z Ultimate Music Studio`,
+  shareText_whatsapp: (title, creator, genreLine) =>
+    `Poslušajte to pesem, narejeno z UI!\n\n„${title}“, avtor ${creator}${genreLine}\n\nNarejeno z Ultimate Music Studio.`,
+  shareText_telegram: (title, creator, genreLine) =>
+    `„${title}“, avtor ${creator}${genreLine}\n\nNarejeno z Ultimate Music Studio`,
+  shareText_linkedin: title =>
+    `Poslušajte to glasbo UI: „${title}“ – ustvarjeno z Ultimate Music Studio. #AIMusic #MusicTech #OpenSource`,
+};
+
+export const ruFixVideoStrings: Record<Language, RuFixVideoStrings> = { en, ru, zh, ja, ko, pt, hu, de, sl };

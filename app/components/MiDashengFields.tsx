@@ -57,6 +57,11 @@ const labels = {
     effects: 'Soundeffekte', environment: 'Atmosphäre', speechOmitted: 'Lass die gesprochenen Worte leer, um Sprache wegzulassen.',
     examples: { caption: 'z. B. Eine regnerische Straße bei Nacht', music: 'z. B. Langsame Bluesgitarre', speech_text: 'z. B. Danke fürs Vorbeischauen', speech_style: 'z. B. Warme, müde Männerstimme', effects: 'z. B. Münzen in einem Gitarrenkoffer', environment: 'z. B. Regen, Verkehr in der Ferne' },
   },
+  sl: {
+    caption: 'Opis prizora', music: 'Glasba', speech_text: 'Izgovorjene besede', speech_style: 'Glas in podajanje',
+    effects: 'Zvočni učinki', environment: 'Vzdušje', speechOmitted: 'Izgovorjene besede pustite prazne, da izpustite govor.',
+    examples: { caption: 'npr. Deževna ulica ponoči', music: 'npr. Počasna bluesovska kitara', speech_text: 'npr. Hvala, da ste se oglasili', speech_style: 'npr. Topel, utrujen moški glas', effects: 'npr. Kovanci v kovčku za kitaro', environment: 'npr. Dež, promet v daljavi' },
+  },
 };
 
 export function MiDashengFields({ value, onChange, controlClassName }: { value: MiDashengPrompt; onChange: (value: MiDashengPrompt) => void; controlClassName: string }) {

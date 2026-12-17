@@ -10,4 +10,5 @@ export const enginePauseStrings: Record<Language, typeof en> = {
   pt: { pause: 'Descarregar motor', resume: 'Carregar motor', paused: 'Motor descarregado', failed: 'Não foi possível alterar o estado do motor YuE2.' },
   hu: { pause: 'Motor eltávolítása a memóriából', resume: 'Motor betöltése', paused: 'Motor nincs betöltve', failed: 'Nem sikerült módosítani a YuE2 motor állapotát.' },
   de: { pause: 'Engine entladen', resume: 'Engine laden', paused: 'Engine entladen', failed: 'Der Zustand der YuE2-Engine konnte nicht geändert werden.' },
+  sl: { pause: 'Sprosti pogon', resume: 'Naloži pogon', paused: 'Pogon sproščen', failed: 'Stanja pogona YuE2 ni bilo mogoče spremeniti.' },
 };

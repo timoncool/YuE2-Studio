@@ -14,4 +14,5 @@ export const windowAudioStrings: Record<Language, typeof en> = {
   pt: { open: 'Gravar áudio da janela', window: 'Janela a gravar', select: 'Escolher janela', hint: 'Grava o áudio da aplicação selecionada e dos seus subprocessos por até 30 segundos.', record: 'Iniciar gravação', stop: 'Parar e transcrever a partitura' },
   hu: { open: 'Ablak hangjának felvétele', window: 'Rögzítendő ablak', select: 'Ablak kiválasztása', hint: 'Legfeljebb 30 másodpercnyi hangot rögzít a kiválasztott alkalmazásból és gyermekfolyamataiból.', record: 'Felvétel indítása', stop: 'Leállítás és kotta lejegyzése' },
   de: { open: 'Fenster-Audio aufnehmen', window: 'Aufzunehmendes Fenster', select: 'Fenster wählen', hint: 'Nimmt bis zu 30 Sekunden lang das Audio der gewählten App und ihrer Unterprozesse auf.', record: 'Aufnahme starten', stop: 'Stoppen und Noten lesen' },
+  sl: { open: 'Posnemi zvok okna', window: 'Okno za snemanje', select: 'Izberite okno', hint: 'Do 30 sekund snema zvok izbrane aplikacije in njenih podprocesov.', record: 'Začni snemanje', stop: 'Ustavi in preberi note' },
 };

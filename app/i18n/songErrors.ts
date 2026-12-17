@@ -13,6 +13,7 @@ export const paidCopy: Record<Language, { pending: string; memory: string; save:
   en: { pending: 'Audio received, not saved to the library', memory: 'Only in memory. Save the WAV before closing.', save: 'Save to library', discard: 'Delete the unsaved audio? This cannot be undone.', failed: 'Could not save the local copy' },
   ru: { pending: 'Аудио получено, но не сохранено в библиотеке', memory: 'Только в памяти. Сохраните WAV до закрытия.', save: 'В библиотеку', discard: 'Удалить несохранённое аудио? Восстановить его будет нельзя.', failed: 'Не удалось сохранить локальную копию' },
   de: { pending: 'Audio erhalten, noch nicht in der Bibliothek', memory: 'Nur im Speicher. WAV vor dem Schließen sichern.', save: 'In Bibliothek speichern', discard: 'Ungesichertes Audio endgültig löschen?', failed: 'Lokale Kopie konnte nicht gespeichert werden' },
+  sl: { pending: 'Zvok prejet, še ni v knjižnici', memory: 'Samo v pomnilniku. Pred zaprtjem shranite WAV.', save: 'Shrani v knjižnico', discard: 'Dokončno izbrišem neshranjeni zvok?', failed: 'Lokalne kopije ni bilo mogoče shraniti' },
   zh: { pending: '已收到音频，尚未存入音乐库', memory: '仅保存在内存中。请在关闭前保存 WAV。', save: '保存到音乐库', discard: '永久删除未保存的音频？此操作无法撤销。', failed: '无法保存本地副本' },
   ja: { pending: '音声を受信しましたが、ライブラリには未保存です', memory: 'メモリ内のみ。閉じる前に WAV を保存してください。', save: 'ライブラリに保存', discard: '未保存の音声を削除しますか？元には戻せません。', failed: 'ローカルコピーを保存できませんでした' },
   ko: { pending: '오디오 수신 완료, 라이브러리에 저장되지 않음', memory: '메모리에만 있습니다. 닫기 전에 WAV를 저장하세요.', save: '라이브러리에 저장', discard: '저장하지 않은 오디오를 삭제할까요? 복구할 수 없습니다.', failed: '로컬 사본을 저장하지 못했습니다' },
@@ -286,7 +287,40 @@ const HU: ErrorTexts = {
   not_audio: 'A videokártya nem érvényes hangot számolt ({line}), ezért a motor leállt ahelyett, hogy csendet mentett volna. Készítsd el újra a dalt; egy új futás rendszerint sikerül.',
 };
 
-const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE };
+const SL: ErrorTexts = {
+  prompt_too_long: 'Opis in besedilo obsegata {tokens} žetonov, več od omejitve modela ({limit}): opis ali besedilo skrajšajte za {over} žetonov.',
+  training_on_card: 'Na grafični kartici se trenira LoRA; pesmi ustvarjajte, ko se konča ali je ustavljena.',
+  lost_vram: 'Grafični kartici je zmanjkalo pomnilnika in pesem je izgubljena. Izberite manjši nabor modelov (Nastavitve → Modeli) ali krajšo pesem in zaprite vse, kar uporablja kartico.',
+  lost_vram_retried: 'Grafični kartici je pri tej pesmi zmanjkalo pomnilnika, in znova, ko je bila izdelana s predpomnilnikom KV {n}. Izberite manjši nabor modelov ali krajšo pesem in zaprite vse drugo, kar uporablja kartico.',
+  lost_ram: 'Računalniku je zmanjkalo RAM in pesem je izgubljena. Zaprite druge programe ali v Nastavitve → Modeli izberite manjši nabor modelov.',
+  lost_device: 'Grafična kartica je med to pesmijo odpovedala ({detail}) in pogon se je ponovno zagnal, zato je pesem izgubljena. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost_device_silent: 'Grafična kartica je med to pesmijo odpovedala (napaka CUDA ali gonilnika) in pogon se je ponovno zagnal, zato je pesem izgubljena. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost_at_line: 'Pogon se je med to pesmijo ustavil in ponovno zagnal, zato je pesem izgubljena; njegova zadnja vrstica je bila {line}. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost: 'Pogon se je med to pesmijo ustavil in ponovno zagnal, zato je pesem izgubljena. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost_restarted: 'Pogon je bil iz studia ponovno zagnan, medtem ko se je ta pesem izdelovala, zato je bila pesem ustavljena. Ustvarite jo znova.',
+  lost_exited: 'Pogon se je med to pesmijo sesul ({meaning}izhodna koda {exit}) in ponovno zagnal, zato je pesem izgubljena. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost_exited_at_line: 'Pogon se je med to pesmijo sesul ({meaning}izhodna koda {exit}) in ponovno zagnal, zato je pesem izgubljena; njegova zadnja vrstica je bila {line}. Dnevnik pogona je v Nastavitve → Lokalni pogon.',
+  lost_port_set: 'Pogon ni mogel poslušati na vratih {port}, ki jih nastavi YUE_ENGINE_PORT, zato je pesem izgubljena: vrata zaseda drug program. Zaprite ta program ali nastavite druga vrata.',
+  lost_port_taken: 'Pogon ni mogel poslušati na vratih {port}, zato je pesem izgubljena: drug program je vrata zasedel, potem ko jih je izbral studio. Znova zaženite studio: ob zagonu izbere prosta vrata.',
+  lost_illegal_instruction: 'Pogon se je ustavil pri ukazu, ki ga ta procesor ne podpira (izhodna koda {exit}), in pesem je izgubljena. Sporočite nam in priložite dnevnik iz Nastavitve → Lokalni pogon.',
+  load_vram: 'Grafični kartici je med nalaganjem modelov zmanjkalo pomnilnika. V Nastavitve → Modeli izberite manjšo kvantizacijo ali zaprite vse, kar uporablja kartico.',
+  load_ram: 'Računalniku je zmanjkalo pomnilnika (RAM), medtem ko je pogon nalagal modele. Zaprite druge programe, ki zasedajo pomnilnik, ali v Nastavitve → Modeli izberite manjšo kvantizacijo.',
+  engine_fatal: 'Pogon je to pesem ustavil: {line}',
+  engine_failed: 'Pogon je to pesem ustavil; razlog je v njegovem dnevniku v Nastavitve → Lokalni pogon.',
+  engine_unreachable: 'Pogon se o tej pesmi ne odziva več: {detail}',
+  import_failed: 'Pogon je pesem dokončal, studio pa je ni mogel prevzeti v knjižnico: {detail}',
+  adapter_missing: 'LoRA {name} ni nameščena; znova jo dodajte na strani LoRA.',
+  vocals_only_no_separator: '„Samo vokal“ potrebuje ločevalnik stez: namestite ga v Orodjih studia.',
+  separator_unavailable: 'Ločevalnik stez na tem računalniku ne more teči: {detail}',
+  engine_refused: 'Pogon te pesmi ni sprejel: {detail}',
+  context_short: 'Slog, besedilo in notni zapis zasedajo {tokens} od {context} žetonov modela, zato lahko ta pesem traja {can_last} s, zahtevanih pa je bilo {asked} s. Skrajšajte pesem ali njeno besedilo.',
+  score_unsingable: 'Notnega zapisa, ki ga je model napisal za pesem {song}, ni mogoče zapeti ({problem}). Izžrebajte drugo seme.',
+  score_unsingable_adapters: 'Notnega zapisa, ki ga je model napisal za pesem {song}, ni mogoče zapeti ({problem}). To povzročajo LoRA, ki na polovici za notni zapis presegajo svoje meje: znižajte njihovo moč ali izžrebajte drugo seme.',
+  score_unsingable_strength: 'Notnega zapisa ni bilo mogoče napisati: moč LoRA pri Kompoziciji je {strength}. Poskusite 1.0.',
+  not_audio: 'Grafična kartica je pri tej pesmi izračunala nekaj, kar ni zvok ({line}), zato jo je pogon ustavil, namesto da bi zapisal tišino. Ustvarite pesem znova: nov zagon se običajno izide.',
+};
+
+const BY_LANGUAGE: Record<Language, ErrorTexts> = { en: EN, ru: RU, zh: ZH, ja: JA, ko: KO, pt: PT, hu: HU, de: DE, sl: SL };
 
 const SUMMARY_KEYS = {
   card_busy_training: 'card_busy_training',
@@ -369,6 +403,16 @@ const EXIT_MEANINGS: Record<Language, Record<string, string>> = {
     corrupted_memory: 'ein Absturz: beschädigter Speicher, ',
     library: 'eine Bibliothek der Engine wurde nicht geladen, ',
     out_of_memory: 'dem Computer ging der Speicher aus, ',
+    none: '',
+  },
+  sl: {
+    access_violation: 'sesutje: kršitev dostopa, ',
+    illegal_instruction: 'ukaz, ki ga ta procesor ne pozna, ',
+    aborted: 'sesutje: pogon se je prekinil, ',
+    stack_overflow: 'sesutje: prekoračitev sklada, ',
+    corrupted_memory: 'sesutje: poškodovan pomnilnik, ',
+    library: 'knjižnica pogona se ni naložila, ',
+    out_of_memory: 'računalniku je zmanjkalo pomnilnika, ',
     none: '',
   },
 };

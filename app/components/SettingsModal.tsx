@@ -63,6 +63,7 @@ const INPUT =
 
 const settingsCorrupt: Record<Language, { message: string; backup: string }> = {
   de: { message: 'Die Einstellungsdatei ist beschädigt. Das Studio verwendet die eingebauten Einstellungen und kann Änderungen nicht in der Datei speichern.', backup: 'Sicherungskopie:' },
+  sl: { message: 'Datoteka z nastavitvami je poškodovana. Studio uporablja vgrajene nastavitve in sprememb ne more shraniti v datoteko.', backup: 'Varnostna kopija:' },
   en: { message: 'The settings file is corrupt. The studio is using built-in settings and cannot save changes to the file.', backup: 'Backup:' },
   ru: { message: 'Файл настроек повреждён. Студия использует встроенные настройки и не может сохранить изменения в файл.', backup: 'Резервная копия:' },
   zh: { message: '设置文件已损坏。工作室正在使用内置设置，无法将更改保存到文件。', backup: '备份：' },
