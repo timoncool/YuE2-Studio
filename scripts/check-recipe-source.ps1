@@ -7,9 +7,9 @@ param(
 $ErrorActionPreference = 'Stop'
 $Source = (Resolve-Path -LiteralPath $Source).Path
 $expected = if ($Target -eq 'ace-server') {
-    'd8a79c3ea2a1b345071febf7ef7371dd2fb300d6'
+    'ed96f7391b1089e54308557fd8f2832dfac68467'
 } else {
-    '8f5717dcf6bf5ed5412c89505e5933802a1e57da'
+    'a3581716301d443578a62e2008abdabf6e5394b6'
 }
 $commit = git -C $Source rev-parse HEAD
 if ($LASTEXITCODE -or $commit -cne $expected) { throw "Unexpected $Target revision: $commit" }

@@ -10,12 +10,12 @@ case "$target" in
   ace-server)
     engine=hotstep
     repo=scragnog/HOT-Step-CPP
-    commit=d8a79c3ea2a1b345071febf7ef7371dd2fb300d6
-    ggml=13b275b646ac6feaaa83ce33f8aab3cf8cde8a4c ;;
+    commit=ed96f7391b1089e54308557fd8f2832dfac68467
+    ggml=ce6acc1e893665a09efe099bcf59d7f47fa145f2 ;;
   am-server)
     engine=acemusic
     repo=ServeurpersoCom/acemusic.cpp
-    commit=8f5717dcf6bf5ed5412c89505e5933802a1e57da
+    commit=a3581716301d443578a62e2008abdabf6e5394b6
     ggml=9b044a1dabb929ba14444fab3fdff5ddebe067ee ;;
   *) exit 2 ;;
 esac
