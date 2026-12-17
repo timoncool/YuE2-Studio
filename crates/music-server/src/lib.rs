@@ -1814,10 +1814,24 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
     let model_manager = ModelManager::from_environment()?;
     let generation_models = model_manager.models_directory().to_owned();
     let community_downloads = Arc::new(downloads::Downloader::new(model_manager.models_directory().join("own")));
-    let persisted_components = persisted
-        .as_ref()
-        .and_then(|settings| settings.selected_component_ids.clone())
-        .filter(|ids| model_manager.picked_components_installed(ids));
+    let saved_components = persisted.as_ref().and_then(|settings| settings.selected_component_ids.clone());
+    let persisted_components = saved_components.clone().filter(|ids| model_manager.picked_components_installed(ids));
+    if let (Some(ids), None) = (&saved_components, &persisted_components) {
+        studio_log!("[WARN] the saved model set {ids:?} is not all on disk; starting on a profile instead");
+    }
+    // An FTW backbone is made for the FTW decoder: keep it whenever it is on disk, even when the saved set was lost.
+    let persisted_components = persisted_components.or_else(|| {
+        let own = persisted.as_ref().and_then(|settings| settings.own_backbone.clone())?;
+        ftw_backbone(&own)?;
+        let profile = persisted.as_ref().and_then(|settings| settings.selected_profile_id.clone())
+            .unwrap_or_else(|| hardware::recommended_local_profile().into());
+        let base = saved_components.clone().unwrap_or_else(|| model_manager::profile_components(&profile));
+        let ids = model_manager::with_decoder(&base, model_manager::FTW_DECODER);
+        model_manager.picked_components_installed(&ids).then(|| {
+            studio_log!("[INFO] FTW backbone {own}: starting with its decoder {}", model_manager::FTW_DECODER);
+            ids
+        })
+    });
     let (selected_profile_id, selected_component_ids) = match persisted_components {
         Some(ids) => match model_manager::profile_matching(&ids) {
             Some(profile) => (Some(profile.to_owned()), None),
@@ -14223,9 +14237,22 @@ fn matching_preset(ids: &[String], file: &str) -> Option<(&'static str, &'static
 }
 
 async fn preset_in_use(state: &AppState) -> Option<(&'static str, &'static str)> {
-    let ids = state.model_selection.read().await.component_ids.clone()?;
-    let own = state.own_backbone.read().await;
-    matching_preset(&ids, own.as_deref()?)
+    let selection = state.model_selection.read().await.clone();
+    let own = state.own_backbone.read().await.clone()?;
+    let ids = selection.component_ids
+        .or_else(|| selection.profile_id.map(|profile| model_manager::profile_components(&profile)))
+        .unwrap_or_default();
+    matching_preset(&ids, &own).or_else(|| ftw_backbone(&own))
+}
+
+/// The FTW preset a backbone file belongs to, whatever decoder the set has: FTW's sampling belongs to the model,
+/// so losing the decoder from the selection must not silently drop it as well.
+fn ftw_backbone(file: &str) -> Option<(&'static str, &'static str)> {
+    MODEL_PRESETS.iter().filter(|(_, model, _)| model_manager::is_ftw(model)).find_map(|&(preset, model, _)| {
+        let entry = community::catalog().iter().find(|entry| entry.id == model)?;
+        let matched = entry.files.iter().find(|f| f.asset.relative_path == file)?;
+        Some((preset, matched.quant))
+    })
 }
 
 // Ruach Studio FTW INTEGRATION.md §5. Only fill unset knobs: a saved take or a user's
@@ -22040,6 +22067,19 @@ mod tests {
         req.steps = Some(40);
         apply_ftw_defaults(&mut req);
         assert_eq!(req.steps, Some(40));
+    }
+
+    #[test]
+    fn an_ftw_backbone_keeps_its_sampling_without_its_decoder() {
+        for quant in ["Q8_0", "Q6_K", "BF16"] {
+            let file = community::file(model_manager::FTW_MODEL, Some(quant), 24.0).unwrap().asset.relative_path;
+            assert_eq!(ftw_backbone(file), Some(("ruach-ftw", quant)));
+            let v2 = community::file(model_manager::FTW_V2_MODEL, Some(quant), 24.0).unwrap().asset.relative_path;
+            assert_eq!(ftw_backbone(v2), Some(("ruach-ftw-v2", quant)));
+        }
+        let other = community::file(model_manager::PRESET_MODEL, None, 24.0).unwrap().asset.relative_path;
+        assert_eq!(ftw_backbone(other), None);
+        assert_eq!(ftw_backbone("my-own-model.gguf"), None);
     }
 
     #[test]
