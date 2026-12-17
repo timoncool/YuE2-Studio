@@ -2,7 +2,8 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { Download, Move, RotateCcw, Save, Upload, X } from 'lucide-react';
 import { useI18n } from '../../context/I18nContext';
 import { ruFixPlayerDj } from '../../i18n/ruFixPlayerDj';
-import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
+import { EQ_BANDS, EQ_RANGE_DB, equalizer, equalizerHeard, equalizerResponse, onEqualizer, setEqualizer, type EqualizerState } from '../../services/audioGraph';
+import { isWebKitGtk, onWebAudioOutput, setWebAudioOutputChoice, webAudioOutputChoice, webAudioOutputPending } from '../../services/webAudioOutput';
 import { BAND_LABELS, OWN_CHANGED, SITUATION_PRESETS, WINAMP_PRESETS, createEqfExport, ownPresets, readEqf, storeOwnPresets, type EqPreset } from '../../services/equalizerPresets';
 import { saveFile } from '../../services/saveFile';
 import { useFloatable } from '../../services/useFloatable';
@@ -54,8 +55,12 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
   const [naming, setNaming] = useState<string | null>(null);
   const importer = useRef<HTMLInputElement>(null);
   const panel = useFloatable('equalizer', { x: Math.max(8, window.innerWidth / 2 - 190), y: window.innerHeight - 420 });
+  // where Web Audio output is not heard the controls would change nothing the speakers play
+  const heard = equalizerHeard();
+  const [output, setOutput] = useState(() => ({ choice: webAudioOutputChoice(), pending: webAudioOutputPending() }));
 
   useEffect(() => onEqualizer(setEq), []);
+  useEffect(() => onWebAudioOutput(() => setOutput({ choice: webAudioOutputChoice(), pending: webAudioOutputPending() })), []);
   useEffect(() => {
     const reread = () => setOwn(ownPresets());
     window.addEventListener(OWN_CHANGED, reread);
@@ -124,9 +129,10 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
             type="button"
             onPointerDown={(event) => event.stopPropagation()}
             onClick={() => setEqualizer({ enabled: !eq.enabled })}
-            className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${eq.enabled ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+            disabled={!heard}
+            className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 ${eq.enabled && heard ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
           >
-            {eq.enabled ? t('eqOn') : t('eqOff')}
+            {eq.enabled && heard ? t('eqOn') : t('eqOff')}
           </button>
           <button type="button" onPointerDown={(event) => event.stopPropagation()} onClick={onClose} title={t('close')} className="ml-auto text-zinc-400 hover:text-zinc-900 dark:hover:text-white">
             <X size={15} />
@@ -134,20 +140,48 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
         </div>
 
         <div className="space-y-3 p-3">
+          {!heard && (
+            <div role="status" className="space-y-1.5 rounded-lg border border-amber-300 bg-amber-50 p-2 text-[11px] leading-snug text-amber-900 dark:border-amber-400/30 dark:bg-amber-400/10 dark:text-amber-100">
+              <p className="font-semibold">{t('eqNotHeardTitle')}</p>
+              <p>{t('eqNotHeardBody')}</p>
+              {output.pending ? (
+                <p className="flex flex-wrap items-center gap-2">
+                  <span>{t('eqOutputReload')}</span>
+                  <button type="button" onClick={() => window.location.reload()} className="rounded-md bg-amber-500 px-2 py-0.5 font-semibold text-white">{t('eqOutputReloadNow')}</button>
+                  <button type="button" onClick={() => setWebAudioOutputChoice('auto')} className="underline">{t('cancel')}</button>
+                </p>
+              ) : (
+                <button type="button" onClick={() => setWebAudioOutputChoice('on')} className="underline">{t('eqUseWebAudio')}</button>
+              )}
+            </div>
+          )}
+          {heard && isWebKitGtk() && output.choice === 'on' && (
+            <div className="space-y-1 text-[10px] leading-snug text-zinc-500">
+              <p>{t('eqWebAudioForced')}</p>
+              {output.pending ? (
+                <p className="flex flex-wrap items-center gap-2">
+                  <span>{t('eqOutputReload')}</span>
+                  <button type="button" onClick={() => window.location.reload()} className="rounded-md bg-pink-500 px-2 py-0.5 font-semibold text-white">{t('eqOutputReloadNow')}</button>
+                </p>
+              ) : (
+                <button type="button" onClick={() => setWebAudioOutputChoice('auto')} className="underline">{t('eqBackToDirect')}</button>
+              )}
+            </div>
+          )}
           <svg viewBox={`0 0 ${CURVE_W} ${CURVE_H}`} className="h-[72px] w-full rounded-lg bg-zinc-50 dark:bg-black/30" preserveAspectRatio="none">
             <line x1="0" x2={CURVE_W} y1={CURVE_H / 2} y2={CURVE_H / 2} className="stroke-zinc-300 dark:stroke-white/10" strokeDasharray="3 3" />
             {EQ_BANDS.map((frequency) => {
               const x = (Math.log(frequency / 20) / Math.log(1000)) * CURVE_W;
               return <line key={frequency} x1={x} x2={x} y1="0" y2={CURVE_H} className="stroke-zinc-200 dark:stroke-white/5" />;
             })}
-            <path d={curve} fill="none" strokeWidth="2" className={eq.enabled ? 'stroke-pink-500' : 'stroke-zinc-400'} />
+            <path d={curve} fill="none" strokeWidth="2" className={eq.enabled && heard ? 'stroke-pink-500' : 'stroke-zinc-400'} />
           </svg>
 
           <div className="flex items-end justify-between gap-1">
-            <Slider value={eq.preamp} label={t('eqPreamp')} title={t('eqPreampHint')} onChange={(value) => setEqualizer({ preamp: value, preset: null })} disabled={!eq.enabled} />
+            <Slider value={eq.preamp} label={t('eqPreamp')} title={t('eqPreampHint')} onChange={(value) => setEqualizer({ preamp: value, preset: null })} disabled={!eq.enabled || !heard} />
             <div className="mx-1 h-28 w-px self-center bg-zinc-200 dark:bg-white/10" />
             {EQ_BANDS.map((frequency, index) => (
-              <Slider key={frequency} value={eq.gains[index] ?? 0} label={BAND_LABELS[index]} title={`${frequency} Hz`} onChange={(value) => band(index, value)} disabled={!eq.enabled} />
+              <Slider key={frequency} value={eq.gains[index] ?? 0} label={BAND_LABELS[index]} title={`${frequency} Hz`} onChange={(value) => band(index, value)} disabled={!eq.enabled || !heard} />
             ))}
           </div>
 
@@ -200,14 +234,16 @@ export const EqualizerPanel: React.FC<{ onClose: () => void }> = ({ onClose }) =
               onChange={(event) => setEqualizer({ balance: Number(event.target.value) })}
               onDoubleClick={() => setEqualizer({ balance: 0 })}
               title={t('eqBalance')}
-              className="h-1 min-w-0 flex-1 cursor-pointer accent-pink-500"
+              disabled={!heard}
+              className="h-1 min-w-0 flex-1 cursor-pointer accent-pink-500 disabled:cursor-default disabled:opacity-40"
             />
             <span>{t('eqBalanceRight')}</span>
             <button
               type="button"
               onClick={() => setEqualizer({ mono: !eq.mono })}
               title={t('eqMonoHint')}
-              className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold ${eq.mono ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
+              disabled={!heard}
+              className={`ml-1 rounded-md px-2 py-0.5 text-[10px] font-bold disabled:opacity-40 ${eq.mono && heard ? 'bg-pink-500 text-white' : 'bg-zinc-200 text-zinc-500 dark:bg-white/10 dark:text-zinc-400'}`}
             >
               {eq.mono ? 'MONO' : 'STEREO'}
             </button>
