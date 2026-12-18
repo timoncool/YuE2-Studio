@@ -20,6 +20,11 @@ pub fn run_worker() -> Option<Result<()>> {
                 .map_err(|error| anyhow::anyhow!("Mel-Band RoFormer: {error}"))?;
             Ok(())
         })()),
+        crate::engine_hip::DEVICES_FLAG => Some((|| {
+            let runtime = args.next().context("The HIP device probe needs the HIP runtime library")?;
+            ensure!(args.next().is_none(), "Unexpected HIP device probe argument");
+            crate::engine_hip::print_devices(Path::new(&runtime))
+        })()),
         _ => None,
     }
 }

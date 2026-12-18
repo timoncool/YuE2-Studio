@@ -315,3 +315,41 @@ it('opens a configured engine file initially and keeps the user’s collapse acr
     vi.unstubAllGlobals();
   }
 });
+
+it('lists the HIP cards by their PCI slot and saves the chosen one', async () => {
+  const xtx = 'vulkan:00000000-0300-0000-0000-000000000000';
+  const put = vi.fn();
+  const fetch = vi.fn(async (url: string, init?: RequestInit) => {
+    if (url === '/engine/options' && init?.method === 'PUT') {
+      const options = JSON.parse(String(init.body));
+      put(options);
+      return Response.json({ options });
+    }
+    if (url === '/engine/options') return Response.json({ options: { backend: 'hip' }, platform: 'windows' });
+    if (url === '/engine/hip') return Response.json({ platform_supported: true, installed: true, gfx: 'gfx1100' });
+    if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [{ index: 0, uuid: xtx, name: 'AMD Radeon RX 7900 XTX', memory_gb: 24, pci: '03:00.0' }] });
+    return Response.json({});
+  });
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  vi.stubGlobal('fetch', fetch);
+  const host = document.createElement('div');
+  document.body.append(host);
+  const root = createRoot(host);
+  try {
+    await act(async () => root.render(<EngineSettings />));
+    expect(fetch).toHaveBeenCalledWith('/v1/system/gpus?backend=hip', { headers: {} });
+    act(() => host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]')!.click());
+    const list = document.querySelector('[role="listbox"][aria-label="gpuChoice"]')!;
+    expect(list.textContent).toContain('The largest AMD card with a HIP package');
+    const card = [...list.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.includes('PCI 03:00.0'))!;
+    expect(card.textContent).not.toMatch(/^0:/);
+    await act(async () => card.click());
+    const save = [...host.querySelectorAll('button')].find(button => button.textContent?.trim() === 'Save')!;
+    await act(async () => save.click());
+    expect(put).toHaveBeenCalledWith(expect.objectContaining({ backend: 'hip', gpu: xtx }));
+  } finally {
+    await act(async () => root.unmount());
+    host.remove();
+    vi.unstubAllGlobals();
+  }
+});
