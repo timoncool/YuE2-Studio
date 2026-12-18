@@ -23471,7 +23471,7 @@ mod tests {
         let pool: [(&str, u32, u32, u64, u8); 6] = [
             ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x03),
             ("AMD Radeon(TM) Graphics", 0x1002, 0x164E, 2, 0x0f),
-            ("AMD Radeon RX 7900 XT", 0x1002, 0x7448, 20, 0x08),
+            ("AMD Radeon RX 7900 XT", 0x1002, 0x7448, 20, 0x08), // with each id of `gfx1100_ids` in turn
             ("AMD Radeon RX 7900 XTX", 0x1002, 0x744C, 24, 0x0c), // the first one's twin, in another slot
             ("NVIDIA GeForce RTX 4090", 0x10de, 0x2684, 24, 0x01),
             // A gfx1036 card with a package of its own. It has the same name as the unpackaged one, so only
@@ -23495,9 +23495,16 @@ mod tests {
         let packaged = |card: &VulkanGpu, pci: &HashMap<String, VulkanPci>| {
             card.vendor == 0x1002 && engine_hip::has_package(pci[&card.identity].device_id)
         };
+        // Every machine is made once for each gfx1100 device id with a package other than the XTX's, which the
+        // RX 7900 XT's slot takes: so each packaged id is chosen and matched among the other cards.
+        let gfx1100_ids = [0x7448, 0x7449, 0x744A, 0x745E];
+        let device_id_of = |card: usize, xt_id: u32| if card == 2 { xt_id } else { pool[card].2 };
         let (mut matched, mut refused) = (0, 0);
-        let mut matched_cards = std::collections::BTreeSet::new();
-        for machine in (1u32..1 << pool.len()).filter(|machine| machine.count_ones() <= 4) {
+        let (mut matched_cards, mut matched_ids) = (std::collections::BTreeSet::new(), std::collections::BTreeSet::new());
+        let machines = gfx1100_ids.into_iter().flat_map(|xt_id| {
+            (1u32..1 << pool.len()).filter(|machine| machine.count_ones() <= 4).map(move |machine| (xt_id, machine))
+        });
+        for (xt_id, machine) in machines {
             let present: Vec<usize> = (0..pool.len()).filter(|card| machine & 1 << card != 0).collect();
             // HIP lists every AMD card, with a package or without; it never lists the NVIDIA card.
             let amd: Vec<usize> = present.iter().copied().filter(|card| pool[*card].1 == 0x1002).collect();
@@ -23508,8 +23515,8 @@ mod tests {
                     test_vulkan_gpu(index as u32, &format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), vendor, name, gib)
                 }).collect();
                 let pci: HashMap<String, VulkanPci> = vulkan_order.iter().map(|card| {
-                    let (_, _, device_id, _, bus) = pool[*card];
-                    (format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), VulkanPci { device_id, address: Some(engine_hip::PciAddress { bus, device: 0, function: 0 }) })
+                    let (_, _, _, _, bus) = pool[*card];
+                    (format!("vulkan:00000000-{bus:02x}00-0000-0000-000000000000"), VulkanPci { device_id: device_id_of(*card, xt_id), address: Some(engine_hip::PciAddress { bus, device: 0, function: 0 }) })
                 }).collect();
                 let choices = std::iter::once(None).chain(cards.iter().map(|card| Some(hardware::GpuChoice::Uuid(card.identity.clone()))));
                 for choice in choices {
@@ -23523,7 +23530,7 @@ mod tests {
                     };
                     // The package is chosen from this card's own device id (`select_host`), whatever else is present.
                     let chosen = vulkan_order[card.index as usize];
-                    assert_eq!(hip.device_id, pool[chosen].2);
+                    assert_eq!(hip.device_id, device_id_of(chosen, xt_id));
                     if choice.is_none() {
                         // Auto: the largest AMD card with a package, the first of equals in Vulkan's order.
                         let largest = cards.iter().filter(|other| packaged(other, &pci)).map(|other| other.memory_bytes).max().unwrap();
@@ -23540,6 +23547,7 @@ mod tests {
                         assert_eq!((device.pci.as_str(), device.name.as_str()), (card_at.as_str(), card.name.as_str()));
                         assert_eq!(listed[device.ordinal as usize].pci, card_at);
                         matched_cards.insert(chosen);
+                        matched_ids.insert(hip.device_id);
                         // HIP numbers the cards anew between the two probes: a match only while that ordinal still
                         // shows the chosen card, which the engine started with it will then see.
                         for later in &hip_orders {
@@ -23563,9 +23571,11 @@ mod tests {
             }
         }
         assert!(matched > 0 && refused > 0, "{matched} renumbered machines matched, {refused} refused");
-        // Every AMD card of the pool was chosen and matched, the gfx1036 one included.
+        // Every AMD card of the pool was chosen and matched, the gfx1036 one included, and with it every packaged
+        // device id and the one without a package.
         let amd_cards: std::collections::BTreeSet<usize> = (0..pool.len()).filter(|card| pool[*card].1 == 0x1002).collect();
         assert_eq!(matched_cards, amd_cards);
+        assert_eq!(matched_ids, std::collections::BTreeSet::from([0x13C0, 0x164E, 0x7448, 0x7449, 0x744A, 0x744C, 0x745E]));
     }
 
     #[test]
