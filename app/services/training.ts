@@ -130,6 +130,8 @@ export interface TrainingRun {
   log?: string[];
   /** The step "train further" starts from, when the run can be continued. */
   resume_step?: number;
+  /** Whether training can be retried from prepared data after a VRAM error. */
+  low_vram_retry_ready?: boolean;
   /** Why the run cannot be continued: a code the page translates. */
   resume_refused?: 'method' | 'prepared_gone' | 'no_checkpoint' | 'no_state' | 'no_run';
   continuations?: { from: number; to: number; at: string }[];
@@ -296,6 +298,7 @@ export const startSa3Training = (target: HotStepTrainingTarget, datasetId: strin
   call<TrainingRun>(`/v1/training/hotstep-${target}`, json('POST', { dataset_id: datasetId, name, settings }));
 export const cancelRun = (id: string) => call<void>(`/v1/training/runs/${id}/cancel`, { method: 'POST' });
 export const continueRun = (id: string, steps: number) => call<TrainingRun>(`/v1/training/runs/${id}/continue`, json('POST', { steps }));
+export const retryLowVram = (id: string) => call<TrainingRun>(`/v1/training/runs/${encodeURIComponent(id)}/retry-low-vram`, { method: 'POST' });
 export const deleteRun = (id: string) => call<void>(`/v1/training/runs/${id}`, { method: 'DELETE' });
 export const listenCheckpoints = (id: string) =>
   call<{ playlist_id: string }>(`/v1/training/runs/${encodeURIComponent(id)}/checkpoints/listen`, { method: 'POST' });

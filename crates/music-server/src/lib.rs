@@ -2255,6 +2255,7 @@ pub async fn serve_on_port(port: u16) -> anyhow::Result<()> {
         .route("/v1/training/hotstep-heartmula/install", post(hotstep_sa3_training::heartmula_install))
         .route("/v1/training/runs/{id}/cancel", post(cancel_training))
         .route("/v1/training/runs/{id}/continue", post(continue_training))
+        .route("/v1/training/runs/{id}/retry-low-vram", post(retry_training_low_vram))
         .route("/v1/training/runs/{id}", axum::routing::delete(delete_training_run))
         .route("/v1/training/runs/{id}/checkpoints/{step}/install", post(install_training_checkpoint))
         .route("/v1/training/runs/{id}/checkpoints/listen", post(checkpoint_listening::listen))
@@ -4790,6 +4791,9 @@ async fn read_training(State(state): State<AppState>) -> Json<Value> {
                     Err(reason) => value["resume_refused"] = serde_json::json!(reason),
                 }
             }
+            if active.is_none() && training.low_vram_retry_ready(&run) {
+                value["low_vram_retry_ready"] = Value::Bool(true);
+            }
             let going = active.as_deref() == Some(run.id.as_str());
             if going || run.status == training::RunStatus::Failed {
                 let (log, device) = training.log_view(&run.id, 12);
@@ -5653,6 +5657,18 @@ struct ContinueTraining {
 
 /// Trains a finished or stopped run further from its latest checkpoint.
 async fn continue_training(State(state): State<AppState>, Path(id): Path<String>, Json(input): Json<ContinueTraining>) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
+    restart_training(state, id, training::RestartTraining::Continue(input.steps)).await
+}
+
+async fn retry_training_low_vram(State(state): State<AppState>, Path(id): Path<String>) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
+    let run = state.training.run(&id).map_err(training_error)?;
+    if !state.training.low_vram_retry_ready(&run) {
+        return Err(api_error(StatusCode::CONFLICT, "this run cannot be retried in Low VRAM mode".into()));
+    }
+    restart_training(state, id, training::RestartTraining::RetryLowVram).await
+}
+
+async fn restart_training(state: AppState, id: String, request: training::RestartTraining) -> Result<Json<training::Run>, (StatusCode, Json<ApiError>)> {
     let _exclusive = state.engine_use.try_write().map_err(|_| api_error(StatusCode::CONFLICT, "the engine is in use; continue training once it is idle".into()))?;
     card_free_for_training(&state).await.map_err(|reason| api_error(StatusCode::CONFLICT, reason))?;
     // Community GGUF / FTW runs never used a 3B decoder. Resuming one must
@@ -5665,7 +5681,7 @@ async fn continue_training(State(state): State<AppState>, Path(id): Path<String>
     };
     state
         .training
-        .continue_run(Some(engine_bundle_root()), companion, &id, input.steps, card_hooks(&state).await)
+        .restart_run(Some(engine_bundle_root()), companion, &id, request, card_hooks(&state).await)
         .await
         .map(Json)
         .map_err(|error| api_error(StatusCode::CONFLICT, format!("{error:#}")))

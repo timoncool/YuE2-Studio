@@ -152,6 +152,8 @@ pub struct Recipe {
     pub grad_accum: u32,
     /// Warmup updates, fixed when the run starts so a continuation keeps them.
     pub warmup: u32,
+    /// Keep YuE2 training's saved layer activations in system RAM.
+    pub low_vram: bool,
 }
 
 fn tuned_preset() -> String {
@@ -196,6 +198,7 @@ impl Default for Recipe {
             cursor_weight: 0.08,
             grad_accum: 4,
             warmup: 0,
+            low_vram: false,
         }
     }
 }
@@ -271,6 +274,7 @@ pub fn recipe_fields() -> Vec<RecipeField> {
     let tuned = |field: RecipeField| RecipeField { shown_when: [Some(TUNED), field.shown_when[0]], ..field };
     vec![
         choice("preset", "stop", &["fast", "balanced", "thorough", "tuned"]),
+        toggle("low_vram", "stop"),
         tuned(choice("stop", "stop", &["kl", "epochs"])),
         tuned(RecipeField { shown_when: [Some(FieldCondition { field: "stop", values: &["kl"] }), None], ..number("target_kl", "stop", 0.1, 5.0, 0.1) }),
         tuned(RecipeField { shown_when: [Some(FieldCondition { field: "stop", values: &["kl"] }), None], ..integer("steps", "stop", 1.0, 5000.0, 50.0) }),
@@ -441,9 +445,14 @@ fn train_args(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, 
 /// `resume` and writes the new checkpoints into `output`. The recipe must be
 /// the one the run started with; the trainer refuses any other.
 pub fn continuation_stage(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, output: &Path, resume: &Path) -> TrainingStage {
-    let mut args = train_args(checkpoint, companion, run, recipe, output);
-    args.extend([OsString::from("--resume"), path(resume)]);
-    TrainingStage { id: "train", args }
+    let mut stage = prepared_training_stage(checkpoint, companion, run, recipe, output);
+    stage.args.extend([OsString::from("--resume"), path(resume)]);
+    stage
+}
+
+/// Train directly from the saved prepared dataset; no audio stages are run.
+pub fn prepared_training_stage(checkpoint: &Path, companion: &Path, run: &Path, recipe: &Recipe, output: &Path) -> TrainingStage {
+    TrainingStage { id: "train", args: train_args(checkpoint, companion, run, recipe, output) }
 }
 
 /// The checkpoint a run can be continued from: the latest one that kept its
@@ -745,6 +754,20 @@ mod tests {
         let _ = std::fs::remove_dir_all(&dir);
         std::fs::create_dir_all(&dir).unwrap();
         dir
+    }
+
+    #[test]
+    fn host_memory_mode_is_independent_of_the_training_recipe() {
+        let old: Recipe = serde_json::from_str(r#"{"preset":"balanced"}"#).unwrap();
+        assert!(!old.low_vram);
+        let low = Recipe { low_vram: true, ..old.clone() }.for_songs(5);
+        let standard = old.for_songs(5);
+        assert!(low.low_vram);
+        let stage = |recipe: &Recipe| prepared_training_stage(Path::new("base"), Path::new("companion"), Path::new("run"), recipe, Path::new("retry"));
+        let retry = stage(&low);
+        assert_eq!(retry.id, "train");
+        assert_eq!(retry.args, stage(&standard).args);
+        assert!(retry.args.windows(2).any(|args| args[0] == "--dataset" && args[1] == Path::new("run").join("prepared").join("dataset.json").as_os_str()));
     }
 
     #[test]
