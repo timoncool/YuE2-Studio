@@ -787,14 +787,20 @@ mod tests {
 
     #[test]
     fn the_chosen_card_takes_its_own_package_and_driver_whatever_else_is_present() {
-        // A gfx1036 card and gfx1100 cards in one computer, each adapter with its own driver.
-        let present: Vec<Adapter> = ["744C", "13C0", "7448", "164E"].iter().map(|id| Adapter {
-            pnp_device_id: Some(format!(r"PCI\VEN_1002&DEV_{id}&SUBSYS_00000000")),
-            driver_version: Some(format!("driver of {id}")),
+        // Every card with a package, the gfx1036 one and each gfx1100 one, in one computer with an AMD card
+        // without a package; each adapter has its own driver.
+        let packaged = [
+            (0x13C0, Gfx::Gfx1036),
+            (0x7448, Gfx::Gfx1100), (0x7449, Gfx::Gfx1100), (0x744A, Gfx::Gfx1100), (0x744C, Gfx::Gfx1100), (0x745E, Gfx::Gfx1100),
+        ];
+        let present: Vec<Adapter> = packaged.iter().map(|(id, _)| *id).chain([0x164E]).map(|id: u32| Adapter {
+            pnp_device_id: Some(format!(r"PCI\VEN_1002&DEV_{id:04X}&SUBSYS_00000000")),
+            driver_version: Some(format!("driver of {id:04X}")),
         }).collect();
         let at = |bus| Some(PciAddress { bus, device: 0, function: 0 });
-        for (device_id, bus, gfx) in [(0x744C, 0x03, Gfx::Gfx1100), (0x13C0, 0x13, Gfx::Gfx1036), (0x7448, 0x08, Gfx::Gfx1100)] {
-            let host = select_host(&present, Some(&card(device_id, at(bus)))).unwrap();
+        for (bus, (device_id, gfx)) in (1u8..).zip(packaged) {
+            let host = select_host(&present, Some(&card(device_id, at(bus))))
+                .unwrap_or_else(|error| panic!("{device_id:04X}: {error}"));
             assert_eq!((host.gfx, host.several), (gfx, true), "{device_id:04X}");
             assert_eq!(host.driver, Some(format!("driver of {device_id:04X}")));
         }
