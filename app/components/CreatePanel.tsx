@@ -13,6 +13,8 @@ import React, { useCallback, useEffect, useEffectEvent, useLayoutEffect, useMemo
 import { libraryChanged, queryClient, SELF_READ, useActivity, useAssistantStatus, useLibrarySongs, useOpenRouterSettings, useSetupStatus, setupStatusChanged, type ActivityEntry } from '../services/studioQueries';
 import { hasSungLines, karaokeReason, recogniseLyricsFrom } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
+import { AutoTextarea, StyleAssistantButton, StylePromptField, openAssistantSetup } from './StylePromptField';
+import { streamWritingAssistant } from '../services/writingAssistant';
 import { enginePauseStrings } from '../i18n/enginePause';
 import { toolResultStrings } from '../i18n/toolResult';
 import { AUTO_DURATION, durationAfterLoad, isAutoDuration, keptDurationText, scoreSeconds } from '../services/createDuration';
@@ -506,19 +508,6 @@ const Stage: React.FC<{ title: string; hint: string; children: React.ReactNode }
     {children}
   </section>
 );
-
-/** Grows with its content up to `maxRows`, then scrolls inside itself. */
-const AutoTextarea: React.FC<React.TextareaHTMLAttributes<HTMLTextAreaElement> & { minRows?: number; maxRows?: number; inputRef?: React.RefObject<HTMLTextAreaElement | null> }> = ({ minRows = 3, maxRows = 24, value, inputRef, ...rest }) => {
-  const ownRef = useRef<HTMLTextAreaElement | null>(null);
-  const node = inputRef ?? ownRef;
-  useLayoutEffect(() => {
-    const element = node.current;
-    if (!element) return;
-    element.style.height = 'auto';
-    element.style.height = `${Math.min(Math.max(element.scrollHeight, minRows * 20), maxRows * 20)}px`;
-  }, [node, value, minRows, maxRows]);
-  return <textarea ref={node} value={value} rows={minRows} {...rest} />;
-};
 
 /** Seven knobs of one autoregressive stage, each defaulting to the checkpoint. */
 const SamplingGrid: React.FC<{ value: SamplingText; defaults?: YueSampling; onChange: (value: SamplingText) => void; t: (key: never) => string; language: keyof typeof createTextStrings; maxTokensCap?: number; minTokensHint?: string }> = ({ value, defaults, onChange, t, language, maxTokensCap, minTokensHint }) => {
@@ -2632,10 +2621,6 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
     setCompositionStopped(true);
   };
 
-  // Without an assistant the wands open its settings: hidden, they left no
-  // sign that the studio can write a style or lyrics at all.
-  const openAssistantSetup = () => window.dispatchEvent(new CustomEvent('yue:open-settings', { detail: 'models:assistant' }));
-
   const assistRun = useRef<AbortController | null>(null);
   const stopAssistant = () => {
     assistRun.current?.abort();
@@ -2683,50 +2668,15 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
       setAssistStage('preparing');
       setAssistDraft('');
       let streamed = '';
-      const live = await fetch('/v1/assistant/write/stream', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: payload,
-        signal: run.signal,
+      const body = await streamWritingAssistant(payload, run.signal, event => {
+        if (event.stage) setAssistStage(event.stage);
+        if (event.model) setAssistModel(event.model);
+        if (event.delta) {
+          streamed += event.delta;
+          setAssistDraft(streamed);
+        }
       });
       if (assistRun.current !== run) return;
-      if (!live.ok || !live.body) {
-        const refused = await live.json().catch(() => null);
-        throw new Error(refused?.error || String(live.status));
-      }
-      let body: Record<string, unknown> | null = null;
-      {
-        const reader = live.body.getReader();
-        const decoder = new TextDecoder();
-        let carry = '';
-        for (;;) {
-          const { done, value } = await reader.read();
-          if (assistRun.current !== run) return;
-          if (done) break;
-          carry += decoder.decode(value, { stream: true });
-          let split = carry.indexOf('\n\n');
-          while (split !== -1) {
-            const frame = carry.slice(0, split).trim();
-            carry = carry.slice(split + 2);
-            split = carry.indexOf('\n\n');
-            if (!frame.startsWith('data:')) continue;
-            let event: { stage?: string; delta?: string; text?: string; error?: string; model?: string; draft?: Record<string, unknown> };
-            try {
-              event = JSON.parse(frame.slice(5).trim());
-            } catch {
-              continue;
-            }
-            if (event.error) throw new Error(event.error);
-            if (event.stage) setAssistStage(event.stage);
-            if (event.draft) body = event.draft;
-            if (event.model) setAssistModel(event.model);
-            if (event.delta) {
-              streamed += event.delta;
-              setAssistDraft(streamed);
-            }
-          }
-        }
-      }
       if (run.signal.aborted) return;
       if (!body) {
         setError(t('assistantNoAnswer'));
@@ -4577,9 +4527,13 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
             actions={
               <>
                 {expandTextButton('style')}
-                <button type="button" onClick={() => (assistantReady ? void askAssistant('style') : openAssistantSetup())} disabled={assistantReady && (assisting !== null)} className={ICON} title={assistantReady ? tt('writeStyle') : t('setUpAssistant')}>
-                  {assisting === 'style' ? <Loader2 size={14} className="animate-spin" /> : <Wand2 size={14} className="text-pink-500" />}
-                </button>
+                <StyleAssistantButton
+                  ready={assistantReady}
+                  working={assisting === 'style'}
+                  disabled={assistantReady && assisting !== null}
+                  onAssist={() => void askAssistant('style')}
+                  className={ICON}
+                />
                 <button type="button" onClick={() => setExamplesOpen(open => !open)} className={ICON} title={t('examplePrompt')} aria-expanded={examplesOpen}><Dices size={14} /></button>
                 <button type="button" onClick={() => promptFile.current?.click()} className={ICON} title={t('openPrompt')}><FolderOpen size={14} /></button>
                 <span className="relative">
@@ -4633,13 +4587,9 @@ export const CreatePanel: React.FC<CreatePanelProps> = ({ onGenerate, onCancelJo
               aria-label={t('untitled')}
               className="w-full border-0 bg-transparent p-0 text-lg font-bold text-zinc-900 outline-hidden placeholder:text-zinc-300 dark:text-white dark:placeholder:text-zinc-600"
             />
-            <AutoTextarea
+            <StylePromptField
               value={style}
-              minRows={3}
-              maxRows={8}
               onChange={event => setStyle(event.target.value)}
-              placeholder={tt('stylePlaceholder')}
-              aria-label={tt('styleCardTitle')}
               data-create-field="style"
               aria-describedby={styleHints.length ? styleHintsId : undefined}
               className={`${CONTROL} mt-3 resize-none overflow-y-auto leading-5 custom-scrollbar`}

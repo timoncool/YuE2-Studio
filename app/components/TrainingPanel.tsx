@@ -16,6 +16,7 @@ import { trainingAssetLabel } from '../i18n/trainingAssets';
 import { poll } from '../services/poll';
 import { karaokeReason } from '../services/karaoke';
 import { ConfirmDialog } from './ConfirmDialog';
+import { CheckpointCompareDialog } from './CheckpointCompareDialog';
 import { ManualRuntimeArchive } from './ManualDownloads';
 import { StemPlayer } from './kit/StemPlayer';
 import { TrainingGuide } from './TrainingGuide';
@@ -1091,19 +1092,13 @@ const ContinueRun: React.FC<{ run: TrainingRun; onChanged: () => void; onError: 
 
 const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (message: string) => void; onDelete: () => void }> = ({ run, onChanged, onError, onDelete }) => {
   const { t, tt } = useStrings();
-  const [preparingTakes, setPreparingTakes] = useState(false);
-  const compareCheckpoints = async () => {
-    setPreparingTakes(true);
-    try {
-      const { playlist_id } = await listenCheckpoints(run.id);
-      await playlistsChanged();
-      window.history.pushState({}, '', '/playlist/' + encodeURIComponent(playlist_id));
-      window.dispatchEvent(new PopStateEvent('popstate'));
-    } catch (problem) {
-      onError(errorText(problem));
-    } finally {
-      setPreparingTakes(false);
-    }
+  const [compareOpen, setCompareOpen] = useState(false);
+  const compareCheckpoints = async (style: string) => {
+    const { playlist_id } = await listenCheckpoints(run.id, style);
+    await playlistsChanged();
+    setCompareOpen(false);
+    window.history.pushState({}, '', '/playlist/' + encodeURIComponent(playlist_id));
+    window.dispatchEvent(new PopStateEvent('popstate'));
   };
   const running = run.status === 'running';
   const rvc = run.engine === 'rvc-burn';
@@ -1221,8 +1216,8 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
       {run.checkpoints.length > 0 && (
         <div className="mt-3">
           <p className={LABEL}>{t('trainingCheckpoints')}{' '}<Hint text={t('trainingCheckpointFilesMore')} /></p>
-          {run.engine === 'yue2-cpp' && <button className={OUTLINE} type="button" disabled={preparingTakes} onClick={() => void compareCheckpoints()}>
-            {preparingTakes ? <Loader2 size={14} className="animate-spin" /> : <Headphones size={14} />}
+          {run.engine === 'yue2-cpp' && <button className={OUTLINE} type="button" onClick={() => setCompareOpen(true)}>
+            <Headphones size={14} aria-hidden />
             {{ en: 'Compare all checkpoints · 35 s per take', ru: 'Сравнить все чекпойнты · 35 с на дубль', pt: 'Comparar checkpoints · 35 s por tomada', ja: '全チェックポイントを比較 · 各35秒', ko: '전체 체크포인트 비교 · 테이크당 35초', zh: '比较所有检查点 · 每个版本 35 秒', hu: 'Mentett modellállapotok összehasonlítása · 35 mp felvételenként', de: 'Alle Checkpoints vergleichen · 35 s pro Aufnahme' }[language]}
           </button>}
           <div className="mt-1.5 flex flex-wrap gap-2">
@@ -1253,6 +1248,8 @@ const RunCard: React.FC<{ run: TrainingRun; onChanged: () => void; onError: (mes
           <p className="mt-1.5 text-[11px] leading-4 text-zinc-500">{t('trainingCheckpointFiles')}</p>
         </div>
       )}
+
+      {compareOpen && <CheckpointCompareDialog onClose={() => setCompareOpen(false)} onCompare={compareCheckpoints} />}
 
       {(run.continuations ?? []).length > 0 && (
         <p className="mt-2 text-[11px] text-zinc-500">

@@ -216,6 +216,12 @@ formats, including adapters requiring external merge or conversion, are not inte
     latest checkpoint with the same recipe and songs; the loss chart and the checkpoints
     continue instead of starting over.
 
+  - **Compare all checkpoints** — enter a style for a short audition. The Style wand can
+    refine it with your configured writing assistant, or you can compare with your own
+    text. The base model and each checkpoint get the same style, seed and 35-second
+    duration without a fixed pop score. Each distinct style has its own comparison
+    playlist. Cancel closes the dialog without queuing takes.
+
 ![Example LoRA training result and checkpoint](../../docs/screenshots/en-26-lora-training.png)
 
 *A demonstration run with its loss curve, checkpoint comparison and **Step 50 · To LoRA** action.*
