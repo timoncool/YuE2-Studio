@@ -786,6 +786,22 @@ mod tests {
     }
 
     #[test]
+    fn the_chosen_card_takes_its_own_package_and_driver_whatever_else_is_present() {
+        // A gfx1036 card and gfx1100 cards in one computer, each adapter with its own driver.
+        let present: Vec<Adapter> = ["744C", "13C0", "7448", "164E"].iter().map(|id| Adapter {
+            pnp_device_id: Some(format!(r"PCI\VEN_1002&DEV_{id}&SUBSYS_00000000")),
+            driver_version: Some(format!("driver of {id}")),
+        }).collect();
+        let at = |bus| Some(PciAddress { bus, device: 0, function: 0 });
+        for (device_id, bus, gfx) in [(0x744C, 0x03, Gfx::Gfx1100), (0x13C0, 0x13, Gfx::Gfx1036), (0x7448, 0x08, Gfx::Gfx1100)] {
+            let host = select_host(&present, Some(&card(device_id, at(bus)))).unwrap();
+            assert_eq!((host.gfx, host.several), (gfx, true), "{device_id:04X}");
+            assert_eq!(host.driver, Some(format!("driver of {device_id:04X}")));
+        }
+        assert!(select_host(&present, Some(&card(0x164E, at(0x0f)))).unwrap_err().contains("No HIP package"));
+    }
+
+    #[test]
     fn matching_adds_no_device_id_to_the_packages() {
         // The match tells which ROCm device a card is; a device id alone does not make another architecture
         // HIP's. Of every PCI device id, exactly the ones 6.0 published take a package.
