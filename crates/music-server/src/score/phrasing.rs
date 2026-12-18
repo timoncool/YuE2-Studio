@@ -229,7 +229,39 @@ pub fn label_of(tag: &str) -> String {
     let clean = tag.to_lowercase().replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
     let clean = pattern(&TRAILING, r"[\s\d:.#-]+$").replace(&clean, "").into_owned();
     let clean = ALIASES.iter().find(|(alias, _)| *alias == clean).map(|(_, label)| label.to_string()).unwrap_or(clean);
-    if sections::TAGS.iter().any(|(label, _)| *label == clean) { clean } else { "verse".to_string() }
+    if sections::TAGS.iter().any(|(label, _)| *label == clean) {
+        return clean;
+    }
+    described_label(tag).unwrap_or_else(|| "verse".to_string())
+}
+
+/// The section a tag names when it carries more than the name: a description
+/// after a dash or colon ('[Bridge – almost whispered]'), or a word before the
+/// name ('[Final Chorus]', '[Instrumental Break]'). The reference reads these as
+/// verses, which turns the bridge, the last chorus and the outro of such lyrics
+/// into verses of the plan. The name is looked for in the part before the
+/// description first, and only the section words below count.
+fn described_label(tag: &str) -> Option<String> {
+    static SPLIT: OnceLock<Regex> = OnceLock::new();
+    static KIND: OnceLock<Regex> = OnceLock::new();
+    let lower = tag.to_lowercase().replace('_', " ");
+    let head = pattern(&SPLIT, r"\s[-–—]\s|[–—:(|,/]").split(&lower).next().unwrap_or("").trim().to_string();
+    let kind = pattern(
+        &KIND,
+        r"\b(pre[ -]?chorus|post[ -]?chorus|chorus|refrain|hook|bridge|intro|outro|interlude|instrumental|solo|break|verse|rap)\b",
+    );
+    let found = kind.captures(&head).or_else(|| kind.captures(&lower))?;
+    let word = found[1].replace(' ', "-");
+    Some(
+        match word.as_str() {
+            "prechorus" => "pre-chorus",
+            "postchorus" => "post-chorus",
+            "refrain" | "hook" => "chorus",
+            "solo" | "break" => "instrumental",
+            other => return Some(other.to_string()),
+        }
+        .to_string(),
+    )
 }
 
 struct LyricSection {
