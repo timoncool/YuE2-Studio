@@ -1,5 +1,7 @@
 import { bandFilters, EQ_BANDS, EQ_RANGE_DB, responseDb } from './equalizerCurve';
 import { describeContext, reportPlayerAudio } from './playerAudioLog';
+import { mirrorPlayer, type PlayerMirror } from './playerMirror';
+import { webAudioOutputHeard } from './webAudioOutput';
 
 export { EQ_BANDS, EQ_RANGE_DB };
 
@@ -13,6 +15,12 @@ export { EQ_BANDS, EQ_RANGE_DB };
  * An element can be fed into only one graph, once, and after that it is heard
  * only through the graph: it is fed in when the graph's audio context runs,
  * and until then it plays straight to the speakers. Playback never waits.
+ *
+ * Where Web Audio output is not heard (WebKitGTK on some Linux systems, see
+ * webAudioOutput.ts) the player is never fed in: it keeps playing straight to
+ * the speakers, the graph is built on a silent copy that follows it, and its
+ * output goes to a muted sink. The visualisers read it as always; the
+ * equalizer, balance and mono, which would only change the copy, stay flat.
  */
 
 export interface EqualizerState {
@@ -66,20 +74,39 @@ const graphListeners = new Set<(graph: AudioGraph) => void>();
 
 const decibels = (value: number) => Math.max(-EQ_RANGE_DB, Math.min(EQ_RANGE_DB, value));
 
+/** Whether the equalizer, balance and mono reach the speakers in this window. */
+export function equalizerHeard(): boolean {
+  return webAudioOutputHeard();
+}
+
+/** What the graph plays: the saved settings where they are heard, flat where the graph only feeds the visualisers. */
+function effective(): EqualizerState {
+  return equalizerHeard() ? state : { ...state, enabled: false, balance: 0, mono: false };
+}
+
 function apply(target = graph): void {
   if (!target) return;
   const now = target.context.currentTime;
-  target.preamp.gain.setTargetAtTime(state.enabled ? Math.pow(10, decibels(state.preamp) / 20) : 1, now, 0.015);
-  const bands = bandFilters(state.enabled ? state.gains.map(decibels) : EQ_BANDS.map(() => 0), target.context.sampleRate);
+  const eq = effective();
+  target.preamp.gain.setTargetAtTime(eq.enabled ? Math.pow(10, decibels(eq.preamp) / 20) : 1, now, 0.015);
+  const bands = bandFilters(eq.enabled ? eq.gains.map(decibels) : EQ_BANDS.map(() => 0), target.context.sampleRate);
   target.filters.forEach((filter, index) => filter.gain.setTargetAtTime(bands[index].gain, now, 0.015));
   // the quieter side is turned down, the other stays
-  target.left.gain.setTargetAtTime(Math.min(1, 1 - state.balance), now, 0.015);
-  target.right.gain.setTargetAtTime(Math.min(1, 1 + state.balance), now, 0.015);
-  target.mix.channelCount = state.mono ? 1 : 2;
+  target.left.gain.setTargetAtTime(Math.min(1, 1 - eq.balance), now, 0.015);
+  target.right.gain.setTargetAtTime(Math.min(1, 1 + eq.balance), now, 0.015);
+  target.mix.channelCount = eq.mono ? 1 : 2;
 }
 
-/** Feeds `audio` through a graph on `context`, which runs: from now on the element is heard only through it. */
-function feed(context: AudioContext, audio: HTMLMediaElement): void {
+/** The silent copy the graph is built on where the player is not fed in. */
+let mirror: PlayerMirror | null = null;
+
+/**
+ * Feeds `audio` through a graph on `context`, which runs. With `toSpeakers`
+ * the element is from now on heard only through it; without, the graph ends
+ * in a muted sink - it is processed, so analysers read it, and nothing of it
+ * is heard.
+ */
+function feed(context: AudioContext, audio: HTMLMediaElement, toSpeakers = true): void {
   const preamp = context.createGain();
   const filters = bandFilters(EQ_BANDS.map(() => 0), context.sampleRate).map((band) => {
     const filter = context.createBiquadFilter();
@@ -109,13 +136,20 @@ function feed(context: AudioContext, audio: HTMLMediaElement): void {
   split.connect(left, 0).connect(merge, 0, 0);
   split.connect(right, 1).connect(merge, 0, 1);
   merge.connect(output);
-  output.connect(context.destination);
+  if (toSpeakers) output.connect(context.destination);
+  else {
+    // a node nothing pulls on is never processed: the graph is pulled through a muted sink
+    const sink = context.createGain();
+    sink.gain.value = 0;
+    output.connect(sink).connect(context.destination);
+  }
   const readyGraph = { context, preamp, filters, mix, left, right, output };
   apply(readyGraph);
   // Creating the media source permanently removes the element's direct speaker output.
   context.createMediaElementSource(audio).connect(preamp);
   graph = readyGraph;
-  reportPlayerAudio('graph-fed', describeContext(context, audio));
+  reportPlayerAudio(toSpeakers ? 'graph-fed' : 'graph-fed-mirror', describeContext(context, audio));
+  // the watch tells a silent graph; a muted one is silent on purpose past its output, which it does not read
   watchPlayerOutput(readyGraph, audio);
   graphListeners.forEach((listener) => listener(readyGraph));
 }
@@ -192,7 +226,12 @@ function startAudioGraph(audio: HTMLMediaElement): void {
 function feedWhenRunning(context: AudioContext): void {
   if (context.state !== 'running' || pending !== context || !player) return;
   try {
-    feed(context, player);
+    if (equalizerHeard()) feed(context, player);
+    else {
+      // the player stays on its own way to the speakers; the copy is what the graph hears
+      mirror ??= mirrorPlayer(player, new Audio());
+      feed(context, mirror.element as HTMLAudioElement, false);
+    }
     pending = null;
   } catch (error) {
     // the element can be fed into one graph only: waiting for another attempt would never succeed
@@ -264,9 +303,13 @@ export function registerPlayer(audio: HTMLMediaElement): void {
   });
 }
 
-/** The equalizer, balance or mono change the sound; plain playback does not need the graph. */
+/**
+ * The equalizer, balance or mono change the sound; plain playback does not
+ * need the graph, and where they are not heard they never ask for it - only
+ * a visualiser does.
+ */
 function needsGraph(): boolean {
-  return state.enabled || state.balance !== 0 || state.mono;
+  return equalizerHeard() && (state.enabled || state.balance !== 0 || state.mono);
 }
 
 /** Starts the graph if the player is there; `onAudioGraph` hands it over once it runs. */
@@ -308,6 +351,6 @@ export function onEqualizer(listener: (state: EqualizerState) => void): () => vo
 
 /** The response the filters and the preamp play, in decibels, at the given frequencies: what the curve shows. */
 export function equalizerResponse(frequencies: ArrayLike<number>, eq: EqualizerState): number[] {
-  if (!eq.enabled) return Array.from(frequencies, () => 0);
+  if (!eq.enabled || !equalizerHeard()) return Array.from(frequencies, () => 0);
   return responseDb(frequencies, eq.gains.map(decibels), decibels(eq.preamp), graph?.context.sampleRate ?? 48000);
 }
