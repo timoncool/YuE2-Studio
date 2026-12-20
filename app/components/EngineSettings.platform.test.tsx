@@ -27,6 +27,32 @@ it('shows the active GPU in German when Performance opens', async () => {
   }
 });
 
+it('shows the running GPU and automatic HIP selection in Slovenian', async () => {
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  settingsLanguage = 'sl';
+  try {
+    vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+    vi.stubGlobal('fetch', async (url: string) => {
+      if (url === '/engine/options') return Response.json({ options: { backend: 'hip' }, platform: 'windows', running_gpu_name: 'Radeon' });
+      if (url === '/engine/hip') return Response.json({ platform_supported: true, installed: true });
+      if (url === '/v1/training/pack/runtime') return Response.json({ min_vram_gb: 8 });
+      if (url === '/v1/system/gpus?backend=hip') return Response.json({ cards: [
+        { index: 0, uuid: 'vulkan:00000000-0300-0000-0000-000000000000', name: 'Radeon', memory_gb: 16, pci: '03:00.0' },
+      ] });
+      return Response.json({ cards: [] });
+    });
+    await act(async () => root.render(<EngineSettings />));
+    expect(host.textContent).toContain('Teče na: Radeon');
+    const picker = host.querySelector<HTMLInputElement>('[role="combobox"][aria-label="gpuChoice"]');
+    expect(picker?.value).toBe('Kartica AMD z največ pomnilnika, za katero je na voljo paket HIP');
+  } finally {
+    settingsLanguage = 'en';
+    await act(async () => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
+
 it('lists even one Vulkan card after a backend switch and drops a late CUDA response', async () => {
   let replyCuda!: (response: Response) => void;
   const cuda = new Promise<Response>(resolve => { replyCuda = resolve; });

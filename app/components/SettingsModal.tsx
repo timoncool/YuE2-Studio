@@ -61,9 +61,10 @@ export function isSettingsTarget(value: unknown): value is string {
 const INPUT =
   'w-full rounded-lg border-2 border-zinc-300 bg-white px-4 py-2.5 text-sm font-medium text-zinc-900 outline-hidden focus:border-indigo-500 dark:border-zinc-700 dark:bg-zinc-800 dark:text-white';
 
-const settingsCorrupt: Record<Language, { message: string; backup: string }> = {
+const settingsCorrupt: Record<Language | 'sl', { message: string; backup: string }> = {
   de: { message: 'Die Einstellungsdatei ist beschädigt. Das Studio verwendet die eingebauten Einstellungen und kann Änderungen nicht in der Datei speichern.', backup: 'Sicherungskopie:' },
   en: { message: 'The settings file is corrupt. The studio is using built-in settings and cannot save changes to the file.', backup: 'Backup:' },
+  sl: { message: 'Datoteka z nastavitvami je poškodovana. Studio uporablja vgrajene nastavitve in sprememb ne more shraniti v datoteko.', backup: 'Varnostna kopija:' },
   ru: { message: 'Файл настроек повреждён. Студия использует встроенные настройки и не может сохранить изменения в файл.', backup: 'Резервная копия:' },
   zh: { message: '设置文件已损坏。工作室正在使用内置设置，无法将更改保存到文件。', backup: '备份：' },
   ja: { message: '設定ファイルが破損しています。スタジオは組み込みの設定で動作しており、変更をファイルに保存できません。', backup: 'バックアップ：' },

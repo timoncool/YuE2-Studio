@@ -124,6 +124,7 @@ interface GpuInventory {
 const gpuText = {
   de: { next: 'Die neue Grafikkarte gilt ab dem nächsten Start', reselect: 'Wähle deine Grafikkarte erneut', running: 'Läuft auf', save: 'Speichern', hipAuto: 'Die größte AMD-Karte mit HIP-Paket' },
   en: { next: 'The new card applies from the next start', reselect: 'Choose your graphics card again', running: 'Running on', save: 'Save', hipAuto: 'The largest AMD card with a HIP package' },
+  sl: { next: 'Nova grafična kartica velja od naslednjega zagona', reselect: 'Znova izberite grafično kartico', running: 'Teče na', save: 'Shrani', hipAuto: 'Kartica AMD z največ pomnilnika, za katero je na voljo paket HIP' },
   ru: { next: 'Новая карта — со следующего запуска', reselect: 'Выберите карту заново', running: 'Работает на карте', save: 'Сохранить', hipAuto: 'Самая большая карта AMD с пакетом HIP' },
   zh: { next: '新显卡将在下次启动时启用', reselect: '请重新选择显卡', running: '运行设备', save: '保存', hipAuto: '显存最大且有 HIP 组件的 AMD 显卡' },
   ja: { next: '新しい GPU は次回の起動から適用されます', reselect: 'GPU を選び直してください', running: '使用中の GPU', save: '保存', hipAuto: 'HIP パッケージがある最大の AMD GPU' },
