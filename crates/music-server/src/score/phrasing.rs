@@ -223,13 +223,39 @@ pub fn syllables(line: &str) -> usize {
     word_pattern().find_iter(line).map(|word| word_syllables(word.as_str())).sum()
 }
 
-/// The section comment a lyrics tag becomes: '[Verse 2]' a 'verse', '[Hook]' a 'chorus', an unknown tag a 'verse'.
-pub fn label_of(tag: &str) -> String {
+fn exact_label(tag: &str) -> Option<&'static str> {
     static TRAILING: OnceLock<Regex> = OnceLock::new();
+    let clean = pattern(&TRAILING, r"[\s\d:.#-]+$").replace(tag, "");
+    let name = ALIASES.iter().find(|(alias, _)| *alias == clean).map(|(_, label)| *label).unwrap_or(clean.as_ref());
+    sections::TAGS.iter().find(|(label, _)| *label == name).map(|(label, _)| *label)
+}
+
+/// The section named by a lyrics tag, ignoring performance directions after the title.
+pub fn label_of(tag: &str) -> String {
+    static DESCRIPTION: OnceLock<Regex> = OnceLock::new();
+    static SECTION: OnceLock<Regex> = OnceLock::new();
     let clean = tag.to_lowercase().replace('_', " ").split_whitespace().collect::<Vec<_>>().join(" ");
-    let clean = pattern(&TRAILING, r"[\s\d:.#-]+$").replace(&clean, "").into_owned();
-    let clean = ALIASES.iter().find(|(alias, _)| *alias == clean).map(|(_, label)| label.to_string()).unwrap_or(clean);
-    if sections::TAGS.iter().any(|(label, _)| *label == clean) { clean } else { "verse".to_string() }
+    if let Some(label) = exact_label(&clean) {
+        return label.to_string();
+    }
+    let separator = pattern(&DESCRIPTION, r"[:–—(,|/]| - ");
+    let mut title = clean.as_str();
+    if let Some(at) = separator.find(title) {
+        title = &title[..at.start()];
+        if let Some(label) = exact_label(title) {
+            return label.to_string();
+        }
+    }
+    let section = pattern(&SECTION, r"\b(?:(?:pre|post)[ -]?chorus|intro|verse|chorus|hook|refrain|bridge|outro|interlude|instrumental|solo|rap)\b");
+    match section.find(title).map(|word| word.as_str()) {
+        Some("prechorus" | "pre chorus") => "pre-chorus",
+        Some("postchorus" | "post chorus") => "post-chorus",
+        Some("hook" | "refrain") => "chorus",
+        Some("solo") => "instrumental",
+        Some(label) => label,
+        None => "verse",
+    }
+    .to_string()
 }
 
 struct LyricSection {

@@ -5,7 +5,7 @@
 
 use serde_json::Value;
 
-use super::{label_of, lay, syllables};
+use super::{label_of, lay, section_labels, sections, syllables};
 
 fn expected() -> Value {
     serde_json::from_str(include_str!("expected.json")).expect("the reference output is JSON")
@@ -69,6 +69,50 @@ fn a_chinese_chorus_counts_adjacent_latin_words_without_needing_spaces() {
         assert!(lay(&first.score, &lyrics).is_none());
         assert!(lay(&input, "[Chorus]\n  \n").is_none());
     }
+}
+
+#[test]
+fn section_titles_take_priority_over_descriptions() {
+    for (tag, label) in sections::TAGS {
+        assert_eq!(label_of(tag), tag);
+        assert_eq!(label_of(&format!("{tag} 2: {label}")), tag);
+    }
+    for (tag, label) in [
+        ("Verse - rap over the bridge", "verse"),
+        ("Pre Chorus (build)", "pre-chorus"),
+        ("Final Pre-Chorus", "pre-chorus"),
+        ("Big PreChorus", "pre-chorus"),
+        ("Final Chorus", "chorus"),
+        ("Chorus: everyone sings", "chorus"),
+        ("post_chorus 2 — тихо", "post-chorus"),
+        ("Last postchorus", "post-chorus"),
+        ("Last Post-Chorus, softly", "post-chorus"),
+        ("Main HOOK | вместе", "chorus"),
+        ("Last refrain / 全員", "chorus"),
+        ("Accordion solo", "instrumental"),
+        ("Instrumental Break", "instrumental"),
+        ("Short interlude", "interlude"),
+        ("Fast rap", "rap"),
+        ("unhooked", "verse"),
+        ("Chorusline", "verse"),
+        ("Spoken", "verse"),
+        ("Куплет", "verse"),
+        ("Unknown", "verse"),
+    ] {
+        assert_eq!(label_of(tag), label, "{tag}");
+    }
+    for separator in [":", "–", "—", " - ", "(", ",", "|", "/"] {
+        let tag = format!("Spoken{separator}chorus");
+        assert_eq!(label_of(&tag), "verse", "{tag}");
+    }
+}
+
+#[test]
+fn described_headers_keep_their_sections_even_without_sung_lines() {
+    let lyrics = "[Intro – piano]\n[Verse 1]\n[CHORUS – big]\n[BRIDGE – quiet]\n[Final Chorus – explosive]\n[OUTRO – accordion]";
+    assert_eq!(section_labels(lyrics), ["intro", "verse", "chorus", "bridge", "chorus", "outro"]);
+    let lyrics = "[Pre Chorus (build)]\n[Verse - rap over the bridge]\n[Chorus: everyone sings]\n[post_chorus 2 — тихо]\n[Spoken: chorus]\n[Куплет]";
+    assert_eq!(section_labels(lyrics), ["pre-chorus", "verse", "chorus", "post-chorus", "verse", "verse"]);
 }
 
 #[test]
