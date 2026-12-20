@@ -56,7 +56,11 @@ Local engines run on your computer. OpenRouter is an optional cloud service. In 
 The original YuE2 set includes the 3B model for the score and audio codes, a VAE for
 48 kHz stereo and SheetSage2 for covers. The [eight experimental Ruach adapters](https://huggingface.co/goldhub/Ruach_Studio_LoRAs)
 add six Russian voices, duduk and shofar. They target YuE2 3B, not Flash. Compatibility
-is unverified; the adapters are for non-commercial use only.
+is unverified.
+
+**LoRA usage terms:** The eight Ruach adapters above, [J-pop T4](https://huggingface.co/storagejuju/yue2-jpop-t4-lora)
+and [Ethio Music](https://huggingface.co/Behailut/Ethio-Music-YuE2) are all licensed under
+**CC BY-NC 4.0** (non-commercial use only). Credit the authors when sharing these adapters.
 
 | Your graphics card | Set | Download |
 | --- | --- | --- |

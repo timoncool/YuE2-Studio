@@ -42,17 +42,19 @@
         "ko": "J-pop T4",
         "pt": "J-pop T4",
         "hu": "J-pop T4",
-        "de": "J-pop T4"
+        "de": "J-pop T4",
+        "sl": "J-pop T4"
       },
       "description": {
-        "en": "Shapes the sound toward modern Japanese pop. Include jpstyle26 in the style description. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт звучанию черты современной японской поп-музыки. Добавьте jpstyle26 в описание стиля. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "让声音更接近现代日本流行音乐。在风格描述中加入 jpstyle26。仅限非商业用途（CC BY-NC 4.0）。",
-        "ja": "現代のJ-POPらしいサウンドに寄せます。スタイルの説明に jpstyle26 を入れてください。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "현대 일본 팝에 가까운 사운드를 만듭니다. 스타일 설명에 jpstyle26을 넣으세요. 비상업적 용도로만 사용할 수 있습니다(CC BY-NC 4.0).",
-        "pt": "Aproxima o som do pop japonês moderno. Inclua jpstyle26 na descrição do estilo. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "A modern japán pop felé viszi a hangzást. A stílusleírásban szerepeljen a jpstyle26. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Lenkt den Klang in Richtung moderner japanischer Popmusik. Füge jpstyle26 in die Stilbeschreibung ein. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the sound toward modern Japanese pop. Include jpstyle26 in the style description.",
+        "ru": "Придаёт звучанию черты современной японской поп-музыки. Добавьте jpstyle26 в описание стиля.",
+        "zh": "让声音更接近现代日本流行音乐。在风格描述中加入 jpstyle26。",
+        "ja": "現代のJ-POPらしいサウンドに寄せます。スタイルの説明に jpstyle26 を入れてください。",
+        "ko": "현대 일본 팝에 가까운 사운드를 만듭니다. 스타일 설명에 jpstyle26을 넣으세요.",
+        "pt": "Aproxima o som do pop japonês moderno. Inclua jpstyle26 na descrição do estilo.",
+        "hu": "A modern japán pop felé viszi a hangzást. A stílusleírásban szerepeljen a jpstyle26.",
+        "de": "Lenkt den Klang in Richtung moderner japanischer Popmusik. Füge jpstyle26 in die Stilbeschreibung ein.",
+        "sl": "Zvok usmeri k sodobnemu japonskemu popu. V opis sloga vključite jpstyle26."
       },
       "scales": {
         "nar": 1
@@ -80,17 +82,19 @@
         "ko": "에티오피아 음악",
         "pt": "Música etíope",
         "hu": "Etióp zene",
-        "de": "Äthiopische Musik"
+        "de": "Äthiopische Musik",
+        "sl": "Etiopska glasba"
       },
       "description": {
-        "en": "Ethiopian kiñit modes, rhythms in 6/8 and 4/4, and Amharic lyrics. Use a kiñit ABC score and name its scale degrees in the style description. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Эфиопские лады kiñit, ритмы 6/8 и 4/4 и тексты на амхарском. Используйте ABC-партитуру в выбранном ладу и укажите его ступени в описании стиля. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "支持埃塞俄比亚 kiñit 调式、6/8 和 4/4 节奏及阿姆哈拉语歌词。请使用对应调式的 ABC 乐谱，并在风格描述中注明音阶级数。仅限非商业用途（CC BY-NC 4.0）。",
-        "ja": "エチオピアのkiñit旋法、6/8拍子と4/4拍子、アムハラ語の歌詞に対応します。kiñitのABC楽譜を使い、スタイルの説明に音階の度数を記載してください。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "에티오피아 kiñit 선법, 6/8과 4/4 리듬, 암하라어 가사를 지원합니다. kiñit ABC 악보를 사용하고 스타일 설명에 음계의 도수를 적으세요. 비상업적 용도로만 사용할 수 있습니다(CC BY-NC 4.0).",
-        "pt": "Modos kiñit etíopes, ritmos em 6/8 e 4/4 e letras em amárico. Use uma partitura ABC no modo kiñit e indique os graus da escala na descrição do estilo. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Etióp kiñit hangsorok, 6/8-os és 4/4-es ritmusok, amhara dalszöveg. Használj kiñit hangsorú ABC-kottát, és nevezd meg a hangsor fokait a stílusleírásban. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Äthiopische kiñit-Tonleitern, Rhythmen im 6/8- und 4/4-Takt und amharische Songtexte. Verwende eine ABC-Partitur in einer kiñit-Tonleiter und nenne ihre Tonstufen in der Stilbeschreibung. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Ethiopian kiñit modes, rhythms in 6/8 and 4/4, and Amharic lyrics. Use a kiñit ABC score and name its scale degrees in the style description.",
+        "ru": "Эфиопские лады kiñit, ритмы 6/8 и 4/4 и тексты на амхарском. Используйте ABC-партитуру в выбранном ладу и укажите его ступени в описании стиля.",
+        "zh": "支持埃塞俄比亚 kiñit 调式、6/8 和 4/4 节奏及阿姆哈拉语歌词。请使用对应调式的 ABC 乐谱，并在风格描述中注明音阶级数。",
+        "ja": "エチオピアのkiñit旋法、6/8拍子と4/4拍子、アムハラ語の歌詞に対応します。kiñitのABC楽譜を使い、スタイルの説明に音階の度数を記載してください。",
+        "ko": "에티오피아 kiñit 선법, 6/8과 4/4 리듬, 암하라어 가사를 지원합니다. kiñit ABC 악보를 사용하고 스타일 설명에 음계의 도수를 적으세요.",
+        "pt": "Modos kiñit etíopes, ritmos em 6/8 e 4/4 e letras em amárico. Use uma partitura ABC no modo kiñit e indique os graus da escala na descrição do estilo.",
+        "hu": "Etióp kiñit hangsorok, 6/8-os és 4/4-es ritmusok, amhara dalszöveg. Használj kiñit hangsorú ABC-kottát, és nevezd meg a hangsor fokait a stílusleírásban.",
+        "de": "Äthiopische kiñit-Tonleitern, Rhythmen im 6/8- und 4/4-Takt und amharische Songtexte. Verwende eine ABC-Partitur in einer kiñit-Tonleiter und nenne ihre Tonstufen in der Stilbeschreibung.",
+        "sl": "Etiopski načini kiñit, ritmi v 6/8 in 4/4 ter amharska besedila. Uporabite notni zapis ABC v načinu kiñit in v opisu sloga poimenujte njegove stopnje."
       },
       "scales": {
         "ar": 1
@@ -122,7 +126,8 @@
         "ko": "인스트루멘털",
         "pt": "Instrumental",
         "hu": "Hangszeres",
-        "de": "Instrumental"
+        "de": "Instrumental",
+        "sl": "Instrumental"
       },
       "description": {
         "en": "Songs without vocals. Write [instrumental] or only section tags such as [intro] [verse] [chorus] in the lyrics; the score mode works best.",
@@ -132,7 +137,8 @@
         "ko": "보컬 없는 곡. 가사에 [instrumental] 또는 [intro] [verse] [chorus] 같은 섹션 태그만 적으세요. 악보 모드에서 가장 잘 동작합니다.",
         "pt": "Músicas sem voz. Escrever [instrumental] ou só etiquetas de secção como [intro] [verse] [chorus] na letra; o modo de partitura funciona melhor.",
         "hu": "Dalok ének nélkül. A dalszövegbe írd azt, hogy [instrumental], vagy csak szakaszcímkéket adj meg, például [intro] [verse] [chorus]. Kotta módban működik a legjobban.",
-        "de": "Songs ohne Gesang. Schreib [instrumental] oder nur Abschnittstags wie [intro] [verse] [chorus] in den Songtext. Mit Partitur funktioniert es am besten."
+        "de": "Songs ohne Gesang. Schreib [instrumental] oder nur Abschnittstags wie [intro] [verse] [chorus] in den Songtext. Mit Partitur funktioniert es am besten.",
+        "sl": "Pesmi brez vokala. V besedilo napišite [instrumental] ali le oznake delov, kot so [intro] [verse] [chorus]; najbolje deluje način z notnim zapisom."
       },
       "scales": {
         "ar": 1
@@ -206,7 +212,8 @@
         "ko": "인더스트리얼 록",
         "pt": "Rock industrial",
         "hu": "Industrial Rock",
-        "de": "Industrial Rock"
+        "de": "Industrial Rock",
+        "sl": "Industrial Rock"
       },
       "description": {
         "en": "Heavy machine rhythms and distorted guitars. Changes both the composition and the sound.",
@@ -216,7 +223,8 @@
         "ko": "묵직한 기계적 리듬과 디스토션 기타. 작곡과 사운드를 모두 바꿉니다.",
         "pt": "Ritmos pesados de máquina e guitarras distorcidas. Altera tanto a composição como o som.",
         "hu": "Súlyos, gépies ritmusok és torzított gitárok. A kompozíciót és a hangzást is megváltoztatja.",
-        "de": "Wuchtige Maschinenrhythmen und verzerrte Gitarren. Verändert sowohl die Komposition als auch den Klang."
+        "de": "Wuchtige Maschinenrhythmen und verzerrte Gitarren. Verändert sowohl die Komposition als auch den Klang.",
+        "sl": "Težki strojni ritmi in popačene kitare. Spremeni kompozicijo in zvok."
       },
       "scales": {
         "ar": 1,
@@ -249,7 +257,8 @@
         "ko": "에픽 트레일러",
         "pt": "Trailer épico",
         "hu": "Epic Trailer",
-        "de": "Epic Trailer"
+        "de": "Epic Trailer",
+        "sl": "Epic Trailer"
       },
       "description": {
         "en": "Cinematic epic in the manner of trailer music: choirs, brass, big drums.",
@@ -259,7 +268,8 @@
         "ko": "트레일러 음악 풍의 시네마틱 에픽: 합창, 금관, 큰 드럼.",
         "pt": "Épico cinematográfico à maneira da música de trailers: coros, metais, grandes tambores.",
         "hu": "Filmszerű, monumentális előzeteszene: kórusok, rézfúvósok és nagy dobok.",
-        "de": "Monumentaler Filmklang wie in Trailermusik: Chöre, Blechbläser und wuchtige Trommeln."
+        "de": "Monumentaler Filmklang wie in Trailermusik: Chöre, Blechbläser und wuchtige Trommeln.",
+        "sl": "Filmska epika v slogu glasbe za napovednike: zbori, trobila, veliki bobni."
       },
       "scales": {
         "ar": 0.5,
@@ -293,7 +303,8 @@
         "ko": "SV Billie",
         "pt": "SV Billie",
         "hu": "SV Billie",
-        "de": "SV Billie"
+        "de": "SV Billie",
+        "sl": "SV Billie"
       },
       "description": {
         "en": "An artist LoRA: breathy intimate vocals over soft modern pop.",
@@ -303,7 +314,8 @@
         "ko": "아티스트 LoRA: 부드러운 모던 팝 위의 숨결 섞인 친밀한 보컬.",
         "pt": "Uma LoRA de artista: voz intimista e sussurrada sobre pop moderno e suave.",
         "hu": "Előadói LoRA: bensőséges, leheletszerű ének lágy, modern popkísérettel.",
-        "de": "Eine Künstler-LoRA: intimer, gehauchter Gesang zu sanftem modernem Pop."
+        "de": "Eine Künstler-LoRA: intimer, gehauchter Gesang zu sanftem modernem Pop.",
+        "sl": "LoRA izvajalke: zadihan, intimen vokal nad mehkim sodobnim popom."
       },
       "scales": {
         "ar": 1,
@@ -332,7 +344,8 @@
         "ko": "드림 팝",
         "pt": "Dream pop",
         "hu": "Dream Pop",
-        "de": "Dream Pop"
+        "de": "Dream Pop",
+        "sl": "Dream Pop"
       },
       "description": {
         "en": "Hazy reverb guitars and floating vocals. Works best with the score off.",
@@ -342,7 +355,8 @@
         "ko": "몽환적인 리버브 기타와 떠다니는 보컬. 악보 없이 가장 잘 동작합니다.",
         "pt": "Guitarras enevoadas com reverberação e vozes flutuantes. Funciona melhor com a partitura desligada.",
         "hu": "Ködös, zengetett gitárok és lebegő ének. Kotta nélkül működik a legjobban.",
-        "de": "Neblige Gitarren mit viel Hall und schwebender Gesang. Funktioniert am besten ohne Partitur."
+        "de": "Neblige Gitarren mit viel Hall und schwebender Gesang. Funktioniert am besten ohne Partitur.",
+        "sl": "Meglene kitare z odmevom in lebdeč vokal. Najbolje deluje z izklopljenim notnim zapisom."
       },
       "scales": {
         "ar": 1,
@@ -371,7 +385,8 @@
         "ko": "올드스쿨 힙합",
         "pt": "Hip-hop old school",
         "hu": "Old School Hip-Hop",
-        "de": "Oldschool-Hip-Hop"
+        "de": "Oldschool-Hip-Hop",
+        "sl": "Old School Hip-Hop"
       },
       "description": {
         "en": "Boom-bap drums, dusty samples and nineties flow. Works best with the score off.",
@@ -381,7 +396,8 @@
         "ko": "붐뱁 드럼, 빈티지 샘플, 90년대 플로우. 악보 없이 가장 잘 동작합니다.",
         "pt": "Bateria boom-bap, samples poeirentos e flow dos anos noventa. Funciona melhor com a partitura desligada.",
         "hu": "Boom-bap dobok, poros hangminták és kilencvenes évekbeli flow. Kotta nélkül működik a legjobban.",
-        "de": "Boom-Bap-Drums, staubige Samples und Neunziger-Flow. Funktioniert am besten ohne Partitur."
+        "de": "Boom-Bap-Drums, staubige Samples und Neunziger-Flow. Funktioniert am besten ohne Partitur.",
+        "sl": "Bobni boom-bap, zaprašeni vzorci in flow iz devetdesetih. Najbolje deluje z izklopljenim notnim zapisom."
       },
       "scales": {
         "ar": 1,
@@ -410,7 +426,8 @@
         "ko": "밀리턴트 레게",
         "pt": "Reggae militante",
         "hu": "Militáns reggae",
-        "de": "Militanter Reggae"
+        "de": "Militanter Reggae",
+        "sl": "Militantni reggae"
       },
       "description": {
         "en": "Modern militant roots reggae: raspy patois vocals, steppers grooves, deep sub bass. Start the style with mltnt and one descriptive sentence.",
@@ -420,7 +437,8 @@
         "ko": "현대적인 밀리턴트 루츠 레게: 거친 파투아 보컬, 스테퍼스 그루브, 깊은 서브 베이스. 스타일을 mltnt와 설명 한 문장으로 시작하세요.",
         "pt": "Roots reggae militante moderno: voz rouca em patoá, grooves steppers, sub-grave profundo. Começar o estilo com mltnt e uma frase descritiva.",
         "hu": "Modern, militáns roots reggae: rekedtes ének patois nyelven, steppers ritmusok és mély szubbasszus. A stílusleírást az mltnt jelöléssel kezdd, majd írj egy leíró mondatot.",
-        "de": "Moderner militanter Roots-Reggae: raue Patois-Vocals, Steppers-Grooves und tiefer Subbass. Beginne die Stilbeschreibung mit mltnt, gefolgt von einem beschreibenden Satz."
+        "de": "Moderner militanter Roots-Reggae: raue Patois-Vocals, Steppers-Grooves und tiefer Subbass. Beginne die Stilbeschreibung mit mltnt, gefolgt von einem beschreibenden Satz.",
+        "sl": "Sodoben militantni roots reggae: hrapav vokal v patoisu, steppers groovi, globok sub bas. Slog začnite z mltnt in enim opisnim stavkom."
       },
       "scales": {
         "ar": 1,
@@ -449,7 +467,8 @@
         "ko": "샹송",
         "pt": "Chanson française",
         "hu": "Chanson Française",
-        "de": "Chanson Française"
+        "de": "Chanson Française",
+        "sl": "Chanson Française"
       },
       "description": {
         "en": "French chanson with expressive voices, clean breaths and whispers. Start the style with chnsn and one descriptive sentence.",
@@ -459,7 +478,8 @@
         "ko": "표현력 있는 목소리와 깨끗한 숨소리, 속삭임의 샹송. 스타일을 chnsn과 설명 한 문장으로 시작하세요.",
         "pt": "Chanson francesa com vozes expressivas, respirações limpas e sussurros. Começar o estilo com chnsn e uma frase descritiva.",
         "hu": "Francia sanzon kifejező énekkel, tisztán hallható lélegzetvételekkel és suttogással. A stílusleírást a chnsn jelöléssel kezdd, majd írj egy leíró mondatot.",
-        "de": "Französischer Chanson mit ausdrucksstarken Stimmen, klar hörbarem Atem und Flüstern. Beginne die Stilbeschreibung mit chnsn, gefolgt von einem beschreibenden Satz."
+        "de": "Französischer Chanson mit ausdrucksstarken Stimmen, klar hörbarem Atem und Flüstern. Beginne die Stilbeschreibung mit chnsn, gefolgt von einem beschreibenden Satz.",
+        "sl": "Francoski šanson z izraznimi glasovi, čistimi vdihi in šepetom. Slog začnite s chnsn in enim opisnim stavkom."
       },
       "scales": {
         "ar": 1,
@@ -488,7 +508,8 @@
         "ko": "카왈리",
         "pt": "Qawwali",
         "hu": "Qawwali",
-        "de": "Qawwali"
+        "de": "Qawwali",
+        "sl": "Qawwali"
       },
       "description": {
         "en": "Sufi qawwali as a live party performs it: a lead voice, a male chorus, harmonium, tabla and handclaps. Start the style with qwwl and describe the delivery.",
@@ -498,7 +519,8 @@
         "ko": "라이브로 연주되는 수피 카왈리: 리드 보컬, 남성 합창, 하모니움, 타블라, 손뼉. 스타일을 qwwl로 시작하고 창법을 적으세요.",
         "pt": "Qawwali sufi como um grupo o toca ao vivo: uma voz principal, um coro masculino, harmónio, tabla e palmas. Começar o estilo com qwwl e descrever a interpretação.",
         "hu": "Szúfi qawwali élő előadásban: szólóének, férfikórus, harmónium, tabla és taps. A stílusleírást a qwwl jelöléssel kezdd, majd írd le az előadásmódot.",
-        "de": "Sufi-Qawwali wie bei einem Live-Auftritt: eine Solostimme, Männerchor, Harmonium, Tabla und Händeklatschen. Beginne die Stilbeschreibung mit qwwl und beschreibe die Vortragsweise."
+        "de": "Sufi-Qawwali wie bei einem Live-Auftritt: eine Solostimme, Männerchor, Harmonium, Tabla und Händeklatschen. Beginne die Stilbeschreibung mit qwwl und beschreibe die Vortragsweise.",
+        "sl": "Sufijski qawwali, kot ga izvaja skupina v živo: glavni glas, moški zbor, harmonij, tabla in ploskanje. Slog začnite s qwwl in opišite podajanje."
       },
       "scales": {
         "ar": 1,
@@ -527,7 +549,8 @@
         "ko": "불가리아 보이스",
         "pt": "Vozes búlgaras",
         "hu": "Bolgár hangok",
-        "de": "Bulgarische Stimmen"
+        "de": "Bulgarische Stimmen",
+        "sl": "Bolgarski glasovi"
       },
       "description": {
         "en": "The Bulgarian women's choir: a cappella, and fusion with trap, jungle or tribal house. Start the style with blgr; language Bulgarian.",
@@ -537,7 +560,8 @@
         "ko": "불가리아 여성 합창: 아카펠라, 트랩·정글·트라이벌 하우스와의 퓨전. 스타일을 blgr로 시작하고 언어는 Bulgarian으로.",
         "pt": "O coro feminino búlgaro: a cappella, e em fusão com trap, jungle ou tribal house. Começar o estilo com blgr; língua búlgara.",
         "hu": "Bolgár női kórus a cappella, vagy trappel, jungle-lel és tribal house-zal ötvözve. A stílusleírást a blgr jelöléssel kezdd; a dalszöveg nyelve bolgár.",
-        "de": "Bulgarischer Frauenchor, a cappella oder mit Trap, Jungle oder Tribal House kombiniert. Beginne die Stilbeschreibung mit blgr; der Songtext ist auf Bulgarisch."
+        "de": "Bulgarischer Frauenchor, a cappella oder mit Trap, Jungle oder Tribal House kombiniert. Beginne die Stilbeschreibung mit blgr; der Songtext ist auf Bulgarisch.",
+        "sl": "Bolgarski ženski zbor: a cappella in fuzija s trapom, junglom ali tribal housom. Slog začnite z blgr; jezik bolgarščina."
       },
       "scales": {
         "ar": 1,
@@ -566,7 +590,8 @@
         "ko": "포크 트루바두르",
         "pt": "Trovador folk",
         "hu": "Folk trubadúr",
-        "de": "Folk-Troubadour"
+        "de": "Folk-Troubadour",
+        "sl": "Folk trubadur"
       },
       "description": {
         "en": "Storytelling folk: protest ballads, hymns, fingerpicked waltzes. Start the style with trbdr and describe the delivery.",
@@ -576,7 +601,8 @@
         "ko": "이야기하는 포크: 저항 발라드, 찬송가, 핑거피킹 왈츠. 스타일을 trbdr로 시작하고 창법을 적으세요.",
         "pt": "Folk narrativo: baladas de protesto, hinos, valsas dedilhadas. Começar o estilo com trbdr e descrever a interpretação.",
         "hu": "Történetmesélő folk: tiltakozó balladák, himnuszok és ujjal pengetett keringők. A stílusleírást a trbdr jelöléssel kezdd, majd írd le az előadásmódot.",
-        "de": "Erzählerischer Folk: Protestballaden, Hymnen und gezupfte Walzer. Beginne die Stilbeschreibung mit trbdr und beschreibe die Vortragsweise."
+        "de": "Erzählerischer Folk: Protestballaden, Hymnen und gezupfte Walzer. Beginne die Stilbeschreibung mit trbdr und beschreibe die Vortragsweise.",
+        "sl": "Pripovedni folk: protestne balade, himne, valčki z brenkanjem s prsti. Slog začnite s trbdr in opišite podajanje."
       },
       "scales": {
         "ar": 1,
@@ -605,7 +631,8 @@
         "ko": "칸초네",
         "pt": "Canzone italiana",
         "hu": "Canzone Italiana",
-        "de": "Canzone Italiana"
+        "de": "Canzone Italiana",
+        "sl": "Canzone Italiana"
       },
       "description": {
         "en": "The Sanremo-era Italian ballad: a warm raspy baritone, piano, strings and a sweeping chorus, sung in Italian. Start the style with cnzn.",
@@ -615,7 +642,8 @@
         "ko": "산레모 시대 이탈리아 발라드: 따뜻하고 거친 바리톤, 피아노, 현악, 웅장한 후렴, 이탈리아어. 스타일을 cnzn으로 시작하세요.",
         "pt": "A balada italiana da era de Sanremo: um barítono quente e rouco, piano, cordas e um refrão arrebatador, cantada em italiano. Começar o estilo com cnzn.",
         "hu": "A Sanremo-korszak olasz balladája: meleg, rekedtes bariton, zongora, vonósok és sodró refrén, olaszul énekelve. A stílusleírást a cnzn jelöléssel kezdd.",
-        "de": "Italienische Ballade aus der Sanremo-Ära: ein warmer, rauer Bariton, Klavier, Streicher und ein mitreißender Refrain, auf Italienisch gesungen. Beginne die Stilbeschreibung mit cnzn."
+        "de": "Italienische Ballade aus der Sanremo-Ära: ein warmer, rauer Bariton, Klavier, Streicher und ein mitreißender Refrain, auf Italienisch gesungen. Beginne die Stilbeschreibung mit cnzn.",
+        "sl": "Italijanska balada iz obdobja Sanrema: topel, hrapav bariton, klavir, godala in razgiban refren, peto v italijanščini. Slog začnite s cnzn."
       },
       "scales": {
         "ar": 1,
@@ -644,7 +672,8 @@
         "ko": "허스키 록 소울",
         "pt": "Rock-soul rouco",
         "hu": "Rekedtes rock-soul",
-        "de": "Rauer Rock-Soul"
+        "de": "Rauer Rock-Soul",
+        "sl": "Hrapav rock-soul"
       },
       "description": {
         "en": "A raspy, gravelly female powerhouse: cool half-spoken verses that climb into belted choruses, from 1960s rhythm and blues to arena soul-rock. English lyrics. Start the style with grvl; score mode full.",
@@ -654,7 +683,8 @@
         "ko": "허스키하고 힘 있는 여성 보컬: 차분한 반쯤 말하는 벌스에서 벨팅 후렴으로, 1960년대 리듬 앤 블루스부터 아레나 소울 록까지. 영어 가사. 스타일을 grvl로 시작하고 악보 모드는 full.",
         "pt": "Uma voz feminina rouca e áspera, de grande potência: estrofes frias, meio faladas, que sobem para refrães cantados a plenos pulmões, do rhythm and blues dos anos 60 ao soul-rock de estádio. Letra em inglês. Começar o estilo com grvl; modo de partitura completo.",
         "hu": "Erőteljes, karcos női hang: a hűvös, félig beszélt versszakok teljes erőből énekelt refrénekbe torkollnak, a hatvanas évek rhythm and bluesától az arénák soul-rockjáig. Angol dalszöveg. A stílusleírást a grvl jelöléssel kezdd; válaszd a teljes kotta módot.",
-        "de": "Eine kraftvolle, raue Frauenstimme: coole, halb gesprochene Strophen steigern sich zu kraftvoll geschmetterten Refrains, vom Rhythm and Blues der Sechziger bis zum Arena-Soul-Rock. Englischer Songtext. Beginne die Stilbeschreibung mit grvl; verwende den vollständigen Partiturmodus."
+        "de": "Eine kraftvolle, raue Frauenstimme: coole, halb gesprochene Strophen steigern sich zu kraftvoll geschmetterten Refrains, vom Rhythm and Blues der Sechziger bis zum Arena-Soul-Rock. Englischer Songtext. Beginne die Stilbeschreibung mit grvl; verwende den vollständigen Partiturmodus.",
+        "sl": "Hrapav, raskav močan ženski glas: hladne napol govorjene kitice, ki se dvignejo v izpete refrene, od ritma in bluesa šestdesetih do arenskega soul-rocka. Angleška besedila. Slog začnite z grvl; način notnega zapisa polni."
       },
       "scales": {
         "ar": 1,
@@ -683,7 +713,8 @@
         "ko": "콰이어트 스톰 R&B",
         "pt": "R&B quiet storm",
         "hu": "Quiet Storm R&B",
-        "de": "Quiet-Storm-R&B"
+        "de": "Quiet-Storm-R&B",
+        "sl": "Quiet storm R&B"
       },
       "description": {
         "en": "Late-night 1980s and 1990s quiet storm: a sweet, sultry female lead over deep bass, electric piano, pads and slow drum machines, with tenor sax on the sophisti-pop side. Start the style with qtstrm and name the voice: smoky contralto, breathy soprano, husky contralto or soulful mezzo.",
@@ -693,7 +724,8 @@
         "ko": "1980~90년대 심야 콰이어트 스톰: 달콤하고 관능적인 여성 리드에 깊은 베이스, 일렉트릭 피아노, 패드, 느린 드럼 머신, 소피스티 팝 쪽은 테너 색소폰. 스타일을 qtstrm으로 시작하고 목소리를 지정하세요: smoky contralto, breathy soprano, husky contralto, soulful mezzo.",
         "pt": "Quiet storm de fim de noite dos anos 80 e 90: uma voz feminina doce e sensual sobre baixo profundo, piano elétrico, pads e caixas de ritmos lentas, com saxofone tenor do lado sophisti-pop. Começar o estilo com qtstrm e nomear a voz: smoky contralto, breathy soprano, husky contralto ou soulful mezzo.",
         "hu": "Késő esti quiet storm a nyolcvanas és kilencvenes évekből: édes, érzéki női szólóének mély basszussal, elektromos zongorával, szintetizátoros hangszőnyegekkel és lassú dobgépekkel; a sophisti-popos változatban tenorszaxofonnal. Kezdd a stílusleírást a qtstrm jelöléssel, majd add meg a hangot: smoky contralto, breathy soprano, husky contralto vagy soulful mezzo.",
-        "de": "Spätabendlicher Quiet Storm der Achtziger und Neunziger: eine sanfte, sinnliche Frauenstimme über tiefem Bass, E-Piano, Synthesizerflächen und langsamen Drumcomputern, in der Sophisti-Pop-Variante mit Tenorsaxofon. Beginne die Stilbeschreibung mit qtstrm und nenne die Stimme: smoky contralto, breathy soprano, husky contralto oder soulful mezzo."
+        "de": "Spätabendlicher Quiet Storm der Achtziger und Neunziger: eine sanfte, sinnliche Frauenstimme über tiefem Bass, E-Piano, Synthesizerflächen und langsamen Drumcomputern, in der Sophisti-Pop-Variante mit Tenorsaxofon. Beginne die Stilbeschreibung mit qtstrm und nenne die Stimme: smoky contralto, breathy soprano, husky contralto oder soulful mezzo.",
+        "sl": "Nočni quiet storm iz osemdesetih in devetdesetih: sladek, zapeljiv ženski glas nad globokim basom, električnim klavirjem, podlagami in počasnimi bobnarskimi stroji, s tenor saksofonom na sophisti-pop strani. Slog začnite s qtstrm in poimenujte glas: smoky contralto, breathy soprano, husky contralto ali soulful mezzo."
       },
       "scales": {
         "ar": 1,
@@ -722,7 +754,8 @@
         "ko": "다크 수피 퓨전",
         "pt": "Fusão sufi sombria",
         "hu": "Sötét szúfi fúzió",
-        "de": "Düstere Sufi-Fusion"
+        "de": "Düstere Sufi-Fusion",
+        "sl": "Temna sufijska fuzija"
       },
       "description": {
         "en": "A qawwali voice in dark studio production: long aching held notes and sargam runs over ambient guitar, synth textures, deep bass and slow heavy beats. Start the style with drksf; works best with the score off and syllable lyrics (Aaa, Sa re ga ma).",
@@ -732,7 +765,8 @@
         "ko": "다크한 스튜디오 프로덕션의 카왈리 보컬: 앰비언트 기타, 신스 텍스처, 깊은 베이스, 느리고 무거운 비트 위로 길게 끄는 음과 사르감 패시지. 스타일을 drksf로 시작하고, 악보 끄기와 음절 가사(Aaa, Sa re ga ma)가 가장 잘 어울립니다.",
         "pt": "Uma voz de qawwali numa produção de estúdio sombria: notas longas e doridas e passagens de sargam sobre guitarra ambiente, texturas de sintetizador, baixo profundo e batidas lentas e pesadas. Começar o estilo com drksf; funciona melhor com a partitura desligada e letra em sílabas (Aaa, Sa re ga ma).",
         "hu": "Qawwali-ének sötét stúdióhangzással: hosszan kitartott, fájdalmas hangok és sargam-futamok ambient gitárral, szintetizátoros hangrétegekkel, mély basszussal és lassú, súlyos ütemekkel. A stílusleírást a drksf jelöléssel kezdd. Kotta nélkül, szótagokból álló dalszöveggel (Aaa, Sa re ga ma) működik a legjobban.",
-        "de": "Qawwali-Gesang in düsterer Studioproduktion: lang gehaltene, klagende Töne und Sargam-Läufe über Ambient-Gitarre, Synthesizertexturen, tiefem Bass und langsamen, schweren Beats. Beginne die Stilbeschreibung mit drksf. Funktioniert am besten ohne Partitur und mit einem Songtext aus Silben (Aaa, Sa re ga ma)."
+        "de": "Qawwali-Gesang in düsterer Studioproduktion: lang gehaltene, klagende Töne und Sargam-Läufe über Ambient-Gitarre, Synthesizertexturen, tiefem Bass und langsamen, schweren Beats. Beginne die Stilbeschreibung mit drksf. Funktioniert am besten ohne Partitur und mit einem Songtext aus Silben (Aaa, Sa re ga ma).",
+        "sl": "Glas qawwali v temni studijski produkciji: dolgi boleči držani toni in teki sargam nad ambientalno kitaro, sintetizatorskimi teksturami, globokim basom in počasnimi težkimi ritmi. Slog začnite z drksf; najbolje deluje z izklopljenim notnim zapisom in zložnim besedilom (Aaa, Sa re ga ma)."
       },
       "scales": {
         "ar": 1,
@@ -761,7 +795,8 @@
         "ko": "멜로딕 데스메탈",
         "pt": "Death metal melódico",
         "hu": "Melodikus death metal",
-        "de": "Melodic Death Metal"
+        "de": "Melodic Death Metal",
+        "sl": "Melodični death metal"
       },
       "description": {
         "en": "Melodic death metal: growled vocals over harmonised guitars and blast beats. Start the style with deathmetal.",
@@ -771,7 +806,8 @@
         "ko": "멜로딕 데스메탈: 화성 기타와 블래스트 비트 위의 그로울링. 스타일을 deathmetal로 시작하세요.",
         "pt": "Death metal melódico: voz gutural sobre guitarras harmonizadas e blast beats. Começar o estilo com deathmetal.",
         "hu": "Melodikus death metal: hörgő ének, többszólamú gitárok és blast beatek. A stílusleírást a deathmetal jelöléssel kezdd.",
-        "de": "Melodic Death Metal: Growls über mehrstimmigen Gitarren und Blastbeats. Beginne die Stilbeschreibung mit deathmetal."
+        "de": "Melodic Death Metal: Growls über mehrstimmigen Gitarren und Blastbeats. Beginne die Stilbeschreibung mit deathmetal.",
+        "sl": "Melodični death metal: renčeč vokal nad harmoniziranimi kitarami in blast beati. Slog začnite z deathmetal."
       },
       "scales": {
         "ar": 1
@@ -799,7 +835,8 @@
         "ko": "1980년대 유로디스코",
         "pt": "Eurodisco dos anos 80",
         "hu": "Nyolcvanas évekbeli eurodisco",
-        "de": "Eurodisco der Achtziger"
+        "de": "Eurodisco der Achtziger",
+        "sl": "Eurodisco 80-ih"
       },
       "description": {
         "en": "1980s Eurodisco production: wall-of-sound synths, chorused bass, four-on-the-floor drums and 80s studio gloss. Start the style with eurodisco. Changes the sound, not the composition.",
@@ -809,7 +846,8 @@
         "ko": "1980년대 유로디스코 프로덕션: 벽처럼 쌓은 신스, 코러스 베이스, 4/4 드럼, 80년대 스튜디오 광택. 스타일 맨 앞에 eurodisco를 넣으세요. 작곡이 아니라 음색을 바꿉니다.",
         "pt": "Produção eurodisco dos anos 80: parede de sintetizadores, baixo com chorus, bateria four-on-the-floor e o brilho de estúdio dos anos 80. Começar o estilo com eurodisco. Altera o som, não a composição.",
         "hu": "Nyolcvanas évekbeli eurodisco: szintetizátorokból épített hangfal, chorus effektes basszus, minden negyedre ütő lábdob és a korszak csillogó stúdióhangzása. A stílusleírást az eurodisco jelöléssel kezdd. A hangzást változtatja meg, nem a kompozíciót.",
-        "de": "Eurodisco-Produktion der Achtziger: eine Klangwand aus Synthesizern, Bass mit Chorus-Effekt, Four-on-the-Floor-Drums und der typische Studioglanz der Achtziger. Beginne die Stilbeschreibung mit eurodisco. Verändert den Klang, nicht die Komposition."
+        "de": "Eurodisco-Produktion der Achtziger: eine Klangwand aus Synthesizern, Bass mit Chorus-Effekt, Four-on-the-Floor-Drums und der typische Studioglanz der Achtziger. Beginne die Stilbeschreibung mit eurodisco. Verändert den Klang, nicht die Komposition.",
+        "sl": "Produkcija eurodisca iz osemdesetih: zid sintetizatorjev, bas s chorusom, bobni four-on-the-floor in studijski lesk 80-ih. Slog začnite z eurodisco. Spremeni zvok, ne kompozicije."
       },
       "scales": {
         "nar": 1
@@ -838,7 +876,8 @@
         "ko": "1980년대 이탈로 디스코",
         "pt": "Italo disco dos anos 80",
         "hu": "Nyolcvanas évekbeli italo disco",
-        "de": "Italo Disco der Achtziger"
+        "de": "Italo Disco der Achtziger",
+        "sl": "Italo disco 80-ih"
       },
       "description": {
         "en": "1980s Italo disco production: arpeggiated synths, vocoder colour, octave bass and drum machines. Start the style with italodisco. Changes the sound, not the composition.",
@@ -848,7 +887,8 @@
         "ko": "1980년대 이탈로 디스코 프로덕션: 아르페지오 신스, 보코더 색채, 옥타브 베이스, 드럼 머신. 스타일 맨 앞에 italodisco를 넣으세요. 작곡이 아니라 음색을 바꿉니다.",
         "pt": "Produção italo disco dos anos 80: sintetizadores em arpejo, cor de vocoder, baixo em oitavas e caixas de ritmos. Começar o estilo com italodisco. Altera o som, não a composição.",
         "hu": "Nyolcvanas évekbeli italo disco: szintetizátoros arpeggiók, vokóderes hangszín, oktávbasszus és dobgépek. A stílusleírást az italodisco jelöléssel kezdd. A hangzást változtatja meg, nem a kompozíciót.",
-        "de": "Italo-Disco-Produktion der Achtziger: Synthesizer-Arpeggios, Vocoder-Klang, Oktavbass und Drumcomputer. Beginne die Stilbeschreibung mit italodisco. Verändert den Klang, nicht die Komposition."
+        "de": "Italo-Disco-Produktion der Achtziger: Synthesizer-Arpeggios, Vocoder-Klang, Oktavbass und Drumcomputer. Beginne die Stilbeschreibung mit italodisco. Verändert den Klang, nicht die Komposition.",
+        "sl": "Produkcija italo disca iz osemdesetih: arpeggirani sintetizatorji, barva vokoderja, oktavni bas in bobnarski stroji. Slog začnite z italodisco. Spremeni zvok, ne kompozicije."
       },
       "scales": {
         "nar": 1
@@ -877,7 +917,8 @@
         "ko": "1980년대 투톤 스카",
         "pt": "Ska two-tone dos anos 80",
         "hu": "Nyolcvanas évekbeli Two-Tone ska",
-        "de": "Two-Tone-Ska der Achtziger"
+        "de": "Two-Tone-Ska der Achtziger",
+        "sl": "Two-tone ska 80-ih"
       },
       "description": {
         "en": "Early 1980s British two-tone ska: offbeat guitar skank, organ shuffle, walking bass and brass stabs. Start the style with twotone. Changes the sound, not the composition.",
@@ -887,7 +928,8 @@
         "ko": "1980년대 초 영국 투톤 스카: 엇박 기타 스캥크, 오르간 셔플, 워킹 베이스, 브라스 스탭. 스타일 맨 앞에 twotone을 넣으세요. 작곡이 아니라 음색을 바꿉니다.",
         "pt": "Ska two-tone britânico do início dos anos 80: guitarra em contratempo, órgão em shuffle, baixo em walking e ataques de metais. Começar o estilo com twotone. Altera o som, não a composição.",
         "hu": "Brit Two-Tone ska a nyolcvanas évek elejéről: ellenütemes gitár, shuffle-ritmusú orgona, walking bass és rövid rézfúvós kiemelések. A stílusleírást a twotone jelöléssel kezdd. A hangzást változtatja meg, nem a kompozíciót.",
-        "de": "Britischer Two-Tone-Ska der frühen Achtziger: Offbeat-Gitarre, Orgel-Shuffle, Walking Bass und kurze Bläserakzente. Beginne die Stilbeschreibung mit twotone. Verändert den Klang, nicht die Komposition."
+        "de": "Britischer Two-Tone-Ska der frühen Achtziger: Offbeat-Gitarre, Orgel-Shuffle, Walking Bass und kurze Bläserakzente. Beginne die Stilbeschreibung mit twotone. Verändert den Klang, nicht die Komposition.",
+        "sl": "Britanski two-tone ska iz zgodnjih osemdesetih: kitara na protidobe, orgelski shuffle, walking bas in sunki trobil. Slog začnite s twotone. Spremeni zvok, ne kompozicije."
       },
       "scales": {
         "nar": 1
@@ -915,7 +957,8 @@
         "ko": "키젠 음악",
         "pt": "Música de keygen",
         "hu": "Keygen-zene",
-        "de": "Keygen-Musik"
+        "de": "Keygen-Musik",
+        "sl": "Keygen glasba"
       },
       "description": {
         "en": "The chiptune and tracker sound of software keygens: bright square leads, arpeggios and punchy techno drums. Trained on instrumentals, so it suits songs without vocals. Changes both the composition and the sound.",
@@ -925,7 +968,8 @@
         "ko": "키젠의 칩튠과 트래커 사운드: 밝은 사각파 리드, 아르페지오, 펀치감 있는 테크노 드럼. 연주곡으로 학습해 보컬 없는 곡에 어울립니다. 작곡과 사운드를 모두 바꿉니다.",
         "pt": "O som chiptune e de tracker dos keygens de software: solos de onda quadrada brilhantes, arpejos e bateria techno com impacto. Treinada com instrumentais, por isso serve para músicas sem voz. Altera tanto a composição como o som.",
         "hu": "A szoftveres kulcsgenerátorok chiptune- és trackerhangzása: fényes négyszögjeles dallamok, arpeggiók és ütős technodobok. Hangszeres zenén tanították, így ének nélküli dalokhoz illik. A kompozíciót és a hangzást is megváltoztatja.",
-        "de": "Der Chiptune- und Tracker-Sound von Software-Keygens: helle Rechteckwellen-Leads, Arpeggios und druckvolle Techno-Drums. Mit Instrumentalstücken trainiert und daher für Songs ohne Gesang geeignet. Verändert sowohl die Komposition als auch den Klang."
+        "de": "Der Chiptune- und Tracker-Sound von Software-Keygens: helle Rechteckwellen-Leads, Arpeggios und druckvolle Techno-Drums. Mit Instrumentalstücken trainiert und daher für Songs ohne Gesang geeignet. Verändert sowohl die Komposition als auch den Klang.",
+        "sl": "Chiptune in tracker zvok programov keygen: svetle kvadratne melodije, arpeggii in udarni techno bobni. Trenirano na instrumentalih, zato ustreza pesmim brez vokala. Spremeni kompozicijo in zvok."
       },
       "scales": {
         "ar": 0.3,
@@ -959,7 +1003,8 @@
         "ko": "보컬 없는 연주곡",
         "pt": "Instrumental, sem voz",
         "hu": "Hangszeres, ének nélkül",
-        "de": "Instrumental, ohne Gesang"
+        "de": "Instrumental, ohne Gesang",
+        "sl": "Instrumental, brez glasu"
       },
       "description": {
         "en": "Keeps an instrumental really instrumental: without it, about half of the songs asked for without vocals still sing, hum or chant. Only for songs without lyrics - write section tags alone; arrangements come out a little simpler. Changes the composition, not the sound.",
@@ -969,7 +1014,8 @@
         "ko": "연주곡을 정말 목소리 없이 만듭니다: 이것 없이는 보컬 없이 요청한 곡의 약 절반이 노래하거나 허밍하거나 읊조립니다. 가사 없는 곡 전용으로, 가사에는 섹션 태그만 쓰세요. 편곡은 조금 단순해집니다. 음색이 아니라 작곡을 바꿉니다.",
         "pt": "Mantém um instrumental realmente instrumental: sem ela, cerca de metade das músicas pedidas sem voz ainda cantam, trauteiam ou entoam. Só para músicas sem letra - escrever apenas etiquetas de secção; os arranjos saem um pouco mais simples. Altera a composição, não o som.",
         "hu": "A hangszeres dal valóban ének nélkül marad: enélkül az ének nélkül kért dalok körülbelül felében mégis van ének, dúdolás vagy kántálás. Csak dalszöveg nélküli dalokhoz: kizárólag szakaszcímkéket adj meg. A hangszerelés valamivel egyszerűbb lesz. A kompozíciót változtatja meg, nem a hangzást.",
-        "de": "Hält Instrumentalstücke wirklich gesangsfrei: Ohne diese LoRA enthalten etwa die Hälfte der ohne Gesang angeforderten Songs doch Gesang, Summen oder Sprechgesang. Nur für Songs ohne Songtext: Schreib ausschließlich Abschnittstags. Die Arrangements fallen etwas einfacher aus. Verändert die Komposition, nicht den Klang."
+        "de": "Hält Instrumentalstücke wirklich gesangsfrei: Ohne diese LoRA enthalten etwa die Hälfte der ohne Gesang angeforderten Songs doch Gesang, Summen oder Sprechgesang. Nur für Songs ohne Songtext: Schreib ausschließlich Abschnittstags. Die Arrangements fallen etwas einfacher aus. Verändert die Komposition, nicht den Klang.",
+        "sl": "Poskrbi, da instrumental res ostane instrumental: brez nje približno polovica pesmi, zahtevanih brez vokala, še vedno poje, brunda ali skandira. Le za pesmi brez besedila – napišite samo oznake delov; aranžmaji so nekoliko preprostejši. Spremeni kompozicijo, ne zvoka."
       },
       "scales": {
         "ar": 1
@@ -996,7 +1042,8 @@
         "ko": "여성 보컬",
         "pt": "Feminina",
         "hu": "Női",
-        "de": "Weiblich"
+        "de": "Weiblich",
+        "sl": "Ženski"
       },
       "description": {
         "en": "One adult female lead, with the song's phrasing and timbre intact",
@@ -1006,7 +1053,8 @@
         "ko": "성인 여성 리드 보컬 한 명, 곡의 프레이징과 음색은 유지",
         "pt": "Uma voz principal feminina adulta, com o fraseado e o timbre da música intactos",
         "hu": "Egy felnőtt női szólóhang, a dal frazeálása és hangszíne változatlan marad",
-        "de": "Eine erwachsene weibliche Hauptstimme; die Phrasierung und Klangfarbe des Songs bleiben erhalten"
+        "de": "Eine erwachsene weibliche Hauptstimme; die Phrasierung und Klangfarbe des Songs bleiben erhalten",
+        "sl": "En odrasel ženski glavni glas, z ohranjenim fraziranjem in barvo pesmi"
       },
       "scales": {
         "ar": 1
@@ -1037,7 +1085,8 @@
         "ko": "남성 보컬",
         "pt": "Masculina",
         "hu": "Férfi",
-        "de": "Männlich"
+        "de": "Männlich",
+        "sl": "Moški"
       },
       "description": {
         "en": "One adult male lead, with the song's phrasing and timbre intact",
@@ -1047,7 +1096,8 @@
         "ko": "성인 남성 리드 보컬 한 명, 곡의 프레이징과 음색은 유지",
         "pt": "Uma voz principal masculina adulta, com o fraseado e o timbre da música intactos",
         "hu": "Egy felnőtt férfi szólóhang, a dal frazeálása és hangszíne változatlan marad",
-        "de": "Eine erwachsene männliche Hauptstimme; die Phrasierung und Klangfarbe des Songs bleiben erhalten"
+        "de": "Eine erwachsene männliche Hauptstimme; die Phrasierung und Klangfarbe des Songs bleiben erhalten",
+        "sl": "En odrasel moški glavni glas, z ohranjenim fraziranjem in barvo pesmi"
       },
       "scales": {
         "ar": 1
@@ -1078,7 +1128,8 @@
         "ko": "팝",
         "pt": "Pop",
         "hu": "Pop",
-        "de": "Pop"
+        "de": "Pop",
+        "sl": "Pop"
       },
       "description": {
         "en": "Clear hooks, crisp drums and a polished chorus",
@@ -1088,7 +1139,8 @@
         "ko": "선명한 훅, 또렷한 드럼, 세련된 후렴",
         "pt": "Ganchos claros, bateria nítida e um refrão polido",
         "hu": "Fogós dallamok, feszes dobok és csiszolt refrén",
-        "de": "Eingängige Hooks, knackige Drums und ein ausgefeilter Refrain"
+        "de": "Eingängige Hooks, knackige Drums und ein ausgefeilter Refrain",
+        "sl": "Jasni hooki, ostri bobni in izbrušen refren"
       },
       "scales": {
         "ar": 1
@@ -1119,7 +1171,8 @@
         "ko": "힙합",
         "pt": "Hip-hop",
         "hu": "Hip-hop",
-        "de": "Hip-Hop"
+        "de": "Hip-Hop",
+        "sl": "Hip-Hop"
       },
       "description": {
         "en": "Rapped verses, deep sub bass and nimble hats",
@@ -1129,7 +1182,8 @@
         "ko": "랩 벌스, 깊은 서브 베이스, 경쾌한 하이햇",
         "pt": "Estrofes em rap, sub-grave profundo e pratos ágeis",
         "hu": "Rappelt versszakok, mély szubbasszus és fürge lábcin",
-        "de": "Gerappte Strophen, tiefer Subbass und flinke Hi-Hats"
+        "de": "Gerappte Strophen, tiefer Subbass und flinke Hi-Hats",
+        "sl": "Repane kitice, globok sub bas in okretni hi-hati"
       },
       "scales": {
         "ar": 1
@@ -1160,7 +1214,8 @@
         "ko": "R&B",
         "pt": "R&B",
         "hu": "R&B",
-        "de": "R&B"
+        "de": "R&B",
+        "sl": "R&B"
       },
       "description": {
         "en": "Warm keys, deep pocket and fluid vocal phrasing",
@@ -1170,7 +1225,8 @@
         "ko": "따뜻한 건반, 깊은 그루브, 유려한 보컬",
         "pt": "Teclados quentes, groove bem assente e fraseado vocal fluido",
         "hu": "Meleg billentyűshangzás, mélyen lüktető groove és gördülékeny énekfrazeálás",
-        "de": "Warme Keys, satt sitzender Groove und fließende Gesangsphrasierung"
+        "de": "Warme Keys, satt sitzender Groove und fließende Gesangsphrasierung",
+        "sl": "Topli klaviaturni zvoki, globok groove in tekoče vokalno fraziranje"
       },
       "scales": {
         "ar": 1
@@ -1201,7 +1257,8 @@
         "ko": "인디 록",
         "pt": "Indie rock",
         "hu": "Indie rock",
-        "de": "Indie-Rock"
+        "de": "Indie-Rock",
+        "sl": "Indie rock"
       },
       "description": {
         "en": "Chiming guitars, moving bass and a human drum kit",
@@ -1211,7 +1268,8 @@
         "ko": "맑게 울리는 기타, 움직이는 베이스, 사람 냄새 나는 드럼",
         "pt": "Guitarras cintilantes, baixo em movimento e uma bateria humana",
         "hu": "Csengő gitárok, mozgalmas basszus és élő hatású dobjáték",
-        "de": "Klingelnde Gitarren, bewegter Bass und natürlich gespielte Drums"
+        "de": "Klingelnde Gitarren, bewegter Bass und natürlich gespielte Drums",
+        "sl": "Zvončkljajoče kitare, gibljiv bas in človeški bobni"
       },
       "scales": {
         "ar": 1
@@ -1242,7 +1300,8 @@
         "ko": "팝 펑크",
         "pt": "Pop punk",
         "hu": "Pop-punk",
-        "de": "Pop-Punk"
+        "de": "Pop-Punk",
+        "sl": "Pop punk"
       },
       "description": {
         "en": "Palm-muted power chords and driving chorus drums",
@@ -1252,7 +1311,8 @@
         "ko": "팜뮤트 파워 코드와 몰아치는 후렴 드럼",
         "pt": "Power chords abafados com a palma e bateria de refrão a empurrar",
         "hu": "Tenyérrel tompított power akkordok és lendületes dobok a refrénben",
-        "de": "Mit der Handkante gedämpfte Powerchords und treibende Drums im Refrain"
+        "de": "Mit der Handkante gedämpfte Powerchords und treibende Drums im Refrain",
+        "sl": "Utišani power akordi in gonilni bobni v refrenu"
       },
       "scales": {
         "ar": 1
@@ -1283,7 +1343,8 @@
         "ko": "메탈",
         "pt": "Metal",
         "hu": "Metál",
-        "de": "Metal"
+        "de": "Metal",
+        "sl": "Metal"
       },
       "description": {
         "en": "Heavy guitar riffs, tight kicks and big melodic choruses",
@@ -1293,7 +1354,8 @@
         "ko": "묵직한 기타 리프, 타이트한 킥, 웅장한 멜로디 후렴",
         "pt": "Riffs pesados de guitarra, bombos secos e grandes refrães melódicos",
         "hu": "Súlyos gitárriffek, feszes lábdob és nagy ívű, dallamos refrének",
-        "de": "Schwere Gitarrenriffs, straffe Bassdrum-Schläge und große melodische Refrains"
+        "de": "Schwere Gitarrenriffs, straffe Bassdrum-Schläge und große melodische Refrains",
+        "sl": "Težki kitarski rifi, tesni bas bobni in veliki melodični refreni"
       },
       "scales": {
         "ar": 1
@@ -1324,7 +1386,8 @@
         "ko": "컨트리",
         "pt": "Country",
         "hu": "Country",
-        "de": "Country"
+        "de": "Country",
+        "sl": "Country"
       },
       "description": {
         "en": "Acoustic strum, twangy fills and an easy backbeat",
@@ -1334,7 +1397,8 @@
         "ko": "어쿠스틱 스트럼, 트왱한 필, 편안한 백비트",
         "pt": "Guitarra acústica rasgada, floreados com twang e um backbeat descontraído",
         "hu": "Pengetett akusztikus gitár, jellegzetes twangos díszítések és laza backbeat",
-        "de": "Geschrammelte Akustikgitarre, Fills mit Twang und ein entspannter Backbeat"
+        "de": "Geschrammelte Akustikgitarre, Fills mit Twang und ein entspannter Backbeat",
+        "sl": "Akustično brenkanje, twangy vložki in sproščen backbeat"
       },
       "scales": {
         "ar": 1
@@ -1365,7 +1429,8 @@
         "ko": "어쿠스틱 포크",
         "pt": "Folk acústico",
         "hu": "Akusztikus folk",
-        "de": "Akustischer Folk"
+        "de": "Akustischer Folk",
+        "sl": "Akustični folk"
       },
       "description": {
         "en": "Fingerpicked strings and a warm small-room performance",
@@ -1375,7 +1440,8 @@
         "ko": "핑거피킹과 따뜻한 작은 방 연주",
         "pt": "Cordas dedilhadas e uma interpretação quente de sala pequena",
         "hu": "Ujjal pengetett húrok és egy kis helyiség bensőséges, meleg hangulata",
-        "de": "Gezupfte Saiten und eine warme, intime Darbietung wie in einem kleinen Raum"
+        "de": "Gezupfte Saiten und eine warme, intime Darbietung wie in einem kleinen Raum",
+        "sl": "Strune, brenkane s prsti, in topla izvedba v majhnem prostoru"
       },
       "scales": {
         "ar": 1
@@ -1406,7 +1472,8 @@
         "ko": "하우스",
         "pt": "House",
         "hu": "House",
-        "de": "House"
+        "de": "House",
+        "sl": "House"
       },
       "description": {
         "en": "Steady club kick, offbeat hats and a rolling bass line",
@@ -1416,7 +1483,8 @@
         "ko": "일정한 클럽 킥, 오프비트 하이햇, 굴러가는 베이스",
         "pt": "Bombo de discoteca constante, pratos em contratempo e uma linha de baixo a rolar",
         "hu": "Egyenletes klubos lábdob, ellenütemes lábcin és gördülő basszusmenet",
-        "de": "Gleichmäßige Club-Kick, Offbeat-Hi-Hats und eine rollende Basslinie"
+        "de": "Gleichmäßige Club-Kick, Offbeat-Hi-Hats und eine rollende Basslinie",
+        "sl": "Enakomeren klubski kick, hi-hati na protidobe in valoviti bas"
       },
       "scales": {
         "ar": 1
@@ -1447,7 +1515,8 @@
         "ko": "디스코 펑크",
         "pt": "Disco funk",
         "hu": "Disco funk",
-        "de": "Disco-Funk"
+        "de": "Disco-Funk",
+        "sl": "Disco funk"
       },
       "description": {
         "en": "Elastic bass, clipped guitar and bright dance-floor strings",
@@ -1457,7 +1526,8 @@
         "ko": "탄력 있는 베이스, 커팅 기타, 화려한 댄스 스트링",
         "pt": "Baixo elástico, guitarra cortada e cordas luminosas de pista de dança",
         "hu": "Rugalmas basszus, rövid gitárütések és csillogó diszkóvonósok",
-        "de": "Federnder Bass, kurz angeschlagene Gitarren und glänzende Disco-Streicher"
+        "de": "Federnder Bass, kurz angeschlagene Gitarren und glänzende Disco-Streicher",
+        "sl": "Prožen bas, odsekana kitara in svetla plesna godala"
       },
       "scales": {
         "ar": 1
@@ -1488,7 +1558,8 @@
         "ko": "K-pop",
         "pt": "K-pop",
         "hu": "K-pop",
-        "de": "K-Pop"
+        "de": "K-Pop",
+        "sl": "K-pop"
       },
       "description": {
         "en": "Sharp synth hooks, tight edits and a big chorus lift",
@@ -1498,7 +1569,8 @@
         "ko": "날카로운 신스 훅, 타이트한 편집, 후렴의 큰 상승",
         "pt": "Ganchos de sintetizador afiados, cortes precisos e um grande impulso no refrão",
         "hu": "Éles szintetizátoros dallamok, precíz vágások és nagy lendületű refrén",
-        "de": "Markante Synthesizer-Hooks, präzise Schnitte und ein Refrain, der richtig abhebt"
+        "de": "Markante Synthesizer-Hooks, präzise Schnitte und ein Refrain, der richtig abhebt",
+        "sl": "Ostri sintetizatorski hooki, tesni rezi in velik dvig v refrenu"
       },
       "scales": {
         "ar": 1
@@ -1529,7 +1601,8 @@
         "ko": "레게톤",
         "pt": "Reggaeton",
         "hu": "Reggaeton",
-        "de": "Reggaeton"
+        "de": "Reggaeton",
+        "sl": "Reggaeton"
       },
       "description": {
         "en": "Dembow drums, rounded sub bass and clipped melodic hooks",
@@ -1539,7 +1612,8 @@
         "ko": "뎀보우 드럼, 둥근 서브 베이스, 끊어지는 멜로디 훅",
         "pt": "Bateria dembow, sub-grave arredondado e ganchos melódicos cortados",
         "hu": "Dembow dobritmus, kerek szubbasszus és rövid, fogós dallamok",
-        "de": "Dembow-Drums, runder Subbass und kurze melodische Hooks"
+        "de": "Dembow-Drums, runder Subbass und kurze melodische Hooks",
+        "sl": "Bobni dembow, zaobljen sub bas in odsekani melodični hooki"
       },
       "scales": {
         "ar": 1
@@ -1570,7 +1644,8 @@
         "ko": "아프로비트",
         "pt": "Afrobeats",
         "hu": "Afrobeats",
-        "de": "Afrobeats"
+        "de": "Afrobeats",
+        "sl": "Afrobeats"
       },
       "description": {
         "en": "Interlocking percussion, melodic bass and buoyant guitar",
@@ -1580,7 +1655,8 @@
         "ko": "얽히는 퍼커션, 멜로딕한 베이스, 경쾌한 기타",
         "pt": "Percussão entrelaçada, baixo melódico e guitarra leve",
         "hu": "Egymásba fonódó ütőhangszólamok, dallamos basszus és könnyed gitár",
-        "de": "Verzahnte Percussion, melodischer Bass und beschwingte Gitarre"
+        "de": "Verzahnte Percussion, melodischer Bass und beschwingte Gitarre",
+        "sl": "Prepletena tolkala, melodični bas in razigrana kitara"
       },
       "scales": {
         "ar": 1
@@ -1611,7 +1687,8 @@
         "ko": "로파이",
         "pt": "Lo-fi",
         "hu": "Lo-fi",
-        "de": "Lo-Fi"
+        "de": "Lo-Fi",
+        "sl": "Lo-fi"
       },
       "description": {
         "en": "Soft swung drums, mellow keys and gentle tape warmth",
@@ -1621,7 +1698,8 @@
         "ko": "부드러운 스윙 드럼, 차분한 건반, 따뜻한 테이프 질감",
         "pt": "Bateria suave com swing, teclados amenos e um calor suave de fita",
         "hu": "Lágy, swinges dobok, tompa billentyűhangok és finom szalagmelegség",
-        "de": "Sanft swingende Drums, weiche Keys und dezente Bandsättigung"
+        "de": "Sanft swingende Drums, weiche Keys und dezente Bandsättigung",
+        "sl": "Mehki zamaknjeni bobni, mile klaviature in nežna toplina traku"
       },
       "scales": {
         "ar": 1
@@ -1653,17 +1731,19 @@
         "ko": "쇼파르",
         "pt": "Shofar",
         "hu": "Sófár",
-        "de": "Schofar"
+        "de": "Schofar",
+        "sl": "Šofar"
       },
       "description": {
-        "en": "Start the style description with shofar. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Начните описание стиля с shofar. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "在风格描述开头加上 shofar。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "スタイル説明の先頭に shofar を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "스타일 설명을 shofar(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Comece a descrição do estilo com shofar. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "A stílusleírás elejére írja be: shofar. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Beginne die Stilbeschreibung mit shofar. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Start the style description with shofar. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Начните описание стиля с shofar. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "在风格描述开头加上 shofar。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "スタイル説明の先頭に shofar を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "스타일 설명을 shofar(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Comece a descrição do estilo com shofar. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "A stílusleírás elejére írja be: shofar. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Beginne die Stilbeschreibung mit shofar. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Opis sloga začnite s shofar. Z notnim zapisom ABC nastavite AR na 0.5 ali manj. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 1,
@@ -1693,17 +1773,19 @@
         "ko": "두둑",
         "pt": "Duduk",
         "hu": "Duduk",
-        "de": "Duduk"
+        "de": "Duduk",
+        "sl": "Duduk"
       },
       "description": {
-        "en": "Start the style description with duduk. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Начните описание стиля с duduk. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "在风格描述开头加上 duduk。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "スタイル説明の先頭に duduk を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "스타일 설명을 duduk(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Comece a descrição do estilo com duduk. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "A stílusleírás elejére írja be: duduk. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Beginne die Stilbeschreibung mit duduk. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Start the style description with duduk. With an ABC score, set AR to 0.5 or less. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Начните описание стиля с duduk. С партитурой ABC используйте AR не выше 0,5. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "在风格描述开头加上 duduk。使用 ABC 乐谱时，将 AR 设为 0.5 或更低。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "スタイル説明の先頭に duduk を追加してください。ABC 楽譜を使う場合は AR を 0.5 以下に設定してください。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "스타일 설명을 duduk(으)로 시작하세요. ABC 악보를 사용할 때는 AR을 0.5 이하로 설정하세요. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Comece a descrição do estilo com duduk. Com uma partitura ABC, ajuste o AR para 0,5 ou menos. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "A stílusleírás elejére írja be: duduk. ABC-kotta használatakor állítsa az AR értékét legfeljebb 0,5-re. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Beginne die Stilbeschreibung mit duduk. Stelle AR bei einer ABC-Partitur auf höchstens 0,5. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Opis sloga začnite z duduk. Z notnim zapisom ABC nastavite AR na 0.5 ali manj. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 1,
@@ -1732,17 +1814,19 @@
         "ko": "러시아어 콘트랄토 · 154 Hz",
         "pt": "Contralto russo · 154 Hz",
         "hu": "Orosz alt · 154 Hz",
-        "de": "Russischer Alt · 154 Hz"
+        "de": "Russischer Alt · 154 Hz",
+        "sl": "Ruski kontraalt · 154 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
@@ -1771,17 +1855,19 @@
         "ko": "러시아어 콘트랄토 · 167 Hz",
         "pt": "Contralto russo · 167 Hz",
         "hu": "Orosz alt · 167 Hz",
-        "de": "Russischer Alt · 167 Hz"
+        "de": "Russischer Alt · 167 Hz",
+        "sl": "Ruski kontraalt · 167 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
@@ -1810,17 +1896,19 @@
         "ko": "러시아어 콘트랄토 · 171 Hz",
         "pt": "Contralto russo · 171 Hz",
         "hu": "Orosz alt · 171 Hz",
-        "de": "Russischer Alt · 171 Hz"
+        "de": "Russischer Alt · 171 Hz",
+        "sl": "Ruski kontraalt · 171 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
@@ -1849,17 +1937,19 @@
         "ko": "러시아어 바리테너 · 117 Hz",
         "pt": "Baritenor russo · 117 Hz",
         "hu": "Orosz baritenor · 117 Hz",
-        "de": "Russischer Baritenor · 117 Hz"
+        "de": "Russischer Baritenor · 117 Hz",
+        "sl": "Ruski bariton-tenor · 117 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
@@ -1888,17 +1978,19 @@
         "ko": "러시아어 바리테너 · 127 Hz",
         "pt": "Baritenor russo · 127 Hz",
         "hu": "Orosz baritenor · 127 Hz",
-        "de": "Russischer Baritenor · 127 Hz"
+        "de": "Russischer Baritenor · 127 Hz",
+        "sl": "Ruski bariton-tenor · 127 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
@@ -1927,17 +2019,19 @@
         "ko": "러시아어 베이스 · 82 Hz",
         "pt": "Baixo russo · 82 Hz",
         "hu": "Orosz basszus · 82 Hz",
-        "de": "Russischer Bass · 82 Hz"
+        "de": "Russischer Bass · 82 Hz",
+        "sl": "Ruski bas · 82 Hz"
       },
       "description": {
-        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified. Non-commercial use only (CC BY-NC 4.0).",
-        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена. Только для некоммерческого использования (CC BY-NC 4.0).",
-        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。仅限非商业使用（CC BY-NC 4.0）。",
-        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。非商用利用のみ（CC BY-NC 4.0）。",
-        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다. 비상업적 용도로만 사용하세요(CC BY-NC 4.0).",
-        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada. Apenas para uso não comercial (CC BY-NC 4.0).",
-        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve. Kizárólag nem kereskedelmi célra (CC BY-NC 4.0).",
-        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft. Nur für nicht kommerzielle Nutzung (CC BY-NC 4.0)."
+        "en": "Shapes the timbre toward Russian speech. No trigger word. The author lists YuE2 3B, IRA and IRAE; Studio compatibility is not yet verified.",
+        "ru": "Придаёт голосу тембр русской речи. Триггер не нужен. Автор указывает YuE2 3B, IRA и IRAE; совместимость в Studio пока не проверена.",
+        "zh": "塑造俄语口语音色，无需触发词。 作者列出的基座为 YuE2 3B、IRA 和 IRAE；尚未验证 Studio 兼容性。",
+        "ja": "ロシア語の話し声に近い音色にします。トリガーワードは不要です。 作者が挙げるベースは YuE2 3B、IRA、IRAE です。Studio での互換性は未検証です。",
+        "ko": "러시아어 말소리에 가까운 음색을 더합니다. 트리거 단어는 필요하지 않습니다. 제작자가 명시한 기반 모델은 YuE2 3B, IRA, IRAE입니다. Studio 호환성은 아직 확인되지 않았습니다.",
+        "pt": "Aproxima o timbre da fala em russo. Não requer palavra de ativação. O autor indica YuE2 3B, IRA e IRAE; a compatibilidade no Studio ainda não foi verificada.",
+        "hu": "Az orosz beszédhanghoz közelíti a hangszínt. Nincs szükség aktiválószóra. A szerző a YuE2 3B, IRA és IRAE alapmodelleket adja meg; a Studio-kompatibilitás még nincs ellenőrizve.",
+        "de": "Formt die Stimmfarbe in Richtung russischer Sprechstimme. Kein Auslösewort nötig. Der Autor nennt YuE2 3B, IRA und IRAE als Basismodelle; die Kompatibilität mit Studio ist noch nicht geprüft.",
+        "sl": "Barvo usmeri k ruskemu govoru. Brez sprožilne besede. Avtor navaja YuE2 3B, IRA in IRAE; združljivost s studiem še ni preverjena."
       },
       "scales": {
         "ar": 0.45,
