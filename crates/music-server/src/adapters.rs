@@ -1280,7 +1280,7 @@ fn describe_hub_file(
         Ok(header) => header,
         Err(error) => return (AdapterWeights::refused(&format!("unreadable header: {error:#}")), Vec::new()),
     };
-    match hub_file_target(header, family, config, repo_base) {
+    match hub_file_target(header, family, config, repo_base, crate::music_recipes::flash_hub_header) {
         Ok((format, model, slots)) => (AdapterWeights { format: Some(format), model, problem: None }, slots),
         Err(error) => (AdapterWeights::refused(&format!("{error:#}")), Vec::new()),
     }
@@ -1291,10 +1291,11 @@ fn hub_file_target(
     family: &str,
     config: &HubConfig,
     repo_base: Option<bool>,
+    flash_policy: impl FnOnce(&BTreeMap<String, Value>, u64) -> Result<(&'static str, bool)>,
 ) -> Result<(String, Option<String>, Vec<String>)> {
     if family == FLASH_HUB_FAMILY {
         let tensors = header.tensors.into_iter().collect();
-        let (kind, dit) = crate::music_recipes::flash_hub_header(&tensors, header.payload)
+        let (kind, dit) = flash_policy(&tensors, header.payload)
             .context("invalid or unsupported native Flash LM or DiT adapter")?;
         let slot = if dit { "dit" } else { "lm" };
         return Ok((kind.into(), None, vec![slot.into()]));
@@ -2202,6 +2203,29 @@ mod tests {
             fs::write(&stage, &bytes).unwrap();
             assert!(flash.publish_catalogue_adapter(&plan).unwrap());
             assert!(flash_file_matches(&target, &hash, false));
+        }
+    }
+
+    #[test]
+    fn flash_hub_preserves_kind_and_slot_under_a_permissive_policy() {
+        let config = HubConfig::default();
+        for (module, slot) in [("blk.0.attn_q", "lm"), ("backbone.layer.1.gdn.qkv", "dit")] {
+            for kind in ["lora", "dora", "lokr"] {
+                let (mut tensors, payload) = flash_hub_fixture(module, kind);
+                // Native validation checks the declared kind against every tensor site.
+                tensors.insert("__metadata__".into(), serde_json::json!({"format": format!("flash-{slot}-{kind}-v1")}));
+                let header = HubHeader { tensors: tensors.into_iter().collect(), payload };
+                let (format, model, slots) = hub_file_target(
+                    header, FLASH_HUB_FAMILY, &config, None,
+                    |tensors, payload| {
+                        let dit = crate::music_recipes::adapter::validate(tensors, payload)?;
+                        Ok((kind, dit))
+                    },
+                ).unwrap();
+                assert_eq!(format, kind);
+                assert_eq!(slots, [slot]);
+                assert!(model.is_none());
+            }
         }
     }
 
