@@ -9,7 +9,7 @@ const en = {
   own: 'Own',
 };
 
-export const songListBadges: Record<Language, typeof en> = {
+export const songListBadges: Record<Language | 'sl', typeof en> = {
   en,
   ru: {
     full: 'Исходные',
@@ -66,5 +66,13 @@ export const songListBadges: Record<Language, typeof en> = {
     fast: 'Schnell',
     import: 'Import',
     own: 'Eigen',
+  },
+  sl: {
+    full: 'Polni',
+    balanced: 'Uravnotežen',
+    light: 'Lahek',
+    fast: 'Hiter',
+    import: 'Uvoz',
+    own: 'Lasten',
   },
 };
