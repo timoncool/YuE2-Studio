@@ -89,6 +89,7 @@ function stringMetadata(metadata: Record<string, unknown> | null | undefined, ke
 
 /** The one user of this desktop studio; every song in its library is theirs. */
 export const LOCAL_USER_ID = 'local-studio';
+export const aceMusicEngineName = 'acemusic.cpp';
 
 /** Engine IDs persisted by the standalone studios survive library migration. */
 export function nativeMusicEngineName(id: string | undefined): string {
@@ -97,7 +98,7 @@ export function nativeMusicEngineName(id: string | undefined): string {
     case 'minimaxmusic-cpp': return 'MiniMax Music 3';
     case 'audio.cpp': return 'audio.cpp';
     case 'hotstep': return 'HOT-Step';
-    case 'acemusic-cpp': return 'Serveurperso · acemusic.cpp';
+    case 'acemusic-cpp': return aceMusicEngineName;
     case 'recipe-v1': return 'Studio Runtime';
     default: return 'YuE2';
   }

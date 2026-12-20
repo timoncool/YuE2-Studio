@@ -5,9 +5,19 @@ import { createRoot } from 'react-dom/client';
 import { afterEach, expect, test, vi } from 'vitest';
 import { readFileSync } from 'node:fs';
 import type { ProfileMusicEngine } from '../types';
-import { nativeGenerationSettings, savedMusicProfile, useNativeMusicProfiles } from './nativeMusicProfiles';
+import { nativeMusicEngineName } from './nativeLibrary';
+import { nativeGenerationSettings, profileMusicEngines, savedMusicProfile, useNativeMusicProfiles } from './nativeMusicProfiles';
 import { generationSeedText, reuseGenerationSettings, savedSongDuration } from './generationInputs';
 import { reuseRecipeInputs, type MusicRecipe } from './musicRecipes';
+
+test.each([
+  ['acemusic-cpp', 'acemusic.cpp'],
+  ['audio.cpp', 'audio.cpp'],
+  ['acestep-cpp', 'ACE-Step'],
+] as const)('library and profiles display %s as %s', (engine, name) => {
+  expect(nativeMusicEngineName(engine)).toBe(name);
+  expect(profileMusicEngines[engine]).toBe(name);
+});
 
 test('separate lyric guidance is opt-in and scoped to supported HOT-Step requests', () => {
   const settings = { guidance_scale: '1.6', cfg_lyrics: '0' };
@@ -102,6 +112,8 @@ test('switching to a Flash profile and back keeps the original ACE draft separat
     await act(async () => profiles.set('duration_seconds', '160'));
     await act(async () => profiles.select(ace, ace));
     await render(ace);
+    expect(profiles.selectedId).toBe(ace);
+    expect(profiles.selectedByEngine[flash]).toBe(flash);
     expect(profiles.settings).toEqual({ duration_seconds: '147.5', seed: '0', steps: '12', guidance_scale: '7' });
     expect(original).toEqual({ duration: '147.5', seed: '0', inference_steps: 12, guidance_scale: 7 });
   } finally {

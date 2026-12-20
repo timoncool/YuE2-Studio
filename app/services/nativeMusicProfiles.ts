@@ -1,12 +1,13 @@
 import { useEffect, useState } from 'react';
 import type { MusicEngine, NativeMusicEngine, ProfileMusicEngine, YueRequest } from '../types';
 import { apiUrl } from './apiBase';
+import { aceMusicEngineName } from './nativeLibrary';
 import { generationSeedText, pinnedGenerationSeed, savedSongDuration } from './generationInputs';
 import type { InstalledAdapter } from './adapters';
 import { managedRecipe, recipeCatalogue, type MusicRecipe, type RecipeParameters } from './musicRecipes';
 
 export const nativeEngines = { 'minimaxmusic-cpp': 'MiniMax Music3', 'acestep-cpp': 'ACE-Step', hotstep: 'HOT-Step',
-  'acemusic-cpp': 'Serveurperso · acemusic.cpp', 'recipe-v1': 'Studio Runtime' } as const;
+  'acemusic-cpp': aceMusicEngineName, 'recipe-v1': 'Studio Runtime' } as const;
 export const profileMusicEngines = { ...nativeEngines, 'audio.cpp': 'audio.cpp' } as const;
 export const audioCppMiniMax = 'minimax_music3';
 export const isNativeMusicEngine = (value: unknown): value is NativeMusicEngine =>

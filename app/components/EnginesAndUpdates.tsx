@@ -9,6 +9,7 @@ import { RefreshCw } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
 import { catalogueActions, componentCatalogueStrings, engineCardStrings, enginePageStrings, modelPageLabels } from '../i18n/enginePage';
 import { apiUrl } from '../services/apiBase';
+import { aceMusicEngineName } from '../services/nativeLibrary';
 import type { PairStatus } from '../services/musicPair';
 import { queryClient, SELF_READ, useCatalogue, useSetupStatus, useStudioConnection, type CatalogueModel } from '../services/studioQueries';
 import { restartOrRecheck } from '../services/studioRestart';
@@ -40,7 +41,7 @@ const engineNames = {
   'minimaxmusic-cpp': 'minimaxmusic.cpp',
   'audio.cpp': 'audio.cpp',
   hotstep: 'HOT-Step',
-  'acemusic-cpp': 'Serveurperso · acemusic.cpp',
+  'acemusic-cpp': aceMusicEngineName,
   'recipe-v1': 'Studio Runtime',
   rvc: 'RVC',
 };
