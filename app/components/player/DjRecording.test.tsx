@@ -435,21 +435,133 @@ describe('DJ deck requests', () => {
     expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
   });
 
-  it('does not reuse a previous menu deck on ordinary entry or remember the ordinary initial track for a later first B', async () => {
-    const library = [currentSong, requestedSong];
-    await openFromMenu(requestedSong, 'B', library);
-    await closeToLibrary();
+  const openFromSidebar = async (library: Song[], initialSong = currentSong, strict = false) => {
     await act(async () => {
       setDjModeOn(true);
-      root.render(view(library));
+      const screen = view(library, initialSong);
+      root.render(strict ? <React.StrictMode>{screen}</React.StrictMode> : screen);
     });
-    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(currentSong, library);
-    expect(deckB.load).toHaveBeenCalledTimes(1);
+  };
+  const advance = async (side: 'A' | 'B') => {
+    const seek = host.querySelector(`[aria-label="Seek deck ${side}"]`)!;
+    await act(async () => seek.dispatchEvent(new KeyboardEvent('keydown', { key: 'ArrowRight', bubbles: true })));
+  };
+
+  it('restores both paused decks across sidebar visits and replaces only the next requested deck', async () => {
+    const next = { ...currentSong, id: 'next', title: 'Next', audioUrl: '/next.wav' };
+    const library = [currentSong, requestedSong, next];
+    await openFromMenu(currentSong, 'A', library);
+    await advance('A');
+    await closeToLibrary();
+    await openFromMenu(requestedSong, 'B', library);
+    await advance('B');
+    await advance('B');
+    await act(async () => playButton('B').click());
     await closeToLibrary();
 
+    await openFromSidebar(library, next, true);
+    expect(deckA.load.mock.calls.slice(2)).toEqual([[currentSong, library], [currentSong, library]]);
+    expect(deckB.load.mock.calls.slice(1)).toEqual([[requestedSong, library], [requestedSong, library]]);
+    expect(deckA.seek.mock.calls.slice(2)).toEqual([[5], [5]]);
+    expect(deckB.seek.mock.calls.slice(2)).toEqual([[10], [10]]);
+    expect(playButton('A').textContent?.trim()).toBe('PLAY');
+    expect(playButton('B').textContent?.trim()).toBe('PLAY');
+    expect(deckA.toggle).not.toHaveBeenCalled();
+    expect(deckB.toggle).toHaveBeenCalledTimes(1);
+    await advance('B');
+    await closeToLibrary();
+
+    await openFromSidebar(library, next);
+    expect(deckA.load).toHaveBeenCalledTimes(5);
+    expect(deckA.load).toHaveBeenLastCalledWith(currentSong, library);
+    expect(deckB.load).toHaveBeenCalledTimes(4);
+    expect(deckB.load).toHaveBeenLastCalledWith(requestedSong, library);
+    expect(host.querySelector('[aria-label="Seek deck B"]')?.getAttribute('aria-valuenow')).toBe('15');
+    await closeToLibrary();
+
+    await openFromMenu(next, 'A', library);
+    expect(deckA.load).toHaveBeenCalledTimes(6);
+    expect(deckA.load).toHaveBeenLastCalledWith(next, library);
+    expect(host.querySelector('[aria-label="Seek deck A"]')?.getAttribute('aria-valuenow')).toBe('0');
+    expect(deckB.seek).toHaveBeenLastCalledWith(15);
+    await act(async () => queueDjLoad(currentSong.id, 'A'));
+    expect(deckA.load).toHaveBeenLastCalledWith(currentSong, library);
+    expect(deckB.load).toHaveBeenCalledTimes(5);
+  });
+
+  it('keeps A empty when only B was loaded before sidebar entry', async () => {
+    const library = [currentSong, requestedSong];
     await openFromMenu(requestedSong, 'B', library);
+    await advance('B');
+    await closeToLibrary();
+    await openFromSidebar(library);
+    expect(deckA.load).not.toHaveBeenCalled();
+    expect(deckB.load.mock.calls).toEqual([[requestedSong, library], [requestedSong, library]]);
+    expect(deckB.seek.mock.calls).toEqual([[5], [5]]);
+  });
+
+  it('remembers the initial track from a fresh sidebar visit for a later B request', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromSidebar(library);
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(currentSong, library);
+    await advance('A');
+    await closeToLibrary();
+    await openFromMenu(requestedSong, 'B', library);
+    expect(deckA.load.mock.calls).toEqual([[currentSong, library], [currentSong, library]]);
+    expect(deckA.seek.mock.calls).toEqual([[5], [5]]);
+    expect(deckB.load).toHaveBeenCalledExactlyOnceWith(requestedSong, library);
+  });
+
+  it.each(['deleted', 'failed'])('does not substitute the current song for a %s sidebar snapshot', async state => {
+    await openFromSidebar([currentSong, requestedSong]);
+    await closeToLibrary();
+    const library: Song[] = [requestedSong];
+    if (state === 'failed') library.push({ ...currentSong, stage: 'failed' });
+    await openFromSidebar(library, requestedSong);
     expect(deckA.load).toHaveBeenCalledTimes(1);
-    expect(deckB.load).toHaveBeenCalledTimes(2);
+    expect(playButton('A').disabled).toBe(true);
+    await closeToLibrary();
+    await openFromSidebar(library, requestedSong);
+    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, library);
+  });
+
+  it('restores the player’s temporary stem and position after a fresh sidebar entry', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromSidebar(library, nativeStem);
+    expect(deckA.load).toHaveBeenCalledExactlyOnceWith(nativeStem, library);
+    expect(probeNativeStem).not.toHaveBeenCalled();
+    await advance('A');
+    await closeToLibrary();
+
+    await openFromSidebar(library, requestedSong);
+    expect(probeNativeStem).toHaveBeenCalledExactlyOnceWith(nativeStem.audioUrl, expect.objectContaining({ method: 'HEAD' }));
+    expect(deckA.load).toHaveBeenCalledTimes(2);
+    expect(deckA.load).toHaveBeenLastCalledWith(expect.objectContaining({ id: nativeStem.id, audioUrl: nativeStem.audioUrl }), library);
+    expect(deckA.seek.mock.calls).toEqual([[5], [5]]);
+    expect(playButton('A').textContent?.trim()).toBe('PLAY');
+    expect(deckB.load).not.toHaveBeenCalled();
+  });
+
+  it('rechecks a temporary stem on each sidebar return without overriding a newer load', async () => {
+    const library = [currentSong, requestedSong];
+    await openFromMenu(nativeStem, 'A', library);
+    await advance('A');
+    await closeToLibrary();
+    await openFromSidebar(library);
+    expect(deckA.load).toHaveBeenCalledTimes(2);
+    expect(deckA.load).toHaveBeenLastCalledWith(expect.objectContaining({ id: nativeStem.id }), library);
+    expect(deckA.seek.mock.calls).toEqual([[5], [5]]);
+    await closeToLibrary();
+
+    let finish!: (response: Response) => void;
+    probeNativeStem.mockReturnValueOnce(new Promise(resolve => { finish = resolve; }));
+    await openFromSidebar(library);
+    expect(probeNativeStem).toHaveBeenCalledTimes(3);
+    await act(async () => queueDjLoad(requestedSong.id, 'A'));
+    await act(async () => finish(new Response(null, { status: 200 })));
+    expect(deckA.load).toHaveBeenCalledTimes(3);
+    expect(deckA.load).toHaveBeenLastCalledWith(requestedSong, library);
+    expect(deckA.seek).toHaveBeenCalledTimes(2);
   });
 
   it.each([

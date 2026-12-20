@@ -24,6 +24,7 @@ import { ErrorNote } from '../kit/ErrorNote';
 const useDj = () => djStrings[useI18n().language];
 
 type DeckIndex = 0 | 1;
+type DjEntry = { load?: DjLoad; A?: DjDeckResume; B?: DjDeckResume };
 type StemLoad = {
   refresh?: { failed: boolean };
   applyInitial?: () => void;
@@ -401,7 +402,7 @@ export const DjMode: React.FC<{
   const statusRequest = useRef(0);
   const stemLoads = useRef<Partial<Record<DeckIndex, StemLoad>>>({});
   const nativeStemChecks = useRef<Partial<Record<DeckIndex, AbortController>>>({});
-  const entry = useRef<{ load: DjLoad | null; resume?: DjDeckResume } | null>(null);
+  const entry = useRef<DjEntry | null>(null);
   const temporaryStems = useRef([false, false]);
   const tick = useRef<() => void>(() => {});
   const leaveFromKeyboard = useRef<() => void>(() => {});
@@ -489,13 +490,18 @@ export const DjMode: React.FC<{
     else delete stemLoads.current[index];
   };
 
-  const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string,
-    { directSong, resume }: { directSong?: Song; resume?: DjDeckResume } = {},
-  ) => {
+  const identifyTrack = (songId: string) => {
     const inLibrary = library.some(candidate => candidate.id === songId);
     // The player identifies its temporary native stems as sourceId#stem.
     const separator = songId.lastIndexOf('#');
     const isNativeStem = !inLibrary && separator > 0 && separator < songId.length - 1;
+    return { inLibrary, separator, isNativeStem };
+  };
+
+  const requestDeckLoad = (target: DjMixer, index: DeckIndex, songId: string,
+    { directSong, resume }: { directSong?: Song; resume?: DjDeckResume } = {},
+  ) => {
+    const { inLibrary, separator, isNativeStem } = identifyTrack(songId);
     const song = libraryPlayable.find(candidate => candidate.id === songId)
       ?? (!inLibrary && !isNativeStem ? directSong : undefined);
     if (song) {
@@ -552,14 +558,16 @@ export const DjMode: React.FC<{
       });
   };
 
-  const applyDjLoad = useEffectEvent((target: DjMixer, request: DjLoad | null, resume?: DjDeckResume) => {
-    if (!request) {
-      if (initialSong?.audioUrl) loadDeck(target, 0, initialSong, library);
+  const applyDjLoad = useEffectEvent((target: DjMixer, { load, A, B }: DjEntry) => {
+    if (!load && !A && !B) {
+      if (initialSong?.audioUrl) {
+        loadDeck(target, 0, initialSong, library, { nativeStem: identifyTrack(initialSong.id).isNativeStem });
+      }
       return;
     }
-    const index = request.deck === 'A' ? 0 : 1;
-    requestDeckLoad(target, index, request.songId);
-    if (resume) requestDeckLoad(target, index === 0 ? 1 : 0, resume.songId, { resume });
+    if (load) requestDeckLoad(target, load.deck === 'A' ? 0 : 1, load.songId);
+    if (A && load?.deck !== 'A') requestDeckLoad(target, 0, A.songId, { resume: A });
+    if (B && load?.deck !== 'B') requestDeckLoad(target, 1, B.songId, { resume: B });
   });
 
   useEffect(() => {
@@ -568,16 +576,12 @@ export const DjMode: React.FC<{
     // StrictMode replays setup: both mixers must see the same menu request and
     // the same snapshot, including an ordinary entry with no menu request.
     if (!entry.current) {
-      const load = takeDjLoad() ?? null;
-      entry.current = { load, resume: load ? previousDjDeck(load.deck === 'A' ? 'B' : 'A') : undefined };
+      entry.current = { load: takeDjLoad(), A: previousDjDeck('A'), B: previousDjDeck('B') };
     }
-    let hasMenuRequest = entry.current.load !== null;
-    applyDjLoad(created, entry.current.load, entry.current.resume);
+    applyDjLoad(created, entry.current);
     const unsubscribeLoad = onDjLoad(() => {
-      const request = takeDjLoad();
-      if (!request) return;
-      hasMenuRequest = true;
-      applyDjLoad(created, request);
+      const load = takeDjLoad();
+      if (load) applyDjLoad(created, { load });
     });
     const unsubscribeMode = onDjMode(active => {
       if (active) return;
@@ -587,7 +591,7 @@ export const DjMode: React.FC<{
         return { songId: song.id, seconds: Number.isFinite(time) ? Math.max(time, 0) : 0, nativeStem: temporaryStems.current[index] };
       };
       // Capture on a real exit, not the setup/cleanup replay in StrictMode.
-      rememberDjDecks(hasMenuRequest ? { A: snapshot(0), B: snapshot(1) } : {});
+      rememberDjDecks({ A: snapshot(0), B: snapshot(1) });
     });
     return () => {
       unsubscribeLoad();
