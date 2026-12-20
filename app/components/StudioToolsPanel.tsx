@@ -32,6 +32,7 @@ import { MidiEditor } from './midi/MidiEditor';
 import { WorkProgress } from './WorkProgress';
 import { PrimaryButton, SecondaryButton } from './kit/Buttons';
 import { CatalogSegments } from './kit/Catalog';
+import { Segments } from './kit/Segments';
 import { Select } from './kit/Select';
 import Combobox from './kit/Combobox';
 import { FIELD_CONTROL, FieldLabel } from './kit/FieldLabel';
@@ -42,6 +43,7 @@ import { SoundSource, type SoundPick } from './kit/SoundSource';
 import { soundSourceStrings } from '../i18n/soundSource';
 import { libraryTrackFile } from '../services/libraryFile';
 import { toolsPageStrings } from '../i18n/toolsPage';
+import { swOverlapStrings } from '../i18n/swOverlap';
 import { musicSourceStrings } from '../i18n/musicSource';
 import { toolResultStrings } from '../i18n/toolResult';
 import { Notice } from './kit/Notice';
@@ -71,6 +73,7 @@ const separatorNames = {
 };
 type SeparationEngine = keyof typeof separatorNames;
 const isDeformer = (engine: SeparationEngine) => engine === 'deformer_s' || engine === 'deformer_m';
+const swOverlapProfiles = [1, 2, 4, 8];
 
 interface SeparationStatus {
   model: { id?: string; label: string; bytes: number; installed: boolean; note: string };
@@ -85,7 +88,7 @@ interface SeparationStatus {
   card_missing_bytes: number;
   engine?: SeparationEngine;
   engines?: Partial<Record<SeparationEngine, { ready: boolean }>>;
-  settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: SeparationEngine; overlap_seconds?: number };
+  settings: { stems: string[]; runtime: 'auto' | 'cuda' | 'cpu'; engine?: SeparationEngine; overlap_seconds?: number; num_overlap?: number };
   run: { song_id: string; progress: number; started_ms: number; elapsed_ms?: number; done: boolean; error: string | null; stems: string[] } | null;
 }
 
@@ -141,6 +144,7 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
 } = {}): React.ReactElement {
   const { t, language } = useI18n();
   const page = toolsPageStrings[language];
+  const swOverlap = swOverlapStrings[language];
   const bytesText = (bytes: number) => formatSize(bytes, language);
 
   const [songs, setSongs] = useState<NativeLibrarySong[]>([]);
@@ -577,6 +581,17 @@ export function StudioToolsPanel({ initialSongId, initialTool, onRecogniseSongCh
               </SecondaryButton>
             )}
           </div>
+          {selectedEngine === 'bs_roformer_sw' && typeof settings.num_overlap === 'number' && swOverlapProfiles.includes(settings.num_overlap) && (
+            <fieldset className="@container min-w-0" disabled={settingsDisabled}>
+              <FieldLabel hint={swOverlap.hint}>{swOverlap.label}</FieldLabel>
+              <Segments label={swOverlap.label} value={String(settings.num_overlap)}
+                options={swOverlapProfiles.map(count => ({ value: String(count), label: `${count}×`, disabled: settingsDisabled }))}
+                onChange={value => {
+                  const num_overlap = Number(value);
+                  if (num_overlap !== settings.num_overlap) void saveSettings({ ...settings, engine: selectedEngine, num_overlap });
+                }} />
+            </fieldset>
+          )}
           {isDeformer(selectedEngine) && (
             <div>
               <FieldLabel hint={page.sepOverlapHint}>{page.sepOverlap}</FieldLabel>

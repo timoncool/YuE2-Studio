@@ -278,6 +278,86 @@ it('keeps BS-RoFormer-SW distinct during installation and shares channel choices
   }
 });
 
+it('only offers supported SW overlap counts and waits for status before unlocking the profiles', async () => {
+  const panel = restorePanel();
+  const initial = { engine: 'bs_roformer_sw', runtime: 'cpu', stems: ['guitar'], overlap_seconds: 0 };
+  let settings: typeof initial & { num_overlap?: unknown } = initial;
+  const status = () => Response.json({
+    ...separationReady, settings, engine: settings.engine,
+    engines: { bs_roformer_sw: { ready: true }, deformer_s: { ready: true } },
+    stems: settings.engine === 'deformer_s' ? DEFORMER_STEMS : ['guitar', 'vocals'],
+  });
+  const read = vi.fn(async () => status());
+  let finishPut!: (response: Response) => void;
+  const put = new Promise<Response>(resolve => { finishPut = resolve; });
+  const save = vi.fn(async (body: typeof settings) => {
+    settings = body;
+    return Response.json(settings);
+  }).mockReturnValueOnce(put);
+  vi.stubGlobal('fetch', async (url: string, init?: RequestInit) => {
+    if (url === '/v1/library/songs') return Response.json([sourceTrack]);
+    if (url === '/v1/separation/status') return read();
+    if (url === '/v1/separation/settings' && init?.method === 'PUT') return save(JSON.parse(String(init.body)));
+    if (url === `/v1/library/songs/${sourceTrack.id}/stems`) return Response.json({ stems: [] });
+    if (url === '/v1/tools/devices') return Response.json(toolDevicesFixture);
+    if (url === '/v1/midi') return Response.json({ run: null });
+    if (url === '/v1/openrouter/catalog') return Response.json({ models: [] });
+    return Response.json({});
+  });
+  const profiles = () => [...panel.host.querySelectorAll<HTMLButtonElement>(
+    '[role="radiogroup"][aria-label="Segment overlap"] [role="radio"]')];
+  const selected = () => profiles().find(button => button.getAttribute('aria-checked') === 'true')?.textContent;
+  const card = (name: string) => [...panel.host.querySelectorAll<HTMLButtonElement>('[role="radio"]')]
+    .find(button => button.textContent?.startsWith(name))!;
+  try {
+    await panel.open(<StudioToolsPanel initialSongId={sourceTrack.id} initialTool="stems" />, false);
+    expect(profiles()).toHaveLength(0);
+    for (const num_overlap of [null, '2', 0, 1.5, 3, 16]) {
+      settings = { ...initial, num_overlap };
+      await panel.tick(1000);
+      expect(profiles()).toHaveLength(0);
+    }
+    settings = { ...initial, num_overlap: 2 };
+    await panel.tick(1000);
+    expect(profiles().map(button => button.textContent)).toEqual(['1×', '2×', '4×', '8×']);
+    expect(selected()).toBe('2×');
+    expect(panel.host.querySelector('[role="spinbutton"]')).toBeNull();
+    await act(async () => profiles()[1].click());
+    expect(save).not.toHaveBeenCalled();
+    await act(async () => profiles()[2].click());
+    const edited = { ...initial, num_overlap: 4 };
+    expect(save).toHaveBeenCalledExactlyOnceWith(edited);
+    expect(profiles().every(button => button.disabled)).toBe(true);
+    expect(selected()).toBe('2×');
+    expect(panel.button('Guitar')!.disabled).toBe(true);
+    await act(async () => profiles()[3].click());
+
+    let finishRead!: (response: Response) => void;
+    read.mockClear().mockReturnValueOnce(new Promise<Response>(resolve => { finishRead = resolve; }));
+    await act(async () => finishPut(Response.json(edited)));
+    expect(read).toHaveBeenCalledOnce();
+    expect(selected()).toBe('2×');
+    expect(profiles().every(button => button.disabled)).toBe(true);
+    await act(async () => profiles()[0].click());
+    expect(save).toHaveBeenCalledOnce();
+    settings = edited;
+    await act(async () => finishRead(status()));
+    expect(selected()).toBe('4×');
+    expect(profiles().every(button => !button.disabled)).toBe(true);
+
+    await act(async () => card('DeFormer S').click());
+    expect(save).toHaveBeenLastCalledWith({ ...edited, engine: 'deformer_s', stems: [] });
+    expect(profiles()).toHaveLength(0);
+    expect(panel.host.querySelector<HTMLInputElement>('[role="spinbutton"]')?.value).toBe('0.0');
+    await act(async () => card('BS-RoFormer-SW').click());
+    expect(save).toHaveBeenLastCalledWith({ ...edited, stems: [] });
+    expect(selected()).toBe('4×');
+    expect(panel.host.querySelector('[role="spinbutton"]')).toBeNull();
+  } finally {
+    await panel.close();
+  }
+});
+
 it('keeps the twelve-stem selection, committed overlap and initiating DeFormer across model changes', async () => {
   const panel = restorePanel();
   const page = toolsPageStrings.en;
