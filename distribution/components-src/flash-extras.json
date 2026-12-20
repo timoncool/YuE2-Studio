@@ -1,0 +1,52 @@
+{
+  "files": {
+    "ace-flash-am-encoder-bf16": {
+      "label": "ACE Music v1 Flash AceSpecEncoderV2 by romananderson (BF16)",
+      "kind": "model",
+      "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/ecafd84bdfeb3335ef97736c56b1cd21bada8000/ACE-Music-V1-Flash-encoder-BF16.gguf",
+      "bytes": 156435712,
+      "sha256": "9eb002ed36e5c1c58210701e3c8079450ec1abb583deae7d0e5ac25a1b305947",
+      "path": "models/recipes/ace-music-native/extras/ACE-Music-V1-Flash-encoder-BF16.gguf"
+    },
+    "ace-flash-am-tokenizer-f32": {
+      "label": "ACE Music v1 Flash tokenizer by HoppouAI (F32)",
+      "kind": "model",
+      "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/ecafd84bdfeb3335ef97736c56b1cd21bada8000/ACE-Music-V1-Flash-tokenizer-F32.gguf",
+      "bytes": 284742784,
+      "sha256": "4582010004cb36e02556042fce51c5e24f4f0c17f3b1786715b32f0a6407a8f8",
+      "path": "models/recipes/ace-music-native/extras/ACE-Music-V1-Flash-tokenizer-F32.gguf"
+    },
+    "ace-flash-am-notice": {
+      "label": "ACE Music v1 Flash Serveurperso GGUF attribution notice",
+      "kind": "model",
+      "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/ecafd84bdfeb3335ef97736c56b1cd21bada8000/NOTICE",
+      "bytes": 1577,
+      "sha256": "7d77ffc4401834f23bd31970397e9369d6bd6db674aef552ab82dea3ce2b046c",
+      "path": "models/recipes/ace-music-native/extras/NOTICE"
+    },
+    "ace-flash-am-apache": {
+      "label": "ACE Music v1 Flash Serveurperso GGUF Apache 2.0 license text",
+      "kind": "model",
+      "url": "https://huggingface.co/Serveurperso/ACE-Music-V1-Flash-GGUF/resolve/ecafd84bdfeb3335ef97736c56b1cd21bada8000/LICENSE-APACHE-2.0.txt",
+      "bytes": 11358,
+      "sha256": "cfc7749b96f63bd31c3c42b5c471bf756814053e847c10f3eb003417bc523d30",
+      "path": "models/recipes/ace-music-native/extras/LICENSE-APACHE-2.0.txt"
+    },
+    "ace-flash-hoppouai-v3": {
+      "label": "ACE Music v1 Flash HoppouAI v3 original LoRA (LM only)",
+      "kind": "model",
+      "url": "https://huggingface.co/HoppouAI/ACE-Music-v1-Flash-LM-HoppouAI-LoRA/resolve/3869bb95420f49ead4959143ab5806507dddf36e/hoppouai-flash-lm-lora.safetensors",
+      "bytes": 250113664,
+      "sha256": "e95c8477510869586d13d85cfadec9ee9ac976619775627a3aa4fc82d9d7912e",
+      "path": "models/recipes/ace-music-native/extras/hoppouai-v3/hoppouai-flash-lm-lora.safetensors"
+    },
+    "ace-flash-hoppouai-notice": {
+      "label": "ACE Music v1 Flash HoppouAI v3 LM LoRA attribution notice",
+      "kind": "model",
+      "url": "https://huggingface.co/HoppouAI/ACE-Music-v1-Flash-LM-HoppouAI-LoRA/resolve/3869bb95420f49ead4959143ab5806507dddf36e/NOTICE",
+      "bytes": 344,
+      "sha256": "3732f038225b5570b9f5f53ff71877961569bfb33a757fe0b360d7fca03627fc",
+      "path": "models/recipes/ace-music-native/extras/hoppouai-v3/NOTICE"
+    }
+  }
+}
