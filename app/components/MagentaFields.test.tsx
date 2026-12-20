@@ -3,13 +3,31 @@ import { createRoot } from 'react-dom/client';
 import { expect, it, vi } from 'vitest';
 import { MagentaFields, restoreMagentaOptions } from './MagentaFields';
 
-vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ language: 'en' }) }));
+const useI18n = vi.hoisted(() => vi.fn(() => ({ language: 'en' })));
+vi.mock('../context/I18nContext', () => ({ useI18n }));
 vi.mock('../services/studioQueries', () => ({ useLibrarySongs: () => ({ isSuccess: true, data: [{ id: 'new', title: 'Studio take', audioUrl: '/new.wav' }] }) }));
 
 const pick = (host: HTMLElement, title: string) => {
   act(() => host.querySelector<HTMLInputElement>('input[role="combobox"]')!.click());
   act(() => [...document.querySelectorAll<HTMLElement>('[role="option"]')].find(option => option.textContent?.startsWith(title))!.click());
 };
+
+it('labels the selected style reference in Slovenian', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  try {
+    useI18n.mockReturnValueOnce({ language: 'sl' });
+    act(() => root.render(<MagentaFields value={{ reference_song_id: 'new' }} onChange={vi.fn()}
+      tracks={[{ id: 'new', title: 'Studio take' }]} />));
+    expect(host.querySelector('[role="combobox"]')?.getAttribute('aria-label')).toBe('Referenca sloga');
+    expect(host.textContent).toContain('Izbrani posnetek uporabi kot glasbeni slog.');
+  } finally {
+    act(() => root.unmount());
+    useI18n.mockReset();
+    vi.unstubAllGlobals();
+  }
+});
 
 it('restores an unavailable reference and can switch between audio and text', () => {
   const host = document.createElement('div');

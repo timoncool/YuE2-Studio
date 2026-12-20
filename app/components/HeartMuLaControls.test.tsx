@@ -2,12 +2,38 @@ import React, { act } from 'react';
 import { createRoot } from 'react-dom/client';
 import { afterEach, expect, it, vi } from 'vitest';
 import { queryClient } from '../services/studioQueries';
-import { AudioCppModelInstall } from './HeartMuLaControls';
+import { AudioCppModelInstall, emptyHeartMuLaDraft, HeartMuLaControls } from './HeartMuLaControls';
+import { stableAudioPromptRequired } from './StableAudioControls';
 
 vi.mock('../context/I18nContext', () => ({ useI18n: () => ({ t: (key: string) => key, language: 'en' }) }));
 vi.hoisted(() => vi.stubGlobal('location', { protocol: 'https:', hostname: 'tauri.localhost' }));
 
 afterEach(() => queryClient.clear());
+
+it('shows Slovenian model settings and keeps the model name in both install states', () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  const host = document.createElement('div');
+  const root = createRoot(host);
+  const installer = (installing: boolean) => <AudioCppModelInstall model="stable_audio" bytes={0}
+    language="sl" onInstalled={vi.fn()} windowRow={{ downloadedLabel: '', setPendingInstalls: vi.fn(),
+      model: { id: 'stable_audio', ready: false, installing } }} />;
+  try {
+    act(() => root.render(<>
+      <HeartMuLaControls values={emptyHeartMuLaDraft} onChange={vi.fn()} language="sl" />
+      {installer(false)}
+    </>));
+    expect([...host.querySelectorAll('label')].map(label => label.textContent)).toEqual([
+      'Temperatura', 'Top-k', 'Dolžina bloka kodeka (s)', 'Vodenje kodeka',
+    ]);
+    expect(stableAudioPromptRequired('sl')).toBe('Vnesite glasbeni poziv.');
+    expect(host.querySelector('button')?.textContent).toBe('Namesti Stable Audio 3');
+    act(() => root.render(installer(true)));
+    expect(host.textContent).toContain('Nameščam Stable Audio 3 …');
+  } finally {
+    act(() => root.unmount());
+    vi.unstubAllGlobals();
+  }
+});
 
 it.each([
   ['heartmula', '/v1/music/audio-cpp/models', '/v1/music/audio-cpp/models/install', '/v1/music/audio-cpp/models/install'],
