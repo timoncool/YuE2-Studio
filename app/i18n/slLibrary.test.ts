@@ -41,19 +41,47 @@ describe('Slovenian DJ and library', () => {
     expect(persistentLibraryStrings.sl.reset).toBe('Ponastavi filtre in iskanje');
   });
 
+  const dj = djStrings.sl;
+  const djLabels = {
+    ...dj,
+    turntable: dj.turntable('A'),
+    scratchDeck: dj.scratchDeck('B'),
+    eq: dj.eq(dj.low),
+    resetEq: dj.resetEq(dj.low),
+    deck: dj.deck('A'),
+    dragSong: dj.dragSong('B'),
+    seekDeck: dj.seekDeck('A'),
+    originalBpm: dj.originalBpm('120'),
+    semitones: dj.semitones('1.65'),
+    gainOf: dj.gainOf('A'),
+    filterOf: dj.filterOf('B'),
+    echoOf: dj.echoOf('A'),
+    engineDownloadFailed: dj.engineDownloadFailed('HTTP 503'),
+    tracks: dj.tracks(12),
+    separatedChannels: dj.separatedChannels(6),
+    mixPreset: dj.mixPreset(dj.presets.vocals),
+    separate: dj.separate('DeFormer'),
+    installEngine: dj.installEngine('DeFormer'),
+    installing: dj.installing('DeFormer'),
+    currentBpm: dj.currentBpm('B'),
+    pitchFader: dj.pitchFader('A'),
+    pitchValue: dj.pitchValue('1.1', 10, '1.65'),
+    speedPresets: dj.speedPresets('B'),
+  } satisfies Record<Exclude<keyof typeof dj, 'presets' | 'stemNames'>, string>;
+
   const catalogues = {
     albumPageStrings, playlistReorderStrings, preferredTakeStrings, songListBadges,
     reuseSeedStrings, songIdStrings, songMenuStrings, windowAudioStrings, persistentLibraryStrings,
-    djStrings, presets: { en: djStrings.en.presets, sl: djStrings.sl.presets },
+    djStrings: { en: djStrings.en, sl: djLabels },
+    presets: { en: djStrings.en.presets, sl: djStrings.sl.presets },
     stemNames: { en: djStrings.en.stemNames, sl: djStrings.sl.stemNames },
   };
   for (const [name, { en, sl }] of Object.entries(catalogues)) {
     it(`has a nonblank Slovenian translation for every ${name} key`, () => {
       expect(Object.keys(sl).sort()).toEqual(Object.keys(en).sort());
       for (const [key, value] of Object.entries(sl)) {
-        if (typeof value === 'object') continue;
-        const label = typeof value === 'function' ? value(12, 10, '2') : value;
-        expect(label, key).toMatch(/\S/);
+        if (name === 'djStrings' && (key === 'presets' || key === 'stemNames')) continue;
+        expect(value, key).toMatch(/\S/);
       }
     });
   }
