@@ -1,7 +1,6 @@
 import { openStems } from '../services/openStems';
 import React, { useState, useEffect } from 'react';
 import { useKaraokeStatus } from '../services/studioQueries';
-import { TRACK_ARTIST } from '../services/studio';
 import { Song } from '../types';
 import { Share2, Play, Pause, MoreHorizontal, X, Copy, Wand2, MoreVertical, Download, Repeat, Video, Music, Link as LinkIcon, Sparkles, Globe, Lock, Trash2, Edit3, Layers, ChevronDown, ClipboardCopy, Braces, ImagePlus, Loader2, Mic2, FileMusic, Clapperboard } from 'lucide-react';
 import { miDashengDurationStrings, musicSourceStrings, savedSwitch } from '../i18n/musicSource';
@@ -285,6 +284,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
         </div>
     );
 
+    const saved = songRecipe(song);
+    const sourceName = saved?.name ?? (
+        song.ditModel === 'openrouter' ? 'OpenRouter' :
+        song.ditModel === 'imported-audio' ? t('importedAudio') :
+        nativeMusicEngineName(song.ditModel)
+    );
+
     return (
         <div className="w-full h-full bg-zinc-50 dark:bg-suno-panel flex flex-col border-l border-zinc-200 dark:border-white/5 relative transition-colors duration-300">
 
@@ -341,7 +347,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     </div>
 
                     {/* Title & Artist Block */}
-                    <div className="space-y-3">
+                    <header className="space-y-3">
                         <div className="flex justify-between items-start gap-2">
                             <div className="flex items-center gap-2 flex-1">
                                 {!isEditingTitle ? (
@@ -428,13 +434,13 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                             </div>
                             <div className="flex min-w-0 flex-col">
                                 <span className="text-sm font-semibold text-zinc-900 dark:text-white">
-                                    {song.creator || TRACK_ARTIST}
+                                    {song.creator || sourceName}
                                 </span>
                                 <p className="text-xs text-zinc-500">{t('created')} {exactMoment(new Date(song.createdAt), language)}</p>
                                 {!song.isGenerating && song.id && <SongIdLine key={song.id} id={song.id} />}
                             </div>
                         </div>
-                    </div>
+                    </header>
 
                     {/* Main Actions */}
                     <div className="flex items-center justify-between px-3 py-2.5 bg-zinc-200/80 dark:bg-black/40 backdrop-blur-xs rounded-2xl border border-zinc-300/50 dark:border-white/5">
@@ -678,7 +684,6 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                     {(() => {
                         const p = (song.generationParams || {}) as Record<string, any>;
                         if (!song.generationParams) return null;
-                        const saved = songRecipe(song);
                         const miDasheng = p.music_source?.kind === 'audio_cpp' && p.music_source.model === miDashengModel;
                         const durationLabels = miDashengDurationStrings[language];
                         const seconds = new Intl.NumberFormat(language, { style: 'unit', unit: 'second', maximumFractionDigits: 2 });
@@ -757,7 +762,7 @@ export const RightSidebar: React.FC<RightSidebarProps> = ({ song, onClose, onOpe
                                 actions={
                                     <div className="flex flex-wrap justify-end gap-1.5 min-w-0">
                                         <span className="text-[11px] px-2 py-0.5 rounded-sm bg-zinc-200 dark:bg-white/10 text-zinc-700 dark:text-zinc-300 font-medium" title={saved?.label}>
-                                            {saved?.name ?? (song.ditModel === 'openrouter' ? 'OpenRouter' : song.ditModel === 'imported-audio' ? t('importedAudio') : nativeMusicEngineName(song.ditModel))}
+                                            {sourceName}
                                         </span>
                                         {p.cot && (
                                             <span className="text-[11px] px-2 py-0.5 rounded-sm bg-zinc-200 dark:bg-white/10 text-zinc-600 dark:text-zinc-400">{cotLabel[p.cot] ?? p.cot}</span>

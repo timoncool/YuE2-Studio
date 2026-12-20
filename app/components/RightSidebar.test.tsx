@@ -47,6 +47,17 @@ afterEach(() => {
   vi.clearAllMocks();
 });
 
+it.each([
+  { ditModel: 'acestep-cpp', expected: 'ACE-Step' },
+  { ditModel: 'openrouter', expected: 'OpenRouter' },
+  { ditModel: 'imported-audio', expected: 'importedAudio' },
+  { ditModel: 'acestep-cpp', creator: 'Mira', expected: 'Mira' },
+  { ditModel: 'yue2-cpp', expected: 'YuE2' },
+])('shows $expected in the song header without generation settings', ({ expected, ...details }) => {
+  mount('', details);
+  expect(host.querySelector('header span')?.textContent).toBe(expected);
+});
+
 it('shows the recorded recipe and actual parameters rather than YuE2 and the latest defaults', () => {
   const saved = mapNativeLibrarySong({
     id: 'flash', title: 'Flash', caption: '', lyrics: '', audio_path: 'song.wav', created_at: '1',
@@ -64,6 +75,7 @@ it('shows the recorded recipe and actual parameters rather than YuE2 and the lat
     },
   });
   mount('', saved);
+  expect(host.querySelector('header span')?.textContent).toBe('ACE Music V1 Flash · HOT-Step');
   const params = Array.from(host.querySelectorAll<HTMLButtonElement>('button[aria-expanded]'))
     .find(node => node.textContent === 'songParamsBlock')!;
   if (params.getAttribute('aria-expanded') === 'false') act(() => params.click());
