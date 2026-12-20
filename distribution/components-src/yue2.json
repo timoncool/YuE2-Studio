@@ -99,6 +99,24 @@
       "sha256": "35a6032ec7e8123c02becdefc7bfe10a3adb33faa8a1951dc0af864b4494b8ef",
       "path": "MERT-v2-FullSong-Q8_0.gguf"
     },
+    "yue2-audio/tokenizer-q8": {
+      "label": "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf",
+      "kind": "model",
+      "part": "audio-tokenizer",
+      "url": "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/e630f2b8f6aedf8254c3186438633c1b5eeaf80a/yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf",
+      "bytes": 46527328,
+      "sha256": "ab860529c61bcef0350d5e43d4291835b380e76246c48be4f26fa8839fe31ce5",
+      "path": "yue2-mothersuperior-realaudio-tokenizer-v4-Q8_0.gguf"
+    },
+    "yue2-audio/tokenizer-f32": {
+      "label": "yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf",
+      "kind": "model",
+      "part": "audio-tokenizer",
+      "url": "https://huggingface.co/Serveurperso/YuE2-GGUF/resolve/e630f2b8f6aedf8254c3186438633c1b5eeaf80a/yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf",
+      "bytes": 171275040,
+      "sha256": "5e87c59488704ec538ec443157f65a213176e4bf8b14ba3b119148ae2099ddfd",
+      "path": "yue2-mothersuperior-realaudio-tokenizer-v4-F32.gguf"
+    },
     "yue2/companion-v9": {
       "label": "nar_lora_joint_v9.safetensors",
       "kind": "model",
