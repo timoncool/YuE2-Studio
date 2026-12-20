@@ -4,21 +4,73 @@ import { SecondaryButton } from './kit/Buttons';
 import { Hint } from './kit/Hint';
 import { Check, Copy } from 'lucide-react';
 import { useI18n } from '../context/I18nContext';
+import { manualModel } from '../i18n/manualModel';
 
-export type RuntimeArchive = { url: string; path: string };
+export type RuntimeArchive = { url: string; path: string } & (
+  | { kind?: never }
+  | { kind: 'model'; sha256: string; bytes: number }
+);
+
+function isAbsoluteFilePath(path: string): boolean {
+  if (/[\x00-\x1f]/.test(path)) return false;
+  const normalized = path.replace(/\\/g, '/');
+  const drive = /^(?:\/\/\?\/)?[a-z]:\//i.exec(normalized);
+  const unc = /^(?:\/\/\?\/UNC\/|\/\/(?!\?\/))/i.exec(normalized);
+  let parts: string[];
+  if (drive) {
+    parts = normalized.slice(drive[0].length).split('/');
+  } else if (unc) {
+    parts = normalized.slice(unc[0].length).split('/');
+    if (parts.length < 3) return false; // Server, share and at least a filename.
+  } else if (path.startsWith('/')) {
+    parts = normalized.slice(1).split('/');
+  } else {
+    return false;
+  }
+  return parts.every(part => part.trim() !== '' && part !== '.' && part !== '..');
+}
 
 export const ManualRuntimeArchive: React.FC<{ archive?: RuntimeArchive | null; retryLabel?: string; kit?: boolean }> = ({ archive, retryLabel, kit }) => {
-  const { t } = useI18n();
-  if (!archive) return null;
+  const { t, language } = useI18n();
+  if (!archive || typeof archive.path !== 'string' || !archive.path.trim()) return null;
+  if (archive.kind !== undefined && archive.kind !== 'model') return null;
+  if (archive.kind === 'model' && (
+    !isAbsoluteFilePath(archive.path) ||
+    !Number.isSafeInteger(archive.bytes) || archive.bytes <= 0 ||
+    typeof archive.sha256 !== 'string' || !/^[a-f0-9]{64}$/i.test(archive.sha256)
+  )) return null;
+
+  if (typeof archive.url !== 'string' || !/^https:\/\/[^/\\?#]/i.test(archive.url) || /[\s\\]/.test(archive.url)) return null;
+  let url: URL;
+  try {
+    url = new URL(archive.url);
+  } catch {
+    return null;
+  }
+  if (url.username || url.password) return null;
+
+  const model = archive.kind === 'model' ? manualModel[language] : null;
+  const hint = model ? model.hint : t('manualRuntimeHint');
   return (
     <div className="space-y-1 rounded-lg border border-zinc-200 p-3 text-[11px] leading-5 dark:border-white/10">
-      <p className="text-zinc-700 dark:text-zinc-200">{t('manualRuntimeHint').replace('{retry}', retryLabel ?? t('download'))}</p>
-      <Address kit={kit} label={new URL(archive.url).hostname} url={archive.url} />
+      <p className="text-zinc-700 dark:text-zinc-200">{hint.replace('{retry}', () => retryLabel ?? t('download'))}</p>
+      <Address kit={kit} label={url.hostname} url={archive.url} />
       <div className="flex items-start gap-2">
-        <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">{t('manualFolder')}</span>
+        <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">{model ? model.path : t('manualFolder')}</span>
         <code className="min-w-0 flex-1 break-all">{archive.path}</code>
         <CopyButton kit={kit} value={archive.path} />
       </div>
+      {archive.kind === 'model' && <>
+        <div className="flex items-start gap-2">
+          <span className="min-w-0 flex-1 break-all">{t('manualSize').replace('{bytes}', archive.bytes.toLocaleString())}</span>
+          <CopyButton kit={kit} value={String(archive.bytes)} />
+        </div>
+        <div className="flex items-start gap-2">
+          <span className="w-24 shrink-0 text-zinc-500 dark:text-zinc-400">SHA-256</span>
+          <code className="min-w-0 flex-1 break-all">{archive.sha256}</code>
+          <CopyButton kit={kit} value={archive.sha256} />
+        </div>
+      </>}
     </div>
   );
 };
